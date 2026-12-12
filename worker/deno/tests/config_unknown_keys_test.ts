@@ -20,6 +20,7 @@ import {
   HOST_CACHE_RECLAIM_HEADROOM_KEY,
   HOST_CACHE_RECLAIM_MIN_AGE_KEY,
   HOST_CACHE_RECLAIM_ROOTS_KEY,
+  HOST_CACHE_RECLAIM_ROUTINE_AGE_KEY,
 } from "../lib/host_cache_reclaim.ts";
 
 // --- Known keys completeness ---
@@ -438,6 +439,7 @@ Deno.test("the host cache reclaim keys are known config keys (Issue #4498, #4500
     [HOST_CACHE_RECLAIM_MIN_AGE_KEY]: 48,
     [HOST_CACHE_RECLAIM_HEADROOM_KEY]: 20,
     [HOST_CACHE_RECLAIM_ROOTS_KEY]: ["/Volumes/scratch"],
+    [HOST_CACHE_RECLAIM_ROUTINE_AGE_KEY]: 168,
   };
   assertEquals(detectUnknownConfigKeys(record), []);
 });

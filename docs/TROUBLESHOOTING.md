@@ -239,7 +239,7 @@ answers is never reaped early, however long the log is silent. If the early reap
 only: `run.ps1` keeps the deadline alone (it also captures no hard-kill
 evidence). Issue #5161.
 
-When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline. No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit.
+When the deadline passes and the client is still running, `run.sh` first reads the guest's uptime with `<runtime> exec <name> cat /proc/uptime` (bounded to 10 seconds). If that uptime is at least `VIBE_WATCHDOG_SUSPEND_MIN_SECONDS` (default 120) below the elapsed time, the host suspended the VM for that long while its clock ran on, so the watchdog extends its deadline by the suspended time and keeps waiting. It logs `[run.sh] watchdog: <name>'s guest was suspended for <n>s (its uptime is below the <m>s elapsed) - extending the deadline to <d>s (Issue #5544)`, and the early silent-guest check still runs meanwhile. The total extension is at most one more watchdog deadline, so a guest that stays suspended is still reaped, and the hard-kill reason then names the extended deadline and the seconds credited, and the filed issue's **Reason** line states that credit (Issue #5674). No probe runs without a host timeout command, when the setting is `0`, or when less than the minimum has elapsed, and an exec failure or unparsable output gives no credit. On Docker and Podman `/proc/uptime` is the host kernel's uptime, so the credit is zero there. `run.ps1` gives no credit. The filed issue's **Silent before capture** line measures from the last log line's own timestamp, written by the guest's clock. The evidence also records the worker log's modified time as the host sees it, the clock the early silent-guest check uses; when the two give silences a minute or more apart, or the line's timestamp is later than the capture, the line gives the host-clock figure first and names the disagreement. When no usable last-line timestamp was read (the worker log was listed but unreadable or empty, or its stamp is not a UTC time) and the log's modified time is known, the line gives the host-clock figure alone, as `<duration> by the log file's modified time (host clock)` (Issue #5674).
 
 Nothing to do by hand: the next cycle launches a fresh container, and any
 leftover `vibe-coder-*` container is reaped before it. On `run.sh`, the reap
@@ -687,6 +687,34 @@ The manifest itself, and how a red publish step is re-run, are
 The same all-or-nothing refusal covers an unreachable GitHub and a pin the
 validator rejects: the command writes all four values or none of them.
 
+### `./run.sh upgrade` or setup warns a release has no verified build provenance
+
+```text
+Warning: Release 1.0.8's tool-versions.json has no verified build provenance,
+so its tool versions are used as published and a replaced asset would go
+unnoticed: gh attestation verify tool-versions.json failed with exit code 1: …
+```
+
+The worker checks the release's `tool-versions.json` with
+`gh attestation verify` (Issue #5677) and it did not pass. Either the release
+carries no attestation — every release minted before #5677 — or the check itself
+failed or timed out, for example because the host cannot reach Sigstore's trust
+root. The text after the last colon is `gh`'s own account of which.
+
+This is a warning, never a refusal: the pin still proceeds with the versions the
+manifest records. To check by hand:
+
+```bash
+gh release download <tag> --repo stSoftwareAU/VibeCoder --pattern tool-versions.json
+gh attestation verify tool-versions.json --repo stSoftwareAU/VibeCoder \
+  --signer-workflow stSoftwareAU/VibeCoder/.github/workflows/release-tag.yml \
+  --source-ref refs/heads/main --deny-self-hosted-runners
+```
+
+A pass means the manifest is the one `release-tag.yml` minted; a failure on a
+host that can reach Sigstore means the asset is not one that workflow attested,
+so do not trust the versions.
+
 ## 🔐 The worker exits on a credential preflight error
 
 The worker reads credential _files_ and never an interactive login or a host
@@ -740,7 +768,7 @@ succeeds, only the bump is dropped. Symptoms and remedies:
 | `ERROR: deno is required` from `bump-deps.sh` on a launchd/cron host                                                                                                                        | Deno was installed by the official installer into `~/.deno/bin`, which the unattended `PATH` omits                                                                                      | Confirm `~/.deno/bin/deno` exists; the bootstrap adds that directory to the driver and to spawned repo scripts, so a stale checkout of the worker is the usual cause                                                                                                  |
 | PRs into a `milestone/**` branch never carry a dep bump                                                                                                                                     | Expected — the bump phase is skipped on every milestone child run (Issue #1775), recorded as `skipped_milestone_child`                                                                  | Nothing to fix. The default branch's own PRs bump, and the periodic milestone sync carries those bumps down; the child PR body states the skip. Confirm with the `bump-deps: skipped — this run's PR targets a milestone branch` INFO line in `${LOG_DIR}/worker.log` |
 | PR body says the bump was "applied by the worker's bump-deps.sh after the summary was written", and the PR has a `chore: bump dependencies via bump-deps.sh` commit the agent did not write | Expected — the worker committed an `applied` bump after the agent's turn (Issue #4570)                                                                                                  | Nothing to fix. Review the bump commit like any other change. An audit-reverted bump (`rejected_by_audit`) carries no such note                                                                                                                                       |
-| A bump is reverted as `rejected_by_quarantine`                                                                                                                                              | `bump-deps.sh` picked a version published inside `VIBE_BUMP_QUARANTINE_HOURS` (default 24h)                                                                                             | Expected — the embargo held. Re-run once the release has aged past the window, or fix the repo's script to honour `VIBE_BUMP_QUARANTINE_HOURS` itself                                                                                                                 |
+| A bump is reverted or refused as `rejected_by_quarantine`                                                                                                                                              | `bump-deps.sh` picked an unverified version or one published inside the window, the longer of `VIBE_BUMP_QUARANTINE_HOURS` (default 24h) and the longest configured age (`minimumDependencyAge` in root `deno.json`/`deno.jsonc`, Renovate `minimumReleaseAge`, or `pnpm-workspace.yaml` `minimumReleaseAge`); also raised if one of those files cannot be read or parsed, or its age is unrecognised (no files touched, script not run)  | Expected — the embargo held. For a too-young version the reason names its `earliest eligibility <ISO time>`; select an eligible predecessor or retain the saved graph. Unknown registry dates refuse the optional refresh too. For the unreadable case, fix the file or setting named in the reason                                                                                                                 |
 | `[bump-deps] Ignoring VIBE_BUMP_QUARANTINE_HOURS=…` in the log                                                                                                                              | The window was set to `0`, a negative, fractional, or non-numeric value; it fell back to 24h                                                                                            | Set the variable to a positive whole number of hours, or unset it. `0` does **not** disable the embargo — there is deliberately no silent off switch                                                                                                                  |
 | `Refusing screenshot setup: pinned npm package(s) did not clear the dependency-update quarantine window`                                                                                    | Either the pinned Playwright version was published inside the window, or its publish time could not be resolved (registry unreachable, 5xx, unknown version) — the message quotes which | The gate is fail-closed by design; re-run `setup.sh` once the npm registry is reachable, or wait for / re-pin a version that has aged past the window. There is no opt-out — an unverified version would otherwise be installed under `--allow-all`                   |
 
@@ -1189,8 +1217,13 @@ agent output does not. When the park stops an issue run's agent in the execute
 phase, it is logged at WARNING and the run is released as `host_disk` (outcome
 `no_pr:host_disk:execute`), not `internal_error`. The work stays on the issue
 branch in a `wip:` commit with a handover note, so the next claim resumes it
-(Issue #5077). An externally orchestrated role call parked this way is not
-retried and is released the same way (Issue #5618).
+(Issue #5077). A park at the quality gate below the floor, including a
+quality-fix agent stopped by the guard, is released the same way, as
+`host_disk` with the work kept (Issue #5739). Above the floor, a quality gate
+short only of the cargo headroom is not parked: it records a skipped
+`cargo builds` stage (`cargo builds wait for CI`) and the PR is raised. An
+externally orchestrated role call parked this way is not retried and is
+released the same way (Issue #5618).
 
 A reason that opens with `[GUEST_MEMORY_FLOOR]` means the worker stopped the
 agent because the guest's available memory stayed below its floor for two

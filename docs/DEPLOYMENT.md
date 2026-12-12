@@ -599,6 +599,24 @@ The setup is idempotent — running it multiple times produces identical results
 
 ## 🔄 Running as a Background Service
 
+### 😴 Each launch keeps the host awake
+
+Every launch holds an idle-sleep assertion for its own lifetime (Issue #5738).
+Without it, macOS idle sleep suspended the container mid-run and each run hit
+its deadline before the issue scan:
+
+- **macOS** — `run.sh` starts `caffeinate -i -w <launcher PID>` in the
+  background and logs `holding an idle-sleep assertion for this launch`.
+  `caffeinate` exits by itself when the launcher does, so the host sleeps
+  normally between runs. Only idle sleep is held off: closing the lid or
+  pressing the power button still sleeps the machine.
+- **Windows** — `run.ps1` calls `SetThreadExecutionState(ES_CONTINUOUS |
+  ES_SYSTEM_REQUIRED)`. Windows releases it when the launcher's process exits.
+- **Linux** — no change.
+
+It is best-effort. A missing `caffeinate` or a failed call logs one warning
+line and the launch carries on with the same exit status.
+
 ### ⏰ Recommended: Using cron (5-minute intervals)
 
 The script is designed to be run from cron every 5 minutes. It will:
@@ -1066,6 +1084,12 @@ claude "Take a screenshot of http://localhost:3000"
 > manager so the two never overlap. **npm, cargo, and GitHub Actions** keep the
 > existing **24h** quarantine via Renovate's `minimumReleaseAge` and
 > `VIBE_BUMP_QUARANTINE_HOURS` (default `24`, numbers unchanged).
+>
+> For `bump-deps.sh`, the longest age a repo configures (its root `deno.json`
+> (else `deno.jsonc`) `minimumDependencyAge`, its longest Renovate
+> `minimumReleaseAge` (including scoped settings), or its `pnpm-workspace.yaml` `minimumReleaseAge`) raises
+> that window above the `VIBE_BUMP_QUARANTINE_HOURS` floor and never lowers it
+> (Issue #5751).
 >
 > `VIBE_BUMP_QUARANTINE_HOURS` must be a **positive whole number of hours**.
 > Anything else — `0`, a negative value, `0.5`, or a non-numeric string —

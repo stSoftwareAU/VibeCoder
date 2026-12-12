@@ -46,8 +46,21 @@ import {
   defaultBumpAgeDeps,
   unreadableBumpAgeAudit,
 } from "../bump_age_audit.ts";
+import {
+  readRepoConfiguredDependencyAge,
+  readRepoTextFile,
+} from "../configured_dependency_age.ts";
+import {
+  type BumpCargoSelectionDeps,
+  defaultBumpCargoSelectionDeps,
+  qualifyCargoRefresh,
+} from "../bump_cargo_selection.ts";
 import { assertNever } from "../assert_never.ts";
 import type { Result } from "../../types.ts";
+import {
+  classifyStagedPath,
+  gitignoreReallowed,
+} from "../pre_commit_safety.ts";
 import { detectTool } from "../quality_helpers.ts";
 import { commandOutputWithTimeout } from "../subprocess_timeout.ts";
 import { prependExecutableDir } from "../path_bootstrap.ts";
@@ -99,14 +112,16 @@ export function createBumpDepsRuntimeDeps(
   deps: WorkerDeps,
   ageDeps: BumpAgeDeps = defaultBumpAgeDeps(),
   scriptTimeoutMs: number = BUMP_SCRIPT_TIMEOUT_MS,
+  cargoDeps?: BumpCargoSelectionDeps,
 ): BumpDepsDeps {
-  return {
+  const runtime: BumpDepsDeps = {
     fileExists: async (path: string): Promise<boolean> => {
       try {
         const stat = await Deno.stat(path);
         return stat.isFile;
-      } catch {
-        return false;
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) return false;
+        throw error;
       }
     },
 
@@ -146,40 +161,98 @@ export function createBumpDepsRuntimeDeps(
       }
     },
 
-    getModifiedFiles: async (cwd: string): Promise<string[]> => {
-      const status = await deps.git.runGitCommand(
-        ["status", "--porcelain"],
-        { cwd },
+    checkpointWorkingTree: async (cwd, issueNumber) => {
+      const files = await runtime.getModifiedFiles(cwd);
+      if (files.length === 0) return { ok: true, value: undefined };
+      const saved = await runtime.commitFiles(
+        cwd,
+        files,
+        `chore: checkpoint deliberate changes before optional dependency refresh${
+          issueNumber ? ` (Issue #${issueNumber})` : ""
+        }`,
       );
-      if (!status.ok) return [];
+      return saved.ok ? { ok: true, value: undefined } : saved;
+    },
+
+    getModifiedFiles: async (cwd: string): Promise<string[]> => {
       const files = new Set<string>();
-      for (const line of status.value.stdout.split("\n")) {
-        if (line.length === 0) continue;
-        // Porcelain format: "XY <path>" — XY is two-character status code.
-        // For renames "XY orig -> new" we want the new path.
-        const trimmed = line.slice(3);
-        const arrow = trimmed.indexOf(" -> ");
-        const path = arrow >= 0 ? trimmed.slice(arrow + 4) : trimmed;
-        if (path.length > 0) files.add(path);
+      for (
+        const args of [
+          ["diff", "--no-renames", "--name-only", "-z", "HEAD", "--"],
+          ["ls-files", "--others", "--exclude-standard", "-z"],
+        ]
+      ) {
+        const result = await deps.git.runGitCommand(args, { cwd });
+        if (!result.ok || result.value.code !== 0) {
+          throw new Error(
+            `Cannot inventory dependency refresh files: ${
+              result.ok ? result.value.stderr : result.error.message
+            }`,
+          );
+        }
+        for (const file of result.value.stdout.split("\0")) {
+          if (file.length > 0) files.add(file);
+        }
       }
       return [...files];
     },
 
     revertWorkingTree: async (cwd: string, files: string[]): Promise<void> => {
       if (files.length === 0) return;
-      // Revert tracked modifications. Errors are non-fatal — `git clean`
-      // below mops up any new untracked files the script left behind.
-      await deps.git.runGitCommand(
-        ["checkout", "--", ...files],
-        { cwd },
-      );
-      // Remove untracked files the script may have created. Limit to
-      // the listed paths so we never delete unrelated working-tree
-      // content. `--` separates options from pathspecs.
-      await deps.git.runGitCommand(
-        ["clean", "-f", "--", ...files],
-        { cwd },
-      );
+      // All deliberate edits were committed before refresh. Restore only
+      // tracked bump paths; clean only new paths the bump itself created.
+      const listed = await deps.git.runGitCommand(["ls-files", "-z"], { cwd });
+      if (!listed.ok || listed.value.code !== 0) {
+        throw new Error(
+          "Cannot inventory tracked files for dependency rollback",
+        );
+      }
+      const base = await deps.git.runGitCommand([
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "-z",
+        "HEAD",
+      ], { cwd });
+      if (!base.ok || base.value.code !== 0) {
+        throw new Error(
+          "Cannot inventory the saved dependency graph for rollback",
+        );
+      }
+      const tracked = new Set([
+        ...listed.value.stdout.split("\0"),
+        ...base.value.stdout.split("\0"),
+      ]);
+      const groups = [
+        [
+          "restore",
+          "--source=HEAD",
+          "--staged",
+          "--worktree",
+          "--",
+          ...files.filter((f) => tracked.has(f)),
+        ],
+        ["clean", "-f", "--", ...files.filter((f) => !tracked.has(f))],
+      ];
+      for (const args of groups) {
+        if (args.length === (args[0] === "restore" ? 5 : 3)) continue;
+        const result = await deps.git.runGitCommand([
+          "--literal-pathspecs",
+          ...args,
+        ], { cwd });
+        if (!result.ok || result.value.code !== 0) {
+          throw new Error(
+            `Dependency rollback failed: ${
+              result.ok ? result.value.stderr : result.error.message
+            }`,
+          );
+        }
+      }
+      if ((await runtime.getModifiedFiles(cwd)).length > 0) {
+        throw new Error(
+          "Dependency rollback did not restore the saved working graph",
+        );
+      }
     },
 
     getHeadSha: async (cwd: string): Promise<Result<string>> => {
@@ -187,8 +260,11 @@ export function createBumpDepsRuntimeDeps(
         ["rev-parse", "HEAD"],
         { cwd },
       );
-      if (!result.ok) {
-        return { ok: false, error: result.error };
+      if (!result.ok || result.value.code !== 0) {
+        return {
+          ok: false,
+          error: result.ok ? new Error(result.value.stderr) : result.error,
+        };
       }
       const sha = result.value.stdout.trim();
       if (sha.length === 0) {
@@ -205,21 +281,45 @@ export function createBumpDepsRuntimeDeps(
       files: string[],
       message: string,
     ): Promise<Result<string>> => {
-      // Stage only the bump's own files. Avoid `git add -A` so we never
-      // sweep in unrelated working-tree changes.
+      // Check before staging, including the repo's existing hidden-path exceptions.
+      const violations = files.filter((f) =>
+        classifyStagedPath(f) === "violation"
+      );
+      const exempt = await gitignoreReallowed({
+        violations,
+        options: { cwd },
+        run: deps.git.runGitCommand,
+      });
+      if (violations.some((f) => !exempt.has(f))) {
+        return {
+          ok: false,
+          error: new Error(
+            "Dependency refresh refused to commit unsafe paths",
+          ),
+        };
+      }
+      // Stage only the files the caller names (the bump's own files, or the
+      // deliberate working-tree changes being checkpointed). Avoid `git add -A`
+      // so we never sweep in anything else.
       const add = await deps.git.runGitCommand(
-        ["add", "--", ...files],
+        ["--literal-pathspecs", "add", "--", ...files],
         { cwd },
       );
-      if (!add.ok) {
-        return { ok: false, error: add.error };
+      if (!add.ok || add.value.code !== 0) {
+        return {
+          ok: false,
+          error: add.ok ? new Error(add.value.stderr) : add.error,
+        };
       }
       const commit = await deps.git.runGitCommand(
         ["commit", "-m", message],
         { cwd },
       );
-      if (!commit.ok) {
-        return { ok: false, error: commit.error };
+      if (!commit.ok || commit.value.code !== 0) {
+        return {
+          ok: false,
+          error: commit.ok ? new Error(commit.value.stderr) : commit.error,
+        };
       }
       const head = await deps.git.runGitCommand(
         ["rev-parse", "HEAD"],
@@ -231,7 +331,22 @@ export function createBumpDepsRuntimeDeps(
       return { ok: true, value: head.value.stdout.trim() };
     },
 
-    auditBumpedVersions: async (cwd, files, quarantineHours) => {
+    readConfiguredAge: (repoPath) =>
+      readRepoConfiguredDependencyAge(
+        readRepoTextFile(repoPath),
+        new Date(),
+      ),
+
+    qualifyGraph: (cwd, files, hours, cutoffMs) =>
+      qualifyCargoRefresh(
+        cwd,
+        files,
+        hours,
+        cutoffMs,
+        cargoDeps ?? defaultBumpCargoSelectionDeps(deps.git.runGitCommand),
+      ),
+
+    auditBumpedVersions: async (cwd, files, quarantineHours, cutoffMs) => {
       // Diff the bump's own files against HEAD so only the versions this
       // bump introduced are checked (Issue #3659).
       const diff = await deps.git.runGitCommand(
@@ -251,7 +366,15 @@ export function createBumpDepsRuntimeDeps(
         diff.value.stdout,
         quarantineHours,
         ageDeps,
+        cutoffMs,
       );
+      for (const verdict of result.verdicts) {
+        if (verdict.exemption) {
+          deps.logger.info("bump-deps: security fix skips the quarantine", {
+            reason: verdict.reason,
+          });
+        }
+      }
       for (const verdict of result.indeterminate) {
         deps.logger.warn("bump-deps: release age unverified", {
           reason: verdict.reason,
@@ -266,6 +389,7 @@ export function createBumpDepsRuntimeDeps(
       return result;
     },
   };
+  return runtime;
 }
 
 /**
@@ -415,9 +539,12 @@ async function trackScriptRejection(
 
 /**
  * Run the per-repo bump-deps script (if present) and record the outcome
- * on `state.bumpInfo` for downstream phases. Always returns
- * `{ status: "continue" }` — bump failures are surfaced via PR comment
- * by the completion phase rather than aborting the worker run.
+ * on `state.bumpInfo` for downstream phases. Returns
+ * `{ status: "continue" }` for every recorded outcome — rejections are
+ * surfaced via PR comment by the completion phase rather than aborting the
+ * worker run. The one exception is a refresh that cannot be rolled back (the
+ * script committed its own changes, or `git restore`/`git clean` failed): that
+ * returns a `dependency_selection` failure and the orchestrator stops the run.
  *
  * `streakStatePath` overrides where the per-repo rejection streak
  * (Issue #207) is persisted; it defaults to the worker's work directory and
@@ -465,15 +592,27 @@ export async function workOnIssueBumpDeps(
     return { status: "continue" };
   }
 
-  const info = await runBumpDeps(
-    {
-      repoPath: state.repoPath,
-      hasWorkflowScope: readWorkflowScopeFromEnv(env),
-      quarantineHours: readQuarantineHoursFromEnv(env),
-      issueNumber: ctx.issueNumber,
-    },
-    bumpDeps,
-  );
+  let info: BumpInfo;
+  try {
+    info = await runBumpDeps(
+      {
+        repoPath: state.repoPath,
+        hasWorkflowScope: readWorkflowScopeFromEnv(env),
+        quarantineHours: readQuarantineHoursFromEnv(env),
+        issueNumber: ctx.issueNumber,
+      },
+      bumpDeps,
+    );
+  } catch (error) {
+    // Fail closed: a script-authored commit or a failed rollback leaves a tree
+    // the run cannot vouch for, so the orchestrator stops before the quality
+    // gate. The message already opens with the dependency-selection marker.
+    const reason = error instanceof Error ? error.message : String(error);
+    deps.logger.error("bump-deps: refresh could not be rolled back; stopping", {
+      reason,
+    });
+    return { status: "failure", category: "dependency_selection", reason };
+  }
 
   state.bumpInfo = info;
 
@@ -501,16 +640,20 @@ export async function workOnIssueBumpDeps(
       break;
     case "rejected_by_script":
       logScriptRejection(deps, info);
-      if (streakStatePath) {
+      // A refused checkpoint or failed HEAD capture never ran the script, so
+      // it is not evidence of a bump-script fault.
+      if (streakStatePath && info.scriptRan !== false) {
         await trackScriptRejection(ctx, deps, streakStatePath, info);
       }
       break;
     case "rejected_by_quarantine":
-      // The script did its job — the embargo rejected what it produced — so
-      // this is not a script-failure streak (Issue #207): leave it untouched.
+      // Changed files prove the script succeeded. An unreadable policy stops
+      // it before execution, so that case cannot clear a prior script fault.
+      if (streakStatePath && info.files.length > 0) {
+        await clearBumpScriptStreak(streakStatePath, ctx.repo);
+      }
       deps.logger.warn(
-        "bump-deps: bump reverted — a dependency was published inside the " +
-          "quarantine window",
+        "bump-deps: optional refresh refused by release-age or graph qualification",
         { reason: info.rejectionReason, files: info.files.length },
       );
       break;

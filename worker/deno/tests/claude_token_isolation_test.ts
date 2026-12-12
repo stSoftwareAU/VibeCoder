@@ -30,8 +30,8 @@
  * mounted read-only, so a process with filesystem read access there can read
  * every token file — the same exposure a single-token host has always carried,
  * with a higher count. That gap is recorded as open in R9 of the threat model
- * until #3698 (egress) and #3699 (mount and staging), and the last test holds
- * the record in place rather than letting the risk go unwritten.
+ * (#3699 was closed without removing the mount; see #5849), and the last test
+ * holds the record in place rather than letting the risk go unwritten.
  *
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
@@ -40,16 +40,8 @@ import { assert, assertEquals } from "@std/assert";
 import {
   APPROVAL_STATE_VOLUME_NAME,
   buildContainerLaunchPlan,
-  type ContainerLaunchInputs,
 } from "../lib/container_launch.ts";
-import {
-  type ContainerManifest,
-  parseContainerManifest,
-} from "../lib/container_manifest.ts";
-import {
-  CONTAINER_RUNTIMES,
-  type ContainerRuntimeDescriptor,
-} from "../lib/container_runtime.ts";
+import { launchInputs } from "./support/container_launch_fixture.ts";
 import { isDeniedAgentEnvVar } from "../lib/agent_env.ts";
 import {
   buildClaudeChildEnv,
@@ -309,47 +301,6 @@ Deno.test("three token files, the second selected: the agent child receives that
 // ---------------------------------------------------------------------------
 // The filesystem view: what the container hands over, and what it does not
 // ---------------------------------------------------------------------------
-
-/** The repository's real manifest — the source of the in-container layout. */
-const MANIFEST: ContainerManifest = parseContainerManifest(
-  await Deno.readTextFile(
-    new URL("../../../container/tools.json", import.meta.url),
-  ),
-);
-
-function dockerDescriptor(): ContainerRuntimeDescriptor {
-  const candidate = CONTAINER_RUNTIMES["docker"];
-  return {
-    platform: "linux",
-    kind: "docker",
-    executable: candidate.executable,
-    displayName: candidate.displayName,
-    dialect: candidate.dialect,
-    probed: ["docker"],
-  };
-}
-
-function launchInputs(credentialDir: string): ContainerLaunchInputs {
-  return {
-    descriptor: dockerDescriptor(),
-    manifest: MANIFEST,
-    image: "vibe-coder:0123456789ab",
-    containerName: "vibe-coder-920",
-    // The build stamp the launch plan resolves from the checkout (Issue #1572).
-    buildCommit: "0123456789abcdef0123456789abcdef01234567",
-    watchdogSeconds: 11_400,
-    planEpochSeconds: 1_700_000_000,
-    hostPaths: {
-      homeDir: "/home/operator",
-      baseDir: "/opt/VibeCoder",
-      workDir: "/home/operator/auto-issue-work",
-      logDir: "/home/operator/logs",
-      configFile: "/opt/VibeCoder/.config.json",
-      configStageDir: "/home/operator/.vibe-coder/run-config",
-      credentialDir,
-    },
-  };
-}
 
 Deno.test("buildContainerLaunchPlan - no token value or unselected token path reaches the container invocation (Issue #920)", async () => {
   const dir = await pooledCredentialDir();

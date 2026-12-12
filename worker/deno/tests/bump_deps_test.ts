@@ -24,14 +24,18 @@ import {
   type BumpDepsDeps,
   type BumpInfo,
   DEFAULT_BUMP_QUARANTINE_HOURS,
+  effectiveQuarantineHours,
   formatBumpOutputTail,
   MILESTONE_CHILD_BUMP_NOTE,
   runBumpDeps,
 } from "../lib/bump_deps.ts";
-import type {
-  BumpAgeAuditResult,
-  BumpAgeVerdict,
+import {
+  auditBumpDiff,
+  type BumpAgeAuditResult,
+  type BumpAgeVerdict,
 } from "../lib/bump_age_audit.ts";
+import { readConfiguredMinimumDependencyAge } from "../lib/deno_minimum_dependency_age.ts";
+import { readRenovateMinimumReleaseAge } from "../lib/configured_dependency_age.ts";
 import type { Result } from "../types.ts";
 
 /** An audit result with nothing to block. */
@@ -71,13 +75,17 @@ function makeDeps(overrides: Partial<BumpDepsDeps> = {}): BumpDepsDeps {
   return {
     fileExists: () => Promise.resolve(true),
     runScript: () => Promise.resolve({ exitCode: 0, output: "" }),
+    checkpointWorkingTree: () =>
+      Promise.resolve({ ok: true, value: undefined }),
     getModifiedFiles: () => Promise.resolve([]),
     revertWorkingTree: () => Promise.resolve(),
     getHeadSha: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "deadbeef" }),
     commitFiles: (): Promise<Result<string>> =>
       Promise.resolve({ ok: true, value: "cafebabe" }),
+    qualifyGraph: () => Promise.resolve({ ok: true, value: undefined }),
     auditBumpedVersions: () => Promise.resolve(passingAudit()),
+    readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
     ...overrides,
   };
 }
@@ -725,4 +733,239 @@ Deno.test("buildBumpSkipNote - stays empty for an applied bump", () => {
     }),
     "",
   );
+});
+
+// =============================================================================
+// Configured minimumDependencyAge (Issue #5751)
+// =============================================================================
+
+/** Fake a bump script and working tree; the real audit decides whether to keep it. */
+async function bumpWithAge(
+  config: string,
+  publishedAt: string,
+  auditNow = new Date("2026-12-01T00:00:00Z"),
+) {
+  const readNow = new Date("2026-12-01T00:00:00Z");
+  const configured = readConfiguredMinimumDependencyAge(
+    config,
+    "deno.json",
+    readNow,
+  );
+  const before = '{"imports":{"chalk":"npm:chalk@5.0.0"}}';
+  const after = '{"imports":{"chalk":"npm:chalk@5.6.2"}}';
+  let working = before;
+  let committed = before;
+  const diff = `--- a/deno.json
++++ b/deno.json
++    "chalk": "npm:chalk@5.6.2"
+`;
+  const result = await runBumpDeps(
+    { repoPath: "/tmp/repo" },
+    makeDeps({
+      readConfiguredAge: () => Promise.resolve(configured),
+      runScript: () => {
+        working = after;
+        return Promise.resolve({ exitCode: 0, output: "" });
+      },
+      getModifiedFiles: () =>
+        Promise.resolve(working === before ? [] : ["deno.json"]),
+      auditBumpedVersions: (_cwd, _files, hours, cutoffMs) =>
+        auditBumpDiff(diff, hours, {
+          now: () => auditNow,
+          fetchPublishTime: () => Promise.resolve(publishedAt),
+        }, cutoffMs),
+      revertWorkingTree: () => {
+        working = committed;
+        return Promise.resolve();
+      },
+      commitFiles: () => {
+        committed = working;
+        return Promise.resolve({ ok: true, value: "cafebabe" });
+      },
+    }),
+  );
+  return { result, working, committed, before, after };
+}
+
+Deno.test("runBumpDeps enforces configured duration, fleet floor and rounded boundary", async () => {
+  const cases = [
+    ["P7D", "2026-11-29T00:00:00Z", false],
+    ["P7D", "2026-11-24T00:00:00Z", true],
+    ["PT1H", "2026-11-30T01:00:00Z", false],
+    ["PT1H", "2026-11-30T00:00:00Z", true],
+    ["PT36H30M", "2026-11-29T11:15:00Z", false],
+    ["PT36H30M", "2026-11-29T11:00:00Z", true],
+  ] as const;
+  for (const [age, publishedAt, eligible] of cases) {
+    const b = await bumpWithAge(
+      JSON.stringify({ minimumDependencyAge: age }),
+      publishedAt,
+    );
+    assertEquals(
+      b.result.status,
+      eligible ? "applied" : "rejected_by_quarantine",
+    );
+    assertEquals(b.working, eligible ? b.after : b.before);
+    assertEquals(b.committed, eligible ? b.after : b.before);
+  }
+});
+
+Deno.test("runBumpDeps never admits a release after an absolute cutoff as the clock advances", async () => {
+  const config = '{"minimumDependencyAge":"2026-11-28T00:00:00Z"}';
+  const auditNow = new Date("2026-12-01T00:10:00Z");
+  const rejected = await bumpWithAge(
+    config,
+    "2026-11-28T00:05:00Z",
+    auditNow,
+  );
+  assertEquals(rejected.result.status, "rejected_by_quarantine");
+  assertStringIncludes(
+    rejected.result.rejectionReason ?? "",
+    "after the configured absolute cutoff",
+  );
+  assertEquals(rejected.working, rejected.before);
+  assertEquals(rejected.committed, rejected.before);
+  const accepted = await bumpWithAge(
+    config,
+    "2026-11-28T00:00:00Z",
+    auditNow,
+  );
+  assertEquals(accepted.result.status, "applied");
+  assertEquals(accepted.committed, accepted.after);
+});
+
+Deno.test("runBumpDeps refuses unreadable configured age without changing files", async () => {
+  const b = await bumpWithAge("{ not json", "2026-11-01T00:00:00Z");
+  assertEquals(b.result.status, "rejected_by_quarantine");
+  assertEquals(b.result.files, []);
+  assertStringIncludes(b.result.rejectionReason ?? "", "deno.json");
+  assertStringIncludes(b.result.rejectionReason ?? "", "cannot be parsed");
+  assertEquals(b.working, b.before);
+  assertEquals(b.committed, b.before);
+});
+
+Deno.test("runBumpDeps applies the fleet floor when the configured age is absent", async () => {
+  const rejected = await bumpWithAge("{}", "2026-11-30T01:00:00Z");
+  assertEquals(rejected.result.status, "rejected_by_quarantine");
+  assertEquals(rejected.working, rejected.before);
+  const accepted = await bumpWithAge("{}", "2026-11-30T00:00:00Z");
+  assertEquals(accepted.result.status, "applied");
+  assertEquals(accepted.committed, accepted.after);
+});
+
+Deno.test("effectiveQuarantineHours - takes the longer of fleet and configured, whole hours", () => {
+  assertEquals(effectiveQuarantineHours(24, { kind: "absent" }), 24);
+  assertEquals(
+    effectiveQuarantineHours(24, { kind: "hours", hours: 0, source: "x" }),
+    24,
+  );
+  assertEquals(
+    effectiveQuarantineHours(24, { kind: "hours", hours: 48.2, source: "x" }),
+    49,
+  );
+});
+
+Deno.test("runBumpDeps refuses overflowing or excessive configured ages before modifying files", async () => {
+  for (
+    const age of ["9".repeat(400), `P${"9".repeat(400)}D`, "P400000000D"]
+  ) {
+    const b = await bumpWithAge(
+      JSON.stringify({ minimumDependencyAge: age }),
+      "2026-11-30T23:55:00Z",
+    );
+    assertEquals(b.result.status, "rejected_by_quarantine");
+    assertStringIncludes(b.result.rejectionReason ?? "", "must be finite");
+    assertEquals(b.working, b.before);
+    assertEquals(b.committed, b.before);
+  }
+});
+
+Deno.test("runBumpDeps - an invalid Renovate release age refuses the bump and names the file", async () => {
+  let runScriptCalled = false;
+  const result = await runBumpDeps(
+    { repoPath: "/tmp/repo" },
+    makeDeps({
+      readConfiguredAge: () =>
+        Promise.resolve(
+          readRenovateMinimumReleaseAge(
+            '{"minimumReleaseAge":false}',
+            "renovate.json",
+          ),
+        ),
+      runScript: () => {
+        runScriptCalled = true;
+        return Promise.resolve({ exitCode: 0, output: "" });
+      },
+    }),
+  );
+  assertEquals(result.status, "rejected_by_quarantine");
+  assertStringIncludes(
+    result.rejectionReason ?? "",
+    "configured minimum release age in renovate.json",
+  );
+  assertStringIncludes(
+    result.rejectionReason ?? "",
+    "minimumReleaseAge is not a duration string",
+  );
+  assertEquals(runScriptCalled, false);
+});
+
+Deno.test("runBumpDeps exports the configured window so the script selects an aged predecessor", async () => {
+  const now = new Date("2026-12-01T00:00:00Z");
+  const releases = [
+    { version: "5.6.2", publishedAt: "2026-11-29T00:00:00Z" },
+    { version: "5.6.1", publishedAt: "2026-11-24T00:00:00Z" },
+  ];
+  let working = "5.0.0";
+  let committed = working;
+  const result = await runBumpDeps(
+    { repoPath: "/tmp/repo" },
+    makeDeps({
+      readConfiguredAge: () =>
+        Promise.resolve(
+          readConfiguredMinimumDependencyAge(
+            '{"minimumDependencyAge":"P7D"}',
+            "deno.json",
+            now,
+          ),
+        ),
+      runScript: (_cwd, _path, env) => {
+        const hours = Number(env.VIBE_BUMP_QUARANTINE_HOURS);
+        const selected = releases.find((release) =>
+          now.getTime() - Date.parse(release.publishedAt) >= hours * 3_600_000
+        );
+        if (selected) working = selected.version;
+        return Promise.resolve({ exitCode: 0, output: "" });
+      },
+      getModifiedFiles: () =>
+        Promise.resolve(working === committed ? [] : ["deno.json"]),
+      auditBumpedVersions: (_cwd, _files, hours, cutoffMs) =>
+        auditBumpDiff(
+          `--- a/deno.json
++++ b/deno.json
++    "chalk": "npm:chalk@${working}"
+`,
+          hours,
+          {
+            now: () => now,
+            fetchPublishTime: (spec) =>
+              Promise.resolve(
+                releases.find((r) => r.version === spec.version)?.publishedAt,
+              ),
+          },
+          cutoffMs,
+        ),
+      revertWorkingTree: () => {
+        working = committed;
+        return Promise.resolve();
+      },
+      commitFiles: () => {
+        committed = working;
+        return Promise.resolve({ ok: true, value: "cafebabe" });
+      },
+    }),
+  );
+  assertEquals(result.status, "applied");
+  assertEquals(working, "5.6.1");
+  assertEquals(committed, "5.6.1");
 });

@@ -43,11 +43,6 @@ import { type CommandRegistry, createCommandRegistry } from "./lib/commands.ts";
 import { buildDefaultWorkerConfig } from "./lib/config_defaults.ts";
 import { setSuppressionAuthorAllowlist } from "./lib/suppression_comments.ts";
 import {
-  createProviderOutageAlerter,
-  installProviderOutageAlerter,
-} from "./lib/provider_outage_alert.ts";
-import { runGhCommand } from "./lib/github.ts";
-import {
   setPhaseEffortConfigOverrides,
   setPhaseModelConfigOverrides,
 } from "./lib/claude_executor.ts";
@@ -179,7 +174,6 @@ import { qualityGatePhaseCommand } from "./commands/quality_gate_phase.ts";
 import { executeClaudePhaseCommand } from "./commands/execute_claude_phase.ts";
 import { workOnIssueCommand } from "./commands/work_on_issue.ts";
 import { staleWorkflowDetectorCommand } from "./commands/stale_workflow_detector.ts";
-import { batchApiCommand } from "./commands/batch_api.ts";
 import { selfHealSummaryCommand } from "./commands/self_heal_summary.ts";
 import { analyseFailedOnceCommand } from "./commands/analyse_failed_once.ts";
 import { clearWorkerGateLabelsCommand } from "./commands/clear_worker_gate_labels.ts";
@@ -189,6 +183,8 @@ import { checkMermaidCommand } from "./commands/check_mermaid.ts";
 import { checkMarkdownlintCommand } from "./commands/check_markdownlint.ts";
 import { checkResurrectedFilesCommand } from "./commands/check_resurrected_files.ts";
 import { notifyAuditFailureCommand } from "./commands/notify_audit_failure.ts";
+import { advisoryQualifyCommand } from "./commands/advisory_qualify.ts";
+import { advisoryTrackCommand } from "./commands/advisory_track.ts";
 import { purgeStaleWorkflowIssuesCommand } from "./commands/purge_stale_workflow_issues.ts";
 import { sweepHeartbeatCommentsCommand } from "./commands/sweep_heartbeat_comments.ts";
 import { sweepDriftCommand } from "./commands/sweep_drift.ts";
@@ -388,7 +384,6 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(executeClaudePhaseCommand);
   registry.register(workOnIssueCommand);
   registry.register(staleWorkflowDetectorCommand);
-  registry.register(batchApiCommand);
   registry.register(selfHealSummaryCommand);
   registry.register(analyseFailedOnceCommand);
   registry.register(clearWorkerGateLabelsCommand);
@@ -396,6 +391,8 @@ export function createDefaultRegistry(): CommandRegistry {
   registry.register(callbackConformanceCommand);
   registry.register(checkMermaidCommand);
   registry.register(notifyAuditFailureCommand);
+  registry.register(advisoryQualifyCommand);
+  registry.register(advisoryTrackCommand);
   registry.register(checkMarkdownlintCommand);
   registry.register(checkResurrectedFilesCommand);
   registry.register(purgeStaleWorkflowIssuesCommand);
@@ -568,10 +565,6 @@ export async function main(args: string[] = Deno.args): Promise<void> {
     // Wire the suppression author allowlist from the trusted-author list —
     // unconfigured, the suppression gate fails closed (Issue #3941).
     setSuppressionAuthorAllowlist(config.allowedAuthors ?? []);
-    // One pinned alert while the agent provider refuses requests (Issue #2613).
-    installProviderOutageAlerter(
-      createProviderOutageAlerter({ ghFn: runGhCommand }),
-    );
     // Only validate config for commands that need it
     const configOptionalCommands = [
       "version",
@@ -643,6 +636,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "check-mermaid",
       "check-markdownlint",
       "notify-audit-failure",
+      "advisory-qualify",
+      "advisory-track",
       "diagnose",
       "backlog-report",
       "green-gate-report",
@@ -785,6 +780,8 @@ export async function main(args: string[] = Deno.args): Promise<void> {
       "check-mermaid",
       "check-markdownlint",
       "notify-audit-failure",
+      "advisory-qualify",
+      "advisory-track",
       "diagnose",
       "backlog-report",
       "green-gate-report",

@@ -3,8 +3,22 @@ export function strictRefreshFixture(
   repo = "owner/repo",
   base = "main",
   author = "VibeCoderST",
+  options: {
+    overlap?: boolean;
+    /** The PR's head commit and branch, to match a real trial origin. */
+    head?: string;
+    headRefName?: string;
+    /**
+     * The files the compare API lists for `head...base` (what the base
+     * delivered) and `base...head` (the branch's own); overrides `overlap`.
+     */
+    compare?: { delivered: string[]; branch: string[] };
+    /** The base branch's commit; default is the fixture's own `c` commit. */
+    baseSha?: string;
+  } = {},
 ) {
-  const head = "a".repeat(40);
+  const head = options.head ?? "a".repeat(40);
+  const baseSha = options.baseSha ?? "c".repeat(40);
   const state = {
     decision: "APPROVED",
     conclusion: "success",
@@ -48,6 +62,7 @@ export function strictRefreshFixture(
         state: "OPEN",
         isDraft: false,
         baseRefName: base,
+        headRefName: options.headRefName ?? "feature",
         headRefOid: head,
         autoMergeRequest: {},
         reviewDecision: state.decision,
@@ -90,6 +105,22 @@ export function strictRefreshFixture(
       if (state.refusal) throw new Error(state.refusal);
       return "{}";
     }
+    // Issue #5691: the delivered-fix check compares the head commit with the base commit. By default
+    // the branch and base change no files, so every PR is independent of the
+    // base; with `overlap` both directions change the same file, as the real
+    // `--jq` filter would print it. Only compares with `--jq` list files.
+    if (
+      args[0] === "api" && /\/compare\//.test(endpoint) && args.includes("--jq")
+    ) {
+      const delivered = endpoint.includes(`/compare/${head}...`);
+      return JSON.stringify(
+        options.compare
+          ? (delivered ? options.compare.delivered : options.compare.branch)
+          : options.overlap
+          ? ["lib/x.ts"]
+          : [],
+      );
+    }
     if (endpoint.includes("/pulls?state=all")) return "1\n";
     if (endpoint.includes("/pulls/")) {
       state.mergeReads++;
@@ -100,12 +131,12 @@ export function strictRefreshFixture(
           ? "e".repeat(40)
           : "b".repeat(40),
         head: { sha: head },
-        base: { ref: base, sha: "c".repeat(40) },
+        base: { ref: base, sha: baseSha },
       });
     }
     if (endpoint.includes("/git/commits/")) {
       return JSON.stringify({
-        parents: [{ sha: "c".repeat(40) }, { sha: head }],
+        parents: [{ sha: baseSha }, { sha: head }],
       });
     }
     if (endpoint.includes("/rules/branches/")) {
@@ -126,7 +157,10 @@ export function strictRefreshFixture(
       });
     }
     if (endpoint.includes("/branches/")) {
-      return JSON.stringify({ protection: state.protection });
+      return JSON.stringify({
+        protection: state.protection,
+        commit: { sha: baseSha },
+      });
     }
     if (endpoint.includes("/check-runs?")) {
       return JSON.stringify([{
@@ -145,5 +179,5 @@ export function strictRefreshFixture(
     }
     throw new Error(`Unexpected refresh command: ${args.join(" ")}`);
   };
-  return { gh, state, calls, comments, head };
+  return { gh, state, calls, comments, head, baseSha };
 }

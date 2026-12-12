@@ -72,13 +72,15 @@ Until those steps are complete, the requirement stays off by design. The
 surrounding controls already close most of the workflow-tampering chain:
 `.github/CODEOWNERS` names the human repository admins as owners of
 `/.github/` (workflows, actions and CI scripts) and `/infra/rulesets/`, so
-they are asked to review those paths. Code-owner review is deliberately
-**not required**: the fleet reviewer App approves (it cannot be a code
-owner), and the reviewer decides whether a PR that removes or loosens tests
-still keeps meaningful regression protection: an unjustified removal is sent
-back with a request for changes, and only an unclear product contract (or an
-explicit per-repo override) is held for the owner — the trade is recorded as
-residual risk R14 in
+they are asked to review those paths. On this repository code-owner review
+is required (`infra/rulesets/main.json`, Issue #5676), so those owners must
+also approve a PR that touches those paths. On the other fleet repositories
+it is deliberately **not required**: the fleet reviewer App approves (it
+cannot be a code owner), and the reviewer decides whether a PR that removes
+or loosens tests still keeps meaningful regression protection: an
+unjustified removal is sent back with a request for changes, and only an
+unclear product contract (or an explicit per-repo override) is held for the
+owner — the trade there is recorded as residual risk R14 in
 [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md). The default
 branch carries required status checks plus the direct-merge wall
 documented in [docs/MERGE.md](docs/MERGE.md). Signed commits would add
@@ -209,7 +211,8 @@ themselves:
   skipped after it.
 - **One pinned SHA carries one version comment.** Actions are pinned to
   40-character commit SHAs with the tag recorded in a
-  leading `# owner/action@vX.Y.Z` comment. Annotating the same SHA
+  trailing same-line `# vX.Y.Z` comment (Dependabot rewrites only that one,
+  so a leading comment goes stale on the first bump). Annotating the same SHA
   `v6.0.0` in one workflow and `v6.0.2` in another destroys the only
   human-readable signal that makes SHA pinning auditable.
 

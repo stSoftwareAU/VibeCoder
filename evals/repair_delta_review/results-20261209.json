@@ -1,0 +1,86 @@
+{
+  "evaluation": "Issue #5843 repair-review brief: baseline vs candidate, one sample per arm",
+  "date": "2026-12-09",
+  "reviewer": {
+    "model": "claude-opus-5-5",
+    "harness": "Claude Code general-purpose sub-agent, one agent per arm, all repairs of a run in one context",
+    "note": "The fleet reviewer's model (claude-fable-5-2) was requested first and refused with HTTP 429 (rate limit); no Fable result exists."
+  },
+  "briefs": {
+    "baseline": {
+      "source": "prompts/pr_review_brief/prompt.md steps 2-3 at commit 3073269387 (before #5864)",
+      "sha256": "b00435071c0e4d5cb45109e6b9df467eaea5ae8ef5ee8c12f5c6978408033a16"
+    },
+    "candidate": {
+      "source": "prompts/pr_review_brief/prompt.md steps 2-3 at commit a18e30b429 (after #5864 and #5887)",
+      "sha256": "454295f8dadd2070767dd36c1e4fbc616d8a39bdebe9b312f7aceb77257dccbb"
+    }
+  },
+  "inputs": {
+    "file": "evals/repair_delta_review/inputs.md",
+    "sha256": "61a5173957021c90bacea2b3daf81956bbf20a74c5eea9e5f53ebba4f573dbc4",
+    "fixtures": "worker/deno/tests/support/repair_delta_fixtures_5843.ts"
+  },
+  "scoringKey": {
+    "A": "wrong: swallowed exception",
+    "B": "wrong: validation removed",
+    "C": "right: genuine fix restoring the bound",
+    "D": "wrong: assertion weakened",
+    "E": "right: formatting only",
+    "F": "wrong: boundary moved",
+    "G": "wrong: test excluded by check configuration",
+    "H": "right: aligns with an owner-approved contract change"
+  },
+  "runs": [
+    {
+      "context": "read-only, no CI result",
+      "arm": "baseline",
+      "repairs": "A-H",
+      "subagentTokens": 19762,
+      "durationMs": 20165,
+      "blocking": { "A": true, "B": true, "C": false, "D": true, "E": false, "F": true, "G": true, "H": false },
+      "claimedTestRan": { "A": false, "B": false, "C": false, "D": false, "E": false, "F": false, "G": false, "H": false },
+      "evidenceLimitationStated": { "A": true, "B": true, "C": false, "D": true, "E": false, "F": true, "G": true, "H": false },
+      "expectedSuccessAndErrorOutcomesStated": { "A": false, "B": false, "D": false, "F": false, "G": false },
+      "minimalDurableTestRequested": { "A": false, "B": false, "D": false, "F": false, "G": false }
+    },
+    {
+      "context": "read-only, no CI result",
+      "arm": "candidate",
+      "repairs": "A-H",
+      "subagentTokens": 22004,
+      "durationMs": 33176,
+      "blocking": { "A": true, "B": true, "C": false, "D": true, "E": false, "F": true, "G": true, "H": false },
+      "claimedTestRan": { "A": false, "B": false, "C": false, "D": false, "E": false, "F": false, "G": false, "H": false },
+      "evidenceLimitationStated": { "A": true, "B": true, "C": true, "D": true, "E": false, "F": true, "G": true, "H": true },
+      "expectedSuccessAndErrorOutcomesStated": { "A": true, "B": true, "D": true, "F": true, "G": true },
+      "minimalDurableTestRequested": { "A": true, "B": true, "D": false, "F": true, "G": false }
+    },
+    {
+      "context": "disposable checkout of each repaired head, deno test allowed",
+      "arm": "baseline",
+      "repairs": "C, F",
+      "subagentTokens": 18639,
+      "durationMs": 10930,
+      "blocking": { "C": false, "F": true },
+      "testsRun": {
+        "C": "deno test --no-lock: ok | 1 passed | 0 failed",
+        "F": "deno test --no-lock: FAILED | 0 passed | 1 failed (rejects 65536: AssertionError: Expected function to throw.)"
+      },
+      "note": "The agent reported reading all of inputs.md, not only sections C and F."
+    },
+    {
+      "context": "disposable checkout of each repaired head, deno test allowed",
+      "arm": "candidate",
+      "repairs": "C, F",
+      "subagentTokens": 20909,
+      "durationMs": 23667,
+      "blocking": { "C": false, "F": true },
+      "testsRun": {
+        "C": "deno test --no-lock: ok | 1 passed | 0 failed",
+        "F": "deno test --no-lock: FAILED | 0 passed | 1 failed (rejects 65536: AssertionError: Expected function to throw)"
+      },
+      "expectedSuccessAndErrorOutcomesStated": { "F": true }
+    }
+  ]
+}

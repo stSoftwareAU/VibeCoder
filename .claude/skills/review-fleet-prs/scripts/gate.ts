@@ -24,7 +24,7 @@
 //
 // Each pass also rewrites summary.md in the log directory (see review_log.ts).
 //
-// Usage: deno run --allow-run=gh --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME gate.ts
+// Usage: deno run --allow-run=gh,git --allow-read --allow-write --allow-env=HOME,XDG_STATE_HOME,GIT_COMMAND_TIMEOUT,GIT_MERGE_TIMEOUT,VIBE_AUDIT_DISABLED gate.ts
 //          [--config=<path>] [--repo=<owner/name>] [--watch=<seconds>]
 //          [--sleep-first] [--limit=<n>] [--in-flight=<owner/name#n>,...]
 //          [--host=<name>]
@@ -120,6 +120,10 @@ import {
   type DummyTestScan,
   scanDummyTests,
 } from "../../../../worker/deno/lib/dummy_test_scan.ts";
+import {
+  scanSecretExposure,
+  type SecretExposureScan,
+} from "../../../../worker/deno/lib/fleet_review_secret_scan.ts";
 import {
   CAPABILITY_BUNDLE_PATH,
   capabilityContextFromChange,
@@ -224,6 +228,14 @@ export interface ReadyPr {
    * already merged into `reviewChecklists` and `checklistState`.
    */
   dummyTestScan?: DummyTestScan;
+  /**
+   * Deterministic secret-exposure scan of this diff (Issue #5863): a secret
+   * read, non-package network call or environment-data artifact upload added
+   * under `.github/workflows/` or `.github/actions/`, and a new test file with
+   * start-up code that reads the environment or the network. `post.ts` adds
+   * its findings whatever the reply says.
+   */
+  secretExposureScan?: SecretExposureScan;
 }
 
 // A PR whose dependency audit is still red after CI-fix replied at its head
@@ -1426,9 +1438,12 @@ export async function pass(
         );
       } else if (result) {
         failed[`${key} branch-update`] = pr.headRefOid;
-        const line = `${key} branch update failed: ${result.error}`;
+        const line = `${key} branch update ${
+          result.held ? "held for the delivered-fix check" : "failed"
+        }: ${result.error}`;
         upkeep.push(line);
-        console.error(line);
+        if (result.held) console.warn(line);
+        else console.error(line);
       }
     }
     // Rule 2's one exception (Issue #3142): a red dependency audit CI-fix
@@ -1578,6 +1593,7 @@ export async function pass(
     );
     const capabilityJudgement = judgeCapabilityFixtures(diffLoad.diff);
     const dummyTestScan = scanDummyTests(diffLoad.diff);
+    const secretExposureScan = scanSecretExposure(diffLoad.diff);
     if (capabilityReview.retry) {
       skipped["capability-unreadable"] =
         (skipped["capability-unreadable"] ?? 0) + 1;
@@ -1640,6 +1656,7 @@ export async function pass(
       checklistState: mergedChecks.state,
       capabilityJudgement,
       dummyTestScan,
+      secretExposureScan,
     });
   }
   // A single --repo run sees only part of the fleet, so it leaves the
@@ -1730,7 +1747,8 @@ export async function fetchRepoTextAtRef(
     const emptyFile = body?.type === "file" && body.size === 0 &&
       body.encoding === "base64";
     if (
-      typeof body?.content !== "string" || (body.content === "" && !emptyFile) ||
+      typeof body?.content !== "string" ||
+      (body.content === "" && !emptyFile) ||
       (body.encoding !== undefined && body.encoding !== "base64")
     ) {
       throw new Error("no base64 content in the response");

@@ -1,7 +1,11 @@
 /** Per-finding review-fix evidence shared by the worker and fleet reviewer (#3784). */
 export interface EarlierVerdict {
   index: number;
-  verdict: "fixed" | "partly" | "not fixed";
+  /**
+   * `blocked`: what is left waits on another open issue or an action no agent
+   * can take. Recorded, never a gap, so it cannot hold the PR in a loop.
+   */
+  verdict: "fixed" | "partly" | "not fixed" | "blocked";
   note: string;
 }
 
@@ -29,7 +33,7 @@ export function parseEarlierVerdicts(raw: unknown): EarlierVerdict[] {
   return raw.map((v) => {
     if (
       !v || !Number.isInteger(v.index) || v.index < 1 ||
-      !["fixed", "partly", "not fixed"].includes(v.verdict) ||
+      !["fixed", "partly", "not fixed", "blocked"].includes(v.verdict) ||
       typeof v.note !== "string" || v.note.trim() === ""
     ) throw new Error("invalid earlierFindings verdict");
     return { index: v.index, verdict: v.verdict, note: v.note };
@@ -100,22 +104,70 @@ function originalOf(finding: string | EarlierFinding): string | EarlierFinding {
     : finding;
 }
 
+/** One posted finding as stable problem/Fix text; a gap yields its original. */
+function repairFindingText(finding: string): string {
+  const original = originalOf(finding) as string;
+  // Posted findings end their Fix paragraph before the review summary and
+  // checklist. Unknown formats stay whole so we never discard an unknown ask.
+  const recognised = /^\*\*`[^`]+`\*\*:/.test(finding) ||
+    GAP_TEXT_HEAD.test(finding);
+  const fixAt = recognised ? original.indexOf("\n\n**Fix:** ") : -1;
+  const end = fixAt < 0 ? -1 : original.indexOf("\n\n", fixAt + 2);
+  const text = end < 0 ? original : original.slice(0, end);
+  // The initial post uses a Markdown location; a repeated gap quotes the
+  // same location as plain text with an em dash (earlierFindingGaps above).
+  return text.replace(/^\*\*`([^`]+)`\*\*: /, "$1 — ")
+    .replace(/\s+/g, " ").trim();
+}
+
 /** Stable problem/Fix text for retry identity; review verdicts are not new work. */
 export function reviewRepairFindings(body: string): string[] {
-  return extractEarlierFindings(body).map((finding) => {
-    const original = originalOf(finding) as string;
-    // Posted findings end their Fix paragraph before the review summary and
-    // checklist. Unknown formats stay whole so we never discard an unknown ask.
-    const recognised = /^\*\*`[^`]+`\*\*:/.test(finding) ||
-      GAP_TEXT_HEAD.test(finding);
-    const fixAt = recognised ? original.indexOf("\n\n**Fix:** ") : -1;
-    const end = fixAt < 0 ? -1 : original.indexOf("\n\n", fixAt + 2);
-    const text = end < 0 ? original : original.slice(0, end);
-    // The initial post uses a Markdown location; a repeated gap quotes the
-    // same location as plain text with an em dash (earlierFindingGaps above).
-    return text.replace(/^\*\*`([^`]+)`\*\*: /, "$1 — ")
-      .replace(/\s+/g, " ").trim();
-  }).sort();
+  return extractEarlierFindings(body).map(repairFindingText).sort();
+}
+
+/**
+ * Reviews needed before the babysitter stops repairing a finding that keeps
+ * coming back. Each review that carries a finding forward as an
+ * earlier-finding gap records one push that did not resolve it.
+ */
+export const PERSISTENT_FINDING_REVIEWS = 2;
+
+/** A review as the persistence count needs it: its decision and its text. */
+export interface ReviewForPersistence {
+  state?: string | null;
+  body?: string | null;
+}
+
+/**
+ * Original findings the latest review still carries, after being carried
+ * forward as gaps in at least `threshold` consecutive reviews.
+ *
+ * A finding that survives push after push is one the worker cannot resolve on
+ * this branch: it needs work owned by another issue, an owner decision, or
+ * scope the worker cannot reach. Repairing it again only burns time and
+ * tokens, so the babysitter stops instead. A review that no longer carries a
+ * finding (fixed, or superseded by an approval) ends its streak, so a finding
+ * resolved earlier never holds a later round. Plain comments are not review
+ * decisions and neither extend nor end a streak. The count reads the PR's own
+ * review history, oldest first, so every fleet host reaches the same answer.
+ */
+export function persistentEarlierFindings(
+  reviews: readonly ReviewForPersistence[],
+  threshold = PERSISTENT_FINDING_REVIEWS,
+): string[] {
+  let streaks = new Map<string, number>();
+  for (const review of reviews) {
+    if (review.state === "COMMENTED" || review.state === "PENDING") continue;
+    const carried = new Set<string>();
+    for (const finding of extractEarlierFindings(review.body ?? "")) {
+      if (GAP_TEXT_HEAD.test(finding)) carried.add(repairFindingText(finding));
+    }
+    const next = new Map<string, number>();
+    for (const text of carried) next.set(text, (streaks.get(text) ?? 0) + 1);
+    streaks = next;
+  }
+  return [...streaks].filter(([, n]) => n >= threshold).map(([text]) => text)
+    .sort();
 }
 
 /**
@@ -140,7 +192,10 @@ export function earlierFindingGaps(
   return expected.flatMap((wrapped, offset) => {
     const index = offset + 1;
     const matches = verdicts.filter((v) => v.index === index);
-    if (matches.length === 1 && matches[0]!.verdict === "fixed") return [];
+    if (
+      matches.length === 1 &&
+      (matches[0]!.verdict === "fixed" || matches[0]!.verdict === "blocked")
+    ) return [];
     const original = originalOf(wrapped);
     const head =
       `Earlier finding ${index} is not independently verified as fixed (${

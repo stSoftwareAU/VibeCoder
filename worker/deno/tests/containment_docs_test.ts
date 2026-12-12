@@ -335,7 +335,7 @@ const EGRESS_DENIAL_MARKER = (() => {
   return sample.slice(0, sample.indexOf("docs.example"));
 })();
 
-Deno.test("CONTAINMENT.md documents the egress proxy as the one outbound proxy #3699 will extend", async () => {
+Deno.test("CONTAINMENT.md documents the egress proxy as the one outbound proxy a credential broker would extend", async () => {
   const body = docSection(
     await readRepoDoc("docs/CONTAINMENT.md"),
     "Egress proxy",
@@ -411,16 +411,16 @@ Deno.test("CONTAINMENT.md's egress proxy section names a module that exists", as
   assert(info.isFile, `"${EGRESS_PROXY_DOC_PATH}" must be a file`);
 });
 
-Deno.test("CONTAINMENT.md describes #3699 as planned, not delivered", async () => {
+Deno.test("CONTAINMENT.md describes #3699 as closed without delivering the broker", async () => {
   const body = docSection(
     await readRepoDoc("docs/CONTAINMENT.md"),
     "Egress proxy",
   );
   assertPins(body, [
-    "#3699 will extend this proxy through this seam",
-    "not yet delivered",
+    "#3699 planned to extend this proxy through this seam",
+    "closed without delivering it",
     "no second outbound proxy",
-    "seam #3699's credential broker will attach to",
+    "seam a credential broker would attach to",
   ]);
   assert(
     !flat(body).includes("#3699 extends this proxy"),
@@ -434,9 +434,9 @@ Deno.test("CONTAINMENT.md's egress proxy section says which refusals get a 403 a
     "Egress proxy",
   );
   assertPins(body, [
-    "Every refusal except `idle-timeout` is also answered with HTTP `403`",
-    "An `idle-timeout` refusal closes the socket without a 403",
-    "Idle before the upstream is dialled gets the `idle-timeout` line and no 403",
+    "Every refusal is also answered with HTTP `403`",
+    "logged with an `[EGRESS_IDLE]` line, not a refusal",
+    "Idle before the upstream is dialled gets an `[EGRESS_IDLE]` line and no 403",
     "An idle established tunnel is closed on both ends with no log line",
     "A route that takes a client after `200` owns that connection, so this idle guard does not bound it",
     "the proxy dials nothing for a route",
@@ -444,13 +444,10 @@ Deno.test("CONTAINMENT.md's egress proxy section says which refusals get a 403 a
   const rows = tableRows(body).filter((cells) => cells[0] !== "Reason class");
   assert(rows.length > 0, "the egress-proxy section must carry a reason table");
   for (const cells of rows) {
-    const expected = cells[0] === "`idle-timeout`"
-      ? "no, the socket is closed"
-      : "yes";
     assertEquals(
       cells[2],
-      expected,
-      `the 403 column for ${cells[0]} must read "${expected}"`,
+      "yes",
+      `the 403 column for ${cells[0]} must read "yes"`,
     );
   }
 });

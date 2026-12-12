@@ -22,6 +22,7 @@ import { checkMergedTree } from "../lib/milestone_merge_gate.ts";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   CARGO_BUILD_SKIPPED_FOR_MERGE,
+  type CargoBuildHold,
   deferralSkipsCargoForMerge,
   enableInFlightHostDiskGate,
   enforceEphemeralCargoBudget,
@@ -31,8 +32,10 @@ import {
   heavyBuildAdmission,
   type HeavyBuildDiskReading,
   judgeHostDiskForBuild,
+  newCargoBuildHold,
   parkInFlightBuild,
   registerHeavyBuildDiskProbe,
+  releaseCargoBuildHold,
   releaseCheckoutTargetDirs,
 } from "../lib/heavy_build_gate.ts";
 import { cargoTargetDirForCheckout } from "../lib/ephemeral_build_cache.ts";
@@ -705,6 +708,97 @@ Deno.test("syncMilestoneBranches - a host above its floor syncs as before, then 
   assert(result.ok);
   assertEquals(synced.length, 1);
   assertEquals(released, ["stSoftwareAU/GRQ-AutoTrader"]);
+});
+
+Deno.test("syncMilestoneBranches - the headroom the gate held stays held while the repository's sync runs, and frees when its pass ends (Issue #5797)", async () => {
+  const work = await Deno.makeTempDir({ prefix: "issue-5797-sweep-" });
+  const repoDir = `${work}/GRQ-AutoTrader`;
+  const other = `${work}/GRQ-Other`;
+  const holdOther = newCargoBuildHold(other);
+  const host = { gb: 84.5 };
+  const noCache = fakeRoot([]).deps;
+  // Bound as run_core_production_deps binds them: one hold per repository, taken
+  // by the gate and released when the repository's pass ends.
+  const repoHolds = new Map<string, CargoBuildHold>();
+  const suspended = Promise.withResolvers<void>();
+  const settle = Promise.withResolvers<void>();
+  enableInFlightHostDiskGate(true);
+  registerHeavyBuildDiskProbe(() =>
+    Promise.resolve(reading({ free: host.gb * GB }))
+  );
+  try {
+    for (const dir of [repoDir, other]) {
+      await Deno.mkdir(dir);
+      await Deno.writeTextFile(
+        `${dir}/Cargo.toml`,
+        '[package]\nname = "fixture"\n',
+      );
+    }
+    const synced: string[] = [];
+    const logs: string[] = [];
+    const sweep = syncMilestoneBranches(sweepDeps(
+      {
+        heavyBuildGateFn: (repo: string) => {
+          const path = `${work}/${repo.split("/")[1]}`;
+          let hold = repoHolds.get(repo);
+          if (hold === undefined) {
+            hold = newCargoBuildHold(path);
+            repoHolds.set(repo, hold);
+          }
+          return heavyBuildAdmission(path, noCache, { hold });
+        },
+        releaseBuildHoldFn: (repo: string) => {
+          const hold = repoHolds.get(repo);
+          if (hold !== undefined) releaseCargoBuildHold(hold);
+          repoHolds.delete(repo);
+        },
+        syncBranchFn: (_repo, milestoneBranch) => {
+          synced.push(milestoneBranch);
+          suspended.resolve();
+          return settle.promise.then(() => ({
+            ok: true as const,
+            value: { message: `Synced ${milestoneBranch}` },
+          }));
+        },
+      },
+      synced,
+      logs,
+    ));
+    try {
+      await Promise.race([
+        suspended.promise,
+        sweep.then(() => {
+          throw new Error("the sweep never reached the repository's sync");
+        }),
+      ]);
+      // 84.5 GB admitted the repository's build and held 25 GB; 83 − 25 = 58 < 71 GB.
+      host.gb = 83;
+      const parked = await parkInFlightBuild(other, noCache, undefined, {
+        hold: holdOther,
+      });
+      if (parked === null) {
+        throw new Error(
+          "expected the other lane parked during the repository's sync",
+        );
+      }
+      assertStringIncludes(parked, "held by 1 other admitted cargo build");
+    } finally {
+      settle.resolve();
+      await sweep;
+    }
+    // The repository's pass has ended: the other lane is admitted.
+    assertEquals(
+      await parkInFlightBuild(other, noCache, undefined, { hold: holdOther }),
+      null,
+      "the other lane is admitted once the repository's pass ends",
+    );
+    assertEquals(synced.length, 1, "the repository's sync ran once");
+  } finally {
+    releaseCargoBuildHold(holdOther);
+    enableInFlightHostDiskGate(false);
+    registerHeavyBuildDiskProbe(undefined);
+    await Deno.remove(work, { recursive: true });
+  }
 });
 
 Deno.test("syncMilestoneBranches - a level branch is not deferred: there is nothing to build", async () => {

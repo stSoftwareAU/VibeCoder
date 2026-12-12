@@ -1,4 +1,5 @@
 import { prBaseCompareRef } from "./git_push.ts";
+import { refusedLabelNames } from "./issue_filter.ts";
 import { agentTranscriptDir, agentTranscriptPath } from "./agent_transcript.ts";
 import { createScheduledTranscriptScan } from "./agent_transcript_scan.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -43,6 +44,7 @@ import {
   releaseMilestoneSyncClaim,
 } from "./milestone_sync_claim.ts";
 import { drainConflictingPrs } from "./merge_conflict_drain.ts";
+import { readConflictReviewHold } from "./merge_conflict_review_hold.ts";
 import {
   announceDeferralStreak,
   readConflictDeferrals,
@@ -135,7 +137,9 @@ import {
   updateBranchRefreshRefusals,
 } from "./branch_refresh_refusal_streak.ts";
 import { checkPrBaseIntegrity } from "./pr_base_integrity.ts";
+import { requestDeliveredFixCheckedRefresh } from "./delivered_fix_refresh.ts";
 import { requestReadyBranchUpdate } from "./required_branch_checks_4613.ts";
+import { fetchDeliveredFixOverlap } from "./delivered_fix_overlap.ts";
 import { readPrLiveState } from "./pr_live_state.ts";
 import { TimelineCache } from "./timeline_cache.ts";
 import { TimelineBatchRegistry } from "./timeline_batch_registry.ts";
@@ -148,6 +152,10 @@ import { reconcileAlreadyLandedFailure, workOnIssue } from "./issue_worker.ts";
 import { createDefaultDeps, type WorkerDeps } from "./issue_worker_wiring.ts";
 import { fetchIssueData, type IssueData } from "./issue_data.ts";
 import { buildImplementationCommentContext } from "./implementation_comments.ts";
+import {
+  fetchIntentRevalidation,
+  trustedOwnerCommentBodies,
+} from "./intent_revalidation.ts";
 import { fetchMilestoneParentDirection } from "./owner_direction.ts";
 import { observeUntrustedIssueImages } from "./issue_content_trust_filter.ts";
 import { stripDiscoveryLabelsOnEscalation } from "./escalation_cleanup.ts";
@@ -238,7 +246,7 @@ import {
   ensureLaneWorktree,
   PR_BRANCH_UPDATE_LANE_ID,
 } from "./lane_worktree.ts";
-import { updatePrBranch } from "./git_pull.ts";
+import { trialMergeDeliveredFixCheck, updatePrBranch } from "./git_pull.ts";
 import { runGitCommand } from "./git_timeout.ts";
 import {
   assertSafeGitRef,
@@ -254,6 +262,7 @@ import {
   getRepoNice,
 } from "./repo_config.ts";
 import { fetchAllIssues } from "./issue_query.ts";
+import { collectDeployedPrerequisites } from "./dependency_landed.ts";
 import {
   createRepoPollCadence,
   formatRepoPollCadenceLine,
@@ -359,6 +368,7 @@ import {
   writeRateLimitSignal,
 } from "./rate_limit_signal.ts";
 import { isHostRateLimitPauseActive } from "./provider_quota_scope.ts";
+import { latestAutomaticProviderAvailability } from "./provider_auto_state.ts";
 import { fallbackPolicyFromWorkerConfig } from "./provider_fallback_policy.ts";
 import {
   deriveIdleReason,
@@ -568,9 +578,12 @@ import {
   ReservationSightings,
 } from "./host_disk_reservations.ts";
 import {
+  type CargoBuildHold,
   cargoClaimDeferredRepos,
+  finishCargoBuildHold,
   heavyBuildAdmission,
   hostDiskLaunchStopReason,
+  newCargoBuildHold,
   readHostDiskReservationsForProbe,
   registerHeavyBuildDiskProbe,
   releaseCheckoutTargetDirs,
@@ -811,6 +824,8 @@ export interface ProductionDepsOptions {
   autoMergeGhCommandFn?: (args: string[]) => Promise<string>;
   /** GitHub runner for the blocking-PR stall pass and its guarded refresh. */
   stallRepairGhCommandFn?: (args: string[]) => Promise<string>;
+  /** GitHub runner for the PR branch-update lane. */
+  branchUpdateGhCommandFn?: (args: string[]) => Promise<string>;
   /** Stall-pass seam for exercising production repair wiring. */
   stallRepairPassFn?: typeof runStallRepairPass;
 
@@ -1459,6 +1474,12 @@ export async function createProductionRunCoreDeps(
     // Issue #2955: an open, fleet-authored diagnostic issue backs the
     // repository off on every host, not only the one that filed it.
     fleetDiagnostics: {
+      policy: fastFailurePolicy,
+      fleetAuthors: resolveFleetMaintenanceAuthorSet({
+        githubUser,
+        fleetPrAuthors: config.fleetPrAuthors,
+        serviceAccounts: config.serviceAccounts,
+      }),
       owners: () => ownersOfRepos(config.repos ?? []),
       // A wiring test's `idleDetectGhCommandFn` stub answers the fleet-wide
       // diagnostic read too, so no unit test spawns a real `gh search`.
@@ -1509,7 +1530,9 @@ export async function createProductionRunCoreDeps(
     // diagnostic issue (Issue #2956).
     const decision = await recordRepoFastFailureTally({
       repo,
+      phase: outcome.phase,
       failedIssueNumber: issueNumber,
+      fleetAuthors: fastFailureOptions.fleetDiagnostics?.fleetAuthors,
       reason: `${outcome.phase} after ${outcome.elapsedSeconds}s: ${
         state.lastDetail ?? outcome.message
       }`,
@@ -2368,7 +2391,7 @@ export async function createProductionRunCoreDeps(
       trimRefused: hostDisk.workVolumeTrimRefused,
       ...reservations,
     };
-  });
+  }, workerLogDir);
   // Built once so a non-fault probe warning is reported once per directory,
   // not once per cycle (Issue #3179).
   const checkRootFs = createRootFilesystemCheck({
@@ -3208,8 +3231,12 @@ export async function createProductionRunCoreDeps(
     // -- Priority 1.6: Update PR branches (Issue #1280) --
     async updateOpenPrBranches() {
       try {
+        const gh = options.branchUpdateGhCommandFn ?? runGhCommand;
         const getDefaultBranch = async (repo: string): Promise<string> => {
-          const branchResult = await getRepoDefaultBranch(repo);
+          const branchResult = await getRepoDefaultBranch(
+            repo,
+            options.branchUpdateGhCommandFn,
+          );
           if (branchResult.ok) return branchResult.value;
           return "main"; // allow-hardcoded-branch — fallback after dynamic detection
         };
@@ -3229,7 +3256,7 @@ export async function createProductionRunCoreDeps(
                 repo,
                 issueCache,
                 50,
-                runGhCommand,
+                gh,
               );
               // Worker PRs by body marker (not author) so identity changes
               // don't orphan existing PRs, plus the bot PRs this host has
@@ -3239,8 +3266,15 @@ export async function createProductionRunCoreDeps(
                 repo,
                 prs,
                 githubUser,
+                fleetAuthors: [
+                  githubUser,
+                  ...resolveEffectiveFleetPrAuthors(
+                    config.fleetPrAuthors,
+                    config.serviceAccounts,
+                  ),
+                ],
                 fetchCommitAuthorLogins: (prRepo, prNumber) =>
-                  fetchPrCommitAuthorLogins(prRepo, prNumber, runGhCommand),
+                  fetchPrCommitAuthorLogins(prRepo, prNumber, gh),
                 log: (message: string) => logger.warn(message),
               });
             } catch {
@@ -3252,7 +3286,7 @@ export async function createProductionRunCoreDeps(
             baseBranch: string,
             headBranch: string,
           ): Promise<number> => {
-            const output = await runGhCommand([
+            const output = await gh([
               "api",
               `repos/${repo}/compare/${baseBranch}...${headBranch}`,
               "--jq",
@@ -3262,12 +3296,12 @@ export async function createProductionRunCoreDeps(
           },
           // Issue #4424: a base behind a merge queue is not updated for
           // being behind — the queue tests the PR against its future head.
-          isMergeQueueBase: makeIsMergeQueueBase(runGhCommand),
+          isMergeQueueBase: makeIsMergeQueueBase(gh),
           getMergeableStatus: async (
             repo: string,
             prNumber: number,
           ): Promise<string> => {
-            const output = await runGhCommand([
+            const output = await gh([
               "pr",
               "view",
               String(prNumber),
@@ -3295,7 +3329,7 @@ export async function createProductionRunCoreDeps(
                 // Issue #470: orients the ahead/behind comparison.
                 headRefName: pr.headRefName,
               })),
-              runGhCommand,
+              gh,
               issueCache,
             );
             if (!result.ok) {
@@ -3338,25 +3372,37 @@ export async function createProductionRunCoreDeps(
           baseRefreshCounterDir: workDir,
           logger,
           workerId,
+          ...(options.branchUpdateGhCommandFn
+            ? {
+              acquireLock: (lockOptions) =>
+                acquireBranchUpdateLock({
+                  ...lockOptions,
+                  ghCommandFn: gh,
+                  authorOptions: { fleetAuthors: maintenanceAuthors },
+                }),
+              releaseLock: (lockOptions) =>
+                releaseBranchUpdateLock({ ...lockOptions, ghCommandFn: gh }),
+            }
+            : {}),
           // Issue #335: count consecutive failures per (repo, branch) so a
           // branch that can never be updated is escalated once instead of
           // retried at WARNING on every cycle.
           failureStreak: {
             statePath: prBranchFailureStatePath(workDir),
             cycleId: resolveRunId(),
-            ghFn: (args: string[]) => runGhCommand(args),
+            ghFn: (args: string[]) => gh(args),
           },
           // Issue #386: re-check the PR is still open at the point of the
           // push. A PR that merged inside the scan→push window is a no-op,
           // not the `(stale info)` push failure it used to be reported as.
-          getPrState: makeGhPrStateFetcher(runGhCommand),
+          getPrState: makeGhPrStateFetcher(gh),
           // Issue #4613: plain behind updates use GitHub's guarded refresh
           // request and shared per-base owner; conflicts still use repair.
           requestReadyRefresh: (repo, prNumber, base) =>
             requestReadyBranchUpdate(
               repo,
               prNumber,
-              runGhCommand,
+              gh,
               base,
               undefined,
               undefined,
@@ -3364,6 +3410,24 @@ export async function createProductionRunCoreDeps(
               "branch-update-loop",
               workDir,
             ),
+          // Issue #5691: a behind PR overlapping a fix the base delivered (or
+          // uncheckable) must pass a local, no-push trial merge checked by
+          // the delivered-fix guard before update-branch runs.
+          deliveredFixOverlap: (repo, base, head) =>
+            fetchDeliveredFixOverlap(repo, base, head, gh),
+          trialMergeDeliveredFixCheck: async (
+            { repoPath, branchName, baseBranch },
+          ) => {
+            const verdict = await trialMergeDeliveredFixCheck(
+              branchName,
+              baseBranch,
+              { cwd: repoPath },
+            );
+            // Issue #394: leave the lane's worktree detached, as
+            // performBranchUpdate does.
+            await detachLaneWorktreeHead(repoPath);
+            return verdict;
+          },
           // Issue #394: this lane works in its **own** worktree, never in the
           // shared `${WORK_DIR}/<repo>` clone. `setupRepo` opens with
           // `reset --hard` + `clean -fd` + `checkout <default>`, so running it
@@ -3615,6 +3679,17 @@ export async function createProductionRunCoreDeps(
         // merge push.
         prLiveState: (conflict) =>
           readPrLiveState(conflict.repo, conflict.prNumber, runGhCommand),
+        // Issue #5697: a sent-back PR waits for the review repair, which merges
+        // the base and answers the findings in one push.
+        reviewHold: (conflict) =>
+          readConflictReviewHold(conflict.repo, conflict.prNumber, {
+            githubUser,
+            isAuthorisedCommenter: (author) =>
+              isAuthorisedCommenter(author, authorisedCommenters),
+            trustedReviewBots: config.trustedReviewBots ?? [],
+            gh: runGhCommand,
+            logger,
+          }),
         resolve: async (conflict, budget) => {
           const repoSetupResult = await setupRepo(conflict.repo, workDir);
           if (!repoSetupResult.success) {
@@ -3933,17 +4008,15 @@ export async function createProductionRunCoreDeps(
             nowSeconds: () => Math.floor(Date.now() / 1000),
             // Runs under the pass's lease on this repository.
             syncBranch: async (target) => {
-              const result = await requestReadyBranchUpdate(
-                target.repo,
-                target.prNumber,
-                options.stallRepairGhCommandFn ?? runGhCommand,
-                target.baseRefName,
-                undefined,
-                undefined,
-                { fleetAuthors: maintenanceAuthors },
-                "merge-block-repair",
-                workDir,
-              );
+              const result = await requestDeliveredFixCheckedRefresh({
+                repo: target.repo,
+                prNumber: target.prNumber,
+                gh: options.stallRepairGhCommandFn ?? runGhCommand,
+                expectedBase: target.baseRefName,
+                authorOptions: { fleetAuthors: maintenanceAuthors },
+                source: "merge-block-repair",
+                counterDir: workDir,
+              });
               return result.ok
                 ? { ok: true, value: "GitHub branch refresh requested" }
                 : result;
@@ -4063,17 +4136,15 @@ export async function createProductionRunCoreDeps(
         // and per-base ownership with the other updater lanes.
         updateBranchFn: (repo, prNumber, base) =>
           base
-            ? requestReadyBranchUpdate(
+            ? requestDeliveredFixCheckedRefresh({
               repo,
               prNumber,
               gh,
-              base,
-              undefined,
-              undefined,
-              { fleetAuthors: maintenanceAuthors },
-              "auto-merge-sweep",
-              workDir,
-            )
+              expectedBase: base,
+              authorOptions: { fleetAuthors: maintenanceAuthors },
+              source: "auto-merge-sweep",
+              counterDir: workDir,
+            })
             : Promise.resolve({
               ok: false,
               error: new Error("PR base is unknown"),
@@ -4244,6 +4315,12 @@ export async function createProductionRunCoreDeps(
           issueCache,
           {
             watermarkPath: mergedReconcileWatermarkPath(workDir),
+            // Reserve GitHub capacity for issue claims, including the first
+            // cycle before a previous quota reading exists. Rotate so a
+            // repeatedly held-back PR cannot starve other repos or PRs.
+            maxPullRequests: 20,
+            maxGhCalls: 100,
+            rotation: Math.floor(Date.now() / 3_600_000),
             // Issue #1770: a child reopened by a milestone roll-back stays
             // reopened. Only the fleet's own roll-back marker suppresses the
             // close, so the maintenance author set is what is trusted here.
@@ -4385,7 +4462,9 @@ export async function createProductionRunCoreDeps(
           config.serviceAccounts ?? [],
           config.repoConfig,
           maintenanceAuthors,
+          refusedLabelNames(config),
           issueCache,
+          (repo) => trustedAuthorsFor(config, repo),
         );
         return { ok: true, value: undefined };
       } catch (err) {
@@ -5424,6 +5503,20 @@ export async function createProductionRunCoreDeps(
         workerLogin: githubUser,
       });
 
+      // Issue #5690: runs on every claim, including a resumed WIP branch, so
+      // a resume revalidates against the current head.
+      const intentRevalidation = await fetchIntentRevalidation({
+        repo: issue.repo,
+        issueNumber: issue.issueNumber,
+        issueBody: issueData.body ?? "",
+        trustedComments: trustedOwnerCommentBodies(issueData.comments ?? [], {
+          allowedAuthors: config.allowedAuthors ?? [],
+          authorisedCommenters: config.authorisedCommenters ?? [],
+          workerLogin: githubUser,
+        }),
+        milestoneTitle: issue.milestoneTitle || issueData.milestoneTitle,
+      }, { gh: workerDeps.github.runGhCommand, logger });
+
       const ctx = {
         repo: issue.repo,
         issueNumber: issue.issueNumber,
@@ -5449,6 +5542,7 @@ export async function createProductionRunCoreDeps(
         deferTerminalRelease: true,
         milestoneTitle: issue.milestoneTitle || undefined,
         ...(parentOwnerDirection ? { parentOwnerDirection } : {}),
+        ...(intentRevalidation ? { intentRevalidation } : {}),
         config,
         // Issue #4254: bound the execute timeout by the cycle deadline.
         cycleDeadlineEpochMs,
@@ -5666,6 +5760,8 @@ export async function createProductionRunCoreDeps(
     async circuitBreakerGetSleepInterval() {
       return await circuitBreakerGetSleep(circuitBreakerConfig);
     },
+    providerAvailability: latestAutomaticProviderAvailability,
+
     async isRateLimitActive() {
       // Issue #1696: a Claude usage signal must not drain a host that
       // still has a healthy Codex (or other) provider.
@@ -5998,6 +6094,7 @@ export async function createProductionRunCoreDeps(
             category: outcome.category,
             elapsedSeconds: outcome.elapsedSeconds,
             message: outcome.message,
+            phase: outcome.phase,
             setupFault: isSetupFault({
               phase: outcome.phase,
               reason: outcome.message,
@@ -6770,6 +6867,11 @@ export async function createProductionRunCoreDeps(
         const perRepo = await Promise.all(
           repos.map(async (repo) => {
             const issues = await fetchAllIssues(repo, issueCache);
+            const deployedPrerequisites = await collectDeployedPrerequisites(
+              repo,
+              issues,
+              runGhCommand,
+            );
             // Issue #3526: read the repo's open PRs (through the shared
             // `prs_open_all` cache) so the census can exclude issues the
             // Priority 2 scan would refuse under getBlockingPRForIssue —
@@ -6918,6 +7020,7 @@ export async function createProductionRunCoreDeps(
                   .map((i) => i.number),
               ),
               openMilestones,
+              deployedPrerequisites,
               untrustedLabelIssues,
             };
           }),
@@ -7427,6 +7530,9 @@ async function syncMilestoneBranchesFn(
     log: bindLogger(logger),
   });
 
+  // Issue #5797: one hold per repository, taken by its pass's first gate call and
+  // released when that pass ends. Later gate calls in the same pass reuse it.
+  const repoBuildHolds = new Map<string, CargoBuildHold>();
   await syncMilestoneBranches({
     repos,
     ghCommandFn: runGhCommand,
@@ -7435,8 +7541,24 @@ async function syncMilestoneBranchesFn(
     // build and test; below the host floor it waits. The clone's ephemeral
     // target dirs go when the pass ends rather than at the relaunch. Issue
     // #4326: over the ephemeral cargo budget the sync lands without the build.
-    heavyBuildGateFn: (repo) =>
-      heavyBuildAdmission(`${workDir}/${repo.split("/")[1]}`),
+    // Issue #5797: an admitted sync holds its headroom until the repository's
+    // pass ends, so an agent admitted meanwhile does not count the same space.
+    heavyBuildGateFn: (repo) => {
+      const path = `${workDir}/${repo.split("/")[1]}`;
+      let hold = repoBuildHolds.get(repo);
+      if (hold === undefined) {
+        hold = newCargoBuildHold(path);
+        repoBuildHolds.set(repo, hold);
+      }
+      return heavyBuildAdmission(path, undefined, { hold });
+    },
+    releaseBuildHoldFn: async (repo) => {
+      const hold = repoBuildHolds.get(repo);
+      if (hold !== undefined) {
+        await finishCargoBuildHold(hold, (level, line) => logger[level](line));
+      }
+      repoBuildHolds.delete(repo);
+    },
     releaseBuildArtefactsFn: async (repo) => {
       if (!workVolumeTrimRefusedForLaunch()) return;
       const released = await releaseCheckoutTargetDirs(
@@ -7611,7 +7733,9 @@ async function checkAndHandleMilestoneCompletionsFn(
   serviceAccounts: string[],
   repoConfigs: Record<string, RepoConfig> | undefined,
   fleetAuthors: readonly string[],
+  refusedLabels: readonly string[],
   cache?: IssueCache,
+  trustedAuthorsForRepo?: (repo: string) => readonly string[],
 ): Promise<void> {
   const { checkAndHandleMilestoneCompletions } = await import(
     "./milestone_completion.ts"
@@ -7619,6 +7743,8 @@ async function checkAndHandleMilestoneCompletionsFn(
   const { getGithubUser } = await import("./claude_runner.ts");
   const result = await checkAndHandleMilestoneCompletions({
     repos,
+    refusedLabels,
+    trustedAuthorsForRepo,
     ghCommandFn: runGhCommand,
     defaultBranchFn: getRepoDefaultBranch,
     cache,

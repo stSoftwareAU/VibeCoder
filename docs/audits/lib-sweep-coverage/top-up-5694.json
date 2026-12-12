@@ -1,0 +1,12 @@
+{
+  "issue": 5694,
+  "chunk": "top-up-5694",
+  "title": "top-up: contract triage rule",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5694",
+  "definition": "module added for the CI-repair triage rule shared by the CI-fix prompt, the merge repair mode and the declined-rebase pass: contract_triage_rule.ts (#5694)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/contract_triage_rule.ts"
+  ],
+  "sweptAt": "f79b4bd71f95a1c4927ee9b64a018bc402b4e0be"
+}

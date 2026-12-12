@@ -805,10 +805,14 @@ Deno.test(
     });
     let scanReceived: { knownOpen: string[] } | undefined;
     const ciYml = [
+      "name: CI",
+      "on: { pull_request: { branches: [main, 'milestone/*'] } }",
+      "permissions: { contents: read }",
       "jobs:",
       "  build:",
       "    steps:",
       "      - uses: actions/checkout@v4",
+      "        with: { persist-credentials: false }",
     ].join("\n");
     const t = makeAuditTemplate({
       ghCommandFn: gh,
@@ -821,7 +825,7 @@ Deno.test(
           {
             path: ".github/workflows/ci.yml",
             rawText: ciYml,
-            parsed: null,
+            parsed: parseYaml(ciYml),
             kind: "workflow" as const,
           },
         ]),
@@ -1887,6 +1891,299 @@ Deno.test(
 );
 
 // ---------------------------------------------------------------------------
+// Native secret-exfiltration pre-filer (Issue #5863)
+// ---------------------------------------------------------------------------
+
+/** Shared template builder for the secret-exfiltration tests. */
+function makeSecretExfilTemplate(
+  gh: ReturnType<typeof makeGhStub>["gh"],
+  runLine: string,
+  parsedRun: string,
+  onScan?: (knownOpen: string[]) => void,
+) {
+  const ciYml = [
+    "name: CI",
+    "on: pull_request",
+    "permissions:",
+    "  contents: read",
+    "jobs:",
+    "  build:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    `      - run: ${runLine}`,
+  ].join("\n");
+  return makeAuditTemplate({
+    ghCommandFn: gh,
+    loadPromptFn: okPrompt,
+    ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+    checkLinterInCIFn: linterOk,
+    scanRunnerDeprecationsFn: () => Promise.resolve([]),
+    getDefaultBranchFn: branchMain,
+    readWorkflowFilesFn: () =>
+      Promise.resolve([
+        {
+          path: ".github/workflows/ci.yml",
+          rawText: ciYml,
+          parsed: {
+            name: "CI",
+            on: "pull_request",
+            permissions: { contents: "read" },
+            jobs: {
+              build: {
+                "runs-on": "ubuntu-latest",
+                steps: [{ run: parsedRun }],
+              },
+            },
+          },
+          kind: "workflow" as const,
+        },
+      ]),
+    runScanFn: (opts) => {
+      onScan?.([...opts.knownOpenFindingIds]);
+      return Promise.resolve({ ok: true, value: true });
+    },
+  });
+}
+
+Deno.test(
+  "runTask - secret-exfiltration pre-filer files a secret piped through base64",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [955],
+      knownOpen: [],
+      issueCreateNumbers: [955],
+    });
+    let knownOpen: string[] = [];
+    const cmd = 'echo "${{ secrets.T }}" | base64';
+    const t = makeSecretExfilTemplate(
+      gh,
+      `'${cmd}'`,
+      cmd,
+      (k) => knownOpen = k,
+    );
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assertEquals(creates.length, 1);
+    const c = creates[0]!;
+    assertStringIncludes(c.body, "<!-- finding-id: BP-SECRET-EXFIL-ci -->");
+    assert(c.labels.includes(GITHUB_ACTIONS_AUDIT_LABEL));
+    assert(c.labels.includes("severity:high"));
+    assert(knownOpen.includes("BP-SECRET-EXFIL-ci"));
+  },
+);
+
+Deno.test(
+  "runTask - secret-exfiltration pre-filer files nothing for a clean workflow",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [],
+      knownOpen: [],
+      issueCreateNumbers: [],
+    });
+    const t = makeSecretExfilTemplate(
+      gh,
+      "base64 dist/app.bin",
+      "base64 dist/app.bin",
+    );
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assertEquals(creates.length, 0);
+  },
+);
+
+Deno.test(
+  "runTask - secret-exfiltration pre-filer reports an unparseable workflow as not checked",
+  async () => {
+    const numbers = [956, 957, 958, 959, 960, 961, 962, 963];
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: numbers,
+      knownOpen: [],
+      issueCreateNumbers: [...numbers],
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () =>
+        Promise.resolve([
+          {
+            path: ".github/workflows/ci.yml",
+            rawText: "jobs: [\n  nothing\n",
+            parsed: null,
+            kind: "workflow" as const,
+          },
+        ]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    const exfil = creates.filter((c) =>
+      c.body.includes("<!-- finding-id: BP-SECRET-EXFIL-ci -->")
+    );
+    assertEquals(exfil.length, 1);
+    const c = exfil[0]!;
+    assertStringIncludes(
+      c.title,
+      "Workflow could not be parsed, so the secret-exfiltration check " +
+        "could not be run (`.github/workflows/ci.yml`)",
+    );
+    assertStringIncludes(c.body, "is not valid YAML");
+    assertStringIncludes(c.body, "check 27");
+    assertStringIncludes(c.body, "Fix the YAML syntax");
+    assert(!/rotate/i.test(c.title + c.body), c.body);
+    assert(!/exposes? secrets/i.test(c.title + c.body), c.title);
+    assert(c.labels.includes("severity:high"));
+  },
+);
+
+// ---------------------------------------------------------------------------
+// Native deploy-secret-environment pre-filer (Issue #5860)
+// ---------------------------------------------------------------------------
+
+/** A SHA-pinned `release.yml` publishing with a secret; optional environment. */
+function releaseWorkflow(withEnvironment: boolean) {
+  const rawText = [
+    "name: Release",
+    "on:",
+    "  push:",
+    "    branches: [main]",
+    "permissions:",
+    "  contents: read",
+    "jobs:",
+    "  publish:",
+    "    runs-on: ubuntu-latest",
+    ...(withEnvironment ? ["    environment: production"] : []),
+    "    steps:",
+    "      - run: npm publish",
+    "        env:",
+    "          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}",
+  ].join("\n");
+  const job: Record<string, unknown> = {
+    "runs-on": "ubuntu-latest",
+    ...(withEnvironment ? { environment: "production" } : {}),
+    steps: [
+      {
+        run: "npm publish",
+        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" },
+      },
+    ],
+  };
+  return {
+    path: ".github/workflows/release.yml",
+    rawText,
+    parsed: {
+      name: "Release",
+      on: { push: { branches: ["main"] } },
+      permissions: { contents: "read" },
+      jobs: { publish: job },
+    },
+    kind: "workflow" as const,
+  };
+}
+
+Deno.test(
+  "runTask - deploy-secret-environment pre-filer files a deploy job with no environment",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [960],
+      knownOpen: [],
+      issueCreateNumbers: [960],
+    });
+    let scanReceived: { knownOpen: string[] } | undefined;
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([releaseWorkflow(false)]),
+      runScanFn: (opts) => {
+        scanReceived = { knownOpen: [...opts.knownOpenFindingIds] };
+        return Promise.resolve({ ok: true, value: true });
+      },
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    const deployCreates = creates.filter((c) =>
+      c.body.includes("BP-DEPLOY-SECRET-ENV-release")
+    );
+    assertEquals(deployCreates.length, 1);
+    const c = deployCreates[0]!;
+    assertStringIncludes(
+      c.body,
+      "<!-- finding-id: BP-DEPLOY-SECRET-ENV-release -->",
+    );
+    assert(c.labels.includes(GITHUB_ACTIONS_AUDIT_LABEL));
+    assert(c.labels.includes("severity:high"));
+    assert(scanReceived !== undefined);
+    assert(scanReceived!.knownOpen.includes("BP-DEPLOY-SECRET-ENV-release"));
+  },
+);
+
+Deno.test(
+  "runTask - deploy-secret-environment pre-filer files nothing when the job names environment: production",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [],
+      knownOpen: [],
+      issueCreateNumbers: [],
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([releaseWorkflow(true)]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assert(!creates.some((c) => c.body.includes("BP-DEPLOY-SECRET-ENV")));
+  },
+);
+
+// ---------------------------------------------------------------------------
 // Native milestone-branch-filter pre-filer (Issue #3360)
 // ---------------------------------------------------------------------------
 
@@ -2496,10 +2793,14 @@ Deno.test(
       issueCreateNumbers: [], // must NOT be called
     });
     const ciYml = [
+      "name: CI",
+      "on: { pull_request: { branches: [main, 'milestone/*'] } }",
+      "permissions: { contents: read }",
       "jobs:",
       "  build:",
       "    steps:",
       "      - uses: actions/checkout@v4",
+      "        with: { persist-credentials: false }",
     ].join("\n");
     const t = makeAuditTemplate({
       ghCommandFn: gh,
@@ -2512,7 +2813,7 @@ Deno.test(
           {
             path: ".github/workflows/ci.yml",
             rawText: ciYml,
-            parsed: null,
+            parsed: parseYaml(ciYml),
             kind: "workflow" as const,
           },
         ]),
@@ -2877,6 +3178,91 @@ Deno.test(
 );
 
 Deno.test(
+  "runTask - release-age pre-filer files the native bypass and informs model dedup",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [970],
+      knownOpen: [],
+      issueCreateNumbers: [970],
+    });
+    let scanReceived: { knownOpen: string[] } | undefined;
+    // Scoped permissions, a milestone-covered filter, and no checkout /
+    // upload / third-party `uses:` keep the other pre-filers quiet, so the
+    // explicit zero-age override is the only finding.
+    const auditYml = [
+      "name: Audit",
+      "on:",
+      "  pull_request:",
+      "    branches: [main, 'milestone/*']",
+      "permissions:",
+      "  contents: read",
+      "jobs:",
+      "  audit:",
+      "    runs-on: ubuntu-latest",
+      "    steps:",
+      "      - run: deno outdated --update --min-dep-age=0",
+    ].join("\n");
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () =>
+        Promise.resolve([
+          {
+            path: ".github/workflows/audit.yml",
+            rawText: auditYml,
+            parsed: {
+              name: "Audit",
+              on: { pull_request: { branches: ["main", "milestone/*"] } },
+              permissions: { contents: "read" },
+              jobs: {
+                audit: {
+                  "runs-on": "ubuntu-latest",
+                  steps: [{ run: "deno outdated --update --min-dep-age=0" }],
+                },
+              },
+            },
+            kind: "workflow" as const,
+          },
+        ]),
+      runScanFn: (opts) => {
+        scanReceived = { knownOpen: [...opts.knownOpenFindingIds] };
+        return Promise.resolve({ ok: true, value: true });
+      },
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assertEquals(creates.length, 1);
+    const c = creates[0]!;
+    assertStringIncludes(
+      c.body,
+      "<!-- finding-id: BP-DEPENDENCY-AGE-",
+    );
+    assertStringIncludes(c.body, "eligible predecessor");
+    assertStringIncludes(c.body, "--min-dep-age=0");
+    assert(c.labels.includes(GITHUB_ACTIONS_AUDIT_LABEL));
+    assert(c.labels.includes("severity:medium"));
+    assert(!c.labels.some((l) => l.startsWith("lang:")));
+    // The pre-filed id is in Claude's known-open list so the LLM does not
+    // double-file it.
+    assert(scanReceived !== undefined);
+    assert(
+      scanReceived!.knownOpen.some((id) => id.startsWith("BP-DEPENDENCY-AGE-")),
+    );
+  },
+);
+
+Deno.test(
   "runTask - CI-install pre-filer leaves an exactly-pinned install alone",
   async () => {
     const { gh, creates } = makeGhStub({
@@ -3112,6 +3498,8 @@ Deno.test(
       issueCreateNumbers: [901, 902],
     });
     const { logger, records } = makeLogger();
+    const ciYml =
+      "name: CI\non: { pull_request: { branches: [Develop, 'milestone/*'] } }\npermissions: { contents: read }\njobs:\n  b:\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n        with: { persist-credentials: false }\n";
     const t = makeAuditTemplate({
       ghCommandFn: gh,
       loadPromptFn: okPrompt,
@@ -3121,9 +3509,8 @@ Deno.test(
       readWorkflowFilesFn: () =>
         Promise.resolve([{
           path: ".github/workflows/ci.yml",
-          rawText: "jobs:\n  b:\n    steps:\n      - uses: actions/checkout@" +
-            "3d3c42e5aac5ba805825da76410c181273ba90b1\n",
-          parsed: null,
+          rawText: ciYml,
+          parsed: parseYaml(ciYml),
           kind: "workflow" as const,
         }]),
       getDefaultBranchFn: () => Promise.resolve({ ok: true, value: "Develop" }),
@@ -3922,10 +4309,14 @@ Deno.test(
     });
     // `checkout@v4` is locked; `setup-node@v4` is a newly added, unlocked use.
     const ciYml = [
+      "name: CI",
+      "on: { pull_request: { branches: [main, 'milestone/*'] } }",
+      "permissions: { contents: read }",
       "jobs:",
       "  build:",
       "    steps:",
       "      - uses: actions/checkout@v4",
+      "        with: { persist-credentials: false }",
       "      - uses: actions/setup-node@v4",
     ].join("\n");
     const lock = parseActionsLockfile(LOCK_CHECKOUT_ONLY);
@@ -3941,7 +4332,7 @@ Deno.test(
           {
             path: ".github/workflows/ci.yml",
             rawText: ciYml,
-            parsed: null,
+            parsed: parseYaml(ciYml),
             kind: "workflow" as const,
           },
         ]),

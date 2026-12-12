@@ -74,8 +74,10 @@ import {
 } from "./git_issue_branches.ts";
 import { syncMilestoneBranchWithDefault } from "./git_pull.ts";
 import {
+  finishCargoBuildHold,
   type HeavyBuildAdmission,
   heavyBuildAdmission,
+  newCargoBuildHold,
 } from "./heavy_build_gate.ts";
 import { bindMilestoneConflictAgent } from "./milestone_conflict_agent_binding.ts";
 import { syncWithMergeOnlyBindings } from "./milestone_merge_only.ts";
@@ -816,89 +818,98 @@ export async function presyncMilestoneBranchForIssueRun(
     agentTimeoutMs: config.claudeTimeout * 1000,
   });
 
+  // Issue #5797: the merge's build holds its headroom under this sync's own hold,
+  // released on every path below, including a throw.
+  const buildHold = newCargoBuildHold(cwd);
   // One at a time per repository: the merge below resets and checks out the
   // shared clone, and two lanes can hold one repository since Issue #923.
-  return await serialisedPerRepo(repo, () =>
-    presyncMilestoneBranch({
-      repo,
-      milestoneBranch,
-      defaultBranch,
-      streakPath: milestoneSyncStreakPath(workDir),
-      grant,
-      nowMs,
-    }, {
-      // Issue #2824: a broken remote-tracking ref left over from a crash or a
-      // racing fetch must not defer this run for ever — repair it in place and
-      // retry the count once before giving up on it.
-      countBehind: () =>
-        countCommitsAheadRepairingBrokenRef(
-          `origin/${milestoneBranch}`,
-          `origin/${defaultBranch}`,
-          gitOptions,
-          {
-            countFn: countBehindFn,
-            gitFn,
-            log: (message: string) => logger.warn(message),
-          },
-        ),
-      defaultTipSha: () => readLocalDefaultTip(defaultBranch, cwd),
-      heavyBuildAdmission: args.heavyBuildAdmissionFn ??
-        (() => heavyBuildAdmission(cwd)),
-      milestoneTipSha: () =>
-        readRefSha(`origin/${milestoneBranch}`, gitOptions, gitFn),
-      ...(ghFn
-        ? {
-          reportConflict: (conflict: MilestoneSyncConflict) =>
-            escalateSyncConflict(
-              repo,
-              {
-                milestoneTitle,
-                // The report needs no milestone number: it comments where the
-                // sweep's own report goes, keyed on the branch.
-                milestoneNumber: 0,
-                milestoneBranch,
-                defaultBranch,
-              },
-              conflict,
-              ghFn,
-              bindLogger(logger),
-            ).then((report) => report.posted),
-          reportGateWedge: (entry, conflict, tipSha) =>
-            concludeGateRefusal(
-              entry,
-              { repo, milestoneTitle, milestoneBranch, defaultBranch },
-              conflict,
-              tipSha,
-              nowMs,
-              { ghCommandFn: ghFn, log: bindLogger(logger) },
-            ),
-        }
-        : {}),
-      syncBranch: (syncGrant) => {
-        // The ladder's last rung, bound exactly as the sweep binds it. It is
-        // both the real agent a merge-only attempt falls back to for a tree
-        // without a cargo build (Issue #4326) and the agent of an attempt that
-        // is not merge-only.
-        const agentFn = bindMilestoneConflictAgent({
-          repo,
-          grant: syncGrant,
-          config,
-          logger,
-          runAgent,
-        });
-        // Issue #4326: a merge-only attempt swaps in the gates and agent that
-        // land the merge without the repository's build for a cargo tree.
-        return syncWithMergeOnlyBindings({
-          syncFn,
-          milestoneBranch,
-          defaultBranch,
-          options: gitOptions,
-          repo,
-          mergeOnly: syncGrant.mergeOnly,
-          agentFn,
-          logger,
-        });
-      },
-      log: bindLogger(logger),
-    }));
+  try {
+    return await serialisedPerRepo(repo, () =>
+      presyncMilestoneBranch({
+        repo,
+        milestoneBranch,
+        defaultBranch,
+        streakPath: milestoneSyncStreakPath(workDir),
+        grant,
+        nowMs,
+      }, {
+        // Issue #2824: a broken remote-tracking ref left over from a crash or a
+        // racing fetch must not defer this run for ever — repair it in place and
+        // retry the count once before giving up on it.
+        countBehind: () =>
+          countCommitsAheadRepairingBrokenRef(
+            `origin/${milestoneBranch}`,
+            `origin/${defaultBranch}`,
+            gitOptions,
+            {
+              countFn: countBehindFn,
+              gitFn,
+              log: (message: string) => logger.warn(message),
+            },
+          ),
+        defaultTipSha: () => readLocalDefaultTip(defaultBranch, cwd),
+        heavyBuildAdmission: args.heavyBuildAdmissionFn ??
+          // Issue #5797: the merge's build holds its headroom until the sync ends.
+          (() => heavyBuildAdmission(cwd, undefined, { hold: buildHold })),
+        milestoneTipSha: () =>
+          readRefSha(`origin/${milestoneBranch}`, gitOptions, gitFn),
+        ...(ghFn
+          ? {
+            reportConflict: (conflict: MilestoneSyncConflict) =>
+              escalateSyncConflict(
+                repo,
+                {
+                  milestoneTitle,
+                  // The report needs no milestone number: it comments where the
+                  // sweep's own report goes, keyed on the branch.
+                  milestoneNumber: 0,
+                  milestoneBranch,
+                  defaultBranch,
+                },
+                conflict,
+                ghFn,
+                bindLogger(logger),
+              ).then((report) => report.posted),
+            reportGateWedge: (entry, conflict, tipSha) =>
+              concludeGateRefusal(
+                entry,
+                { repo, milestoneTitle, milestoneBranch, defaultBranch },
+                conflict,
+                tipSha,
+                nowMs,
+                { ghCommandFn: ghFn, log: bindLogger(logger) },
+              ),
+          }
+          : {}),
+        syncBranch: (syncGrant) => {
+          // The ladder's last rung, bound exactly as the sweep binds it. It is
+          // both the real agent a merge-only attempt falls back to for a tree
+          // without a cargo build (Issue #4326) and the agent of an attempt that
+          // is not merge-only.
+          const agentFn = bindMilestoneConflictAgent({
+            repo,
+            grant: syncGrant,
+            config,
+            logger,
+            runAgent,
+          });
+          // Issue #4326: a merge-only attempt swaps in the gates and agent that
+          // land the merge without the repository's build for a cargo tree.
+          return syncWithMergeOnlyBindings({
+            syncFn,
+            milestoneBranch,
+            defaultBranch,
+            options: gitOptions,
+            repo,
+            mergeOnly: syncGrant.mergeOnly,
+            agentFn,
+            logger,
+          });
+        },
+        log: bindLogger(logger),
+      }));
+  } finally {
+    // Issue #5797: the merge's build is over on every path, including a throw.
+    await finishCargoBuildHold(buildHold, (level, line) => logger[level](line));
+  }
 }

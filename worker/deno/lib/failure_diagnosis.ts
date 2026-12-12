@@ -12,6 +12,8 @@
 import { assertNever } from "./assert_never.ts";
 import { isWorkflowScopePushRefusal } from "./workflow_scope.ts";
 import { isRepoLevelMilestoneBranchRefusal } from "./milestone_branch_rejection.ts";
+import { TARGET_ROLES } from "./orchestration/types.ts";
+import { escapeRegExp } from "./regexp_escape.ts";
 import {
   type ExtensionTelemetry,
   formatTimeoutExtensionSummary,
@@ -127,6 +129,8 @@ export type FailureCategory =
    * short; the worker did not malfunction.
    */
   | "criteria_unmet"
+  /** Optional dependency selection or qualification refused the refreshed graph. */
+  | "dependency_selection"
   | "unknown";
 
 /** Clarity status — whether the issue was assessed for clarity before failure. */
@@ -163,6 +167,7 @@ export type CategoryDisplay =
   | "pre-push-gate"
   /** Issue #4146: the run did not meet every acceptance criterion. */
   | "criteria-unmet"
+  | "dependency-selection"
   | "unknown";
 
 /** Parsed diagnostic context for zero-output failures (Issue #533). */
@@ -298,12 +303,17 @@ export const PRE_PUSH_GATE_MARKER =
 export const CRITERIA_UNMET_GATE_MARKER =
   "the run did not meet every acceptance criterion";
 
+/** Quotes registry/resolver/scan causes without letting them select a category. */
+export const DEPENDENCY_SELECTION_GATE_MARKER =
+  "the dependency refresh did not pass the worker's selection gate";
+
 /** The failure categories a registered worker gate marker carries. */
 export type WorkerGateCategory =
   | "summary_incomplete"
   | "security_fix_gate"
   | "pre_push_gate"
-  | "criteria_unmet";
+  | "criteria_unmet"
+  | "dependency_selection";
 
 /** A worker-written gate marker and the failure category its refusal carries. */
 export interface WorkerGateMarker {
@@ -326,12 +336,19 @@ export interface WorkerGateMarker {
  *
  * `PRE_PUSH_LOOKUP_FAILED_MARKER` is deliberately NOT registered: it maps to
  * `push_failure` (infrastructure, retried in-run), not an agent outcome.
+ * `AGENT_GH_TOKEN_MINT_FAILED_MARKER` is likewise NOT registered: it maps to
+ * `internal_error` (a worker-side fault, retried in-process), not an agent
+ * outcome.
  */
 export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: SUMMARY_RULE_GATE_MARKER, category: "summary_incomplete" },
   { marker: SECURITY_FIX_GATE_MARKER, category: "security_fix_gate" },
   { marker: PRE_PUSH_GATE_MARKER, category: "pre_push_gate" },
   { marker: CRITERIA_UNMET_GATE_MARKER, category: "criteria_unmet" },
+  {
+    marker: DEPENDENCY_SELECTION_GATE_MARKER,
+    category: "dependency_selection",
+  },
 ];
 
 /** The gate category `message` opens with, or `null` when it opens with none. */
@@ -384,6 +401,38 @@ export const PRE_PUSH_LOOKUP_FAILED_MARKER =
   "Git push failed: the pre-push gate could not read the branch state";
 
 /**
+ * The worker-written head of the reason `runClaudeWithTimeout` returns when it
+ * refuses to start the agent because the per-run GitHub tokens could not be
+ * minted (Issue #5879). The reason quotes text the worker did not write
+ * (GitHub's response or the fetch error: `secondary rate limit`, `timed out`,
+ * `TypeError:`), so it is matched with {@link AGENT_GH_TOKEN_MINT_FAILED_RE}
+ * ahead of the free-text rules, which would otherwise make it a `rate_limit`
+ * or `timeout`. The agent never ran: it is an `internal_error` — a worker-side
+ * fault the in-process retry may clear (a GitHub 5xx or timeout) — not the
+ * issue's. It is NOT `token_scope`: that category means a missing `workflow`
+ * OAuth scope, which is never retried and records a 30-day per-host refusal
+ * and the fleet park.
+ */
+export const AGENT_GH_TOKEN_MINT_FAILED_MARKER =
+  "Refused to start the agent: [SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]";
+
+/**
+ * Matches a mint-refusal message in the form production actually classifies:
+ * the bare marker, or the marker behind the prefixes the orchestrator adds —
+ * `Claude execution failed: ` and, inside it, the optional
+ * `<role> call failed after N attempt(s): ` (the same shape as
+ * `CODEX_SAFETY_REFUSAL_RE` in `run_outcome_classifier.ts`, Issue #5879
+ * review). Anchored at the start, so the quoted cause cannot trigger it.
+ */
+export const AGENT_GH_TOKEN_MINT_FAILED_RE = new RegExp(
+  "^(?:Claude execution failed: " +
+    `(?:(?:${
+      TARGET_ROLES.join("|")
+    }) call failed after \\d{1,4} attempt\\(s\\): )?` +
+    `)?${escapeRegExp(AGENT_GH_TOKEN_MINT_FAILED_MARKER)}`,
+);
+
+/**
  * The worker-written head of a posted failure record: the `## …` heading line
  * followed by the `**Category:** \`…\`` line `markIssueAsFailedOnce` writes
  * straight after it. Anchored to the start of the
@@ -397,8 +446,7 @@ const WORKER_GATE_RECORD_HEAD_RE =
 
 /**
  * Whether a posted failure-record comment body records a worker gate refusal:
- * any {@link WORKER_GATE_MARKERS} category (summary, security-fix or pre-push
- * gate; Issues #3431, #3454, PR #3716; Issue #3735). The record embeds the
+ * any category registered in {@link WORKER_GATE_MARKERS}. The record embeds the
  * reason under a heading, so the gate marker is no longer at the start of the
  * body. The sweeps that re-classify posted bodies (`host_fault_release.ts`,
  * `milestone_branch_refusal_release.ts`) use this to leave such a record
@@ -471,8 +519,9 @@ export function buildScheduledReleaseReason(
  * Order matters: more specific patterns are checked before general ones.
  * The leading worker-written gate markers (every entry of
  * {@link WORKER_GATE_MARKERS}, Issues #3431, #3454 and PR #3716 review), then
- * {@link PRE_PUSH_LOOKUP_FAILED_MARKER}, are `startsWith` rules checked ahead
- * of every other rule.
+ * {@link PRE_PUSH_LOOKUP_FAILED_MARKER} and
+ * {@link AGENT_GH_TOKEN_MINT_FAILED_MARKER}, are `startsWith` rules checked
+ * ahead of every other rule.
  */
 export function detectFailureCategory(failureMessage: string): FailureCategory {
   if (!failureMessage) return "unknown";
@@ -493,6 +542,15 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
   // a timeout or rate limit the quoted git text happens to mention.
   if (failureMessage.startsWith(PRE_PUSH_LOOKUP_FAILED_MARKER)) {
     return "push_failure";
+  }
+
+  // The worker could not mint the agent's GitHub tokens: a worker-side fault
+  // retried in-process, never a rate limit or timeout the quoted cause
+  // happens to mention, nor the workflow-scope refusal (Issue #5879). The
+  // orchestrator prefixes the reason before classification, so the marker is
+  // matched with its optional prefixes, not a bare startsWith.
+  if (AGENT_GH_TOKEN_MINT_FAILED_RE.test(failureMessage)) {
+    return "internal_error";
   }
 
   // A scheduled release outranks every other pattern (Issue #424, parent
@@ -736,6 +794,7 @@ const VALID_FAILURE_CATEGORIES: ReadonlySet<string> = new Set<FailureCategory>([
   "security_fix_gate",
   "pre_push_gate",
   "criteria_unmet",
+  "dependency_selection",
   "unknown",
 ]);
 
@@ -883,6 +942,8 @@ export function getFailureCategoryDisplay(
       return "pre-push-gate";
     case "criteria_unmet":
       return "criteria-unmet";
+    case "dependency_selection":
+      return "dependency-selection";
     case "unknown":
       return "unknown";
     default:
@@ -1233,6 +1294,11 @@ export function getFailureDiagnosis(
 - No PR was raised and no follow-up issue was filed: the branch stays pushed, and the next run resumes it to finish the job
 - The normal retry and \`failed-once\` rules apply`;
 
+    case "dependency_selection":
+      return `- The optional dependency refresh did not pass selection or qualification
+- The recorded reason names the age, registry, resolver or scanner cause
+- The saved graph still requires the repository's quality and security checks`;
+
     case "evidence_missing":
       return `- The PR was blocked because screenshot evidence is required for UI changes
 - This is a process requirement, not related to issue complexity
@@ -1352,6 +1418,8 @@ export function getFailureDiagnosisOneliner(
     // refused the run and named each criterion (Issue #4146).
     case "criteria_unmet":
       return "The run did not meet every acceptance criterion — no PR was raised; the next run resumes the branch to finish the job.";
+    case "dependency_selection":
+      return "The optional dependency refresh did not qualify — see its recorded cause; the saved graph still requires the repository's checks.";
     case "internal_error":
       return "Likely cause: internal tooling or CLI error (not related to issue complexity).";
     case "unknown":

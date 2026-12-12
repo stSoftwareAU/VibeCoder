@@ -113,11 +113,13 @@ export function buildAuditFailureIssue(
     `## What to do\n\n` +
     `1. Reproduce locally: \`cd worker/deno && deno task audit\`.\n` +
     `2. Identify the advisory and the fixed version.\n` +
-    `3. Bump the dependency through Deno's own tooling ` +
-    `(\`deno update --minimum-dependency-age=24h\`), following the ` +
-    `emergency-override runbook in ` +
-    `\`docs/security-advisory-triage.md#emergency-dependency-override\` for ` +
-    `an actively-exploited advisory.\n` +
+    `3. Bump the dependency through Deno's own tooling (\`deno update\`, ` +
+    `which applies \`minimumDependencyAge\` from \`deno.json\`) to the ` +
+    `newest fixed release outside that window. When every fixed release is ` +
+    `still inside the window, keep the current version and track the ` +
+    `advisory: adopting one early needs a maintainer's explicit approval of ` +
+    `that exact package and version under the emergency-override runbook in ` +
+    `\`docs/security-advisory-triage.md#emergency-dependency-override\`.\n` +
     `4. Close this issue once the fix lands.\n\n` +
     `_Filed automatically by the scheduled dependency-audit workflow._\n`;
 
@@ -184,6 +186,13 @@ export interface NotifyAuditFailureOptions {
    * back to the advisory mode with a logged warning.
    */
   auditLogPath?: string;
+  /**
+   * Issue #5717: file only for an outage. When the audit log classifies as
+   * an advisory finding, file nothing — `advisory-track` tracks advisories
+   * per advisory. Outages and unclassifiable logs (no or unreadable log)
+   * still file, so a failure is never silent.
+   */
+  outageOnly?: boolean;
   /** Injectable log reader — defaults to `Deno.readTextFile`. */
   readTextFileFn?: (path: string) => Promise<string>;
   /** Injectable gh runner — defaults to the production retry wrapper. */
@@ -201,10 +210,12 @@ export interface NotifyAuditFailureResult {
   /**
    * `filed` — a new tracking issue was created.
    * `skipped` — a matching open tracking issue already exists.
+   * `not-applicable` — `outageOnly` was set and the failure is an advisory
+   *   finding, tracked per advisory by `advisory-track` (Issue #5717).
    * `error` — issue creation failed (the audit failure is still surfaced
    *   by the red CI run; only the convenience notification was lost).
    */
-  action: "filed" | "skipped" | "error";
+  action: "filed" | "skipped" | "not-applicable" | "error";
   /** Issue number of the filed or matched issue, when known. */
   issueNumber?: number;
   /** URL of the filed issue, when known. */
@@ -225,7 +236,10 @@ export async function notifyAuditFailure(
 ): Promise<NotifyAuditFailureResult> {
   const gh = opts.ghCommandFn ?? runGhCommand;
   const warn = opts.warnFn ?? ((message: string) => console.error(message));
-  const mode = await resolveFailureMode(opts, warn);
+  const { mode, classified } = await resolveFailureMode(opts, warn);
+  if (opts.outageOnly === true && classified && mode === "advisory") {
+    return { action: "not-applicable" };
+  }
   const issue = buildAuditFailureIssue(opts.ecosystem, opts.runUrl, mode);
 
   // 1. Idempotency — one open tracking issue per ecosystem at a time.
@@ -302,20 +316,20 @@ export async function notifyAuditFailure(
 async function resolveFailureMode(
   opts: NotifyAuditFailureOptions,
   warn: (message: string) => void,
-): Promise<AuditFailureMode> {
+): Promise<{ mode: AuditFailureMode; classified: boolean }> {
   const path = opts.auditLogPath?.trim() ?? "";
-  if (path === "") return "advisory";
+  if (path === "") return { mode: "advisory", classified: false };
 
   const read = opts.readTextFileFn ?? Deno.readTextFile;
   try {
-    return classifyAuditFailure(await read(path));
+    return { mode: classifyAuditFailure(await read(path)), classified: true };
   } catch (err) {
     const reason = err instanceof Error ? err.message : String(err);
     warn(
       `[audit-notify] could not read the audit log ${path}: ${reason} — ` +
         `filing the advisory-mode tracking issue`,
     );
-    return "advisory";
+    return { mode: "advisory", classified: false };
   }
 }
 

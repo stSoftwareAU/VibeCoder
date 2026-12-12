@@ -81,6 +81,12 @@ jobs:
     permissions:
       contents: read
 
+  advisory-qualification:
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    uses: ./.github/workflows/advisory-qualification.yml # zizmor: ignore[self-repository] — `$/` is rejected by actionlint; `./` is the documented self-repository syntax
+    permissions:
+      contents: read
+
   gate:
     needs:
       - validate-scripts
@@ -90,6 +96,7 @@ jobs:
       - semgrep
       - checkov
       - aws-emulator
+      - advisory-qualification
     # Always runs, so a cancelled or skipped dependency is judged, not skipped
     # past: the script treats anything but `success` as a closed gate.
     if: always()
@@ -99,8 +106,7 @@ jobs:
       contents: read
     steps:
       - name: Checkout code
-        # actions/checkout@v7.0.1
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 

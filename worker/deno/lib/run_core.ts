@@ -152,6 +152,10 @@ import {
   withWriteRepoAllowlistContext,
 } from "./write_repo_allowlist.ts";
 import {
+  createClaimedIssueGuardContext,
+  withClaimedIssueGuardContext,
+} from "./claimed_issue_guard.ts";
+import {
   getInaccessibleRepos,
   logRepoAccessOnce,
 } from "./monitored_repo_access.ts";
@@ -1202,7 +1206,9 @@ export interface RunCoreDeps {
    */
   gatherIssueClaimEvidence?: (
     issue: DiscoveredIssue,
-  ) => Promise<{ evidence: IssueClaimEvidence; lookupError?: string }>;
+  ) => Promise<
+    { evidence: IssueClaimEvidence; lookupError?: string; warning?: string }
+  >;
 
   /**
    * Record that the adaptive floor deferred an issue this cycle, and return
@@ -1362,6 +1368,12 @@ export interface RunCoreDeps {
    * Optional: absent — or configured without `callbacks.cycle` — is a no-op.
    */
   runCycleCallback?: (cycle: TerminalScanCycle) => Promise<void>;
+
+  /** Latest automatic-routing evidence; omitted when not using auto mode. */
+  providerAvailability?: () =>
+    | `candidate:${string}`
+    | "unavailable"
+    | undefined;
 
   /**
    * Report the hard-kill evidence files the launcher watchdog left behind
@@ -2813,7 +2825,13 @@ async function deferClaimForAdaptiveFloor(
   const hardCap = floor.hardCap;
   if (!hardCap) return false;
 
-  const { evidence, lookupError } = await deps.gatherIssueClaimEvidence(issue);
+  const { evidence, lookupError, warning } = await deps
+    .gatherIssueClaimEvidence(issue);
+  if (warning !== undefined) {
+    warnOf(deps)(
+      `Claim-evidence branch summary unread for ${issue.repo}#${issue.issueNumber}: ${warning}.`,
+    );
+  }
   if (lookupError !== undefined) {
     warnOf(deps)(
       `Claim-evidence lookup failed for ${issue.repo}#${issue.issueNumber}: ` +
@@ -2834,6 +2852,14 @@ async function deferClaimForAdaptiveFloor(
   if (decision.claim) {
     // The floor no longer defers this issue, so its starvation streak ends.
     await deps.clearAdaptiveFloorDeferral?.(key);
+    // Issue #5726: a claim with no floor at all is otherwise silent.
+    if (evidence.decomposeBeforeAgentCall) {
+      log(
+        `[adaptive-floor] ${key}: no adaptive floor — ${
+          decision.evidence.join("; ")
+        }`,
+      );
+    }
     return false;
   }
 
@@ -4498,7 +4524,12 @@ async function runSlot(
       // slots re-checking between claims would otherwise let a ceiling hit
       // during slot A's run go unnoticed by slot B's next claim. A tripped
       // guard drains the whole pool — running slots finish, nobody claims.
-      if (await slotPreClaimGuardTripped(slotId, deps, pool)) return;
+      const guard = await slotPreClaimGuard(slotId, deps, pool, endTime);
+      if (guard === "tripped") return;
+      // A burst cool-down was waited out (Issue #5743): re-run every check —
+      // the deadline, a drain a sibling started, and the guards themselves —
+      // before claiming.
+      if (guard === "waited") continue;
 
       // Memory-pressure ceiling (Issue #4179): when it has dropped below this
       // slot's index, the slot stops before its next claim — the pool shrinks
@@ -4872,36 +4903,46 @@ async function runSlot(
         // Every line written on behalf of this claim — the pool's own, the
         // issue phases, the agent's progress heartbeats — is attributed to
         // `[sN repo#issue]` (Issue #4181).
+        //
+        // Every claim also gets its OWN claimed-issue guard (Issue #5914): the
+        // guard bakes the agent's lifecycle-guarded claim into the gh shim and
+        // picks the run's write-token and git-credential target (Issue #5879).
+        // A shared guard let the second claim's seed overwrite the first's, and
+        // the first finisher's reset clear the sibling's claim.
         const outcome = await withWriteRepoAllowlistContext(
           createWriteRepoAllowlistContext(),
           () =>
-            runInSlotContext(
-              {
-                slotId,
-                repo: issue.repo,
-                issueNumber: issue.issueNumber,
-                // The run publishes the deadline it is working to (Issue
-                // #4297), including every progress extension, so the shutdown
-                // drain sees a legitimately extended run as in-flight rather
-                // than as a hang.
-                onRunDeadline: (deadline) => {
-                  pool.registry.noteRunDeadline(
-                    issue.repo,
-                    issue.milestoneTitle,
-                    deadline,
-                  );
-                },
-              },
+            withClaimedIssueGuardContext(
+              createClaimedIssueGuardContext(),
               () =>
-                runSlotIssue(
-                  slotId,
-                  issue,
-                  config,
-                  deps,
-                  tracker,
-                  endTime,
-                  pool,
-                  runStarted,
+                runInSlotContext(
+                  {
+                    slotId,
+                    repo: issue.repo,
+                    issueNumber: issue.issueNumber,
+                    // The run publishes the deadline it is working to (Issue
+                    // #4297), including every progress extension, so the shutdown
+                    // drain sees a legitimately extended run as in-flight rather
+                    // than as a hang.
+                    onRunDeadline: (deadline) => {
+                      pool.registry.noteRunDeadline(
+                        issue.repo,
+                        issue.milestoneTitle,
+                        deadline,
+                      );
+                    },
+                  },
+                  () =>
+                    runSlotIssue(
+                      slotId,
+                      issue,
+                      config,
+                      deps,
+                      tracker,
+                      endTime,
+                      pool,
+                      runStarted,
+                    ),
                 ),
             ),
         );
@@ -5043,14 +5084,22 @@ async function invalidateRepoIssueCache(
  *   and the cycle-level check pauses until reset, as for the serial loop.
  * - GitHub preflight: a limited API refuses the claim the same way.
  *
+ * - A GitHub secondary (burst) cool-down (Issue #5743) does not drain: the
+ *   slot waits out the named reset and re-checks. Only a spent hourly quota,
+ *   or a reset the cycle would not live to see, drains.
+ *
  * A guard that itself throws is reported and treated as "not tripped" — a
  * monitoring fault must not silently halt the fleet.
+ *
+ * @returns `tripped` when the pool must drain, `waited` when the slot waited
+ *   out a burst cool-down and must re-check before claiming, `clear` to claim
  */
-async function slotPreClaimGuardTripped(
+async function slotPreClaimGuard(
   slotId: string,
   deps: RunCoreDeps,
   pool: SlotPoolState,
-): Promise<boolean> {
+  endTime: number,
+): Promise<"clear" | "tripped" | "waited"> {
   try {
     if (deps.checkSpendCeiling) {
       const ceiling = await deps.checkSpendCeiling();
@@ -5064,7 +5113,7 @@ async function slotPreClaimGuardTripped(
         }
         pool.spendCeilingReached = true;
         pool.draining = true;
-        return true;
+        return "tripped";
       }
     }
     // Host disk (Issue #226): a host short of room must not start more
@@ -5082,7 +5131,7 @@ async function slotPreClaimGuardTripped(
         }
         pool.hostDiskLow = true;
         pool.draining = true;
-        return true;
+        return "tripped";
       }
     }
     // Work-volume fault (Issue #229): a broken filesystem under the clones
@@ -5098,10 +5147,24 @@ async function slotPreClaimGuardTripped(
         }
         pool.workVolumeFaulted = true;
         pool.draining = true;
-        return true;
+        return "tripped";
       }
     }
     if (await deps.isRateLimitActive()) {
+      // Issue #5743: a GitHub burst cool-down is a minute's pause, not the
+      // hour's quota — wait it out in the slot rather than drain the pool
+      // for the rest of the cycle.
+      const burstWaitSeconds = await burstCooldownWaitSeconds(deps, endTime);
+      if (burstWaitSeconds !== null) {
+        deps.log(
+          `[${slotId}] GitHub secondary (burst) cool-down — the hourly quota ` +
+            `is still available; waiting ${burstWaitSeconds}s for the reset, ` +
+            `then re-checking; the pool keeps claiming (Issue #5743).`,
+        );
+        await deps.sleep(burstWaitSeconds * 1000);
+        recordBlockedSlotSeconds("rate_limited", burstWaitSeconds);
+        return "waited";
+      }
       // Issue #925: a slot that stops here is blocked, not idle. Which
       // quota ran out matters — "no GitHub calls left" and "no model tokens
       // left" are different faults — so the signal's own kind
@@ -5116,7 +5179,7 @@ async function slotPreClaimGuardTripped(
         `[${slotId}] Rate limit signal active — no further claims; draining the pool.`,
       );
       pool.draining = true;
-      return true;
+      return "tripped";
     }
     const preflight = await deps.preflightGitHubRateLimit();
     if (preflight.rateLimited) {
@@ -5126,7 +5189,7 @@ async function slotPreClaimGuardTripped(
         `[${slotId}] GitHub preflight rate-limited (${preflight.message}) — draining the pool.`,
       );
       pool.draining = true;
-      return true;
+      return "tripped";
     }
   } catch (err) {
     deps.log(
@@ -5135,7 +5198,45 @@ async function slotPreClaimGuardTripped(
       }`,
     );
   }
-  return false;
+  return "clear";
+}
+
+/**
+ * How long a slot should wait out an active rate-limit signal instead of
+ * draining the pool, or null when it must drain (Issue #5743).
+ *
+ * A GitHub secondary (burst) cool-down writes the same signal as a spent
+ * hourly quota, with a reset about a minute out. Draining the pool for it
+ * stopped every claim for the rest of the cycle: GRQ-23 made no claims in an
+ * hour with 4,900 points left. The signal is waited out only when all three
+ * hold:
+ *
+ * - it is a GitHub signal, not a model usage limit;
+ * - its reset falls before the cycle's deadline;
+ * - the account still holds the hour's quota, by the same free probe and
+ *   threshold the Issue #1888 stale-latch check uses. A probe that cannot run
+ *   answers "drain", the behaviour before this change.
+ */
+async function burstCooldownWaitSeconds(
+  deps: RunCoreDeps,
+  endTime: number,
+): Promise<number | null> {
+  const kind = await deps.getRateLimitBlockKind?.() ?? "github";
+  if (kind !== "github") return null;
+  const remaining = await deps.getRateLimitRemainingSeconds();
+  if (remaining <= 0) return null;
+  if (deps.now() + remaining * 1000 >= endTime) return null;
+  if (!deps.readGraphqlQuota) return null;
+  let reading: { remaining: number } | null;
+  try {
+    reading = await deps.readGraphqlQuota();
+  } catch {
+    return null;
+  }
+  if (reading === null || reading.remaining < QUOTA_REOPENED_MIN_REMAINING) {
+    return null;
+  }
+  return remaining;
 }
 
 /** The pressure-derived slot ceiling, or the configured count when absent. */
@@ -6259,6 +6360,7 @@ export async function runCoreLoop(
   let hardKillsReported = false;
   /** Wall-clock the current scan cycle opened (Issue #1955). */
   let cycleStartedAtMs = startTime;
+  let cycleProviderHealthConfirmed: string | undefined;
   let cycleFleetStart = getFleetTelemetry(startTime);
   // Issue #2447: the reading captured at the end of the previous cycle, so
   // the end-of-cycle sleep can pace itself against how much of the window the
@@ -6283,9 +6385,19 @@ export async function runCoreLoop(
       now: deps.now,
     }, work);
 
-  const fireCycleCallback = (reason: CycleEndReason): Promise<void> => {
+  const fireCycleCallback = (
+    reason: CycleEndReason,
+    hostUsagePaused = false,
+  ): Promise<void> => {
     const finishedAt = deps.now();
+    const provider = deps.providerAvailability?.();
+    const providerAvailability = hostUsagePaused || provider === "unavailable"
+      ? "unavailable" as const
+      : (provider ?? "pinned") === cycleProviderHealthConfirmed
+      ? "available" as const
+      : undefined;
     return dispatchCycleCallback(deps, {
+      ...(providerAvailability === undefined ? {} : { providerAvailability }),
       startedAtEpochMs: cycleStartedAtMs,
       finishedAtEpochMs: finishedAt,
       issuesScanned: tracker.issuesScanned,
@@ -6661,6 +6773,7 @@ export async function runCoreLoop(
           deps.selectCyclePollRepos?.();
           tracker.resetScanProgress();
           cycleStartedAtMs = deps.now();
+          cycleProviderHealthConfirmed = undefined;
           cycleFleetStart = getFleetTelemetry(cycleStartedAtMs);
 
           // --- Hard-kill evidence (Issue #4254) ---
@@ -6855,6 +6968,14 @@ export async function runCoreLoop(
             const blockKind = signalKind === "usage"
               ? "usage_blocked" as const
               : "rate_limited" as const;
+            // A host-wide usage pause means no configured provider can take
+            // work. Publish before waiting, which may last the whole run.
+            if (
+              signalKind === "usage" ||
+              deps.providerAvailability?.() === "unavailable"
+            ) {
+              await fireCycleCallback("quota_paused", signalKind === "usage");
+            }
             const remaining = await deps.getRateLimitRemainingSeconds();
             if (remaining > 0) {
               const resetEpoch = Math.floor(deps.now() / 1000) + remaining;
@@ -7018,6 +7139,11 @@ export async function runCoreLoop(
               ? await probeHealthGateFallback(deps, config)
               : undefined;
             if (!fallbackId) {
+              // The preferred credential pool and every configured fallback
+              // have been exhausted or failed their health probe.
+              if (exitCode === 3) {
+                await fireCycleCallback("quota_paused", true);
+              }
               // Issue #2119: this is the one branch that knows every
               // configured provider is down. The mid-loop signal wait above
               // is provider-scoped, so with a fallback configured it let the
@@ -7150,6 +7276,8 @@ export async function runCoreLoop(
             );
           } else {
             lastHealthCheckPassed = true;
+            cycleProviderHealthConfirmed = deps.providerAvailability?.() ??
+              "pinned";
           }
 
           // Issue #345: fourth health condition — can this host still see its

@@ -73,7 +73,7 @@ useDefault = true
 # the key format for any issue number rather than one fixture value, so it does
 # not have to be revisited each time a new dedup key is asserted.
 [allowlist]
-description = "Synthetic secret fixtures in redaction and scrub-gate unit tests, plus non-secret dedupKey slugs (Issues #3203, #3636, #3648, #3705, #3707, #3942, #4196, #505, #1115, #1217, #1387, #1695, #1727, #5310, #5416)"
+description = "Synthetic secret fixtures in redaction and scrub-gate unit tests, plus non-secret dedupKey slugs (Issues #3203, #3636, #3648, #3705, #3707, #3942, #4196, #505, #1115, #1217, #1387, #1695, #1727, #5310, #5416, #5717)"
 regexTarget = "line"
 regexes = [
   # Issue #4767: exact synthetic test fixture in the PR commit history.
@@ -141,6 +141,13 @@ regexes = [
   # SECURITY.md and the PR summary quote the same synthetic `LABEL=abcdefgh1234`
   # example values in prose; match only a backtick-quoted mention of that value.
   '''`?(API_KEY|ADMIN_TOKEN)=abcdefgh1234`''',
+  # Issue #5717: the npm-audit template test first committed two public
+  # advisory identities (a GHSA id, package@version and install path) as
+  # `MINIMIST_KEY` / `LODASH_KEY`; the `*_KEY` names trip generic-api-key on
+  # the hyphenated ids. Range scans still see that commit. Match only those
+  # exact declarations (one spans two lines); other values in the file remain scanned.
+  '''^\s*const (MINIMIST|LODASH)_KEY =( "GHSA-(xvch-5gv4-984h minimist@1\.2\.5 at node_modules/minimist|35jh-r3h4-6jhm lodash@4\.17\.20 at node_modules/lodash)";)?\s*$''',
+  '''const MINIMIST_KEY =\s+"GHSA-xvch-5gv4-984h minimist@1\.2\.5 at node_modules/minimist";''',
 ]
 paths = [
   '''worker/deno/tests/secret_redaction_test\.ts''',

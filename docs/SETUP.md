@@ -355,6 +355,35 @@ audit-issue comment or close. Each line then counts `planned` instead of
 `applied` and lists the steps it `would apply`. A subcommand without a dry
 run refuses `--dry-run` rather than ignoring it and writing for real.
 
+**Finding repairs at run time.** A repository-admin finding uses the same
+hardener with the fleet token, scoped to its step. A review-count repair
+preserves merge methods, code-owner review, status checks, signatures and
+bypass actors. It completes only after reading the required value, including
+after a write. The setup-wide pass below still reconciles its broader policy.
+
+The repair planner reads complete ruleset lists and effective branch-rule
+pages (up to 20 pages of 30 for each), and blocks on incomplete or malformed
+responses. Failed reads keep the method, endpoint and id. A detail 404 triggers
+one refresh of the ruleset references and effective branch rules before a
+repair is planned. Organisation sources are read through
+`orgs/{org}/rulesets/{id}`, falling back to the repository's
+`repos/{owner}/{repo}/rulesets/{id}` read (which also serves inherited
+rulesets) when the organisation read is refused, and are never edited by a
+finding repair. When an
+inherited rule lacks the required approval, the planner can supplement it
+with repository-level protection; the existing token must authorise that
+write and a fresh observation must verify it. A 403/404
+alone leaves access or availability unknown; a fresh complete list can
+confirm a vanished id, and GitHub's explicit plan-limit message can identify
+unsupported rulesets on a read or write, even when a later diagnostic read
+succeeds or an earlier read has an ambiguous refusal. Inaccessible settings
+remain blocked. The setup-wide pass reads the same ruleset list, details and
+branch rules but keeps the Issue #2626 rule: a 404 on any of them is an absent
+surface, not a failed read. The finding's
+worker-authored blocker comment is reused while its fingerprint is unchanged
+and younger than seven days; changed read evidence, planned writes or token
+role allow a fresh decision. Historical comments remain after recovery.
+
 For each monitored repository, in order:
 
 1. **CODEOWNERS** — the default `.github/CODEOWNERS` writer runs against the
@@ -408,6 +437,41 @@ For each monitored repository, in order:
      or internal repository is not read, and its line says `private
      vulnerability reporting: skipped — available on public repositories
      only`;
+   - **immutable releases** are read (as an admin) on a repository that has
+     published a release, and only reported, never written (Issue #5677,
+     report-only first). A repository reading 404 or `"enabled": false` gets
+     a `skipped: immutable-releases: …` entry on its line whose detail names
+     the `gh release upload --clobber` conflict: an immutable release refuses
+     an asset added or replaced after publication, and
+     `.github/workflows/release-tag.yml` does that when a release exists
+     without its `tool-versions.json`, so resolve that branch before turning
+     the setting on. A repository with no release reads nothing, and a
+     repository already reporting `"enabled": true` also gets a read-only
+     report naming the upload conflict. Any other read error fails that
+     repository's line;
+   - a **`production` deployment Environment** (Issue #5860) on each
+     repository whose default-branch workflows deploy (a publish or release
+     job that reads a secret other than `GITHUB_TOKEN`). The Environment is
+     created, or restricted, so its deployment-branch policy allows only the
+     default branch: a branch push such as a `probe-*` branch can then no
+     longer read the Environment's secrets. No required reviewers and no wait
+     timer are ever added; an existing Environment's reviewers, wait timer and
+     admin-bypass setting are re-sent unchanged, so the write cannot reset
+     them. Any other
+     branch or tag policy is deleted. If GitHub refuses the default-branch
+     policy after an existing Environment was switched to custom policies,
+     its previous policy is put back, with its protection, and the failure
+     is reported, so default-branch deployments keep working. A job that deploys from a tag or
+     another branch with `environment: production` is refused once this
+     applies, because deployments run only from the default branch. A
+     repository that does not deploy reads nothing. **Owner step:** the
+     worker lists, by name only (it never reads a value), each secret the
+     deploy jobs use that still sits at repository or organisation level, as
+     a `skipped: deploy-secret-migration: Owner step: …` entry. Only the
+     owner holds the values: move each into the `production` Environment
+     (Settings, Environments, production), then delete the old repository or
+     organisation copy. An unreadable Environment or secret list fails that
+     repository's line;
    - the default branch requires **one approving review** (Issue #2680), so
      fleet PRs wait for the `/review-fleet-prs` skill or the owner instead of
      auto-merging unreviewed. A `pull_request` rule below one is raised in
@@ -422,8 +486,10 @@ For each monitored repository, in order:
      `skipped: default-branch-approval: direct-push branch (…)` for the
      owner to decide. Milestone branches never get one;
    - code-owner review is turned **off** in every repository ruleset
-     that requires it, found by each `pull_request` rule's `ruleset_id`,
-     never by name (Issue #2685), and never turned back on. The fleet
+     that requires it except VibeCoder's (whose committed
+     `infra/rulesets/main.json` requires it, Issue #5676, so harden leaves
+     it alone there), found by each `pull_request` rule's `ruleset_id`,
+     never by name (Issue #2685), and is never turned on. The fleet
      reviewer is a GitHub App, which cannot be a code owner, so its
      approval is the gate; CODEOWNERS only routes review requests (see
      residual risk R14 in [THREAT-MODEL.md](THREAT-MODEL.md)). An
@@ -1875,7 +1941,7 @@ re-run converges on the same state rather than piling up duplicates.
 | `verify-monitored-collaborator` | Repo-side, read-mostly. Verifies the worker account has push access on every monitored repository — triage alone lets it be assigned issues but not list collaborators or push a branch (Issue #1455); files (or updates) a precheck issue naming the push grant for any repository that fails, and warns when `service_accounts` is empty. | Yes, but it is the step that tells you access is wrong *before* the first run does. |
 | `branch-protection-sync` | Repo-side. Applies the worker's default-branch ruleset to every monitored repository; repositories whose default branch takes direct pushes, or that opted out, are skipped, and leftover classic branch protection is flagged for manual removal. | Yes — but without it merges are not gated the way a scripted setup leaves them. |
 | `copilot-review-mode` | Host-only. Asks whether `repo-settings-harden` turns Copilot code review on, off, or leaves it, stating that each review is billed, and records the answer as `copilot_code_review` in `.config.json`. Never prompts or writes without a terminal. | Yes — an unanswered host is `leave`, which changes nothing. |
-| `repo-settings-harden` | Repo-side. Hardens every monitored repository's GitHub settings, writing only what drifted: a read-only workflow token, SHA pinning, a `selected` action allow-list extended with what the workflows use and what the workflow-sync templates bring, secret scanning, CodeQL default setup and private vulnerability reporting on public repositories, one approving review on the default branch (skipped and reported on a direct-push branch), code-owner review once CODEOWNERS is on the default branch, and Copilot code review on or off as `copilot_code_review` says. See [Repository settings hardening](#repository-settings-hardening). | Yes — but the repositories stay open to the settings findings the weekly audit files. |
+| `repo-settings-harden` | Repo-side. Hardens every monitored repository's GitHub settings, writing only what drifted: a read-only workflow token, SHA pinning, a `selected` action allow-list extended with what the workflows use and what the workflow-sync templates bring, secret scanning, CodeQL default setup and private vulnerability reporting on public repositories, immutable releases reported but never changed, a `production` deployment Environment limited to default-branch deployments (created only on repositories that deploy, with the owner given a names-only secret-migration report), one approving review on the default branch (skipped and reported on a direct-push branch), code-owner review turned off (VibeCoder excepted, where its own ruleset requires it), and Copilot code review on or off as `copilot_code_review` says. See [Repository settings hardening](#repository-settings-hardening). | Yes — but the repositories stay open to the settings findings the weekly audit files. |
 | `backfill-idle-task-labels` | Repo-side. One-off back-fill of the `idle-task` label onto security-scan wrapper issues that predate the label. | Yes — a fresh setup has nothing to back-fill. |
 | `label-colour-reconcile` | Repo-side. Repaints fleet-managed labels whose colour drifted from the canonical table — the `severity:*` / `confidence:*` ramps, `security`, `lang:*` and the per-scan category labels. Only labels the table **names** are touched, and none are created; a label a human added is left as they set it. Supports `--dry-run`. | Yes — a fresh setup has nothing to reconcile; run it on a fleet that predates the canonical table. |
 | `hooks` | Installs the pre-commit hook and git exclude patterns into the VibeCoder checkout itself. Host-only. | No. |

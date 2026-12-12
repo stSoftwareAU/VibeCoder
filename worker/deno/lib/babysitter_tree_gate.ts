@@ -63,6 +63,19 @@ export function isGateInfrastructureResponse(response: string): boolean {
 }
 
 /**
+ * The gate's own reason for withholding READY, without the marker, bounded
+ * like the message `withholdReady` wrote, so a stored record keeps the cause
+ * (Issue #5700). Anchored at the start of the response only, never a substring
+ * match, so agent text that quotes the marker does not qualify.
+ */
+export function gateBlockedReason(response: string): string | null {
+  const prefix = `${BABYSITTER_GATE_BLOCKED_MARKER} ${BLOCKED_HEADLINE}: `;
+  if (!response.startsWith(prefix)) return null;
+  const reason = Array.from(response.slice(prefix.length));
+  return `${BLOCKED_HEADLINE}: ${reason.slice(0, MESSAGE_CHARS).join("")}`;
+}
+
+/**
  * The agent's own text with the gate marker defused. Only the gate may write
  * the marker, as the host reads its headline to tell an outage from a verdict,
  * so agent text never reaches a response with it intact (Issue #4930).
@@ -74,10 +87,17 @@ export function neutraliseGateMarker(text: string): string {
 /** The READY line the host looks for; never allowed in a withheld message. */
 const READY_LINE = "BABYSITTER_READY";
 
+/**
+ * The agent's split-out hand-off file (Issue #5896). The runner reads and
+ * removes it, so the gate must not count it as one of the agent's edits.
+ */
+export const SPLIT_OUT_REQUESTS_FILE = ".babysitter-split-out.json";
+
 /** The scratch files the agent may leave in the clone; they are not its edits. */
 const SCRATCH_PATHS: ReadonlySet<string> = new Set([
   ".babysitter-response",
   ".babysitter-pr-body",
+  SPLIT_OUT_REQUESTS_FILE,
 ]);
 
 /** Longest message written to a response or a log. */

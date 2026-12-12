@@ -49,6 +49,8 @@ import {
 import { postTestPolicy } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
 
 const SHA = "a".repeat(40);
+// The compare answer's merge base (Issue #5692); contents read there are base contents.
+const MERGE_BASE = "b".repeat(40);
 const REQUIRED = "Retries must run three times before the job is marked failed";
 const ISSUE_BODY =
   `Acceptance:\n- ${REQUIRED}.\n- The old two-retry default is gone.`;
@@ -100,6 +102,8 @@ const PR_VIEW = {
 };
 
 interface Fx {
+  // Files the compare answer lists (Issue #5692); default none.
+  compareFiles?: { filename: string; status: string }[];
   pr?: Record<string, unknown>;
   prError?: Error;
   issues?: Record<string, Record<string, unknown> | Error>;
@@ -195,6 +199,12 @@ function answer(args: string[], fx: Fx): string {
     if (v instanceof Error) throw v;
     return JSON.stringify(v);
   }
+  if (/^repos\/[^/]+\/[^/]+\/compare\//.test(endpoint)) {
+    return JSON.stringify({
+      merge_base: MERGE_BASE,
+      files: fx.compareFiles ?? [],
+    });
+  }
   const file = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)\?ref=(.+)$/.exec(
     endpoint,
   );
@@ -204,7 +214,7 @@ function answer(args: string[], fx: Fx): string {
     );
     const ref = decodeURIComponent(file[3]!);
     // A sha reads the head; anything else is a base branch name.
-    const contents = /^[0-9a-f]{40}$/.test(ref)
+    const contents = /^[0-9a-f]{40}$/.test(ref) && ref !== MERGE_BASE
       ? { ...DEFAULT_CONTENTS, ...fx.contents }
       : { ...DEFAULT_BASE, ...fx.base };
     const v = contents[path];
@@ -832,6 +842,114 @@ Deno.test("claim rule: a same-repo issue by a fleet worker is usable once a trus
     "closing",
   ]]);
   assertEquals(r.problems, []);
+});
+
+Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER association or a trusted login; it needs a non-fleet approval (Issue #5686)", async () => {
+  const asMember = (login: string) => ({
+    [ISSUE_KEY]: {
+      ...ISSUE_4733,
+      user: { login },
+      author_association: "MEMBER",
+    },
+  });
+  const fleetLabels = [
+    labelled("work-on", FLEET_AUTHOR, ADDED_AT),
+    {
+      event: "unlabeled",
+      label: { name: "work-on" },
+      actor: { login: FLEET_AUTHOR },
+      created_at: LATER,
+    },
+  ];
+
+  // (a) MEMBER association alone does not trust a fleet account's issue.
+  const byAssociation = await resolveGoverningIssues(
+    FLEET,
+    CLAIM,
+    fakeGh({ ...claimFx(fleetLabels), issues: asMember(FLEET_AUTHOR) }).runGh,
+  );
+  assertEquals(byAssociation.issues, []);
+  assert(
+    byAssociation.problems.some((p) => p.includes("not by a trusted author")),
+    JSON.stringify(byAssociation.problems),
+  );
+
+  // (b) A fleet login in trustedLogins does not trust it either (byLogin route).
+  const byLogin = await resolveGoverningIssues(
+    FLEET,
+    {
+      trustedLogins: ["nleck", FLEET_AUTHOR],
+      fleetWorkerLogins: [FLEET_AUTHOR],
+    },
+    fakeGh({ ...claimFx(fleetLabels), issues: asMember(FLEET_AUTHOR) }).runGh,
+  );
+  assertEquals(byLogin.issues, []);
+  assert(
+    byLogin.problems.some((p) => p.includes("not by a trusted author")),
+    JSON.stringify(byLogin.problems),
+  );
+
+  // (c) A non-fleet approval, a trusted login's top-priority, makes it usable.
+  const approved = await resolveGoverningIssues(
+    FLEET,
+    CLAIM,
+    fakeGh({
+      ...claimFx([labelled("top-priority", "nleck", ADDED_AT)], []),
+      issues: asMember(FLEET_AUTHOR),
+    }).runGh,
+  );
+  assertEquals(approved.issues.map((i) => `${i.repo}#${i.number}`), [
+    ISSUE_KEY,
+  ]);
+  assertEquals(approved.problems, []);
+
+  // (d) Control: a non-fleet member is still trusted by association.
+  const alice = await resolveGoverningIssues(
+    FLEET,
+    CLAIM,
+    fakeGh({ ...claimFx([]), issues: asMember("alice") }).runGh,
+  );
+  assertEquals(alice.issues.map((i) => `${i.repo}#${i.number}`), [ISSUE_KEY]);
+  assertEquals(alice.problems, []);
+
+  // (e) Cross-repo: a fleet account's OWNER issue is refused even when that
+  // login is trusted; a non-fleet login in the same position is usable.
+  const crossRepo = (login: string) => ({
+    pr: {
+      ...PR_VIEW,
+      closingIssuesReferences: [{
+        number: 3416,
+        repository: { name: "other", owner: { login: "stranger" } },
+      }],
+    },
+    issues: {
+      "stranger/other#3416": {
+        ...ISSUE_3416,
+        user: { login },
+        author_association: "OWNER",
+      },
+    },
+  });
+  const fleetOwner = await resolveGoverningIssues(
+    FLEET,
+    { trustedLogins: [FLEET_AUTHOR], fleetWorkerLogins: [FLEET_AUTHOR] },
+    fakeGh(crossRepo(FLEET_AUTHOR)).runGh,
+  );
+  assertEquals(fleetOwner.issues, []);
+  assert(
+    fleetOwner.problems.some((p) => p.includes("not by a trusted author")),
+    JSON.stringify(fleetOwner.problems),
+  );
+  const strangerOwner = await resolveGoverningIssues(
+    FLEET,
+    { trustedLogins: ["stranger"], fleetWorkerLogins: [FLEET_AUTHOR] },
+    fakeGh(crossRepo("stranger")).runGh,
+  );
+  assertEquals(
+    strangerOwner.issues.map((i) => `${i.repo}#${i.number}`),
+    ["stranger/other#3416"],
+  );
+  assertEquals(strangerOwner.problems, []);
 });
 
 Deno.test("claim rule: the worker's own branch issue is approved through assessTestChanges", async () => {
@@ -1880,15 +1998,22 @@ Deno.test("negative: a head commit id that is not 40 hex characters", async () =
 
 Deno.test("negative: a meaningful change with no note at all is sent back, not approved", async () => {
   const pr = { testChanges: { removed: [], edited: ["tests/retry_test.ts"] } };
-  const { result, calls } = await assess([], { pr });
+  const fx = {
+    compareFiles: [{ filename: "tests/retry_test.ts", status: "modified" }],
+  };
+  const { result, calls } = await assess([], { pr, fx });
   assertEquals(result.checked, true);
   assertEquals(result.approved, []);
   assertEquals(result.findings.length, 1);
   assertEquals(result.findings[0]!.file, "tests/retry_test.ts");
   assertFinding(result, "meaningful test change has no review note");
-  assertEquals(calls, []);
+  // Only the regression scan reads (compare and contents); no issue is resolved.
+  assertEquals(
+    calls.filter((c) => !/\/(compare|contents)\//.test(c[1] ?? "")),
+    [],
+  );
   // Legal: the same change with one valid note.
-  assertApproved((await assess([note()], { pr })).result);
+  assertApproved((await assess([note()], { pr, fx })).result);
 });
 
 Deno.test("negative: a meaningful change whose only note was malformed (no file) has no usable note", async () => {

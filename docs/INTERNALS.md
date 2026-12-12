@@ -443,6 +443,17 @@ bash `worker/run_core.sh` conductor. It sequences:
    before the exit cleanup; one that outlives it is abandoned and resumes on
    the next run.
 
+   Both remote branch sweeps (stale remote branch cleanup and the merged-PR
+   branch sweep, [branch_cleanup.ts](../worker/deno/lib/branch_cleanup.ts))
+   delete an `issue-*` branch only when its tip is still the head commit of one
+   of the merged PRs that used it
+   (`assessBranchStillAtMergedHead` in
+   [remote_branch_delete.ts](../worker/deno/lib/remote_branch_delete.ts)). An
+   issue that needs several PRs reuses its branch name, so a merged PR on the
+   name says nothing about the branch now: another host's run may have pushed
+   to it a minute ago. A branch that has moved on, or whose commits cannot be
+   read, is kept.
+
    The merged-PR issue sweep,
    `merged-pr-issue-sweep`
    ([merged_pr_issue_sweep.ts](../worker/deno/lib/merged_pr_issue_sweep.ts),
@@ -836,7 +847,16 @@ flowchart TD
   latch is a one-minute cool-down (or GitHub's `retry-after`, whichever is
   longer) instead of a hold until the hourly reset. Observed in production:
   the refusal arrived with 4,700 of 5,000 points untouched, and the old
-  latch idled the host for the rest of the hour.
+  latch idled the host for the rest of the hour. The issue slots draw the same
+  line (Issue #5743): a slot that meets the cool-down's signal at its pre-claim
+  guard waits out the reset and claims again, rather than draining the pool for
+  the cycle. Only a spent quota, or a reset past the cycle deadline, drains.
+- **At most four `gh` processes run at once (Issue #5743).** The chokepoint
+  queues any call beyond `MAX_CONCURRENT_GH_PROCESSES`, so a sweep that walks
+  every monitored repository, running beside the slots and the maintenance
+  lane, cannot put twenty calls on the wire in one second and trip the burst
+  limit. A queued call's timeout starts when its process does. `gh repo
+  clone`, a long git transfer rather than an API request, is not counted.
 - **The numbers are the account's, not the host's.** GitHub meters the
   primary quota per user, so `used` climbs when a sibling host on the same
   GitHub account spends. That is why the gate asks GitHub rather than
@@ -1021,21 +1041,14 @@ radius of unexpected exits:
 
 Implemented in Deno TypeScript.
 
-### 🚨 The provider-outage alert
+### 🚨 Provider outages and operational health
 
-When the agent provider refuses this account outright — a spent balance
-(HTTP 402, `BALANCE_EXHAUSTED_RE` in `agent_output.ts`) or a refused
-credential — every task fails the same way (Issue #2613).
-[provider_outage_alert.ts](../worker/deno/lib/provider_outage_alert.ts) keeps
-**one** open issue per provider in VibeCoder while that lasts. `claude_runner.ts`
-reports each run's outcome to the process-wide alerter installed in `mod.ts`.
-The first refusal files the alert, naming the provider, the error and the
-first-seen time. A later refusal edits it in place and keeps first-seen. The
-first run that succeeds closes it with a recovery comment. Dedup matches a
-`<!-- vibe-provider-outage provider="…" first-seen="…" -->` body marker that a
-fleet account authored, and a failed search files nothing. A 429/5xx or a
-routine subscription window never alerts, because those clear on their own
-and the usage-limit path already parks them.
+Provider authentication failures are operational health failures, not GitHub
+work items. Report them through the existing worker and babysitter health
+paths, with the provider and actionable reason in private logs. The runner
+records the structured outage for automatic provider routing; it does not
+create, edit or close GitHub issues for provider outages. Routine quota
+exhaustion remains a normal park, not a service failure.
 
 A spent balance is a **usage limit**, not a rate limit. It is parked and never
 walks the model ladder, and it charges no failure streak or repo back-off. A
@@ -1893,7 +1906,12 @@ run wall seconds` — against which four non-overlapping spans are booked:
   `.rate_limit_signal` file. Booked from the loop-level pauses, where the
   waiting actually happens; a slot that meets an active signal at its pre-claim
   guard drains the pool at once rather than waiting in the slot, and that stop
-  is counted per reason in `blocked_stops`.
+  is counted per reason in `blocked_stops`. The exception is a GitHub
+  secondary (burst) cool-down (Issue #5743): when the account still holds the
+  hour's quota and the reset falls before the cycle deadline, the slot waits
+  out the reset itself, books those seconds as `rate_limited`, and claims
+  again. Draining for a one-minute cool-down stopped every claim for the rest
+  of the hour.
 - **`idle`** — slot-seconds a live slot spent looking for work and not finding
   any, **per slot**. This is the number that must stay near zero, and the
   number that read as zero for 47 minutes.
@@ -3119,6 +3137,17 @@ sync paths above merge the target in and push with a plain push, so a PR under
 review keeps its commits and its review comments. A rejected plain push is a
 failure carrying git's stderr; it is never retried with force.
 
+**Revalidate intent at work start** (Issue #5690) — the sync points reconcile
+Git ancestry only, and a clean merge says nothing about whether the issue still
+asks for something the default branch now rules out. On every claim, fresh or a
+WIP resume, the worker hands the agent the intent revalidation record, and the
+agent classifies the issue as actionable, partially superseded, already
+satisfied or an unresolved contradiction, using the existing already-resolved
+marker, `## Blocked:` deferral and Essential Design Decisions record. There is
+no new human queue. An owner comment that names a listed commit is quoted
+beside it rather than treated as a clearance, because the worker cannot tell
+whether the commit supersedes the issue or the issue overrides the commit.
+
 **Protected branch safety** — `is_protected_branch()` prevents force-push on
 `main`, `master`, `develop`, `release`, `production`, `staging`, and
 `milestone/*` branches.
@@ -3489,7 +3518,10 @@ same push as the fix (owner rule 2026-11-03).
   `gateUnpushedCommits` gate runs on the merged result before the push; a
   block refuses the push with the gate's error and the merge commit stays
   local, unpushed. A conflict is aborted and the fix is pushed as before; the
-  conflict lane takes over. A gated head's milestone-fix branch is left alone,
+  conflict lane takes over. A clean merge that regresses a delivered fix (or
+  whose guard cannot run) is undone and treated the same way: the fix is
+  pushed without the base merged in (see
+  [Delivered-fix guard](#-delivered-fix-guard-delivered_fix_guardts)). A gated head's milestone-fix branch is left alone,
   because its PR targets the head, not the head's base. `prBaseForSync` supplies the base: the one the
   caller knows, else `gh pr view --json baseRefName`, else none.
 - **New PRs** are brought up to date by the PR-raise sync before the first
@@ -3524,10 +3556,16 @@ stays a non-resolver.
   nothing to restore to, so no pass runs — an extra CI run beats a lost branch.
 - **Success is measured, not claimed.** The branch is re-measured with
   `measureBranchDrift`; anything short of `behind === 0` is a failure, however
-  confidently the agent reported otherwise.
+  confidently the agent reported otherwise. Success also needs a clear
+  [delivered-fix guard](#-delivered-fix-guard-delivered_fix_guardts) run against
+  the pre-attempt tip.
 - **Every failure restores the pre-attempt tip** and hands the PR to the
   conflict ladder (`pr_merge_conflict_processor.ts`) with exactly one comment
-  naming the paths both sides changed.
+  naming the paths both sides changed. A regressed or unverified guard hands
+  off too, but its comment differs: the branch's stale tests and consumers must
+  be reconciled to the delivered behaviour, rather than saying the conflict
+  ladder owns it. Nothing holds the PR behind: GitHub's own `update-branch`
+  refresh is not checked by the guard.
 - **The PR is raised either way.** The pass never fails its caller; it only
   decides whether the PR is raised on a current head. An `unknown` currency
   outcome is untouched — it means the comparison could not be read, so there is
@@ -3542,14 +3580,200 @@ flowchart TD
     B -- yes --> A["one agent pass:<br/>merge origin/base in"]
     A --> M{"re-measured<br/>behind === 0?"}
     M -- no --> R["reset --hard to<br/>the pre-attempt tip"]
+    M -- yes --> G{"delivered-fix<br/>guard clear?"}
+    G -- "regressed or<br/>unverified" --> R
     R --> H
-    M -- yes --> OKC["PR raised on the<br/>updated head, no comment"]
-    H --> C["PR raised anyway<br/>+ one conflict comment;<br/>ladder owns it"]
+    G -- clear --> OKC["PR raised on the<br/>updated head, no comment"]
+    H --> C["PR raised anyway<br/>+ one hand-off comment<br/>(ladder, or a reconcile-the-branch<br/>note for a delivered-fix case)"]
     style H fill:#e9c46a,stroke:#b08968,color:#000
     style R fill:#e9c46a,stroke:#b08968,color:#000
     style C fill:#c1121f,stroke:#780000,color:#fff
     style OKC fill:#2d6a4f,stroke:#1b4332,color:#fff
 ```
+
+### 🧷 Delivered-fix guard (`delivered_fix_guard.ts`)
+
+A merge can be textually clean and still undo a fix the base delivered after a
+branch was cut or an issue was reviewed: a stale test expectation or an
+obsolete value comes back, a line the fix added disappears, or a declaration
+the fix added is duplicated by a clean merge. Labels and priority do not
+matter. `checkDeliveredFixes` compares the merged tree with what the trusted
+base tip changed since the branch's merge base with it (the
+"delivered fixes"). Prose, lockfiles and `docs/` are not checked. Issue #5691.
+
+- **`restores-obsolete-value`**: a numeric value of three or more integer
+  digits (`30_840`, `30,840` and `30840` are the same value), with a decimal
+  fraction read as part of the same value: `331.67` and `331.20` are different
+  values, `340.10` and `340.1` are the same, and a dotted run such as
+  `192.168.1.1` is not a number (Issue #5880). The value is the one the fix
+  removed from a delivered file and that the fix file's own text at the base
+  tip no longer contains, re-added by the result in a non-excluded file.
+  Comment-only lines
+  are excluded: a line starting `//`, `/*`, `*` (but not `* 30_840;`, a numeric
+  continuation), `# ` or a shebang `#!/`, `-- ` or `<!--`; `--flag`, `#field`,
+  `#[attr]` and `#![attr]` are code. Values of at least five digits, counting
+  a decimal fraction's digits, with at least four significant digits
+  (excluding trailing zeroes) are distinctive (Issue #5880);
+  other values require the same file, a restored line, or a shared identifier
+  directly bound to or compared with the value (`name = 502`,
+  `name: Type = 502`, `name === 502`, or a quoted JSON key `"name": 502`; a
+  quoted key counts only under the condition stated below), including a
+  binding wrapped across lines (`"name":` on one line and `502` on the next),
+  whether both lines changed or only the value did. A wrapped
+  binding counts only when it ends on the added value itself, with its key and
+  separator on the value's own line or on the result's immediately preceding
+  non-blank line (read from the unchanged lines around the hunk when that line
+  did not change); a comment line carries no key, and an equal value bound to
+  the name elsewhere in the hunk or its context never names the added one.
+  A quoted JSON key names a fix only when it comes from a removed line of a
+  file that is not recorded data: a key on a removed line of a recorded-data
+  file is a field name (`"volume"`, `"quantity"`), not the fix's binding, so it
+  never makes another recording's value a finding. Such a key still matches an
+  added line when the fix's source line bound the same name
+  (`TIMEOUT_MS = 5000` changed, `"TIMEOUT_MS": 5000` re-added in a `.json`
+  file): a recorded-data tree the base passes is refused there, and no other
+  recorded-data tree the base passes is. The wrapped-binding read applies to
+  every file type, not only JSON, so it also refuses non-data trees the base
+  passes: the base changes `export const TIMEOUT_MS = 5000;` to `8000`, and the
+  branch adds `export const TIMEOUT_MS =` above `5000;` in another TypeScript
+  file (or `timeout:` above `5000` in YAML) is now refused for that
+  non-distinctive value.
+  In a recorded-data file (`.json`, `.jsonl`, `.ndjson`, `.csv`, `.tsv`) a
+  distinctive value also needs one of those contract matches, because recorded
+  market or API data holds many numbers and a distinctive value recurs in it by
+  coincidence (Issue #5851). Member names unrelated code shares
+  (`status`, `code`, `value`, `length` and similar) do not tie a value to a fix.
+- **`stale-test-expectation`**: the same, where the re-adding file is a test
+  path.
+- **`drops-delivered-line`**: judged per diff hunk. A line the fix added, removed
+  by the result and not re-added anywhere, where the hunk either adds nothing
+  (a pure deletion) or puts back a line the fix removed. A hunk that rewrites the
+  delivered line into new code, or re-wraps it, is a reconciliation and is
+  not reported (the delivered text still occurs in the hunk's new text once
+  line breaks and indentation are collapsed). Comment-only lines are excluded.
+  A pure deletion of a recognised TS/JS import or read-only local binding
+  is a reconciliation only if its consumers also disappear from the original
+  scope. Arbitrary initializer calls are not exempt. Literal data and the
+  worker's environment-read form are recognised; this is a conservative
+  textual check rather than proof of semantic equivalence. A drop requires fewer copies in the
+  result than the branch's own copies plus the delivered copies.
+- **`duplicates-delivered-line`**: a clean merge where the base and the branch
+  each independently added the same declaration line at different places, so Git
+  kept both copies. The line must be one the fix added and of a shape whose
+  duplicate in one block is a compile error. In `.rs` files only: a Rust
+  `static` or `const` item or a `use` line, at any indentation. In JS/TS files
+  only (`.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`): an
+  `import` line with a binding (a side-effect `import "x";` is not checked),
+  or an unindented top-level `const`, `let`, `class` or `type` (optionally
+  `export`ed). A top-level `function` is checked only in `.ts`, `.tsx`,
+  `.mts`, `.cts` and `.mjs` files. No other file type is checked, and `var`,
+  `interface` and `enum` are not (they may legally be redeclared or merged). It
+  is reported when the result holds more copies than both the base tip and the
+  branch's own version, and two copies sit at the same indentation in the same
+  block (no non-blank line between them is indented less). Copies in separate
+  scopes (two `mod` blocks or two function bodies) and repeated statement
+  boilerplate (`let dir = tempdir();` in two tests) are legitimate and not
+  reported.
+
+Each finding cites the file, the line and up to three delivering commits. A git
+failure is `unverified`, never a pass. A later approved change on the base that
+restores a value supersedes the earlier fix, because the tip no longer removes
+it; the branch's own priority or commit dates never authorise reverting a
+delivered fix. A branch touching none of the delivered code is `clear` with no
+overlaps, so independent work continues. Overlaps (the same file, a branch file
+naming the fix file's stem, or an obsolete value) decide whether an affected
+branch that the guard finds clear is revalidated with the stricter resolution
+gate; only the milestone sync does this;
+no full CI runs per sync.
+
+The branch-update loop (`executePrBranchUpdates`, `pr_branch_update.ts`) asks
+the compare API (`fetchDeliveredFixOverlap`, `delivered_fix_overlap.ts`)
+whether the base delivered changes overlapping a behind PR's own files: the
+same path, or a shared module stem once test markers are stripped. Stems
+shorter than four characters and common stems (`index`, `main`, `mod`, `lib`,
+`types`, `utils`, `README`) match only by exact path. With no such match, a PR
+that changed code or tests the guard reads while the base delivered such code
+or tests is `shared-code` (a stale consumer can sit in a differently named
+file, such as the base changing `src/budget.ts` and the PR adding
+`src/replay.ts`), and an incomplete compare list (300-file limit) is `unknown`.
+Otherwise the PR is independent: one side changed only paths the guard never
+reads (prose, lockfiles, `docs/`). Any non-independent PR, or one
+the check could not read, keeps the #4613 refresh (`requestReadyRefresh`) and
+all its gates (ready state, approval, required checks, the per-base owner and
+the #4943 counters), but first a local, no-push trial merge
+(`trialMergeDeliveredFixCheck`, `git_pull.ts`) must clear the delivered-fix
+guard. The trial merges `origin/<base>` into a detached `origin/<branch>` in
+the lane worktree, runs `checkDeliveredFixes`, and always checks the pre-merge
+commit out again; it moves no branch ref and pushes nothing. Every refused
+trial holds the PR this cycle: no refresh is requested and the update details
+record `Held: <evidence>`. A finding, an unverified guard or a failed
+repository setup is a failed update: a warning names the PR, the overlapping
+files and the evidence, and it counts toward the per-branch failure streak. A
+conflicting trial is a conflict: its update details record status `conflict`,
+a warning names the PR once, it is handed to the merge-conflict pass like any
+other update conflict, and it never counts toward the failure streak or
+escalates; it also clears any failure streak an earlier cycle recorded for the
+branch (Issue #5867). The next cycle retries the PR. Only an independent PR
+goes straight to the refresh. The loop
+selects worker PRs, bot PRs this host pushed to and same-repository PRs from
+this host, a fleet PR author or a service account (`fleetAuthors` in
+`selectBranchUpdatePrs`), so fleet PRs held by the lanes below have this trial
+merge to refresh them. Operator-scoped non-fleet PRs in the babysitter use the
+same guard in a temporary clone. Milestone
+branches already pass through the guard on every sync. Issue #5691.
+
+The `behind_target` escalation, the stall-repair branch sync, the auto-merge
+sweep's strict-base refresh, the fleet PR babysitter's behind refresh and the
+review-fleet-prs reviewer's behind-branch refresh use
+`requestDeliveredFixCheckedRefresh` (`delivered_fix_refresh.ts`). It reads the
+PR's base and head branch, reads the base branch's commit once, and runs the
+same compare-API overlap check, with no clone, against that base commit and the
+head commit before asking for the refresh. The comparison, any trial and the
+refresh are pinned to that one base commit: a trial that merged another base
+(`trialMergeAtReviewedHead`'s `baseSha`) is retryable, and
+`requestReadyBranchUpdate` refuses, before the `update-branch` request, a test
+merge whose base parent (or, for a non-strict base, the live base tip) is not
+the checked commit. An independent PR goes on to `requestReadyBranchUpdate()` as before. A
+PR that overlaps a delivered fix, shares code or tests with one, or whose
+overlap, head or base could not be read, is held: no refresh is requested and
+the lane gets a `branch refresh held` error naming the PR and the delivered or
+overlapping files, unless a guarded local
+trial merge clears it. The branch-update loop handles fleet PRs; the babysitter
+can trial-merge an operator-scoped non-fleet PR in its temporary clone. The
+reviewer trial-merges any non-independent PR under the same shared rule, in a
+temporary `gh repo clone --no-checkout` clone with no push and no CI, because
+Dependabot PRs are never selected by the branch-update loop. A refused trial (a guard finding or a
+conflicting merge) holds the PR and is not retried at that head; a trial that
+could not run (a clone, fetch or git failure, a merge that failed without
+conflicting, a delivered-fix guard that could not run, or a base that moved
+during the trial or whose commit could not be read) is skipped and retried on
+the next pass. The trial reports that cause as a `retryable` flag, not as
+text the caller must match.
+
+```mermaid
+flowchart TD
+    M["merge of origin/base<br/>into the branch"] --> G{"checkDeliveredFixes"}
+    G -- clear --> OK["keep the merge"]
+    G -- regressed --> E["evidence:<br/>file, line, commits"]
+    G -- unverified --> U["guard could not run"]
+    E --> P["path-specific handling"]
+    U --> P
+    style OK fill:#2d6a4f,stroke:#1b4332,color:#fff
+    style E fill:#c1121f,stroke:#780000,color:#fff
+    style U fill:#e9c46a,stroke:#b08968,color:#000
+```
+
+| Where it runs | A regression, or a guard that cannot run |
+| --- | --- |
+| Milestone sync (`syncMilestoneBranchWithDefault`, `git_pull.ts`), including the milestone to default rollup | `withDeliveredFixGuard` wraps the merge gate and the resolution gate, for clean merges and resolved conflicts. A regression fails the gate with evidence so the gate-repair rung (Issue #1965) reconciles it; the prompt says the base's delivered behaviour is the approved intent and stale tests are updated, never the obsolete value restored. An unverified guard fails as check-could-not-run (not charged). |
+| PR merge-conflict resolution (`verifyMergeBeforePush`, `merge_fast_checks.ts`) | After the fast checks pass, `verifyMergeBeforePush` calls `checkDeliveredFixes` directly (not the `withDeliveredFixGuard` wrapper); a regression spends a repair round like a failed check; a guard that cannot run defers the push. |
+| PR raise and pre-push repair merges (`mergeOntoBase`, `pr_raise_sync.ts`) | The merge is undone with `git reset --keep <pre-merge sha>` and declined with the evidence. At PR raise the decline goes to the one-pass agent merge (`runDeclinedRebasePass`), whose prompt carries the same rule; on a pre-push merge the fix is pushed without the base. |
+| `mergeBaseIntoBranch` (`git_pull.ts`): work-start sync, `updatePrBranch`, `ensurePrMergeable` | The same undo-and-fail, so the branch is left behind with the evidence in the error, rather than pushing the regression. |
+| Branch-update loop trial merge (`trialMergeDeliveredFixCheck`, `git_pull.ts`) | A GitHub-side `update-branch` refresh merges server-side without the guard, so a behind PR that is not independent of the delivered fixes (overlap, shared code or tests, or an incomplete check) is trial-merged locally first, without pushing; a regression, conflict or unverified guard holds the PR this cycle with the evidence (Issue #5691). |
+| Checked refresh (`requestDeliveredFixCheckedRefresh`, `delivered_fix_refresh.ts`): the `behind_target` escalation, stall-repair sync, auto-merge sweep, fleet PR babysitter's behind refresh and the review-fleet-prs reviewer's refresh (`updateBranch`) | The overlap pre-filter runs first, with no clone; a PR that overlaps a delivered fix, shares code or tests with one, or could not be read is held with a `branch refresh held` error naming the files, and only a clearing local trial merge permits refresh. The lanes without a clone leave that trial to the branch-update loop; the reviewer trial-merges a non-independent PR itself in a temporary `gh repo clone --no-checkout` clone, no push, no CI, because Dependabot PRs are outside the loop; a refused trial is not retried at that head, while a trial that could not run (a clone, fetch or git failure, a merge that failed without conflicting, a delivered-fix guard that could not run, or a base that moved during the trial or whose commit could not be read; flagged `retryable`) is skipped and retried next pass. In every lane, the reviewer's included, a PR the pre-filter finds independent is refreshed as before, with no trial (Issue #5691). |
+| `runDeclinedRebasePass` (`branch_conflict_pass.ts`) | After the agent's pass the guard runs against the pre-attempt tip; a regression or unverified guard restores the tip and hands off. |
+
+The repair rule (`DELIVERED_FIX_REPAIR_RULE`) rides in the gate-repair prompt, the declined-rebase pass and the CI-fix prompt (`{{DELIVERED_FIX_REPAIR_RULE}}` in `prompts/ci_fix/prompt.md`). A CI-fix run on a branch already level with its base meets no guard, so the rule there covers a failing test that expects a value or behaviour contradicted by the current trusted base, even after synchronisation: the repair reads base files and history and preserves the delivered behaviour unless an explicitly authorised new contract change is independently reviewed. The CI-repair triage rule (`CONTRACT_TRIAGE_REPAIR_RULE`, Issue #5694) rides in the same three prompts and has the repair classify a check that fails after a sync as an obsolete expectation, a genuine production regression or an infrastructure failure before it changes code or tests.
 
 ### ⚠️ Failure handling
 
@@ -4113,7 +4337,23 @@ detects two classes and resolves both itself:
   members. The cycle is broken in **issue-number order**: the lowest-numbered
   member becomes a candidate, and the rest wait on it as ordinary dependencies,
   clearing as it closes. A member that also waits on an open issue outside its
-  cycle is a real wait and stays blocked.
+  cycle is a real wait and stays blocked. The release test is owned by
+  `releasedCycleMembers` ([issue_dependencies.ts](../worker/deno/lib/issue_dependencies.ts)),
+  which both `collectWorkOnCandidates` and the milestone deadlock scan's
+  `orderingReleasable` call. The scan records that order as a `cycle-order`
+  evidence comment on the loop's lowest member, once per loop shape and
+  released member (a combination already recorded is not written again), with no
+  label or question
+  (Issue #5725). `orderingReleasable` leaves issues carrying a label work
+  selection refuses (the configured label names from `refusedLabelNames`, the
+  same list `filterAndSort` uses, e.g. `needs-human`) out of the ordering
+  graph, so a wait on one counts as a wait outside the cycle. A cross-repo
+  `Depends on owner/repo#N` blocks while it is open or its state cannot be read
+  (closed references are dropped), as in work selection. Only a reference to a
+  monitored repository from a trusted issue author is read, at most
+  `MAX_CROSS_REPO_STATE_READS` (20) per pass. Other references block unread.
+  If resolving external dependencies or pending deployment evidence would
+  release the cycle, the worker waits and rechecks without an owner question.
 - **Self-suppressing dead label** — a milestone-tracking issue carrying the
   `work-on` label, which the worker never actions (`filterAndSort` drops it).
   The worker strips the dead label.
@@ -4993,8 +5233,23 @@ with `cargo check --workspace --all-targets` and `cargo test --workspace`,
 verified with `deno task`. A repository whose suite runs through its own
 `quality.sh` rather than a manifest task — `node --test …` behind the script,
 say — is verified with that script (Issue #2388): it is the fleet's own
-quality-gate convention and runs a superset of a unit suite. A tree that
-defines none of the three is still refused, as the next paragraph says.
+quality-gate convention and runs a superset of a unit suite. A tree with no
+Deno or Cargo project at all (a Node repository, say) has nothing for the
+Issue #974 type check to check, so when it carries `quality.sh` that script is
+the whole verification (Issue #5731): it runs inside the same 15-minute budget,
+and a pass lets the resolution be pushed. The gate's `passed` detail notes that
+no Issue #974 type check ran, but `gateThenPushMilestoneBranch` builds a sync
+note only for `skipped`, `checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`,
+and the conflict record has no field for this case, so the sync note, the
+resolution commit message and the conflict comment do not say it. A failure
+refuses it with the script's output. A script left to CI because the gate
+account was unavailable leaves the tree `skipped`; a script that could not be
+run, or was not reached or did not finish within the budget, is `failed`
+(`check-could-not-run` or `check-timed-out`). All of them are refused. A tree
+that has a
+Deno or Cargo project whose type check was skipped is unchanged, and a tree
+with no Deno or Cargo project and no `quality.sh` is still refused as
+unverifiable, as the next paragraph says.
 
 **A red tree goes back to the agent rung before it goes to a human**
 (Issue #1965, [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)).
@@ -5260,6 +5515,16 @@ push, the merged tree is type-checked with the repository's own gate — its
 found: this repository carries `container/deno-seed/deno.json` beside
 `worker/deno/deno.json`, and checking whichever the filesystem returned first
 would pass a broken worker tree behind a one-file seed project.
+A nested Deno project is its own project unless an outer manifest declares a
+`workspace`: Deno takes its configuration from the directory it runs in, not
+from each file. So an outer manifest with no `check` task above a nested Deno
+project gets no whole-tree `deno check` of its own, which would apply the outer
+configuration to the nested project's files; the nested project is checked with
+its own (Issue #5749). The conflict-resolution gate and the merge fast checks
+share that project list, so they now also run a nested project's own tasks
+(its `test`, `check:manifests` and so on) in its own directory. The fast checks
+still run `fmt --check` and `lint` for the omitted outer project, but no type
+check.
 
 ```mermaid
 flowchart TD
@@ -6264,31 +6529,42 @@ for the sweep-then-re-clone repair ladder that produces this category.
 
 #### Worker gate markers are one registry (Issue #3735)
 
-Each failure reason that opens with a worker-written marker (the
-`summary_incomplete`, `security_fix_gate` and `pre_push_gate` markers below) is
-one entry in `WORKER_GATE_MARKERS` in `failure_diagnosis.ts`: the marker mapped
-to its `FailureCategory`. `detectFailureCategory` and `detectHostFault`
+Each failure reason that opens with a registered worker-written marker is one
+entry in `WORKER_GATE_MARKERS` in `failure_diagnosis.ts`: the marker mapped to
+its `FailureCategory`. `detectFailureCategory` and `detectHostFault`
 (`host_fault.ts`) read the registry with `startsWith` on the message
 (`workerGateCategoryOf`) before their free-text rules. `classifyRunFailure`
 (`run_outcome_classifier.ts`) and `classifyCodingFailure`
-(`coding_failure_ladder.ts`) instead first test the category they are given
-with `isWorkerGateCategory`, which compares it with the registry's categories;
+(`coding_failure_ladder.ts`) instead first test the category they are given with
+`isWorkerGateCategory`, which compares it with the registry's categories;
 `classifyCodingFailure` and `shouldRetryInfrastructureFailure` retain a supplied
 source category and call `detectFailureCategory` only for raw reasons.
 `detectHostFault` also honours a declared source cause before reading the
 message. The host-fault and milestone-refusal label-release sweeps skip any
 posted failure comment that `isWorkerGateFailureRecord` recognises: one whose
-head `**Category:**` line names a registered gate category's display
-(`summary-incomplete`, `security-fix-gate`, `pre-push-gate`). They separately
-preserve substantive `quality-failure` records through
-`isSummaryOrQualityFailureRecord`, including verifier records without a
-repository-quality Source line.
-`PRE_PUSH_LOOKUP_FAILED_MARKER` is deliberately not registered: a failed git or
-remote lookup stays `push_failure`, an infrastructure category. A new gate is one
-registry entry with its own category, plus its hostile quotes in
+head `**Category:**` line names a registered gate category's display as derived
+from the registry. They separately preserve substantive `quality-failure`
+records through `isSummaryOrQualityFailureRecord`, including verifier records
+without a repository-quality Source line. `PRE_PUSH_LOOKUP_FAILED_MARKER` is
+deliberately not registered: a failed git or remote lookup stays `push_failure`,
+an infrastructure category. A new gate is one registry entry with its own
+category, plus its hostile quotes in
 `worker/deno/tests/worker_gate_markers_3735_test.ts`, which runs every entry
 through every classifier for the raw reason, and checks the posted comment is a
 worker gate record that neither label-release sweep releases.
+
+`runBumpDeps` rejection reasons and thrown failures, and direct Cargo refresh
+qualification reasons, use the registered `dependency_selection` category
+(display `dependency-selection`). Cargo's reason retains the selection's
+`exhausted` or `unknown` outcome and registry, resolver or scanner cause; quoted
+tool text cannot turn it into a timeout or rate-limit category. This refusal
+restores the optional graph through the bump phase; the saved graph still faces
+the required quality gate. A refresh that cannot be rolled back (the script
+committed its own changes, or `git restore` or `git clean` failed) makes
+`workOnIssueBumpDeps` return a `dependency_selection` failure, and `workOnIssue`
+stops before the quality gate. The quality-gate fallback's refusals to restore
+the pre-audit HEAD, or to continue on a dirty tree, carry the same category, so
+they are not retried in-process as infrastructure failures.
 
 #### `summary_incomplete` is its own failure category (Issue #3431)
 
@@ -6582,14 +6858,14 @@ redundant template processing.
 
 ### 📦 Batch API: considered and not wired
 
-[batch_api.ts](../worker/deno/lib/batch_api.ts) was built during as a Batch API
-client, but the live submission lifecycle (`submitBatch`,
-`pollBatchUntilComplete`, `fetchBatchResults`) was **never wired into the run
-loop** and was removed as dead code. The module now exports only **pure offline
-helpers** — phase-eligibility assessment and cost-savings estimation — with no
-network I/O. The worker runs on the Claude CLI exclusively and submits no work
-to the Batch API. The path was rejected because the Batch API's up-to-24h async
-turnaround is incompatible with the worker's bounded interactive run; see
+A Batch API client was built, but its live submission lifecycle was **never
+wired into the run loop** and was removed as dead code; the remaining offline
+helpers and the `batch-api` command were deleted in Issue #5855. The worker runs
+on the Claude CLI exclusively and submits no work to the Batch API. The path was
+rejected because a batch request has no tool loop (every phase is an agentic CLI
+loop), the API needs a metered `ANTHROPIC_API_KEY`, billed per token on top of
+the fixed-price subscriptions the worker routes to, and its up-to-24h turnaround
+is incompatible with the bounded interactive run; see
 [Model, Caching & Batching § Batch API](MODEL-AND-CACHING.md#batch-api) for the
 full negative-result note.
 
@@ -6777,9 +7053,23 @@ links to its issue for the full rationale.
   **0h**; `renovate.json` disables Renovate's `deno` manager so it never
   double-gates them. **npm / cargo / GitHub Actions** keep the existing 24h
   quarantine via Renovate's `minimumReleaseAge` and `VIBE_BUMP_QUARANTINE_HOURS`
-  (numbers unchanged), and GitHub Actions are pinned to commit SHAs. The
-  coding-guidelines prompt (`prompts/coding_guidelines/`) documents the bump
-  pattern. The phase does **not** run on a milestone child run (Issue #1775):
+  (numbers unchanged; for `bump-deps.sh` the longest age a repo configures —
+  `minimumDependencyAge` in root `deno.json` (else `deno.jsonc`), the first
+  Renovate config's longest `minimumReleaseAge` (including scoped rules), or
+  `pnpm-workspace.yaml` `minimumReleaseAge` — raises that window and never
+  lowers it, Issue #5751), and GitHub Actions are pinned to commit SHAs. Before
+  an optional refresh, pending deliberate edits are checkpointed in their own
+  commit. A rejected refresh restores that graph; unknown registry ages refuse
+  optional changes. A quality failure first tries reverting the optional bump
+  and running the same gate, before paying for a repair, when the tree is
+  verified clean; otherwise no revert is attempted, and a recheck that dirties
+  the tree or a failed restore stops the run as a `dependency_selection`
+  failure with no repair. Unrelated failures
+  still follow the normal repair path; if the gate still fails after that
+  repair, the bump is reverted once more and the repaired change ships without
+  it (Issue #1613). The coding-guidelines prompt (`prompts/coding_guidelines/`)
+  documents the bump pattern.
+  The phase does **not** run on a milestone child run (Issue #1775):
   when `state.milestoneBranch` is set the script is never invoked,
   `state.bumpInfo.status` is `skipped_milestone_child`, and the PR body carries
   the reason — the default branch's own PRs bump and the every-cycle sync
@@ -6926,7 +7216,6 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [prompt_builder_cache.ts](../worker/deno/lib/prompt_builder_cache.ts)                                             | SHA-based prompt compilation cache                                                                                                                                                                                              |
 |                             | [prompt_cache.ts](../worker/deno/lib/prompt_cache.ts)                                                             | Per-repo prompt caching with content hashing                                                                                                                                                                                    |
 |                             | [prompt_hash.ts](../worker/deno/lib/prompt_hash.ts)                                                               | SHA-256 prompt content hashing                                                                                                                                                                                                  |
-|                             | [batch_api.ts](../worker/deno/lib/batch_api.ts)                                                                   | Offline Batch API estimation helpers only — live submission never wired in, removed as dead code                                                                                                                                |
 |                             | [context_budget.ts](../worker/deno/lib/context_budget.ts)                                                         | Context window budget estimation, monitoring, and hard ceiling                                                                                                                                                                  |
 |                             | [context_budget_guard.ts](../worker/deno/lib/context_budget_guard.ts)                                             | Shared prompt component breakdown and planning hand-off for the context ceiling                                                                                                                                                 |
 |                             | [verbosity.ts](../worker/deno/lib/verbosity.ts)                                                                   | Verbosity level resolution and prompt injection                                                                                                                                                                                 |
@@ -6963,6 +7252,8 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [pr_branch_lock.ts](../worker/deno/lib/pr_branch_lock.ts)                                                         | Distributed lock for PR branch updates and CI fixes — acquire, renew, release                                                                                                                                                   |
 |                             | [stale_branch_lineage.ts](../worker/deno/lib/stale_branch_lineage.ts)                                             | Detect a branch whose work the base already carries as a squash, and rebase it past that merge before the push                                                                                                                  |
 |                             | [branch_conflict_pass.ts](../worker/deno/lib/branch_conflict_pass.ts)                                             | One agent merge-and-fix pass when the pre-PR merge declines — re-measured, restored on failure, handed to the conflict ladder with one comment                                                                                  |
+|                             | [work_fingerprint.ts](../worker/deno/lib/work_fingerprint.ts)                                                     | 12-hex hash of the branch's tracked tree minus the worker's own handover note, carried as `work=<hex>` on release comments (Issue #5726)                                                                                        |
+|                             | [self_heal_recovery.ts](../worker/deno/lib/self_heal_recovery.ts)                                                 | `decideSelfHealRecovery`: reads the attempt tally and picks resume, decompose, narrow-scope, defer or proceed for repeated timeouts (Issue #5726)                                                                               |
 | **Security scan**           |                                                                                                                   |                                                                                                                                                                                                                                 |
 |                             | [security_scanner.ts](../worker/deno/lib/security_scanner.ts)                                                     | Four-phase scan executor — loads + substitutes the prompt, runs Claude with Write/Edit disallowed and Bash allowed so Claude can call `gh issue create` (outcome-only contract,)                                                |
 |                             | [idle_task_templates/security_scan_template.ts](../worker/deno/lib/idle_task_templates/security_scan_template.ts) | Idle-task template wrapper — snapshots open `security`-labelled issues before and after the scan, diffs to compute newly-filed issues, renders the close-comment summary                                                        |
@@ -7032,6 +7323,8 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [milestone_presync.ts](../worker/deno/lib/milestone_presync.ts)                                                   | Brings a milestone branch level with the default branch before a child issue branch is cut from it, charged to the same conflict ledger, and reports the pacing the claim scan skips on                                         |
 |                             | [milestone_conflict_agent_binding.ts](../worker/deno/lib/milestone_conflict_agent_binding.ts)                     | The one binding of the ladder's agent rung — same instructions, same branch target and same grant-sized timeout for the periodic sweep and a child run's pre-cut sync alike                                                     |
 |                             | [pr_raise_sync.ts](../worker/deno/lib/pr_raise_sync.ts)                                                           | PR-raise sync point: merges the milestone up to the default branch, then merges the base into the feature branch — plain pushes, never a rebase (Issue #2809)                                                                   |
+|                             | [intent_revalidation.ts](../worker/deno/lib/intent_revalidation.ts)                                               | Per-claim intent revalidation: commits dated since the issue opened (GitHub's `since` filter is by commit date) that touch files it names or INTENT.md, on the default and milestone branches; a named path that no such commit touched is checked only when it is a file at that path on a reviewed branch, else listed as not checked; a commit a trusted owner line names and authorises or supersedes is quoted with that line for the agent, never clear; a failed or INCOMPLETE read is never clear, and with nothing to reconcile the record is unverified (Issue #5690)         |
+|                             | [delivered_fix_guard.ts](../worker/deno/lib/delivered_fix_guard.ts)                                               | Delivered-fix guard: compares a merged tree with what the base tip changed since the merge base and reports restored obsolete values, stale test expectations and dropped delivered lines (Issue #5691)                         |
 |                             | [milestone_merge_gate.ts](../worker/deno/lib/milestone_merge_gate.ts)                                             | Type-checks the sync's merged tree before it is pushed, and refuses the push when it does not compile                                                                                                                           |
 |                             | [milestone_sync_conflict.ts](../worker/deno/lib/milestone_sync_conflict.ts)                                       | Reports a sync merge that conflicted — the files that collided and both sides' commits — on the cycle it happened                                                                                                               |
 |                             | [milestone_conflict_triage.ts](../worker/deno/lib/milestone_conflict_triage.ts)                                   | Decides a conflicted sync file by file — superset, duplicate fix, test-file union, both-sides-appended union — and prepares both sides for a human when no rule can settle it                                                   |

@@ -69,11 +69,14 @@ function dependabotAlert(
   return {
     number: 11,
     ghsaId: "GHSA-aaaa-bbbb-cccc",
+    advisoryIds: ["GHSA-aaaa-bbbb-cccc"],
     packageName: "lodash",
     ecosystem: "npm",
     severity: "critical",
     summary: "Prototype pollution in lodash",
     htmlUrl: "https://github.com/acme/widget/security/dependabot/11",
+    firstPatchedVersion: "4.17.21",
+    vulnerableVersionRange: "< 4.17.21",
     ...overrides,
   };
 }

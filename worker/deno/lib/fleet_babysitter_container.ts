@@ -76,7 +76,8 @@ import {
   resolveDiskFloors,
 } from "./host_disk.ts";
 import type { DiskReading } from "./host_disk.ts";
-import { EPHEMERAL_CARGO_HEADROOM_BYTES } from "./heavy_build_gate.ts";
+import { cargoBuildHeadroomBytes } from "./heavy_build_gate.ts";
+import { FileLockTimeoutError, withFileLock } from "./file_lock.ts";
 import { findProjectManifests } from "./project_manifests.ts";
 import { resolveLogDirForCommand } from "../commands/log_dir.ts";
 import { resolveHostConfigPath } from "./host_config_path.ts";
@@ -1679,32 +1680,46 @@ export async function babysitterHostDiskAdmission(
   // No clone (the Chromium self-check): no cargo project to build.
   const holdsCargo = input.clone !== undefined &&
     await (deps.holdsCargo ?? defaultHoldsCargo)(input.clone);
-  const requestBytes = BABYSITTER_LAUNCH_FOOTPRINT_BYTES +
-    (holdsCargo ? EPHEMERAL_CARGO_HEADROOM_BYTES : 0);
   const dir = await (deps.reservationDir ?? defaultReservationDir)();
-  const admittedAt = now();
-  const verdict = admitHostDiskLaunch({
-    availableBytes: reading.availableBytes,
-    floorBytes,
-    requestBytes,
-    live: await readLiveHostDiskReservations(dir, admittedAt),
-  });
-  if (!verdict.admit) {
-    throw new BabysitterDiskPark(
-      `babysitter ${
-        input.clone === undefined ? "Chromium check" : "repair"
-      } not started: ${verdict.reason}`,
-    );
+  const requestBytes = BABYSITTER_LAUNCH_FOOTPRINT_BYTES +
+    (holdsCargo
+      ? cargoBuildHeadroomBytes(undefined, dir.slice(0, dir.lastIndexOf("/")))
+      : 0);
+  await Deno.mkdir(dir, { recursive: true });
+  try {
+    return await withFileLock(`${dir}/admission.lock`, async () => {
+      const admittedAt = now();
+      const verdict = admitHostDiskLaunch({
+        availableBytes: reading.availableBytes,
+        floorBytes,
+        requestBytes,
+        live: await readLiveHostDiskReservations(dir, admittedAt),
+      });
+      if (!verdict.admit) {
+        throw new BabysitterDiskPark(
+          `babysitter ${
+            input.clone === undefined ? "Chromium check" : "repair"
+          } not started: ${verdict.reason}`,
+        );
+      }
+      const path = await writeHostDiskReservation(dir, {
+        holder: "babysitter",
+        id: input.containerName,
+        bytes: requestBytes,
+        availableAtAdmission: reading.availableBytes,
+        admittedAt,
+        expiresAt: admittedAt + input.timeoutMs + RESERVATION_EXPIRY_MARGIN_MS,
+      });
+      return { release: () => removeHostDiskReservation(path) };
+    }, { timeoutMs: 0 });
+  } catch (error) {
+    if (error instanceof FileLockTimeoutError) {
+      throw new BabysitterDiskPark(
+        "host disk admission is busy; defer the babysitter start locally",
+      );
+    }
+    throw error;
   }
-  const path = await writeHostDiskReservation(dir, {
-    holder: "babysitter",
-    id: input.containerName,
-    bytes: requestBytes,
-    availableAtAdmission: reading.availableBytes,
-    admittedAt,
-    expiresAt: admittedAt + input.timeoutMs + RESERVATION_EXPIRY_MARGIN_MS,
-  });
-  return { release: () => removeHostDiskReservation(path) };
 }
 
 /**

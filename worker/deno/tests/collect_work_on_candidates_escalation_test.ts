@@ -8,6 +8,9 @@
  *     dependency, and a separate eligible issue is still selected;
  *   - a cycle member that also waits on an open issue outside the cycle is
  *     not released;
+ *   - a cycle member held by a deployment prerequisite is not released either,
+ *     because ordering cannot meet a wait that needs a production deployment
+ *     (Issue #5725);
  *   - a milestone-tracking issue carrying `work-on` has the dead label
  *     stripped;
  *   - a tracker carrying another blocking label is left alone;
@@ -329,6 +332,40 @@ Deno.test(
 
     // #340 is the lowest on the cycle, but it also waits on #500, which is a
     // real wait; releasing it would skip that dependency.
+    assertEquals(result.candidates, []);
+    assertEquals(recorder.labels, []);
+  },
+);
+
+Deno.test(
+  "collectWorkOnCandidates - a cycle member held by a deployment prerequisite is not released by ordering (Issue #5725)",
+  async () => {
+    const config = makeConfig();
+    const recorder = newRecorder();
+    const specs: IssueSpec[] = [
+      {
+        number: 340,
+        title: "Half of a loop, also awaiting deployment of the other",
+        labels: ["work-on"],
+        body: "Depends on #341\nRequires deployment of #341",
+      },
+      {
+        number: 341,
+        title: "Other half",
+        labels: ["work-on"],
+        body: "Depends on #340",
+      },
+    ];
+
+    const result = await collect(
+      createMockGh({ specs }),
+      config,
+      recorder,
+      specs.map(buildFilterableIssue),
+    );
+
+    // Only a production deployment meets that wait, so releasing #340 would
+    // start an agent run that can only end blocked again.
     assertEquals(result.candidates, []);
     assertEquals(recorder.labels, []);
   },

@@ -16,6 +16,7 @@ import {
   type MergeConflictAgentRequest,
   runMergeConflictAgent,
 } from "../lib/merge_conflict_agent.ts";
+import { DELIVERED_FIX_GUARD_COMMAND } from "../lib/delivered_fix_guard.ts";
 import { bindMilestoneConflictAgent } from "../lib/milestone_conflict_agent_binding.ts";
 import {
   isGateRepairBudgetExhausted,
@@ -269,7 +270,7 @@ Deno.test("merge conflict prompt - a repair whose merge is staged, not committed
     false,
     "a staged merge is not described as committed",
   );
-  // Steps 4 and 5 say what happens next for a staged merge: the worker
+  // Steps 6 and 7 say what happens next for a staged merge: the worker
   // commits it, and a refused check ends the attempt with nothing pushed.
   assertStringIncludes(
     prompt,
@@ -533,4 +534,51 @@ Deno.test("bindMilestoneConflictAgent - a refused grant binds no rung, so nothin
 
   assertEquals(agentFn, undefined);
   assertEquals(entered, 0);
+});
+
+Deno.test("merge conflict prompt - a delivered-fix guard repair makes the base's delivered behaviour the approved intent (Issue #5691)", async () => {
+  const tmp = await Deno.makeTempDir();
+  try {
+    const captured: Captured = { prompts: [], options: [] };
+    const outcome = await runMergeConflictAgent({
+      repo: "stSoftwareAU/GRQ-AutoTrader",
+      target: { kind: "branch", intoBranch: "milestone/5691" },
+      baseBranch: "main",
+      conflictedFiles: [],
+      workDir: `${tmp}/nonexistent`,
+      promptsDir: PROMPTS_DIR,
+      logger: silentLogger(),
+      repair: {
+        round: 1,
+        maxRounds: 2,
+        failingCommand: DELIVERED_FIX_GUARD_COMMAND,
+        output: "Delivered-fix guard (Issue #5691): 1 finding(s)",
+        mergedCommitSubjects: ["Cap the safety limit (Issue #1)"],
+      },
+      runAgent: makeRunner(captured),
+    });
+
+    assertEquals(outcome.ok, true);
+    const prompt = captured.prompts[0]!;
+    assertStringIncludes(prompt, "Repair Mode");
+    assertStringIncludes(prompt, DELIVERED_FIX_GUARD_COMMAND);
+    assertStringIncludes(
+      prompt,
+      "the base branch's delivered behaviour is the current approved intent",
+    );
+    assertStringIncludes(
+      prompt,
+      "never restore the obsolete value or revert the delivered fix to make an old test pass",
+    );
+    assertStringIncludes(
+      prompt,
+      "a later change only supersedes a delivered fix once it is approved onto the base branch",
+    );
+    assertStringIncludes(
+      prompt,
+      "neither this branch's priority nor its commit dates authorise reverting it",
+    );
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
 });

@@ -538,9 +538,14 @@ export function detectUsageLimit(
  * finished analysis would say. A genuine recommendation ("the fix is …", "no
  * change is needed because …") matches none of these, so the analysis-only
  * hand-off those runs belong in is preserved.
+ *
+ * A `Not done:` / `Not finished:` / `Not complete:` label (optionally
+ * Markdown-bold) lists work a finished answer left out, so it is not read as
+ * interruption (Issue #5707); "not done yet" and other uses without a colon
+ * still match.
  */
 const RUN_INTERRUPTED_RE =
-  /\b(?:i'?ll|i will|let me|going to|about to)\s+(?:pick(?:ing)?\s+(?:this\s+)?up|continue|resume|carry on|finish|proceed|retry|re-?run|come back)\b|\b(?:still|currently)\s+(?:running|in progress|building|cloning|compiling|installing|waiting)\b|\bas soon as (?:it|the|this)\b[^\n]*\b(?:finish|finishes|complete|completes|done)\b|\bran out of time\b|\bnot (?:yet )?(?:finished|complete|done)\b|\bhaven'?t (?:finished|completed|started)\b|\bquality (?:gate|check)s? (?:is|are) still\b/i;
+  /\b(?:i'?ll|i will|let me|going to|about to)\s+(?:pick(?:ing)?\s+(?:this\s+)?up|continue|resume|carry on|finish|proceed|retry|re-?run|come back)\b|\b(?:still|currently)\s+(?:running|in progress|building|cloning|compiling|installing|waiting)\b|\bas soon as (?:it|the|this)\b[^\n]*\b(?:finish|finishes|complete|completes|done)\b|\bran out of time\b|\bnot (?:yet )?(?:finished|complete|done)\b(?![*_]*\s*:)|\bhaven'?t (?:finished|completed|started)\b|\bquality (?:gate|check)s? (?:is|are) still\b/i;
 
 /**
  * Check whether the tail of `output` shows the run was cut off before it could

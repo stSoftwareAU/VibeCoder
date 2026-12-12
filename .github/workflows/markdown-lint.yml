@@ -40,14 +40,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # actions/checkout@v7.0.1 — Node 24 runtime (Issue #2319)
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Node 24 runtime (Issue #2319)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # actions/setup-node@v7.1.0 — Node 24 runtime (Issue #2317);
+      # Node 24 runtime (Issue #2317);
       # v4 ran on Node 20, deprecated for forced upgrade 2026-06-02 and
       # full removal 2026-09-16.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact Node from .node-version (tied to the
           # container image's NODE_VERSION by test), not a floating channel.
@@ -72,9 +72,8 @@ jobs:
           else
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
-      # denoland/setup-deno@v2.0.5
       - if: steps.detect-deno.outputs.present == 'true'
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
           # truth (.deno-version, tied to the container image's Deno by test), never a
@@ -83,8 +82,7 @@ jobs:
       # Issue #2619: warm the Deno module cache across runs, as the validate job does.
       - name: Cache Deno modules
         if: steps.detect-deno.outputs.present == 'true'
-        # actions/cache@v6.1.0
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}

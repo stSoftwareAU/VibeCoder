@@ -4,13 +4,19 @@
  * surfaces, plans the changes that close each open setting, and applies
  * them only under `--apply`. One approving review on the default branch is
  * part of the default plan (Issue #2680). Code-owner review is never turned
- * on and is turned off wherever a ruleset requires it: the fleet reviewer
- * App cannot be a code owner, and its approval is the gate.
+ * on and is turned off wherever a ruleset requires it, except on VibeCoder
+ * itself, whose own ruleset requires code-owner review (Issue #5676): the
+ * fleet reviewer App cannot be a code owner, and its approval is the gate
+ * elsewhere.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
 import { assert, assertEquals, assertThrows } from "@std/assert";
+import {
+  repairAdminOnlyFinding,
+  RepoAdminBlockedError,
+} from "../lib/admin_only_finding.ts";
 import { parseAllowActionArg } from "../commands/repo_settings_harden.ts";
 import { buildMilestoneRulesetBody } from "../lib/repo_rulesets.ts";
 import {
@@ -22,10 +28,13 @@ import {
   findCodeownersOnDefaultBranch,
   findFileOnDefaultBranch,
   hardenRepo,
+  type HardenResult,
   isSecretScanningSkipped,
+  keepsCodeOwnerReview,
   MILESTONE_REF_PATTERN,
   needsPaidSecretProtection,
   outcomeSkipNotes,
+  planDeployEnvironment,
   planRepoSettingsHardening,
   PRIVATE_VULNERABILITY_REPORTING_SKIP_NOTE,
   type RepoSettingsSnapshot,
@@ -592,6 +601,47 @@ Deno.test("planRepoSettingsHardening - code-owner review is turned off when any 
   assertEquals(plan.map((s) => s.kind), ["ruleset-reviews"]);
 });
 
+Deno.test("planRepoSettingsHardening - keepCodeOwnerReview leaves code-owner review as the rulesets have it (Issue #5676)", () => {
+  const ownerRequired = {
+    ...HARDENED,
+    rules: [{
+      type: "pull_request",
+      parameters: {
+        require_code_owner_review: true,
+        required_approving_review_count: 1,
+      },
+    }],
+  };
+  const base = { thirdPartyPatterns: ["x/y@*"], defaultBranch: "main" };
+  // Positive control: the fleet default still plans turning it off.
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, base).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: false,
+    }).map((s) => s.kind),
+    ["ruleset-reviews"],
+  );
+  assertEquals(
+    planRepoSettingsHardening(ownerRequired, {
+      ...base,
+      keepCodeOwnerReview: true,
+    }).map((s) => s.kind),
+    [],
+  );
+});
+
+Deno.test("keepsCodeOwnerReview - only VibeCoder, whatever the case (Issue #5676)", () => {
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder"), true);
+  assertEquals(keepsCodeOwnerReview("STSOFTWAREAU/vibecoder"), true);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/VibeCoder-fork"), false);
+  assertEquals(keepsCodeOwnerReview("other/VibeCoder"), false);
+  assertEquals(keepsCodeOwnerReview("stSoftwareAU/GRQ-AutoTrader"), false);
+});
+
 // ---------------------------------------------------------------------------
 // Milestone branches must be creatable (Issue #3912 follow-up)
 // ---------------------------------------------------------------------------
@@ -903,6 +953,137 @@ Deno.test("hardenRepo - code-owner review is turned off in every ruleset that re
     ["PUT", `repos/${repo}/rulesets/7`, turnedOff(VIBE_RULESET)],
   ]);
   assertEquals(report.results.map((r) => r.status), ["applied"]);
+});
+
+/** A fake ruleset service that persists valid partial ruleset updates. */
+function rulesetService(repo: string) {
+  let stored = structuredClone(VIBE_RULESET);
+  const endpoint = `repos/${repo}/rulesets/${stored.id}`;
+  const gh = async (args: string[]): Promise<string> => {
+    const method = args.indexOf("--method");
+    if (method < 0) {
+      return makeGh(codeOwnerRoutes(repo, [stored])).gh(args);
+    }
+    if (args[method + 1] !== "PUT" || args[method + 2] !== endpoint) {
+      throw NOT_FOUND();
+    }
+    const input = args.indexOf("--input");
+    if (input < 0) throw new Error("HTTP 422: missing ruleset body");
+    const body = JSON.parse(await Deno.readTextFile(args[input + 1]!));
+    if (
+      !Array.isArray(body.rules) ||
+      !body.rules.every((rule: { type?: unknown }) =>
+        typeof rule?.type === "string"
+      )
+    ) {
+      throw new Error("HTTP 422: invalid rules");
+    }
+    stored = { ...stored, ...body };
+    return JSON.stringify(stored);
+  };
+  return { gh, state: () => structuredClone(stored) };
+}
+
+Deno.test("repairAdminOnlyFinding - maintain repairs only the review rule, and only admin can repair workflow permissions", async () => {
+  const repo = uniqueRepo();
+  const service = rulesetService(repo);
+  const workflowPath = `repos/${repo}/actions/permissions/workflow`;
+  let workflow = {
+    default_workflow_permissions: "write",
+    can_approve_pull_request_reviews: true,
+  };
+  const writes: string[] = [];
+  const gh = async (args: string[]): Promise<string> => {
+    const method = args.indexOf("--method");
+    if (method >= 0) {
+      const path = args[method + 2]!;
+      writes.push(path);
+      if (args[method + 1] === "PUT" && path === workflowPath) {
+        workflow = JSON.parse(
+          await Deno.readTextFile(args[args.indexOf("--input") + 1]!),
+        );
+        return JSON.stringify(workflow);
+      }
+    } else if (args[1] === workflowPath) {
+      return JSON.stringify(workflow);
+    } else if (args[1] === `repos/${repo}/rules/branches/main`) {
+      const stored = service.state();
+      return JSON.stringify(
+        stored.rules.map((rule) => ({ ...rule, ruleset_id: stored.id })),
+      );
+    }
+    return await service.gh(args);
+  };
+  const repair = (findingId: string, admin: boolean) =>
+    repairAdminOnlyFinding(repo, `<!-- finding-id: ${findingId} -->`, {
+      harden: (target, onlyKinds, apply) =>
+        hardenRepo(target, {
+          onlyKinds,
+          apply,
+          ghCommandFn: gh,
+          defaultBranchCachePath: BRANCH_CACHE,
+        }),
+      knownBlockers: [],
+      readGitHub: () =>
+        Promise.resolve({
+          ok: true,
+          value: { permissions: { admin, maintain: true, push: true } },
+        }),
+    });
+
+  const original = service.state();
+  const restricted = await repair("BP-REPO-DEFAULT-TOKEN-WRITE", false);
+  assert(!restricted.ok && restricted.error instanceof RepoAdminBlockedError);
+  assertEquals(restricted.error.blocker.kind, "token-lacks-admin");
+  await repair("BP-REPO-UNKNOWN", true);
+  assertEquals(writes, []);
+  const approval = await repair("BP-REPO-RULESET-NO-REVIEW", false);
+  assert(approval.ok, approval.ok ? undefined : approval.error.message);
+  const expected = { ...structuredClone(original), bypass_actors: [] };
+  expected.rules[0]!.parameters!.required_approving_review_count = 1;
+  assertEquals(service.state(), expected);
+  assertEquals(workflow, {
+    default_workflow_permissions: "write",
+    can_approve_pull_request_reviews: true,
+  });
+  const alreadyCorrect = await repair("BP-REPO-RULESET-NO-REVIEW", false);
+  assert(alreadyCorrect.ok && alreadyCorrect.value.includes("already holds"));
+  assertEquals(writes, [`repos/${repo}/rulesets/7`]);
+  const token = await repair("BP-REPO-DEFAULT-TOKEN-WRITE", true);
+  assert(token.ok);
+  assertEquals(workflow, {
+    default_workflow_permissions: "read",
+    can_approve_pull_request_reviews: false,
+  });
+  assertEquals(service.state(), expected);
+  assertEquals(writes, [`repos/${repo}/rulesets/7`, workflowPath]);
+});
+
+Deno.test("hardenRepo - code-owner review is left on for VibeCoder, whatever the case, and still turned off elsewhere (Issue #5676)", async () => {
+  for (const repo of ["stSoftwareAU/VibeCoder", "stsoftwareau/vibecoder"]) {
+    const service = rulesetService(repo);
+    const report = await hardenRepo(repo, {
+      apply: true,
+      ghCommandFn: service.gh,
+      defaultBranchCachePath: BRANCH_CACHE,
+    });
+    assertEquals(report.results, [], repo);
+    assertEquals(service.state(), VIBE_RULESET, repo);
+  }
+  // Positive control: the same stored ruleset under another slug changes
+  // only its code-owner flag, retaining the other required settings.
+  const other = uniqueRepo();
+  const service = rulesetService(other);
+  const report = await hardenRepo(other, {
+    apply: true,
+    ghCommandFn: service.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(
+    report.results.map((r) => [r.step.kind, r.status]),
+    [["ruleset-reviews", "applied"]],
+  );
+  assertEquals(service.state(), withCodeOwner(VIBE_RULESET, false));
 });
 
 Deno.test("hardenRepo - a ruleset that no longer requires code-owner review is left alone", async () => {
@@ -2866,4 +3047,808 @@ Deno.test("hardenRepo - onlyKinds writes the named step and nothing else (Issue 
     report.results.map((r) => [r.step.kind, r.status]),
     [["workflow-token", "applied"]],
   );
+});
+
+// =============================================================================
+// Issue #5677 — immutable releases: reported, never written
+// =============================================================================
+
+function immutablePlan(snapshot: RepoSettingsSnapshot) {
+  return planRepoSettingsHardening(snapshot, {
+    thirdPartyPatterns: [],
+    defaultBranch: "main",
+  }).filter((s) => s.kind === "immutable-releases");
+}
+
+Deno.test("planRepoSettingsHardening - a 404 on immutable releases plans one held, skipped report naming the --clobber conflict (Issue #5677)", () => {
+  const plan = immutablePlan({ immutableReleases: "not-found" });
+  assertEquals(plan.length, 1);
+  assertEquals(plan[0]?.held?.status, "skipped");
+  const detail = plan[0]?.held?.detail ?? "";
+  assert(detail.includes("404"), detail);
+  assert(detail.includes("report-only"), detail);
+  assert(detail.includes("gh release upload --clobber"), detail);
+});
+
+Deno.test("planRepoSettingsHardening - immutable releases off, on, malformed or absent (Issue #5677)", () => {
+  const off = immutablePlan({ immutableReleases: { enabled: false } });
+  assertEquals(off.length, 1);
+  assert(off[0]?.held?.detail.includes("are off"));
+  const on = immutablePlan({ immutableReleases: { enabled: true } });
+  assertEquals(on.length, 1);
+  assertEquals(on[0]?.held?.status, "skipped");
+  assert(on[0]?.held?.detail.includes("are on"));
+  assert(on[0]?.held?.detail.includes("gh release upload --clobber"));
+  const malformed = immutablePlan({ immutableReleases: {} });
+  assertEquals(malformed.length, 1);
+  assert(malformed[0]?.held?.detail.includes("no boolean `enabled`"));
+  assertEquals(immutablePlan({}), []);
+});
+
+Deno.test("applyRepoSettingsPlan - the held immutable-releases step is skipped and nothing is written under --apply (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const plan = immutablePlan({ immutableReleases: "not-found" });
+  const { gh, writes } = makeGh({});
+  const results = await applyRepoSettingsPlan(repo, plan, {
+    apply: true,
+    ghCommandFn: gh,
+  });
+  assertEquals(results.length, 1);
+  assertEquals(results[0]?.status, "skipped");
+  assertEquals(results[0]?.detail, plan[0]?.held?.detail);
+  assertEquals(writes, []);
+});
+
+Deno.test("hardenRepo - a repository with a release and immutable-releases 404 is reported skipped, never written (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+  routes[`repos/${repo}/immutable-releases`] = NOT_FOUND();
+  const { gh, writes, reads } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "immutable-releases"
+  );
+  assertEquals(found.map((r) => r.status), ["skipped"]);
+  assert(reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    writes.filter((w) => w.endpoint.includes("immutable-releases")),
+    [],
+  );
+});
+
+Deno.test("hardenRepo - a repository with no release never reads immutable-releases (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = [];
+  const { gh, reads } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assert(!reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    report.results.filter((r) => r.step.kind === "immutable-releases"),
+    [],
+  );
+});
+
+Deno.test("hardenRepo - onlyKinds without immutable-releases never reads its endpoints; with it, both are read (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const build = () => {
+    const routes = hardenedRoutes(repo);
+    routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+    routes[`repos/${repo}/immutable-releases`] = NOT_FOUND();
+    return makeGh(routes);
+  };
+  const other = build();
+  const otherReport = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: other.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+    onlyKinds: ["workflow-token"],
+  });
+  assert(!other.reads.includes(`repos/${repo}/releases?per_page=1`));
+  assert(!other.reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    otherReport.results.filter((r) => r.step.kind === "immutable-releases"),
+    [],
+  );
+
+  const named = build();
+  const namedReport = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: named.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+    onlyKinds: ["immutable-releases"],
+  });
+  assert(named.reads.includes(`repos/${repo}/releases?per_page=1`));
+  assert(named.reads.includes(`repos/${repo}/immutable-releases`));
+  assertEquals(
+    namedReport.results
+      .filter((r) => r.step.kind === "immutable-releases")
+      .map((r) => r.status),
+    ["skipped"],
+  );
+});
+
+Deno.test("hardenRepo - an unreadable releases list fails the immutable-releases line, naming the endpoint (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = SERVER_ERROR();
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "immutable-releases"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(`repos/${repo}/releases?per_page=1`));
+});
+
+Deno.test("hardenRepo - an unreadable immutable-releases setting fails the line, naming the endpoint, never skipped (Issue #5677)", async () => {
+  const repo = uniqueRepo();
+  const routes = hardenedRoutes(repo);
+  routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+  routes[`repos/${repo}/immutable-releases`] = new Error(
+    "gh: Server Error (HTTP 500)",
+  );
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "immutable-releases"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(`repos/${repo}/immutable-releases`));
+  assert(found[0]?.detail?.includes("HTTP 500"));
+});
+
+Deno.test("hardenRepo - immutable releases already on is reported without writes (Issue #5677)", async () => {
+  for (const apply of [false, true]) {
+    const repo = uniqueRepo();
+    const routes = hardenedRoutes(repo);
+    routes[`repos/${repo}/releases?per_page=1`] = [{ tag_name: "1.0.0" }];
+    routes[`repos/${repo}/immutable-releases`] = {
+      enabled: true,
+      enforced_by_owner: false,
+    };
+    const { gh, writes } = makeGh(routes);
+    const report = await hardenRepo(repo, {
+      apply,
+      ghCommandFn: gh,
+      defaultBranchCachePath: BRANCH_CACHE,
+    });
+    const found = report.results.filter((r) =>
+      r.step.kind === "immutable-releases"
+    );
+    assertEquals(found.map((r) => r.status), ["skipped"]);
+    assert(found[0]?.detail?.includes("are on"));
+    assert(found[0]?.detail?.includes("gh release upload --clobber"));
+    assertEquals(writes, []);
+  }
+});
+
+// =============================================================================
+// Issue #5860 — a default-branch-only deployment Environment
+// =============================================================================
+
+type Deployment = NonNullable<RepoSettingsSnapshot["deployment"]>;
+
+function deployPlan(
+  deployment: Partial<Deployment> | undefined,
+  defaultBranch = "main",
+) {
+  return planDeployEnvironment(
+    deployment
+      ? { deployment: { secretNames: [], branchPolicies: [], ...deployment } }
+      : {},
+    defaultBranch,
+  );
+}
+
+const DEPLOY_PUT_BODY =
+  '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}';
+const ENV_BASE = "environments/production";
+
+Deno.test("planDeployEnvironment - a repository that does not deploy plans nothing (Issue #5860)", () => {
+  assertEquals(deployPlan(undefined), []);
+});
+
+Deno.test("planDeployEnvironment - an absent environment is created with only the branch policy, then the default branch is allowed (Issue #5860)", () => {
+  const plan = deployPlan({});
+  assertEquals(plan.map((s) => [s.kind, s.method, s.endpoint, s.body]), [
+    ["deploy-environment", "PUT", ENV_BASE, DEPLOY_PUT_BODY],
+    [
+      "deploy-environment",
+      "POST",
+      `${ENV_BASE}/deployment-branch-policies`,
+      '{"name":"main","type":"branch"}',
+    ],
+  ]);
+  assertEquals(plan[0]?.dependsOn, undefined);
+  assertEquals(plan[1]?.dependsOn, ["deploy-environment"]);
+  assert(plan[0]?.title.includes("Create"));
+  assert(plan[0]?.warning?.includes("default branch"));
+});
+
+Deno.test("planDeployEnvironment - an environment open to all branches is restricted and gains the default-branch policy (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: { deployment_branch_policy: null },
+  });
+  assertEquals(plan.map((s) => [s.method, s.endpoint]), [
+    ["PUT", ENV_BASE],
+    ["POST", `${ENV_BASE}/deployment-branch-policies`],
+  ]);
+  assert(plan[0]?.title.includes("Restrict"));
+});
+
+Deno.test("planDeployEnvironment - protected-branches-only is replaced by custom policies (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: true,
+        custom_branch_policies: false,
+      },
+    },
+  });
+  assertEquals(plan.map((s) => s.method), ["PUT", "POST"]);
+  assertEquals(plan[0]?.body, DEPLOY_PUT_BODY);
+});
+
+Deno.test("planDeployEnvironment - custom policies keep the default branch and delete every other (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [
+      { id: 1, name: "main", type: "branch" },
+      { id: 2, name: "release/*", type: "branch" },
+      { id: 3, name: "v*", type: "tag" },
+    ],
+  });
+  assertEquals(plan.map((s) => [s.method, s.endpoint]), [
+    ["DELETE", `${ENV_BASE}/deployment-branch-policies/2`],
+    ["DELETE", `${ENV_BASE}/deployment-branch-policies/3`],
+  ]);
+  assertEquals(plan.map((s) => s.dependsOn), [
+    ["deploy-environment"],
+    ["deploy-environment"],
+  ]);
+});
+
+Deno.test("planDeployEnvironment - an environment that already allows only the default branch plans nothing (Issue #5860)", () => {
+  assertEquals(
+    deployPlan({
+      environment: {
+        deployment_branch_policy: {
+          protected_branches: false,
+          custom_branch_policies: true,
+        },
+      },
+      branchPolicies: [{ id: 1, name: "main" }],
+    }),
+    [],
+  );
+});
+
+Deno.test("planDeployEnvironment - the policy name is the repository's default branch, not a constant (Issue #5860)", () => {
+  const plan = deployPlan({}, "Develop");
+  assertEquals(plan[1]?.body, '{"name":"Develop","type":"branch"}');
+  assert(plan[0]?.title.includes("Develop"));
+});
+
+Deno.test("planDeployEnvironment - secrets at repository or organisation level are reported by name, case-insensitively, as one held owner step (Issue #5860)", () => {
+  const plan = deployPlan({
+    secretNames: ["NPM_TOKEN", "SIGNING_KEY"],
+    repoSecretNames: ["npm_token", "OTHER"],
+    orgSecretNames: ["SIGNING_KEY"],
+  });
+  const report = plan.filter((s) => s.kind === "deploy-secret-migration");
+  assertEquals(report.length, 1);
+  assertEquals(report[0]?.held?.status, "skipped");
+  const detail = report[0]?.held?.detail ?? "";
+  assert(detail.startsWith("Owner step:"), detail);
+  assert(detail.includes("NPM_TOKEN") || detail.includes("npm_token"), detail);
+  assert(detail.includes("SIGNING_KEY"), detail);
+  assert(!detail.includes("OTHER"), detail);
+});
+
+Deno.test("planDeployEnvironment - no matching or unread secret lists plan no owner step (Issue #5860)", () => {
+  const none = (d: Partial<Deployment>) =>
+    deployPlan({ secretNames: ["NPM_TOKEN"], ...d }).filter((s) =>
+      s.kind === "deploy-secret-migration"
+    );
+  assertEquals(none({ repoSecretNames: ["OTHER"], orgSecretNames: [] }), []);
+  assertEquals(none({}), []);
+});
+
+Deno.test("applyRepoSettingsPlan - the owner step is reported and never sent, even under apply (Issue #5860)", async () => {
+  const plan = deployPlan({
+    secretNames: ["NPM_TOKEN"],
+    repoSecretNames: ["NPM_TOKEN"],
+  }).filter((s) => s.kind === "deploy-secret-migration");
+  const { gh, writes, reads } = makeGh({});
+  const results = await applyRepoSettingsPlan("o/r", plan, {
+    apply: true,
+    ghCommandFn: gh,
+  });
+  assertEquals(results.map((r) => r.status), ["skipped"]);
+  assertEquals(writes, []);
+  assertEquals(reads, []);
+});
+
+Deno.test("applyRepoSettingsPlan - a refused environment PUT leaves no environment and skips the policy step (Issue #5860)", async () => {
+  const fake = environmentFake(
+    "o/r",
+    {},
+    undefined,
+    { failEnvironmentPut: true },
+  );
+  const results = await applyRepoSettingsPlan("o/r", deployPlan({}), {
+    apply: true,
+    ghCommandFn: fake.gh,
+  });
+  assertEquals(deploySteps(results), ["PUT failed", "POST skipped"]);
+  assert(results[1]?.detail?.includes("not attempted"));
+  assertEquals(fake.environment(), undefined);
+});
+
+const DEPLOY_WORKFLOW = `name: Release
+on:
+  push:
+    branches: [main]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+        env:
+          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
+`;
+
+/** A deployment-branch policy as GitHub stores it. */
+type BranchPolicy = { id: number; name: string; type: string };
+
+/** The `production` environment as the fake GitHub holds it. */
+interface EnvironmentState {
+  policy: {
+    protected_branches: boolean;
+    custom_branch_policies: boolean;
+  } | null;
+  waitTimer: number;
+  reviewers: Array<{ type: string; id: number }>;
+  preventSelfReview: boolean;
+  canAdminsBypass: boolean;
+  policies: BranchPolicy[];
+}
+
+/**
+ * A stateful fake of GitHub's deployment Environment API (Issue #5860
+ * review), modelling the rules the hardening depends on: a PUT replaces the
+ * branch policy and resets any protection its body omits; turning custom
+ * policies off drops them; a custom policy can be added only while custom
+ * policies are on. Every other endpoint is answered from `routes`. Tests
+ * assert what the environment then allows, never the requests sent.
+ */
+function environmentFake(
+  repo: string,
+  routes: Record<string, unknown>,
+  initial: Partial<EnvironmentState> | undefined,
+  opts: {
+    failEnvironmentPut?: boolean;
+    failPolicyPost?: boolean;
+    protectedBranches?: string[];
+  } = {},
+) {
+  const base = `repos/${repo}/environments/production`;
+  let state: EnvironmentState | undefined;
+  if (initial) {
+    state = {
+      policy: null,
+      waitTimer: 0,
+      reviewers: [],
+      preventSelfReview: false,
+      canAdminsBypass: true,
+      policies: [],
+      ...initial,
+    };
+  }
+  let nextId = 100;
+  const rest = makeGh(routes);
+  const refuse = (why: string) => Promise.reject(new Error(why));
+  const read = (env: EnvironmentState) => {
+    const rules: Array<Record<string, unknown>> = [];
+    if (env.waitTimer > 0) {
+      rules.push({ type: "wait_timer", wait_timer: env.waitTimer });
+    }
+    if (env.reviewers.length > 0) {
+      rules.push({
+        type: "required_reviewers",
+        prevent_self_review: env.preventSelfReview,
+        reviewers: env.reviewers.map(({ type, id }) => ({
+          type,
+          reviewer: { id },
+        })),
+      });
+    }
+    return {
+      deployment_branch_policy: env.policy,
+      can_admins_bypass: env.canAdminsBypass,
+      protection_rules: rules,
+    };
+  };
+  const gh = async (args: string[]): Promise<string> => {
+    const m = args.indexOf("--method");
+    const method = m >= 0 ? args[m + 1] ?? "" : "GET";
+    const endpoint = m >= 0 ? args[m + 2] ?? "" : args[1] ?? "";
+    if (!endpoint.startsWith(base)) return rest.gh(args);
+    const i = args.indexOf("--input");
+    const body = i >= 0
+      ? JSON.parse(await Deno.readTextFile(args[i + 1] ?? ""))
+      : {};
+    const policies = `${base}/deployment-branch-policies`;
+    if (endpoint === base && method === "GET") {
+      if (!state) throw NOT_FOUND();
+      return JSON.stringify(read(state));
+    }
+    if (endpoint === base && method === "PUT") {
+      if (opts.failEnvironmentPut) return refuse("HTTP 422: refused");
+      const policy = body.deployment_branch_policy ?? null;
+      if (policy?.protected_branches && policy?.custom_branch_policies) {
+        return refuse("HTTP 422: both branch policy modes");
+      }
+      state = {
+        policy,
+        waitTimer: body.wait_timer ?? 0,
+        reviewers: body.reviewers ?? [],
+        preventSelfReview: body.prevent_self_review ?? false,
+        canAdminsBypass: body.can_admins_bypass ?? true,
+        policies: policy?.custom_branch_policies ? state?.policies ?? [] : [],
+      };
+      return "{}";
+    }
+    if (!state?.policy?.custom_branch_policies) throw NOT_FOUND();
+    if (endpoint === `${policies}?per_page=100` && method === "GET") {
+      return JSON.stringify({ branch_policies: state.policies });
+    }
+    if (endpoint === policies && method === "POST") {
+      if (opts.failPolicyPost) return refuse("HTTP 422: refused");
+      state.policies.push({ id: nextId++, name: body.name, type: body.type });
+      return "{}";
+    }
+    if (endpoint.startsWith(`${policies}/`) && method === "DELETE") {
+      const id = Number(endpoint.slice(policies.length + 1));
+      state.policies = state.policies.filter((p) => p.id !== id);
+      return "{}";
+    }
+    throw NOT_FOUND();
+  };
+  /** Whether a job naming the environment may deploy from `branch`. */
+  const canDeploy = (branch: string): boolean => {
+    if (!state || state.policy === null) return true;
+    if (state.policy.protected_branches) {
+      return (opts.protectedBranches ?? []).includes(branch);
+    }
+    const named = (p: BranchPolicy) => p.type === "branch" && p.name === branch;
+    return state.policies.some(named);
+  };
+  return { gh, canDeploy, environment: () => state };
+}
+
+/** A deploying repository's routes; its deploy secret is repository-level. */
+function deployingRoutes(repo: string): Record<string, unknown> {
+  return {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      secrets: [{ name: "NPM_TOKEN" }],
+    },
+  };
+}
+
+/** The deploy-environment results of a run, as `method status`. */
+function deploySteps(results: readonly HardenResult[]): string[] {
+  return results.filter((r) => r.step.kind === "deploy-environment")
+    .map((r) => `${r.step.method} ${r.status}`);
+}
+
+Deno.test("hardenRepo - a deploying repository gets the production environment planned, then written under apply (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      secrets: [{ name: "NPM_TOKEN" }],
+    },
+  };
+  const dry = makeGh(routes);
+  const planned = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: dry.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(
+    planned.results.filter((r) => r.step.kind === "deploy-environment")
+      .map((r) => [r.step.method, r.status]),
+    [["PUT", "planned"], ["POST", "planned"]],
+  );
+  const owner = planned.results.find((r) =>
+    r.step.kind === "deploy-secret-migration"
+  );
+  assertEquals(owner?.status, "skipped");
+  assert(owner?.detail?.includes("NPM_TOKEN"));
+  assertEquals(dry.writes, []);
+
+  const live = environmentFake(repo, routes, undefined);
+  const applied = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: live.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(applied.results), ["PUT applied", "POST applied"]);
+  assertEquals(live.canDeploy("main"), true);
+  assertEquals(live.canDeploy("release/1"), false);
+});
+
+Deno.test("hardenRepo - an existing environment open to all branches keeps its protection and then deploys from the default branch only (Issue #5860 review)", async () => {
+  const repo = uniqueRepo();
+  const fake = environmentFake(
+    repo,
+    deployingRoutes(repo),
+    {
+      policy: null,
+      waitTimer: 30,
+      reviewers: [{ type: "User", id: 7 }],
+      preventSelfReview: true,
+      canAdminsBypass: false,
+    },
+  );
+  assertEquals(fake.canDeploy("feature/x"), true);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: fake.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(report.results), ["PUT applied", "POST applied"]);
+  assertEquals(fake.canDeploy("main"), true);
+  assertEquals(fake.canDeploy("feature/x"), false);
+  const env = fake.environment();
+  assertEquals(env?.waitTimer, 30);
+  assertEquals(env?.reviewers, [{ type: "User", id: 7 }]);
+  assertEquals(env?.preventSelfReview, true);
+  assertEquals(env?.canAdminsBypass, false);
+});
+
+/**
+ * Harden a deploying repository whose existing environment has `before` as
+ * its branch policy, with GitHub refusing the default-branch policy, and
+ * assert the environment is put back: the default branch still deploys.
+ */
+async function assertRestoredAfterRefusedPolicy(
+  before: EnvironmentState["policy"],
+): Promise<void> {
+  const repo = uniqueRepo();
+  const fake = environmentFake(
+    repo,
+    deployingRoutes(repo),
+    { policy: before, waitTimer: 30, canAdminsBypass: false },
+    { failPolicyPost: true, protectedBranches: ["main"] },
+  );
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: fake.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(report.results), ["PUT applied", "POST failed"]);
+  const failed = report.results.find((r) => r.status === "failed");
+  assert(failed?.detail?.includes("restored"), failed?.detail);
+  assertEquals(fake.environment()?.policy, before);
+  assertEquals(fake.canDeploy("main"), true);
+  assertEquals(fake.environment()?.waitTimer, 30);
+  assertEquals(fake.environment()?.canAdminsBypass, false);
+}
+
+Deno.test("hardenRepo - a refused default-branch policy restores an environment open to all branches, so the default branch still deploys (Issue #5860 review)", async () => {
+  await assertRestoredAfterRefusedPolicy(null);
+});
+
+Deno.test("hardenRepo - a refused default-branch policy restores an environment limited to protected branches, so the default branch still deploys (Issue #5860 review)", async () => {
+  await assertRestoredAfterRefusedPolicy({
+    protected_branches: true,
+    custom_branch_policies: false,
+  });
+});
+
+Deno.test("hardenRepo - a repository that does not deploy reads no environment (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/ci.yml":
+        "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: deno test\n",
+    }),
+  };
+  const { gh, reads } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(reads.filter((r) => r.includes("environments/")), []);
+  assertEquals(
+    report.results.filter((r) => r.step.kind.startsWith("deploy-")),
+    [],
+  );
+});
+
+Deno.test("hardenRepo - an environment read failing with a non-404 error is a failed result and nothing is written (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/environments/production`]: SERVER_ERROR(),
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "deploy-environment"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assertEquals(writes, []);
+});
+
+Deno.test("planDeployEnvironment - an existing environment's wait timer, reviewers, self-review and admin-bypass are re-sent unchanged (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: null,
+      protection_rules: [
+        { type: "wait_timer", wait_timer: 30 },
+        {
+          type: "required_reviewers",
+          prevent_self_review: true,
+          reviewers: [
+            { type: "User", reviewer: { id: 7 } },
+            { type: "Team", reviewer: { id: 9 } },
+          ],
+        },
+        { type: "branch_policy" },
+      ],
+      can_admins_bypass: false,
+    },
+  });
+  assertEquals(JSON.parse(plan[0]?.body ?? "null"), {
+    deployment_branch_policy: {
+      protected_branches: false,
+      custom_branch_policies: true,
+    },
+    wait_timer: 30,
+    prevent_self_review: true,
+    reviewers: [{ type: "User", id: 7 }, { type: "Team", id: 9 }],
+    can_admins_bypass: false,
+  });
+});
+
+Deno.test("planDeployEnvironment - the default-branch policy is added before stray policies are deleted (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [{ id: 2, name: "release/*", type: "branch" }],
+  });
+  assertEquals(plan.map((s) => [s.method, s.endpoint]), [
+    ["POST", `${ENV_BASE}/deployment-branch-policies`],
+    ["DELETE", `${ENV_BASE}/deployment-branch-policies/2`],
+  ]);
+  assertEquals(plan.map((s) => s.dependsOn), [
+    ["deploy-environment"],
+    ["deploy-environment"],
+  ]);
+});
+
+Deno.test("applyRepoSettingsPlan - a failed default-branch POST keeps the stray policy, so the environment is never left with none (Issue #5860)", async () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [{ id: 2, name: "release/*", type: "branch" }],
+  });
+  const fake = environmentFake(
+    "o/r",
+    {},
+    {
+      policy: { protected_branches: false, custom_branch_policies: true },
+      policies: [{ id: 2, name: "release/*", type: "branch" }],
+    },
+    { failPolicyPost: true },
+  );
+  const results = await applyRepoSettingsPlan("o/r", plan, {
+    apply: true,
+    ghCommandFn: fake.gh,
+  });
+  assertEquals(deploySteps(results), ["POST failed", "DELETE skipped"]);
+  assert(results[1]?.detail?.includes("not attempted"));
+  const names = fake.environment()?.policies.map((p) => p.name);
+  assertEquals(names, ["release/*"]);
+});
+
+Deno.test("hardenRepo - a workflow that cannot be parsed is a failed deploy-environment result naming it (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const path = ".github/workflows/broken.yml";
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, { [path]: "on: [push\njobs: {" }),
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "deploy-environment"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(path));
+  assert(found[0]?.detail?.includes("could not parse"));
+  assertEquals(writes, []);
+});
+
+Deno.test("hardenRepo - a secret list with more secrets than were read is a failed result, and the names read still count (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      total_count: 150,
+      secrets: [{ name: "NPM_TOKEN" }, { name: "OTHER" }],
+    },
+  };
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const failed = report.results.filter((r) =>
+    r.step.kind === "deploy-secret-migration" && r.status === "failed"
+  );
+  assertEquals(failed.length, 1);
+  assert(failed[0]?.detail?.includes("150 secrets, only the first 2"));
+  const owner = report.results.find((r) =>
+    r.step.kind === "deploy-secret-migration" && r.status === "skipped"
+  );
+  assert(owner?.detail?.includes("NPM_TOKEN"));
 });

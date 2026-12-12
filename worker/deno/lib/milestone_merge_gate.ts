@@ -283,7 +283,8 @@ export type TypeCheckRunner = (
  * so the manifest is stripped before parsing rather than quietly losing the
  * repo's own task to a `JSON.parse` failure. A manifest that still cannot be
  * read falls back to a whole-tree `deno check`, which type-checks the same
- * files with default flags.
+ * files with default flags. {@link findTypeCheckProjects} withholds that
+ * fallback from a formatting-only manifest above a nested Deno project (Issue #5749).
  */
 async function resolveCheckArgs(manifestPath: string): Promise<string[]> {
   return (await readManifestTasks(manifestPath)).includes("check")
@@ -347,7 +348,31 @@ export async function readManifestTasks(
 }
 
 /**
- * The type check to run for every Deno project in a tree.
+ * An explicitly formatting-only manifest is not an application configuration.
+ * Unreadable, empty or other manifests retain their fallback type check.
+ */
+export async function isFormattingOnlyDenoManifest(
+  manifestPath: string,
+): Promise<boolean> {
+  try {
+    const parsed = JSON.parse(
+      stripJsonc(await Deno.readTextFile(manifestPath)),
+    );
+    return parsed !== null && typeof parsed === "object" &&
+      !Array.isArray(parsed) && parsed.fmt !== null &&
+      typeof parsed.fmt === "object" && !Array.isArray(parsed.fmt) &&
+      Object.keys(parsed).every((key) => key === "fmt" || key === "$schema");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The type check to run for every project in a tree.
+ *
+ * Only a formatting-only manifest above a nested Deno project is omitted.
+ * Other outer projects retain the fallback, excluding independent nested
+ * projects from their source glob so each is checked with its own config.
  *
  * @param repoDir - Root of the merged working tree
  * @returns Every project to check; empty when the tree defines none
@@ -356,14 +381,27 @@ export async function findTypeCheckProjects(
   repoDir: string,
 ): Promise<TypeCheckProject[]> {
   const found: TypeCheckProject[] = [];
-  for (const project of await findProjectManifests(repoDir)) {
-    found.push({
-      dir: project.dir,
-      kind: project.kind,
-      args: project.kind === "cargo"
-        ? await cargoCheckArgs(project.dir)
-        : await resolveCheckArgs(project.manifest),
-    });
+  const manifests = await findProjectManifests(repoDir);
+  for (const project of manifests) {
+    if (project.kind === "cargo") {
+      found.push({
+        dir: project.dir,
+        kind: project.kind,
+        args: await cargoCheckArgs(project.dir),
+      });
+      continue;
+    }
+    const args = await resolveCheckArgs(project.manifest);
+    const nestedDeno = manifests.filter((other) =>
+      other.kind === "deno" && other.dir.startsWith(`${project.dir}/`)
+    );
+    if (args[0] === "check" && nestedDeno.length > 0) {
+      if (await isFormattingOnlyDenoManifest(project.manifest)) continue;
+      for (const nested of nestedDeno) {
+        args.push(`!${nested.dir.slice(project.dir.length + 1)}/**`);
+      }
+    }
+    found.push({ dir: project.dir, kind: project.kind, args });
   }
   return found;
 }
@@ -959,8 +997,8 @@ export async function checkMergedTree(
   let skippedCargo = false;
   for (const project of projects) {
     if (project.kind === "cargo" && skipCargo) {
-      // The host is above its floor and short of cargo headroom, and
-      // pruning freed nothing. Running cargo here is what would take free
+      // The host is above its floor and short of cargo headroom after
+      // pruning (Issue #5739). Running cargo here is what would take free
       // space through the floor, so the merge lands and CI builds it.
       skippedCargo = true;
       continue;

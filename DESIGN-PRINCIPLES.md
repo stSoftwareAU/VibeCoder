@@ -36,7 +36,10 @@ to complete that issue; nothing more from a person is needed or wanted.
   A run that runs out of time may push a **draft** PR marked `Part of #N` and
   the worker carries on with the same issue automatically. It never files a new
   issue for the remainder: a new issue needs a human to read and
-  approve it, and the original issue was already approved. "You ask for a
+  approve it, and the original issue was already approved. Discovered work (a
+  new edge case, stricter semantics, hardening beyond a criterion's words, a
+  pre-existing defect) is the exception and goes to a new `idle-task` issue
+  (Issue #5896). "You ask for a
   hamburger, you don't get two buns and a follow-up ticket for the patty."
 - **"Too large" is a planning defect, not an exit.** An approved issue,
   especially one grill-me or planning wrote, that cannot be completed is a bug
@@ -46,7 +49,9 @@ to complete that issue; nothing more from a person is needed or wanted.
   production deploy, a reading days later) is recorded as an owner step, never
   as a criterion. The issue run has no escape hatch: it finishes, or it ends on
   one of the defined markers (already resolved, blocked on an open issue,
-  deferred for data, sent to planning) and is otherwise retried.
+  deferred for data, sent to planning) and is otherwise retried. Two or more
+  consecutive timeouts that left the work unchanged are themselves sent to planning, or have the
+  run's scope narrowed, rather than retried the same way (see below).
 - **A crash is not an answer.** A run that failed, made no model turn, or
   stopped early is retried on the normal ladder. It is never read as "nothing
   to do".
@@ -102,12 +107,148 @@ of the design.
   disposable environments. Record unavailable coverage as not checked. Do
   not prescribe a human-supervised escape test or treat closing that proposal
   as proof that containment passed.
+- **Dependency and milestone deadlocks self-heal.** The worker must detect
+  from the dependency graph, deterministically and without repeated agent
+  runs, a dependency or milestone deadlock, including an issue that needs
+  merged milestone work deployed before it can be verified. It raises the
+  partial rollup that breaks the deadlock through the normal review, CI and
+  merge gates, holds the waiting issue open without agent runs until that
+  evidence exists, then resumes it. When the verification issue is its
+  milestone's only open issue, the worker instead detaches it from the
+  milestone (body, dependencies and acceptance criteria preserved) so the
+  milestone completes normally. Each blocker is fingerprinted and the recovery
+  recorded in a marker comment, so an unchanged blocker repeats nothing. A true
+  `Depends on` cycle is ordered deterministically by the same work-selection
+  rule that picks the next issue, and the order is recorded in a fingerprinted
+  evidence record, written once for each loop shape and again whenever the loop
+  changes. The worker never removes a real prerequisite. Stall detection applies
+  the same rule (`releasedCycleMembers`) to blockers it derives from the
+  dependency graph. For a loop through a deployment prerequisite that ordering
+  cannot move it asks one owner question, with no label, while unrelated work
+  continues. It never closes the issue or bypasses protected environments. See
+  [projects and dependencies](docs/workflows/projects-and-dependencies.md#-deployment-deadlocks-issue-5725).
 
 These are requirements for implementation and issue triage, not a claim that
 every existing recovery path already satisfies them. A gap needs a concrete
 automated remedy and observable recovery evidence. The rejected supervised
 test proposal is recorded in
 [the containment analysis](docs/security/agent-containment-gap-analysis.md).
+
+### Repeated timeouts change the recovery, not the host
+
+A timeout that repeats on identical work is evidence the issue is too large for
+one run, so the worker changes the recovery instead of repeating the run
+(Issue #5726). The evidence is durable and structured, not elapsed time: the
+attempt tally on the release comments plus a `work=<hex>` fingerprint of the
+branch tree, recorded when the worker preserves the work (including a resumed
+run that changed nothing, which records the unchanged branch's fingerprint in
+a separate field, so it names no WIP branch and opens no draft PR; a
+non-resumed clean run records none). Only `timeout` outcomes in the execute
+and check phases count. A `timeout` in phase `setup` (the setup
+deadline, before any agent turn) is skipped like an external stall, as is a run
+the fleet itself stopped (`scheduled-release`); neither counts as a no-progress
+timeout, and a setup fault carries no cooldown (it is released unlabelled). A
+`timeout` in a check phase (`quality_gate`, `quality_fix`) is a slow or stuck
+check after the execute turn ended: it resumes the exact branch only when its
+fingerprint does not repeat the previous counted attempt's, and otherwise
+counts as unchanged work like any other. Repeated check-phase timeouts also
+escalate: when two or more consecutive check-phase timeouts are the newest
+attempts and the newest two show no demonstrated progress (their fingerprints
+are not both defined and different, the usual case when the quality-gate path
+records no fingerprint), the verdict is the split (`decompose`, or
+`narrow-scope` when planning is unavailable), and further repeats climb the
+rungs. A lone newest check-phase timeout, or one whose fingerprint changed,
+still resumes. A check-phase timeout between two execute-phase timeouts
+does not hide their progress: when the newest two execute-phase fingerprints
+are both defined and different the run resumes, even on an issue with a size
+signal. An attempt without a fingerprint (a
+tally written before this shipped, or a token cut by the outcome block's
+900-character bound) never counts as a repeat of identical work, but on an
+issue with a size signal (a long-job label, or a clarity verdict of
+`too_complex` from `analyseIssueClarity`, the verdict the clarity phase
+computes) it counts as no demonstrated progress. Without a size signal, two or
+more execute-phase timeouts (check-phase timeouts between them are skipped) whose progress is unknown narrow the scope
+(`narrow-scope`, never a split) rather than send the same prompt to another
+host. A newest attempt that is an external stall (`rate-limit`, `host-disk`,
+`killed`, `no-output`, a setup-phase timeout and the like) does not hide that
+evidence: the worker first decides the recovery the earlier attempts call for,
+skipping the trailing external stalls and fleet-stopped runs, and when that is
+`decompose` or `narrow-scope` it stands (with one evidence line naming the
+skipped stall), so unchanged or unknown-progress work is not sent the same
+full-size prompt again behind a host fault. The exception is progress: a stall
+that recorded a work fingerprint different from the earlier timeouts' newest one
+changed the work, so the earlier recovery no longer applies and the decision is
+`defer-external`, carrying the stall's own fingerprint. Otherwise the decision is
+`defer-external`, decided and logged only, and the run proceeds. No new
+cooldown, backoff or retry is added: the transient cooldown and the host's own
+claim gates still pace external stalls. An open draft
+continuation PR does not hide a repeated unchanged timeout: the run fails as a
+timeout so the tally records it. The attempts are read from the fullest tally
+on the thread, not the newest comment.
+The decision is read in the execute phase after the prompt is built and before
+the billed agent call. It is also read at claim time by the adaptive claim
+floor, where only a `decompose` verdict counts and it drops the floor (the next
+run hands the issue to planning before any agent call, so it needs no execute
+runway); the execute phase re-reads it and is what actually hands off. In the
+execute phase the checkout's PR summary is read first: when its closure block
+assesses at least one criterion and records none as `partial` or `missing`, a
+verdict that would split becomes `narrow-scope`, never `decompose` or
+`resume`, because nothing is left to split but unchanged work still changes the
+recovery. That all-met `narrow-scope` uses a closing-only note, not the slice
+note: it tells the run no new feature work remains, to verify each `met` entry
+and finish the closing deliverables (targeted tests, quality gate, PR summary),
+and on further unchanged repeats it says to commit, run only the targeted tests,
+write the summary and stop. At claim time there is no checkout, so before a
+`decompose` verdict drops the floor the claim lookup reads the same PR summary
+from the exact issue branch through the GitHub API, and the same override turns
+an all-met branch into `narrow-scope`, which keeps the floor. When that read
+fails, or more than one issue branch exists, the floor stays and the reason is
+logged. One timeout still resumes and none still proceeds whatever the
+clarity verdict, so scope alone never splits an approved issue. It reuses
+the attempt tally, WIP preservation, the adaptive claim runway, the transient
+cooldown, the dependency gate and the audited planning hand-off. It adds no
+scheduler, label, cooldown or retry ladder; the narrow-scope rungs below change
+only the prompt text. Dependency-blocked issues are refused before claim by the
+dependency gate (`isDependencyBlocked`), so self-heal never sees them;
+dependency and milestone deadlocks belong to Issue #5725.
+
+```mermaid
+flowchart TD
+    A["Attempt tally + work fingerprints"] --> X{"Analysis-only or external stall?"}
+    X -->|"analysis-only"| D["Proceed (never decomposed)"]
+    X -->|"external stall"| Q{"Earlier attempts call for<br/>decompose or narrow-scope,<br/>and the stall changed no work?"}
+    Q -->|"yes"| K["That recovery stands<br/>(one evidence line names the skipped stall)"]
+    Q -->|"no"| E["Defer-external: decided and logged only,<br/>the run proceeds"]
+    X -->|no| N{"Timeouts since last delivery"}
+    N -->|"execute phase, PR summary criteria all met (none partial or missing), and a split would fire"| NS["Narrow scope"]
+    N -->|"two or more execute or check-phase timeouts, same defined fingerprint"| P["Decompose via planning hand-off<br/>(else narrow scope)"]
+    N -->|"two or more newest check-phase timeouts, no demonstrated progress (fingerprints not both defined and different)"| P
+    N -->|"newest two fingerprints, or newest two execute-phase fingerprints, defined and different"| R["Resume the exact branch"]
+    N -->|"two or more, long-job label or too_complex clarity, no demonstrated progress"| P
+    N -->|"two or more execute-phase, no size signal, progress unknown (newest two execute-phase timeouts lack two different fingerprints)"| NS
+    N -->|"exactly one"| R
+    N -->|"otherwise"| G["Proceed"]
+```
+
+The decompose hand-off asks planning to carry every original criterion into the
+sub-issues, reuse the branch, PRs and children, keep atomic changes whole and
+file no further follow-ups; the code does not verify that. The hand-off is
+refused when a `vibe-planning-handoff` marker is already on the thread, so a
+later or restarted run cannot hand the issue off a second time. When it is
+refused or fails, the run gets the narrow-scope note instead. From the third
+unchanged timeout that note climbs one rung per further unchanged timeout, so
+the next host gets a different prompt: a strictly smaller slice, then one
+criterion test-first, then an owner-decision rung that stops attempting the
+same change. On that rung (five unchanged timeouts) the run makes any design
+choice it can, recording the rejected alternatives under
+`### Essential Design Decisions`, and records `missing` only a decision that
+needs the owner's authority, with at least two concrete alternatives, so the
+owner chooses on the pull request. From six, the terminal rung makes no
+further code or test change: it commits what is on the branch, runs only the
+targeted tests, writes the PR summary with every criterion as it stands and
+raises it as `Part of #N`. That terminal rung then repeats for every later
+unchanged timeout. No label is added and the issue is not handed to a person. Details, owners and the action table:
+[Repeated timeouts change the recovery](docs/workflows/issue-processing.md#repeated-timeouts-change-the-recovery-issue-5726).
 
 ### Generous resources, strict boundary
 
@@ -735,6 +876,33 @@ body says `Closes #N` unless an entry is `partial` or `missing`, which keeps `Pa
 the run was degraded changes none of this. See
 [`docs/workflows/issue-processing.md`](docs/workflows/issue-processing.md#-a-summary-shortfall-after-the-pr-is-not-a-failed-run).
 
+**Merge the issue, split out what is found on the way** (owner, 10 December
+2026, Issue #5896). The review side follows six rules. (1) An improvement that
+causes no new problem is approved: the PR's scope is the issue's acceptance
+criteria as written, and a finding is blocking only when the diff itself is
+wrong, unsafe, untested or regresses behaviour, or when the change fails a case
+a criterion explicitly names. (2) Discovered work is a new issue, not a finding:
+a new edge case, stricter semantics, hardening beyond the criterion's words or a
+pre-existing defect, including a problem in the PR's own new code that it does
+not break, goes in the review's `unrelatedIssues`. It is filed as a new issue
+labelled `idle-task`, deduplicated against open issues, at most 3 per review,
+and does not block. If the review finds log4j in use but this PR did not add it,
+the PR is approved and an issue is filed to update log4j. (3) An earlier finding
+is not escalated: a re-review judges it `fixed`, `partly` or `not fixed` only
+against its original ask, and a broader version of the same concern is a new
+issue. (4) A correct increment merges: a `partial` or `missing` closure entry is
+recorded and keeps `Part of #N`, so it is not a blocking finding when the
+delivered part is correct and the issue stays open for the next run; only an
+over-claimed `met` or `Closes #N` is a finding, and its fix is correcting the
+description. (5) The author has a third exit: a change-request finding ends
+fixed, rebutted or split out, where the author files (or finds) an `idle-task`
+issue, links it in `.pr_response_message`, and the reviewer accepts that link as
+resolving the finding unless rule 1 makes it blocking. (6) "No follow-up
+tickets" stays narrow: the author never files an issue for the remainder of this
+issue's own criteria. `work-on` stays human-only
+(`assertWorkerCanApplyLabel`); a split-out issue is worked at the lowest tier
+after human-labelled work, and the owner upgrades it when triaging.
+
 ### Fleet-aware PR maintenance (`fleet_pr_authors`)
 
 The fleet runs across machines, each authenticated as a different GitHub
@@ -1000,6 +1168,7 @@ values are guarded down to `0` by `getRepoNice()` in
   [issue-processing manual](docs/workflows/issue-processing.md#-weekly-claude-quota-pace-gate-tiers-3-and-4).
 - **The GitHub GraphQL quota parks the tail and defers the idle tier (Issue #3628).** Once per scan the worker probes the account's GraphQL quota with a free `{ rateLimit { … } }` query. Below `quota_poll_park_floor` (default 1500) repos with `nice >= quota_poll_park_nice` (default 99) are skipped whole for the cycle — no PR fetches, no timeline batch, no collectors — and below `quota_poll_idle_floor` (default 500) idle-task collection is deferred fleet-wide, the idle-task filer's repo walk included. Both boundaries are strict less-than, each cycle re-probes so recovery is automatic, floors of `0` disable a tier, and an unreadable quota defers nothing — the gate fails open. The scan-only shape matches the pace gate above: Priority 1.x in-flight maintenance is never reordered, and the idle-detect audit models both deferrals as the fleet's own deliberate refusals so neither parks into a `mis_classification` alert. See the [configuration manual](docs/CONFIGURATION.md#quota-poll-gate--park-the-tail-defer-the-idle-tier-issue-3628).
 - **Low-priority repos are polled less often, always (Issue #3667).** The quota gate only sees the hourly quota running low; the fleet's shared account kept tripping GitHub's burst limit with most of it unspent, because every Priority 1.x pass walked every monitored repo every cycle. Those passes now poll a repo every cycle at `nice <= 0`, every `poll_cadence_low_cycles` (3) cycles below `quota_poll_park_nice`, and every `poll_cadence_park_cycles` (10) at or above it. Upkeep slows, never stops — the Issue #2776 rule that in-flight work in a deprioritised repo must not rot still holds — first polls are staggered so the tier never bursts on one cycle, and a burst refusal holds due low-priority repos one more cycle, bounded at twice their cadence. See the [configuration manual](docs/CONFIGURATION.md#poll-cadence--poll-low-priority-repos-less-often-issue-3667).
+- **A burst cool-down is waited out, never drained (Issue #5743).** GitHub's secondary (burst) limit arms a one-minute cool-down through the same rate-limit signal a spent hourly quota does, and the issue slots' pre-claim guard used to drain the pool for it — GRQ-23 then made no claims for an hour with 4,900 points left. A slot now waits out the named reset and claims again when the account still holds the hour's quota (the Issue #1888 probe and threshold) and the reset falls before the cycle deadline; a spent quota, a reset beyond the runway, or a probe that cannot run still drains. The `gh` chokepoint also runs at most four processes at once, so the per-repository sweeps cannot burst in the first place. See [INTERNALS.md](docs/INTERNALS.md).
 - **New-work selection only.** The tiering gates the Priority 2 new-issue scan
   (`find_oldest_issue.ts`), the label scan (`find_issues_by_label.ts`), and the
   planning scan (`find_planning_issues.ts`). It does **not** reorder Priority
@@ -1611,7 +1780,9 @@ filed a follow-up issue, posted one message naming it (mentioning
 `needs-human` if a person should triage) and exited. The shared
 `prompts/coding_guidelines/` and `prompts/pr_feedback/` no longer offer it
 (Issue #4304): the owner's rule (25 October 2026) is that the Vibe Coder never
-passes work back to a person and files no follow-up issues for leftover work.
+passes work back to a person and files no follow-up issues for leftover work. Work discovered on the way,
+outside the issue's criteria, is the exception: it goes to a new `idle-task`
+issue, never to a person (Issue #5896).
 A PR-feedback run decides a product choice itself with the assumption stated,
 or rebuts a request with reasons; the issue run lost its hatch earlier
 (Issue #4227). The worker-side detection below stays as a defence, because a
@@ -1628,6 +1799,8 @@ identify a code change" fallback), records the follow-up issue reference in
 the run summary log, and returns a summary of the form
 `PR #N feedback handed off via escape
 hatch (org/repo#NNN)`.
+
+A split-out reply ("Split out to #N" for discovered work, Issue #5896) is the sanctioned exit and is written to avoid the hand-off wording.
 
 The relief valve only fires when both signals (issue link + follow-up wording)
 are present, so an incidental issue mention in a normal fix reply will not
@@ -2147,7 +2320,13 @@ whole workspace (`.`, `./`, `${{ github.workspace }}`, `*`, `**`) at
 `severity:low` baseline (`severity:medium` when any listed job has secrets in
 scope or the workflow uses a privileged trigger), on the same one-issue-per-file
 reshape (Issue #2221) — the decidable core of v9 prompt check #30; the
-"otherwise unscoped" long tail stays with the LLM — and a native
+"otherwise unscoped" long tail stays with the LLM; a native
+deploy-secret-environment scan (`deploy_secret_environment_scanner.ts`,
+Issue #5860) that files a `severity:high`
+`BP-DEPLOY-SECRET-ENV-<workflow-basename>` finding per workflow file whose
+deploy job reads a non-`GITHUB_TOKEN` secret without `environment: production`
+or that runs on an unfiltered `push` while reading one — prompt check #42 — and
+a native
 milestone-branch-filter scan (`milestone_branch_filter_scanner.ts`,)
 that files a `BP-MILESTONE-FILTER-<workflow-basename>` finding at
 `severity:medium` for each CI quality (test/lint/scan) workflow whose
@@ -2189,7 +2368,10 @@ broad-artefact-upload pre-filer files
 Issue #2221, with their per-step ids still honoured for dedup, in-source
 suppression, and the per-step pre-PR changed-workflow gate, so the reshape
 neither re-files a repository mid-flight nor lets a newly added offender
-hide behind a pre-existing one; the native
+hide behind a pre-existing one; the native deploy-secret-environment
+pre-filer files `BP-DEPLOY-SECRET-ENV-<workflow-basename>` ids (Issue #5860),
+one `severity:high` issue per file, honouring per-item ids for dedup and
+in-source suppression (it is not in the pre-PR changed-workflow gate); the native
 milestone-branch-filter pre-filer files `BP-MILESTONE-FILTER-<workflow-basename>`
 ids; the native gitleaks-drift pre-filer files
 `BP-GITLEAKS-<CLASS>-<workflow-basename>` ids.
@@ -2645,12 +2827,17 @@ never overlap:
   `age: "P1D"` is the ISO-8601 one-day (**24h**) floor for **external** Deno
   deps; `"24 hours"` is rejected by `deno check`. The `exclude` globs give
   **internal** `stSoftwareAU` Deno deps a **0h** window so they update
-  immediately. Bumps run through Deno's own CLI —
-  `deno update --minimum-dependency-age=24h` or
-  `deno outdated --update --latest --minimum-dependency-age=24h` — which
-  enforces the 24h floor even when a repo's `deno.json` omits the field. No
-  `--unstable-*` flag is needed on Deno v2.x. Do **not** write bespoke
-  quarantine / age-gating code for Deno deps.
+  immediately. Bumps run through Deno's own CLI
+  (`deno outdated --update --latest`), which applies the repo's configured
+  `minimumDependencyAge`. Only a repo whose `deno.json` omits the field adds
+  `--minimum-dependency-age=24h` as the default floor, and no bump passes an
+  age below the configured one. The scheduled Deno update workflow the worker
+  provisions (`deno-outdated` in `worker/deno/lib/workflow_definitions.ts`)
+  follows the same rule: it runs `deno outdated --update --latest` when
+  `deno.json` or `deno.jsonc` sets `minimumDependencyAge`, and adds
+  `--minimum-dependency-age=P1D` only when neither does. No `--unstable-*` flag is needed
+  on Deno v2.x. Do **not** write bespoke quarantine / age-gating code for Deno
+  deps.
 
 - **npm / cargo / GitHub Actions → Renovate + `VIBE_BUMP_QUARANTINE_HOURS`
   (unchanged).** These ecosystems keep the existing 24h quarantine: Renovate's
@@ -2662,6 +2849,13 @@ never overlap:
   matching `stSoftwareAU` package (Issue #5120), matched by first-party names
   only.
 
+  The longest age a repo configures (root `deno.json`, else `deno.jsonc`,
+  `minimumDependencyAge`; the first Renovate config's longest
+  `minimumReleaseAge` (including scoped rules); or `pnpm-workspace.yaml` `minimumReleaseAge`) raises the
+  `bump-deps.sh` window above the `VIBE_BUMP_QUARANTINE_HOURS` floor and never
+  lowers it, so the configured age is used rather than a universal 24h (Issue
+  #5751).
+
   The `bump-deps.sh` window is **verified rather than advised**.
   Exporting `VIBE_BUMP_QUARANTINE_HOURS` into a repo-supplied script left the
   policy on the honour system — the managed repo decided whether the worker's
@@ -2669,27 +2863,26 @@ never overlap:
   versions the script actually wrote (from the bump diff), resolves each
   publish time from npm, JSR, or crates.io, and reverts the bump as
   `rejected_by_quarantine` when one landed inside the window. Internal
-  `@stsoftware/*` packages are exempt (0h). An npm or JSR age that cannot be
-  resolved is logged as unverified rather than blocking, so an offline host
-  still bumps. A crates.io age that cannot be resolved defers the bump to the
-  next cycle (Issue #4325): the pin is not adopted unchecked, and it is not
-  refused for good.
+  `@stsoftware/*` packages are exempt (0h). Unknown npm, JSR and crates.io
+  publication dates refuse the optional refresh; an outage is not an eligible
+  graph. An unrecognised dependency change also fails closed: an open-ended
+  range, tag, unsupported manifest or unreadable diff must not pass unchecked.
+  `worker/deno/lib/bump_diff_scan.ts` identifies the supported dependency lines.
 
-  Two failure modes, two directions. A release whose publish
-  time npm or JSR would not serve **fails open** — an offline or rate-limited
-  host must not turn every bump into a rejection. crates.io is the exception:
-  an unreachable crates.io API defers that bump until the next cycle. A
-  dependency change the scanner cannot recognise at all **fails closed**: an
-  open-ended range or tag (`>=1.0.0`, `*`, `latest`) names no single release,
-  a foreign ecosystem's manifest (`Gemfile`, `go.mod`, `requirements.txt`) has
-  no publish time this worker can resolve, and an unreadable diff shows nothing
-  at all. `Cargo.lock` and `Cargo.toml` pins are crates.io releases: the
-  worker reads each version's `created_at` and holds a young one back the same
-  way it holds back a young npm release. The first means the embargo looked
-  and could not see; the second means it never got to look, and silence must
-  not read as compliance.
-  `worker/deno/lib/bump_diff_scan.ts` draws that line, and covers the shapes the
-  first parser missed — range specifiers, `deno.lock` and the npm lockfiles.
+  Before refresh, pending deliberate edits are committed separately so the
+  pre-refresh HEAD records the working graph. Rollback restores the bump's
+  paths from that checkpoint, including staged additions and deletions, and
+  refuses to continue if restoration fails or the script changes HEAD. The
+  saved graph still runs through the required quality gate.
+
+  For changed Cargo lockfiles, `bump_cargo_selection.ts` uses the native
+  resolver to try eligible stable crate and ancestor versions, bounded to
+  sixteen trials per lockfile. It calls the existing advisory qualification for the
+  complete resulting graph. Known new or increased advisory exposure also drives
+  the bounded search through affected crates and their ancestors; every trial
+  still needs shared qualification. Registry, resolver and scan uncertainty refuse
+  the optional refresh. Deno and npm selection remain with the repository's
+  native updater; the worker audits their resulting diff.
 
 The split is described for the worker's own bump behaviour in the
 coding-guidelines prompt (`prompts/coding_guidelines/`) and for the cross-repo
@@ -2881,7 +3074,7 @@ and claim handler.
   audit — unify PR-summary learnings into the README, prune stale docs — see
   [`docs/DOCUMENTATION-AUDIT-SCAN.md`](docs/DOCUMENTATION-AUDIT-SCAN.md)); and
   `alert_feed_template.ts` (#14, native weekly Dependabot + code-scanning
-  alert feed — one issue per new high/critical alert in the affected repo,
+  alert feed — one issue per new Dependabot alert at any severity and per new high/critical code-scanning alert in the affected repo,
   ); and `workflow_annotation_scan_template.ts` (#15, native weekly
   scan of recent GitHub Actions workflow-run annotations — errors and warnings —
   filing one self-contained, version-agnostic issue per annotation class;
@@ -3112,8 +3305,9 @@ A blocked run is now **deferred**:
   YYYY-MM-DDTHH:MM:SSZ` — the line the time-gated deferral below writes — so
   nothing else can be smuggled past the gate,
   and a compromised agent running as the worker's own login gains nothing;
-- the claim is released with the outcome `deferred: depends on owner/repo#N`,
-  which the release comment states.
+- the claim is released with the outcome `deferred: depends on owner/repo#N`
+  (`deferred: requires deployment of #N` when the run declared a deployment
+  prerequisite, Issue #5725), which the release comment states.
 
 Detection needs **both** signals, so a passing mention of the word never defers
 an issue: a line opening a `Blocked` / `Depends on` section, **and** an issue
@@ -3127,8 +3321,17 @@ does not defer a second time — the gate plainly did not hold (the dependency
 closed and the work is still reported blocked, or the record was lost), and
 re-deferring would spend a full agent run on every scan. The repeat returns
 a not-finished failure on the normal retry ladder; it is still never closed
-(Issue #4227). The marker is looked up in the issue's full comment thread (fetched via
-the GitHub client, every author), not the budgeted prompt comments (20
+and never handed to a human (Issue #4227). One repeat is not a loop: when the
+issue body does not declare the dependency, the earlier deferral never reached
+the gate (its body edit failed and only the `blocked` visibility label landed),
+so it is deferred again, up to `MAX_UNRECORDED_DEFERRALS` (3) times, then takes
+the retry ladder (Issue #5684). A blocked declaration is never classified
+`interrupted` either: that check is a wording guess, and a finished answer's
+`Not done:` line matched it, retrying the issue at once and reporting the host
+as faulty (Issue #5684). The marker is looked up in the issue's full comment
+thread (fetched via the GitHub client), and only markers a fleet account posted
+count — this host, its `fleet_pr_authors` siblings and the `service_accounts` —
+because anyone who can comment can paste the marker. The full thread is used rather than the budgeted prompt comments (20
 comments / 12,000 characters): on a busy issue that budget could drop the
 marker, so the guard never fired and the same dependency was re-deferred on
 every scan (Issue #2936). The prompt comments are used only as a fallback,
@@ -3151,6 +3354,9 @@ flowchart TD
     C -- no --> A{"Issue marked analysis-only?"}
     A -- yes --> H["Post the analysis,<br/>close as completed (#4298)"]
     A -- no --> R["Not finished: retry on the failure ladder (#4227)"]
+    D --> L{"Back again on the same<br/>dependency?"}
+    L -- "body declares it,<br/>or 3 unrecorded tries" --> R
+    L -- "body never got the line" --> D
 ```
 
 ### A time-gated analysis run is parked, not escalated (Issue #2873)

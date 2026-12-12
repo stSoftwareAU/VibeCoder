@@ -1,58 +1,23 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   type ReviewToVerify,
-  type ReviewVerificationInput,
   verifyBabysitterReviews,
 } from "../lib/babysitter_review_verifier.ts";
-import type { EarlierVerdict } from "../lib/earlier_findings.ts";
 import {
   type PrePrVerifierDeps,
   type PrePrVerifierInput,
   type PrePrVerifierResult,
-  type ReviewFinding,
 } from "../lib/pre_pr_verifier.ts";
 import type { Logger } from "../types.ts";
 import { makeRecordingLogger } from "./support/fake_claim_hub.ts";
+import {
+  checked,
+  FIRST,
+  verifierInput as baseInput,
+} from "./support/babysitter_verifier_fixtures.ts";
 
-const FIRST = "**`a.ts:1`**: first problem\n\n**Fix:** fix the first";
 const SECOND = "**`b.ts:2`**: second problem\n\n**Fix:** fix the second";
 const THIRD = "**`c.ts:3`**: third problem\n\n**Fix:** fix the third";
-
-function checked(
-  earlierFindings: EarlierVerdict[],
-  findings: ReviewFinding[] = [],
-): PrePrVerifierResult {
-  return {
-    status: "checked",
-    review: {
-      summary: "checked",
-      findings,
-      testChanges: "none",
-      testChangeNotes: [],
-      unrelatedIssues: [],
-      checklist: [],
-      closure: [],
-      earlierFindings,
-    },
-  };
-}
-
-function baseInput(
-  overrides: Partial<ReviewVerificationInput> = {},
-): ReviewVerificationInput {
-  return {
-    repo: "stSoftwareAU/NEAT-AI-Discovery",
-    prNumber: 4611,
-    repoPath: "/tmp/issue-checkout",
-    title: "Fix the summary",
-    body: "PR body as published",
-    baseRef: "origin/main",
-    reviews: [{ id: 1, body: FIRST }],
-    timeoutSeconds: 60,
-    logger: makeRecordingLogger().logger,
-    ...overrides,
-  };
-}
 
 /** A fake verifier that records each call and answers with `reply`. */
 function fakeVerifier(
@@ -445,4 +410,60 @@ Deno.test("babysitter review verifier - a not-fixed verdict is a judgement, not 
   });
   assertEquals(outcomes[0]!.verified, false);
   assertEquals(outcomes[0]!.unavailable, undefined);
+});
+
+Deno.test("babysitter review verifier - a blocked verdict naming a filed split-out issue verifies (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([{ index: 1, verdict: "blocked", note: "Split out to #77" }])
+  );
+  const outcomes = await verifyBabysitterReviews(
+    baseInput({ splitOutIssues: [77] }),
+    { verify: fake.verify },
+  );
+  assertEquals(outcomes[0]!.verified, true);
+  assertEquals(outcomes[0]!.reason, "split out: Split out to #77");
+});
+
+Deno.test("babysitter review verifier - a blocked verdict stays open when no split-out issue was filed (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([{ index: 1, verdict: "blocked", note: "Split out to #77" }])
+  );
+  const outcomes = await verifyBabysitterReviews(baseInput(), {
+    verify: fake.verify,
+  });
+  assertEquals(outcomes[0]!.verified, false);
+  assertStringIncludes(outcomes[0]!.reason, 'verdict "blocked"');
+});
+
+Deno.test("babysitter review verifier - a note naming #770 does not match filed issue #77 (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([{ index: 1, verdict: "blocked", note: "Split out to #770" }])
+  );
+  const outcomes = await verifyBabysitterReviews(
+    baseInput({ splitOutIssues: [77] }),
+    { verify: fake.verify },
+  );
+  assertEquals(outcomes[0]!.verified, false);
+  assertStringIncludes(outcomes[0]!.reason, 'verdict "blocked"');
+});
+
+Deno.test("babysitter review verifier - one finding fixed and one split out verify the review (Issue #5896)", async () => {
+  const fake = fakeVerifier(() =>
+    checked([
+      { index: 1, verdict: "fixed", note: "fixed in a.ts" },
+      { index: 2, verdict: "blocked", note: "Split out to #77" },
+    ])
+  );
+  const outcomes = await verifyBabysitterReviews(
+    baseInput({
+      reviews: [{ id: 1, body: `${FIRST}\n\n${SECOND}` }],
+      splitOutIssues: [77],
+    }),
+    { verify: fake.verify },
+  );
+  assertEquals(outcomes[0]!.verified, true);
+  assertEquals(
+    outcomes[0]!.reason,
+    "fixed in a.ts; split out: Split out to #77",
+  );
 });

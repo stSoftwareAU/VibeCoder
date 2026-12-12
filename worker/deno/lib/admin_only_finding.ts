@@ -18,17 +18,31 @@
  * the normal `failed-once` ladder when its token cannot (Issue #4298). It never
  * hands the finding to a human.
  *
+ * The repair is read-first (Issue #5727): a read-only plan, a read-only check
+ * of the token's role, a lookup of the blocker the worker already recorded on
+ * the finding, then the write, then a fresh read-only plan to verify it. A
+ * refusal is diagnosed with read-only GETs into one precise, deduplicated
+ * blocker record, and the identical write is never repeated until the planned
+ * write, diagnosed reads or the token's role changes, or the record is
+ * {@link ADMIN_REPAIR_BLOCKER_RECHECK_DAYS} days old.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
 import type { Result } from "../types.ts";
+import { roleFromPermissions } from "./collaborator_permissions.ts";
+import { RULESET_CAPABLE } from "./worker_token_privilege_scanner.ts";
 import { escapeRegExp } from "./regexp_escape.ts";
 import { REPO_ADMIN_ACTION } from "./repo_settings_scanner.ts";
 import { classifyGitHubError, GitHubErrorCategory } from "./github_errors.ts";
-import type {
-  HardenRepoOutcome,
-  HardenResult,
-  HardenStep,
+import { explainRulesetFailure } from "./ruleset_failure.ts";
+import {
+  type HardenRepoOutcome,
+  type HardenResult,
+  type HardenStep,
+  readRulesetSummaries,
+  rulesetReadEndpoint,
+  type RulesetSnapshot,
 } from "./repo_settings_harden.ts";
 
 /**
@@ -216,32 +230,403 @@ export function isRepoRefusal(result: HardenResult): boolean {
 }
 
 /**
- * Apply the setting a repository-admin finding asks for (Issue #4298).
+ * Why the worker cannot apply a repository-admin setting (Issue #5727).
+ * Each kind is a precise, read-only-diagnosed cause, not a retry hint.
+ */
+export type AdminRepairBlockerKind =
+  // read-only role check: the token's repo permission is below what the step needs; no write sent
+  | "token-lacks-admin"
+  // the ruleset is an organisation ruleset
+  | "ruleset-inherited"
+  // a detail read is NotFound and a fresh complete list confirms the id is absent
+  | "stale-ruleset-id"
+  // GitHub explicitly identifies a plan limitation; 403/404 alone is not evidence
+  | "rulesets-unsupported"
+  // creation was refused and a fresh complete list confirms no rulesets exist
+  | "ruleset-missing"
+  // the read-only plan itself was refused (a surface read failed 403/404, or the
+  // finding's own step was held), or verification could not observe the setting
+  | "read-refused"
+  // any other repository or token refusal
+  | "write-refused";
+
+const BLOCKER_KINDS: readonly AdminRepairBlockerKind[] = [
+  "token-lacks-admin",
+  "ruleset-inherited",
+  "stale-ruleset-id",
+  "rulesets-unsupported",
+  "ruleset-missing",
+  "read-refused",
+  "write-refused",
+];
+
+/**
+ * How long a recorded blocker suppresses the identical write. The fingerprint
+ * covers the finding, token role and planned writes or diagnosed reads, so a
+ * change the plan cannot see (rulesets becoming available on the plan, an
+ * organisation ruleset removed) is rechecked with one write at most weekly.
+ */
+export const ADMIN_REPAIR_BLOCKER_RECHECK_DAYS = 7;
+
+/** A diagnosed reason the worker cannot apply a finding's setting. */
+export interface AdminRepairBlocker {
+  kind: AdminRepairBlockerKind;
+  findingId: string;
+  detail: string;
+  /** SHA-256 hex of the finding, token role and planned writes or diagnosed reads. */
+  fingerprint: string;
+}
+
+/**
+ * A diagnosed blocker (Issue #5727). `unchanged` is true when the worker had
+ * already recorded this very blocker and sent no write this time.
+ */
+export class RepoAdminBlockedError extends RepoAdminRefusalError {
+  constructor(
+    readonly blocker: AdminRepairBlocker,
+    readonly unchanged: boolean,
+  ) {
+    super(`${blocker.kind}: ${blocker.detail}`);
+    this.name = "RepoAdminBlockedError";
+  }
+}
+
+/** The part of a blocker the worker reads back from its own comment. */
+export interface RecordedAdminRepairBlocker {
+  fingerprint: string;
+  kind: AdminRepairBlockerKind;
+}
+
+/** Seams for {@link repairAdminOnlyFinding}. */
+export interface AdminRepairDeps {
+  /** Runs hardenRepo for these kinds; `apply: false` is a read-only plan. */
+  harden: (
+    repo: string,
+    kinds: readonly HardenStep["kind"][],
+    apply: boolean,
+  ) => Promise<HardenRepoOutcome>;
+  /** Read-only `gh api` GET of a full endpoint (e.g. `repos/o/r`): parsed JSON, or an error whose message is gh's error text. */
+  readGitHub: (endpoint: string) => Promise<Result<unknown>>;
+  /** Blockers this worker already recorded on the finding issue. */
+  knownBlockers: readonly RecordedAdminRepairBlocker[];
+}
+
+/**
+ * The first line of the blocker comment. Non-overlapping pieces: fixed text,
+ * 64 hex digits, a quoted word and a fixed closer, so matching is linear.
+ */
+const BLOCKER_MARKER_LINE =
+  /^<!-- vibe-admin-repair-blocker fingerprint="([0-9a-f]{64})" kind="([a-z-]+)" -->$/;
+
+/** The comment that records a blocker once on the finding issue. */
+export function adminRepairBlockerComment(
+  blocker: AdminRepairBlocker,
+): string {
+  return `<!-- vibe-admin-repair-blocker fingerprint="${blocker.fingerprint}" kind="${blocker.kind}" -->\n` +
+    `## Repository-admin setting blocked\n\n` +
+    `- Finding: ${blocker.findingId}\n` +
+    `- Blocker: ${blocker.kind}\n` +
+    `- Detail: ${blocker.detail}\n\n` +
+    `The worker will not repeat this write until the planned write, diagnosed read evidence or the token's role changes (it re-plans read-only on each claim) or this record is ${ADMIN_REPAIR_BLOCKER_RECHECK_DAYS} days old. A newly diagnosed blocker still steps the failed-once ladder.`;
+}
+
+/**
+ * Read a recorded blocker from a comment body. The marker counts only as the
+ * exact first line, so prose or a code span that quotes it records nothing.
+ */
+export function parseAdminRepairBlocker(
+  body: string,
+): RecordedAdminRepairBlocker | null {
+  const firstLine = body.split(/\r?\n/, 1)[0] ?? "";
+  const match = BLOCKER_MARKER_LINE.exec(firstLine);
+  const fingerprint = match?.[1];
+  const kind = BLOCKER_KINDS.find((k) => k === match?.[2]);
+  if (!fingerprint || !kind) return null;
+  return { fingerprint, kind };
+}
+
+async function sha256Hex(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function refusalMessage(
+  findingId: string,
+  refused: readonly HardenResult[],
+): string {
+  return `could not apply ${findingId}: ` +
+    refused.map((r) =>
+      `${r.step.kind}: ${r.step.title}${
+        r.request ? ` (${r.request.method} ${r.request.endpoint})` : ""
+      }${r.detail ? ` — ${r.detail}` : ""}`
+    ).join("; ");
+}
+
+/** Diagnose planning and write refusals from the same read-only evidence. */
+async function diagnoseRefusal(
+  repo: string,
+  refusal: HardenResult,
+  deps: AdminRepairDeps,
+  planning = false,
+): Promise<{ kind: AdminRepairBlockerKind; note: string }> {
+  const endpoint = refusal.request?.endpoint ??
+    (refusal.step.endpoint.startsWith("repos/") ||
+        refusal.step.endpoint.startsWith("orgs/")
+      ? refusal.step.endpoint
+      : `repos/${repo}/${refusal.step.endpoint}`);
+  const readOnly = planning || refusal.request?.method === "GET" ||
+    refusal.step.endpoint.startsWith("repos/");
+  const fallback = refusal.refusal === "organisation-ruleset"
+    ? "ruleset-inherited"
+    : readOnly
+    ? "read-refused"
+    : "write-refused";
+  const relative = endpoint.startsWith(`repos/${repo}/`)
+    ? endpoint.slice(`repos/${repo}/`.length)
+    : endpoint;
+  const inherited = async (ruleset: RulesetSnapshot) => {
+    const path = rulesetReadEndpoint(repo, ruleset);
+    const read = await deps.readGitHub(path);
+    return {
+      kind: "ruleset-inherited" as const,
+      note: `; inherited ruleset ${ruleset.id}; GET ${path}: ${
+        read.ok
+          ? "readable — change it at the organisation"
+          : read.error.message
+      }`,
+    };
+  };
+  if (
+    endpoint.startsWith("orgs/")
+  ) {
+    return {
+      kind: "ruleset-inherited",
+      note: `; inherited setting at ${endpoint}`,
+    };
+  }
+  const idMatch = /^rulesets\/(\d+)$/.exec(relative);
+  if (
+    (relative === "rulesets" || idMatch) &&
+    explainRulesetFailure({ repo, error: refusal.detail ?? "" }).kind ===
+      "plan-required"
+  ) {
+    return {
+      kind: "rulesets-unsupported",
+      note: "; GitHub explicitly identified a rulesets plan limitation",
+    };
+  }
+  if (idMatch) {
+    const path = `repos/${repo}/rulesets/${idMatch[1]}`;
+    const read = await deps.readGitHub(path);
+    if (read.ok) {
+      const ruleset = read.value as RulesetSnapshot | null;
+      if (ruleset?.source_type && ruleset.source_type !== "Repository") {
+        return await inherited({ ...ruleset, id: Number(idMatch[1]) });
+      }
+      return {
+        kind: fallback,
+        note:
+          `; diagnosed by GET ${path}: a repository ruleset that reads fine`,
+      };
+    }
+    const list = await readRulesetSummaries(repo, deps.readGitHub);
+    if (list.ok) {
+      const entry = list.value.find((r) => r.id === Number(idMatch[1]));
+      if (entry?.source_type && entry.source_type !== "Repository") {
+        return await inherited(entry);
+      }
+      if (
+        !entry &&
+        classifyGitHubError(read.error.message).category ===
+          GitHubErrorCategory.NotFound
+      ) {
+        return {
+          kind: "stale-ruleset-id",
+          note:
+            `; diagnosed by GET ${path}: ${read.error.message}; a fresh complete rulesets list no longer contains ${
+              idMatch[1]
+            }`,
+        };
+      }
+    }
+    return {
+      kind: fallback,
+      note: `; GET ${path}: ${read.error.message}; ${
+        list.ok
+          ? "the fresh list still contains this id; access or availability is unknown"
+          : `rulesets list unreadable: ${list.error.message}; access or availability is unknown`
+      }`,
+    };
+  }
+  if (relative === "rulesets") {
+    const path = `repos/${repo}/rulesets`;
+    const list = await readRulesetSummaries(repo, deps.readGitHub);
+    if (!list.ok) {
+      // 403/404 alone cannot distinguish plan support from token visibility.
+      const unsupported =
+        explainRulesetFailure({ repo, error: list.error.message }).kind ===
+          "plan-required";
+      return {
+        kind: unsupported ? "rulesets-unsupported" : fallback,
+        note:
+          `; GET ${path}: ${list.error.message}; access or availability is unknown`,
+      };
+    }
+    return {
+      kind: list.value.length === 0 && !readOnly ? "ruleset-missing" : fallback,
+      note:
+        `; diagnosed by GET ${path}: ${list.value.length} rulesets observed`,
+    };
+  }
+  return { kind: fallback, note: "" };
+}
+
+/**
+ * Read the worker token's role on `repo` read-only (Issue #5727). A payload
+ * that maps to no known role fails closed as the lowest role, `read`.
+ */
+async function readTokenRole(
+  repo: string,
+  deps: AdminRepairDeps,
+): Promise<Result<{ role: string; mappedRole: string | null }>> {
+  const repoRead = await deps.readGitHub(`repos/${repo}`);
+  if (!repoRead.ok) {
+    return {
+      ok: false,
+      error: new Error(
+        `could not read the worker token's permission on ${repo}: ${repoRead.error.message}`,
+      ),
+    };
+  }
+  const permissions = (repoRead.value as { permissions?: unknown } | null)
+    ?.permissions;
+  if (
+    typeof permissions !== "object" || permissions === null ||
+    Array.isArray(permissions)
+  ) {
+    return {
+      ok: false,
+      error: new Error(
+        `could not read the worker token's permission on ${repo}: the repository payload carried no permissions`,
+      ),
+    };
+  }
+  const mappedRole = roleFromPermissions(
+    permissions as Record<string, unknown>,
+  );
+  return { ok: true, value: { role: mappedRole ?? "read", mappedRole } };
+}
+
+/** The blocker the worker already recorded with `fingerprint`, as unchanged. */
+function unchangedBlocker(
+  findingId: string,
+  fingerprint: string,
+  deps: AdminRepairDeps,
+): RepoAdminBlockedError | null {
+  const known = deps.knownBlockers.find((b) => b.fingerprint === fingerprint);
+  return known
+    ? new RepoAdminBlockedError({
+      kind: known.kind,
+      findingId,
+      detail: "unchanged since the worker recorded it — no write sent",
+      fingerprint,
+    }, true)
+    : null;
+}
+
+/**
+ * A read-only plan the repository or token refused (Issue #5727): every
+ * refused result is an {@link isRepoRefusal} refusal, so missing authority
+ * shows up before any write. It is recorded as one blocker, fingerprinted over
+ * the finding, the token's role and the refused reads, so an unchanged refusal
+ * is skipped rather than re-planned into the same failure. A token below the
+ * needed role is `token-lacks-admin`; ruleset evidence can identify inheritance,
+ * a vanished id or explicit plan limitations. Ambiguous access stays refused.
+ */
+async function planRefusalBlocker(
+  repo: string,
+  findingId: string,
+  capable: readonly string[],
+  refused: readonly HardenResult[],
+  message: string,
+  deps: AdminRepairDeps,
+  afterWrite = false,
+): Promise<RepoAdminBlockedError> {
+  const roleRead = await readTokenRole(repo, deps);
+  const role = roleRead.ok ? roleRead.value.role : "unreadable";
+  const diagnoses = await Promise.all(
+    refused.map((r) => diagnoseRefusal(repo, r, deps, true)),
+  );
+  const fingerprint = await sha256Hex(JSON.stringify({
+    findingId,
+    role,
+    diagnoses,
+    refused: refused.map((r) => [
+      r.status,
+      r.step.method,
+      r.step.endpoint,
+      r.refusal ?? "",
+      r.detail ?? "",
+    ]),
+  }));
+  const known = unchangedBlocker(findingId, fingerprint, deps);
+  if (known && !afterWrite) return known;
+  const roleNote = roleRead.ok
+    ? `the worker's token has the ${role} permission on ${repo}`
+    : roleRead.error.message;
+  const lacksRole = roleRead.ok && !capable.includes(role);
+  return new RepoAdminBlockedError({
+    kind: diagnoses.find((d) => d.kind === "ruleset-inherited")?.kind ??
+      (lacksRole
+        ? "token-lacks-admin"
+        : diagnoses.find((d) => d.kind === "rulesets-unsupported")?.kind ??
+          diagnoses[0]?.kind ?? "read-refused"),
+    findingId,
+    detail: `the read-only plan was refused — ${message}${
+      diagnoses.map((d) => d.note).join("")
+    }; ${roleNote}${
+      lacksRole ? `; ${findingId} needs ${capable.join(" or ")}` : ""
+    }. ${afterWrite ? "The write was not verified." : "No write was sent."}`,
+    fingerprint,
+  }, false);
+}
+
+/**
+ * Apply the setting a repository-admin finding asks for (Issue #4298), read
+ * first (Issue #5727): read-only plan, capability check, dedup, write, verify.
+ *
+ * 1. A read-only plan. Nothing to change means the setting already holds. A
+ *    refused plan is a deduplicated blocker ({@link planRefusalBlocker}) and
+ *    no write is sent.
+ * 2. A read-only check of the token's permission on the repository. A role
+ *    below what the step needs is a `token-lacks-admin` blocker and no write
+ *    is sent.
+ * 3. A fingerprint of the finding, the role and the planned writes. When the
+ *    worker already recorded a blocker with it, nothing changed since, so no
+ *    write is sent ({@link RepoAdminBlockedError} with `unchanged`).
+ * 4. The write. A refusal is diagnosed with read-only GETs into a precise
+ *    {@link AdminRepairBlocker} for the caller to record once.
+ * 5. A fresh read-only plan confirms nothing is left to change.
  *
  * Only the finding's own steps are run, so fixing one finding never rewrites
- * an unrelated setting. Success — every step applied, or none needed because
- * the setting already holds — returns the applied steps for the closing
- * comment. Anything else is an error naming what was refused, for the caller
- * to record on the normal `failed-once` ladder: a token without admin rights,
- * an unreadable surface, or a finding with no automatic fix. The no-fix error
- * is a {@link NoAutomaticFixError} (a worker defect, Issue #4442). A failure
- * whose every refused result is a {@link isRepoRefusal} refusal is a
- * {@link RepoAdminRefusalError}; any other failure, such as a fault in the
+ * an unrelated setting. Success returns the applied steps for the closing
+ * comment. A failure whose every refused result is a {@link isRepoRefusal}
+ * refusal is a {@link RepoAdminBlockedError}; an unmapped finding is a
+ * {@link NoAutomaticFixError}; any other failure, such as a fault in the
  * hardener itself, is a plain `Error` and stays a worker defect (Issue #4442).
- *
- * @param harden - Runs `hardenRepo` with `apply` for the given step kinds.
  */
 export async function repairAdminOnlyFinding(
   repo: string,
   issueBody: string,
-  harden: (
-    repo: string,
-    kinds: readonly HardenStep["kind"][],
-  ) => Promise<HardenRepoOutcome>,
+  deps: AdminRepairDeps,
 ): Promise<Result<string>> {
   const findingId = parseRepoSettingsFindingId(issueBody);
   const kind = findingId ? FINDING_STEP_KIND[findingId] : undefined;
-  if (!kind) {
+  if (!findingId || !kind) {
     return {
       ok: false,
       error: new NoAutomaticFixError(
@@ -252,31 +637,197 @@ export async function repairAdminOnlyFinding(
     };
   }
   const kinds = [kind];
-  const outcome = await harden(repo, kinds);
   // A failure on any surface means the plan may have been built blind, so
   // "nothing to do" cannot be trusted; a skip of the finding's own step means
   // the setting was not written.
-  const refused = outcome.results.filter((r) =>
-    r.status === "failed" ||
-    (r.status === "skipped" && kinds.includes(r.step.kind))
-  );
-  if (refused.length > 0) {
-    const message = `could not apply ${findingId}: ` +
-      refused.map((r) =>
-        `${r.step.kind}: ${r.step.title}${r.detail ? ` — ${r.detail}` : ""}`
-      ).join("; ");
+  const refusedOf = (outcome: HardenRepoOutcome): HardenResult[] =>
+    outcome.results.filter((r) =>
+      r.status === "failed" ||
+      (r.status === "skipped" && kinds.includes(r.step.kind))
+    );
+  const refusalError = (refused: readonly HardenResult[]): Error => {
+    const message = refusalMessage(findingId, refused);
+    return refused.every(isRepoRefusal)
+      ? new RepoAdminRefusalError(message)
+      : new Error(message);
+  };
+
+  const capable: readonly string[] = kind === "default-branch-approval"
+    ? RULESET_CAPABLE
+    : ["admin"];
+
+  const unverified = async (afterWrite: boolean): Promise<Result<string>> => {
+    const fingerprint = await sha256Hex(
+      JSON.stringify([findingId, "unverified", afterWrite]),
+    );
+    const detail = `The ${kind} read ${
+      afterWrite ? "after the write" : "before repair"
+    } did not confirm the required setting for ${findingId}.`;
     return {
       ok: false,
-      error: refused.every(isRepoRefusal)
-        ? new RepoAdminRefusalError(message)
-        : new Error(message),
+      error: (!afterWrite && unchangedBlocker(findingId, fingerprint, deps)) ||
+        new RepoAdminBlockedError({
+          kind: "read-refused",
+          findingId,
+          fingerprint,
+          detail,
+        }, false),
+    };
+  };
+  const plan = await deps.harden(repo, kinds, false);
+  const planRefused = refusedOf(plan);
+  if (planRefused.length > 0) {
+    const error = refusalError(planRefused);
+    if (!(error instanceof RepoAdminRefusalError)) {
+      return { ok: false, error };
+    }
+    return {
+      ok: false,
+      error: await planRefusalBlocker(
+        repo,
+        findingId,
+        capable,
+        planRefused,
+        error.message,
+        deps,
+      ),
     };
   }
-  const applied = outcome.results.filter((r) => kinds.includes(r.step.kind));
+  const planned = plan.results.filter((r) =>
+    kinds.includes(r.step.kind) && r.status === "planned"
+  );
+  if (planned.length === 0) {
+    if (!plan.verifiedFindings?.includes(findingId)) {
+      return await unverified(false);
+    }
+    return {
+      ok: true,
+      value:
+        `The setting ${findingId} reports already holds — confirmed by reading the current setting.`,
+    };
+  }
+
+  const roleRead = await readTokenRole(repo, deps);
+  if (!roleRead.ok) {
+    const category = classifyGitHubError(roleRead.error.message).category;
+    if (
+      category !== GitHubErrorCategory.Permission &&
+      category !== GitHubErrorCategory.NotFound
+    ) return roleRead;
+    const fingerprint = await sha256Hex(
+      JSON.stringify({
+        findingId,
+        role: "unreadable",
+        steps: planned.map((
+          r,
+        ) => [r.step.method, r.step.endpoint, r.step.body ?? ""]),
+      }),
+    );
+    return {
+      ok: false,
+      error: unchangedBlocker(findingId, fingerprint, deps) ??
+        new RepoAdminBlockedError({
+          kind: "read-refused",
+          findingId,
+          fingerprint,
+          detail: roleRead.error.message + ". No write was sent.",
+        }, false),
+    };
+  }
+  const { role, mappedRole } = roleRead.value;
+
+  const fingerprint = await sha256Hex(JSON.stringify({
+    findingId,
+    role,
+    steps: planned.map((
+      r,
+    ) => [r.step.method, r.step.endpoint, r.step.body ?? ""]),
+  }));
+  const known = unchangedBlocker(findingId, fingerprint, deps);
+  if (known) return { ok: false, error: known };
+
+  if (!capable.includes(role)) {
+    const needed = capable.join(" or ");
+    return {
+      ok: false,
+      error: new RepoAdminBlockedError({
+        kind: "token-lacks-admin",
+        findingId,
+        detail: `the worker's token ${
+          mappedRole === null
+            ? "permissions payload mapped to no known role (treated as read)"
+            : `has the ${role} permission`
+        } on ${repo}; ${findingId} needs ${needed} for: ${
+          planned.map((r) => r.step.title).join("; ")
+        }. No write was sent.`,
+        fingerprint,
+      }, false),
+    };
+  }
+
+  const applied = await deps.harden(repo, kinds, true);
+  const appliedRefused = refusedOf(applied);
+  if (appliedRefused.length > 0) {
+    const error = refusalError(appliedRefused);
+    if (!(error instanceof RepoAdminRefusalError)) {
+      return { ok: false, error };
+    }
+    const first = appliedRefused.find((r) => kinds.includes(r.step.kind)) ??
+      appliedRefused[0]!;
+    const diagnosis = await diagnoseRefusal(repo, first, deps);
+    return {
+      ok: false,
+      error: new RepoAdminBlockedError({
+        kind: diagnosis.kind,
+        findingId,
+        detail: error.message + diagnosis.note,
+        fingerprint,
+      }, false),
+    };
+  }
+
+  const verify = await deps.harden(repo, kinds, false);
+  const left = verify.results.filter((r) =>
+    r.status === "failed" ||
+    (kinds.includes(r.step.kind) &&
+      (r.status === "planned" || r.status === "skipped"))
+  );
+  if (left.length > 0) {
+    if (left.every((r) => r.status !== "planned" && isRepoRefusal(r))) {
+      return {
+        ok: false,
+        error: await planRefusalBlocker(
+          repo,
+          findingId,
+          capable,
+          left,
+          refusalMessage(findingId, left),
+          deps,
+          true,
+        ),
+      };
+    }
+    return {
+      ok: false,
+      error: new Error(
+        `applied ${findingId} but a fresh read-only plan still finds: ${
+          left.map((r) =>
+            `[${r.status}] ${r.step.title}${r.detail ? ` — ${r.detail}` : ""}`
+          ).join("; ")
+        }`,
+      ),
+    };
+  }
+  if (!verify.verifiedFindings?.includes(findingId)) {
+    return await unverified(true);
+  }
+  const appliedLines = applied.results.filter((r) =>
+    kinds.includes(r.step.kind)
+  );
   return {
     ok: true,
-    value: applied.length === 0
-      ? `The setting ${findingId} reports already holds — nothing to change.`
-      : applied.map((r) => `- [${r.status}] ${r.step.title}`).join("\n"),
+    value: appliedLines.map((r) => `- [${r.status}] ${r.step.title}`).join(
+      "\n",
+    ) + "\n\nVerified by a fresh read-only plan: nothing left to change.",
   };
 }

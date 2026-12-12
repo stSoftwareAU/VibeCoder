@@ -4,6 +4,9 @@
     "config:recommended"
   ],
   "minimumReleaseAge": "24 hours",
+  "vulnerabilityAlerts": {
+    "minimumReleaseAge": null
+  },
   "customManagers": [
     {
       "customType": "regex",

@@ -267,9 +267,10 @@ shape:
   equivalent) is the default install posture; lifecycle scripts
   (`postinstall`, `preinstall`, `prepare`) are allowlisted per-package
   when genuinely required.
-- **Quarantine external deps.** Renovate / Dependabot /
-  `bump-deps.sh` enforces a `VIBE_BUMP_QUARANTINE_HOURS` (default 24h)
-  cooling period for external packages; internal `stSoftwareAU/*`
+- **Select external deps by release age.** Renovate / Dependabot /
+  `bump-deps.sh` adopt only releases older than the configured window
+  (`VIBE_BUMP_QUARANTINE_HOURS`, default 24h) and keep the current
+  version when no newer release is eligible; internal `stSoftwareAU/*`
   packages bypass the wait.
 - **Detect anomalous publishes.** Surface dormant packages
   republishing after long idle gaps, packages whose latest version

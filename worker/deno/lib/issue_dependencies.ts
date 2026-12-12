@@ -74,6 +74,8 @@ export interface DependencyBlocker {
    * cross-milestone hold", never as "milestone unknown".
    */
   heldByMilestone?: string;
+  /** Issue #5725: a deployment prerequisite, satisfied only once its code is on the default branch. */
+  deploymentPending?: true;
 }
 
 /**
@@ -842,6 +844,41 @@ export function findCyclePath(
     if (dfs(next)) return [start, ...path];
   }
   return [];
+}
+
+/**
+ * The cycle members work selection releases now (Issues #4298 and #5725): the
+ * lowest-numbered member of each cycle in `nodes` whose every blocker is a
+ * same-repo member of a cycle in `nodes` other than the issue itself, with no
+ * deployment prerequisite still pending. `blockersOf` answers an issue's blockers, or
+ * `undefined` when work selection refuses the issue outright, so such an issue
+ * is never released. This is the single owner of the rule:
+ * `collectWorkOnCandidates` and `orderingReleasable` both call it.
+ *
+ * @param repo - The repository the blockers must name, in "owner/repo" format
+ * @param nodes - Dependency graph nodes
+ * @param blockersOf - The blockers of one issue, or `undefined` when refused
+ * @returns Ascending issue numbers released by the ordering rule
+ */
+export function releasedCycleMembers(
+  repo: string,
+  nodes: DependencyNode[],
+  blockersOf: (issue: number) => readonly DependencyBlocker[] | undefined,
+): number[] {
+  const cycleSet = new Set(detectDependencyCycles(nodes));
+  const released: number[] = [];
+  for (const issueNumber of [...cycleSet].sort((a, b) => a - b)) {
+    const path = findCyclePath(nodes, issueNumber);
+    if (path.length === 0 || Math.min(...path) !== issueNumber) continue;
+    const blockers = blockersOf(issueNumber);
+    if (!blockers) continue;
+    const onlyCycle = blockers.every((b) =>
+      b.repo === repo && b.number !== issueNumber && cycleSet.has(b.number) &&
+      !b.deploymentPending
+    );
+    if (onlyCycle) released.push(issueNumber);
+  }
+  return released;
 }
 
 /**

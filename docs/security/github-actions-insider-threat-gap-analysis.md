@@ -101,7 +101,8 @@ flowchart LR
     skipped while the repository has no root `Cargo.toml`, which it has not
     today. It is live fleet-wide, though: the worker supplies the
     cargo-upgrade and deno-outdated workflow templates to fleet repositories
-    (`worker/deno/lib/workflow_definitions.ts:523` and `:638`, with no
+    (the `ACTIONS_PUSH` token lines of those two templates in
+    `worker/deno/lib/workflow_definitions.ts`, with no
     `Cargo.toml` skip in the templates), and the high-severity
     `pr-creator-token` best-practice check tells fleet repositories to
     authenticate with this PAT (`worker/deno/lib/workflow_best_practices.ts:131-142`,
@@ -133,11 +134,11 @@ flowchart LR
     release tags. `repo_settings_harden.ts:9-10` sets
     `can_approve_pull_request_reviews: false` and a read-only default
     `GITHUB_TOKEN`.
-  - Gap: `.github/CODEOWNERS` routes `/.github/` and `/infra/rulesets/` to
-    @nleck and @Green-Beret, but only as advice. `main.json` sets
-    `require_code_owner_review: false`, so a PR that edits a workflow merges
-    on the fleet reviewer App's approval with no human code owner
-    (THREAT-MODEL R14, Issue #2606). `repo_settings_harden.ts:707-727` turns
+  - Gap (before #5676): `.github/CODEOWNERS` routes `/.github/` and
+    `/infra/rulesets/` to @nleck and @Green-Beret, but only as advice.
+    `main.json` set `require_code_owner_review: false`, so a PR that edited a
+    workflow merged on the fleet reviewer App's approval with no human code
+    owner (THREAT-MODEL R14, Issue #2606). `repo_settings_harden.ts` turned
     code-owner review off in every repository ruleset and never back on.
   - A push ruleset that blocks every push to `.github/workflows/**` would
     also block the worker's own PRs that edit workflows. The owner chose
@@ -152,6 +153,9 @@ flowchart LR
   `repo-settings-harden` would turn the setting straight back off.
   Agent PRs that edit workflows will wait for a human approval; the owner
   accepted that cost.
+- **Status:** delivered by #5676 — `infra/rulesets/main.json` requires
+  code-owner review, and `repo-settings-harden` no longer turns it off on
+  VibeCoder; the live ruleset follows once an admin applies `main.json`.
 
 ### Chapter 13 — Workflow execution controls — **ALREADY-COVERED**
 
@@ -282,7 +286,8 @@ One line per OWNER STEP item. Apply these after this document merges.
 - [ ] **Ch. 11 — `ACTIONS_PUSH`:** Organisation settings → Secrets and
       variables → Actions → replace this PAT with a short-lived GitHub App
       token. Do not delete it first: the fleet cargo-upgrade and deno-outdated
-      workflows (`workflow_definitions.ts:523`, `:638`) and the
+      workflows (the `ACTIONS_PUSH` lines of their templates in
+      `workflow_definitions.ts`) and the
       `pr-creator-token` check (`workflow_best_practices.ts:131`) depend on
       it, and without it their PRs fall back to `GITHUB_TOKEN` and get no CI.
       Once the App credential exists, the worker templates and check are

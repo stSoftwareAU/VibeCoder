@@ -9,6 +9,7 @@ import {
   escalateRepeatCloneCorruption,
   formatFastFailureCommentMarker,
   formatRepoFastFailureMarker,
+  formatRepoFastFailureReleasedMarker,
   formatRepoFastFailureTallyBody,
   formatRepoFastFailureTallyMarker,
   isRepoFastFailureIssue,
@@ -16,13 +17,17 @@ import {
   parseFastFailureCommentMarker,
   recordRepoFastFailureTally,
   resolveRepoFastFailureTarget,
+  tallyBackOffApplies,
 } from "../lib/repo_fast_failure_issue.ts";
 import {
   createFleetDiagnosticCache,
   lookupFleetDiagnosticBackOffs,
   resolveRepoFastFailurePolicy,
 } from "../lib/repo_fast_failure_tracker.ts";
+import { createRepoFastFailureGhStub as createGhStub } from "./support/repo_fast_failure_github.ts";
 import { buildDedupMarker } from "../lib/needs_human_escalation.ts";
+
+const RELEASED = formatRepoFastFailureReleasedMarker("acme/widgets");
 
 const REPO = "acme/widgets";
 const FLEET = ["vibe-bot"];
@@ -43,6 +48,14 @@ Deno.test("formatRepoFastFailureTallyBody - names the policy and marker", () => 
   assertStringIncludes(body, formatRepoFastFailureTallyMarker(REPO));
   assertStringIncludes(body, `${POLICY.threshold}`);
   assertStringIncludes(body, "24 h");
+  assertStringIncludes(
+    body,
+    "Proven action refusals can release the back-off by removing it from this issue's body without closing the issue",
+  );
+  assertStringIncludes(
+    body,
+    "the marker comments and a release record appended to the body remain as evidence",
+  );
   assert(isRepoFastFailureTallyIssue(body, REPO));
 });
 
@@ -85,172 +98,6 @@ Deno.test("formatFastFailureCommentMarker - sanitises host and issue so neither 
 // ---------------------------------------------------------------------------
 // In-memory gh stub simulating one repository's issues.
 // ---------------------------------------------------------------------------
-
-interface FakeComment {
-  author: string;
-  body: string;
-  createdAt: string;
-}
-
-interface FakeIssue {
-  number: number;
-  body: string;
-  author: string;
-  comments: FakeComment[];
-  labels: string[];
-}
-
-function arg(args: string[], flag: string): string | undefined {
-  const i = args.indexOf(flag);
-  return i >= 0 ? args[i + 1] : undefined;
-}
-
-function createGhStub(start = 500) {
-  let next = start;
-  const issues = new Map<number, FakeIssue>();
-  const calls: string[][] = [];
-  let failComment: string | undefined;
-  let failEdit: string | undefined;
-  let failLabel: string | undefined;
-  let commentAuthor = "vibe-bot";
-
-  const ghFn = (args: string[]): Promise<string> => {
-    calls.push(args);
-    const [cmd, sub] = args;
-    if (cmd === "api") {
-      // `createGhEscalationClient`'s REST attempts — always rejected here so
-      // every test exercises its documented CLI fallback (Issue #2958).
-      if (sub === "-X" && args[2] === "POST") {
-        return Promise.reject(new Error("REST API not available in stub"));
-      }
-      // GET repos/{repo}/issues/{n}/comments?per_page=100&page={page}
-      const m = /issues\/(\d+)\/comments\?per_page=\d+&page=(\d+)/.exec(
-        args[1] ?? "",
-      );
-      if (m) {
-        const number = parseInt(m[1]!, 10);
-        const page = parseInt(m[2]!, 10);
-        const issue = issues.get(number);
-        if (!issue) {
-          return Promise.reject(new Error(`no such issue #${number}`));
-        }
-        if (page !== 1) return Promise.resolve("[]");
-        return Promise.resolve(JSON.stringify(
-          issue.comments.map((c, i) => ({
-            id: i + 1,
-            body: c.body,
-            created_at: c.createdAt,
-            user: { login: c.author },
-          })),
-        ));
-      }
-      return Promise.reject(
-        new Error(`unexpected gh api args: ${args.join(" ")}`),
-      );
-    }
-    if (cmd === "issue" && sub === "list") {
-      const rows = [...issues.values()].map((i) => ({
-        number: i.number,
-        body: i.body,
-        author: { login: i.author },
-      }));
-      return Promise.resolve(JSON.stringify(rows));
-    }
-    if (cmd === "issue" && sub === "create") {
-      if (args.includes("--label")) {
-        return Promise.reject(
-          new Error("could not add label: 'bug' not found"),
-        );
-      }
-      const body = arg(args, "--body") ?? "";
-      const number = next++;
-      issues.set(number, {
-        number,
-        body,
-        author: "vibe-bot",
-        comments: [],
-        labels: [],
-      });
-      return Promise.resolve(
-        `https://github.com/${REPO}/issues/${number}\n`,
-      );
-    }
-    if (cmd === "issue" && sub === "comment") {
-      if (failComment) return Promise.reject(new Error(failComment));
-      const number = parseInt(args[2]!, 10);
-      const body = arg(args, "--body") ?? "";
-      const issue = issues.get(number);
-      if (!issue) {
-        return Promise.reject(new Error(`no such issue #${number}`));
-      }
-      issue.comments.push({
-        author: commentAuthor,
-        body,
-        createdAt: new Date().toISOString(),
-      });
-      return Promise.resolve("");
-    }
-    if (cmd === "issue" && sub === "view") {
-      const number = parseInt(args[2]!, 10);
-      const issue = issues.get(number);
-      if (!issue) {
-        return Promise.reject(new Error(`no such issue #${number}`));
-      }
-      return Promise.resolve(JSON.stringify({
-        body: issue.body,
-        comments: issue.comments.map((c) => ({
-          author: c.author,
-          body: c.body,
-        })),
-      }));
-    }
-    if (cmd === "issue" && sub === "edit") {
-      if (args.includes("--add-label")) {
-        if (failLabel) return Promise.reject(new Error(failLabel));
-        const number = parseInt(args[2]!, 10);
-        const label = arg(args, "--add-label") ?? "";
-        const issue = issues.get(number);
-        if (!issue) {
-          return Promise.reject(new Error(`no such issue #${number}`));
-        }
-        issue.labels.push(label);
-        return Promise.resolve("");
-      }
-      if (failEdit) return Promise.reject(new Error(failEdit));
-      const number = parseInt(args[2]!, 10);
-      const body = arg(args, "--body") ?? "";
-      const issue = issues.get(number);
-      if (!issue) {
-        return Promise.reject(new Error(`no such issue #${number}`));
-      }
-      issue.body = body;
-      return Promise.resolve("");
-    }
-    return Promise.reject(new Error(`unexpected gh args: ${args.join(" ")}`));
-  };
-
-  return {
-    ghFn,
-    issues,
-    calls,
-    seedIssue(number: number, body: string, author = "vibe-bot") {
-      issues.set(number, { number, body, author, comments: [], labels: [] });
-      next = Math.max(next, number + 1);
-    },
-    setCommentAuthor(author: string) {
-      commentAuthor = author;
-    },
-    failNextComment(message: string) {
-      failComment = message;
-    },
-    failNextEdit(message: string) {
-      failEdit = message;
-    },
-    failNextLabel(message: string) {
-      failLabel = message;
-    },
-  };
-}
 
 function baseOpts(ghFn: (args: string[]) => Promise<string>) {
   return {
@@ -341,6 +188,70 @@ Deno.test("recordRepoFastFailureTally - three fast failures from three hosts wit
   const issue = stub.issues.get(issueNumber)!;
   assertEquals(issue.comments.length, 3);
   assert(isRepoFastFailureIssue(issue.body, REPO));
+  assertStringIncludes(
+    issue.body,
+    "proven action refusals can release this hold, which removes this back-off from the body and appends a release record quoting it; the marker comments and any such release record remain as evidence",
+  );
+});
+
+Deno.test("recordRepoFastFailureTally - a breach on a released tally prepends the back-off and keeps the tally marker third (Issue #5727)", async () => {
+  const stub = createGhStub();
+  const base = 1_700_000_000;
+  let now = base;
+
+  const r1 = await recordRepoFastFailureTally({
+    ...baseOpts(stub.ghFn),
+    machineId: "host-a",
+    nowSeconds: () => now,
+  });
+  const issueNumber = (r1 as { issueNumber: number }).issueNumber;
+  const released = `${formatRepoFastFailureTallyBody(REPO, POLICY)}\n\n` +
+    "**Back-off released** at 2027-01-15T08:00:00.000Z: 48 admin-only repair " +
+    "refusals scoped to their action, 0 repository or unknown failures " +
+    "(threshold 3). The marker comments remain as evidence. " +
+    `${RELEASED} The removed explanation was:\n` +
+    "> **Backed off** at 2027-01-15T08:00:00.000Z: 3 fast failures across " +
+    "the fleet in the last 24 h (threshold 3). Every host now skips acme/widgets " +
+    "until this issue is closed.";
+  stub.issues.get(issueNumber)!.body = released;
+
+  now = base + 60;
+  await recordRepoFastFailureTally({
+    ...baseOpts(stub.ghFn),
+    machineId: "host-b",
+    nowSeconds: () => now,
+  });
+  now = base + 120;
+  const r3 = await recordRepoFastFailureTally({
+    ...baseOpts(stub.ghFn),
+    machineId: "host-c",
+    nowSeconds: () => now,
+  });
+  assertEquals((r3 as { backedOff: boolean }).backedOff, true);
+
+  const body = stub.issues.get(issueNumber)!.body;
+  assert(
+    body.startsWith(
+      `${formatRepoFastFailureMarker(REPO)}\n\n**Backed off** at `,
+    ),
+    body,
+  );
+  assertEquals(
+    body.split("\n\n")[2],
+    formatRepoFastFailureTallyMarker(REPO),
+    "the tally marker is third, so the ordinary back-off is still recognised",
+  );
+  assert(body.endsWith(`\n\n${released}`), body);
+  assertEquals(
+    tallyBackOffApplies(
+      body,
+      REPO,
+      { count: 0, repositoryCount: 0, actionScoped: 48 },
+      POLICY,
+    ),
+    false,
+    "action-only evidence still releases the re-backed-off tally",
+  );
 });
 
 Deno.test("recordRepoFastFailureTally - a comment older than the window does not count towards back-off", async () => {
@@ -854,4 +765,108 @@ Deno.test("escalateRepeatCloneCorruption - a failed back-off edit warns but stil
   );
   assertEquals(stub.issues.get(77)!.labels, ["needs-human"]);
   assertEquals(stub.issues.get(77)!.comments.length, 1);
+});
+
+Deno.test("recordRepoFastFailureTally - new phases and legacy evidence share one count without removing history", async () => {
+  const stub = createGhStub();
+  const now = 1_800_000_000;
+  const body = `${formatRepoFastFailureMarker(REPO)}\n\n**Backed off** at ${
+    new Date(now * 1000).toISOString()
+  }: 3 fast failures across the fleet in the last 24 h (threshold 3). Every host now skips ${REPO} until this issue is closed.\n\n${
+    formatRepoFastFailureTallyBody(REPO, POLICY)
+  }`;
+  stub.seedIssue(77, body);
+  const issue = stub.issues.get(77)!;
+  for (let i = 0; i < 3; i++) {
+    issue.comments.push({
+      author: "vibe-bot",
+      createdAt: new Date((now - i) * 1000).toISOString(),
+      body: `${
+        formatFastFailureCommentMarker({
+          host: "old-host",
+          at: new Date((now - i) * 1000).toISOString(),
+          issue: `${REPO}#7`,
+        })
+      }\nadmin_only_repair after 12s: HTTP 404`,
+    });
+  }
+  for (let i = 1; i <= 3; i++) {
+    const recorded = await recordRepoFastFailureTally({
+      ...baseOpts(stub.ghFn),
+      phase: "setup",
+      machineId: "new-host",
+      nowSeconds: () => now,
+    });
+    assert(recorded.action === "recorded");
+    assertEquals(recorded.count, i);
+    assertEquals(recorded.backedOff, i === 3);
+  }
+  assertEquals(issue.body, body);
+  assertEquals(issue.comments.length, 6);
+  assertEquals(
+    issue.comments.slice(3).map((c) =>
+      parseFastFailureCommentMarker(c.body)?.phase
+    ),
+    ["setup", "setup", "setup"],
+  );
+});
+
+Deno.test("parseFastFailureCommentMarker - hostile attribute runs and quoted markers cannot become events", () => {
+  const marker = formatFastFailureCommentMarker({
+    host: "host",
+    at: "2026-12-07T00:00:00Z",
+    issue: `${REPO}#7`,
+    phase: "setup",
+  });
+  assertEquals(parseFastFailureCommentMarker(marker)?.phase, "setup");
+  for (
+    const body of [
+      `<!-- vibe-fast-failure host="${"a".repeat(100_000)}!`,
+      `\`\`\`\n${marker}\n\`\`\``,
+      `> ${marker}`,
+      `worker wrapper\n\n${marker}`,
+    ]
+  ) assertEquals(parseFastFailureCommentMarker(body), undefined);
+});
+
+Deno.test("recordRepoFastFailureTally - an unreadable body cannot report a repository hold as released", async () => {
+  const body = `${formatRepoFastFailureMarker(REPO)}\n\nClone failure\n\n${
+    formatRepoFastFailureTallyBody(REPO, POLICY)
+  }`;
+  for (
+    const payload of [{}, null, { body: null }, { body: 42 }, { body }, {
+      body: "",
+    }]
+  ) {
+    const stub = createGhStub();
+    stub.seedIssue(77, body);
+    const warnings: string[] = [];
+    const result = await recordRepoFastFailureTally({
+      ...baseOpts(async (args) => {
+        const response = await stub.ghFn(args);
+        if (args[0] !== "issue" || args[1] !== "view") return response;
+        const parsed = JSON.parse(response);
+        delete parsed.body;
+        return JSON.stringify(
+          payload === null ? null : { ...parsed, ...payload },
+        );
+      }),
+      machineId: "host-a",
+      nowSeconds: () => 1_800_000_000,
+      warn: (message) => warnings.push(message),
+    });
+    if (typeof payload?.body === "string") {
+      assert(result.action === "recorded");
+      assertEquals(result.backedOff, payload.body === body);
+      assertEquals(result.count, 1);
+      assertEquals(warnings, []);
+    } else {
+      assertEquals(result, { action: "suppressed", reason: "gh_failed" });
+      assert(
+        warnings.some((message) => message.includes("expected a string body")),
+      );
+    }
+    assertEquals(stub.issues.get(77)!.body, body);
+    assertEquals(stub.issues.get(77)!.comments.length, 1);
+  }
 });

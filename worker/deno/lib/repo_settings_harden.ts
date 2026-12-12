@@ -38,7 +38,9 @@
  *    the worker's own {@link VIBE_RULESET_NAME} ruleset (created if absent),
  *    but never on a branch that takes direct pushes, where a pull_request
  *    rule would refuse every push — that is reported for the owner instead.
- *  - code-owner review **off** in every repository ruleset that requires it.
+ *  - code-owner review **off** in every repository ruleset that requires it,
+ *    except on a repository in {@link CODE_OWNER_REVIEW_REPOS} (VibeCoder,
+ *    whose committed `infra/rulesets/main.json` requires it, Issue #5676).
  *    The fleet's reviewer is a GitHub App (`pr_reviewer_app`), and an App can
  *    never be a code owner, so while code-owner review is required its
  *    approval cannot merge anything a CODEOWNERS line covers. The reviewer's
@@ -46,7 +48,7 @@
  *    evidence and holds a PR for the owner (a comment-only review, never an
  *    approval) only when a test change needs the owner's decision, or the
  *    repo is an owner override (Issue #4655).
- *    CODEOWNERS still routes review requests. Never turned back on.
+ *    CODEOWNERS still routes review requests. Never turned on.
  *  - merge commits allowed (Issue #2690), so a milestone sync PR lands as a
  *    real merge commit and the milestone branch reads level afterwards,
  *    with the default branch kept squash-only by its own ruleset's
@@ -62,12 +64,20 @@
  *    reported, never written), `on` makes sure one applies to the default
  *    branch (creating {@link COPILOT_RULESET_NAME} when none does), and
  *    `leave` — the default — plans nothing.
+ *  - a deployment Environment (Issue #5860) — only on a repository whose
+ *    default-branch workflows deploy (a publish or release job reading a
+ *    non-`GITHUB_TOKEN` secret): the `production` Environment is created or
+ *    restricted so its deployment-branch policy allows only the default
+ *    branch, with no required reviewers and no wait timer. The secrets the
+ *    deploy jobs read that still sit at repository or organisation level are
+ *    reported by name only, for the owner to move; their values are never read.
  *
  * Every step is planned from the CURRENT settings (nothing is written that
  * already holds), shown in dry-run, and applied only under `--apply`.
  * `hardenRepo` runs the whole read-plan-apply pass for one repository and
- * never throws; a read that fails with anything but a 404 is a `failed`
- * result and plans nothing (Issue #2626).
+ * never throws. A finding repair scoped to a ruleset-dependent step keeps a
+ * ruleset or branch-rule 403/404 as failed evidence; the setup-wide pass and
+ * other optional surfaces treat a 404 as absent (Issue #2626).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -92,7 +102,12 @@ import { getRepoDefaultBranch } from "./shell_helpers.ts";
 import { extractUsesValue } from "./action_pin_scanner.ts";
 import { classifyGitHubError, GitHubErrorCategory } from "./github_errors.ts";
 import { workflowSyncActionReferences } from "./workflow_sync_actions.ts";
-import type { CopilotCodeReviewMode } from "../types.ts";
+import {
+  DEPLOY_ENVIRONMENT_NAME,
+  deployJobSecretNames,
+} from "./deploy_secret_environment_scanner.ts";
+import type { WorkflowFile } from "./workflow_scan_common.ts";
+import type { CopilotCodeReviewMode, Result } from "../types.ts";
 
 export type GhCommandFn = (args: string[]) => Promise<string>;
 
@@ -147,6 +162,42 @@ export interface RepoSettingsSnapshot {
    * planned, and a 404 leaves it absent.
    */
   privateVulnerabilityReporting?: { enabled?: boolean };
+  /**
+   * Immutable releases (`immutable-releases`, Issue #5677). Report-only: the
+   * planner never writes it. `"not-found"` is GitHub's 404, its answer when
+   * the setting is off (and to a token without admin read). Read only on a
+   * repository that has published a release; absent, nothing is planned.
+   */
+  immutableReleases?: { enabled?: boolean } | "not-found";
+  /**
+   * The deployment Environment surface (Issue #5860). Present only when the
+   * default branch's workflows deploy; absent, nothing about it is planned.
+   */
+  deployment?: {
+    /** Secret names the default branch's deploy jobs read (names only). */
+    secretNames: string[];
+    /** The `production` environment; absent when it does not exist (404). */
+    environment?: {
+      deployment_branch_policy?: {
+        protected_branches?: boolean;
+        custom_branch_policies?: boolean;
+      } | null;
+      /** The owner's protection rules, re-sent unchanged on the PUT. */
+      protection_rules?: Array<{
+        type?: string;
+        wait_timer?: number;
+        prevent_self_review?: boolean;
+        reviewers?: Array<{ type?: string; reviewer?: { id?: number } }>;
+      }>;
+      can_admins_bypass?: boolean;
+    };
+    /** Its custom deployment-branch policies; [] when none were read. */
+    branchPolicies: Array<{ id: number; name?: string; type?: string }>;
+    /** Repository-level Actions secret names; undefined when not read. */
+    repoSecretNames?: string[];
+    /** Organisation secrets visible to the repository; undefined when not read. */
+    orgSecretNames?: string[];
+  };
   /** The default branch's effective rules (`rules/branches/{branch}`). */
   rules?: Array<{
     type?: string;
@@ -194,6 +245,8 @@ export interface RulesetSnapshot {
   enforcement?: string;
   /** `Repository` or `Organization`; only a repository ruleset is edited. */
   source_type?: string;
+  /** Owning repository slug or organisation login from the ruleset list. */
+  source?: string;
   // deno-lint-ignore no-explicit-any
   conditions?: any;
   // deno-lint-ignore no-explicit-any
@@ -210,6 +263,9 @@ export interface HardenStep {
     | "secret-scanning"
     | "codeql-default-setup"
     | "private-vulnerability-reporting"
+    | "immutable-releases"
+    | "deploy-environment"
+    | "deploy-secret-migration"
     | "ruleset-reviews"
     | "default-branch-approval"
     | "default-branch-squash-only"
@@ -232,12 +288,22 @@ export interface HardenStep {
    * reported with this status and detail, dry run or not, and nothing is
    * sent.
    */
-  held?: { status: "skipped" | "failed"; detail: string };
+  held?: {
+    status: "skipped" | "failed";
+    detail: string;
+  };
   /**
    * Steps this one needs (Issue #2690): when any step of these kinds failed
    * or was held earlier in the run, this one is skipped, never written.
    */
   dependsOn?: readonly HardenStep["kind"][];
+  /**
+   * A write that puts back what an earlier step of this plan changed, sent
+   * only when this step fails (Issue #5860 review), so a half-applied change
+   * never leaves the repository worse than it was. `title` names what it
+   * restores, for the report.
+   */
+  undo?: { method: "PUT"; endpoint: string; body: string; title: string };
 }
 
 /** Options for {@link planRepoSettingsHardening}. */
@@ -261,6 +327,30 @@ export interface PlanOptions {
    * nothing about Copilot code review is planned.
    */
   copilotCodeReview?: CopilotCodeReviewMode;
+  /**
+   * True leaves code-owner review as the rulesets have it (no "Stop requiring
+   * code-owner review" step); absent or false keeps the fleet default of
+   * turning it off (Issue #5676).
+   */
+  keepCodeOwnerReview?: boolean;
+  /** A finding repair raises approvals alone, preserving merge policy. */
+  approvalOnly?: boolean;
+}
+
+/**
+ * Repositories that require code-owner review in their own committed ruleset
+ * (VibeCoder's `infra/rulesets/main.json`, Issue #5676), so a PR touching a
+ * path in `.github/CODEOWNERS` waits for a human code owner. Harden must not
+ * turn it off there. Matched case-insensitively by {@link keepsCodeOwnerReview}.
+ */
+export const CODE_OWNER_REVIEW_REPOS: readonly string[] = [
+  "stSoftwareAU/VibeCoder",
+];
+
+/** Whether `repo` (`owner/name`, any case) keeps code-owner review on. */
+export function keepsCodeOwnerReview(repo: string): boolean {
+  const wanted = repo.toLowerCase();
+  return CODE_OWNER_REVIEW_REPOS.some((r) => r.toLowerCase() === wanted);
 }
 
 const GITHUB_OWNED = new Set(["actions", "github"]);
@@ -565,6 +655,195 @@ function planCodeqlDefaultSetup(
   return [step];
 }
 
+/**
+ * The clobber conflict an operator must resolve before turning immutable
+ * releases on (Issue #5677).
+ */
+export const IMMUTABLE_RELEASES_CLOBBER_NOTE =
+  "Before turning immutable releases on, stop any workflow adding or replacing an asset on a release that is already published, because an immutable release refuses it; VibeCoder's `.github/workflows/release-tag.yml` does that with `gh release upload --clobber` when a release exists without its `tool-versions.json`, so that branch must be resolved first.";
+
+/**
+ * Report-only plan for immutable releases (Issue #5677). Absent plans
+ * nothing; otherwise one held, `skipped` step says what was read and
+ * names the `--clobber` conflict. The step is never sent, dry run or not.
+ */
+export function planImmutableReleasesReport(
+  snapshot: RepoSettingsSnapshot,
+): HardenStep[] {
+  const value = snapshot.immutableReleases;
+  if (value === undefined) return [];
+  const state = value === "not-found"
+    ? "immutable releases read as off (GitHub answered 404, which it also answers a token without admin read)"
+    : value.enabled === true
+    ? "immutable releases are on"
+    : value.enabled === false
+    ? "immutable releases are off"
+    : "the immutable-releases response carried no boolean `enabled`";
+  return [{
+    kind: "immutable-releases",
+    title: "Immutable releases (report-only — not changed)",
+    method: "PUT",
+    endpoint: "immutable-releases",
+    held: {
+      status: "skipped",
+      detail:
+        `${state} — report-only (Issue #5677), never written here. ${IMMUTABLE_RELEASES_CLOBBER_NOTE}`,
+    },
+  }];
+}
+
+/**
+ * The protection an existing environment already has, in the shape the PUT
+ * accepts (Issue #5860). Only fields present are carried; nothing is added.
+ */
+function carriedProtection(
+  environment: NonNullable<RepoSettingsSnapshot["deployment"]>["environment"],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!environment) return out;
+  const rules = Array.isArray(environment.protection_rules)
+    ? environment.protection_rules
+    : [];
+  for (const rule of rules) {
+    if (rule.type === "wait_timer" && typeof rule.wait_timer === "number") {
+      out["wait_timer"] = rule.wait_timer;
+    } else if (rule.type === "required_reviewers") {
+      if (typeof rule.prevent_self_review === "boolean") {
+        out["prevent_self_review"] = rule.prevent_self_review;
+      }
+      const reviewers: Array<{ type: string; id: number }> = [];
+      for (const r of Array.isArray(rule.reviewers) ? rule.reviewers : []) {
+        const id = r.reviewer?.id;
+        if (typeof r.type === "string" && typeof id === "number") {
+          reviewers.push({ type: r.type, id });
+        }
+      }
+      if (reviewers.length > 0) out["reviewers"] = reviewers;
+    }
+  }
+  if (typeof environment.can_admins_bypass === "boolean") {
+    out["can_admins_bypass"] = environment.can_admins_bypass;
+  }
+  return out;
+}
+
+/**
+ * Plan the deployment Environment (Issue #5860): `production` exists and its
+ * deployment-branch policy allows only the default branch. Reviewers and a
+ * wait timer are never added. GitHub's PUT may reset what the body omits, so
+ * an existing environment's reviewers, wait timer, self-review prevention and
+ * admin-bypass setting are re-sent unchanged. The default-branch policy is
+ * added before any stray policy is deleted, so the default branch is never
+ * without access mid-run. Secrets the deploy jobs read that still sit at repository or
+ * organisation level are reported for the owner (names only, never sent).
+ */
+export function planDeployEnvironment(
+  snapshot: RepoSettingsSnapshot,
+  defaultBranch: string,
+): HardenStep[] {
+  const deployment = snapshot.deployment;
+  if (!deployment) return [];
+  const steps: HardenStep[] = [];
+  const environment = deployment.environment;
+  const policy = environment?.deployment_branch_policy;
+  const hadCustom = policy?.custom_branch_policies === true;
+  const policyRight = environment !== undefined && hadCustom &&
+    policy?.protected_branches !== true;
+  const base = `environments/${encodeURIComponent(DEPLOY_ENVIRONMENT_NAME)}`;
+  // An existing environment that deploys today (all branches, or protected
+  // branches) is put back as it was if the default-branch policy cannot be
+  // added after the switch to custom policies (Issue #5860 review).
+  const restore: HardenStep["undo"] = environment !== undefined && !hadCustom
+    ? {
+      method: "PUT",
+      endpoint: base,
+      body: JSON.stringify({
+        deployment_branch_policy: policy
+          ? {
+            protected_branches: policy.protected_branches === true,
+            custom_branch_policies: false,
+          }
+          : null,
+        ...carriedProtection(environment),
+      }),
+      title:
+        `the '${DEPLOY_ENVIRONMENT_NAME}' environment's previous deployment-branch policy`,
+    }
+    : undefined;
+  if (!policyRight) {
+    steps.push({
+      kind: "deploy-environment",
+      title: environment
+        ? `Restrict the '${DEPLOY_ENVIRONMENT_NAME}' environment to deployments from ${defaultBranch} only`
+        : `Create the '${DEPLOY_ENVIRONMENT_NAME}' environment, deploying from ${defaultBranch} only`,
+      method: "PUT",
+      endpoint: base,
+      body: JSON.stringify({
+        deployment_branch_policy: {
+          protected_branches: false,
+          custom_branch_policies: true,
+        },
+        ...carriedProtection(environment),
+      }),
+      warning:
+        `A job that deploys from a tag or any branch other than ${defaultBranch} with \`environment: ${DEPLOY_ENVIRONMENT_NAME}\` is refused once this applies: the organisation rule is that deployments run only from the default branch.`,
+    });
+  }
+  const isDefault = (p: { name?: string; type?: string }) =>
+    (p.type ?? "branch") === "branch" && p.name === defaultBranch;
+  const policies = hadCustom ? deployment.branchPolicies : [];
+  if (!policies.some(isDefault)) {
+    steps.push({
+      kind: "deploy-environment",
+      title:
+        `Allow deployments from ${defaultBranch} only in '${DEPLOY_ENVIRONMENT_NAME}'`,
+      method: "POST",
+      endpoint: `${base}/deployment-branch-policies`,
+      body: JSON.stringify({ name: defaultBranch, type: "branch" }),
+      dependsOn: ["deploy-environment"],
+      ...(restore ? { undo: restore } : {}),
+    });
+  }
+  for (const p of policies) {
+    if (isDefault(p)) continue;
+    steps.push({
+      kind: "deploy-environment",
+      title: `Remove the '${
+        p.name ?? p.id
+      }' deployment-branch policy from '${DEPLOY_ENVIRONMENT_NAME}'`,
+      method: "DELETE",
+      endpoint: `${base}/deployment-branch-policies/${p.id}`,
+      dependsOn: ["deploy-environment"],
+    });
+  }
+  const wanted = new Set(deployment.secretNames.map((n) => n.toUpperCase()));
+  const matching = (names: string[] | undefined) =>
+    (names ?? []).filter((n) => wanted.has(n.toUpperCase()));
+  const levels = [
+    { level: "repository", names: matching(deployment.repoSecretNames) },
+    { level: "organisation", names: matching(deployment.orgSecretNames) },
+  ].filter((l) => l.names.length > 0);
+  if (levels.length > 0) {
+    steps.push({
+      kind: "deploy-secret-migration",
+      title: "Deployment secrets to move into the Environment (owner step)",
+      method: "PUT",
+      endpoint: "deploy-secret-migration",
+      held: {
+        status: "skipped",
+        detail: `Owner step: move ${
+          levels.map((l) => `${l.level}-level ${l.names.join(", ")}`).join(
+            "; ",
+          )
+        } into the '${DEPLOY_ENVIRONMENT_NAME}' Environment, then delete the old ${
+          levels.map((l) => l.level).join(" and ")
+        }-level copy. Only the owner holds the values; the worker reads names only.`,
+      },
+    });
+  }
+  return steps;
+}
+
 /** Plan the writes that close each open setting; empty when hardened. */
 export function planRepoSettingsHardening(
   current: RepoSettingsSnapshot,
@@ -695,20 +974,26 @@ export function planRepoSettingsHardening(
       endpoint: "private-vulnerability-reporting",
     });
   }
+  steps.push(...planImmutableReleasesReport(snapshot));
+  steps.push(...planDeployEnvironment(snapshot, options.defaultBranch));
   // The approval step comes first: when it adds the pull_request rule, the
   // code-owner step below re-reads the live ruleset and finds it there.
   const pullRequestSteps = planDefaultBranchPullRequest(
     snapshot,
     options.defaultBranch,
+    options.approvalOnly,
   );
   steps.push(...pullRequestSteps);
   const mergeCommit = planMergeCommitAllowed(snapshot, pullRequestSteps);
   if (mergeCommit) steps.push(mergeCommit);
-  // Code-owner review is turned off, never on: the fleet reviewer App cannot
-  // be a code owner, so while it is required the App's approval cannot merge
-  // any path CODEOWNERS covers. Any pull_request rule on the branch may carry
-  // it (VibeCoder's own main had two rulesets that both did).
+  // Code-owner review is turned off everywhere except a repository in
+  // CODE_OWNER_REVIEW_REPOS (Issue #5676), and never turned on: the fleet
+  // reviewer App cannot be a code owner, so while it is required the App's
+  // approval cannot merge any path CODEOWNERS covers. Any pull_request rule on
+  // the branch may carry it (VibeCoder's own main had two rulesets that both
+  // did).
   if (
+    !options.keepCodeOwnerReview &&
     snapshot.rules?.some((r) =>
       r.type === "pull_request" &&
       r.parameters?.require_code_owner_review === true
@@ -805,8 +1090,10 @@ function rulesetPutBody(
 
 /**
  * The pull_request rule the approval step adds (Issue #2680): one approval
- * and nothing else. Code-owner review stays off (see the file header); the
- * other flags are GitHub's required fields, set to their permissive values.
+ * and nothing else. Code-owner review stays off in this rule (see the file
+ * header); on VibeCoder GitHub applies the strictest of the branch's rules, so
+ * its committed ruleset's `true` still holds. The other flags are GitHub's
+ * required fields, set to their permissive values.
  */
 const APPROVAL_PULL_REQUEST_RULE: RulesetRule = {
   type: "pull_request",
@@ -885,6 +1172,7 @@ const APPROVAL_WARNING =
 export function planDefaultBranchPullRequest(
   snapshot: RepoSettingsSnapshot,
   defaultBranch: string,
+  approvalOnly = false,
 ): HardenStep[] {
   const { rules, rulesets } = snapshot;
   if (!rules || !rulesets) return [];
@@ -892,7 +1180,7 @@ export function planDefaultBranchPullRequest(
   const needApproval = !pullRequests.some((r) =>
     approvalCount(r.parameters) >= 1
   );
-  const needSquash = snapshot.allowMergeCommit !== undefined &&
+  const needSquash = !approvalOnly && snapshot.allowMergeCommit !== undefined &&
     !pullRequests.some((r) => isSquashOnly(r.parameters));
   if (!needApproval && !needSquash) return [];
 
@@ -1309,6 +1597,8 @@ export interface HardenResult {
   /** `skipped`: deliberately not attempted; `detail` says why (Issue #2626). */
   status: "planned" | "applied" | "failed" | "skipped";
   detail?: string;
+  /** The actual failed request, including a nested ruleset read or write. */
+  request?: { method: "GET" | HardenStep["method"]; endpoint: string };
   /**
    * Set on a `failed` result that is a refusal from outside this repository's
    * own settings (Issue #4442): an organisation ruleset the repository cannot
@@ -1333,7 +1623,11 @@ export async function applyRepoSettingsPlan(
   const out: HardenResult[] = [];
   for (const step of plan) {
     if (step.held) {
-      out.push({ step, status: step.held.status, detail: step.held.detail });
+      out.push({
+        step,
+        status: step.held.status,
+        detail: step.held.detail,
+      });
       continue;
     }
     const unmet = out.find((r) =>
@@ -1365,8 +1659,16 @@ export async function applyRepoSettingsPlan(
     const endpoint = step.endpoint
       ? `repos/${repo}/${step.endpoint}`
       : `repos/${repo}`;
+    let request: NonNullable<HardenResult["request"]> = {
+      method: step.method,
+      endpoint,
+    };
     try {
       if (step.preWrite) {
+        request = {
+          method: step.preWrite.method,
+          endpoint: `repos/${repo}/${step.preWrite.endpoint}`,
+        };
         await ghWrite(
           options.ghCommandFn,
           step.preWrite.method,
@@ -1374,6 +1676,7 @@ export async function applyRepoSettingsPlan(
           step.preWrite.body,
         );
       }
+      request = { method: step.method, endpoint };
       await ghWrite(options.ghCommandFn, step.method, endpoint, step.body);
       out.push({ step, status: "applied" });
     } catch (err) {
@@ -1393,11 +1696,38 @@ export async function applyRepoSettingsPlan(
       out.push({
         step,
         status: "failed",
-        detail: err instanceof Error ? err.message : String(err),
+        request,
+        detail: await undoAfterFailure(
+          repo,
+          step,
+          errorMessage(err),
+          options.ghCommandFn,
+        ),
       });
     }
   }
   return out;
+}
+
+/**
+ * A failed step's detail, after sending its `undo` when it has one (Issue
+ * #5860 review). The detail says whether the earlier change was put back.
+ */
+async function undoAfterFailure(
+  repo: string,
+  step: HardenStep,
+  failure: string,
+  gh: GhCommandFn,
+): Promise<string> {
+  const undo = step.undo;
+  if (!undo) return failure;
+  try {
+    await ghWrite(gh, undo.method, `repos/${repo}/${undo.endpoint}`, undo.body);
+    return `${failure}; restored ${undo.title}`;
+  } catch (err) {
+    const why = errorMessage(err);
+    return `${failure}; restoring ${undo.title} also failed: ${why}`;
+  }
 }
 
 /**
@@ -1472,8 +1802,12 @@ async function applyRulesetReviews(
   step: HardenStep,
   gh: GhCommandFn,
 ): Promise<HardenResult> {
+  const branch = step.endpoint.replace(/^rulesets\//, "");
+  let request: NonNullable<HardenResult["request"]> = {
+    method: "GET",
+    endpoint: `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
+  };
   try {
-    const branch = step.endpoint.replace(/^rulesets\//, "");
     // Every ruleset that puts a pull_request rule on the branch, read live:
     // a name never decides it (Issue #2685), and more than one may carry it.
     const rules = JSON.parse(
@@ -1492,6 +1826,7 @@ async function applyRulesetReviews(
     const desired = JSON.parse(step.body ?? "{}") as Record<string, unknown>;
     const needing: RulesetSnapshot[] = [];
     for (const id of carriers) {
+      request = { method: "GET", endpoint: `repos/${repo}/rulesets/${id}` };
       const ruleset = JSON.parse(
         await gh(["api", `repos/${repo}/rulesets/${id}`]),
       ) as RulesetSnapshot;
@@ -1524,6 +1859,10 @@ async function applyRulesetReviews(
           ? { ...r, parameters: { ...(r.parameters ?? {}), ...desired } }
           : r
       );
+      request = {
+        method: "PUT",
+        endpoint: `repos/${repo}/rulesets/${ruleset.id}`,
+      };
       await ghWrite(
         gh,
         "PUT",
@@ -1546,6 +1885,7 @@ async function applyRulesetReviews(
     return {
       step,
       status: "failed",
+      request,
       detail: err instanceof Error ? err.message : String(err),
     };
   }
@@ -1651,6 +1991,10 @@ interface ActionFileScan {
   references: string[];
   /** The files that run CodeQL themselves: advanced setup (Issue #2704). */
   codeqlWorkflows: string[];
+  /** Deploy detection over the workflows (Issue #5860). */
+  deployment: ReturnType<typeof deployJobSecretNames>;
+  /** Workflow files whose YAML did not parse (Issue #5860). */
+  unparsedWorkflows: string[];
 }
 
 /**
@@ -1672,6 +2016,8 @@ async function scanActionFiles(
   const ref = `?ref=${encodeURIComponent(branch)}`;
   const out = new Set<string>();
   const codeql: string[] = [];
+  const workflowFiles: WorkflowFile[] = [];
+  const unparsedWorkflows: string[] = [];
   for (const file of await listActionFiles(repo, branch, gh)) {
     const rawText = await gh([
       "api",
@@ -1679,6 +2025,26 @@ async function scanActionFiles(
       "-H",
       "Accept: application/vnd.github.raw+json",
     ]);
+    if (file.startsWith(`${WORKFLOWS_DIR}/`)) {
+      let parsed: unknown = null;
+      try {
+        parsed = parseYaml(rawText);
+      } catch {
+        parsed = null;
+      }
+      if (
+        parsed === null || typeof parsed !== "object" || Array.isArray(parsed)
+      ) {
+        unparsedWorkflows.push(file);
+        parsed = null;
+      }
+      workflowFiles.push({
+        path: file,
+        rawText,
+        parsed: parsed as WorkflowFile["parsed"],
+        kind: "workflow",
+      });
+    }
     let runsCodeql = /codeql/i.test(file.split("/").pop() ?? "");
     for (const line of rawText.split("\n")) {
       const value = extractUsesValue(line);
@@ -1693,7 +2059,12 @@ async function scanActionFiles(
     }
     if (runsCodeql) codeql.push(file);
   }
-  return { references: [...out].sort(), codeqlWorkflows: codeql };
+  return {
+    references: [...out].sort(),
+    codeqlWorkflows: codeql,
+    deployment: deployJobSecretNames(workflowFiles),
+    unparsedWorkflows,
+  };
 }
 
 function errorMessage(err: unknown): string {
@@ -1705,8 +2076,8 @@ type SurfaceRead<T> =
   | { ok: false; detail: string };
 
 /**
- * One settings read (Issue #2626): a 404 is an absent surface, any other
- * error is a failure — never a silent `undefined` a plan could be built on.
+ * One settings read: a 404 on an optional surface reads as absent; any other
+ * failure is a failed read.
  */
 async function readSurface<T>(
   gh: GhCommandFn,
@@ -1715,12 +2086,92 @@ async function readSurface<T>(
   try {
     return { ok: true, value: JSON.parse(await gh(["api", endpoint])) as T };
   } catch (err) {
-    if (isNotFoundError(err)) return { ok: true, value: undefined };
+    if (isNotFoundError(err)) {
+      return { ok: true, value: undefined };
+    }
     return {
       ok: false,
       detail: `could not read ${endpoint}: ${errorMessage(err)}`,
     };
   }
+}
+
+/** Supported detail endpoint; an organisation source never becomes a repository write. */
+export function rulesetReadEndpoint(
+  repo: string,
+  ruleset: RulesetSnapshot,
+): string {
+  return ruleset.source_type === "Organization" &&
+      typeof ruleset.source === "string" && isGitHubLogin(ruleset.source)
+    ? `orgs/${ruleset.source}/rulesets/${ruleset.id}`
+    : `repos/${repo}/rulesets/${ruleset.id}`;
+}
+
+type RulesRead<T> =
+  | { ok: true; value: T[] }
+  | { ok: false; error: Error; endpoint: string };
+
+/** Bounded complete reads: a partial rules response cannot justify a repair. */
+async function readRulePages<T>(
+  path: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+  valid: (entry: T) => boolean,
+  expected: string,
+): Promise<RulesRead<T>> {
+  const entries: T[] = [];
+  for (let page = 1; page <= 20; page++) {
+    const endpoint = path + (page === 1 ? "" : `?per_page=30&page=${page}`);
+    const response = await read(endpoint);
+    if (!response.ok) {
+      return {
+        ok: false,
+        error: new Error(`GET ${endpoint}: ${response.error.message}`),
+        endpoint,
+      };
+    }
+    if (!Array.isArray(response.value) || !response.value.every(valid)) {
+      return {
+        ok: false,
+        endpoint,
+        error: new Error(`GET ${endpoint}: expected ${expected}`),
+      };
+    }
+    entries.push(...response.value);
+    if (response.value.length < 30) return { ok: true, value: entries };
+  }
+  return {
+    ok: false,
+    endpoint: `${path}?per_page=30&page=20`,
+    error: new Error(`GET ${path}: exceeded 20 pages; list is incomplete`),
+  };
+}
+
+/** Read the complete list before concluding that an id is absent. */
+export function readRulesetSummaries(
+  repo: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+): Promise<RulesRead<RulesetSnapshot>> {
+  return readRulePages<RulesetSnapshot>(
+    `repos/${repo}/rulesets`,
+    read,
+    (r) =>
+      r !== null && typeof r === "object" && Number.isSafeInteger(r.id) &&
+      r.id > 0,
+    "a rulesets array with positive ids",
+  );
+}
+
+function readBranchRules(
+  repo: string,
+  branch: string,
+  read: (endpoint: string) => Promise<Result<unknown>>,
+): Promise<RulesRead<NonNullable<RepoSettingsSnapshot["rules"]>[number]>> {
+  return readRulePages(
+    `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
+    read,
+    (r) => r !== null && typeof r === "object" && typeof r.type === "string",
+    "a branch rules array with rule types",
+  );
 }
 
 /** A failed result standing in for a surface that could not be read. */
@@ -1732,6 +2183,7 @@ function readFailure(
   return {
     step: { kind, title: `Read ${endpoint}`, method: "PUT", endpoint },
     status: "failed",
+    request: { method: "GET", endpoint },
     detail,
   };
 }
@@ -1795,6 +2247,8 @@ export interface HardenRepoOptions {
 
 /** What {@link hardenRepo} found and did. */
 export interface HardenRepoOutcome {
+  /** Findings whose desired value was observed in this read of GitHub. */
+  verifiedFindings?: string[];
   results: HardenResult[];
   /** {@link SECRET_PROTECTION_SKIP_NOTE} when that step was exempted. */
   skipNote?: string;
@@ -1893,6 +2347,14 @@ async function hardenRepoInto(
     return;
   }
   const branch = defaultBranch.value;
+  // Only the finding-repair path reads rulesets strictly: the setup-wide pass
+  // (no onlyKinds) keeps a 404 as an absent surface (Issue #2626).
+  const strictRulesets = options.onlyKinds !== undefined &&
+    options.onlyKinds.some((kind) =>
+      kind === "default-branch-approval" || kind === "ruleset-reviews" ||
+      kind === "default-branch-squash-only" ||
+      kind === "milestone-branch-create" || kind === "copilot-code-review"
+    );
 
   // Reads each surface; a failure is recorded and the surface left undefined.
   const read = async <T>(
@@ -1902,6 +2364,31 @@ async function hardenRepoInto(
     const r = await readSurface<T>(gh, endpoint);
     if (r.ok) return r.value;
     results.push(readFailure(kind, endpoint, r.detail));
+    return undefined;
+  };
+
+  const readApi = async (endpoint: string): Promise<Result<unknown>> => {
+    try {
+      return { ok: true, value: JSON.parse(await gh(["api", endpoint])) };
+    } catch (error) {
+      return {
+        ok: false,
+        error: new Error(errorMessage(error)),
+      };
+    }
+  };
+  const branchRules = async (): Promise<RepoSettingsSnapshot["rules"]> => {
+    const response = await readBranchRules(repo, branch, readApi);
+    if (response.ok) return response.value;
+    if (strictRulesets || !isNotFoundError(response.error)) {
+      results.push(
+        readFailure(
+          "ruleset-reviews",
+          response.endpoint,
+          response.error.message,
+        ),
+      );
+    }
     return undefined;
   };
 
@@ -1929,31 +2416,84 @@ async function hardenRepoInto(
     ...(typeof repoInfo?.allow_merge_commit === "boolean"
       ? { allowMergeCommit: repoInfo.allow_merge_commit }
       : {}),
-    rules: await read(
-      "ruleset-reviews",
-      `repos/${repo}/rules/branches/${encodeURIComponent(branch)}`,
-    ),
+    rules: await branchRules(),
   };
-  // The repo's branch rulesets, each expanded (Issue #3912 follow-up): the
-  // rulesets API takes a complete ruleset on write.
-  const rulesetList = await read<Array<{ id?: number; target?: string }>>(
-    "milestone-branch-create",
-    `repos/${repo}/rulesets`,
-  );
-  if (Array.isArray(rulesetList)) {
+  // Expand branch rulesets: writes must preserve the complete protection.
+  // A vanished id can be a stale list. Refresh the references and effective
+  // branch rules once, before deciding which protection may be changed.
+  const expand = async (entries: RulesetSnapshot[]) => {
     const expanded: RulesetSnapshot[] = [];
-    for (const entry of rulesetList) {
-      if (typeof entry.id !== "number") continue;
+    const failures: HardenResult[] = [];
+    for (const entry of entries) {
       if (entry.target !== undefined && entry.target !== "branch") continue;
-      const full = await read<RulesetSnapshot>(
-        "milestone-branch-create",
-        `repos/${repo}/rulesets/${entry.id}`,
-      );
-      if (full) expanded.push(full);
+      const endpoint = rulesetReadEndpoint(repo, entry);
+      const repoEndpoint = `repos/${repo}/rulesets/${entry.id}`;
+      let full = await readApi(endpoint);
+      if (!full.ok && endpoint !== repoEndpoint) {
+        // The repository endpoint also serves rulesets inherited from the
+        // organisation, so a refused organisation read may fall back to it.
+        // Reads only: nothing is ever written to an organisation endpoint.
+        const fallback = await readApi(repoEndpoint);
+        full = fallback.ok ? fallback : {
+          ok: false,
+          error: new Error(
+            `${full.error.message}; GET ${repoEndpoint}: ${fallback.error.message}`,
+          ),
+        };
+      }
+      if (!full.ok) {
+        failures.push(
+          readFailure("milestone-branch-create", endpoint, full.error.message),
+        );
+        continue;
+      }
+      const detail = full.value as RulesetSnapshot | null;
+      if (!detail || detail.id !== entry.id || !Array.isArray(detail.rules)) {
+        failures.push(
+          readFailure(
+            "milestone-branch-create",
+            endpoint,
+            `GET ${endpoint}: malformed ruleset detail`,
+          ),
+        );
+        continue;
+      }
+      expanded.push({
+        ...detail,
+        source_type: entry.source_type ?? detail.source_type,
+        source: entry.source ?? detail.source,
+      });
     }
-    // Set even when empty: "no rulesets" is what lets the approval step
-    // create one (Issue #2680), and is different from "could not read".
-    snapshot.rulesets = expanded;
+    return { expanded, failures };
+  };
+  let listed = await readRulesetSummaries(repo, readApi);
+  if (listed.ok) {
+    let details = await expand(listed.value);
+    if (details.failures.some((r) => isNotFoundError(r.detail))) {
+      listed = await readRulesetSummaries(repo, readApi);
+      if (listed.ok) {
+        snapshot.rules = await branchRules();
+        details = await expand(listed.value);
+      }
+    }
+    if (listed.ok && details.failures.length === 0) {
+      snapshot.rulesets = details.expanded;
+    } else {
+      results.push(
+        ...details.failures.filter((r) =>
+          strictRulesets || !isNotFoundError(r.detail)
+        ),
+      );
+    }
+  }
+  if (!listed.ok && (strictRulesets || !isNotFoundError(listed.error))) {
+    results.push(
+      readFailure(
+        "milestone-branch-create",
+        listed.endpoint,
+        listed.error.message,
+      ),
+    );
   }
   // Only a branch with no pull_request rule would gain one, so only then is
   // its push history read (Issue #2680).
@@ -1990,6 +2530,33 @@ async function hardenRepoInto(
     }
   }
 
+  // Immutable releases (Issue #5677): report-only, read on every visibility
+  // (the setting is not paid) and only on a repository that has published a
+  // release. readSurface is used directly because it maps a 404 to undefined
+  // and the 404 must be kept as "not-found".
+  if (
+    options.onlyKinds === undefined ||
+    options.onlyKinds.includes("immutable-releases")
+  ) {
+    const releasesEndpoint = `repos/${repo}/releases?per_page=1`;
+    const releases = await readSurface<unknown[]>(gh, releasesEndpoint);
+    if (!releases.ok) {
+      results.push(
+        readFailure("immutable-releases", releasesEndpoint, releases.detail),
+      );
+    } else if (Array.isArray(releases.value) && releases.value.length > 0) {
+      const endpoint = `repos/${repo}/immutable-releases`;
+      const setting = await readSurface<{ enabled?: boolean }>(gh, endpoint);
+      if (!setting.ok) {
+        results.push(
+          readFailure("immutable-releases", endpoint, setting.detail),
+        );
+      } else {
+        snapshot.immutableReleases = setting.value ?? "not-found";
+      }
+    }
+  }
+
   // Each fleet account's role (Issue #2690). A login that is not a GitHub
   // login never reaches an API path.
   if (options.fleetAccounts && options.fleetAccounts.length > 0) {
@@ -2023,9 +2590,13 @@ async function hardenRepoInto(
   // be filed with (Issue #4448).
   let allowListFault: string | undefined;
   let references: string[] = [];
+  let deployScan: ActionFileScan["deployment"] | undefined;
+  let unparsedWorkflows: string[] = [];
   try {
     const scan = await scanActionFiles(repo, branch, gh);
     references = scan.references;
+    deployScan = scan.deployment;
+    unparsedWorkflows = scan.unparsedWorkflows;
     snapshot.codeqlWorkflows = scan.codeqlWorkflows;
   } catch (err) {
     // An unreadable workflow tree fails the allow-list alone — never an
@@ -2033,6 +2604,29 @@ async function hardenRepoInto(
     allowListFault = `could not read the workflows on ${branch}: ${
       errorMessage(err)
     }`;
+  }
+  // The deployment Environment (Issue #5860): read only where the default
+  // branch deploys. An unreadable environment plans nothing for it.
+  const deployKindsWanted = options.onlyKinds === undefined ||
+    options.onlyKinds.includes("deploy-environment") ||
+    options.onlyKinds.includes("deploy-secret-migration");
+  if (unparsedWorkflows.length > 0 && deployKindsWanted) {
+    results.push(readFailure(
+      "deploy-environment",
+      unparsedWorkflows[0] ?? "workflows",
+      `could not parse ${
+        unparsedWorkflows.join(", ")
+      }: whether the default branch deploys is unknown, so the deployment Environment was not judged`,
+    ));
+  }
+  if (deployScan?.deploys && deployKindsWanted) {
+    const deployment = await readDeployment(
+      repo,
+      deployScan.secretNames,
+      gh,
+      results,
+    );
+    if (deployment) snapshot.deployment = deployment;
   }
   if (!allowListFault) {
     // A template the fleet files must run under this allow-list too, so its
@@ -2053,9 +2647,54 @@ async function hardenRepoInto(
       ]),
     ].sort();
   }
+  // An empty plan also occurs for absent or unsupported API surfaces. Record
+  // affirmative observations for the repair caller before applying any write.
+  const verified: string[] = [];
+  if (snapshot.workflow?.default_workflow_permissions === "read") {
+    verified.push("BP-REPO-DEFAULT-TOKEN-WRITE");
+  }
+  if (snapshot.workflow?.can_approve_pull_request_reviews === false) {
+    verified.push("BP-REPO-ACTIONS-MAY-APPROVE-PRS");
+  }
+  if (snapshot.actions?.sha_pinning_required === true) {
+    verified.push("BP-REPO-SHA-PIN-NOT-ENFORCED");
+  }
+  const mode = snapshot.actions?.allowed_actions;
+  if (mode === "selected" || mode === "local_only") {
+    verified.push("BP-REPO-ACTIONS-ALLOW-ALL");
+  }
+  const patterns = snapshot.selectedActions?.patterns_allowed;
+  if (
+    mode === "local_only" || (mode === "selected" && Array.isArray(patterns) &&
+      !allowListFault && !outcome.templateFault &&
+      outcome.unreadable.length === 0 &&
+      buildAllowedActionPatterns(outcome.coordinates).every((p) =>
+        allowListCovers(patterns, p)
+      ))
+  ) {
+    verified.push("BP-REPO-ACTIONS-ALLOW-LIST-INCOMPLETE");
+  }
+  if (
+    snapshot.rules?.some((r) =>
+      r.type === "pull_request" && approvalCount(r.parameters) >= 1
+    )
+  ) verified.push("BP-REPO-RULESET-NO-REVIEW");
+  if (snapshot.security?.secret_scanning?.status === "enabled") {
+    verified.push("BP-REPO-SECRET-SCANNING-OFF");
+  }
+  if (
+    snapshot.security?.secret_scanning_push_protection?.status === "enabled"
+  ) verified.push("BP-REPO-PUSH-PROTECTION-OFF");
+  if (snapshot.privateVulnerabilityReporting?.enabled === true) {
+    verified.push("BP-REPO-PVR-OFF");
+  }
+  outcome.verifiedFindings = verified;
   const plan = planRepoSettingsHardening(snapshot, {
     thirdPartyPatterns: buildAllowedActionPatterns(outcome.coordinates),
     defaultBranch: branch,
+    keepCodeOwnerReview: keepsCodeOwnerReview(repo),
+    approvalOnly: options.onlyKinds?.length === 1 &&
+      options.onlyKinds[0] === "default-branch-approval",
     ...(options.orgOwners ? { orgOwners: options.orgOwners } : {}),
     ...(options.setupLogin ? { setupLogin: options.setupLogin } : {}),
     ...(options.copilotCodeReview
@@ -2090,6 +2729,76 @@ async function hardenRepoInto(
   if (isSecretScanningSkipped(snapshot)) {
     outcome.skipNote = SECRET_PROTECTION_SKIP_NOTE;
   }
+}
+
+/**
+ * Read the deployment Environment surface (Issue #5860). Undefined (a failed
+ * result recorded) when the environment or its policies cannot be read, so
+ * nothing is planned from a guess. A secret-list failure only leaves that
+ * list unread. Secret values are never requested: names only.
+ */
+async function readDeployment(
+  repo: string,
+  secretNames: string[],
+  gh: GhCommandFn,
+  results: HardenResult[],
+): Promise<RepoSettingsSnapshot["deployment"] | undefined> {
+  const envEndpoint = `repos/${repo}/environments/${
+    encodeURIComponent(DEPLOY_ENVIRONMENT_NAME)
+  }`;
+  const env = await readSurface<
+    NonNullable<RepoSettingsSnapshot["deployment"]>["environment"]
+  >(gh, envEndpoint);
+  if (!env.ok) {
+    results.push(readFailure("deploy-environment", envEndpoint, env.detail));
+    return undefined;
+  }
+  let branchPolicies: NonNullable<
+    RepoSettingsSnapshot["deployment"]
+  >["branchPolicies"] = [];
+  if (env.value?.deployment_branch_policy?.custom_branch_policies === true) {
+    const endpoint = `${envEndpoint}/deployment-branch-policies?per_page=100`;
+    const list = await readSurface<{
+      branch_policies?: typeof branchPolicies;
+    }>(gh, endpoint);
+    if (!list.ok) {
+      results.push(readFailure("deploy-environment", endpoint, list.detail));
+      return undefined;
+    }
+    branchPolicies = list.value?.branch_policies ?? [];
+  }
+  const names = async (path: string): Promise<string[] | undefined> => {
+    const endpoint = `repos/${repo}/actions/${path}?per_page=100`;
+    const r = await readSurface<
+      { total_count?: unknown; secrets?: Array<{ name?: unknown }> }
+    >(
+      gh,
+      endpoint,
+    );
+    if (!r.ok) {
+      results.push(readFailure("deploy-secret-migration", endpoint, r.detail));
+      return undefined;
+    }
+    const read = (r.value?.secrets ?? []).map((s) => s.name).filter((
+      n,
+    ): n is string => typeof n === "string");
+    const total = r.value?.total_count;
+    if (typeof total === "number" && total > read.length) {
+      results.push(readFailure(
+        "deploy-secret-migration",
+        endpoint,
+        `${total} secrets, only the first ${read.length} were read; the owner list may be incomplete`,
+      ));
+    }
+    return read;
+  };
+  return {
+    secretNames,
+    ...(env.value ? { environment: env.value } : {}),
+    branchPolicies,
+    repoSecretNames: await names("secrets"),
+    orgSecretNames: await names("organization-secrets"),
+  };
 }
 
 /** Where a repo's CODEOWNERS file is, as read from its default branch. */

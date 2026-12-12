@@ -129,9 +129,11 @@ and each is gated on the same window by
 Three rules differ from the manifest checks above and are deliberate:
 
 - **Fail-closed.** An unverifiable release age (registry unreachable, no dated
-  release, `gh api` failure) **blocks** the upgrade and logs a warning. Manifest
-  checks are best-effort so an offline setup still works; deferring an optional
-  toolchain upgrade costs nothing, so the safer default applies here.
+  release, `gh api` failure) **blocks** the upgrade and logs a warning. The
+  same holds for optional dependency refreshes: an unknown publication age
+  refuses the refresh (`rejected_by_quarantine`). Omitting an optional upgrade or
+  refresh costs nothing, because the existing versions remain subject to their
+  required checks.
 - **No wholesale `gh extension upgrade --all`.** Extensions are enumerated with
   `gh extension list` and upgraded one at a time so each third-party repository
   is age-checked individually. If the list cannot be read, nothing is upgraded.
@@ -379,7 +381,7 @@ flowchart LR
     R --> B["Build SARIF 2.1.0<br/>rule id = SEC-hex · CWE tag · security-severity<br/>security_sarif.ts"]:::phase
     B --> U["gzip + base64 → gh api POST<br/>repos/OWNER/REPO/code-scanning/sarifs<br/>security_sarif_upload.ts"]:::phase
     U --> T["Code-scanning triage surface<br/>dedups against tool alerts"]:::output
-    T --> A["alert-feed idle task<br/>files only NEW high/critical tool alerts"]:::output
+    T --> A["alert-feed idle task<br/>files NEW Dependabot alerts (any severity) and high/critical code-scanning alerts"]:::output
 ```
 
 ### What lands in the SARIF
@@ -466,8 +468,11 @@ Three dedup mechanisms operate on different surfaces and do not overlap:
    (CodeQL, Dependabot) sit alongside them on the same triage surface.
 3. **`alert-feed` dedup** — the `alert-feed` idle task reads a repo's
    code-scanning and Dependabot feeds and files an issue per **new**
-   high/critical alert, deduping on its own
-   `<!-- alert-fingerprint: … -->` marker. Because the scanner's own alerts are
+   alert (every open Dependabot alert at any severity, and high/critical
+   code-scanning alerts), deduping on its own
+   `<!-- alert-fingerprint: … -->` marker. It also skips a Dependabot alert
+   that an open advisory tracking issue already covers (see
+   [`ADVISORY-LIFECYCLE.md`](ADVISORY-LIFECYCLE.md)). Because the scanner's own alerts are
    now on that feed, a high/critical scanner finding can be seen twice: once as
    the Phase 4 issue and once, later, as an `alert-feed` issue derived from the
    uploaded SARIF. Close the duplicate — they share the underlying finding, and

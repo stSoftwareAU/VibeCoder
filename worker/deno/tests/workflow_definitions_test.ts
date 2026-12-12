@@ -656,10 +656,12 @@ Deno.test(
     ) {
       const spec = WORKFLOW_SPECS.find((s) => s.id === id);
       assertNotEquals(spec, undefined, `Spec "${id}" missing`);
+      // cargo-audit also carries the advisory-tracking group (Issue #5717);
+      // its alternatives stay a single OR group, listed first.
       assertEquals(
         spec!.detectionPatternGroups.length,
-        1,
-        `Spec "${id}" should expose a single alternative group`,
+        id === "cargo-audit" ? 2 : 1,
+        `Spec "${id}" alternatives should be one OR group`,
       );
       for (const alt of expectedAlternatives) {
         assertEquals(
@@ -721,11 +723,11 @@ Deno.test(
     );
     const content = await Deno.readTextFile(workflowUrl);
 
-    // (a) Path filter must not reference tests/**.bats — no such files exist.
+    // (a) Path filter must not reference a Bats glob under tests/ — no such files exist.
     assertEquals(
       /tests\/\*\*\.bats/.test(content),
       false,
-      "validate-scripts.yml must not filter on 'tests/**.bats' " +
+      "validate-scripts.yml must not filter on a .bats glob under tests/ " +
         "(Bats migrated to Deno; no .bats files exist)",
     );
 
@@ -1115,6 +1117,86 @@ Deno.test(
       ),
       true,
       "deno-outdated template should pass the canonical 24h (P1D) minimum-age flag",
+    );
+  },
+);
+
+Deno.test(
+  "workflow_definitions - deno-outdated template lets a configured minimumDependencyAge win over the canonical floor (Issue #5751)",
+  async () => {
+    const spec = WORKFLOW_SPECS.find((s) => s.id === "deno-outdated");
+    assertNotEquals(spec, undefined, "deno-outdated spec missing");
+    // deno-lint-ignore no-explicit-any
+    const doc = parseYaml(spec!.template) as any;
+    // deno-lint-ignore no-explicit-any
+    const step = (doc.jobs.outdated.steps as any[]).find((s) =>
+      typeof s.run === "string" && s.run.includes("deno outdated")
+    );
+    assertNotEquals(step, undefined, "deno outdated step missing");
+    const run: string = step.run;
+    // Execute the generated shell step. Only the final dependency update is
+    // replaced by a boundary that reports the selected native CLI arguments.
+    const resolveFor = async (files: Record<string, string>) => {
+      const dir = await Deno.makeTempDir();
+      try {
+        for (const [n, c] of Object.entries(files)) {
+          await Deno.writeTextFile(`${dir}/${n}`, c);
+        }
+        const result = await new Deno.Command("bash", {
+          args: [
+            "-c",
+            'deno() { if [ "$1" = outdated ]; then printf "%s\\n" "$*"; ' +
+            'else "$DENO_EXEC_PATH" "$@"; fi; }\n' + run,
+          ],
+          env: { DENO_EXEC_PATH: Deno.execPath() },
+          cwd: dir,
+          stdin: "null",
+          stdout: "piped",
+          stderr: "piped",
+        }).output();
+        assertEquals(result.code, 0, new TextDecoder().decode(result.stderr));
+        return new TextDecoder().decode(result.stdout).trim();
+      } finally {
+        await Deno.remove(dir, { recursive: true });
+      }
+    };
+    const configured = '{"minimumDependencyAge": {"age": "P3D"}}';
+    const native = "outdated --update --latest";
+    const fallback =
+      `${native} --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}`;
+    assertEquals(await resolveFor({ "deno.json": configured }), native);
+    assertEquals(await resolveFor({ "deno.json": "{}" }), fallback);
+    assertEquals(await resolveFor({ "deno.jsonc": configured }), native);
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc": '{// "minimumDependencyAge": "P3D"\n}',
+      }),
+      fallback,
+    );
+    assertEquals(
+      await resolveFor({ "deno.json": "{}", "deno.jsonc": configured }),
+      fallback,
+    );
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc":
+          '{\n  // comment\n  "minimumDependencyAge": {"age":"P3D",},\n}',
+      }),
+      native,
+    );
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc":
+          '{"minimumDependencyAge": {\x2f* comment *\x2f"age":"P3D",},}',
+      }),
+      native,
+    );
+    assertEquals(
+      await resolveFor({
+        "deno.jsonc":
+          '{"description":"minimumDependencyAge", "nested": {"minimumDependencyAge": "P3D"}}',
+      }),
+      fallback,
     );
   },
 );

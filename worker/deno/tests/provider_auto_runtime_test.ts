@@ -19,6 +19,7 @@ import {
   resolveAutomaticProviderStatus,
 } from "../lib/provider_auto_runtime.ts";
 import {
+  latestAutomaticProviderAvailability,
   recordAutomaticProviderOutage,
   resetAutomaticProviderState,
   setAutomaticProviderRoutingActive,
@@ -237,6 +238,7 @@ Deno.test("auto mode selects quota winner and updates only default routing", asy
     assertEquals(result.automatic, true);
     assertEquals(result.shouldPause, false);
     assertEquals(result.selection?.winner?.provider, "codex");
+    assertEquals(latestAutomaticProviderAvailability(), "candidate:codex");
     assertEquals(activeAgentProvider({ env: CONFIGURED_ENV }).id, "codex");
     // Per-invocation pins bypass the process default even after an auto switch.
     assertEquals(
@@ -388,6 +390,29 @@ Deno.test("observed authentication failure routes subsequent work to another sub
   });
 });
 
+Deno.test("one exhausted provider leaves the pool usable when another has quota", async () => {
+  await withProviderState(async () => {
+    const result = await refreshAutomaticProviderRouting({
+      workDir: "/tmp/vibe-one-provider-spent",
+      enabledProviderIds: ["claude", "codex"],
+      now: NOW,
+      readTextFile: async () =>
+        JSON.stringify({
+          agent_provider_mode: "auto",
+          agent_providers: ["claude", "codex"],
+        }),
+      env: CONFIGURED_ENV,
+      resolveStatus: (provider) =>
+        provider === "claude"
+          ? { ...available(provider, 0, 1), availability: "exhausted" }
+          : available(provider, 70, 1),
+      log: () => {},
+    });
+    assertEquals(result.selection?.winner?.provider, "codex");
+    assertEquals(latestAutomaticProviderAvailability(), "candidate:codex");
+  });
+});
+
 Deno.test("all fixed subscriptions exhausted pauses without choosing a provider", async () => {
   await withProviderState(async () => {
     const exhausted = (provider: string): ProviderSubscriptionStatus => ({
@@ -409,6 +434,7 @@ Deno.test("all fixed subscriptions exhausted pauses without choosing a provider"
     });
 
     assertEquals(result.shouldPause, true);
+    assertEquals(latestAutomaticProviderAvailability(), "unavailable");
     assertEquals(result.selection?.winner, null);
     assertEquals(result.selection?.retryAt, NOW + 3_600_000);
     // No fallback mutation occurs when there is no safe winner.

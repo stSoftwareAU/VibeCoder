@@ -37,6 +37,13 @@ import { createRendezvous, waitUntil } from "./support/rendezvous.ts";
 import { resetRunTimelineForTests } from "../lib/run_timeline.ts";
 import { startWipCheckpoints } from "../lib/wip_checkpoint.ts";
 import { resumeIssueBranch } from "../lib/issue_branch_resume.ts";
+import {
+  claimedIssueGuard,
+  resetClaimedIssueGuard,
+  seedClaimedIssueGuard,
+} from "../lib/claimed_issue_guard.ts";
+import { agentRunTargetRepository } from "../lib/agent_run_target.ts";
+import { prepareGhGuardShim } from "../lib/gh_guard_shim.ts";
 
 function createMockDeps(overrides?: Partial<RunCoreDeps>): RunCoreDeps {
   return {
@@ -690,6 +697,129 @@ Deno.test("slot pool - a primary rate limit thrown in one slot drains the pool a
   assert(
     released.some((r) => r === "o/r0#0"),
     "the throwing slot released its claim",
+  );
+});
+
+// ============================================================================
+// Secondary (burst) cool-down at the pre-claim guard (Issue #5743)
+// ============================================================================
+
+/**
+ * A rate-limit signal armed by the first completed claim, lasting
+ * `signalSeconds`, with the account's GraphQL balance as `quotaRemaining`.
+ * Returns the deps plus counters the tests read.
+ */
+function signalAfterFirstClaim(
+  signalSeconds: number,
+  quotaRemaining: number,
+  issues = 6,
+) {
+  const logs: string[] = [];
+  let processed = 0;
+  let now = 0;
+  let signalUntilMs = 0;
+  const deps = createMockDeps({
+    now: () => now,
+    log: (m) => {
+      logs.push(m);
+    },
+    sleep: (ms?: number) => {
+      now += ms ?? 30_000;
+      return Promise.resolve();
+    },
+    findNextIssue: issueQueue(
+      Array.from({ length: issues }, (_, i) => issue(`o/r${i}`, i)),
+    ),
+    isRateLimitActive: () => Promise.resolve(now < signalUntilMs),
+    getRateLimitRemainingSeconds: () =>
+      Promise.resolve(Math.max(0, Math.ceil((signalUntilMs - now) / 1000))),
+    getRateLimitBlockKind: () => Promise.resolve("github"),
+    readGraphqlQuota: () =>
+      Promise.resolve({
+        limit: 5000,
+        remaining: quotaRemaining,
+        reset: Math.floor(now / 1000) + 1800,
+      }),
+    processIssue: async () => {
+      const first = ++processed === 1;
+      await new Promise((r) => setTimeout(r, 5));
+      if (first) signalUntilMs = now + signalSeconds * 1000;
+      now += 1_000;
+      // A failure, so no settle sleep (Issue #178) outlasts the signal.
+      return { ok: true, value: { success: false } };
+    },
+  });
+  return { deps, logs, processed: () => processed };
+}
+
+Deno.test("slot pool - a secondary cool-down 60 s away with runway left: the slot waits it out and claims; the pool does not drain (Issue #5743)", async () => {
+  const { deps, logs, processed } = signalAfterFirstClaim(60, 4900);
+  await runOneCycle(deps, 2);
+  assertEquals(
+    processed(),
+    6,
+    `every queued issue is claimed after the cool-down; logs: ${
+      logs.join(" | ")
+    }`,
+  );
+  assert(
+    !logs.some((m) => m.includes("draining the pool")),
+    `a burst cool-down drained the pool; logs: ${logs.join(" | ")}`,
+  );
+  assert(
+    logs.some((m) => m.includes("secondary (burst) cool-down")),
+    `the wait is not named in the log; logs: ${logs.join(" | ")}`,
+  );
+});
+
+Deno.test("slot pool - the primary quota latched past the cycle deadline still drains the pool (Issue #5743)", async () => {
+  const config = createDefaultRunCoreConfig();
+  const { deps, logs, processed } = signalAfterFirstClaim(
+    config.runDurationSeconds * 2,
+    0,
+  );
+  await runOneCycle(deps, 2);
+  assert(
+    processed() <= 2,
+    `processed ${processed()} — claimed after the quota ran out; logs: ${
+      logs.join(" | ")
+    }`,
+  );
+  assert(
+    logs.some((m) => m.includes("draining the pool")),
+    `the pool did not drain; logs: ${logs.join(" | ")}`,
+  );
+});
+
+Deno.test("slot pool - a spent hourly quota drains the pool even when its reset falls inside the cycle (Issue #5743)", async () => {
+  const { deps, logs } = signalAfterFirstClaim(600, 0);
+  await runOneCycle(deps, 2);
+  assert(
+    logs.some((m) => m.includes("draining the pool")),
+    `the pool did not drain; logs: ${logs.join(" | ")}`,
+  );
+  assert(
+    !logs.some((m) => m.includes("secondary (burst) cool-down")),
+    "a spent quota is not waited out in the slot",
+  );
+});
+
+Deno.test("slot pool - a cool-down whose reset is beyond the cycle's runway drains the pool (Issue #5743)", async () => {
+  const config = createDefaultRunCoreConfig();
+  const { deps, logs, processed } = signalAfterFirstClaim(
+    config.runDurationSeconds * 2,
+    4900,
+  );
+  await runOneCycle(deps, 2);
+  assert(
+    processed() <= 2,
+    `processed ${processed()} — a slot waited past the deadline; logs: ${
+      logs.join(" | ")
+    }`,
+  );
+  assert(
+    logs.some((m) => m.includes("draining the pool")),
+    `the pool did not drain; logs: ${logs.join(" | ")}`,
   );
 });
 
@@ -2045,6 +2175,108 @@ Deno.test("slot pool - a claim's heartbeat pin stays inside its own allowlist co
   assertEquals(ownRepoWritable.get("o/b"), true, "o/b's pin was lost");
   assertEquals(snapshot.get("o/a"), ["o/reseeded"]);
   assertEquals(snapshot.get("o/b"), ["o/reseeded"]);
+});
+
+Deno.test("slot pool - two concurrent claims each keep their own claimed-issue guard, shim and token target (Issue #5914)", async () => {
+  withSilentAllowlistSinks();
+  const stubDir = await Deno.makeTempDir({ prefix: "issue-5914-gh-stub-" });
+  await Deno.writeTextFile(
+    `${stubDir}/gh`,
+    "#!/bin/bash\nprintf 'stub-gh-ok\\n'\n",
+  );
+  await Deno.chmod(`${stubDir}/gh`, 0o755);
+  const guardSeen = new Map<string, string | undefined>();
+  const targetSeen = new Map<string, string | undefined>();
+  const shimStatus = new Map<string, string>();
+  const shimHasOwnClaim = new Map<string, boolean>();
+  const shimHasSiblingClaim = new Map<string, boolean>();
+  const afterSiblingReset = new Map<string, string | undefined>();
+  let seeded = 0;
+  let aReset = false;
+  let now = 0;
+  const config = createDefaultRunCoreConfig();
+  const deps = createMockDeps({
+    now: () => now,
+    sleep: (ms?: number) => {
+      now += ms ?? 30_000;
+      return Promise.resolve();
+    },
+    findNextIssue: issueQueue([issue("o/a", 1), issue("o/b", 2)]),
+    processIssue: async (i) => {
+      // What issue_worker.ts does on every claim.
+      seedWriteRepoAllowlist(i.repo);
+      seedClaimedIssueGuard(i.repo, i.issueNumber);
+      seeded++;
+      await awaitClaims(() => seeded, 2);
+      const own = `${i.repo}#${i.issueNumber}`;
+      const sibling = i.repo === "o/a" ? "o/b#2" : "o/a#1";
+      const claim = claimedIssueGuard();
+      guardSeen.set(
+        i.repo,
+        claim ? `${claim.repo}#${claim.issueNumber}` : undefined,
+      );
+      targetSeen.set(i.repo, agentRunTargetRepository());
+      const outcome = await prepareGhGuardShim({
+        ...Deno.env.toObject(),
+        PATH: stubDir,
+      });
+      shimStatus.set(i.repo, outcome.status);
+      if (outcome.status === "installed") {
+        const wrapper = await Deno.readTextFile(outcome.shim.shimPath);
+        shimHasOwnClaim.set(i.repo, wrapper.includes(own));
+        shimHasSiblingClaim.set(i.repo, wrapper.includes(sibling));
+        await outcome.shim.cleanup();
+      }
+      if (i.repo === "o/a") {
+        resetClaimedIssueGuard(); // the first finisher's cleanup
+        aReset = true;
+      } else {
+        for (let n = 0; n < 500 && !aReset; n++) {
+          await new Promise((r) => setTimeout(r, 1));
+        }
+        const after = claimedIssueGuard();
+        afterSiblingReset.set(
+          i.repo,
+          after ? `${after.repo}#${after.issueNumber}` : undefined,
+        );
+        resetClaimedIssueGuard();
+      }
+      resetWriteRepoAllowlist(); // issue_worker.ts's finally
+      now += config.runDurationSeconds * 400;
+      return { ok: true, value: { success: true } };
+    },
+  });
+  try {
+    await runOneCycle(deps, 2);
+    // No claim seeded the process-wide default context.
+    assertEquals(claimedIssueGuard(), undefined);
+  } finally {
+    _resetWriteRepoAllowlistSinks();
+    resetWriteRepoAllowlist();
+    resetClaimedIssueGuard();
+    await Deno.remove(stubDir, { recursive: true });
+  }
+  // Each claim's guard, token target and shim are its own, never the sibling's.
+  assertEquals(guardSeen.get("o/a"), "o/a#1");
+  assertEquals(guardSeen.get("o/b"), "o/b#2");
+  assertEquals(targetSeen.get("o/a"), "o/a");
+  assertEquals(targetSeen.get("o/b"), "o/b");
+  assertEquals(shimStatus.get("o/a"), "installed");
+  assertEquals(shimStatus.get("o/b"), "installed");
+  assertEquals(shimHasOwnClaim.get("o/a"), true, "o/a's shim lacks its claim");
+  assertEquals(
+    shimHasSiblingClaim.get("o/a"),
+    false,
+    "o/a's shim carries o/b's claim",
+  );
+  assertEquals(shimHasOwnClaim.get("o/b"), true, "o/b's shim lacks its claim");
+  assertEquals(
+    shimHasSiblingClaim.get("o/b"),
+    false,
+    "o/b's shim carries o/a's claim",
+  );
+  // o/a's reset must not clear o/b's claim.
+  assertEquals(afterSiblingReset.get("o/b"), "o/b#2");
 });
 
 // ---------------------------------------------------------------------------

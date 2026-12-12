@@ -49,7 +49,8 @@ import {
   readHostCacheReclaimConfig,
   reclaimHostCaches,
 } from "../lib/host_cache_reclaim.ts";
-import { EPHEMERAL_CARGO_HEADROOM_BYTES } from "../lib/heavy_build_gate.ts";
+import { cargoBuildHeadroomBytes } from "../lib/heavy_build_gate.ts";
+import { resolveLogDirForCommand } from "./log_dir.ts";
 
 /** Prefix on every line of the command's message (run.sh parses it). */
 export const HOST_CACHE_RECLAIM_TAG = "[HOST_CACHE_RECLAIM]";
@@ -228,25 +229,21 @@ export async function runReclaimHostCaches(
     };
   }
 
+  const { logDir } = await resolveLogDirForCommand({
+    configFile: configPath,
+    env: (name) => name === "HOME" ? deps.homeDir ?? env(name) : env(name),
+  });
+  const cargoHeadroomBytes = cargoBuildHeadroomBytes(undefined, logDir);
   const freeBytes = freeKb * KB;
   const floorBytes = floorKb * KB;
   const headroomBytes = headroomBytesFor(config.headroomGb);
   // Issue #4540: short of the cargo build headroom, a cargo repository's
   // issues are not claimed, so the reclaim acts there too, not only below
-  // the floor.
-  if (
-    freeBytes >=
-      floorBytes + Math.max(headroomBytes, EPHEMERAL_CARGO_HEADROOM_BYTES)
-  ) {
-    return {
-      success: true,
-      message: tagged([
-        `nothing to do: ${megabytes(freeBytes)} free is at or above the ` +
-        `floor of ${megabytes(floorBytes)} plus the cargo build headroom of ` +
-        `${megabytes(EPHEMERAL_CARGO_HEADROOM_BYTES)}`,
-      ]),
-    };
-  }
+  // the floor. Issue #5744: a host that is not short still runs the routine
+  // sweep, which removes only caches idle past the routine age.
+  const short = freeBytes <
+    floorBytes + Math.max(headroomBytes, cargoHeadroomBytes);
+  const routineMinAgeMs = minAgeMsFor(config.routineAgeHours);
 
   const style = hostPathStyle();
   const home = deps.homeDir ?? env("HOME") ?? env("USERPROFILE");
@@ -267,48 +264,77 @@ export async function runReclaimHostCaches(
     freeBytes,
     floorBytes,
     headroomBytes,
-    cargoHeadroomBytes: EPHEMERAL_CARGO_HEADROOM_BYTES,
+    cargoHeadroomBytes,
     minAgeMs: minAgeMsFor(config.minAgeHours),
+    routineMinAgeMs,
     roots,
     protect,
   }, reclaimDeps);
 
-  if (result.processTableError !== undefined) {
+  if (result.processTableError !== undefined && result.removed.length === 0) {
     // Nothing was removed, so the host is still below its floor. Sizing the
     // largest directories does not need the process table, and run.sh reads
     // the `largest host directories:` line before it checks the exit status,
     // so a host without lsof still gets the list in its unrecovered alert and
     // host-disk.json (PR #4500 review). The run stays unsuccessful.
-    const largest = await largestHostDirectories(roots, deps.reclaim ?? {});
-    return {
-      success: false,
-      message: tagged([
-        "process table unreadable — removed nothing: " +
-        result.processTableError,
-        largestLine(largest),
-      ]),
-    };
+    const lines = [
+      "process table unreadable — removed nothing: " + result.processTableError,
+    ];
+    if (short) {
+      lines.push(
+        largestLine(await largestHostDirectories(roots, deps.reclaim ?? {})),
+      );
+    }
+    return { success: false, message: tagged(lines) };
   }
 
   const lines: string[] = [];
   let freedBytes = 0;
   for (const removal of result.removed) {
     const idleHours = (removal.idleMs / HOUR_MS).toFixed(1);
+    const routine = removal.routine ? ", routine sweep" : "";
     if (removal.bytes === null) {
       lines.push(
-        `removed ${removal.path} (size unmeasured, idle ${idleHours} h)`,
+        `removed ${removal.path} (size unmeasured, idle ${idleHours} h${routine})`,
       );
     } else {
       freedBytes += removal.bytes;
       lines.push(
         `removed ${removal.path} (${
           megabytes(removal.bytes)
-        }, idle ${idleHours} h)`,
+        }, idle ${idleHours} h${routine})`,
       );
     }
   }
-  for (const skip of result.skipped) {
-    lines.push(`skipped ${skip.path}: ${skip.reason}`);
+  if (
+    !short && result.removed.length === 0 && !result.diskProbeError &&
+    !result.processTableError
+  ) {
+    // A routine sweep that found nothing idle long enough: one line, not a
+    // list of every cache it kept, because it runs on every launch.
+    return {
+      success: true,
+      message: tagged([
+        `nothing to do: ${megabytes(freeBytes)} free is at or above the ` +
+        `floor of ${megabytes(floorBytes)} plus the cargo build headroom of ` +
+        `${megabytes(cargoHeadroomBytes)}, and the routine sweep ` +
+        `found no cache idle for ${config.routineAgeHours} h`,
+      ]),
+      data: {
+        removed: [],
+        skipped: result.skipped,
+        freeBytesAfter: result.freeBytesAfter,
+        targetBytes: result.targetBytes,
+        shortBytes: result.shortBytes,
+      },
+    };
+  }
+  // A routine-only run (the host was never short) does not list the caches
+  // it kept: it runs on every launch, and the list explains nothing there.
+  if (short) {
+    for (const skip of result.skipped) {
+      lines.push(`skipped ${skip.path}: ${skip.reason}`);
+    }
   }
   lines.push(
     `removed cache contents ${megabytes(freedBytes)}; est. free ${
@@ -336,6 +362,12 @@ export async function runReclaimHostCaches(
     );
   }
 
+  if (result.processTableError) {
+    lines.push(
+      `process table recheck failed — stopped removing caches: ${result.processTableError}`,
+    );
+  }
+
   let largest: HostDirectorySize[] | undefined;
   if (
     (result.measuredFreeBytesAfter ?? result.freeBytesAfter) <
@@ -356,5 +388,9 @@ export async function runReclaimHostCaches(
     shortBytes: result.shortBytes,
     ...(largest ? { largest } : {}),
   };
-  return { success: !result.diskProbeError, message: tagged(lines), data };
+  return {
+    success: !result.diskProbeError && !result.processTableError,
+    message: tagged(lines),
+    data,
+  };
 }

@@ -22,6 +22,14 @@
  *     have been published before they are eligible for bumping
  *     (default `24` hours).
  *
+ * The exported window is the fleet floor, raised to the repository's own
+ * configured release age when that is longer (Issue #5751): the strictest of
+ * `minimumDependencyAge` in its root `deno.json`/`deno.jsonc`, its Renovate
+ * `minimumReleaseAge` and its pnpm `minimumReleaseAge`. A shorter configured
+ * age never lowers it. When any of those files cannot be read or parsed, or
+ * its age setting has no recognisable value, the window is unknown, so the
+ * bump is refused without running the script.
+ *
  * That window is not left on the honour system (Issue #3659): before the
  * bump is committed the worker verifies the ages of the versions the
  * script actually produced and rejects the bump when one was published
@@ -36,6 +44,11 @@ import type { BumpAgeAuditResult } from "./bump_age_audit.ts";
 import { truncateLogTail } from "./log_tail.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { redactedTail } from "./redacted_text.ts";
+import { DEPENDENCY_SELECTION_GATE_MARKER } from "./failure_diagnosis.ts";
+import {
+  type ConfiguredDependencyAge,
+  isValidDependencyAgeHours,
+} from "./deno_minimum_dependency_age.ts";
 
 // =============================================================================
 // Types
@@ -50,10 +63,22 @@ export interface BumpInfo {
    * - `applied`            — script ran cleanly and the modifications
    *                           were committed.
    * - `rejected_by_script` — script exited non-zero; modifications were
-   *                           reverted before the phase returned.
+   *                           reverted before the phase returned. Also
+   *                           used, with `scriptRan: false`, when the
+   *                           pre-refresh checkpoint or HEAD capture failed
+   *                           and the script never ran.
    * - `rejected_by_quarantine` — the bump introduced a dependency version
    *                           published inside `VIBE_BUMP_QUARANTINE_HOURS`;
-   *                           modifications were reverted (Issue #3659).
+   *                           modifications were reverted (Issue #3659). Also
+   *                           used, with no files and the script never run,
+   *                           when a configured release-age file (`deno.json`/
+   *                           `deno.jsonc`, Renovate or `pnpm-workspace.yaml`)
+   *                           cannot be read or parsed, or its age setting has
+   *                           no recognisable value, so the window is unknown
+   *                           (Issue #5751). Native graph qualification refusals
+   *                           also use this compatibility status; the reason
+   *                           distinguishes exhausted selection from unknown
+   *                           registry, resolver or scanner evidence.
    * - `rejected_by_audit`  — script applied a bump but the post-bump
    *                           quality gate only passed without it. Set
    *                           by the audit gate, not by this library.
@@ -77,11 +102,17 @@ export interface BumpInfo {
   /** Commit SHA of the bump commit. Only set when `status === "applied"`. */
   sha?: string;
   /**
-   * HEAD SHA before the bump commit was created. Captured so the audit
-   * gate can `git reset --hard` back to it without inspecting the log.
+   * Exact pre-refresh HEAD, including checkpointed deliberate working edits.
+   * The quality fallback reverts the optional bump commit without rewinding it.
    * Only set when `status === "applied"`.
    */
   beforeBumpSha?: string;
+  /**
+   * `false` only when `rejected_by_script` was returned before the script
+   * ran (checkpoint refused or HEAD capture failed); such a rejection is not
+   * a bump-script fault and is not counted in the failure streak.
+   */
+  scriptRan?: boolean;
   /** Human-readable rejection reason, suitable for a PR comment. */
   rejectionReason?: string;
   /**
@@ -105,8 +136,10 @@ export interface BumpDepsParams {
    */
   hasWorkflowScope?: boolean;
   /**
-   * Quarantine window in hours for newly-published external deps.
-   * Propagated as `VIBE_BUMP_QUARANTINE_HOURS`. Defaults to `24`.
+   * Fleet quarantine floor in hours for newly-published external deps.
+   * The repo's longer configured release age wins over it (Issue #5751).
+   * The effective window is propagated as `VIBE_BUMP_QUARANTINE_HOURS`.
+   * Defaults to `24`.
    */
   quarantineHours?: number;
   /** Issue number, included in the bump commit message when supplied. */
@@ -117,6 +150,11 @@ export interface BumpDepsParams {
 export interface BumpDepsDeps {
   /** True when `path` exists and is a regular file. */
   fileExists: (path: string) => Promise<boolean>;
+  /** Commit pending deliberate edits before the optional bump; no push. */
+  checkpointWorkingTree: (
+    cwd: string,
+    issueNumber?: number,
+  ) => Promise<Result<void>>;
   /** Run the script, capturing combined stdout+stderr. */
   runScript: (
     cwd: string,
@@ -146,10 +184,25 @@ export interface BumpDepsDeps {
     message: string,
   ) => Promise<Result<string>>;
   /**
+   * Read the repo root's configured release age from `deno.json` (else
+   * `deno.jsonc`), its Renovate config and `pnpm-workspace.yaml`, and return
+   * the strictest (Issue #5751). Must not throw — a read error is `invalid`,
+   * as is a file that cannot be parsed, is not a JSON object, or whose age
+   * setting has no recognisable value.
+   */
+  readConfiguredAge: (repoPath: string) => Promise<ConfiguredDependencyAge>;
+  /** Qualify Cargo graphs and try bounded native age selection before auditing. */
+  qualifyGraph: (
+    cwd: string,
+    files: string[],
+    hours: number,
+    cutoffMs?: number,
+  ) => Promise<Result<void>>;
+  /**
    * Verify the release ages of the dependency versions the bump wrote
    * into `files`, against `quarantineHours` (Issue #3659). Must not
    * throw — a publish time a registry would not serve is reported as
-   * indeterminate and does not block.
+   * indeterminate and refuses the optional refresh.
    *
    * A dependency change the audit cannot recognise at all — an
    * open-ended range, a tag, a foreign ecosystem's manifest, or a diff
@@ -160,6 +213,7 @@ export interface BumpDepsDeps {
     cwd: string,
     files: string[],
     quarantineHours: number,
+    cutoffMs?: number,
   ) => Promise<BumpAgeAuditResult>;
 }
 
@@ -184,6 +238,20 @@ export function bumpScriptPath(
 
 /** Default quarantine window in hours. */
 export const DEFAULT_BUMP_QUARANTINE_HOURS = 24;
+
+/**
+ * The quarantine window a bump must honour: the fleet floor, raised to the
+ * repo's configured age when that is longer (Issue #5751). A shorter
+ * configured age never lowers the floor. Rounded up so the exported
+ * `VIBE_BUMP_QUARANTINE_HOURS` stays a whole number of hours.
+ */
+export function effectiveQuarantineHours(
+  fleetHours: number,
+  configured: Exclude<ConfiguredDependencyAge, { kind: "invalid" }>,
+): number {
+  if (configured.kind === "absent") return fleetHours;
+  return Math.ceil(Math.max(fleetHours, configured.hours));
+}
 
 /** Lines of script output kept in the rejection tail (Issue #207). */
 export const BUMP_OUTPUT_TAIL_LINES = 20;
@@ -244,7 +312,7 @@ const BUMP_COMMENT_TAIL_CHARS = 4000;
 const BUMP_REJECTION_HEADINGS = {
   rejected_by_script: "Dependency bump rejected by `bump-deps.sh`",
   rejected_by_quarantine:
-    "Dependency bump rejected by the release-age quarantine",
+    "Dependency refresh refused by release-age quarantine or graph qualification",
   rejected_by_audit: "Dependency bump rejected by quality audit",
 } as const;
 
@@ -356,24 +424,73 @@ export function buildBumpAppliedNote(info: BumpInfo | undefined): string {
 // Main entry point
 // =============================================================================
 
+function selectionReason(reason: string): string {
+  const marked = reason.startsWith(DEPENDENCY_SELECTION_GATE_MARKER)
+    ? reason
+    : `${DEPENDENCY_SELECTION_GATE_MARKER}: ${reason}`;
+  return redactSecrets(marked);
+}
+
 /**
  * Run the per-repo bump-deps script and classify the outcome.
  *
- * Always returns a populated `BumpInfo` — never throws. Failures from
- * git or the script itself are folded into the `status`/`output` fields
- * so the calling phase can decide how to proceed.
+ * Returns a populated `BumpInfo` for optional refresh failures. A failed
+ * rollback throws: continuing with an unknown working graph is unsafe.
  */
 export async function runBumpDeps(
   params: BumpDepsParams,
   deps: BumpDepsDeps,
 ): Promise<BumpInfo> {
+  try {
+    const result = await runBumpDepsAttempt(params, deps);
+    if (result.rejectionReason !== undefined) {
+      result.rejectionReason = selectionReason(result.rejectionReason);
+    }
+    return result;
+  } catch (error) {
+    throw new Error(selectionReason(
+      error instanceof Error ? error.message : String(error),
+    ));
+  }
+}
+
+async function runBumpDepsAttempt(
+  params: BumpDepsParams,
+  deps: BumpDepsDeps,
+): Promise<BumpInfo> {
   const scriptName = params.scriptName ?? DEFAULT_BUMP_SCRIPT_NAME;
   const scriptPath = bumpScriptPath(params.repoPath, scriptName);
-  const quarantineHours = params.quarantineHours ??
-    DEFAULT_BUMP_QUARANTINE_HOURS;
 
   if (!(await deps.fileExists(scriptPath))) {
     return { status: "absent", files: [], output: "" };
+  }
+
+  // The repo may ask for a longer age than the fleet floor (Issue #5751).
+  // If it asked for something we cannot read, the window is unknown: fail
+  // closed before the script gets a chance to bump anything.
+  const configured = await deps.readConfiguredAge(params.repoPath);
+  if (configured.kind === "invalid") {
+    return {
+      status: "rejected_by_quarantine",
+      files: [],
+      output: "",
+      rejectionReason:
+        `The repository's configured minimum release age in ${configured.source} could not be read (${configured.reason}), so the release-age window is unknown and the bump was not run.`,
+    };
+  }
+  const quarantineHours = effectiveQuarantineHours(
+    params.quarantineHours ?? DEFAULT_BUMP_QUARANTINE_HOURS,
+    configured,
+  );
+
+  if (!isValidDependencyAgeHours(quarantineHours) || quarantineHours === 0) {
+    return {
+      status: "rejected_by_quarantine",
+      files: [],
+      output: "",
+      rejectionReason:
+        "The effective release-age quarantine is invalid; the bump was not run.",
+    };
   }
 
   const env: Record<string, string> = {
@@ -381,16 +498,49 @@ export async function runBumpDeps(
     VIBE_BUMP_QUARANTINE_HOURS: String(quarantineHours),
   };
 
-  // Capture HEAD before running so we can record `beforeBumpSha` on
-  // success — used by the audit gate to revert cheaply.
+  // Keep deliberate PR edits outside the optional bump commit and its revert.
+  const checkpoint = await deps.checkpointWorkingTree(
+    params.repoPath,
+    params.issueNumber,
+  );
+  if (!checkpoint.ok) {
+    return {
+      status: "rejected_by_script",
+      scriptRan: false,
+      files: [],
+      output: "",
+      rejectionReason:
+        `Pre-refresh checkpoint failed; the bump was not run: ${checkpoint.error.message}`,
+    };
+  }
+
+  // The exact saved graph, including deliberate working edits.
+
   const beforeShaResult = await deps.getHeadSha(params.repoPath);
-  const beforeSha = beforeShaResult.ok ? beforeShaResult.value : undefined;
+  if (!beforeShaResult.ok) {
+    return {
+      status: "rejected_by_script",
+      scriptRan: false,
+      files: [],
+      output: "",
+      rejectionReason:
+        `Could not capture the pre-refresh commit; the bump was not run: ${beforeShaResult.error.message}`,
+    };
+  }
+  const beforeSha = beforeShaResult.value;
 
   const { exitCode, output } = await deps.runScript(
     params.repoPath,
     scriptPath,
     env,
   );
+
+  const afterSha = await deps.getHeadSha(params.repoPath);
+  if (!afterSha.ok || afterSha.value !== beforeSha) {
+    throw new Error(
+      "Dependency refresh changed HEAD or HEAD could not be verified; automatic rollback refused",
+    );
+  }
 
   if (exitCode !== 0) {
     const files = await deps.getModifiedFiles(params.repoPath);
@@ -411,17 +561,39 @@ export async function runBumpDeps(
     };
   }
 
-  const files = await deps.getModifiedFiles(params.repoPath);
+  let files = await deps.getModifiedFiles(params.repoPath);
   if (files.length === 0) {
     return { status: "noop", files: [], output };
   }
 
+  const graph = await deps.qualifyGraph(
+    params.repoPath,
+    files,
+    quarantineHours,
+    configured.kind === "hours" ? configured.cutoffMs : undefined,
+  );
+  if (!graph.ok) {
+    await deps.revertWorkingTree(
+      params.repoPath,
+      await deps.getModifiedFiles(params.repoPath),
+    );
+    return {
+      status: "rejected_by_quarantine",
+      files,
+      output,
+      rejectionReason: graph.error.message,
+    };
+  }
+  // Native selection may retain independent upgrades or restore some files.
+  files = await deps.getModifiedFiles(params.repoPath);
+  if (files.length === 0) return { status: "noop", files: [], output };
   // Verify the window the script was *told* to honour was actually
   // honoured (Issue #3659). Reject before committing, never after.
   const ages = await deps.auditBumpedVersions(
     params.repoPath,
     files,
     quarantineHours,
+    configured.kind === "hours" ? configured.cutoffMs : undefined,
   );
   if (!ages.ok) {
     await deps.revertWorkingTree(params.repoPath, files);

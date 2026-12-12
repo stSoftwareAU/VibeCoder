@@ -17,6 +17,7 @@ import {
   escalateStuckRepair,
   type EscalationRequest,
   type FixDeps,
+  NO_READY_EXPLANATION_PREFIX,
   observeTrackedPr,
   pendingPublicationStore,
   readOnlyReviewVerifier,
@@ -34,6 +35,8 @@ import {
   saveBabysitterRetryState,
 } from "../lib/babysitter_retry_state.ts";
 import { withholdReady } from "../lib/babysitter_tree_gate.ts";
+import { denoTestFailureSummary } from "../lib/deno_test_baseline.ts";
+import { runPreFlightGate } from "../lib/pre_flight_gate.ts";
 import {
   productionBabysitterRepairDeps,
   runBabysitterRepair,
@@ -1028,7 +1031,39 @@ Deno.test("review repair identity ignores ordering and IDs while retaining every
   );
 });
 
-Deno.test("evidence is redacted, bounded and keeps the newest lines", () => {
+/** Deno's real output for one failing test, padded past the 300-char cut (Issue #5700). */
+const FAILING_DENO_OUTPUT =
+  "ERRORS\n\nslow budget case => ./tests/budget_5700_test.ts:12:6\n" +
+  "error: AssertionError: budget exceeded\n\nFAILURES\n\n" +
+  "slow budget case => ./tests/budget_5700_test.ts:12:6\n\n" +
+  "FAILED | 0 passed | 1 failed (2s)\n" + "raw trace line\n".repeat(200);
+
+/**
+ * The reply the in-container gate writes when a deno test fails: the real
+ * pre-flight message from `runPreFlightGate`, through `withholdReady` (Issue #5700).
+ */
+async function gateWithheldReply(): Promise<string> {
+  const result = await runPreFlightGate(
+    ["deno task test:unit tests/budget_5700_test.ts"],
+    {
+      runner: () =>
+        Promise.resolve({
+          started: true,
+          code: 1,
+          stdout: FAILING_DENO_OUTPUT,
+          stderr: "",
+        }),
+      summariseFailure: denoTestFailureSummary,
+    },
+  );
+  if (result.ok) throw new Error("the failing deno test passed the gate");
+  return withholdReady("tried\n", {
+    kind: "blocked",
+    message: result.error.message,
+  });
+}
+
+Deno.test("evidence is redacted, bounded and keeps the newest lines", async () => {
   let lines: string[] | undefined;
   for (let i = 0; i < 7; i++) {
     lines = appendEvidence(lines, HEAD, `failure ${i} ${"x".repeat(500)}`);
@@ -1043,6 +1078,41 @@ Deno.test("evidence is redacted, bounded and keeps the newest lines", () => {
     `token ${fixture}`,
   );
   assert(!secret[0]!.includes(fixture));
+
+  // A gate-withheld reply keeps the gate's failed-test summary, not the
+  // host and gate preambles (Issue #5700).
+  const gateLine = appendEvidence(
+    undefined,
+    HEAD,
+    NO_READY_EXPLANATION_PREFIX + await gateWithheldReply(),
+  )[0]!;
+  assertStringIncludes(gateLine, "Failed tests (1)");
+  assertStringIncludes(
+    gateLine,
+    "slow budget case => ./tests/budget_5700_test.ts:12:6",
+  );
+  assert(!gateLine.includes("[BABYSITTER_GATE_BLOCKED]"));
+  assert(!gateLine.includes("Untrusted agent explanation"));
+  assert(gateLine.length < 1600);
+
+  // Negative control: ordinary agent text under the same host preamble, which
+  // merely mentions the headline, is still cut to 300 characters.
+  const ordinary = appendEvidence(
+    undefined,
+    HEAD,
+    NO_READY_EXPLANATION_PREFIX + "pre-push checks failed: " + "x".repeat(2000),
+  )[0]!;
+  assert(ordinary.length < 360);
+
+  // A marker that is not at the start of the reply is agent text, so it stays cut.
+  const unanchored = appendEvidence(
+    undefined,
+    HEAD,
+    NO_READY_EXPLANATION_PREFIX +
+      "explanation [BABYSITTER_GATE_BLOCKED] pre-push checks failed: " +
+      "x".repeat(2000),
+  )[0]!;
+  assert(unanchored.length < 360);
 });
 
 Deno.test("successful repairs reset the consecutive no-progress budget", async () => {
@@ -2624,6 +2694,32 @@ Deno.test("a response withheld because a pre-push check failed stays a substanti
     assertEquals(record!.blockerClass, "code");
     assertEquals(record!.attempts, { infrastructure: 0, substantive: 1 });
     assertEquals(h.state.committed, false);
+  });
+});
+
+Deno.test("a gate-withheld reply's failed test reaches the stored evidence and the next repair prompt (Issue #5700)", async () => {
+  await withState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.changes = true;
+    h.state.agents.push({ response: await gateWithheldReply() });
+
+    await assertRejects(() => h.attempt(), BabysitterFailure, "refusing");
+
+    const [record] = await records(stateDir);
+    assertStringIncludes(
+      record!.evidence![0]!,
+      "slow budget case => ./tests/budget_5700_test.ts:12:6",
+    );
+
+    await elapse(stateDir);
+    h.state.changes = true;
+    h.state.agents.push({ response: await gateWithheldReply() });
+    await assertRejects(() => h.attempt(), BabysitterFailure, "refusing");
+
+    assertStringIncludes(
+      h.state.prompts.at(-1)!,
+      "slow budget case => ./tests/budget_5700_test.ts:12:6",
+    );
   });
 });
 

@@ -293,6 +293,10 @@ export const OPTIONAL_PLACEHOLDERS: Record<string, readonly string[]> = {
     "FAILURE_CLASSIFICATION",
     "PR_FAILURE_ACTIONS",
     "CODING_GUIDELINES",
+    // Issue #5691: the delivered-fix repair rule; an override may omit it.
+    "DELIVERED_FIX_REPAIR_RULE",
+    // Issue #5694: the CI-repair triage rule; an override may omit it.
+    "CONTRACT_TRIAGE_REPAIR_RULE",
   ],
   workflow_setup: ["VERBOSITY_INSTRUCTIONS", "CODING_GUIDELINES"],
   // Issue #84: the coding guidelines ride in the system prompt, so only the

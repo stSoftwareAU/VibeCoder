@@ -14,6 +14,7 @@ import {
   INTERNAL_SCOPE_EXCLUDES,
 } from "./deno_minimum_dependency_age.ts";
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
+import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
 
 // ---------------------------------------------------------------------------
 // Shared hardening fragments (Issue #1639)
@@ -39,6 +40,21 @@ import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
  * pre-filer requires.
  */
 const PULL_REQUEST_BRANCHES = "[Develop, main, milestone/*]";
+
+/**
+ * `pull_request` activity types for the dependency-audit templates
+ * (`cargo-audit`, `npm-audit`, `java-dependency-check`).
+ *
+ * GitHub's default types (opened, synchronize, reopened) leave out
+ * `ready_for_review`, so a pull request opened as a draft and later marked
+ * ready kept only the advisory result of its draft-time run, however old.
+ * Listing it gives every non-draft pull request a fresh audit when it becomes
+ * release-bound, unchanged lockfile included (Issue #5717). Drafts are still
+ * audited rather than skipped: a skipped job reports success and could
+ * satisfy a required check before the ready-time run starts.
+ */
+const PULL_REQUEST_AUDIT_TYPES =
+  "[opened, synchronize, reopened, ready_for_review]";
 
 /**
  * Cancelling concurrency group (audit check #4). Only the latest run for a
@@ -431,24 +447,205 @@ ${CHECKOUT_NO_CREDENTIALS}
 // Rust workflows
 // ---------------------------------------------------------------------------
 
+/**
+ * Renders the base-vs-candidate non-regression verdict of the fleet audit
+ * templates (Issue #5717). This function is the single owner of that verdict:
+ * it compares the advisory keys of the candidate lockfile with those of the
+ * base branch's lockfile (`$base` and `$candidate`), writes the step summary
+ * under `## ${heading}` (advisories the base already has are listed as tracked
+ * at the same `${existingLabel}`; new ones as new exposure), and fails the step
+ * only when the pull request adds exposure the base does not have.
+ * `emptyMessage` is the summary line used when neither set has an advisory.
+ * The text is indented for a `run: |` block and has no trailing newline, so
+ * the caller supplies the line break after it.
+ */
+function nonRegressionVerdict(
+  heading: string,
+  existingLabel: string,
+  emptyMessage: string,
+): string {
+  return `          new="$(comm -13 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
+          tracked="$(comm -12 <(printf '%s\\n' "$base" | sed '/^$/d') <(printf '%s\\n' "$candidate" | sed '/^$/d'))"
+          {
+            echo "## ${heading}"
+            echo
+            if [ -n "$tracked" ]; then
+              echo "Advisory already on the base branch at the same ${existingLabel} (existing exposure, not a clean scan):"
+              printf '%s\\n' "$tracked" | sed 's/^/- /'
+            fi
+            if [ -n "$new" ]; then
+              echo "New or changed exposure in this pull request:"
+              printf '%s\\n' "$new" | sed 's/^/- /'
+            fi
+            if [ -z "$tracked" ] && [ -z "$new" ]; then
+              echo "${emptyMessage}"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$new" ]; then
+            echo "::error::this pull request adds advisory exposure the base branch does not have:"
+            printf '%s\\n' "$new"
+            exit 1
+          fi`;
+}
+
+/**
+ * jq filter shared by the cargo-audit template's two jobs: a
+ * `cargo audit --json` result is complete and agrees with the exit status
+ * `$status` (1 exactly when it lists a vulnerability) (Issue #5717).
+ */
+const CARGO_AUDIT_RESULT_JQ =
+  `(.vulnerabilities.list | type == "array") and ((.vulnerabilities.list | length > 0) == ($status == 1)) and all(.vulnerabilities.list[]; (.advisory.id | type == "string") and (.package.name | type == "string") and (.package.version | type == "string") and (.package.source == null or (.package.source | type == "string")))`;
+
+/** Seconds a deferred tracking issue waits before its review date. */
+const REVIEW_INTERVAL_SECONDS = DEFAULT_REVIEW_INTERVAL_HOURS * 3600;
+
+/**
+ * The ecosystem's own tracking-marker reader, exactly as it is rendered in the
+ * template's jq (for example `vibe-advisory-track key=\"(?<key>npm:`). The
+ * `track` job reads only its own ecosystem's markers, so this is also the
+ * detection pattern that tells an older audit workflow from the current one.
+ */
+function advisoryTrackingReader(ecosystem: string): string {
+  const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
+  return `vibe-advisory-track key=\\"(?<key>${escapedEcosystem}:`;
+}
+
+/**
+ * The single owner of tracking-issue reconciliation for the fleet audit
+ * templates (Issue #5717). It runs in a step that has already set `issue()`,
+ * `today` and a JSON array `$groups`, one element per advisory and dependency:
+ * `{id, name, aliases: [..], versions: [..], details: [string lines, each
+ * already starting with "- "], fix: {state: "actionable"|"deferred"|"unknown",
+ * note: string, lead?: string}}` (the actionable line begins "suitable: "
+ * unless `lead` replaces it). The tracking key is `<ecosystem>:<name>`. It files, updates,
+ * promotes and closes issues to match, and fails the run on an unknown fix.
+ * `promoteComment` is the ecosystem-specific promotion comment; it is placed
+ * inside a double-quoted shell string, so it must not contain double quotes,
+ * backticks or `$`.
+ */
+function advisoryTrackingIssues(
+  ecosystem: string,
+  promoteComment: string,
+): string {
+  return `          issues="$(issue list --state open --limit 1000 --json number,body,author)"
+          if [ "$(printf '%s' "$issues" | jq 'length')" -ge 1000 ]; then
+            echo "::error::too many open issues to find the tracking issues; no tracking issue was changed" >&2
+            exit 1
+          fi
+          # Tracking issues of this ecosystem, by the first-line marker, from
+          # the workflow's own author only.
+          tracked="$(printf '%s' "$issues" | jq -c '
+            [.[]
+              | select(.author.login == "app/github-actions"
+                or .author.login == "github-actions[bot]"
+                or .author.login == "github-actions")
+              | . as $i
+              | ($i.body | split("\\n")[0] | rtrimstr("\\r")
+                | capture("^<!-- ${
+    advisoryTrackingReader(ecosystem)
+  }[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
+              | {number: $i.number, body: $i.body, key: $m.key,
+                  aliases: ($m.aliases | split(",")), state: $m.state,
+                  first: $m.first,
+                  fixSince: ([$i.body | capture("\\n- Fix availability date: (?<d>[0-9]{4}-[0-9]{2}-[0-9]{2}) ") | .d] | first // "")}]')"
+          actions="$(jq -nc --argjson groups "$groups" --argjson tracked "$tracked" --arg today "$today" '
+            def key: "${ecosystem}:" + .name;
+            def state: .fix.state;
+            # A deferred advisory is reviewed again one review interval after
+            # the scan day (the next weekly run); others carry no date.
+            # Restates recheckFor (advisory_lifecycle.ts); parity tests keep the two in step.
+            def recheck: if state == "deferred" then ($today + "T00:00:00Z" | fromdateiso8601 + ${REVIEW_INTERVAL_SECONDS} | todate) else "" end;
+            def matches($g; $t):
+              $t.key == ($g | key) and ($g.aliases | any(. as $x | $t.aliases | any(. == $x)));
+            # The day a scan first found a suitable fix; it is kept while the
+            # advisory stays actionable and dropped when no fix is verified.
+            def fixdate($fixSince):
+              if state == "actionable" then (if $fixSince == "" then $today else $fixSince end) + " (the first scan that found a suitable fix)"
+              elif state == "deferred" then "none (no suitable fixed version is verified yet)"
+              else "unknown (the fix could not be determined)" end;
+            def body($first; $fixSince): [
+              "<!-- vibe-advisory-track key=\\"" + key + "\\" aliases=\\"" + (.aliases | join(",")) + "\\" state=\\"" + state + "\\" first-seen=\\"" + $first + "\\" recheck=\\"" + recheck + "\\" -->",
+              "- Advisory aliases: " + (.aliases | join(", ")),
+              "- Dependency: " + key,
+              "- Affected resolved versions: " + (.versions | join(", ")),
+              (.details[]),
+              "- Fix suitability: " + (if state == "actionable" then (.fix.lead // "suitable: ") + .fix.note elif state == "deferred" then "deferred: " + .fix.note + " (a tracked risk; pull requests keep passing while exposure is unchanged)" else "unknown: " + .fix.note + "; the scheduled run fails until this is determined" end),
+              "- Fix availability date: " + fixdate($fixSince),
+              "- First seen: " + $first,
+              "- Next review: " + (if state == "deferred" then recheck + " (every scheduled run still rechecks the fix and promotes this issue as soon as one is suitable)" else "every scheduled run of this workflow" end),
+              "- Remediation deadline: none defined by this workflow"
+            ] | join("\\n");
+            ($groups[] as $g
+              | [$tracked[] | select(matches($g; .))] | sort_by(.number) as $m
+              | if ($m | length) == 0 then
+                  {op: "create", title: ("Dependency advisory " + $g.id + " in " + ($g | key)), body: ($g | body($today; ""))}
+                else
+                  $m[0] as $k | ($g | body($k.first; $k.fixSince)) as $new
+                  | (if ($g | state) == "unknown" then empty
+                    elif $k.state != ($g | state) and ($g | state) == "actionable"
+                      then {op: "promote", number: $k.number, body: $new}
+                    elif ($k.body | gsub("\\r"; "") | rtrimstr("\\n")) != $new
+                      then {op: "update", number: $k.number, body: $new}
+                    else empty end),
+                    ($m[1:][] | {op: "close-duplicate", number: .number, of: $k.number})
+                end),
+            ($tracked[] | select(. as $t | $groups | any(matches(.; $t)) | not)
+              | {op: "close-resolved", number: .number})')"
+          while IFS= read -r action; do
+            [ -n "$action" ] || continue
+            op="$(printf '%s' "$action" | jq -r '.op')"
+            number="$(printf '%s' "$action" | jq -r '.number // empty')"
+            case "$op" in
+              create)
+                printf '%s' "$action" | jq -j '.body' |
+                  issue create --title "$(printf '%s' "$action" | jq -r '.title')" --body-file - ;;
+              update|promote)
+                printf '%s' "$action" | jq -j '.body' |
+                  issue edit "$number" --body-file -
+                if [ "$op" = "promote" ]; then
+                  issue comment "$number" --body "${promoteComment}"
+                fi ;;
+              close-duplicate)
+                issue close "$number" --comment "Duplicate of #$(printf '%s' "$action" | jq -r '.of')." ;;
+              close-resolved)
+                issue close "$number" --comment "The advisory is no longer reported for this lockfile." ;;
+              *)
+                echo "::error::unknown tracking action: $op" >&2
+                exit 1 ;;
+            esac
+          done <<< "$actions"
+          if printf '%s' "$groups" | jq -e 'any(.[]; .fix.state == "unknown")' >/dev/null; then
+            echo "::error::the fix or aliases of an advisory could not be determined; its tracking issue was not promoted or closed" >&2
+            exit 1
+          fi`;
+}
+
+// An older audit workflow without the template's tracking job is PARTIAL, so
+// workflow sync offers the current template (Issue #5717). The pattern is the
+// ecosystem's own marker reader in the rendered jq (advisoryTrackingReader),
+// not the explanatory YAML comment, so one ecosystem's template never
+// satisfies the other spec's tracking group.
+const ADVISORY_TRACKING_CAPABILITY =
+  "Deduplicated advisory tracking issues (the template's `track` job)";
+
 const cargoAudit: WorkflowSpec = {
   id: "cargo-audit",
   name: "Cargo Security Audit",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
   triggers: ["pull_request", "schedule"],
-  detectionPatternGroups: [[
-    "cargo audit",
-    "cargo-audit",
-    "rustsec/audit-check",
-  ]],
-  capabilities: ["Cargo security audit"],
+  detectionPatternGroups: [
+    ["cargo audit", "cargo-audit", "rustsec/audit-check"],
+    [advisoryTrackingReader("crates.io")],
+  ],
+  capabilities: ["Cargo security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "cargo-audit.yml",
   category: "security",
   template: `name: Cargo Audit
 
 on:
   pull_request:
+    types: ${PULL_REQUEST_AUDIT_TYPES}
     branches: ${PULL_REQUEST_BRANCHES}
   schedule:
     - cron: "0 6 * * 1"
@@ -465,13 +662,348 @@ jobs:
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
+      # On a pull request the base commit supplies the lockfile the
+      # candidate is compared with (Issue #5717).
+      - if: github.event_name == 'pull_request'
+        uses: ${pinnedAction("actions/checkout")}
+        with:
+          ref: \${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
       # SHA-pinned, so the toolchain can no longer be read from the ref
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
           toolchain: stable
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
-      - run: cargo audit
+      # A pull request fails only on advisory exposure the base branch does
+      # not already have, at every severity: a new advisory, crate version,
+      # crate source, or dependency edge on a path to a vulnerable crate.
+      # Exposure unchanged from the base, or reduced, passes as existing
+      # exposure, and a failed or unreadable scan fails (Issue #5717).
+      # A scheduled run, or a repository with no committed Cargo.lock, runs
+      # plain cargo audit and reports every finding.
+      # Exposure is keyed per finding by advisory id, crate, the version and
+      # source the lockfile records, and each dependency edge on a path to the
+      # crate, so adding a new path to an already-vulnerable crate is new
+      # exposure.
+      - name: Audit dependencies
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          # Prints every dependency edge "<parent> -> <child>" in lockfile $1
+          # on a path that reaches crate $2 at version $3 from source $4,
+          # directly or transitively. A package is identified by name, version
+          # and source, as advisory-qualify's cargoExposure does, so a git
+          # revision or registry change is a different package. It is printed
+          # as "<crate>@<version>", with " (<source>)" unless the source is
+          # crates.io's default index, or as the name alone for the
+          # repository's own crates (no source), so bumping their version is
+          # not new exposure. Keying edges, not just dependents, makes a new
+          # path from a package that already reached the crate fail as
+          # increased exposure.
+          # Fails (2) when the lockfile does not hold that package, and (3)
+          # when it repeats a package or names a dependency it cannot resolve
+          # to exactly one package.
+          lock_dependents() {
+            awk -v wname="$2" -v wver="$3" -v wsrc="$4" -v dflt="$default_source" '
+              BEGIN { D = "\\034" }
+              function add() {
+                if (name != "") {
+                  n++; nm[n] = name; vr[n] = ver; sr[n] = src; dl[n] = deps
+                  if ((name D ver D src) in byid) dup = 1
+                  byid[name D ver D src] = n
+                  at[name, ++cnt[name]] = n
+                }
+                name = ""; ver = ""; src = ""; deps = ""; inlist = 0
+              }
+              function item(s) {
+                gsub(/["]/, "", s); gsub(/]/, "", s); gsub(/^ +| +$/, "", s)
+                if (s != "") deps = deps D s
+              }
+              # The one package a dependency reference names, or 0. A source
+              # in the reference matches without its "#<commit>" suffix.
+              function resolve(s,   p, rs, qual, f, nf, k, i, h, ss, found, hit) {
+                rs = ""; qual = 0
+                p = index(s, " (")
+                if (p) {
+                  rs = substr(s, p + 2); sub(/\\)$/, "", rs); qual = 1
+                  s = substr(s, 1, p - 1)
+                }
+                nf = split(s, f, " ")
+                if (nf < 1 || nf > 2) return 0
+                found = 0; hit = 0
+                for (k = 1; k <= cnt[f[1]]; k++) {
+                  i = at[f[1], k]
+                  if (nf == 2 && vr[i] != f[2]) continue
+                  if (qual) {
+                    ss = sr[i]; h = index(ss, "#")
+                    if (h && substr(ss, 1, 4) == "git+") ss = substr(ss, 1, h - 1)
+                    if (ss != rs) continue
+                  }
+                  found++; hit = i
+                }
+                # Cargo omits a path package source even when a registry
+                # package shares its name and version.
+                if (found > 1 && nf == 2 && !qual) {
+                  found = 0
+                  for (k = 1; k <= cnt[f[1]]; k++) {
+                    i = at[f[1], k]
+                    if (vr[i] == f[2] && sr[i] == "") { found++; hit = i }
+                  }
+                }
+                return found == 1 ? hit : 0
+              }
+              function label(i,   s) {
+                if (sr[i] == "") return nm[i]
+                s = nm[i] "@" vr[i]
+                if (sr[i] != dflt) s = s " (" sr[i] ")"
+                return s
+              }
+              substr($0, 1, 1) == "[" { add(); next }
+              inlist {
+                if (substr($0, 1, 1) == "]") { inlist = 0; next }
+                m = split($0, a, ","); for (i = 1; i <= m; i++) item(a[i]); next
+              }
+              $1 == "name" && $2 == "=" { v = $3; gsub(/["]/, "", v); name = v; next }
+              $1 == "version" && $2 == "=" { v = $3; gsub(/["]/, "", v); ver = v; next }
+              $1 == "source" && $2 == "=" { v = $3; gsub(/["]/, "", v); src = v; next }
+              $1 == "dependencies" && $2 == "=" {
+                rest = substr($0, index($0, "[") + 1)
+                if (index(rest, "]") == 0) inlist = 1
+                m = split(rest, a, ","); for (i = 1; i <= m; i++) item(a[i]); next
+              }
+              END {
+                add()
+                if (dup) exit 3
+                if (!((wname D wver D wsrc) in byid)) exit 2
+                w = byid[wname D wver D wsrc]
+                for (i = 1; i <= n; i++) {
+                  m = split(dl[i], parts, D)
+                  for (j = 1; j <= m; j++) {
+                    if (parts[j] == "") continue
+                    t = resolve(parts[j])
+                    if (!t) exit 3
+                    rev[t] = rev[t] D i
+                  }
+                }
+                q[1] = w; seen[w] = 1; h = 1; t = 1
+                while (h <= t) {
+                  c = q[h++]
+                  m = split(rev[c], ps, D)
+                  for (j = 1; j <= m; j++) {
+                    if (ps[j] == "") continue
+                    print label(ps[j]) " -> " label(c)
+                    if (ps[j] in seen) continue
+                    seen[ps[j]] = 1; q[++t] = ps[j]
+                  }
+                }
+              }' "$1"
+          }
+          # Source of a crates.io package in the default index, left out of a
+          # printed package name (see lock_dependents).
+          default_source="registry+https://github.com/rust-lang/crates.io-index"
+          # Prints "<advisory> <crate>@<version> via <parent> -> <child>" for
+          # each dependency edge on a path to a finding ("via none" for a
+          # crate nothing depends on), or
+          # fails when cargo audit could not scan the lockfile, its JSON is
+          # unreadable, or the lockfile's dependency graph cannot be read.
+          audit_keys() {
+            local lock="$1" out status=0
+            out="$(cargo audit --json --file "$lock")" || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+              echo "::error::cargo audit could not scan $lock (exit $status)" >&2
+              return 1
+            fi
+            if ! printf '%s' "$out" | jq -e --argjson status "$status" '${CARGO_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
+              echo "::error::cargo audit gave no readable result for $lock (exit $status)" >&2
+              return 1
+            fi
+            local findings adv crate ver src via suffix
+            # audit_keys runs in a command substitution, where set -e is off,
+            # so each step's status is checked explicitly.
+            findings="$(printf '%s' "$out" | jq -r '.vulnerabilities.list[]
+              | .advisory.id + " " + .package.name + " " + .package.version
+              + " " + (.package.source // "")' | sort -u)" || return 1
+            while read -r adv crate ver src; do
+              [ -n "$adv" ] || continue
+              suffix=""
+              if [ -n "$src" ] && [ "$src" != "$default_source" ]; then
+                suffix=" ($src)"
+              fi
+              if ! via="$(lock_dependents "$lock" "$crate" "$ver" "$src" | sort -u)"; then
+                echo "::error::could not read the dependents of $crate@$ver$suffix from $lock" >&2
+                return 1
+              fi
+              if [ -z "$via" ]; then
+                echo "$adv $crate@$ver$suffix via none" || return 1
+              else
+                # A loop, not sed: the source can hold characters sed treats as syntax.
+                printf '%s\\n' "$via" | while IFS= read -r edge; do
+                  printf '%s\\n' "$adv $crate@$ver$suffix via $edge"
+                done || return 1
+              fi
+            done <<< "$findings"
+          }
+          # A scheduled run reports everything, and with no committed lockfile
+          # there is no base to compare, so the step keeps plain cargo audit,
+          # which generates one.
+          if [ "$EVENT_NAME" != "pull_request" ] || [ ! -f Cargo.lock ]; then
+            cargo audit
+            exit 0
+          fi
+          candidate="$(audit_keys Cargo.lock | sort -u)"
+          base=""
+          if [ -f base/Cargo.lock ]; then
+            base="$(audit_keys base/Cargo.lock | sort -u)"
+          fi
+${
+    nonRegressionVerdict(
+      "Cargo advisory qualification",
+      "crate version and dependency path",
+      "No advisories in Cargo.lock.",
+    )
+  }
+
+  # Files, updates, promotes and closes one tracking issue per advisory and
+  # dependency, so exposure the pull request job above passes as unchanged is
+  # always tracked (Issue #5717). It runs only on the schedule, from the
+  # default branch, and is the only job that can write; the pull request job
+  # stays read-only.
+  track:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: ${pinnedAction("actions/checkout")}
+${CHECKOUT_NO_CREDENTIALS}
+      - uses: ${pinnedAction("dtolnay/rust-toolchain")}
+        with:
+          toolchain: stable
+      - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
+      # An advisory is tracked by marker "vibe-advisory-track" on the first
+      # line of one open issue per advisory and crate. A repeated run updates
+      # that issue (never a second one), a patched version appearing promotes
+      # it to actionable, a duplicate is closed, and an advisory no longer
+      # found closes its issue. A failed or unreadable scan changes nothing.
+      # An issue is actionable only when a patched version cargo audit lists is
+      # published and not yanked (crates.io sparse index) and is semver-
+      # compatible with every affected resolved version. An advisory-named fix
+      # is not held back by the minimum dependency age (Issue #5878). No listed
+      # patched version is deferred; a missing or unreadable patched list, or
+      # an index that does not answer, is unknown: the issue is created, an
+      # existing one is left as it is, and the run fails.
+      - name: Track advisories
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPO: \${{ github.repository }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          # Every issue call goes to this repository.
+          issue() { local verb="$1"; shift; gh issue "$verb" "$@" --repo "$REPO"; }
+          today="$(date -u +%Y-%m-%d)"
+          status=0
+          out="$(cargo audit --json)" || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            echo "::error::cargo audit could not scan the lockfile (exit $status); no tracking issue was changed" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$out" | jq -e --argjson status "$status" '${CARGO_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
+            echo "::error::cargo audit gave no readable result (exit $status); no tracking issue was changed" >&2
+            exit 1
+          fi
+          # One group per advisory and crate. Every value that reaches an
+          # issue is checked against an allow-list first, and a value outside
+          # it fails the run instead of being written.
+          if ! groups="$(printf '%s' "$out" | jq -ce '
+              def ident: type == "string" and test("^[A-Za-z0-9._-]{1,64}$");
+              def alias: type == "string" and test("^[A-Za-z0-9-]{1,40}$");
+              [.vulnerabilities.list[]]
+              | group_by([.advisory.id, .package.name])
+              | map({
+                  id: .[0].advisory.id,
+                  name: .[0].package.name,
+                  aliases: ([.[0].advisory.id]
+                    + ((.[0].advisory.aliases // []) | map(select(alias)))
+                    | unique | .[0:6]),
+                  versions: (map(.package.version) | unique),
+                  details: [],
+                  severity: (.[0].advisory.cvss
+                    | if type == "string" and test("^CVSS:[0-9.]{1,4}(/[A-Za-z]{1,3}:[A-Za-z]{1,3}){1,40}$")
+                      then . else null end),
+                  patched: (.[0].versions.patched
+                    | if type == "array" and all(.[];
+                      type == "string" and length > 0
+                      and (test("[^0-9.<>=, ^]") | not))
+                      then . else null end)
+                })
+              | if all(.[]; (.id | alias) and (.name | ident)
+                  and all(.versions[]; ident))
+                then . else error("unsafe advisory value") end')"; then
+            echo "::error::a cargo audit value is not safe to write into an issue; no tracking issue was changed" >&2
+            exit 1
+          fi
+          # Published, non-yanked versions of each crate that lists a patched
+          # version, from the crates.io sparse index. A crate whose index does
+          # not answer or is unreadable has no entry, so its fix is unknown.
+          registry='{}'
+          for crate in $(printf '%s' "$groups" | jq -r '[.[] | select((.patched // []) | length > 0) | .name | ascii_downcase] | unique[]'); do
+            case \${#crate} in
+              1) path="1/$crate" ;;
+              2) path="2/$crate" ;;
+              3) path="3/\${crate:0:1}/$crate" ;;
+              *) path="\${crate:0:2}/\${crate:2:2}/$crate" ;;
+            esac
+            if list="$(curl --fail --silent --show-error --location --max-time 30 "https://index.crates.io/$path" |
+                jq -sce 'if length > 0 and all(.[]; (.vers | type == "string") and (.yanked | type == "boolean")) then [.[] | select(.yanked == false) | .vers] else error("unreadable index") end')"; then
+              registry="$(printf '%s' "$registry" | jq -c --arg c "$crate" --argjson l "$list" '.[$c] = $l')"
+            else
+              echo "::warning::the crates.io index gave no readable versions of $crate; its fix is unknown" >&2
+            fi
+          done
+          groups="$(printf '%s' "$groups" | jq -c --argjson registry "$registry" '
+            def ver: if type == "string" and test("^[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9}$") then split(".") | map(tonumber) else null end;
+            def cre: "^ *(?<op>>=|<=|>|<|=|\\\\^)? *(?<n>[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9}) *$";
+            def readable: all(split(",")[]; test(cre));
+            def sat($v; $c): ($c | capture(cre)) as $m | ($m.n | ver) as $b
+              | if $m.op == ">=" then $v >= $b elif $m.op == ">" then $v > $b
+                elif $m.op == "<=" then $v <= $b elif $m.op == "<" then $v < $b
+                elif $m.op == "=" then $v == $b
+                else $v >= $b and $v < (if $b[0] > 0 then [$b[0] + 1, 0, 0]
+                  elif $b[1] > 0 then [0, $b[1] + 1, 0] else [0, 0, $b[2] + 1] end) end;
+            def inrange($v; $r): all($r | split(",")[]; sat($v; .));
+            def compat($a; $c): if $a[0] > 0 then $c[0] == $a[0]
+              elif $a[1] > 0 then $c[0] == 0 and $c[1] == $a[1] else $c == $a end;
+            def assess:
+              if .patched == null then {state: "unknown", note: "cargo audit gave no readable list of patched versions"}
+              elif (.patched | length) == 0 then {state: "deferred", note: "cargo audit lists no patched version, so there is no fix to adopt yet"}
+              elif ((all(.patched[]; readable) and all(.versions[]; ver != null)) | not) then {state: "unknown", note: "a patched range or an affected version is not one this workflow can read"}
+              elif $registry[.name | ascii_downcase] == null then {state: "unknown", note: "the crates.io index did not answer, so no fix can be verified"}
+              else . as $g
+                | [$g.versions[] | (ver) as $av
+                  | [$registry[$g.name | ascii_downcase][] | (ver) as $cv
+                    | select($cv != null and $cv > $av and compat($av; $cv)
+                      and any($g.patched[]; inrange($cv; .)))]] as $per
+                | if all($per[]; length > 0)
+                  then {state: "actionable", note: (([$per[] | max_by(ver)] | unique | join(", ")) + " is published, not yanked and semver-compatible with every affected resolved version; an advisory-named fix is not held back by the minimum dependency age")}
+                  else {state: "deferred", note: "no published, non-yanked patched version is semver-compatible with every affected resolved version"} end
+              end;
+            map(. + {fix: assess} | .details = [
+                "- Severity (cargo audit CVSS vector): " + (.severity // "none given by the advisory"),
+                "- Advisory: " + (if (.id | startswith("RUSTSEC-")) then "https://rustsec.org/advisories/" + .id + ".html" else "https://osv.dev/vulnerability/" + .id end),
+                "- Patched versions published (cargo audit): " + (if .patched == null then "unknown" elif (.patched | length) > 0 then (.patched | join("; ")) else "none" end)] | del(.patched, .severity))')"
+${
+    advisoryTrackingIssues(
+      "crates.io",
+      "A patched version is now published for this advisory. Confirm resolver compatibility and integrity, then adopt the verified non-yanked advisory fix without waiting for the minimum-age window.",
+    )
+  }
 `,
 };
 
@@ -625,11 +1157,44 @@ ${CHECKOUT_NO_CREDENTIALS}
         with:
           deno-version: v2.x
       # Supply-chain quarantine via native Deno tooling (Issues #2540, #2539):
-      # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor).
+      # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor),
+      # but the floor is passed only where the repo configures no age of its own.
       # Internal stSoftwareAU scopes (${INTERNAL_SCOPE_EXCLUDES.join(", ")})
       # update immediately (0h) — exempt via this repo's deno.json
       # minimumDependencyAge.exclude list. No custom quarantine script.
-      - run: deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
+      - name: Update Deno dependencies outside the minimum-age window
+        run: |
+          set -euo pipefail
+          # The repo's own minimumDependencyAge wins; the canonical floor applies
+          # only where deno.json / deno.jsonc sets none (Issue #5751).
+          mode=$(deno eval --no-config --no-lock '
+            let source;
+            for (const path of ["deno.json", "deno.jsonc"]) {
+              try {
+                source = Deno.readTextFileSync(path);
+                break;
+              } catch (error) {
+                if (!(error instanceof Deno.errors.NotFound)) throw error;
+              }
+            }
+            const withoutComments = (source ?? "{}").replace(
+              /"(?:\\\\.|[^"\\\\])*"|\\/\\/[^\\r\\n]*|\\/\\*[\\s\\S]*?\\*\\//g,
+              token => token.startsWith("\\"") ? token : " ",
+            );
+            const config = JSON.parse(withoutComments.replace(
+              /"(?:\\\\.|[^"\\\\])*"|,(?=\\s*[}\\]])/g,
+              token => token === "," ? "" : token,
+            ));
+            const value = config.minimumDependencyAge;
+            const age = typeof value === "object" && value !== null ? value.age : value;
+            console.log(typeof age === "string" && age.length > 0 ||
+              typeof age === "number" ? "configured" : "default");
+          ')
+          if [ "$mode" = configured ]; then
+            deno outdated --update --latest
+          else
+            deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
+          fi
       - uses: ${pinnedAction("peter-evans/create-pull-request")}
         with:
           # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when
@@ -693,20 +1258,66 @@ ${CHECKOUT_NO_CREDENTIALS}
 // Node workflows
 // ---------------------------------------------------------------------------
 
+/**
+ * jq filter for the npm-audit template's `npm audit --json --package-lock-only`
+ * result: a complete report that agrees with the exit status `$status` (0 when
+ * it lists nothing, otherwise a listed vulnerability). A registry failure
+ * prints `{"message", "error"}` with no `auditReportVersion`, so it is not a
+ * readable result. At `--audit-level=low` an info-only finding can exit 0 while
+ * still being listed, hence the test on `$status == 0 or` (Issue #5717). Every
+ * vulnerability must list at least one node and at least one `via` entry,
+ * since NPM_AUDIT_KEYS_JQ keys each finding by its nodes and `via` entries and
+ * a finding with none would otherwise pass silently (Issue #5717).
+ */
+const NPM_AUDIT_RESULT_JQ =
+  `(.error == null) and (.auditReportVersion == 2) and (.vulnerabilities | type == "object") and ($status == 0 or (.vulnerabilities | length > 0)) and all(.vulnerabilities[]; (.name | type == "string") and (.nodes | type == "array") and (.nodes | length > 0) and all(.nodes[]; type == "string") and (.via | type == "array") and (.via | length > 0) and all(.via[]; type == "string" or ((.url | type == "string") and (.url | test("/(GHSA-[0-9a-z-]+)$")))))`;
+
+/**
+ * jq filter that turns a readable npm-audit-result (see NPM_AUDIT_RESULT_JQ)
+ * into one key per exposure, run with the lockfile slurped as `$lock`. An
+ * exposure is an advisory (its GHSA id) or a package npm reports as exposed
+ * through a vulnerable dependency (a string in `via`, keyed "<package>@<version>
+ * at <node> via <dependency>"), at a node (install location) with the version
+ * the lockfile records there, in a scope, through one ancestor. The scope is
+ * "prod" or "dev": a node the lockfile marks `dev`/`devOptional` is reachable
+ * only from development dependencies and has the key "dev"; any other node is
+ * installed in production and has both keys, because production exposure
+ * includes development exposure (moving a vulnerable package from production
+ * to development is reduced exposure, the reverse is new exposure). A
+ * dependent is a lockfile package ("" is the project root) that reaches the
+ * node directly or transitively: a package whose dependencies,
+ * optionalDependencies, peerDependencies or devDependencies name a package
+ * that resolves, by Node's lookup up the `node_modules` tree, to the node, or
+ * to a node that is itself reached. Each such ancestor is one key, so a new
+ * path to an already-installed vulnerable package, whether a new direct
+ * dependent or a new package above an existing one (root -> feature ->
+ * consumer -> minimist), is a new key, while a removed path only drops keys.
+ * A node the lockfile does not record a version for (including a
+ * lockfileVersion 1 lockfile, which has no `packages` map), and a node no
+ * dependent reaches, fail the filter, so the step fails
+ * closed (Issue #5717).
+ */
+const NPM_AUDIT_KEYS_JQ =
+  `def parent: sub("(^|/)node_modules/(@[^/]+/)?[^/]+$"; ""); def resolve($pk; $from; $name): ((if $from == "" then "" else $from + "/" end) + "node_modules/" + $name) as $loc | if $pk[$loc] != null then $loc elif $from == "" then null else resolve($pk; ($from | parent) as $up | if $up == $from then "" else $up end; $name) end; def reverse($pk): reduce ($pk | to_entries[] | . as $e | ((($e.value.dependencies // {}) + ($e.value.optionalDependencies // {}) + ($e.value.peerDependencies // {}) + ($e.value.devDependencies // {})) | keys[]) as $d | resolve($pk; $e.key; $d) as $t | select($t != null) | {t: $t, f: $e.key}) as $x ({}; .[$x.t] += [$x.f]); def ancestors($rev; $n): def go($seen; $front): ([$front[] | ($rev[.] // []) | .[]] | unique - $seen) as $next | if ($next | length) == 0 then $seen else go($seen + $next; $next) end; go([]; [$n]) | if length > 0 then (sort | .[] | if . == "" then "(root)" else . end) else error("no dependency path") end; $lock[0].packages as $pk | reverse($pk) as $rev | .vulnerabilities[] as $v | $v.nodes[] as $n | ($pk[$n].version | if type == "string" then . else error("no version recorded") end) as $ver | (if $pk[$n].dev == true or $pk[$n].devOptional == true then ["dev"] else ["prod", "dev"] end)[] as $scope | ancestors($rev; $n) as $dep | $v.via[] | (if type == "object" then (.url | capture("/(?<id>GHSA-[0-9a-z-]+)$").id) + " " + $v.name + "@" + $ver + " at " + $n else $v.name + "@" + $ver + " at " + $n + " via " + . end) + " (" + $scope + ") from " + $dep`;
+
 const npmAudit: WorkflowSpec = {
   id: "npm-audit",
   name: "NPM Security Audit",
   appliesTo: ["Node", "React/Web"],
   rootProjectMarkers: ["package.json"],
   triggers: ["pull_request", "schedule"],
-  detectionPatternGroups: [["npm audit", "npm-audit", "audit-ci"]],
-  capabilities: ["NPM security audit"],
+  detectionPatternGroups: [
+    ["npm audit", "npm-audit", "audit-ci"],
+    [advisoryTrackingReader("npm")],
+  ],
+  capabilities: ["NPM security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "npm-audit.yml",
   category: "security",
   template: `name: NPM Audit
 
 on:
   pull_request:
+    types: ${PULL_REQUEST_AUDIT_TYPES}
     branches: ${PULL_REQUEST_BRANCHES}
   schedule:
     - cron: "0 6 * * 1"
@@ -723,11 +1334,278 @@ jobs:
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
+      # On a pull request the base commit supplies the lockfile the
+      # candidate is compared with (Issue #5717).
+      - if: github.event_name == 'pull_request'
+        uses: ${pinnedAction("actions/checkout")}
+        with:
+          ref: \${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
       - uses: ${pinnedAction("actions/setup-node")}
         with:
           node-version: "lts/*"
       - run: npm ci
-      - run: npm audit --audit-level=high
+      # A pull request fails only on advisory exposure the base branch does
+      # not already have, at every severity: a new advisory, package version,
+      # install location, or package npm reports as exposed through a
+      # vulnerable dependency. Exposure unchanged from the base passes as
+      # existing exposure, and a failed or unreadable scan fails (Issue #5717).
+      # A scheduled run runs plain npm audit at high severity, as before.
+      # Exposure is keyed per finding by GHSA id, package, the version the
+      # lockfile records, the install location npm reports, the scope and each
+      # package that reaches it, directly or transitively. A new path to an
+      # already-installed vulnerable package, even through an existing
+      # dependent, is therefore new exposure; a removed path is not.
+      - name: Audit dependencies
+        env:
+          EVENT_NAME: \${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          # Prints one key per exposure in the lockfile of directory $1:
+          # "<GHSA> <package>@<version> at <node> (<scope>) from <ancestor>"
+          # for each advisory, and "<package>@<version> at <node> via
+          # <dependency> (<scope>) from <ancestor>" for each package npm
+          # reports as exposed through a vulnerable dependency. A failed scan,
+          # an error JSON or an unreadable result, a node whose version the
+          # lockfile does not record, and a node no dependent reaches, all
+          # fail. So does a directory with a package-lock.json but no
+          # package.json, where npm would audit the enclosing project instead,
+          # and a finding with no node or no advisory, which would otherwise
+          # produce no key.
+          audit_keys() {
+            local dir="$1" out status=0 keys
+            if [ ! -f "$dir/package.json" ]; then
+              echo "::error::$dir has package-lock.json but no package.json, so npm audit cannot scan it" >&2
+              return 1
+            fi
+            out="$(cd "$dir" && npm audit --json --package-lock-only --audit-level=low)" || status=$?
+            if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+              echo "::error::npm audit could not scan $dir/package-lock.json (exit $status)" >&2
+              return 1
+            fi
+            if ! printf '%s' "$out" | jq -e --argjson status "$status" '${NPM_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
+              echo "::error::npm audit gave no readable result for $dir/package-lock.json (exit $status)" >&2
+              return 1
+            fi
+            # audit_keys runs in a command substitution, where set -e is off,
+            # so the status of the pipeline is checked explicitly.
+            if ! keys="$(printf '%s' "$out" | jq -r --slurpfile lock "$dir/package-lock.json" '${NPM_AUDIT_KEYS_JQ}' | sort -u)"; then
+              echo "::error::could not read the package versions for the npm audit findings from $dir/package-lock.json" >&2
+              return 1
+            fi
+            if [ -n "$keys" ]; then
+              printf '%s\\n' "$keys"
+            fi
+          }
+          # A scheduled run reports everything, as it always has.
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            npm audit --audit-level=high
+            exit 0
+          fi
+          candidate="$(audit_keys . | sort -u)"
+          base=""
+          if [ -f base/package-lock.json ]; then
+            base="$(audit_keys base | sort -u)"
+          fi
+${
+    nonRegressionVerdict(
+      "npm advisory qualification",
+      "package version, install location, scope and dependency path",
+      "No advisories in package-lock.json.",
+    )
+  }
+
+  # Files, updates, promotes and closes one tracking issue per advisory and
+  # package, so exposure the pull request job above passes as unchanged is
+  # always tracked (Issue #5717). It runs only on the schedule, from the
+  # default branch, and is the only job that can write; the pull request job
+  # stays read-only.
+  track:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${SCAN_TIMEOUT_MINUTES}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: ${pinnedAction("actions/checkout")}
+${CHECKOUT_NO_CREDENTIALS}
+      - uses: ${pinnedAction("actions/setup-node")}
+        with:
+          node-version: "lts/*"
+      # An advisory is tracked by marker "vibe-advisory-track" on the first
+      # line of one open issue per advisory and package. A repeated run
+      # updates that issue (never a second one), a suitable fix promotes it to
+      # actionable, a duplicate is closed, and an advisory no longer found
+      # closes its issue. A failed or unreadable scan changes nothing. The
+      # scan is lockfile-only, so no install is needed. An issue is actionable
+      # only when npm audit reports a semver-compatible fix that moves the
+      # vulnerable package itself (npm audit reports fixAvailable true for a
+      # package with a non-empty effects list when only a parent can move) and
+      # a patched version the advisory names (the GitHub advisory database) is published and not deprecated (npm
+      # registry) and is semver-compatible with every affected resolved
+      # version. An advisory-named fix is not held back by the minimum
+      # dependency age (Issue #5878). A semver-major or absent fix, a fix that
+      # moves only another package (a release no advisory names, whose age
+      # this workflow cannot judge), or an advisory with no suitable published
+      # patched version is deferred; an unreadable fix availability, or an
+      # advisory or registry lookup that does not answer, is unknown: the
+      # issue is created, an existing one is left as it is, and the run fails.
+      # Every advisory is looked up in the GitHub advisory database, which
+      # also gives its CVE id (or none), recorded as an alias beside the
+      # GHSA id; a lookup that does not answer or is unreadable makes that
+      # advisory unknown in the same way.
+      - name: Track advisories
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPO: \${{ github.repository }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          # Every issue call goes to this repository.
+          issue() { local verb="$1"; shift; gh issue "$verb" "$@" --repo "$REPO"; }
+          today="$(date -u +%Y-%m-%d)"
+          for f in package-lock.json package.json; do
+            if [ ! -f "$f" ]; then
+              echo "::error::$f is missing, so npm audit cannot scan it; no tracking issue was changed" >&2
+              exit 1
+            fi
+          done
+          status=0
+          out="$(npm audit --json --package-lock-only --audit-level=low)" || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+            echo "::error::npm audit could not scan package-lock.json (exit $status); no tracking issue was changed" >&2
+            exit 1
+          fi
+          if ! printf '%s' "$out" | jq -e --argjson status "$status" '${NPM_AUDIT_RESULT_JQ}' >/dev/null 2>&1; then
+            echo "::error::npm audit gave no readable result (exit $status); no tracking issue was changed" >&2
+            exit 1
+          fi
+          # One group per advisory and package. Every value that reaches an
+          # issue is checked against an allow-list first, and a value outside
+          # it fails the run instead of being written.
+          if ! groups="$(printf '%s' "$out" | jq -ce --slurpfile lock package-lock.json '
+              def safe($re): type == "string" and test($re);
+              def okid: safe("^GHSA(-[0-9a-z]{4}){3}$");
+              def okname: safe("^(@[a-z0-9][a-z0-9._~-]{0,63}/)?[a-z0-9][a-z0-9._~-]{0,213}$");
+              def okver: safe("^[0-9A-Za-z.+-]{1,64}$");
+              def oksev: . as $s | ["info", "low", "moderate", "high", "critical"] | any(. == $s);
+              def okrange: safe("^[0-9A-Za-z.<>=|*^~ -]{1,200}$");
+              def fixof($effects):
+                if . == true and $effects == null then
+                  {state: "unknown", note: "npm audit gave no readable list of the packages the vulnerable package affects"}
+                elif . == true and ($effects | length) > 0 then
+                  {state: "candidate", moved: {name: "a parent package", version: null}, note: "npm audit reports a compatible fix (npm audit fix) that moves only a parent of the vulnerable package, which the installed parent can reach only vulnerable versions of"}
+                elif . == true then
+                  {state: "candidate", moved: null, note: "npm audit reports a compatible fix (npm audit fix)"}
+                elif . == false then
+                  {state: "deferred", note: "npm audit found no fix it can apply to the current tree; a patched release may still exist behind the version range of a parent package"}
+                elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == false then
+                  {state: "candidate", moved: {name: .name, version: .version}, note: ("npm audit reports a compatible fix, updating " + .name + " to " + .version)}
+                elif type == "object" and (.name | okname) and (.version | okver) and .isSemVerMajor == true then
+                  {state: "deferred", note: ("the only fix npm audit reports, updating " + .name + " to " + .version + ", is a semver-major update, so it is not a compatible fix")}
+                else
+                  {state: "unknown", note: "npm audit gave no readable fix availability"}
+                end;
+              $lock[0].packages as $pk
+              | [.vulnerabilities[] as $v | $v.via[] | select(type == "object") as $a
+                | {id: ($a.url | capture("/(?<id>GHSA-[^/]*)$").id),
+                    name: $a.name,
+                    severity: $a.severity,
+                    range: $a.range,
+                    versions: [$v.nodes[] | ($pk[.].version | if type == "string" then . else error("no version recorded") end)],
+                    effects: $v.effects,
+                    fixAvailable: $v.fixAvailable}]
+              | group_by([.id, .name])
+              | map(. as $g | {
+                  id: $g[0].id,
+                  name: $g[0].name,
+                  aliases: [$g[0].id],
+                  versions: ([$g[].versions[]] | unique),
+                  severity: $g[0].severity,
+                  range: $g[0].range,
+                  fix: ($g[0].fixAvailable | fixof(if all($g[]; .effects | type == "array" and all(.[]; type == "string")) then [$g[].effects[]] | unique else null end))
+                })
+              | if all(.[]; (.id | okid) and (.name | okname) and all(.versions[]; okver)
+                  and (.severity | oksev) and (.range | okrange))
+                then map(. + {details: [
+                    "- Severity (npm audit): " + .severity,
+                    "- Vulnerable range (npm audit): " + .range,
+                    "- Advisory: https://github.com/advisories/" + .id
+                  ]} | del(.severity, .range))
+                else error("unsafe advisory value") end')"; then
+            echo "::error::an npm audit value is not safe to write into an issue; no tracking issue was changed" >&2
+            exit 1
+          fi
+          # The CVE id and the patched versions each advisory names, from the
+          # GitHub advisory database, for every advisory found. An advisory
+          # that does not answer or is unreadable has no entry, so it is
+          # unknown: its issue is created, an existing one is left as it is,
+          # and the run fails.
+          advisories='{}'
+          for id in $(printf '%s' "$groups" | jq -r '[.[].id] | unique[]'); do
+            if list="$(gh api "advisories/$id" |
+                jq -ce --arg id "$id" 'if .ghsa_id == $id and has("cve_id") and (.cve_id == null or (.cve_id | type == "string" and test("^CVE-[0-9]{4}-[0-9]{4,7}$"))) and (.vulnerabilities | type == "array") and all(.vulnerabilities[]; (.package.name | type == "string") and (.package.ecosystem | type == "string") and has("first_patched_version") and (.first_patched_version == null or (.first_patched_version | type == "string"))) then {cve: .cve_id, vulns: [.vulnerabilities[] | select(.package.ecosystem == "npm") | {name: (.package.name | ascii_downcase), patched: .first_patched_version}]} else error("unreadable advisory") end')"; then
+              advisories="$(printf '%s' "$advisories" | jq -c --arg i "$id" --argjson l "$list" '.[$i] = $l')"
+            else
+              echo "::warning::the GitHub advisory database gave no readable record of $id; its aliases and fix are unknown" >&2
+            fi
+          done
+          # Published, non-deprecated versions of each package whose advisory
+          # names a patched version, from the npm registry (abbreviated
+          # metadata). A package whose registry does not answer or is
+          # unreadable has no entry, so its fix is unknown.
+          registry='{}'
+          for pkg in $(printf '%s' "$groups" | jq -r --argjson adv "$advisories" '[.[] | select(.fix.state == "candidate" and (.fix.moved == null or .fix.moved.name == .name)) | . as $g | select(($adv[$g.id].vulns // []) | any(.name == $g.name and .patched != null)) | .name] | unique[]'); do
+            if list="$(curl --fail --silent --show-error --location --max-time 30 --header "Accept: application/vnd.npm.install-v1+json" "https://registry.npmjs.org/\${pkg//\\//%2F}" |
+                jq -ce 'if (.versions | type == "object" and length > 0) and all(.versions[]; ((.deprecated // "") | type) == "string") then [.versions | to_entries[] | select((.value.deprecated // "") == "") | .key] else error("unreadable registry") end')"; then
+              registry="$(printf '%s' "$registry" | jq -c --arg p "$pkg" --argjson l "$list" '.[$p] = $l')"
+            else
+              echo "::warning::the npm registry gave no readable versions of $pkg; its fix is unknown" >&2
+            fi
+          done
+          groups="$(printf '%s' "$groups" | jq -c --argjson adv "$advisories" --argjson registry "$registry" '
+            def ver: if type == "string" and test("^[0-9]{1,9}\\\\.[0-9]{1,9}\\\\.[0-9]{1,9}$") then split(".") | map(tonumber) else null end;
+            def compat($a; $c): if $a[0] > 0 then $c[0] == $a[0]
+              elif $a[1] > 0 then $c[0] == 0 and $c[1] == $a[1] else $c == $a end;
+            def assess:
+              if $adv[.id] == null then {state: "unknown", note: "the GitHub advisory database did not answer, so the advisory\\u0027s aliases and fix cannot be verified"}
+              elif .fix.state != "candidate" then .fix
+              elif .fix.moved != null and .fix.moved.name != .name then
+                {state: "deferred", note: (.fix.note + ", a release that no advisory names and whose age this workflow cannot judge, so it is not adopted until npm audit reports a fix that moves " + .name + " itself")}
+              else . as $g
+                | ([$adv[$g.id].vulns[] | select(.name == $g.name)]) as $e
+                | ([$e[].patched | select(. != null)]) as $patched
+                | if ($e | length) == 0 then {state: "unknown", note: "the advisory lists no npm package named " + $g.name}
+                  elif ($patched | length) == 0 then {state: "deferred", note: ($g.fix.note + ", but the advisory names no patched version, so there is no fix to adopt yet")}
+                  elif (($patched | all(.[]; ver != null)) and ($g.versions | all(.[]; ver != null)) | not) then {state: "unknown", note: "a patched version or an affected version is not one this workflow can read"}
+                  elif $registry[$g.name] == null then {state: "unknown", note: "the npm registry did not answer, so no fix can be verified"}
+                  else
+                    [$g.versions[] | (ver) as $av
+                      | [$patched[] | . as $p | (ver) as $pv
+                        | select($pv > $av and compat($av; $pv) and ($registry[$g.name] | any(. == $p)))]] as $per
+                    | if all($per[]; length > 0)
+                      then {state: "actionable", note: ($g.fix.note + "; " + ([$per[] | max_by(ver)] | unique | join(", ")) + " is a patched version the advisory names, published, not deprecated and semver-compatible with every affected resolved version, so the repair adopts it straight away without waiting for the minimum dependency age (Issue #5878); the issue stays open until a fresh scan of the default branch no longer reports it")}
+                      else {state: "deferred", note: ($g.fix.note + ", but no published, non-deprecated patched version the advisory names is semver-compatible with every affected resolved version")} end
+                  end
+              end;
+            map(. + {
+              fix: assess,
+              aliases: ([.id] + (if $adv[.id].cve then [$adv[.id].cve] else [] end)),
+              details: (.details + [
+                if $adv[.id] == null then "- CVE id: unknown (the GitHub advisory database did not answer)"
+                elif $adv[.id].cve then "- CVE id: " + $adv[.id].cve
+                else "- CVE id: none assigned in the GitHub advisory database" end
+              ])
+            })')"
+${
+    advisoryTrackingIssues(
+      "npm",
+      "npm audit now reports a fix for this advisory, and a patched version the advisory names is published and not deprecated. Adopt straight away a non-yanked release that the advisory names as its fix, verified through quarantine_exemption.ts (Issue #5878), and confirm it is compatible.",
+    )
+  }
 `,
 };
 
@@ -826,6 +1704,7 @@ const javaDependencyCheck: WorkflowSpec = {
 
 on:
   pull_request:
+    types: ${PULL_REQUEST_AUDIT_TYPES}
     branches: ${PULL_REQUEST_BRANCHES}
   schedule:
     - cron: "0 6 * * 1"

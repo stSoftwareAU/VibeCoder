@@ -67,6 +67,22 @@
  *     baseline, `severity:medium` when the job has secrets or runs under a
  *     privileged trigger. The decidable core of v9 prompt check #30 (gap
  *     from #2834).
+ *   - **Native secret-exfiltration pre-filer (Issue #5863).** Each workflow
+ *     that pipes a secret through an encoder (`base64`, `basenc`, `xxd`,
+ *     `od`, `hexdump`, `rev`, `fold`, `cut -c`, or slicing of a secret-bound
+ *     var — see `secret_exposure_text.ts`), serialises `toJSON(secrets)`, or
+ *     uploads `$GITHUB_ENV` / a file a prior step wrote secrets or an
+ *     environment dump into becomes one `severity:high` issue via
+ *     `secret_exfiltration_scanner.ts` (check 27), filed straight after the
+ *     broad-artefact-upload pre-filer. A workflow whose YAML cannot be parsed
+ *     fails closed: it is filed as one `severity:high` issue saying check 27
+ *     could not be checked, never treated as clean.
+ *   - **Native deploy-secret-environment pre-filer (Issue #5860).** Each
+ *     workflow whose `deploy` job reads a non-`GITHUB_TOKEN` secret without
+ *     `environment: production`, or that triggers on `push` with no
+ *     `branches:` filter while reading such a secret, becomes a single
+ *     `severity:high` issue via `deploy_secret_environment_scanner.ts`
+ *     (the HashiCorp `probe-*` branch attack, December 2026).
  *   - **Native milestone-branch-filter pre-filer (Issue #3360).** Each CI
  *     quality workflow (test/lint/scan) whose `pull_request` branch filter
  *     misses milestone feature branches (`milestone/<slug>`, Issue #1300)
@@ -194,6 +210,14 @@ import {
   scanArtifactUploads,
 } from "../artifact_upload_scanner.ts";
 import {
+  scanSecretExfiltration,
+  type SecretExfiltrationFinding,
+} from "../secret_exfiltration_scanner.ts";
+import {
+  type DeploySecretEnvironmentFinding,
+  scanDeploySecretEnvironments,
+} from "../deploy_secret_environment_scanner.ts";
+import {
   type MilestoneBranchFilterFinding,
   scanMilestoneBranchFilters,
 } from "../milestone_branch_filter_scanner.ts";
@@ -209,6 +233,7 @@ import {
   type GitleaksPrCoverageFinding,
   scanGitleaksPrCoverage,
 } from "../gitleaks_pr_coverage_scanner.ts";
+import { scanDependencyAgeBypasses } from "../dependency_age_workflow_scanner.ts";
 import {
   type CiInstallPinFinding,
   scanCiInstallPins,
@@ -1318,6 +1343,74 @@ export function createGitHubActionsAuditTemplate(
           }
         }
 
+        // 5g2. Native secret-exfiltration pre-filer (Issue #5863). Flag
+        //      workflows that pipe a secret through an encoder (base64,
+        //      basenc, xxd, od, hexdump, rev, fold, cut -c, or slicing of a
+        //      secret-bound var — see `secret_exposure_text.ts`), serialise
+        //      `toJSON(secrets)`, or upload `$GITHUB_ENV` / a file a prior
+        //      step wrote secrets into — the decidable core of prompt check
+        //      27. One `severity:high` issue per workflow file; its id is
+        //      added to the known-open list so the LLM does not double-file.
+        //      An unparseable workflow fails closed and is filed as "could
+        //      not be checked", never treated as clean.
+        const secretExfilFindings: SecretExfiltrationFinding[] =
+          scanSecretExfiltration(files, { knownOpenFindingIds: seenIds });
+        for (const finding of secretExfilFindings) {
+          if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
+        // 5g3. Native deploy-secret-environment pre-filer (Issue #5860).
+        //      Flag every workflow whose deploy job reads a
+        //      non-`GITHUB_TOKEN` secret without `environment: production`
+        //      (the default-branch-only Environment), or that runs on
+        //      `push` with no `branches:` filter while reading such a
+        //      secret. One `severity:high` issue per workflow file; its id
+        //      is added to the known-open list so the LLM does not
+        //      double-file.
+        const deploySecretFindings: DeploySecretEnvironmentFinding[] =
+          scanDeploySecretEnvironments(files, {
+            knownOpenFindingIds: seenIds,
+          });
+        for (const finding of deploySecretFindings) {
+          if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
         // 5h. Native milestone-branch-filter pre-filer (Issue #3360).
         //     Flag every CI quality workflow (test/lint/scan) whose
         //     `pull_request` branch filter misses milestone feature
@@ -1489,6 +1582,32 @@ export function createGitHubActionsAuditTemplate(
         );
         for (const finding of installFindings) {
           if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
+        // Explicit minimum-age bypasses share the native finding dedup/filer.
+        for (
+          const finding of scanDependencyAgeBypasses(files, {
+            knownOpenFindingIds: seenIds,
+          })
+        ) {
           const filed = await fileWorkflowFinding({
             repo: opts.repo,
             findingId: finding.findingId,

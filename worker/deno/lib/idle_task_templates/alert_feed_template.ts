@@ -4,8 +4,9 @@
  *
  * Consumes the two alert fetchers — `dependabot_alerts.ts` (Issue #3392) and
  * `code_scanning_alerts.ts` (Issue #3393) — and files **one issue per new
- * high/critical alert in the affected repo itself** (per-repo isolation,
- * Issue #3239). This is detect-and-file only: the scan never fixes an alert —
+ * alert in the affected repo itself** (Dependabot: any documented severity;
+ * code scanning: high/critical; per-repo isolation, Issue #3239). This is
+ * detect-and-file only: the scan never fixes an alert —
  * each filed issue rides the normal per-repo, label-driven `work-on` workflow
  * later.
  *
@@ -31,6 +32,14 @@
  *     every open `alert-feed` issue's markers back and skips any alert whose
  *     fingerprint is already open, so a re-run over the same alerts files
  *     nothing.
+ *   - **Advisory-lifecycle dedup (Issue #5717).** A Dependabot alert whose
+ *     advisory id and dependency (`npm:<package>`, or `crates.io:<crate>` for
+ *     Dependabot's `rust` ecosystem) an open advisory tracking issue already
+ *     covers is not filed again; the summary notes the covering issue. Only
+ *     tracking issues by trusted authors count, and the listing is the
+ *     tracker's own ({@link listTrackedAdvisories}). It is read only when an
+ *     alert could be covered; a listing failure fails the run and files
+ *     nothing, rather than risk a duplicate on an unread listing.
  *   - **Label-ensure first.** The `alert-feed` label is not seeded anywhere
  *     else, so `runTask` ensures it exists before any filing.
  *   - **Fail-loud.** A fetcher `error` (network / 5xx / malformed) forces a
@@ -90,6 +99,17 @@ import {
   fenceUntrustedIssueText,
   scrubUntrustedText,
 } from "../prompt_delimiter.ts";
+import {
+  dependabotDependencyKey,
+  normaliseAdvisoryId,
+  sharesAdvisory,
+} from "../advisory_identity.ts";
+import type { TrackedAdvisory } from "../advisory_lifecycle.ts";
+import {
+  DEFAULT_TRUSTED_AUTHORS,
+  type GhRunner,
+  listTrackedAdvisories,
+} from "../advisory_track.ts";
 import type { Result } from "../../types.ts";
 
 // ---------------------------------------------------------------------------
@@ -100,7 +120,8 @@ const NAME = "alert-feed";
 
 const DESCRIPTION =
   "Consume the repository's Dependabot and code-scanning alert feeds and file " +
-  "one issue per new high/critical alert in the repository itself. " +
+  "one issue per new Dependabot alert (any severity) or high/critical " +
+  "code-scanning alert in the repository itself. " +
   "Detect-and-file — never opens a pull request and never fixes an alert.";
 
 /** Label every filed alert-feed finding (and the wrapper) carries. */
@@ -120,7 +141,7 @@ const COOLDOWN_HOURS = 168;
 
 /**
  * Body fingerprint uniquely identifying an alert-feed wrapper. Anchored to the
- * prompt's H1 `# Alert Feed — New High/Critical Security Alerts (v1)`.
+ * prompt's H1 `# Alert Feed — New Security Alerts`.
  */
 export const ALERT_FEED_BODY_FINGERPRINT = /^#+\s+Alert Feed\b/m;
 
@@ -128,8 +149,11 @@ export const ALERT_FEED_BODY_FINGERPRINT = /^#+\s+Alert Feed\b/m;
 // Public types
 // ---------------------------------------------------------------------------
 
-/** Severity attached to an alert finding. High/critical only. */
-export type AlertSeverity = "high" | "critical";
+/**
+ * Severity attached to an alert finding. Dependabot findings carry any of the
+ * four documented severities; code-scanning findings stay high or critical.
+ */
+export type AlertSeverity = "low" | "medium" | "high" | "critical";
 
 /** Feed an alert originated from — used for the title prefix and fingerprint. */
 export type AlertSource = "dependabot" | "code-scanning";
@@ -140,7 +164,7 @@ export interface AlertFinding {
   fingerprint: string;
   /** Which feed produced the alert. */
   source: AlertSource;
-  /** Advisory severity, filtered to high/critical. */
+  /** Advisory severity (Dependabot: any of the four; code scanning: high/critical). */
   severity: AlertSeverity;
   /** Issue title (carries the severity emoji prefix). */
   title: string;
@@ -172,7 +196,7 @@ export interface AlertFinding {
 
 /** The findings + non-fatal notes collected from a pair of feed results. */
 export interface CollectedAlertFindings {
-  /** One finding per high/critical alert across both feeds. */
+  /** One finding per alert across both feeds. */
   findings: AlertFinding[];
   /** Human-readable notes about feeds that were unavailable (403/404). */
   feedNotes: string[];
@@ -211,13 +235,51 @@ export interface AlertFeedTemplateDeps {
   ) => Promise<CodeScanningAlertsResult>;
 }
 
+/**
+ * Split Dependabot alerts into those the advisory lifecycle does not yet track
+ * and those an open tracking issue already covers (same dependency key and a
+ * shared advisory id — the alert's GHSA, CVE or listed identifiers; the lowest
+ * issue number is reported). Order of `untracked` is preserved. Pure — no I/O.
+ */
+export function splitLifecycleTrackedAlerts(
+  alerts: readonly DependabotAlert[],
+  tracked: readonly TrackedAdvisory[],
+): {
+  untracked: DependabotAlert[];
+  trackedBy: { alert: DependabotAlert; issueNumber: number }[];
+} {
+  const untracked: DependabotAlert[] = [];
+  const trackedBy: { alert: DependabotAlert; issueNumber: number }[] = [];
+  for (const alert of alerts) {
+    const key = dependabotDependencyKey(alert.ecosystem, alert.packageName);
+    const numbers = key === null ? [] : tracked
+      .filter((t) =>
+        t.dependencyKey === key && sharesAdvisory(alert.advisoryIds, t.aliases)
+      )
+      .map((t) => t.issueNumber);
+    if (numbers.length === 0) {
+      untracked.push(alert);
+    } else {
+      trackedBy.push({ alert, issueNumber: Math.min(...numbers) });
+    }
+  }
+  return { untracked, trackedBy };
+}
+
 // ---------------------------------------------------------------------------
 // Finding assembly (pure)
 // ---------------------------------------------------------------------------
 
-/** Severity emoji — critical is the loudest, high one step down. */
+/** Severity emoji — critical 🔴, high 🟠, medium 🟡, low 🔵. */
+const SEVERITY_EMOJI: Readonly<Record<AlertSeverity, string>> = {
+  critical: "🔴",
+  high: "🟠",
+  medium: "🟡",
+  low: "🔵",
+};
+
 function severityEmoji(severity: AlertSeverity): string {
-  return severity === "critical" ? "🔴" : "🟠";
+  return SEVERITY_EMOJI[severity];
 }
 
 /**
@@ -258,11 +320,23 @@ export function buildDependabotFinding(
   const title = `${emoji} [Dependabot] ${alert.severity}: ${pkg} — ${
     ghsaId || `alert #${alert.number}`
   }`;
+  const vulnerableRange = inlineAlertField(alert.vulnerableVersionRange);
+  // Fix status (Issue #5717): a version, an explicit "none published", or
+  // unknown — unknown is never reported as no-fix.
+  const firstPatchedLine = typeof alert.firstPatchedVersion === "string"
+    ? `**First patched version:** ${
+      inlineAlertField(alert.firstPatchedVersion)
+    }`
+    : alert.firstPatchedVersion === null
+    ? "**First patched version:** none published — track the advisory and recheck; there is no fix to apply yet"
+    : "**First patched version:** unknown — the feed did not report it";
   const detailLines = [
     `**Source:** Dependabot alert`,
     `**Severity:** ${alert.severity}`,
     `**Package:** ${pkg}${ecosystem ? ` (${ecosystem})` : ""}`,
     ...(ghsaId ? [`**Advisory:** ${ghsaId}`] : []),
+    ...(vulnerableRange ? [`**Vulnerable versions:** ${vulnerableRange}`] : []),
+    firstPatchedLine,
   ];
   return {
     fingerprint,
@@ -437,7 +511,9 @@ export function renderAlertFindingBody(
  *   - No newly-filed issues, no notes, no errors → `"no findings"`.
  *   - One or more newly-filed → `"Alert-feed scan complete. Filed N issues:
  *     #A, #B, …"` with numbers sorted ascending.
- *   - Feed-unavailable notes are appended on a trailing sentence (non-fatal).
+ *   - Notes are appended on a trailing sentence (non-fatal): feed-unavailable
+ *     notes, and notes for Dependabot alerts already tracked by an advisory
+ *     tracking issue (Issue #5717).
  *   - A fetcher error is appended and forces the wrapper result to `ok: false`.
  *
  * Exported so tests can assert on the exact wording.
@@ -525,12 +601,23 @@ export function createAlertFeedTemplate(
         repo,
         ALERT_FEED_LABEL,
         ALERT_FEED_LABEL_COLOUR,
-        "A new high/critical Dependabot or code-scanning alert",
+        "A new Dependabot alert or high/critical code-scanning alert",
       ));
   const fetchDependabotAlertsFn = deps.fetchDependabotAlertsFn ??
     ((repo) => defaultFetchDependabotAlerts(repo));
   const fetchCodeScanningAlertsFn = deps.fetchCodeScanningAlertsFn ??
     ((repo) => defaultFetchCodeScanningAlerts(repo));
+  const ghRunner: GhRunner = async (args) => {
+    try {
+      return { code: 0, stdout: await ghCommandFn(args), stderr: "" };
+    } catch (error: unknown) {
+      return {
+        code: 1,
+        stdout: "",
+        stderr: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
 
   async function buildIssueBody(opts: IdleTaskBodyOptions): Promise<string> {
     // Issue #2077: the wrapper body IS the prompt, fully substituted at file
@@ -593,11 +680,45 @@ export function createAlertFeedTemplate(
       ]);
 
       // 4. Collect findings + non-fatal feed notes + hard errors.
-      const { findings, feedNotes, errors } = collectAlertFindings(
+      //    Dependabot alerts an open advisory tracking issue already covers are
+      //    dropped first (Issue #5717); an unreadable listing throws, so the run
+      //    fails and files nothing.
+      let dependabotForFiling = dependabot;
+      const lifecycleNotes: string[] = [];
+      if (
+        dependabot.kind === "alerts" &&
+        dependabot.alerts.some((a) =>
+          dependabotDependencyKey(a.ecosystem, a.packageName) !== null &&
+          a.advisoryIds.some((id) => normaliseAdvisoryId(id) !== null)
+        )
+      ) {
+        const tracked = await listTrackedAdvisories(
+          opts.repo,
+          ghRunner,
+          DEFAULT_TRUSTED_AUTHORS,
+        );
+        const { untracked, trackedBy } = splitLifecycleTrackedAlerts(
+          dependabot.alerts,
+          tracked,
+        );
+        dependabotForFiling = { kind: "alerts", alerts: untracked };
+        for (const { alert, issueNumber } of trackedBy) {
+          lifecycleNotes.push(
+            `Dependabot alert #${alert.number} (${
+              inlineAlertField(alert.advisoryIds.join(" / "))
+            }, ${
+              inlineAlertField(alert.packageName)
+            }) is already tracked by advisory issue #${issueNumber}; not filed again.`,
+          );
+        }
+      }
+      const collected = collectAlertFindings(
         opts.repo,
-        dependabot,
+        dependabotForFiling,
         codeScanning,
       );
+      const { findings, errors } = collected;
+      const feedNotes = [...collected.feedNotes, ...lifecycleNotes];
 
       // 5. Read the known-open fingerprints and skip alerts that already have
       //    an open issue (per-alert dedup — Issue #3395).

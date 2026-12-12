@@ -1,0 +1,12 @@
+{
+  "issue": 5690,
+  "chunk": "top-up-5690",
+  "title": "top-up: issue intent revalidation",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5690",
+  "definition": "module added so the worker revalidates an approved issue against the current default branch before implementation: intent_revalidation.ts (#5690)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/intent_revalidation.ts"
+  ],
+  "sweptAt": "0bb07e1733576cef8797ff1de7e0c67ea88ddee9"
+}

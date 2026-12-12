@@ -1346,9 +1346,15 @@ Before an agent invocation in a checkout, a quality-gate run or a
 discrimination `cargo`/`deno`, the worker reads the same monitor
 with the cache skipped (`check({ force: true })`) and parks the step when the
 host is below the floor or, where the trim is refused, short of the floor
-plus the 25 GB headroom. The headroom park applies only to a checkout that
+plus the cargo headroom (25 GB minimum, raised by a larger measured target
+cache). The headroom park applies only to a checkout that
 holds a cargo project, because only cargo writes to the ephemeral cargo root;
-a Deno-only checkout is parked only below the floor (Issue #4413). The park is
+a Deno-only checkout is parked only below the floor (Issue #4413). The
+issue-run quality gate runs no cargo build of its own (cargo runs in the
+pre-push gate and in CI), so a headroom-only shortfall with the host above its
+floor does not park it: the gate runs, records a skipped `cargo builds` stage
+reading `cargo builds wait for CI` on the run-stats comment, and the PR is
+raised with CI as the cargo gate (Issue #5739). The park is
 infrastructure: the reason carries
 `Parked as infrastructure (Issue #4360)`, it is not a security-fix
 gate verdict, and it does not earn `failed-once`. It keeps the `disk-full`
@@ -1366,11 +1372,11 @@ execute-phase park released as `host_disk` (Issue #5077) is not one either
 `Read-only file system`
 /`os error 30` failure is classified the same way. While an agent, `cargo`
 or `deno` is running, polling stops the child only when the host crosses the
-floor. The 25 GB is admission headroom that the running work may consume;
+floor. This is admission headroom that the running work may consume;
 requiring it afresh on every poll killed admitted agents at 66.4 GB free on
 a host with a 46 GB floor (Issue #4390). The next build step still needs the
 admission budget, less what the checkout's own target directories already
-hold (capped at the 25 GB, so the floor is never relaxed): its build is
+hold (capped at the checkout's headroom, so the floor is never relaxed): its build is
 incremental, and a run that was admitted and built is not refused a later
 step for the space its own build used (Issue #4423). Active polling does not
 prune other checkouts.
@@ -1385,8 +1391,12 @@ failure category (display `host-disk`), so the claim release logs
 handover note, so the next claim resumes it. The run is not retried in-process
 and charges no attempt. As with the park described above, it keeps the
 `disk-full` class, is not code-fixable, and earns no `failed-once` or escalating
-cooldown. Other steps that park (quality gate, security-fix discrimination,
-merge fast checks) still report `internal_error` with the park note. The
+cooldown. A quality-gate park below the floor, or a quality-fix agent the
+host-disk guard stops, is released the same way (Issue #5739): the agent has
+already produced the work, so it is kept on the issue branch rather than lost
+to an `internal_error` failure. Other steps that park (security-fix
+discrimination, merge fast checks) still report `internal_error` with the
+park note. The
 exception is a PR merge-conflict agent run, the resolution run or a gate-repair
 round inside the merge fast checks: its attempt is withdrawn without being
 charged and the conflict drain stops for that pass (Issue #5626).
@@ -1415,7 +1425,9 @@ persists past the wait, or that the reservations do not explain, parks or ends
 the launch as above. Cargo
 admission subtracts the reserved bytes not yet consumed from the free space it
 tests against the floor plus headroom, so the worker and the babysitter admit
-against one budget.
+against one budget. Production worker cargo holds use this same ledger and
+admission lock (Issue #5797); they reserve headroom but never excuse a dip below
+the floor.
 
 A recognised host-disk failure is released with its original cause and is
 not retried in-process: repeating the agent invocation cannot replenish the
@@ -1563,9 +1575,17 @@ disk. So before any decision that could destroy a work volume, the launchers
 ask `reclaim-host-caches` to remove the caches that are safe to regenerate,
 oldest first.
 
+It runs on every launch, whatever the free space (Issue #5744). Waiting for a
+host to run short let caches pile up between crises, and by the time the
+reclaim acted the runs were already parking. On a host with room the command
+runs only its **routine sweep**: it removes caches idle longer than
+`host_cache_reclaim_routine_age_hours` (168, a week, by default), under every
+guard below. On a host that is short it first removes what the target needs,
+then goes on with any caches past the routine age.
+
 ```mermaid
 flowchart TD
-    B{"host below its<br/>claiming floor?"} -->|"no"| N["nothing reclaimed"]
+    B{"host short of floor<br/>plus headroom?"} -->|"no, every launch"| R["routine sweep:<br/>caches idle past<br/>the routine age"]
     B -->|"yes, once per launch"| C["reclaim-host-caches<br/>removes stale caches,<br/>oldest first"]
     C --> F{"floor still<br/>not met?"}
     F -->|"no"| OK["host recovered —<br/>no work volume touched"]
@@ -1579,7 +1599,9 @@ flowchart TD
 - it carries a `CACHEDIR.TAG` whose first line is the standard signature,
   `Signature: 8a477f597d28d172789f06886806bc55`, which build tools write into
   their output directories;
-- it is older than `host_cache_reclaim_min_age_hours` (24 by default);
+- it is older than `host_cache_reclaim_min_age_hours` (24 by default), or, on
+  a host that is not short, older than `host_cache_reclaim_routine_age_hours`
+  (168 by default);
 - no running process names a path inside it. On macOS and Linux the check
   reads each process's command line (`ps`) and, from `lsof`, the files each
   process has as its working directory (`cwd`) and program text (`txt`), plus
@@ -1601,18 +1623,23 @@ install it (for example `apt install lsof` or `dnf install lsof`) to let the
 reclaim run.
 
 The reclaim runs on any launch where the host is short of the claiming floor
-plus the 25 GB cargo build headroom, not only below the floor (Issue #4540).
+plus the cargo build headroom, not only below the floor (Issue #4540). The
+minimum is 25 GB; a larger target-cache high water recorded in the host log
+directory raises it (Issue #5797).
 In that band the worker defers build-capable issues in a cargo repository
 (see the ephemeral root's budget below); grill-me can continue with restricted
 discussion tools. Stale caches are cleared there too.
-Candidates go oldest first. The launchers pass the filesystem used by their
+Candidates go oldest first. After sizing a candidate, reclaim refreshes the
+process table and rechecks the cache tag, age, protected paths and path safety.
+A cache that became active is retained; an unavailable process recheck stops
+removal and reports a failure. The launchers pass the filesystem used by their
 disk gate as `--disk-path`; after each removal the command measures that
 filesystem again. Removed cache sizes remain an estimate, separate from
 observed host free space. When deletion returns no host blocks, the command
 continues through eligible caches. If the measurement fails, it stops removing
 caches and reports the failure. The reclaim stops once the host has the
 claiming floor plus the larger of `host_cache_reclaim_headroom_gb` (10 by
-default) and the 25 GB cargo build headroom free. Volume recreation still
+default) and the largest recorded cargo build headroom (at least 25 GB) free. Volume recreation still
 weighs the floor alone.
 
 The roots include world-writable scratch directories, where another account
@@ -1633,9 +1660,16 @@ timeout, or a tree over the walk's entry budget) is reported as `unmeasured`.
 
 **Where it looks.** `~/src`, `/tmp`, `/private/tmp` and `$TMPDIR`, plus any
 absolute directories listed in `host_cache_reclaim_roots`. The launcher's own
-checkout is passed to the command as a protected path.
+checkout is passed to the command as a protected path. The walk goes six
+levels below each root (Issue #5744), so it reaches an agent worktree's build
+output, `~/src/<repo>/.claude/worktrees/<name>/target`, which sits five levels
+down and was missed by the old four-level walk. It never descends into a
+tagged directory, and it never descends into a hidden directory other than
+`.claude`: `.git`, `.cache` and `.venv` hold tool state, not cargo output,
+and one data cache can hold hundreds of thousands of directories. A hidden
+directory is still checked for a tag itself.
 
-The four keys live in the host's one `.config.json` (see the host-disk keys in
+The five keys live in the host's one `.config.json` (see the host-disk keys in
 [CONFIGURATION.md](CONFIGURATION.md)). The launchers pass the checkout as
 `--base-dir`, and the command resolves the file exactly as
 `container-launch-plan` does: `CONFIG_FILE`, else its alias `CONFIG_PATH`, else
@@ -1647,16 +1681,20 @@ false` in the moved file switches the reclaim off:
 |---|---|---|
 | `host_cache_reclaim_enabled` | `true` | `false` switches the reclaim off. No environment variable overrides it. |
 | `host_cache_reclaim_min_age_hours` | `24` | A cache must be at least this old to be removed. |
-| `host_cache_reclaim_headroom_gb` | `10` | Free space to reach beyond the claiming floor before the reclaim stops. The 25 GB cargo build headroom applies when it is larger (Issue #4540). |
+| `host_cache_reclaim_routine_age_hours` | `168` | The routine sweep removes a cache idle at least this long on every launch, whatever the free space (Issue #5744). |
+| `host_cache_reclaim_headroom_gb` | `10` | Free space to reach beyond the claiming floor before the reclaim stops. The cargo build headroom (at least 25 GB, raised by persisted measurements) applies when it is larger (Issues #4540, #5797). |
 | `host_cache_reclaim_roots` | none | Extra absolute directories to search, in addition to the locations above. |
 
 **What the log says.** Every line the command prints goes to stderr and to
 `run_core.log`:
 
 - `[HOST_CACHE_RECLAIM] removed <path> (<size>, idle <h> h)` — one per directory
-  removed;
+  removed; the routine sweep's removals end `, routine sweep)`;
 - `[HOST_CACHE_RECLAIM] skipped <path>: <reason>` — a candidate the command
-  kept, and why;
+  kept, and why. Only on a launch that was short: a routine-only sweep runs
+  every launch and does not list the caches it kept;
+- `[HOST_CACHE_RECLAIM] nothing to do: …` — a host with room whose routine
+  sweep found no cache idle long enough;
 - `[HOST_CACHE_RECLAIM] removed cache contents <size>; est. free <size> vs floor <size>`
   — removed file sizes, explicitly separate from measured host recovery;
 - `[HOST_CACHE_RECLAIM] observed host free …` — the before/after host readings
@@ -1918,16 +1956,75 @@ build artefacts.
 - **The root has a budget (Issues #3178, #4326, #4360).** The layer is
   released at every relaunch, but **within** a launch every byte written there
   is real host disk. Before a maintenance build, the host must have its floor
-  **plus 25 GB of headroom** free where the trim is refused. Before each new
+  **plus the measured cargo headroom (at least 25 GB)** free where the trim is refused. Before each new
   agent, quality or discrimination step, the same holds in a
   checkout that holds a cargo project; a checkout with no cargo project is
   held to the floor only, and nothing is pruned for its step (Issue #4413).
   The cargo checkout's own target directories count towards the headroom for
-  such a step, up to the 25 GB (Issue #4423); a maintenance build gets no
-  such credit.
+  such a step, up to the checkout's headroom (Issue #4423); a maintenance build gets no
+  such credit. The issue-run quality gate, which builds no cargo itself, is
+  parked only below the floor (Issue #5739).
+  Each admitted cargo build holds its checkout's headroom through a per-caller
+  hold. An agent run holds it until the run ends; the milestone sweep's merge
+  verification holds it until the repository's pass ends; the issue run's
+  pre-cut sync holds it until the sync ends; a PR merge-conflict resolution's
+  pre-push cargo checks hold it from admission until the checks pass, fail or
+  are refused, across repair rounds; and the security-fix discrimination's
+  cargo tests hold it until the discrimination run ends. A nested agent run in
+  the same checkout (for example a conflict-repair agent inside one of those
+  builds) takes its own hold and releases only that one, so the outer build's
+  hold lasts until the outer build ends. A run whose admission took no hold
+  releases nothing. The issue-run quality gate builds no cargo and takes no
+  hold. Every cargo admission in the same worker process subtracts the
+  headroom other checkouts hold, so concurrent lanes in one worker cannot each
+  be admitted against the same free space, whichever started first. Production
+  also publishes each invocation's hold into the existing
+  `host-disk-reservations` directory in the mounted host log directory.
+  Worker and babysitter admissions serialise the read/admit/write transaction
+  with `admission.lock`; a busy transaction defers a new start locally. Other
+  workers subtract those holds and protect their
+  checkout caches; babysitter starts count them alongside repair reservations.
+  Only babysitter reservations receive consumption credit or can explain a
+  below-floor dip; an unexplained free-space drop never shrinks worker holds.
+  Normal completion
+  removes the invocation's own record; a crashed worker's record expires after
+  24 hours, conservatively deferring work meanwhile. The hold is taken provisionally before
+  the admission is decided and is dropped as soon as the admission refuses; a
+  concurrent admission checked in that window counts it, which errs towards
+  deferring (Issue #5797). Holds are re-read after the cache root is listed
+  and again before each removal, so a lane admitted mid-check is never pruned
+  and its headroom is counted; a lane admitted while its own cache is being
+  removed waits for that removal to finish (Issue #5797). The removal loop
+  also rechecks recent writes before removing an idle target.
+  Before releasing a production agent or maintenance build hold, the worker
+  measures the target cache that
+  checkout's build left and logs it (`cargo build in <checkout> left <n> GB in
+  its target cache`, or `unavailable` with the cause when the cache root cannot
+  be read, never 0 GB). A repository whose build left more than 25 GB needs that
+  much headroom from then on, in every lane and in the shared clone the scan
+  reads (the repository's headroom: 25 GB, or its measured footprint if larger,
+  keyed by the checkout path's final segment; disposable discrimination
+  checkouts use their source repository), for its own admission, its hold and the issue scan's
+  dry run, so a build that outgrew the default is not started again on
+  the same space and the scan defers it locally. The largest figure is kept
+  in `<host log directory>/cargo-build-footprints-v1.json`, so it survives
+  restarts and is shared with the host reclaim command and babysitter. Updates
+  use the existing file lock and atomic writer. The launcher reclaim uses the
+  largest persisted repository reading; babysitter cargo repairs use their
+  largest persisted reading plus their container footprint (their disposable
+  clone name does not identify a repository). A high water has
+  no automatic expiry: a smaller later build does not erase the larger observed
+  requirement. Admission names its age and says current growth is unmeasured.
+  Existing cache bytes still count towards headroom, capped at the requirement;
+  this credit can permit an incremental step (Issue #5797).
+  These are retained target-cache bytes, not a measurement of total host growth
+  or transient peak usage. Measurement-in-progress and unavailable states are
+  logged explicitly; an unreadable persistent record fails admission loudly.
   Short of the headroom, other checkouts' target directories are pruned,
-  largest first, skipping any written to in the last 20 minutes and the
-  building checkout's own incremental cache. The report separates own, recent
+  largest first, skipping any written to in the last 20 minutes, any whose
+  checkout holds headroom (its agent run is live, however long ago the cache
+  was last written; Issue #5797) and the building checkout's own incremental
+  cache. The report separates own, recent
   sibling and idle sibling cache sizes. A missing cache root is empty; other
   read errors remain visible. Dry runs explicitly report that no files were
   removed, and deleted guest bytes are labelled reusable inside the guest,
@@ -2033,7 +2130,10 @@ caches 0.6 GB · other 0.2 GB
   refresh starts and the detail and floor-trip log say nothing about the root. Forced build probes cannot bypass the refresh throttle: there is
   one walk in flight, followed by a quiet sample interval (60 s by default).
   While it runs, the detail says `refresh in progress` and labels any earlier
-  figure as `last measured`. The next probing check after completion names
+  figure as `last measured` with its age, and says growth since then is not
+  measured yet, so a figure from the start of the cycle (often 0.0 GB just
+  after the release) is not read as the current size (Issue #5797). The next
+  probing check after completion names
   the new figure, or `unknown` with the cause if the refresh failed. Where
   the trim is honoured the work-volume line is unchanged.
 

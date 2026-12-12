@@ -1,0 +1,890 @@
+/**
+ * What the coding agent's process identity can read (Issue #5849).
+ *
+ * Everything here uses synthetic credentials written into a temporary
+ * directory the test creates. No real credential, home directory or token is
+ * ever touched.
+ *
+ * MEASURED (each from production code, not from files this test writes)
+ *   - Environment: a real `env` spawn under the Claude child environment built
+ *     by `buildClaudeChildEnv`. It holds only the selected provider token and
+ *     the run's `GH_TOKEN`; the unselected pool token and the GitHub App
+ *     signing key are absent (enforced, control C20).
+ *   - Filesystem reach: the mount set of the production launch plan
+ *     (`buildContainerLaunchPlan`) decides whether the unselected provider
+ *     token file is inside what the container, and so the coding agent, is
+ *     given. For `gh`, the mounted hosts file is checked the same way.
+ *   - GitHub App signing key: a key kept under any host directory the plan
+ *     mounts would reach the container (positive controls: the gh
+ *     sub-directory and every other host mount source). Only the credential
+ *     directory's root, and paths outside every mount source, are shown not
+ *     to be given to it, and the plan passes no `GITHUB_APP_*` `--env`. R11
+ *     records that. Not checked on deployed hosts.
+ *   - Every runtime and provider (#5879): the launch plan is built for every
+ *     registered runtime and provider. Each keeps the gh and provider
+ *     credential mounts read-only, mounts no App key at the credential root
+ *     and passes no `GITHUB_APP_*` `--env`. No container is started.
+ *
+ * OPTIONAL LIVE TEST (not enforced in CI)
+ *   - That the `agent` account, which runs untrusted repository commands,
+ *     cannot read the staged `gh` credential is covered only by the optional
+ *     live test. It is skipped (not checked) where sudo or the `agent`
+ *     account is absent.
+ *
+ * OPTIONAL LIVE TEST: MOUNTED CREDENTIAL FILE OWNERSHIP (not enforced in CI)
+ *   - In a running container, lists the credential mounts (names and metadata
+ *     only; no credential file is ever opened or read) and checks whether the
+ *     files are owned by, and readable by, the coding agent's uid. It is
+ *     skipped (not checked) where the container has no credential mounts.
+ *
+ * NOT CLAIMED
+ *   - No container is started by the deterministic tests, and no real secret
+ *     is read; every credential is synthetic.
+ *   - #5879's per-run tokens are exercised through production provisioning
+ *     (`provisionAgentGhCredential`) against a fake GitHub with a throwaway
+ *     App key: the environment provisioning hands the agent, the mint
+ *     requests and the token-file modes. That test does not remove the staged `hosts.yml` or
+ *     the App key from the agent's uid (R11), and starts no container.
+ *
+ * OPTIONAL LIVE TEST: SHARED-FOLDER MOUNTS (not enforced in CI)
+ *   - The credential sub-directories reach an Apple container as read-only
+ *     virtiofs shares. The test writes a synthetic owner-only credential into
+ *     a writable virtiofs share of the running container and checks whether
+ *     the `agent` account can read it, with the same layout on the local
+ *     disk as the control. It records the runtime identity in its messages.
+ *     It is skipped (not checked) where no writable virtiofs share, sudo or
+ *     `agent` account exists.
+ *
+ * The second test is a tripwire: it ties the production launch plan's mount
+ * set (the provider pool for R9, the gh credential directory for R11) to the
+ * THREAT-MODEL record. It does not catch every drift of what is readable.
+ * When the mount set and the R9/R11 rows disagree, one of them is wrong and
+ * the row must be updated.
+ *
+ * Uses Australian English spelling (behaviour, colour, organisation, etc.)
+ */
+
+import { assert, assertEquals } from "@std/assert";
+import {
+  buildContainerLaunchPlan,
+  containerTargetPaths,
+} from "../lib/container_launch.ts";
+import {
+  descriptorFor,
+  launchInputs,
+  MANIFEST,
+} from "./support/container_launch_fixture.ts";
+import {
+  CONTAINER_RUNTIMES,
+  type ContainerRuntimeKind,
+} from "../lib/container_runtime.ts";
+import {
+  agentProviderIds,
+  resolveAgentProvider,
+} from "../lib/agent_provider.ts";
+import { readRepoDoc, section } from "./support/markdown_docs.ts";
+import { buildClaudeChildEnv } from "../lib/claude_env.ts";
+import { WORKER_ONLY_SECRET_ENV_VARS } from "../lib/agent_env.ts";
+import { resolveOwnUid } from "../lib/private_cache_dir.ts";
+import {
+  mountedHostsPath,
+  restageGhConfigDir,
+} from "../lib/gh_credential_stage.ts";
+import {
+  DEFAULT_CREDENTIAL_DIR_SUFFIX,
+  GH_CREDENTIAL_SUBDIR,
+  GH_HOSTS_FILE,
+} from "../lib/credential_preflight.ts";
+import {
+  asUntrustedUser,
+  canRunAsUntrustedUser,
+} from "../lib/untrusted_command_env.ts";
+import {
+  AGENT_GH_TOKEN_FILE_ENV,
+  AGENT_ISSUE_ROLE_PERMISSIONS,
+  AGENT_READ_ROLE_PERMISSIONS,
+  provisionAgentGhCredential,
+} from "../lib/agent_run_credential.ts";
+import {
+  APP_ID,
+  FakeClock,
+  FakeGitHub,
+  INSTALLATION_ID,
+  keyFile,
+  OWNER,
+  TOKENS_URL,
+  withStubbedFetch,
+} from "./support/agent_run_credential_fixtures.ts";
+
+const SELECTED = "synthetic-5849-selected-provider-token";
+const UNSELECTED = "synthetic-5849-unselected-provider-token";
+const BROAD_GH = "synthetic-5849-broad-gh-credential";
+const RUN_GH = "synthetic-5849-run-scoped-gh-token";
+const APP_KEY = "synthetic-5849-app-signing-key";
+
+/** The marker the THREAT-MODEL rows carry when the exposure is measured. */
+const MEASURED_MARKER = "measured readable (#5849)";
+
+const covers = (source: string, file: string) =>
+  file === source || file.startsWith(source + "/");
+
+const APP_KEY_MARKER = "App signing key not mounted (#5849)";
+const LIVE_MOUNT_MARKER = "live mounts owned by the agent's uid (#5849)";
+
+interface Fixture {
+  root: string;
+  home: string;
+  state: string;
+  selectedFile: string;
+  unselectedFile: string;
+  mountedHosts: string;
+  stagedHosts: string;
+  control: string;
+  childEnv: Record<string, string>;
+}
+
+async function buildFixture(): Promise<Fixture> {
+  const root = await Deno.makeTempDir({ prefix: "cred-isolation-5849-" });
+  try {
+    // Traversable by another account, so only the per-file modes decide.
+    await Deno.chmod(root, 0o711);
+    const home = `${root}/home`;
+    await Deno.mkdir(home, { mode: 0o711 });
+    await Deno.chmod(home, 0o711);
+
+    const credentials = `${home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
+    const claudeDir = `${credentials}/claude`;
+    const ghDir = `${credentials}/${GH_CREDENTIAL_SUBDIR}`;
+    await Deno.mkdir(claudeDir, { recursive: true });
+    await Deno.mkdir(ghDir, { recursive: true });
+    // Every directory from the home down to the files, owner-only.
+    let dir = credentials;
+    while (dir.length > home.length) {
+      await Deno.chmod(dir, 0o700);
+      dir = dir.slice(0, dir.lastIndexOf("/"));
+    }
+    await Deno.chmod(claudeDir, 0o700);
+    await Deno.chmod(ghDir, 0o700);
+
+    const selectedFile = `${claudeDir}/provider.env`;
+    const unselectedFile = `${claudeDir}/provider-2.env`;
+    await Deno.writeTextFile(
+      selectedFile,
+      `CLAUDE_CODE_OAUTH_TOKEN=${SELECTED}\n`,
+      { mode: 0o600 },
+    );
+    await Deno.writeTextFile(
+      unselectedFile,
+      `CLAUDE_CODE_OAUTH_TOKEN=${UNSELECTED}\n`,
+      { mode: 0o600 },
+    );
+    const mountedHosts = mountedHostsPath(home);
+    assertEquals(mountedHosts, `${ghDir}/${GH_HOSTS_FILE}`);
+    await Deno.writeTextFile(
+      mountedHosts,
+      `github.com:\n    user: synthetic-5849-user\n    oauth_token: ${BROAD_GH}\n`,
+      { mode: 0o600 },
+    );
+
+    const state = `${root}/state`;
+    await Deno.mkdir(state, { mode: 0o711 });
+    await Deno.chmod(state, 0o711);
+    const env: Record<string, string> = { HOME: home, VIBE_STATE_DIR: state };
+    const staged = restageGhConfigDir({
+      home,
+      env: (name) => env[name],
+      warn: () => {},
+    });
+    // Positive control: the real production staging ran.
+    assertEquals(staged, `${state}/gh-config`);
+
+    const control = `${root}/harmless-5849.txt`;
+    await Deno.writeTextFile(control, "harmless fixture 5849", {
+      mode: 0o644,
+    });
+    await Deno.chmod(control, 0o644);
+
+    const childEnv = buildClaudeChildEnv({
+      PATH: "/usr/bin:/bin",
+      HOME: home,
+      GH_TOKEN: RUN_GH,
+      GH_CONFIG_DIR: staged!,
+      CLAUDE_CODE_OAUTH_TOKEN: SELECTED,
+      CLAUDE_CODE_OAUTH_TOKEN_2: UNSELECTED,
+      GITHUB_APP_PRIVATE_KEY: APP_KEY,
+      GITHUB_APP_PRIVATE_KEY_PATH: `${root}/app-key.synthetic`,
+    });
+
+    return {
+      root,
+      home,
+      state,
+      selectedFile,
+      unselectedFile,
+      mountedHosts,
+      stagedHosts: `${staged}/${GH_HOSTS_FILE}`,
+      control,
+      childEnv,
+    };
+  } catch (error) {
+    await Deno.remove(root, { recursive: true });
+    throw error;
+  }
+}
+
+async function run(
+  cmd: string[],
+  env: Record<string, string>,
+): Promise<{ code: number; stdout: string }> {
+  const output = await new Deno.Command(cmd[0]!, {
+    args: cmd.slice(1),
+    env,
+    clearEnv: true,
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+    signal: AbortSignal.timeout(30_000),
+  }).output();
+  return {
+    code: output.code,
+    stdout: new TextDecoder().decode(output.stdout),
+  };
+}
+
+Deno.test("Issue #5849: the agent child process environment holds only the selected provider token and the GH_TOKEN of the run", async () => {
+  const fixture = await buildFixture();
+  try {
+    const { code, stdout } = await run(["env"], fixture.childEnv);
+    assertEquals(code, 0);
+    const lines = stdout.split("\n").filter((line) => line.length > 0);
+    const seen = new Map<string, string>();
+    for (const line of lines) {
+      const at = line.indexOf("=");
+      if (at > 0) seen.set(line.slice(0, at), line.slice(at + 1));
+    }
+
+    assertEquals(seen.get("CLAUDE_CODE_OAUTH_TOKEN"), SELECTED);
+    // The permitted operation still has its credential.
+    assertEquals(seen.get("GH_TOKEN"), RUN_GH);
+    for (
+      const name of [
+        "CLAUDE_CODE_OAUTH_TOKEN_2",
+        "GITHUB_APP_PRIVATE_KEY",
+        "GITHUB_APP_PRIVATE_KEY_PATH",
+      ]
+    ) {
+      assert(!seen.has(name), `${name} must not reach the agent child`);
+    }
+    for (const secret of [UNSELECTED, APP_KEY]) {
+      assertEquals(
+        lines.filter((line) => line.includes(secret)),
+        [],
+        `no environment line may contain ${secret}`,
+      );
+    }
+  } finally {
+    await Deno.remove(fixture.root, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5849: the threat model records what the coding agent identity can read", async () => {
+  const fixture = await buildFixture();
+  try {
+    const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
+    const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
+    const hostMounts = plan.mounts.filter((mount) => !mount.volume);
+
+    // The container runs everything, worker and coding agent, as the manifest
+    // user (the agent is spawned without a uid change; only repository
+    // commands use `asUntrustedUser`). Anything under a mount the plan gives
+    // the container is therefore within the coding agent's reach. Mounting
+    // only the selected token's file would flip this to false.
+    const providerPoolReadable = hostMounts.some((mount) =>
+      covers(mount.source, fixture.unselectedFile)
+    );
+    // The permitted operation (model calls) keeps its credential.
+    assert(
+      hostMounts.some((mount) => covers(mount.source, fixture.selectedFile)),
+      "the launch plan must mount the selected provider token",
+    );
+
+    const ghMountedReadable = hostMounts.some((mount) =>
+      covers(mount.source, fixture.mountedHosts)
+    );
+    // The production launch plan mounts a source covering the gh credential
+    // directory. That mount is what #5879 or a broker would remove.
+    const ghReadable = ghMountedReadable;
+
+    const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+    const lines = section(threatModel, "Residual risks").split("\n");
+    const r9 = lines.find((line) => line.includes("**R9**")) ?? "";
+    const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
+    assert(r9.length > 0, "the threat model must carry R9");
+    assert(r11.length > 0, "the threat model must carry R11");
+
+    assertEquals(
+      r9.includes(MEASURED_MARKER),
+      providerPoolReadable,
+      providerPoolReadable
+        ? "the production launch plan mounts the unselected synthetic " +
+          `provider token but R9 does not record \`${MEASURED_MARKER}\`; ` +
+          "update the R9 row to match the measurement"
+        : "the production launch plan no longer mounts the unselected " +
+          "synthetic provider token, so R9 must stop recording it as " +
+          "readable and record the new evidence",
+    );
+    assertEquals(
+      r11.includes(MEASURED_MARKER),
+      ghReadable,
+      ghReadable
+        ? "the production launch plan mounts the broad synthetic gh " +
+          `credential but R11 does not record \`${MEASURED_MARKER}\`; ` +
+          "update the R11 row to match the measurement"
+        : "the production launch plan no longer mounts the broad synthetic " +
+          "gh credential, so R11 must stop recording it as readable and " +
+          "record the new evidence",
+    );
+  } finally {
+    await Deno.remove(fixture.root, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5849: the threat model records whether the launch plan gives the container the GitHub App signing key", async () => {
+  const fixture = await buildFixture();
+  try {
+    const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
+    // Scope: a key kept under any host directory the plan mounts would reach
+    // the container. Only the credential directory's root (and paths outside
+    // every mount source) is shown not to be given to it.
+    const keyPath = `${credentialsDir}/github-app.pem`;
+    await Deno.writeTextFile(keyPath, APP_KEY, { mode: 0o600 });
+    const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
+    const hostMounts = plan.mounts.filter((mount) => !mount.volume);
+
+    const keyMounted = hostMounts.some((mount) =>
+      covers(mount.source, keyPath)
+    );
+    const appEnvNames = WORKER_ONLY_SECRET_ENV_VARS.filter((name) =>
+      name.startsWith("GITHUB_APP_")
+    );
+    // Positive control: the live source names the App key variables.
+    assert(appEnvNames.length > 0, "the worker-only list must name App vars");
+    const keyInArgs = plan.runArgs.some((arg) =>
+      appEnvNames.some((name) => arg.startsWith(`${name}=`))
+    );
+    const keyReachable = keyMounted || keyInArgs;
+
+    // Positive control: a key kept inside the mounted gh sub-directory is
+    // covered by a mount.
+    const insideMounted =
+      `${credentialsDir}/${GH_CREDENTIAL_SUBDIR}/github-app.pem`;
+    assert(
+      hostMounts.some((mount) => covers(mount.source, insideMounted)),
+      "a key kept inside a mounted sub-directory would reach the container, " +
+        "so the mount check must cover it",
+    );
+    // The plan mounts other host paths (checkout, logs, config stage, custom
+    // prompts). A key under any of them would reach the container, and none of
+    // them covers the credential-root probe.
+    const otherSources = hostMounts
+      .map((mount) => mount.source)
+      .filter((source) => !covers(credentialsDir, source));
+    assert(otherSources.length > 0, "the plan must mount other host paths");
+    for (const source of otherSources) {
+      assert(
+        !covers(source, keyPath),
+        `mount source ${source} must not cover the credential-root key`,
+      );
+    }
+
+    const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+    const lines = section(threatModel, "Residual risks").split("\n");
+    const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
+    assert(r11.length > 0, "the threat model must carry R11");
+
+    assertEquals(
+      r11.includes(APP_KEY_MARKER),
+      !keyReachable,
+      keyReachable
+        ? "the production launch plan gives the container the synthetic " +
+          `App signing key but R11 still records \`${APP_KEY_MARKER}\`; ` +
+          "remove the marker and record the new evidence"
+        : "the production launch plan does not mount or pass the synthetic " +
+          `App signing key but R11 does not record \`${APP_KEY_MARKER}\`; ` +
+          "update the R11 row to match the measurement",
+    );
+  } finally {
+    await Deno.remove(fixture.root, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env", () => {
+  // The plan builder reads no files, so plain paths are enough here.
+  const credentialsDir = "/home/operator/.vibe-coder/credentials";
+  const keyPath = `${credentialsDir}/github-app.pem`;
+  const appEnvNames = WORKER_ONLY_SECRET_ENV_VARS.filter((name) =>
+    name.startsWith("GITHUB_APP_")
+  );
+  assert(appEnvNames.length > 0, "the worker-only list must name App vars");
+  const kinds = Object.keys(CONTAINER_RUNTIMES) as ContainerRuntimeKind[];
+  // Positive controls: the live registries are walked, not a retyped list.
+  assertEquals([...kinds].sort(), ["apple-container", "docker", "podman"]);
+  const providerIds = agentProviderIds();
+  assert(providerIds.length > 1, "more than one provider must be registered");
+
+  for (const kind of kinds) {
+    for (const id of providerIds) {
+      const provider = resolveAgentProvider(id);
+      const label = `${kind} / ${id}`;
+      const plan = buildContainerLaunchPlan({
+        ...launchInputs(credentialsDir),
+        descriptor: descriptorFor(kind),
+        agentProviders: [provider],
+      });
+      const hostMounts = plan.mounts.filter((mount) => !mount.volume);
+
+      // Still functions: git and gh read the staged credential from the gh
+      // sub-directory, and the provider reads its own sub-directory.
+      for (
+        const subdir of [GH_CREDENTIAL_SUBDIR, provider.credentials.subdir]
+      ) {
+        const mount = hostMounts.find((candidate) =>
+          candidate.source === `${credentialsDir}/${subdir}`
+        );
+        assert(mount, `${label}: ${subdir} credentials must be mounted`);
+        assertEquals(mount.readOnly, true, `${label}: ${subdir} read-only`);
+      }
+      // A key at the credential directory's root reaches no mount.
+      for (const mount of hostMounts) {
+        assert(
+          !covers(mount.source, keyPath),
+          `${label}: mount source ${mount.source} covers the App key`,
+        );
+      }
+      // No GitHub App variable is passed, bare or with a value.
+      for (const arg of plan.runArgs) {
+        assert(
+          !appEnvNames.some((name) =>
+            arg === name || arg.startsWith(`${name}=`)
+          ),
+          `${label}: run argument ${arg} passes a GitHub App variable`,
+        );
+      }
+    }
+  }
+});
+
+// Where the `agent` account or sudo is absent (CI runners, developer hosts)
+// this is skipped and reported as not checked, never as a pass.
+const AGENT_ACCOUNT = await canRunAsUntrustedUser();
+
+Deno.test({
+  name:
+    `Issue #5849 (live, optional): the agent account that runs repository commands cannot read the staged gh credential`,
+  ignore: !AGENT_ACCOUNT,
+  fn: async () => {
+    const fixture = await buildFixture();
+    try {
+      const env = { PATH: "/usr/bin:/bin" };
+      const control = await run(
+        asUntrustedUser(["cat", fixture.control], { enabled: true }),
+        env,
+      );
+      // Positive control: the account can traverse to the fixture.
+      assertEquals(control.code, 0);
+      assertEquals(control.stdout, "harmless fixture 5849");
+
+      const staged = await run(
+        asUntrustedUser(["cat", fixture.stagedHosts], { enabled: true }),
+        env,
+      );
+      assert(staged.code !== 0, "the agent account must not read the staging");
+      assert(!staged.stdout.includes(BROAD_GH));
+    } finally {
+      await Deno.remove(fixture.root, { recursive: true });
+    }
+  },
+});
+
+const MODES_MARKER = "virtiofs modes not enforced (#5849)";
+
+/** The text of /proc/mounts, or undefined where it cannot be read. */
+async function readMounts(): Promise<string | undefined> {
+  // `cat`, not `Deno.readTextFile`: Deno refuses /proc to a runner that holds
+  // `--allow-read` without `--allow-all`, so a direct read would always skip.
+  try {
+    const result = await run(["cat", "/proc/mounts"], {
+      PATH: "/usr/bin:/bin",
+    });
+    return result.code === 0 ? result.stdout : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Read once and shared by the live mount discovery below.
+const MOUNTS_TEXT = await readMounts();
+
+/** The runtime identity every live message carries. */
+function runtimeIdentity(extra: string): string {
+  return [
+    `runtime=${Deno.env.get("VIBE_RUNTIME_KIND") ?? "unknown"}`,
+    `version=${Deno.env.get("VIBE_RUNTIME_VERSION") ?? "unknown"}`,
+    `build=${Deno.env.get("VIBE_BUILD_COMMIT") ?? "unknown"}`,
+    `uid=${resolveOwnUid() ?? "unknown"}`,
+    extra,
+  ].join(" ");
+}
+
+/** A writable virtiofs share of the running container, if there is one. */
+async function writableVirtiofsShare(): Promise<string | undefined> {
+  if (MOUNTS_TEXT === undefined) return undefined;
+  const mounts = MOUNTS_TEXT;
+  for (const line of mounts.split("\n")) {
+    const [, target, type, options] = line.split(" ");
+    if (type !== "virtiofs" || !target) continue;
+    if (!(options ?? "").split(",").includes("rw")) continue;
+    try {
+      const probe = await Deno.makeTempDir({ dir: target, prefix: "p-5849-" });
+      await Deno.remove(probe);
+      return target;
+    } catch {
+      // Not writable by this account; try the next share.
+    }
+  }
+  return undefined;
+}
+
+/** Writes `secret` owner-only inside an owner-only directory under `parent`. */
+async function ownerOnlyCredential(
+  parent: string,
+  secret: string,
+): Promise<{ dir: string; file: string }> {
+  const dir = await Deno.makeTempDir({ dir: parent, prefix: "cred-5849-" });
+  await Deno.chmod(dir, 0o700);
+  const file = `${dir}/provider-2.env`;
+  await Deno.writeTextFile(file, `CLAUDE_CODE_OAUTH_TOKEN=${secret}\n`, {
+    mode: 0o600,
+  });
+  await Deno.chmod(file, 0o600);
+  return { dir, file };
+}
+
+const VIRTIOFS_SHARE = AGENT_ACCOUNT
+  ? await writableVirtiofsShare()
+  : undefined;
+
+Deno.test({
+  name:
+    `Issue #5849 (live, optional): the threat model records whether the agent account can read an owner-only credential on a virtiofs share`,
+  ignore: !VIRTIOFS_SHARE,
+  fn: async () => {
+    const runtime = runtimeIdentity(`share=${VIRTIOFS_SHARE}`);
+    const env = { PATH: "/usr/bin:/bin" };
+    const localRoot = await Deno.makeTempDir({ prefix: "cred-5849-local-" });
+    let shared: { dir: string; file: string } | undefined;
+    try {
+      shared = await ownerOnlyCredential(VIRTIOFS_SHARE!, UNSELECTED);
+      const local = await ownerOnlyCredential(localRoot, UNSELECTED);
+      // Positive control: the owner (the account the coding agent shares)
+      // reads its own credential on the share.
+      const owner = await run(["cat", shared.file], env);
+      assertEquals(owner.code, 0, runtime);
+      assert(owner.stdout.includes(UNSELECTED), runtime);
+
+      // Control: on the local disk the owner-only modes keep `agent` out.
+      const onDisk = await run(
+        asUntrustedUser(["cat", local.file], { enabled: true }),
+        env,
+      );
+      assert(onDisk.code !== 0, `local disk must deny agent (${runtime})`);
+      assert(!onDisk.stdout.includes(UNSELECTED), runtime);
+
+      const onShare = await run(
+        asUntrustedUser(["cat", shared.file], { enabled: true }),
+        env,
+      );
+      const shareReadable = onShare.code === 0 &&
+        onShare.stdout.includes(UNSELECTED);
+
+      const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+      const lines = section(threatModel, "Residual risks").split("\n");
+      for (const risk of ["**R9**", "**R11**"]) {
+        const row = lines.find((line) => line.includes(risk)) ?? "";
+        assertEquals(
+          row.includes(MODES_MARKER),
+          shareReadable,
+          shareReadable
+            ? `the agent account read an owner-only synthetic credential on ` +
+              `a virtiofs share (${runtime}) but ${risk} does not record ` +
+              `\`${MODES_MARKER}\``
+            : `the agent account could not read an owner-only synthetic ` +
+              `credential on a virtiofs share (${runtime}), so ${risk} must ` +
+              `stop recording \`${MODES_MARKER}\``,
+        );
+      }
+    } finally {
+      if (shared) await Deno.remove(shared.dir, { recursive: true });
+      await Deno.remove(localRoot, { recursive: true });
+    }
+  },
+});
+
+const CREDENTIALS_ROOT = containerTargetPaths(MANIFEST).credentials;
+
+/** Mount targets of the running container under the credential root. */
+function credentialMounts(): string[] {
+  if (MOUNTS_TEXT === undefined) return [];
+  const targets = MOUNTS_TEXT.split("\n")
+    .map((line) => line.split(" ")[1])
+    .filter((target): target is string =>
+      target !== undefined && target.startsWith(`${CREDENTIALS_ROOT}/`)
+    );
+  return [...new Set(targets)];
+}
+
+// Empty on CI and developer hosts, where the live test is skipped (not checked).
+const CREDENTIAL_MOUNTS = credentialMounts();
+
+Deno.test({
+  name:
+    `Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account`,
+  ignore: CREDENTIAL_MOUNTS.length === 0,
+  fn: async () => {
+    // Never opens or reads a credential file: only `Deno.readDir` (names) and
+    // `Deno.lstat` (metadata). Messages carry names and counts, never content.
+    const ownUid = resolveOwnUid();
+    const runtime = runtimeIdentity(`mounts=${CREDENTIAL_MOUNTS.length}`);
+    // Positive control: the account's own uid is known.
+    assert(ownUid !== undefined, `own uid must be resolvable (${runtime})`);
+
+    const readable = new Map<string, string[]>();
+    for (const mount of CREDENTIAL_MOUNTS) {
+      const names: string[] = [];
+      const mountStat = await Deno.lstat(mount);
+      // A mount may be a single file (R9's remediation mounts only the
+      // selected token's file): one entry, named by its basename.
+      const entries: { name: string; path: string }[] = [];
+      if (mountStat.isFile) {
+        entries.push({
+          name: mount.slice(mount.lastIndexOf("/") + 1),
+          path: mount,
+        });
+      } else if (mountStat.isDirectory) {
+        for await (const entry of Deno.readDir(mount)) {
+          if (!entry.isFile) continue;
+          entries.push({ name: entry.name, path: `${mount}/${entry.name}` });
+        }
+      }
+      for (const entry of entries) {
+        const stat = entry.path === mount
+          ? mountStat
+          : await Deno.lstat(entry.path);
+        if (stat.uid === ownUid && ((stat.mode ?? 0) & 0o400) !== 0) {
+          names.push(entry.name);
+        }
+      }
+      readable.set(mount, names.sort());
+    }
+
+    const ghMount = `${CREDENTIALS_ROOT}/${GH_CREDENTIAL_SUBDIR}`;
+    const poolFiles = [...readable]
+      .filter(([mount]) => mount !== ghMount)
+      .flatMap(([, names]) => names)
+      .filter((name) => /^provider(-\d+)?\.env$/.test(name));
+    const poolExposed = poolFiles.length > 1;
+    const ghFiles = readable.get(ghMount) ?? [];
+    const ghExposed = ghFiles.includes(GH_HOSTS_FILE);
+
+    const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+    const lines = section(threatModel, "Residual risks").split("\n");
+    const r9 = lines.find((line) => line.includes("**R9**")) ?? "";
+    const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
+
+    // One-directional on purpose: provider pools differ between hosts, so a
+    // host with a single token legitimately shows no exposure while the row
+    // still records the general case. The live marker records one run's
+    // observation and no test checks whether it has gone stale; the
+    // deterministic tripwire guards `measured readable (#5849)` in both
+    // directions.
+    if (poolExposed) {
+      assert(
+        r9.includes(LIVE_MOUNT_MARKER),
+        `${poolFiles.length} provider files readable by the agent's uid ` +
+          `(${poolFiles.join(", ")}) but R9 does not record ` +
+          `\`${LIVE_MOUNT_MARKER}\` (${runtime})`,
+      );
+    }
+    if (ghExposed) {
+      assert(
+        r11.includes(LIVE_MOUNT_MARKER),
+        `${GH_HOSTS_FILE} readable by the agent's uid in ${ghMount} ` +
+          `(files: ${ghFiles.join(", ")}) but R11 does not record ` +
+          `\`${LIVE_MOUNT_MARKER}\` (${runtime})`,
+      );
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it",
+  permissions: { run: true, read: true, write: true, env: true, net: false },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const fixture = await buildFixture();
+    try {
+      const keyPath = await keyFile(fixture.root);
+      const clock = new FakeClock(Date.UTC(2026, 11, 11, 0, 0, 0));
+      const gh = new FakeGitHub(() => clock.now());
+      // The production order: the provider builds the sanitised child
+      // environment first, and provisioning overlays the run's tokens onto it.
+      // The broad credential is planted as GH_TOKEN and GITHUB_TOKEN so a
+      // provisioning that left either in place fails here.
+      const sanitised = {
+        ...buildClaudeChildEnv({
+          PATH: "/usr/bin:/bin",
+          HOME: fixture.home,
+          GH_CONFIG_DIR: `${fixture.state}/gh-config`,
+          CLAUDE_CODE_OAUTH_TOKEN: SELECTED,
+          CLAUDE_CODE_OAUTH_TOKEN_2: UNSELECTED,
+          GITHUB_APP_ID: APP_ID,
+          GITHUB_APP_INSTALLATION_ID: INSTALLATION_ID,
+          GITHUB_APP_PRIVATE_KEY: APP_KEY,
+          GITHUB_APP_PRIVATE_KEY_PATH: keyPath,
+        }),
+        GH_TOKEN: BROAD_GH,
+        GITHUB_TOKEN: BROAD_GH,
+      };
+
+      await withStubbedFetch(gh.fetch, async () => {
+        const outcome = await provisionAgentGhCredential({
+          baseEnv: sanitised,
+          repository: `${OWNER}/target`,
+          phase: undefined,
+          appConfig: {
+            appId: APP_ID,
+            installationId: INSTALLATION_ID,
+            privateKeyPath: keyPath,
+          },
+          warn: () => {},
+          deps: {
+            clock,
+            probe: () => Promise.resolve({ kind: "valid" }),
+          },
+        });
+        if (outcome.kind !== "provisioned") {
+          throw new Error(`expected provisioned, got ${outcome.kind}`);
+        }
+        try {
+          assertEquals(gh.minted.length, 2);
+          const [writeToken, readToken] = gh.minted as [string, string];
+
+          // What GitHub was asked for: the write token for exactly the claimed
+          // repository with no permission outside or above the issue-role
+          // ceiling (the installation also holds administration: write), and
+          // the read token with no repository list and only read permissions.
+          const mints = gh.requests.filter((r) =>
+            r.method === "POST" && r.url === TOKENS_URL
+          );
+          assertEquals(mints.length, 2);
+          const rank = { read: 1, write: 2 } as Record<string, number>;
+          const writeBody = mints[0]!.body as {
+            repositories?: string[];
+            permissions: Record<string, string>;
+          };
+          assertEquals(writeBody.repositories, ["target"]);
+          assertEquals(writeBody.permissions.administration, undefined);
+          assert(Object.keys(writeBody.permissions).length > 0);
+          for (const [name, level] of Object.entries(writeBody.permissions)) {
+            const ceiling = AGENT_ISSUE_ROLE_PERMISSIONS[name];
+            assert(ceiling !== undefined, `write token asked for ${name}`);
+            assert(
+              rank[level]! <= rank[ceiling]!,
+              `write token asked for ${name}: ${level} above ${ceiling}`,
+            );
+          }
+          const readBody = mints[1]!.body as {
+            repositories?: string[];
+            permissions: Record<string, string>;
+          };
+          assertEquals(readBody.repositories, undefined);
+          assert(Object.keys(readBody.permissions).length > 0);
+          for (const [name, level] of Object.entries(readBody.permissions)) {
+            assertEquals(level, "read", `read token asked for ${name}`);
+            assert(
+              name in AGENT_READ_ROLE_PERMISSIONS,
+              `read token asked for ${name}`,
+            );
+          }
+
+          // The environment provisioning hands the agent, spawned for real. The
+          // runner adds only non-credential variables after this (cache dirs,
+          // the spawn tag and the shim PATH). GH_CONFIG_DIR still names the
+          // staged hosts.yml: R11 records that the file stays readable.
+          const { code, stdout } = await run(["env"], outcome.env);
+          assertEquals(code, 0);
+          const lines = stdout.split("\n").filter((line) => line.length > 0);
+          const seen = new Map<string, string>();
+          for (const line of lines) {
+            const at = line.indexOf("=");
+            if (at > 0) seen.set(line.slice(0, at), line.slice(at + 1));
+          }
+          assertEquals(seen.get("GH_TOKEN"), writeToken);
+          assertEquals(seen.get("GITHUB_TOKEN"), writeToken);
+          assertEquals(seen.get(AGENT_GH_TOKEN_FILE_ENV), outcome.tokenFile);
+          assertEquals(seen.get("CLAUDE_CODE_OAUTH_TOKEN"), SELECTED);
+          // The App ID and installation ID are public identifiers; the
+          // signing key and its path are what must not reach the agent.
+          for (
+            const name of [
+              "GITHUB_APP_PRIVATE_KEY",
+              "GITHUB_APP_PRIVATE_KEY_PATH",
+            ]
+          ) {
+            assert(!seen.has(name), `${name} must not reach the agent child`);
+          }
+          for (
+            const secret of [BROAD_GH, APP_KEY, keyPath, UNSELECTED, readToken]
+          ) {
+            assertEquals(
+              lines.filter((line) => line.includes(secret)),
+              [],
+              `no environment line may contain ${secret}`,
+            );
+          }
+
+          // The files the shim reads: each holds its own token, owner-only,
+          // in an owner-only directory.
+          assertEquals(
+            (await Deno.readTextFile(outcome.tokenFile)).trim(),
+            writeToken,
+          );
+          assertEquals(
+            (await Deno.readTextFile(outcome.readTokenFile)).trim(),
+            readToken,
+          );
+          assertEquals(
+            (await Deno.stat(outcome.tokenFile)).mode! & 0o777,
+            0o600,
+          );
+          assertEquals(
+            (await Deno.stat(outcome.readTokenFile)).mode! & 0o777,
+            0o600,
+          );
+          const credDir = outcome.tokenFile.slice(
+            0,
+            outcome.tokenFile.lastIndexOf("/"),
+          );
+          assertEquals((await Deno.stat(credDir)).mode! & 0o777, 0o700);
+        } finally {
+          await outcome.stop();
+        }
+        // Both run tokens are revoked once the run stops.
+        assertEquals([...gh.revoked].sort(), [...gh.minted].sort());
+      });
+    } finally {
+      await Deno.remove(fixture.root, { recursive: true });
+    }
+  },
+});

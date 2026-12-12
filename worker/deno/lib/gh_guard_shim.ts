@@ -21,6 +21,15 @@
  * `GH_CONFIG_DIR`, none of which appear in the argv the guard judged. See
  * {@link GH_CLEARED_ENV_VARS} and {@link GH_PINNED_ENV_VARS}.
  *
+ * The run's GitHub token is re-read on every call (Issue #5879). The worker
+ * refreshes it while the agent keeps running, so a value the agent inherited
+ * may be stale. When a token file is given ({@link renderGhShimScript}'s
+ * `tokenFile`), the wrapper reads its first line afresh each time and exports
+ * it as `GH_TOKEN` and `GITHUB_TOKEN`, overriding whatever the caller supplied.
+ * A missing or empty file refuses the call rather than falling back to another
+ * credential. `git`'s credential helper (`gh auth git-credential`) reaches this
+ * same wrapper through `PATH`, so git takes the same token.
+ *
  * The guard is also where the agent's published bodies are redacted (Issue
  * #3938). `redactGhBodyArgs` was wired inside `spawnGh` only — the worker's
  * chokepoint, which this subprocess bypasses — so model output, the body class
@@ -101,6 +110,7 @@ import {
 import { posixSingleQuote as shellQuote } from "./shell_quote.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { type ClaimedIssue, claimedIssueGuard } from "./claimed_issue_guard.ts";
+import { agentRunTargetRepository } from "./agent_run_target.ts";
 
 /**
  * `gh` target variables the wrapper always clears (Issue #3866).
@@ -164,6 +174,21 @@ export interface GhGuardShimOptions {
   claimedIssue?: ClaimedIssue;
   /** Sink for the loud warning when the shim cannot be installed. */
   warn?: (message: string) => void;
+  /**
+   * The run's token file (Issue #5879): absolute, written `0600` by the
+   * worker, and re-read by the wrapper on every `gh` call. Passed through to
+   * {@link renderGhShimScript}; absent leaves the caller's token variables
+   * as they are.
+   */
+  tokenFile?: string;
+  /**
+   * The run's read-token file (Issue #5879, owner direction 10 December
+   * 2026). With {@link tokenFile} and {@link targetRepository} set, the
+   * wrapper answers git's credential helper per path.
+   */
+  readTokenFile?: string;
+  /** The `owner/repo` the run's write token reaches (Issue #5879). */
+  targetRepository?: string;
   /** Override the guard module path (test seam). */
   guardModulePath?: string;
   /** Override the `deno` binary path (test seam). */
@@ -290,6 +315,27 @@ export function renderGhShimScript(opts: {
   /** The run's own values for {@link GH_PINNED_ENV_VARS}. */
   pinnedEnv?: Readonly<Record<string, string>>;
   /**
+   * Absolute path of the file the run's GitHub token is written to (Issue
+   * #5879). When set, every call reads its first line afresh with builtins
+   * only, exports it as `GH_TOKEN` and `GITHUB_TOKEN` (so a stale value the
+   * caller inherited is overridden), and refuses the call with exit 126 when
+   * the file is missing or empty. Baked in with `shellQuote`, like the other
+   * paths, so the agent cannot redirect it with an `export`. Absent, the
+   * script is unchanged.
+   */
+  tokenFile?: string;
+  /**
+   * Absolute path of the file the run's installation-wide read token is
+   * written to (Issue #5879, owner direction 10 December 2026). With
+   * {@link tokenFile} and {@link targetRepository} set, the wrapper answers
+   * git's credential helper (`gh auth git-credential get`) itself: the write
+   * token for exactly the run's repository, the read token for every other
+   * path, both re-read on every call.
+   */
+  readTokenFile?: string;
+  /** The `owner/repo` the run's write token reaches (Issue #5879). */
+  targetRepository?: string;
+  /**
    * The `DENO_DIR` the guard child runs with (Issue #1448). Pinned in the
    * wrapper so the agent's environment cannot point the child at a cache it
    * prepared; see `guard_deno_dir.ts` for why it is the read-only seed.
@@ -365,6 +411,82 @@ export function renderGhShimScript(opts: {
   // for the same reason they are: the wrapper judges argv, and everything
   // else the child could be steered by is the run's to set, not the caller's.
   const denoDirLine = `export DENO_DIR=${shellQuote(opts.denoDir)}`;
+  // Issue #5879 — the token is re-read on every call, not inherited. Builtins
+  // only (`read`, `[`, `printf`): the wrapper must not need a PATH lookup. A
+  // refusal rather than a fallback, so the call never runs on another
+  // credential. Absent, this is the empty string and the script is unchanged.
+  const tokenPath = shellQuote(opts.tokenFile ?? "");
+  const tokenBlock = opts.tokenFile === undefined ? "" : `
+# Issue #5879 — the run's GitHub token is refreshed by the worker while this
+# process keeps running, so the value the caller inherited can be stale. The
+# file is read on every call. A missing or empty file is refused, not replaced
+# by another credential.
+RUN_GH_TOKEN=""
+if [ -r ${tokenPath} ]; then IFS= read -r RUN_GH_TOKEN < ${tokenPath} || true; fi
+if [ -z "$RUN_GH_TOKEN" ]; then
+  printf '%s\\n' "[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE] this run's GitHub token is missing or expired and could not be renewed — refusing to run this gh command rather than fall back to another credential." >&2
+  exit 126
+fi
+export GH_TOKEN="$RUN_GH_TOKEN" GITHUB_TOKEN="$RUN_GH_TOKEN"
+unset RUN_GH_TOKEN
+`;
+
+  // Issue #5879, owner direction 10 December 2026 — git's credential helper
+  // (`gh auth git-credential`, staged as `credential.https://github.com.helper`
+  // with `useHttpPath true`) reaches this wrapper. The query arrives on stdin
+  // as `key=value` lines including `path=owner/repo`; the wrapper answers it
+  // itself, so the guard never sees the query and the real gh never answers
+  // with the write token for another repository. The write token answers
+  // exactly the run's target repository (matched case-insensitively, as GitHub's
+  // repository names are); every other path gets the installation-wide read
+  // token. Both files are re-read per call, so a rotation reaches an
+  // unrestarted caller. Only when the pair is provisioned.
+  const readTokenPath = shellQuote(opts.readTokenFile ?? "");
+  const targetRepository = shellQuote(
+    (opts.targetRepository ?? "").toLowerCase(),
+  );
+  const gitCredentialBlock = opts.tokenFile === undefined ||
+      opts.readTokenFile === undefined || opts.targetRepository === undefined
+    ? ""
+    : `
+git_credential_answer() {
+  case "$1" in
+    get) ;;
+    store | erase) exit 0 ;;
+    *) exit 1 ;;
+  esac
+  local path="" username="x-access-token" line token=""
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || break
+    case "$line" in
+      path=*) path="\${line#path=}" ;;
+      username=*) username="\${line#username=}" ;;
+    esac
+  done
+  path="\${path%.git}"
+  # ASCII lower-casing with builtins only: no PATH lookup for tr, and bash 3.2
+  # has no \${var,,}.
+  local up=ABCDEFGHIJKLMNOPQRSTUVWXYZ lo=abcdefghijklmnopqrstuvwxyz i=0 c l
+  while [ "$i" -lt 26 ]; do
+    c="\${up:$i:1}"; l="\${lo:$i:1}"
+    path="\${path//$c/$l}"
+    i=$((i + 1))
+  done
+  local token_file=${readTokenPath}
+  if [ "$path" = ${targetRepository} ]; then token_file=${tokenPath}; fi
+  if [ -r "$token_file" ]; then IFS= read -r token < "$token_file" || true; fi
+  if [ -z "$token" ]; then
+    printf '%s\\n' "[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE] this run's GitHub token for the requested repository is missing or expired and could not be renewed — refusing to supply a credential rather than fall back to another one." >&2
+    exit 126
+  fi
+  printf 'username=%s\\npassword=%s\\n' "$username" "$token"
+}
+
+if [ "$#" -ge 2 ] && [ "$1" = "auth" ] && [ "$2" = "git-credential" ]; then
+  git_credential_answer "\${3:-}"
+  exit $?
+fi
+`;
 
   const ALLOW_MARKER = GH_GUARD_ALLOW_MARKER;
   const REFUSE_MARKER = GH_GUARD_REFUSE_MARKER;
@@ -387,7 +509,8 @@ ${targetEnvLines}
 # Issue #1448 — and the cache the guard child reads its own compiled modules
 # back from is the run's choice too: a read-only directory where one exists.
 ${denoDirLine}
-
+${tokenBlock}
+${gitCredentialBlock}
 GUARD_ARGS=(${guardArgs})
 
 # Issue #3938 — the guard returns the argv to run, with the published bodies
@@ -608,6 +731,13 @@ export async function installGhGuardShim(
         active: opts.active,
         allowedRepos: opts.allowedRepos,
         ...(opts.claimedIssue ? { claimedIssue: opts.claimedIssue } : {}),
+        ...(opts.tokenFile !== undefined ? { tokenFile: opts.tokenFile } : {}),
+        ...(opts.readTokenFile !== undefined
+          ? { readTokenFile: opts.readTokenFile }
+          : {}),
+        ...(opts.targetRepository !== undefined
+          ? { targetRepository: opts.targetRepository }
+          : {}),
         verdictDir: dir,
         denoDir: denoDir.path,
         // Issue #1604 — refusals reach the same journal as every other
@@ -680,6 +810,14 @@ export async function installGhGuardShim(
  * @param warn - Sink for the unavailable warning (defaults to console.error).
  * @param env - Environment lookup for the operator opt-in and the audit gate
  *   (Issue #961); defaults to the process environment.
+ * @param tokenFile - Absolute path of the run's write-token file (Issue
+ *   #5879). The wrapper re-reads it on every `gh` call and exports its value
+ *   as `GH_TOKEN`/`GITHUB_TOKEN`, refusing the call when it is missing or
+ *   empty. Absent, the caller's token variables are left alone.
+ * @param readTokenFile - Absolute path of the run's read-token file (Issue
+ *   #5879). With `tokenFile` set, the wrapper answers git's credential helper
+ *   per path: the write token for the run's target repository, the read
+ *   token for every other repository.
  * @returns The install outcome — the caller must refuse to spawn the agent on
  *   a `blocked` verdict (Issue #3869).
  */
@@ -687,9 +825,14 @@ export function prepareGhGuardShim(
   baseEnv: Record<string, string>,
   warn?: (message: string) => void,
   env?: EnvLookup,
+  tokenFile?: string,
+  readTokenFile?: string,
 ): Promise<GhGuardShimOutcome> {
   noteAgentAllowlistSnapshot();
   const claimedIssue = claimedIssueGuard();
+  // Issue #5879 — the run's single target repository (the claim, or the one
+  // repository an idle-task scan seeded), for git-credential routing.
+  const targetRepository = agentRunTargetRepository();
   return installGhGuardShim({
     baseEnv,
     active: isWriteRepoAllowlistActive(),
@@ -698,5 +841,8 @@ export function prepareGhGuardShim(
     ...(claimedIssue ? { claimedIssue } : {}),
     ...(warn ? { warn } : {}),
     ...(env ? { env } : {}),
+    ...(tokenFile !== undefined ? { tokenFile } : {}),
+    ...(readTokenFile !== undefined ? { readTokenFile } : {}),
+    ...(targetRepository ? { targetRepository } : {}),
   });
 }

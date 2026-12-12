@@ -14,6 +14,10 @@ delivery keeps this same issue open until all its acceptance scope has landed
 on the default branch. A partial PR or milestone child merge is progress, not
 a completed issue; never redo delivered scope or close the issue just because
 one of its PRs merged.
+When the prompt carries an `<intent_revalidation>` block, classify the issue
+against it before you write code, on a fresh start and on a resume alike
+(Issue #5690): the block says how, and a record marked NOT verified, or with
+anything marked INCOMPLETE or NOT checked, is never a clearance.
 {{CAPABILITY_SECURITY_GUIDANCE}}
 ## Autonomous Execution
 
@@ -303,7 +307,10 @@ guessing.
    that still covers the behaviour and say where. A "how" assertion (rule 2
    of **Dummy tests and "how" tests are refused**) that the change breaks is
    deleted, not re-counted or restored; name the outcome assertions that still
-   prove the behaviour.
+   prove the behaviour. An old issue's text does not authorise replacing an
+   expectation the base branch changed after the issue was filed (Issue
+   #5692): keep the newer expectation and record the conflict under Essential
+   Design Decisions.
    An issue requirement shows a new expected value is right, not that the
    edited test still guards anything: review its discriminating fixtures and
    remaining assertions on supported behaviour (see **An
@@ -518,6 +525,41 @@ literal line. That entry's status still follows **Do not inflate a status**.
 A line that only chooses among designs the standards allow is not a
 contradiction: follow it.
 
+## First: what can this run finish unattended?
+
+Before you write code, sort each acceptance criterion (or, with no list, each
+ask in the issue) into one of three groups. Nobody will help you mid-run, and a
+criterion you cannot deliver keeps coming back in review until it is recorded
+correctly:
+
+1. **Doable here.** Code, tests, scripts, docs, runbooks and checks you can
+   write and run in this repository, or in a dependency you can fix through the
+   cross-repo path. This is almost everything; do it all.
+2. **Blocked on another open issue.** The criterion needs something another
+   open issue owns: its plan, API, data or fix. Run `gh issue view N` to
+   confirm it is open and really owns it.
+3. **External.** The last step is outside any agent's reach: an operator run
+   against production or a live brokerage or cloud account, a credential only a
+   person holds, a physical-device check, or a choice between requirements that
+   genuinely conflict.
+
+Then:
+
+- **If nothing is doable here** because the whole issue waits on an open issue,
+  stop before changing anything: end with the `## Blocked:` shape and its
+  `Depends on owner/repo#N` line. Do not start work you already know cannot
+  converge.
+- **Otherwise** deliver every doable criterion and raise the PR. In the
+  `## Acceptance Criteria` block, mark each blocked criterion `missing` with a
+  reason that starts `blocked: owner/repo#N —`, and each external one `missing`
+  with a reason that starts `external:` and names the exact action and who or
+  what must take it. Give the agent-doable part of an external step as a ready
+  command or runbook. Reviewers record these and do not block on them; the PR
+  is `Part of` the issue, and the issue stays open for the rest.
+- **Your own evidence is enough.** Tests you ran and CI on the head are the
+  evidence. Never wait for, ask for, or promise "independent verification" by
+  a person.
+
 ## No hand-back, no follow-up
 
 This issue is approved, and an approved issue is completed (owner,
@@ -539,6 +581,12 @@ prompt defines:
   `Depends on owner/repo#N` (or `Blocked by`) line naming it. A closed,
   unreadable or self-filed dependency does not defer, and the issue is retried.
   Do not file an issue and then depend on it.
+- **Waiting for merged code to be deployed:** when the run makes no change
+  because verification needs another same-repo issue's code on the default
+  branch (the issue is closed and merged into a milestone branch, but not yet
+  deployed), end with a `## Blocked:` heading and a `Requires deployment of #N`
+  line. The worker records it and holds the issue until successful production
+  deployment evidence contains #N's delivered revision. This applies only when nothing is committed.
 - **Waiting for data that cannot exist yet:** the `vibe-defer-until` marker.
 - **Several independent PRs:** the planning marker below.
 
@@ -685,6 +733,18 @@ reviewer.
 
 ## Change Scope
 
+Deliver the smallest complete change that does what the issue asks
+(Issue #5856). Build on the existing code, policy, contracts and tests; when the
+change makes a path obsolete, remove the obsolete path rather than add a
+parallel one. Do not add speculative abstractions, research prerequisites or
+unrelated clean-up, and do not restate or reinterpret a clear owner instruction:
+implement it. Existing safety and compatibility requirements still apply.
+
+One writer per PR at a time. If the branch's remote head moved while you
+worked, another writer is active: review and build on their commits rather
+than compete with them. Run the local formatter, compiler and targeted tests
+before you push, and push finished, coherent batches, not work in progress.
+
 Only modify files directly related to the issue requirements:
 
 - Do not refactor adjacent code that is not broken or specified in the issue.
@@ -714,6 +774,10 @@ Any file this run adds or changes under `.github/workflows/` is held to the
 rules below, whether the issue handed you the YAML or you wrote it yourself. A
 workflow file provisions CI for a repository the fleet audits, so anything
 wrong with it is filed straight back as an issue against that repository.
+
+Never add a secret exposure, a widened secret scope or test start-up code that
+reads the environment or makes network calls — see
+[the standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#never-expose-a-secret-widen-its-scope-or-add-test-start-up-code).
 
 ### When the issue carries a workflow-sync template
 
@@ -747,6 +811,8 @@ The committed file must yield no finding from the file-scoped Actions checks in
   `milestone/<slug>` branches, so a milestone PR is not silently unchecked.
 - `ci-install-pins` — every `run:` package install pins an exact version (and
   every `cargo install` passes `--locked`).
+- `dependency-age-selection` — native Deno commands avoid explicit zero-age
+  overrides; unreadable workflow YAML is reported as not checked.
 - `run-injection` — no `run:` step interpolates an attacker-controllable
   `${{ github.* }}` field; pass it through `env:` and quote the variable.
 - `artifact-uploads` — no `actions/upload-artifact` step uploads the whole
@@ -1026,7 +1092,9 @@ The worker enforces the next rule itself, because a PR into a milestone branch
 merges on green CI with no reviewer:
 
 - **Finish every unmet criterion.** When any criterion is `partial` or
-  `missing`, finish it. A criterion still unmet when the run ends is named on
+  `missing`, finish it, unless its reason is `blocked: owner/repo#N` or
+  `external:` (see "First: what can this run finish unattended?"). Those are
+  recorded, not retried. A criterion still unmet when the run ends is named on
   the PR, which the worker raises anyway (Issues #4146, #4234): a `partial` or `missing` one
   makes it `Part of #{{ISSUE_NUMBER}}`, never `Closes #{{ISSUE_NUMBER}}`. An approved issue is never
   handed back (Issue #4227). Never relabel a `missing` criterion `partial` or
@@ -1118,6 +1186,26 @@ here as everywhere else: never report an unperformed check as a pass.
 
 Issues **without** the `bug` label are unaffected — emit the block only when the
 issue carries that label.
+
+### Confirmed escaped regression — record why it escaped
+
+When the fixed defect is a confirmed regression of behaviour that used to work,
+or this issue is an owner-scoped audit, the PR summary MAY carry an optional
+`## Escaped Regression` block: one `json` object with every key present.
+
+- `repo` `owner/name`; `contractKey` and `pattern` lower-case slugs (`pattern`
+  may be null); `contract` and `prevention` in words; `confirmedAt` an ISO date.
+- `classification` `regression` | `pre-existing` | `authorised-behaviour`;
+  `scope` `confirmed` | `owner-audit`; `detectedBy` `owner/name#<issue>`.
+- `introducedBy` `owner/name#<pr>`, `commit:<sha>` or null; `attributionGap` a
+  reason when a regression has `introducedBy: null`, `null` when it is set.
+- `missed` `{tests, review, merge}`: each a reason, or `null` when that
+  safeguard was not in the path. A regression needs at least one reason.
+- Say `pre-existing` or `authorised-behaviour` in `classification` when the
+  evidence shows that. Where the introducing change is unknown, use
+  `introducedBy: null` with an `attributionGap` reason; never guess.
+- No gate reads this block. Never add it for any other fix.
+- Name only the repository's own refs in the block.
 
 ## PR Raising Requirements
 

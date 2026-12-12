@@ -810,6 +810,47 @@ Deno.test("parseHardKillEvidence reads a file written before host facts were cap
   assertStringIncludes(body, "**Host memory:** not available");
 });
 
+Deno.test("parseHardKillEvidence reads a file written before the log modified time was recorded (Issue #5674)", () => {
+  const old = JSON.parse(json(makeEvidence())) as Record<string, unknown>;
+  delete old.lastLogModifiedAt;
+  const parsed = parseHardKillEvidence(JSON.stringify(old));
+  assertFalse("lastLogModifiedAt" in parsed);
+});
+
+Deno.test("parseHardKillEvidence returns a valid log modified time and refuses a malformed one (Issue #5674)", () => {
+  const ev = makeEvidence({ lastLogModifiedAt: "2026-10-25T01:27:18.250Z" });
+  assertEquals(
+    parseHardKillEvidence(json(ev)).lastLogModifiedAt,
+    "2026-10-25T01:27:18.250Z",
+  );
+  assertEquals(
+    parseHardKillEvidence(json(makeEvidence({ lastLogModifiedAt: "unknown" })))
+      .lastLogModifiedAt,
+    "unknown",
+  );
+  for (const bad of ["yesterday", "2026-13-45T99:99:99.000Z"]) {
+    assertThrowsWith(
+      () =>
+        parseHardKillEvidence(json(makeEvidence({ lastLogModifiedAt: bad }))),
+      'field "lastLogModifiedAt" has an invalid shape',
+    );
+  }
+});
+
+Deno.test("the filed body shows the two-clock Silent line from a parsed evidence file (Issue #5674)", () => {
+  const parsed = parseHardKillEvidence(
+    json(makeEvidence({
+      lastLogTimestamp: "2026-10-25 00:50:00Z",
+      lastLogModifiedAt: "2026-10-25T01:29:30.000Z",
+    })),
+  );
+  const body = formatHardKillBody(parsed, hardKillSignature(parsed));
+  assertStringIncludes(
+    body,
+    "**Silent before capture:** 30s by the log file's modified time (host clock); the last line's own timestamp gives 40m 0s, so the guest's clock disagreed with the host's",
+  );
+});
+
 Deno.test("parseHardKillEvidence refuses a hostState that is not an object (Issue #5250)", () => {
   const bad = JSON.parse(json(makeEvidence())) as {
     evidence: Record<string, unknown>;
@@ -1678,6 +1719,29 @@ Deno.test("Issue #5161: the deadline reason still publishes the deadline wording
     body,
     "**Reason:** The launcher's watchdog deadline expired.",
   );
+});
+
+Deno.test("Issue #5674: a credited deadline reason parses and publishes the credit", () => {
+  const credited = makeEvidence({
+    reason:
+      "the launcher's 4784s watchdog deadline expired, 2392s of it credited for guest suspension",
+  });
+  const parsed = parseHardKillEvidence(json(credited));
+  const sig = hardKillSignature(parsed);
+  const control = makeEvidence();
+  assertEquals(sig.failureClass, hardKillSignature(control).failureClass);
+  assertStringIncludes(
+    formatHardKillBody(parsed, sig),
+    "**Reason:** The launcher's watchdog deadline expired after 2392s of guest suspension was credited back to it (Issue #5544).",
+  );
+});
+
+Deno.test("Issue #5674: a credited deadline reason with trailing text is rejected", () => {
+  const ev = makeEvidence({
+    reason:
+      "the launcher's 4784s watchdog deadline expired, 2392s of it credited for guest suspension; rm -rf /",
+  });
+  assertThrowsWith(() => parseHardKillEvidence(json(ev)), '"reason"');
 });
 
 Deno.test("Issue #5161: an invented guest-silence reason is rejected", () => {

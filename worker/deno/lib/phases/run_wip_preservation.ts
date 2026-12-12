@@ -32,9 +32,94 @@ import {
   handoverFileUrl,
   type PreservedWip,
 } from "../preserved_wip_branch.ts";
+import { computeWorkFingerprint } from "../work_fingerprint.ts";
 import { writeHandoverNote } from "../handover_note.ts";
 import { buildScheduledReleaseReason } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
+import { formatDetailedFailureMessage } from "../failure_message.ts";
+import { redactedTail } from "../redacted_text.ts";
+
+/** What stopped the run, for {@link releaseInterruptedRun}. */
+export interface InterruptedRunRelease {
+  category: "interrupted" | "host_disk";
+  cause: Extract<
+    WipPreservationCause,
+    | "turn-limit"
+    | "executor-unfinished"
+    | "host-disk-park"
+    | "guest-memory-floor"
+  >;
+  prefix: string;
+  detail?: string;
+  logMessage: string;
+  /** The agent process had started, so the tree holds its work (Issue #5077). */
+  agentStarted?: boolean;
+  error: { message: string; executionResult?: { output: string } };
+}
+
+/**
+ * Release a run whose agent work was stopped by a policy or protective stop,
+ * keeping the work on the issue branch (Issues #4949, #5048, #5077, #4815).
+ *
+ * The execute phase releases its turn-limit, unfinished-executor, host-disk
+ * and guest-memory stops here, and the quality gate releases a host-disk park
+ * the same way (Issue #5739): a `wip:` commit and handover note on the issue
+ * branch, and a `host_disk` or `interrupted` failure that is never a worker
+ * crash and is not retried in-process.
+ *
+ * @param onPreserved - Refreshes durable resume state after a successful push.
+ */
+export async function releaseInterruptedRun(
+  ctx: IssueContext,
+  state: PhaseState,
+  deps: WorkerDeps,
+  failure: InterruptedRunRelease,
+  onPreserved?: () => Promise<void>,
+): Promise<PhaseResult> {
+  deps.logger.warn(failure.logMessage, {
+    issueNumber: ctx.issueNumber,
+    error: failure.error.message,
+  });
+  const elapsedSeconds = state.executeStartTime > 0
+    ? Math.round((Date.now() - state.executeStartTime) / 1000)
+    : 0;
+  // This invocation's output is on the error, not on state: the failed
+  // invocation never reached the success path that fills state.claudeOutput.
+  const interruptedOutput = failure.error.executionResult?.output ||
+    state.claudeOutput || "";
+  const wip = await preserveRunWip({
+    state,
+    deps,
+    issueNumber: ctx.issueNumber,
+    repo: ctx.repo,
+    inspectWorkingTree: failure.agentStarted === true ||
+      interruptedOutput.length > 0,
+    buildMessage: (dirtyFiles) =>
+      buildInterruptedWipCommitMessage({
+        cause: failure.cause,
+        elapsedSeconds,
+        dirtyFiles,
+      }),
+    handover: { cause: failure.cause, elapsedSeconds },
+    ...(onPreserved ? { onPreserved } : {}),
+  });
+  const reason = formatDetailedFailureMessage(
+    `${failure.prefix}${failure.detail ? ` ${failure.detail}` : ""}` +
+      (wip.wipNote ? ` — ${wip.wipNote}` : ""),
+    {
+      elapsedSeconds,
+      outputSize: interruptedOutput.length,
+      clarityStatus: state.clarityStatus,
+      lastOutputSnippet: redactedTail(interruptedOutput, 500) || undefined,
+    },
+  );
+  return {
+    category: failure.category,
+    status: "failure",
+    reason,
+    classification: classifyRunFailure(failure.category, reason, true),
+  };
+}
 
 /** Preserve a follow-up agent's work before ending at the run's finish. */
 export async function releaseRunAtFinishDeadline(
@@ -282,6 +367,51 @@ function buildHandoverOnlyWipCommitMessage(issueNumber: number): string {
 }
 
 /**
+ * Where the work now is, plus its fingerprint (Issue #5726): the branch and
+ * handover file from {@link resolvePreservedBranch} and the hash of the branch
+ * tree from {@link resolveWorkFingerprint}, so a later claim can tell a
+ * productive timeout from a repeat of identical work.
+ */
+async function resolvePreservedWip(
+  options: PreserveRunWipOptions,
+): Promise<PreservedWip> {
+  const wip = await resolvePreservedBranch(options);
+  const workFingerprint = await resolveWorkFingerprint(options);
+  return workFingerprint ? { ...wip, workFingerprint } : wip;
+}
+
+/**
+ * Fingerprint of the branch tree, excluding the handover note which changes
+ * every run (Issue #5726). Undefined when git cannot be asked — never guessed.
+ */
+async function resolveWorkFingerprint(
+  options: PreserveRunWipOptions,
+): Promise<string | undefined> {
+  const { state, deps, issueNumber } = options;
+  const tree = await deps.git.runGitCommand(["ls-tree", "-r", "HEAD"], {
+    cwd: state.repoPath,
+  });
+  if (!tree.ok || tree.value.code !== 0) {
+    deps.logger.warn(
+      "Could not fingerprint the preserved branch — the release records no " +
+        "work fingerprint (Issue #5726)",
+      {
+        branch: state.branchName,
+        error: tree.ok
+          ? `git ls-tree exited ${tree.value.code}: ` +
+            (tree.value.stderr.trim() || "(no output)")
+          : tree.error.message,
+      },
+    );
+    return undefined;
+  }
+  return await computeWorkFingerprint(
+    tree.value.stdout,
+    issueNumber !== undefined ? [handoverFilePath(issueNumber)] : [],
+  );
+}
+
+/**
  * Describe where the work now is (Issue #770): the branch this run pushed,
  * plus the handover file (#769) when one is committed on it.
  *
@@ -290,7 +420,7 @@ function buildHandoverOnlyWipCommitMessage(issueNumber: number): string {
  * find there. Any git trouble degrades to "no handover file" — naming the
  * branch alone is correct, a broken link is not.
  */
-async function resolvePreservedWip(
+async function resolvePreservedBranch(
   options: PreserveRunWipOptions,
 ): Promise<PreservedWip> {
   const { state, deps, issueNumber, repo } = options;
@@ -416,7 +546,20 @@ export async function preserveRunWip(
   );
 
   if (dirtyFiles === 0 && !noteWritten) {
-    if (wipCommits === 0) return { dirtyFiles, wipCommits, pushed: false };
+    if (wipCommits === 0) {
+      // A resumed run that changed nothing leaves HEAD on the already-pushed
+      // branch tip, so it can still be fingerprinted — the no-progress case
+      // the self-heal decision needs (Issue #5726). Only the fingerprint is
+      // recorded, on `state.workFingerprint` (kept apart from `preservedWip`,
+      // which means "this run put work on a pushed branch"): nothing was
+      // preserved, so `preserved` stays unset and no draft PR follows.
+      if (!state.resumedFromCheckpoint) {
+        return { dirtyFiles, wipCommits, pushed: false };
+      }
+      const workFingerprint = await resolveWorkFingerprint(options);
+      if (workFingerprint) state.workFingerprint = workFingerprint;
+      return { dirtyFiles, wipCommits, pushed: false };
+    }
     const preserved = await resolvePreservedWip(options);
     state.preservedWip = preserved;
     return {
@@ -489,7 +632,10 @@ export async function preserveRunWip(
     };
   }
   return {
-    wipNote: `WIP preservation failed (${preserved.reason}) — uncommitted ` +
+    wipNote:
+      `WIP preservation failed (${
+        "reason" in preserved ? preserved.reason : preserved.kind
+      }) — uncommitted ` +
       `work remains only in the local clone`,
     dirtyFiles,
     wipCommits,

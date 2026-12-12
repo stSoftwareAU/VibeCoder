@@ -7,7 +7,8 @@
     "jsr:@std/internal@^1.0.12": "1.0.12",
     "jsr:@std/yaml@1.0.12": "1.0.12",
     "npm:@playwright/mcp@0.0.75": "0.0.75",
-    "npm:commonmark@0.31.2": "0.31.2"
+    "npm:commonmark@0.31.2": "0.31.2",
+    "npm:json5@2.2.3": "2.2.3"
   },
   "jsr": {
     "@std/assert@1.0.18": {
@@ -52,6 +53,10 @@
       "os": ["darwin"],
       "scripts": true
     },
+    "json5@2.2.3": {
+      "integrity": "sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg==",
+      "bin": true
+    },
     "mdurl@1.0.1": {
       "integrity": "sha512-/sKlQJCBYVY9Ers9hqzKou4H6V5UWc/M59TH2dvkt+84itfnq7uFOMLpOiOS4ujvHP4etln18fmIxA5R5fll0g=="
     },
@@ -80,7 +85,8 @@
       "jsr:@std/internal@1.0.12",
       "jsr:@std/yaml@1.0.12",
       "npm:@playwright/mcp@0.0.75",
-      "npm:commonmark@0.31.2"
+      "npm:commonmark@0.31.2",
+      "npm:json5@2.2.3"
     ]
   }
 }

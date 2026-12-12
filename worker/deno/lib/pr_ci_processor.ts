@@ -44,8 +44,18 @@ import {
   graftQueryForPr,
   withGraftContext,
 } from "./graft_context.ts";
+import {
+  assessRepairDelta,
+  dismissStaleApprovalsWithRetry,
+  failedClosedAssessment,
+  readPushedHead,
+} from "./repair_delta_review.ts";
 import { prTitleForGraftQuery } from "./pr_title_read.ts";
-import { getCiCheckRetryCount, recordCiCheckRetry } from "./pr_ci_checks.ts";
+import {
+  getCiCheckRetryCount,
+  recordCiCheckRetry,
+  releaseCiCheckRetry,
+} from "./pr_ci_checks.ts";
 import {
   type CheckAnnotation,
   decodeAnnotations,
@@ -90,7 +100,20 @@ import {
   preparePrBranch,
   readPrResponseMessage,
 } from "./pr_branch_preparation.ts";
-import { classifyCiFailure } from "./ci_failure_classifier.ts";
+import {
+  classifyCiFailure,
+  dependencyAgeSignalLines,
+  readDeclaredDependencyAge,
+} from "./ci_failure_classifier.ts";
+import {
+  baseDependencyChangeCheck,
+  findOpenDependencyIncident,
+  parseDependencyAgeEligibility,
+  parseDependencyAgeVerdict,
+  prDependencyInputsFingerprint,
+  readBaseHeadSha,
+  recordDependencyIncident,
+} from "./dependency_incident_ledger.ts";
 import {
   buildRewriteCommitMessage,
   rebuildBranchHistory,
@@ -389,6 +412,8 @@ export interface CiProcessorDeps {
     request: AbandonRestartRequest,
     deps: AbandonRestartDeps,
   ) => Promise<AbandonRestartOutcome>;
+  /** Clock for deterministic dependency eligibility checks. */
+  now?: () => number;
   /**
    * State directory for CI retry tracking. Defaults to
    * {@link resolveCiCheckStateDir} — an absolute path inside the work
@@ -1776,11 +1801,65 @@ async function _processCiWithHeartbeat(
   // The failure as the classifier, the signature and the base-branch
   // deferral's audit check (Issue #3141) all read it.
   const failureText = `${annotationDetails}\n${prFailureActionsExcerpt}`;
-  const failureClassification = classifyCiFailure(
+  const classified = classifyCiFailure(
     checkName,
     classifierAnnotations,
     failureText,
   );
+  // One owner of the verdict format (Issue #5751): the log's own verdict, or
+  // else an open incident an earlier agent run recorded for this dependency.
+  // A dated resolver error alone does not prove that retaining an eligible
+  // graph or rolling back an optional bump is impossible, so without either
+  // the failure is diagnosed.
+  // The stand-down needs only a dated, alternatives-exhausted verdict; a
+  // package name and version are required only to record an incident.
+  const logEligibility = classified.category === "dependency-age"
+    ? parseDependencyAgeEligibility(classified.ageDetail)
+    : null;
+  // Issue #5751: the base the failing run is judged against is read before
+  // any agent run, so a recorded verdict never claims a later base.
+  const ageBaseSha = classified.category === "dependency-age"
+    ? await readBaseHeadSha(
+      processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+      repo,
+      input.baseRef,
+    )
+    : undefined;
+  const agePrInputs = ageBaseSha === undefined
+    ? undefined
+    : await prDependencyInputsFingerprint(
+      processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+      repo,
+      ageBaseSha,
+      beforeSha,
+    );
+  const openIncident =
+    classified.category === "dependency-age" && logEligibility === null &&
+      ageBaseSha !== undefined && input.baseRef !== undefined &&
+      agePrInputs !== undefined
+      ? await findOpenDependencyIncident(
+        stateDir,
+        repo,
+        dependencyAgeSignalLines(failureText).join("\n"),
+        (processorDeps.now ?? Date.now)(),
+        logger,
+        baseDependencyChangeCheck(
+          processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+          repo,
+          input.baseRef,
+        ),
+        input.baseRef,
+        agePrInputs,
+      )
+      : null;
+  const eligibility = logEligibility ?? openIncident?.eligibleAt;
+  const eligibilityMs = eligibility === undefined
+    ? NaN
+    : Date.parse(eligibility);
+  const failureClassification = classified.category === "dependency-age" &&
+      !Number.isFinite(eligibilityMs)
+    ? { ...classified, category: "code-fix-required" as const }
+    : classified;
   const signature = computeFailureSignature({
     repo,
     locus: { kind: "pr", number: prNumber },
@@ -1859,6 +1938,75 @@ async function _processCiWithHeartbeat(
         annotationCount: annotations.length,
         retryCount: newRetryCount,
         summary: `PR #${prNumber} (${checkName}) — ${gate.summary}`,
+      },
+    };
+  }
+
+  // Only a dated age-only verdict warrants a timed stand-down. Once due,
+  // request fresh CI; polling the same completed log cannot recheck a registry.
+  if (failureClassification.category === "dependency-age") {
+    if ((processorDeps.now ?? Date.now)() >= eligibilityMs) {
+      const rerun = await rerunFailedJobsOfCheck({
+        repo,
+        prNumber,
+        checkId: checkRunId,
+        fleetMarkers: markerState.markers,
+        ghCommandFn: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+        logger,
+      });
+      if (
+        rerun.outcome === "permanent-refusal" ||
+        rerun.outcome === "already-refused"
+      ) {
+        await pushFreshCiAfterRerunRefusal({
+          input,
+          processorDeps,
+          markers: markerState.markers,
+          headSha: beforeSha,
+          gated: fixBranch !== undefined,
+        });
+      }
+      return {
+        ok: true,
+        value: {
+          processed: rerun.outcome === "rerun",
+          changesPushed: false,
+          annotationCount: annotations.length,
+          retryCount: newRetryCount,
+          summary:
+            `PR #${prNumber} (${checkName}) — eligibility reached; fresh CI: ${rerun.outcome}`,
+        },
+      };
+    }
+    await releaseCiCheckRetry(stateDir, repo, checkRunId);
+    logger.info(
+      "CI fix stood down: every candidate release is inside the configured " +
+        "minimum release age (Issue #5751)",
+      {
+        repo,
+        prNumber,
+        checkName,
+        signature,
+        eligibility,
+        ...(openIncident !== null
+          ? {
+            incidentDependency: openIncident.dependency,
+            incidentVersion: openIncident.version,
+            incidentFirstPr: openIncident.firstPr,
+          }
+          : {}),
+      },
+    );
+    return {
+      ok: true,
+      value: {
+        processed: false,
+        changesPushed: false,
+        annotationCount: annotations.length,
+        retryCount: newRetryCount - 1,
+        summary:
+          `PR #${prNumber} (${checkName}) — every candidate release is inside ` +
+          `the configured minimum release age; no CI-fix attempt spent`,
       },
     };
   }
@@ -2608,6 +2756,45 @@ async function _processCiWithHeartbeat(
       syncFn,
     );
 
+    // Issue #5843: a behaviour-bearing repair leaves the fleet reviewer's
+    // approval of the old head stale, and the ruleset keeps it. Dismiss it so
+    // the reviewer reviews the repair. A transient failure is retried with
+    // back-off before the warning; a final failure must not block the re-arm
+    // below, but it is logged loudly.
+    // SIMPLE-ON-PURPOSE: a CI fix that merged the base counts the base's changes, so classifies behavioural — upgrade when the processor records the merged base apart from the fix
+    try {
+      const assessment = beforeSha === undefined
+        ? failedClosedAssessment("the pre-repair head was not captured")
+        : await assessRepairDelta(
+          "ci",
+          processorDeps.workDir ?? "",
+          beforeSha,
+          "HEAD",
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        );
+      await dismissStaleApprovalsWithRetry({
+        repo,
+        prNumber,
+        kind: "ci",
+        assessment,
+        pushedHead: await readPushedHead(
+          processorDeps.workDir ?? "",
+          (args, options) => deps.git.runGitCommand(args, options ?? {}),
+        ),
+        gh: processorDeps.ghCommandFn ?? deps.github.runGhCommand,
+        log: (message) => logger.info(message),
+      });
+    } catch (error) {
+      logger.warn(
+        "Could not dismiss stale fleet approvals after a CI repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the repair (Issue #5843)",
+        {
+          repo,
+          prNumber,
+          error: error instanceof Error ? error.message : String(error),
+        },
+      );
+    }
+
     const fleet = [...(processorDeps.fleetLogins ?? [])];
     const login = (processorDeps.githubUser ??
       Deno.env.get("GITHUB_USER") ?? "").trim();
@@ -2856,6 +3043,54 @@ async function _processCiWithHeartbeat(
       claudeResult.value.output,
     );
     const response = buildCiNoChangesResponse(safeCheckName, classification);
+    // Issue #5751: the agent's own dated, alternatives-exhausted verdict on
+    // a dependency-age failure is stored so later pull requests stand down.
+    // Only the agent's message is read, never the raw transcript.
+    if (
+      classified.category === "dependency-age" && customMessage !== undefined
+    ) {
+      const verdict = parseDependencyAgeVerdict(
+        readDeclaredDependencyAge(customMessage),
+      );
+      if (
+        verdict !== null && ageBaseSha !== undefined &&
+        input.baseRef !== undefined && agePrInputs !== undefined
+      ) {
+        try {
+          const outcome = await recordDependencyIncident(
+            stateDir,
+            repo,
+            verdict,
+            prNumber,
+            dependencyAgeSignalLines(failureText).join("\n"),
+            (processorDeps.now ?? Date.now)(),
+            logger,
+            ageBaseSha,
+            input.baseRef,
+            agePrInputs,
+          );
+          logger.info(
+            `Dependency age incident ${outcome} (Issue #5751)`,
+            {
+              repo,
+              prNumber,
+              dependency: verdict.dependency,
+              version: verdict.version,
+              eligibleAt: verdict.eligibleAt,
+            },
+          );
+        } catch (error) {
+          logger.warn(
+            "Dependency age incident could not be recorded (Issue #5751)",
+            {
+              repo,
+              prNumber,
+              error: error instanceof Error ? error.message : String(error),
+            },
+          );
+        }
+      }
+    }
     // Issue #1876: the CI-fix prompt promises the agent's `.pr_response_message`
     // is posted verbatim, and on this path it was being discarded for the stock
     // text — a reviewer read "could not determine a fix" where the agent had

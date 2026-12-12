@@ -45,6 +45,7 @@ import { guardedLabelArgs } from "./guarded_issue_labels.ts";
 import {
   HARD_KILL_EVIDENCE_VERSION,
   type HardKillEvidence,
+  LAST_LOG_MODIFIED_AT_RE,
 } from "./hard_kill_evidence.ts";
 import {
   hardKillGuestMemory,
@@ -121,6 +122,10 @@ const GUEST_SILENT_REASON =
 const EARLY_REAP_UNFINISHED_REASON =
   /^the launcher's early silent-guest reap exited [0-9]{1,10} before it finished$/;
 
+/** The deadline reason when guest-suspension time was credited (Issue #5674). */
+const CREDITED_DEADLINE_REASON =
+  /^the launcher's [0-9]{1,10}s watchdog deadline expired, ([0-9]{1,10})s of it credited for guest suspension$/;
+
 /** Fixed public explanations; never publish the evidence file's free text. */
 function publicReason(trigger: string, reason: string): string {
   if (trigger !== "watchdog") {
@@ -128,6 +133,12 @@ function publicReason(trigger: string, reason: string): string {
   }
   if (GUEST_SILENT_REASON.test(reason)) {
     return "The launcher's watchdog found the guest silent and not answering its exec probe.";
+  }
+  const credited = CREDITED_DEADLINE_REASON.exec(reason);
+  if (credited) {
+    return `The launcher's watchdog deadline expired after ${
+      credited[1]
+    }s of guest suspension was credited back to it (Issue #5544).`;
   }
   return EARLY_REAP_UNFINISHED_REASON.test(reason)
     ? "The launcher's watchdog found the guest silent and not answering its exec probe; its early reap was cut short and the watchdog finished it."
@@ -421,7 +432,7 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
       ? new RegExp(
         `${
           /^the launcher's (?:[0-9]{1,10}s )?watchdog deadline expired$/.source
-        }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}`,
+        }|${GUEST_SILENT_REASON.source}|${EARLY_REAP_UNFINISHED_REASON.source}|${CREDITED_DEADLINE_REASON.source}`,
       )
       : /^pre-launch scan found (?:no live launcher process for it|it [0-9]{1,10}s old, past the [0-9]{1,10}s deadline)$/,
   );
@@ -439,6 +450,19 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
       'hard-kill evidence field "lastLogTimestamp" is not a timestamp',
     );
   }
+  // Optional: evidence written before Issue #5674 lacks it.
+  const lastLogModifiedAt = "lastLogModifiedAt" in raw
+    ? str(raw, "lastLogModifiedAt")
+    : undefined;
+  if (
+    lastLogModifiedAt !== undefined && lastLogModifiedAt !== "unknown" &&
+    (!LAST_LOG_MODIFIED_AT_RE.test(lastLogModifiedAt) ||
+      Number.isNaN(Date.parse(lastLogModifiedAt)))
+  ) {
+    throw new Error(
+      'hard-kill evidence field "lastLogModifiedAt" has an invalid shape',
+    );
+  }
   return {
     version: HARD_KILL_EVIDENCE_VERSION,
     capturedAt,
@@ -449,6 +473,7 @@ export function parseHardKillEvidence(text: string): HardKillEvidence {
     reason: str(raw, "reason"),
     lastLogLine: str(raw, "lastLogLine"),
     lastLogTimestamp,
+    ...(lastLogModifiedAt === undefined ? {} : { lastLogModifiedAt }),
     lastToolCall: str(raw, "lastToolCall"),
     evidence: {
       workerLogTail: str(evidence, "workerLogTail"),

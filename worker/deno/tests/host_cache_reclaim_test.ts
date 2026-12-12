@@ -647,7 +647,7 @@ for (const { label, lsof, reason } of LSOF_FAILURES) {
       });
       const command = await runReclaimHostCaches(
         { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-        commandDeps({ processSnapshot }),
+        commandDeps(root, { processSnapshot }),
       );
       assertEquals(command.success, false);
       assertStringIncludes(
@@ -817,7 +817,7 @@ Deno.test("command: above the floor but short of the cargo build headroom, the r
         "free-kb": String(2 * KIB_PER_GIB),
         "floor-kb": String(KIB_PER_GIB),
       },
-      commandDeps({ dirSizeBytes: async () => 30 * GIB }),
+      commandDeps(root, { dirSizeBytes: async () => 30 * GIB }),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), false);
@@ -835,17 +835,10 @@ Deno.test("the launchers start the reclaim at the floor plus the cargo build hea
     sh,
     "if ((avail_kb < floor_kb + CARGO_BUILD_HEADROOM_KB)); then",
   );
-  const ps1 = await Deno.readTextFile(
-    new URL("../../../run.ps1", import.meta.url),
-  );
-  assertStringIncludes(
-    ps1,
-    `$cacheCargoHeadroomBytes = [int64]${EPHEMERAL_CARGO_HEADROOM_BYTES}`,
-  );
-  assertStringIncludes(
-    ps1,
-    "if ($cacheFreeBytes -lt ($cacheFloorBytes + $cacheCargoHeadroomBytes)) {",
-  );
+  // run.ps1 runs the command on every launch (Issue #5744) and leaves the
+  // floor-plus-headroom test to the command itself, which applies
+  // EPHEMERAL_CARGO_HEADROOM_BYTES directly; run_ps1_launcher_test.ts proves
+  // it behaviourally on both sides of the headroom.
 });
 
 Deno.test("a recent write to a grandchild keeps an otherwise stale cache fresh", async () => {
@@ -1032,14 +1025,20 @@ Deno.test("nothing inside a tagged directory is walked, even a cache nested in i
   });
 });
 
-Deno.test("the walk stops at depth four: a cache at depth four is found, one at depth five is not", async () => {
+Deno.test("the walk stops at depth six: a cache at depth six is found, one at depth seven is not (Issue #5744)", async () => {
   await withRoot(async (root) => {
-    const near = await makeCache(join(root, "a", "b", "c"), "d-target", {
-      ageMs: STALE_MS,
-    });
-    const far = await makeCache(join(root, "x", "y", "z", "w"), "v-target", {
-      ageMs: STALE_MS,
-    });
+    const near = await makeCache(
+      join(root, "a", "b", "c", "d", "e"),
+      "f-target",
+      {
+        ageMs: STALE_MS,
+      },
+    );
+    const far = await makeCache(
+      join(root, "s", "t", "u", "x", "y", "z"),
+      "v-target",
+      { ageMs: STALE_MS },
+    );
     const result = await reclaimHostCaches(
       oneGibOptions([root], {
         freeBytes: 0,
@@ -1048,8 +1047,8 @@ Deno.test("the walk stops at depth four: a cache at depth four is found, one at 
       }),
       reclaimDeps(),
     );
-    assertEquals(removedPaths(result), [near], "depth four is removed");
-    assertEquals(await exists(far), true, "depth five is outside the walk");
+    assertEquals(removedPaths(result), [near], "depth six is removed");
+    assertEquals(await exists(far), true, "depth seven is outside the walk");
   });
 });
 
@@ -1733,10 +1732,12 @@ Deno.test("config: an unparseable file throws rather than defaulting", async () 
 
 /** Command deps that never touch the real `/tmp`, `ps` or `du`. */
 function commandDeps(
+  root: string,
   reclaim: Partial<HostCacheReclaimDeps> = {},
 ): ReclaimHostCachesDeps {
   return {
     env: () => undefined,
+    homeDir: root,
     defaultRoots: [],
     reclaim: reclaimDeps(reclaim),
   };
@@ -1764,7 +1765,7 @@ Deno.test("command: a disabled config removes nothing and says so", async () => 
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertEquals(
@@ -1789,7 +1790,7 @@ Deno.test("command: free space at the floor plus the cargo build headroom says t
         ),
         "floor-kb": String(KIB_PER_GIB),
       },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertStringIncludes(result.message, "nothing to do");
@@ -1805,7 +1806,7 @@ Deno.test("command: each removal and the summary are logged, one tagged line eac
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps({ dirSizeBytes: async () => 8 * GIB }),
+      commandDeps(root, { dirSizeBytes: async () => 8 * GIB }),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), false);
@@ -1844,7 +1845,7 @@ Deno.test("command: measured recovery is distinct from deleted sizes and probe e
           "floor-kb": String(93 * KIB_PER_GIB),
           "disk-path": root,
         },
-        commandDeps({
+        commandDeps(root, {
           dirSizeBytes: async () => 20 * GIB,
           readFreeBytes: async () => measured,
         }),
@@ -1875,7 +1876,7 @@ Deno.test("command: still short after reclaim names the largest host directories
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(100 * KIB_PER_GIB) },
-      commandDeps({
+      commandDeps(root, {
         dirSizeBytes: async (path) => {
           const index = /\/d(\d)$/.exec(path)?.[1];
           return index === undefined ? GIB / 2 : (Number(index) + 1) * GIB;
@@ -1909,7 +1910,7 @@ Deno.test("command: a process table failure is an unsuccessful run that removes 
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps({
+      commandDeps(root, {
         processSnapshot: async () => {
           throw new Error("ps exited 1");
         },
@@ -1938,7 +1939,7 @@ Deno.test("command: a failing lsof still names the largest host directories, and
     });
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": String(KIB_PER_GIB) },
-      commandDeps({
+      commandDeps(root, {
         processSnapshot: () => defaultProcessSnapshot("posix", run, "linux"),
         dirSizeBytes: async (path) =>
           path.endsWith("/mmm") ? 9 * GIB : path.endsWith("/aaa") ? GIB : null,
@@ -1974,7 +1975,7 @@ Deno.test("command: --protect given as an array keeps the named cache", async ()
         "floor-kb": String(KIB_PER_GIB),
         protect: [cache],
       },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), true);
@@ -1998,7 +1999,7 @@ Deno.test("command: --protect given as a single string keeps the named cache", a
         "floor-kb": String(KIB_PER_GIB),
         protect: cache,
       },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, true);
     assertEquals(await exists(cache), true);
@@ -2008,7 +2009,7 @@ Deno.test("command: --protect given as a single string keeps the named cache", a
 Deno.test("command: a missing --config is refused", async () => {
   const result = await runReclaimHostCaches(
     { "free-kb": "0", "floor-kb": "1" },
-    commandDeps(),
+    commandDeps(""),
   );
   assertEquals(result.success, false);
   assertStringIncludes(result.message, "--config");
@@ -2042,7 +2043,7 @@ for (const variable of ["CONFIG_FILE", "CONFIG_PATH"]) {
         "floor-kb": String(KIB_PER_GIB),
       };
       const deps = (path: string): ReclaimHostCachesDeps => ({
-        ...commandDeps(),
+        ...commandDeps(root),
         env: (name) => name === variable ? path : undefined,
         defaultRoots: [root],
       });
@@ -2057,7 +2058,7 @@ for (const variable of ["CONFIG_FILE", "CONFIG_PATH"]) {
       // read, and the same cache is removed, so the disabled file above is
       // what stopped it.
       const control = await runReclaimHostCaches(args, {
-        ...commandDeps(),
+        ...commandDeps(root),
         defaultRoots: [root],
       });
       assertEquals(control.success, true);
@@ -2077,7 +2078,7 @@ Deno.test("command: --base-dir resolves a relative CONFIG_FILE against the check
       "floor-kb": String(KIB_PER_GIB),
     };
     const relative = await runReclaimHostCaches(args, {
-      ...commandDeps(),
+      ...commandDeps(root),
       env: (name) =>
         name === "CONFIG_FILE" ? "../moved/config.json" : undefined,
       defaultRoots: [root],
@@ -2086,7 +2087,7 @@ Deno.test("command: --base-dir resolves a relative CONFIG_FILE against the check
     assertEquals(await exists(cache), true);
 
     const split = await runReclaimHostCaches(args, {
-      ...commandDeps(),
+      ...commandDeps(root),
       env: (name) =>
         name === "CONFIG_FILE"
           ? join(root, "moved", "config.json")
@@ -2128,7 +2129,7 @@ Deno.test("command: garbage numeric flags are refused", async () => {
     for (const [flags, flagName] of badValues) {
       const result = await runReclaimHostCaches(
         { config, ...flags },
-        commandDeps(),
+        commandDeps(root),
       );
       assertEquals(result.success, false, `refused ${JSON.stringify(flags)}`);
       assertStringIncludes(result.message, flagName);
@@ -2141,7 +2142,7 @@ Deno.test("command: a non-string --protect entry is refused, not dropped", async
     const config = await writeConfig(root, {});
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": "1", protect: [42] },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, false);
     assertStringIncludes(result.message, "--protect");
@@ -2154,7 +2155,7 @@ Deno.test("command: an unreadable config is refused", async () => {
     await Deno.writeTextFile(config, "[1, 2, 3]");
     const result = await runReclaimHostCaches(
       { config, "free-kb": "0", "floor-kb": "1" },
-      commandDeps(),
+      commandDeps(root),
     );
     assertEquals(result.success, false);
     assertStringIncludes(result.message, "not a JSON object");
@@ -2309,5 +2310,337 @@ Deno.test("defaultDirSizeBytes takes a valid du figure and walks instead for an 
         `${JSON.stringify(bad)} gave ${bytes}`,
       );
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5744: a routine sweep every launch, and agent-worktree targets.
+// ---------------------------------------------------------------------------
+
+const WEEK = 7 * DAY;
+
+/** A host far above its floor and headroom: only the routine sweep may act. */
+function roomyOptions(
+  roots: string[],
+  overrides: Partial<HostCacheReclaimOptions> = {},
+): HostCacheReclaimOptions {
+  return {
+    freeBytes: 400 * GIB,
+    floorBytes: 20 * GIB,
+    headroomBytes: 10 * GIB,
+    cargoHeadroomBytes: 25 * GIB,
+    minAgeMs: DAY,
+    routineMinAgeMs: WEEK,
+    roots,
+    protect: [],
+    ...overrides,
+  };
+}
+
+Deno.test("routine sweep: well above floor plus headroom, a cache idle past the routine age is removed and one idle less is kept (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const recent = await makeCache(root, "recent-target", { ageMs: 3 * DAY });
+    const result = await reclaimHostCaches(
+      roomyOptions([root]),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [old]);
+    assertEquals(result.removed[0]?.routine, true);
+    assertEquals(await exists(old), false);
+    assertEquals(await exists(recent), true, "idle less than a week is kept");
+  });
+});
+
+Deno.test("routine sweep: a cache held open by a running process is never removed, however long idle (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const held = await makeCache(root, "held-target", { ageMs: 30 * DAY });
+    const result = await reclaimHostCaches(
+      roomyOptions([root]),
+      reclaimDeps({
+        processSnapshot: async () => [`${held}/release/server --port 8080`],
+      }),
+    );
+    assertEquals(result.removed.length, 0);
+    assertEquals(await exists(held), true);
+    assertStringIncludes(
+      result.skipped.find((s) => s.path === held)?.reason ?? "",
+      "held open by a running process",
+    );
+  });
+});
+
+Deno.test("routine sweep: with no routine age given, a host above its target is left alone as before (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const result = await reclaimHostCaches(
+      roomyOptions([root], { routineMinAgeMs: undefined }),
+      reclaimDeps(),
+    );
+    assertEquals(result.removed.length, 0);
+    assertEquals(await exists(old), true);
+  });
+});
+
+Deno.test("routine sweep: a host short of its target removes caches past the minimum age, then routine-age ones past the target (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const ancient = await makeCache(root, "ancient-target", {
+      ageMs: 20 * DAY,
+    });
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const recent = await makeCache(root, "recent-target", { ageMs: 2 * DAY });
+    // Short by 1 GiB of the 45 GiB target (20 GiB floor + the 25 GiB cargo
+    // headroom): the first (oldest) removal meets the target, the second
+    // is past the routine age so it goes too, the third is kept.
+    const result = await reclaimHostCaches(
+      roomyOptions([root], { freeBytes: 44 * GIB }),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [ancient, old]);
+    assertEquals(result.removed.map((r) => r.routine), [false, true]);
+    assertEquals(await exists(recent), true);
+  });
+});
+
+Deno.test("an agent-worktree target at <root>/repo/.claude/worktrees/w/target is found and removed (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const worktreeTarget = await makeCache(
+      join(root, "repo", ".claude", "worktrees", "w"),
+      "target",
+      { ageMs: STALE_MS },
+    );
+    const result = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [worktreeTarget]);
+    assertEquals(await exists(worktreeTarget), false);
+  });
+});
+
+Deno.test("a hidden directory other than .claude is checked for a tag but never walked (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    // Tool state such as .git and .cache can hold hundreds of thousands of
+    // directories and never holds cargo output, so the walk does not descend.
+    const buried = await makeCache(
+      join(root, "repo", ".cache", "x"),
+      "target",
+      {
+        ageMs: STALE_MS,
+      },
+    );
+    // A hidden directory that is itself a tagged cache is still a candidate.
+    const hiddenCache = await makeCache(root, ".tmpAbC123", {
+      ageMs: VERY_STALE_MS,
+    });
+    const result = await reclaimHostCaches(
+      oneGibOptions([root], { floorBytes: 4 * GIB }),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(result), [hiddenCache]);
+    assertEquals(await exists(buried), true, "inside .cache is not walked");
+  });
+});
+
+Deno.test("config: the routine age defaults to a week and is read when present (Issue #5744)", () => {
+  assertEquals(parseHostCacheReclaimConfig({}).routineAgeHours, 168);
+  assertEquals(
+    DEFAULT_HOST_CACHE_RECLAIM_CONFIG.routineAgeHours,
+    168,
+  );
+  assertEquals(
+    parseHostCacheReclaimConfig({ host_cache_reclaim_routine_age_hours: 72 })
+      .routineAgeHours,
+    72,
+  );
+});
+
+Deno.test("config: a zero or string routine age throws and names the key (Issue #5744)", () => {
+  for (const value of [0, -1, "168"]) {
+    assertThrows(
+      () =>
+        parseHostCacheReclaimConfig({
+          host_cache_reclaim_routine_age_hours: value,
+        }),
+      Error,
+      "host_cache_reclaim_routine_age_hours",
+    );
+  }
+});
+
+Deno.test("command: well above floor plus headroom, the routine sweep removes a cache idle past the routine age and says so (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const old = await makeCache(root, "old-target", { ageMs: 10 * DAY });
+    const recent = await makeCache(root, "recent-target", { ageMs: STALE_MS });
+    const config = await writeConfig(root, {
+      host_cache_reclaim_roots: [root],
+    });
+    const result = await runReclaimHostCaches(
+      {
+        config,
+        "free-kb": String(400 * KIB_PER_GIB),
+        "floor-kb": String(20 * KIB_PER_GIB),
+      },
+      commandDeps(root, { dirSizeBytes: async () => 8 * GIB }),
+    );
+    assertEquals(result.success, true, result.message);
+    assertEquals(await exists(old), false);
+    assertEquals(await exists(recent), true);
+    assertStringIncludes(result.message, `removed ${old}`);
+    assertStringIncludes(result.message, "routine sweep");
+    assert(
+      result.message.split("\n").every((line) =>
+        line.startsWith(HOST_CACHE_RECLAIM_TAG)
+      ),
+      result.message,
+    );
+    assertEquals(
+      result.message.includes("skipped"),
+      false,
+      "a routine-only run does not list the caches it kept",
+    );
+  });
+});
+
+Deno.test("command: the routine age comes from host_cache_reclaim_routine_age_hours (Issue #5744)", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "stale-target", { ageMs: 3 * DAY });
+    const config = await writeConfig(root, {
+      host_cache_reclaim_roots: [root],
+      host_cache_reclaim_routine_age_hours: 48,
+    });
+    const result = await runReclaimHostCaches(
+      {
+        config,
+        "free-kb": String(400 * KIB_PER_GIB),
+        "floor-kb": String(20 * KIB_PER_GIB),
+      },
+      commandDeps(root),
+    );
+    assertEquals(result.success, true, result.message);
+    assertEquals(await exists(cache), false);
+  });
+});
+
+Deno.test("reclaim revalidates a cache that becomes active during size measurement", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "target", { ageMs: STALE_MS });
+    let active = false;
+    const result = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps({
+        processSnapshot: async () =>
+          active ? [`cargo --target-dir ${cache}`] : await NO_PROCESSES(),
+        dirSizeBytes: async () => {
+          active = true;
+          return GIB;
+        },
+      }),
+    );
+    assertEquals(removedPaths(result), []);
+    assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
+    assertStringIncludes(
+      result.skipped.find((r) => r.path === cache)?.reason ?? "",
+      "held open by a running process",
+    );
+    active = false;
+    const allowed = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps(),
+    );
+    assertEquals(removedPaths(allowed), [cache]);
+  });
+});
+
+Deno.test("reclaim stops with a reported failure if process revalidation becomes unavailable", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "target", { ageMs: STALE_MS });
+    let measured = false;
+    const result = await reclaimHostCaches(
+      oneGibOptions([root]),
+      reclaimDeps({
+        processSnapshot: async () => {
+          if (measured) throw new Error("lsof unavailable during recheck");
+          return await NO_PROCESSES();
+        },
+        dirSizeBytes: async () => {
+          measured = true;
+          return GIB;
+        },
+      }),
+    );
+    assertEquals(removedPaths(result), []);
+    assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
+    assertStringIncludes(
+      result.processTableError ?? "missing error",
+      "lsof unavailable during recheck",
+    );
+  });
+});
+
+Deno.test("command reports completed removals when a later process recheck fails", async () => {
+  await withRoot(async (root) => {
+    const first = await makeCache(root, "first", { ageMs: VERY_STALE_MS });
+    const second = await makeCache(root, "second", { ageMs: STALE_MS });
+    const config = await writeConfig(root, {
+      host_cache_reclaim_roots: [root],
+    });
+    let removedFirst = false;
+    const result = await runReclaimHostCaches(
+      { config, "free-kb": "0", "floor-kb": String(10 * KIB_PER_GIB) },
+      commandDeps(root, {
+        processSnapshot: async () => {
+          if (removedFirst) {
+            throw new Error("process table lost after first removal");
+          }
+          return await NO_PROCESSES();
+        },
+        remove: async (path) => {
+          await Deno.remove(path, { recursive: true });
+          removedFirst = true;
+        },
+      }),
+    );
+    assertEquals(result.success, false);
+    assertEquals(result.data?.removed.map((r) => r.path), [first]);
+    assertEquals(await exists(first), false);
+    assertEquals(await exists(second), true);
+    assertStringIncludes(
+      result.message,
+      "process table recheck failed — stopped removing caches",
+    );
+    assertStringIncludes(
+      result.message,
+      "process table lost after first removal",
+    );
+    assertEquals(result.message.includes("removed nothing"), false);
+  });
+});
+
+Deno.test("routine reclaim rechecks its longer idle age after sizing a candidate", async () => {
+  await withRoot(async (root) => {
+    const cache = await makeCache(root, "target", { ageMs: VERY_STALE_MS });
+    const options = oneGibOptions([root], {
+      freeBytes: 200 * GIB,
+      routineMinAgeMs: 168 * HOUR,
+    });
+    const result = await reclaimHostCaches(
+      options,
+      reclaimDeps({
+        dirSizeBytes: async () => {
+          await ageTree(cache, 100 * HOUR);
+          return GIB;
+        },
+      }),
+    );
+    assertEquals(removedPaths(result), []);
+    assertEquals(await exists(`${cache}/debug/libdep.rlib`), true);
+    assertStringIncludes(
+      result.skipped.find((r) => r.path === cache)?.reason ?? "",
+      "inside the routine age",
+    );
+    await ageTree(cache, VERY_STALE_MS);
+    const idle = await reclaimHostCaches(options, reclaimDeps());
+    assertEquals(removedPaths(idle), [cache]);
   });
 });

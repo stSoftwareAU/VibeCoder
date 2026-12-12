@@ -70,12 +70,20 @@ export const ISSUE_CREATE_ROUTING_ALLOWLIST: ReadonlyMap<string, string> =
       "#1963 idle-task filer CLI; files into the picked monitored repo (targetRepo) with guarded labels; not yet routed",
     ],
     [
+      "worker/deno/lib/advisory_track.ts",
+      "#5717 scheduled advisory-tracking job; files one deduplicated tracking issue per advisory in the workflow's own repository; not routed",
+    ],
+    [
       "worker/deno/lib/alert_feeds/alert_feed_enable_issue.ts",
       "#3396 feed-unavailable enable/authorise issue, filed in the monitored repo it describes; not yet routed",
     ],
     [
       "worker/deno/lib/audit_failure_notifier.ts",
       "#2691 dependency-audit failure issue, filed in the monitored repo whose deno.lock advisory it reports; not yet routed",
+    ],
+    [
+      "worker/deno/lib/babysitter_split_out.ts",
+      "#5896 files a split-out finding in the PR's own repository with the babysitter runner's token, labelled idle-task",
     ],
     [
       "worker/deno/lib/baseline_carryover_tracker.ts",
@@ -156,10 +164,6 @@ export const ISSUE_CREATE_ROUTING_ALLOWLIST: ReadonlyMap<string, string> =
     [
       "worker/deno/lib/pr_branch_update_failure_streak.ts",
       "#335 PR branch-update failure-streak issue, filed in the repo whose branch failed to update; not yet routed",
-    ],
-    [
-      "worker/deno/lib/provider_outage_alert.ts",
-      "#2613 provider-outage alert, filed in the worker's own repo by design (PROVIDER_OUTAGE_TARGET_REPO); fleet-health diagnostic; not yet routed",
     ],
     [
       "worker/deno/lib/references_refresh.ts",

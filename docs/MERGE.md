@@ -632,7 +632,35 @@ Pre-merge is the last of the three branch sync points (the others are work
 start and PR raise — see
 [milestones.md](workflows/milestones.md#-the-three-branch-sync-points)).
 `ensurePrMergeable` (`git_pull.ts`) merges the target into a branch that is
-behind and pushes plainly. `enforcePreMergeRequirements` (`direct_merge.ts`)
+behind and pushes plainly. That merge is checked by the
+[delivered-fix guard](INTERNALS.md#-delivered-fix-guard-delivered_fix_guardts):
+a regression is undone and the branch is left behind, with the evidence in
+the log. Nothing holds it there: a GitHub-side `update-branch` refresh still
+merges the base on the server without the guard, so the guard itself covers the
+worker's own merges only. The branch-update loop keeps that refresh for every
+behind PR, but a PR that is not independent of the fixes the base delivered
+(it overlaps a delivered path or module, it changes code or tests while the
+base delivered code or tests, or the check could not be completed) must first
+pass a local, no-push trial merge that clears the guard
+(Issue #5691); a refused trial holds the PR with the evidence in the log, and
+the next cycle retries it. The `behind_target` escalation, the stall-repair
+branch sync, the auto-merge sweep, the fleet PR babysitter's behind refresh and
+the review-fleet-prs reviewer's behind-branch refresh run the same overlap
+check before they refresh. For such a PR the first four request no refresh and
+hold it for that trial instead; the reviewer's refresh instead runs its own
+temporary-clone trial merge (no push) and requests the refresh only when it
+clears. A PR is independent only when one side changed nothing the guard reads
+(prose, lockfiles, `docs/`): a different file name is not proof, because a clean
+merge can restore an obsolete value through a consumer in a differently named
+file (for example the base changed `src/budget.ts` and the PR adds
+`src/replay.ts`). Only an independent PR is refreshed server-side with no
+trial. Only a refused trial holds the PR at that head; a trial that could
+not run is skipped and retried on the next pass. The loop selects worker PRs, bot
+PRs the host pushed to and same-repository PRs from the host, a fleet PR author
+or a service account, so those PRs have the trial to refresh them; a PR from
+any other author scoped in by an operator receives a guarded trial merge in
+its babysitter clone before the shared refresh is requested.
+`enforcePreMergeRequirements` (`direct_merge.ts`)
 then refuses the merge while CI is pending or failing, while the branch is
 still behind (`behind_target`), or while the head moved since the CI read
 (`head_moved`) — so it merges only once the required checks are green on that
@@ -1374,9 +1402,8 @@ branch `disrupted`: no `merge-fallback` issue is filed, no roll-back is
 attempted, gate repair stops, and the branch is left exactly as it was for a
 later cycle. A PR conflict run cut short the same way is not charged either. A
 spent balance is parked like a usage limit rather than walking the model ladder,
-so it adds nothing to a failure streak or a repo back-off. The worker keeps one
-self-closing alert issue per provider in VibeCoder — see
-[INTERNALS.md → the provider-outage alert](INTERNALS.md#-the-provider-outage-alert).
+so it adds nothing to a failure streak or a repo back-off. Provider authentication failures belong in operational health, not GitHub
+issues — see [INTERNALS.md → Provider outages and operational health](INTERNALS.md#-provider-outages-and-operational-health).
 
 A disrupted attempt is re-attempted rather than charged, and is bounded
 separately: `DEFAULT_MAX_DISRUPTED_ATTEMPTS` disruptions on one PR means the
@@ -1435,7 +1462,24 @@ serialises different PRs across hosts and lanes. The selected PR keeps that
 owner while its refreshed checks and merge are pending; a later pass releases
 it after merge, closure, required-check failure or the six-hour expiry. A
 merge-queue base is not refreshed merely for being behind. Conflict resolution
-continues through the explicit conflict-repair path.
+continues through the explicit conflict-repair path. The branch-update loop
+requests this refresh for every behind PR. A PR that is not independent of the
+fixes the base delivered (overlap, shared code or tests, or an incomplete
+check) keeps the refresh and its gates, but
+first a local, no-push trial merge must clear the delivered-fix guard
+(Issue #5691); a refused trial holds the PR with the evidence in the log and the
+update details, and the next cycle retries it. The `behind_target` escalation,
+the stall-repair branch sync, the auto-merge sweep's strict-base refresh and the
+fleet PR babysitter's behind refresh run the same overlap check first and hold
+such a PR with the evidence in the lane's error, leaving the trial merge to
+refresh it. The review-fleet-prs reviewer's refresh (`updateBranch`, used by
+its gate and post paths) applies the same rule, but because Dependabot PRs are
+never selected by the branch-update loop, it trial-merges a non-independent PR
+it would refresh in a temporary clone (no push, no CI) and requests the refresh
+only when the trial clears. A PR that changes only prose, lockfiles or `docs/`
+is independent and is refreshed with no trial. A
+refused trial holds the PR at that head; a trial that could not run, or a PR
+view that could not be read, is skipped and retried on the next pass.
 
 ### Repair merges and refresh attribution (Issue #4943)
 
@@ -1455,9 +1499,18 @@ does not authorise a base merge during its final commit and push. The CI lane
 rechecks its historical failure evidence at that boundary.
 
 Behind-only refreshes continue through `requestReadyBranchUpdate()` and the
-shared owner above. Required checks and valid review approval remain gates for
-that request. A merge queue still tests the proposed head and does not need a
-behind-only refresh. Genuine conflict repairs remain on their conflict-repair
+shared owner above. A PR that is not independent of the delivered fixes (overlap,
+shared code or tests, or an incomplete check) must first clear a local, no-push trial merge through the delivered-fix guard
+(Issue #5691), and is held until the trial clears. The `behind_target`
+escalation, stall-repair sync, auto-merge sweep and fleet PR babysitter hold
+it without requesting the refresh. The review-fleet-prs reviewer runs its own
+temporary-clone trial for such a PR and requests the refresh only when the trial clears; a refused trial
+holds the PR (upkeep reports `branch update held for the delivered-fix check`)
+and is not retried at that head, while a trial that could not run (a clone,
+fetch or git failure, a merge that failed without conflicting, or a
+delivered-fix guard that could not run) is skipped and retried on the next pass. Required checks
+and valid review approval remain gates for that request. A merge queue still
+tests the proposed head and does not need a behind-only refresh. Genuine conflict repairs remain on their conflict-repair
 path.
 
 Repair mergeability tracking and the auto-merge sweep update the persisted

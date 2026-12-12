@@ -10,7 +10,9 @@ import { assertEquals, assertNotEquals } from "@std/assert";
 import {
   type CiFailureCategory,
   classifyCiFailure,
+  dependencyAgeSignalLines,
   HUMAN_STEP_MAX_LENGTH,
+  normalisedDependencyAgeSignals,
 } from "../lib/ci_failure_classifier.ts";
 
 // =============================================================================
@@ -907,4 +909,263 @@ Deno.test("ci_failure_classifier - bare 500 and 4xx download responses stay code
     );
     assertEquals(result.category, "code-fix-required", message);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5751 — known age-only failures are their own category
+// ---------------------------------------------------------------------------
+
+Deno.test("Issue #5751 - a declared vibe-dependency-age line classifies as dependency-age with its detail", () => {
+  const result = classifyCiFailure(
+    "test",
+    [],
+    [
+      "2026-12-03T01:00:00.0000000Z ##[error]vibe-dependency-age: serde 1.0.300 " +
+      "is inside the 72h window; earliest eligibility 2026-12-05T00:00:00Z",
+    ].join("\n"),
+  );
+  assertEquals(result.category, "dependency-age");
+  assertEquals(
+    result.ageDetail,
+    "serde 1.0.300 is inside the 72h window; earliest eligibility 2026-12-05T00:00:00Z",
+  );
+  assertEquals(result.humanStep, undefined);
+});
+
+Deno.test("Issue #5751 - pnpm's no-mature-version code classifies as dependency-age", () => {
+  const result = classifyCiFailure("install", [
+    {
+      message:
+        "ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for left-pad@^2.0.0",
+    },
+  ]);
+  assertEquals(result.category, "dependency-age");
+  assertEquals(result.ageDetail, undefined);
+});
+
+Deno.test("Issue #5751 - downstream skipped-setup lint/test noise does not outrank an age verdict", () => {
+  const result = classifyCiFailure(
+    "deno check",
+    [{ message: "error: TS2307 Cannot find module 'npm:left-pad'" }],
+    "vibe-dependency-age: left-pad 2.0.0 is inside the 24h window\nProcess completed with exit code 1",
+  );
+  assertEquals(result.category, "dependency-age");
+});
+
+Deno.test("Issue #5751 - an unknown registry failure stays infrastructure, never an age verdict", () => {
+  const result = classifyCiFailure(
+    "install",
+    [],
+    "getaddrinfo ENOTFOUND registry.npmjs.org\nvibe-dependency-age: left-pad 2.0.0",
+  );
+  assertEquals(result.category, "infrastructure");
+});
+
+Deno.test("Issue #5751 - a real test failure without an age signal is not an age verdict", () => {
+  const result = classifyCiFailure(
+    "test",
+    [],
+    "FAILED tests/foo_test.ts\nminimum release age mentioned in a test name\nProcess completed with exit code 1",
+  );
+  assertEquals(result.category, "code-fix-required");
+});
+
+Deno.test("Issue #5751 - an age error does not hide an independent commit-range secret finding", () => {
+  const result = classifyCiFailure(
+    "quality",
+    [],
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION\nFingerprint: " +
+      "a".repeat(40) + ":src/config.ts:generic-api-key:12",
+  );
+  assertEquals(result.category, "history-rewrite-required");
+});
+
+Deno.test("Issue #5751 - an age error does not hide an independent assertion failure", () => {
+  const result = classifyCiFailure(
+    "quality",
+    [],
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION\nAssertionError: expected 5, got 7",
+  );
+  assertEquals(result.category, "code-fix-required");
+});
+
+Deno.test("Issue #5751 - age errors cannot park independent scanner and test diagnostics", () => {
+  const age =
+    "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
+  for (
+    const diagnostic of [
+      "Semgrep dangerous-subprocess-use finding: src/runner.py",
+      "FAILED tests/test_invoice.py::test_total - ValueError: invalid total",
+      "error: invalid configuration",
+      "not ok 1 - invoice total",
+      "src/runner.py:12: dangerous-subprocess-use",
+    ]
+  ) {
+    const result = classifyCiFailure(
+      "quality",
+      [],
+      [age, diagnostic, "Process completed with exit code 1"].join("\n"),
+    );
+    assertEquals(result.category, "code-fix-required", diagnostic);
+  }
+  assertEquals(
+    classifyCiFailure(
+      "install",
+      [],
+      age + "\nProcess completed with exit code 1",
+    )
+      .category,
+    "dependency-age",
+  );
+});
+
+Deno.test("Issue #5751 - clean Semgrep output does not hide an age-only failure", () => {
+  const age =
+    "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z";
+  for (
+    const line of [
+      "Semgrep scan summary: 0 findings.",
+      "Run semgrep ci",
+      "0 findings found",
+    ]
+  ) {
+    assertEquals(
+      classifyCiFailure(
+        "quality",
+        [],
+        age + "\n" + line + "\nProcess completed with exit code 1",
+      ).category,
+      "dependency-age",
+      line,
+    );
+  }
+});
+
+Deno.test("Issue #5751 - a concrete ShellCheck diagnostic outranks an age error", () => {
+  assertEquals(
+    classifyCiFailure(
+      "shellcheck",
+      [],
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z\n" +
+        "In scripts/deploy.sh line 3:\necho $files\n" +
+        "     ^----^ SC2086 (info): Double quote to prevent globbing and word splitting.\n" +
+        "Process completed with exit code 1",
+    ).category,
+    "code-fix-required",
+  );
+});
+
+Deno.test("Issue #5751 - a concrete Deno lint diagnostic outranks an age error", () => {
+  assertEquals(
+    classifyCiFailure(
+      "deno lint",
+      [],
+      "vibe-dependency-age: package 2.0.0; earliest eligibility 2099-01-01T00:00:00Z\n" +
+        "error[no-explicit-any]: any type is not allowed\n --> a.ts:12:20\n" +
+        "Process completed with exit code 1",
+    ).category,
+    "code-fix-required",
+  );
+});
+
+Deno.test("ci_failure_classifier - dependencyAgeSignalLines keeps only age-signal lines", () => {
+  const text = [
+    "2026-12-04T00:00:00.0000000Z Installing left-pad",
+    "2026-12-04T00:00:01.0000000Z ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for is-odd@3.0.0",
+    "vibe-dependency-age: is-odd 3.0.0",
+    "time elapsed 3s",
+  ].join("\n");
+  assertEquals(dependencyAgeSignalLines(text), [
+    "2026-12-04T00:00:01.0000000Z ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  No matching version found for is-odd@3.0.0",
+    "vibe-dependency-age: is-odd 3.0.0",
+  ]);
+  assertEquals(dependencyAgeSignalLines("nothing here"), []);
+});
+
+Deno.test("ci_failure_classifier - pnpm multiline age signals retain complete violation lists", () => {
+  const header =
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION  2 versions do not meet the minimumReleaseAge constraint:";
+  const rows = [
+    "2026-12-04T00:00:01.0000000Z   left-pad@2.0.0 released too recently",
+    "2026-12-04T00:00:01.0000000Z   @scope/pkg@3.0.0 released too recently",
+  ];
+  const text = [header, ...rows, "unrelated@4.0.0 installed"].join("\n");
+  assertEquals(dependencyAgeSignalLines(text), [header, ...rows]);
+  assertEquals(normalisedDependencyAgeSignals(text), [
+    "@scope/pkg@3.0.0 released too recently",
+    "err_pnpm_no_mature_matching_version 2 versions do not meet the minimumreleaseage constraint:",
+    "left-pad@2.0.0 released too recently",
+  ]);
+  assertEquals(
+    dependencyAgeSignalLines([header, rows[0], "unrelated output"].join("\n")),
+    [header],
+  );
+});
+
+Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks clock-relative text", () => {
+  const text = [
+    "2026-12-04T00:00:00.0000000Z Installing left-pad",
+    "2026-12-04T00:00:01.0000000Z ##[error]ERR_PNPM_NO_MATURE_MATCHING_VERSION  Version 2.0.0 (released 5 hours ago) of left-pad does not meet the minimumReleaseAge constraint",
+    "2026-12-05T10:11:12.1234567Z ERR_PNPM_NO_MATURE_MATCHING_VERSION   Version 2.0.0 (released just now) of left-pad does not meet the minimumReleaseAge constraint",
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION Version 2.0.0 (released 1 day ago) of left-pad does not meet the minimumReleaseAge constraint",
+    "vibe-dependency-age: left-pad 2.0.0; earliest eligibility 2026-12-06T00:00:00Z and 2026-12-07 and 2026-12-08T01:02:03+10:00",
+    "time elapsed 3s",
+  ].join("\n");
+  assertEquals(normalisedDependencyAgeSignals(text), [
+    "err_pnpm_no_mature_matching_version version 2.0.0 (released <age>) of left-pad does not meet the minimumreleaseage constraint",
+    "vibe-dependency-age: left-pad 2.0.0; earliest eligibility <date> and <date> and <date>",
+  ]);
+  assertEquals(normalisedDependencyAgeSignals("nothing here"), []);
+});
+
+Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals masks pnpm publication cutoffs", () => {
+  const line = (cutoff: string) =>
+    "ERR_PNPM_NO_MATURE_MATCHING_VERSION No matching version found for " +
+    `left-pad@^2.0.0 published by ${cutoff} while fetching it from ` +
+    "https://registry.npmjs.org/. Version 2.0.0 satisfies the specs but " +
+    "was released at Thu Dec 03 2026 08:00:00 GMT+0000 (Coordinated Universal Time)";
+  const first = line(
+    "Thu Dec 03 2026 00:00:01 GMT+0000 (Coordinated Universal Time)",
+  );
+  const later = line(
+    "Thu Dec 03 2026 07:45:09 GMT+0000 (Coordinated Universal Time)",
+  );
+  const expected = [
+    "err_pnpm_no_mature_matching_version no matching version found for left-pad@^2.0.0 published by <date> while fetching it from https://registry.npmjs.org/. version 2.0.0 satisfies the specs but was released at <date>",
+  ];
+  assertEquals(normalisedDependencyAgeSignals(first), expected);
+  assertEquals(normalisedDependencyAgeSignals(later), expected);
+});
+
+Deno.test("ci_failure_classifier - normalisedDependencyAgeSignals handles hostile input", () => {
+  const digits = "9".repeat(50_000);
+  // Relative-age regex: a long digit run that never reaches a unit.
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version (released ${digits}!`,
+    ),
+    [`err_pnpm_no_mature_matching_version (released ${digits}!`],
+  );
+  // A malformed Date.toString() zone name cannot consume arbitrary log text.
+  const zone = "x".repeat(50_000);
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version thu dec 03 2026 00:00:01 gmt+0000 (${zone}!`,
+    ),
+    [`err_pnpm_no_mature_matching_version <date> (${zone}!`],
+  );
+  // Date regex: a long digit run that is not a date.
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version ${digits}-`,
+    ),
+    [`err_pnpm_no_mature_matching_version ${digits}-`],
+  );
+  // Fraction digits that never end in a zone are still masked as a date.
+  assertEquals(
+    normalisedDependencyAgeSignals(
+      `err_pnpm_no_mature_matching_version 2026-12-04t00:00:01.${digits}x`,
+    ),
+    ["err_pnpm_no_mature_matching_version <date>x"],
+  );
 });

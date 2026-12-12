@@ -16,6 +16,14 @@
  *                          e.g. ETIMEDOUT, ENOTFOUND, 502/503/504 — and runtime "Error:"
  *                          prefixes from such failures should not be misread as
  *                          lint findings).
+ *   1b. dependency-age    (a known age-only verdict: a `vibe-dependency-age:`
+ *                          line, or pnpm's ERR_PNPM_NO_MATURE_MATCHING_VERSION —
+ *                          every candidate release is inside the configured
+ *                          minimum release age; Issue #5751). Ranked below
+ *                          infrastructure so an unknown registry failure is
+ *                          never mistaken for one, and above code-fix so the
+ *                          skipped-setup noise downstream of the failed install
+ *                          never drives a repair.
  *   2. history-rewrite-required
  *                         (secret scanners judge the COMMIT RANGE, not the
  *                          working tree — see below. Ranked above code-fix
@@ -61,6 +69,13 @@ export type CiFailureCategory =
    * human action clears it (Issue #2726). The step is in `humanStep`.
    */
   | "human-gate"
+  /**
+   * Every candidate release is still inside the configured minimum release
+   * age (Issue #5751). No commit can change that until a release becomes
+   * eligible, so no CI-fix attempt is spent and no model is called. The
+   * declared detail is in `ageDetail`.
+   */
+  | "dependency-age"
   | "unknown";
 
 /** Result of classifying a CI failure. */
@@ -77,6 +92,11 @@ export interface CiFailureClassification {
    * influence the log it came from. Absent for every other category.
    */
   humanStep?: string;
+  /**
+   * The detail a `dependency-age` verdict declared (bounded and neutralised
+   * like {@link humanStep}). Absent for every other category.
+   */
+  ageDetail?: string;
 }
 
 /** Annotation shape — a subset of the GitHub check annotation payload. */
@@ -97,6 +117,20 @@ import { redactSecrets } from "./secret_redaction.ts";
 export const HUMAN_STEP_MAX_LENGTH = 300;
 
 const HUMAN_GATE_TOKEN = "vibe-human-gate:";
+
+/**
+ * Line token an age-aware repo script prints when every candidate release is
+ * inside the configured minimum release age (Issue #5751).
+ */
+export const DEPENDENCY_AGE_TOKEN = "vibe-dependency-age:";
+
+/**
+ * Lower-cased registry error codes that mean "only too-young releases match"
+ * and nothing else (Issue #5751).
+ */
+const DEPENDENCY_AGE_TEXT_PATTERNS: ReadonlyArray<string> = [
+  "err_pnpm_no_mature_matching_version",
+];
 
 /** GitHub Actions' per-line ISO-8601 timestamp, e.g. `2026-09-27T03:18:00.0000000Z`. */
 const LOG_TIMESTAMP_PREFIX =
@@ -285,6 +319,77 @@ function peelLogLine(line: string): { content: string; errored: boolean } {
 }
 
 /**
+ * The lines of `text` that carry the dependency-age signal (Issue #5751): after
+ * peeling any timestamp and `##[error]` prefix, they start with the age token
+ * or contain a known native age error code. A complete pnpm multiline\n * violation list immediately following its native header is also retained.
+ */
+export function dependencyAgeSignalLines(text: string): string[] {
+  const lines = text.split("\n");
+  const signals: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    const { content } = peelLogLine(line);
+    const native = DEPENDENCY_AGE_TEXT_PATTERNS.some((p) =>
+      content.includes(p)
+    );
+    if (!native && !content.startsWith(DEPENDENCY_AGE_TOKEN)) continue;
+    signals.push(line);
+    if (!native) continue;
+
+    // pnpm 12 prints the affected package/version on following lines.
+    // Only retain a complete, contiguous violation list.
+    const count = Number(
+      /\b([1-9]\d*) versions? (?:does|do) not meet the minimumreleaseage constraint:$/
+        .exec(content)?.[1],
+    );
+    if (!Number.isSafeInteger(count) || count > lines.length - i - 1) {
+      continue;
+    }
+    const violations = lines.slice(i + 1, i + 1 + count);
+    if (
+      violations.every((row) =>
+        /^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+@v?\d[0-9a-z.+-]*(?:\s|$)/
+          .test(peelLogLine(row).content)
+      )
+    ) {
+      signals.push(...violations);
+      i += count;
+    }
+  }
+  return signals;
+}
+
+const RELATIVE_RELEASE_AGE =
+  /\(released (?:just now|\d+ (?:minutes?|hours?|days?) ago)\)/g;
+// pnpm 10.20–10.26 uses Date.toString() for its moving publication cutoff.
+const JS_DATE_TIME =
+  /\b(?:mon|tue|wed|thu|fri|sat|sun) (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec) \d{2} \d{4} \d{2}:\d{2}:\d{2} gmt[+-]\d{4}(?: \([^()\r\n]{1,100}\))?/g;
+const ISO_DATE_TIME =
+  /\d{4}-\d{2}-\d{2}(?:t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:\d{2})?)?/g;
+
+/**
+ * The age-signal lines of `text` (see {@link dependencyAgeSignalLines}) reduced
+ * to what identifies the failure (Issue #5751): prefixes peeled, pnpm's
+ * clock-relative `(released N hours ago)`, JavaScript Date.toString() dates
+ * and ISO dates or timestamps masked, whitespace collapsed, then deduplicated
+ * and sorted. The same failure
+ * seen on a later run normalises to the same lines; a changed constraint,
+ * version or registry message does not.
+ */
+export function normalisedDependencyAgeSignals(text: string): string[] {
+  const normalised = new Set<string>();
+  for (const line of dependencyAgeSignalLines(text)) {
+    const { content } = peelLogLine(line);
+    const masked = content
+      .replace(RELATIVE_RELEASE_AGE, "(released <age>)")
+      .replace(JS_DATE_TIME, "<date>")
+      .replace(ISO_DATE_TIME, "<date>");
+    normalised.add(masked.split(/\s+/).filter((w) => w !== "").join(" "));
+  }
+  return [...normalised].sort();
+}
+
+/**
  * Terminal download-outage signals for a 502/503/504 from a download host
  * (Issue #4965), read per line so a recovered retry cannot masquerade as the
  * failure:
@@ -361,7 +466,8 @@ export function classifyCiFailure(
   const lowerName = checkName.toLowerCase();
 
   // ---- Human gate (Issue #2726) — the check's own declaration wins ----
-  const humanStep = findHumanStep(annotationTexts(annotations, logExcerpt));
+  const texts = annotationTexts(annotations, logExcerpt);
+  const humanStep = findDeclaredLine(texts, HUMAN_GATE_TOKEN);
   if (humanStep !== undefined) {
     return {
       category: "human-gate",
@@ -414,6 +520,61 @@ export function classifyCiFailure(
         ...matchedHistoryText.map((m) => `text:${m}`),
         ...matchedHistoryRegex.map((re) => `regex:${re.source}`),
       ],
+    };
+  }
+
+  // ---- Dependency-age signals (Issue #5751) ----
+  // A registry outage or commit-range secret finding takes precedence. Only
+  // disregard setup noise, not independent scanner or assertion failures.
+  const ageDetail = findDeclaredLine(texts, DEPENDENCY_AGE_TOKEN);
+  const matchedAgeText = DEPENDENCY_AGE_TEXT_PATTERNS.filter((p) =>
+    haystack.includes(p)
+  );
+  // A generic exit verdict can belong to the failed install. A separate
+  // scanner diagnostic, test failure or concrete compiler error cannot.
+  const independentFailure = texts.some((text) =>
+    text.split("\n").some((line) => {
+      const lower = peelLogLine(line).content;
+      if (
+        lower.startsWith(DEPENDENCY_AGE_TOKEN) ||
+        DEPENDENCY_AGE_TEXT_PATTERNS.some((p) => lower.includes(p)) ||
+        /^(?:process completed with )?exit(?:ed)? (?:with )?(?:code|status)[: ]+\d+\.?$/
+          .test(lower)
+      ) return false;
+      // Only known missing-install diagnostics are setup noise, not an
+      // arbitrary error merely mentioning setup or a module.
+      if (
+        /^(?:error: )?ts2307\b.*cannot find module\b/.test(lower) ||
+        /^(?:error: )?ts2345\b.*skipped setup - module not installed$/
+          .test(lower)
+      ) return false;
+      return CODE_FIX_TEXT_PATTERNS.some((p) => lower.includes(p)) ||
+        CODE_FIX_REGEX_PATTERNS.some((re) => re.test(lower)) ||
+        /(?:^|\s)(?:failed|fail|not ok|panic:|fatal:)(?:\s|$)/.test(lower) ||
+        /\b(?:dangerous-subprocess-use|blocking findings?)\b/.test(lower) ||
+        /\b(?:[1-9]\d* findings?(?: found)?|findings? found:\s*[1-9]\d*)\b/
+          .test(lower) ||
+        /\bsc\d{4}\s*\((?:info|style|warning|error)\)\s*:/.test(lower) ||
+        /^error\[[a-z][a-z0-9-]*\]:\s+\S/.test(lower) ||
+        /\bsemgrep\b[^\n]{0,100}\b(?:finding:|findings?:\s*[1-9]\d*\b)/
+          .test(lower) ||
+        /(?:❱|❯|✖|✗|●)/.test(lower);
+    })
+  );
+  if (
+    !independentFailure &&
+    (ageDetail !== undefined || matchedAgeText.length > 0)
+  ) {
+    return {
+      category: "dependency-age",
+      reason:
+        "every candidate release is inside the configured minimum release age",
+      signals: [
+        `check:${lowerName}`,
+        ...(ageDetail !== undefined ? [`text:${DEPENDENCY_AGE_TOKEN}`] : []),
+        ...matchedAgeText.map((m) => `text:${m}`),
+      ],
+      ...(ageDetail !== undefined ? { ageDetail } : {}),
     };
   }
 
@@ -529,7 +690,10 @@ function buildHaystack(
  * Prefixes are peeled procedurally rather than by one regex so that runs of
  * whitespace cannot make the match backtrack.
  */
-function findHumanStep(texts: ReadonlyArray<string>): string | undefined {
+function findDeclaredLine(
+  texts: ReadonlyArray<string>,
+  token: string,
+): string | undefined {
   for (const text of texts) {
     for (const line of text.split("\n")) {
       let content = line.trimStart();
@@ -538,9 +702,9 @@ function findHumanStep(texts: ReadonlyArray<string>): string | undefined {
       if (errorPrefix !== undefined) {
         content = content.slice(errorPrefix.length).trimStart();
       }
-      if (!content.startsWith(HUMAN_GATE_TOKEN)) continue;
+      if (!content.startsWith(token)) continue;
       const step = flattenControlCharacters(
-        content.slice(HUMAN_GATE_TOKEN.length),
+        content.slice(token.length),
       ).trim();
       if (step.length === 0) continue;
       return truncateWholeCharacters(
@@ -550,6 +714,14 @@ function findHumanStep(texts: ReadonlyArray<string>): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * The text after a `vibe-dependency-age:` line in `text`, if one is declared
+ * (Issue #5751). Used to read the agent's own verdict from its message.
+ */
+export function readDeclaredDependencyAge(text: string): string | undefined {
+  return findDeclaredLine([text], DEPENDENCY_AGE_TOKEN);
 }
 
 /**

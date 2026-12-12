@@ -43,8 +43,42 @@ import {
   repairMilestoneRulesetCreateBlock,
 } from "./milestone_ruleset_check.ts";
 import { runGhOrThrow } from "./gh_spawn.ts";
-import { repairAdminOnlyFinding } from "./admin_only_finding.ts";
-import { hardenRepo } from "./repo_settings_harden.ts";
+import {
+  type AdminRepairDeps,
+  type RecordedAdminRepairBlocker,
+  repairAdminOnlyFinding,
+} from "./admin_only_finding.ts";
+import { type GhCommandFn, hardenRepo } from "./repo_settings_harden.ts";
+
+/**
+ * The production seams for {@link repairAdminOnlyFinding} (Issue #5727):
+ * `harden` is `hardenRepo` with `apply` passed through, so a read-only plan
+ * sends no write; `readGitHub` is a read-only `gh api` GET of the endpoint the
+ * repair builds itself.
+ */
+export function adminRepairDeps(
+  ghCommandFn: GhCommandFn,
+  knownBlockers: readonly RecordedAdminRepairBlocker[],
+): AdminRepairDeps {
+  return {
+    harden: (target, kinds, apply) =>
+      hardenRepo(target, { apply, ghCommandFn, onlyKinds: kinds }),
+    readGitHub: async (endpoint) => {
+      try {
+        return {
+          ok: true,
+          value: JSON.parse(await ghCommandFn(["api", endpoint])),
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          error: e instanceof Error ? e : new Error(String(e)),
+        };
+      }
+    },
+    knownBlockers,
+  };
+}
 
 // Git operations
 import {
@@ -254,6 +288,7 @@ export interface GitHubDeps {
   repairRepoSettingsFinding: (
     repo: string,
     issueBody: string,
+    knownBlockers: readonly RecordedAdminRepairBlocker[],
   ) => Promise<Result<string>>;
 }
 
@@ -541,6 +576,12 @@ export interface InfrastructureDeps {
 /** Quality — quality gate, helpers. */
 export interface QualityDeps {
   runQualityGate: typeof runQualityGate;
+  /**
+   * Why a new build step must not start in the checkout (Issue #4360).
+   * Production leaves it unset and gets `parkInFlightBuild`; a test passes
+   * one over a fake ephemeral root (Issue #5739).
+   */
+  parkBuild?: (checkoutPath: string) => Promise<string | null>;
   formatSummary: typeof formatSummary;
   /** Collect check-agnostic diffable findings for the baseline-aware gate (Issue #2604). */
   collectDiffableGateFindings: typeof collectDiffableGateFindings;
@@ -703,16 +744,17 @@ export function createDefaultDeps(
         ),
       // Issue #4298: the worker applies a repository-admin finding's setting
       // with its own token, and only that finding's steps.
-      repairRepoSettingsFinding: (repo: string, issueBody: string) =>
+      // Issue #5727: read-only checks come first; `readGitHub` only ever
+      // receives the `repos/...` endpoint the repair builds itself.
+      repairRepoSettingsFinding: (
+        repo: string,
+        issueBody: string,
+        knownBlockers: readonly RecordedAdminRepairBlocker[],
+      ) =>
         repairAdminOnlyFinding(
           repo,
           issueBody,
-          (target, kinds) =>
-            hardenRepo(target, {
-              apply: true,
-              ghCommandFn: runGhCommand,
-              onlyKinds: kinds,
-            }),
+          adminRepairDeps(runGhCommand, knownBlockers),
         ),
     },
 

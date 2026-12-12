@@ -33,8 +33,9 @@ is also pushed when the agent made no change, so the branch is never left
 behind. After a push, the babysitter
 synchronises the PR description from the summary committed at the pushed head,
 then publishes any description the agent proposed (see below), and dismisses a
-review only after an independent verifier judges every finding in it fixed at
-the published PR head and description (Issue #4657). The review must also still
+review only after an independent verifier judges every finding in it fixed, or
+split out to an issue the babysitter filed, at the published PR head and
+description (Issues #4657 and #5896). The review must also still
 be the current review, and the PR head must not have changed. A retry with no
 working-tree changes also synchronises the body before dismissal, so a prior
 failed publication can be repaired. A failed body publication or a stale repair
@@ -353,14 +354,37 @@ at the unchanged head, the description steps run in order:
    `closingIssuesReferences` as an array: a missing key is rejected, not read as
    "no references". Dismissal then waits up to ten reads, one second apart, for
    the PR head to show the pushed head. Only the reviews that are still
-   requested are dismissed, and only those the independent verifier judged fixed
-   (Issue #4657). Every finding of a review must be judged fixed, by exactly one
-   verdict for that review, at the head and description read after the
-   publication. The verifier reads that published description and the agent's
-   reply. An outage, a partial or missing verdict, or a head or description that
-   moved during verification keeps the review open. The push still stands. An
-   outage also keeps the pending-publication record, so the next scan
-   re-verifies without running the agent.
+   requested are dismissed, and only those the independent verifier judged
+   resolved (Issues #4657 and #5896). Every finding of a review must be judged
+   fixed, or blocked with a note naming an issue the babysitter filed for it
+   (see below), by exactly one verdict for that finding, at the head and
+   description read after the publication. The verifier reads that published
+   description and the agent's reply. An outage, a partial or missing verdict,
+   or a head or description that moved during verification keeps the review
+   open. The push still stands. An outage also keeps the pending-publication
+   record, so the next scan re-verifies without running the agent.
+
+On a review repair, the agent may split out a finding that is discovered work
+rather than part of the PR's scope (Issue #5896). It writes a JSON array of
+`{"title","body"}` objects to `.babysitter-split-out.json` at the repository
+root. The runner takes the file out of the clone, even when it refuses to read
+it (for example over 64 KiB), so it is never committed. The in-container
+pre-push gate treats it as a scratch file, not as one of the agent's edits. The
+runner handles at most three entries per round. A malformed or refused file is
+logged and ignored rather than stopping the repair. For each entry, it reuses an open issue the
+fleet itself filed that carries the same `vibe-split-out` marker and title
+(found through `findOwnedOpenArtefact`), or otherwise files a new issue with its
+own token, labelled
+`idle-task` through `guardedLabelArgs` after ensuring the label exists. It then
+comments `Split out to #N: <title>` on the PR and passes the issue numbers to
+the verifier, which accepts a finding as resolved when its single verdict is
+`fixed`, or `blocked` with a note naming one of those issues. A filing failure
+is logged and those findings stay open. The push stands. The issue is filed with
+the babysitter's own `gh` login. When that login is the host's GitHub user, is
+listed in `fleet_pr_authors` (the worker also folds `service_accounts` into
+that list), or is one of the repository's trusted authors, the worker can claim
+it at the `idle-task` tier without a human adding a label. It remains subject to
+the scan's other gates. CI and conflict repairs never file issues.
 
 A proposal over GitHub's 65,536-character limit is rejected at intake, once
 surrounding whitespace is trimmed, and the review stays open. The composed
@@ -416,6 +440,75 @@ repair that fails this way publishes no PR description and dismisses no review.
 It is recorded as a failed attempt under the durable retry policy below; no
 manual state-file deletion is required. A repeated review ID alone is not new
 repair input.
+
+## Behaviour-changing CI and conflict repairs re-enter review (Issue #5843)
+
+The ruleset keeps stale approvals (`dismiss_stale_reviews_on_push: false`), so a
+CI, conflict or review-fix repair pushed onto an already-approved PR could merge
+before the fleet reviewer (`/review-fleet-prs`, rule 8) reviewed what the repair
+changed. After a pushed repair, the repair's own delta is classified by
+`worker/deno/lib/repair_delta_review.ts`. The babysitter routes every pushed
+repair through that classification: its CI, conflict and review repairs. It
+passes the kind `conflict` when the repair resolved a conflict, `review` when it
+answered reviews, and `ci` otherwise. The same classification runs in the
+worker's CI-fix processor, in its merge-conflict processor (when it resolved
+conflicts or the agent repaired a failing pre-push check on a clean merge), and in its PR-feedback (review-fix) processor (when it pushed to the
+PR's own head).
+
+- A conflict resolution is always behavioural.
+- A repair that changes nothing, or changes nothing but a PR summary file
+  (`docs/archive/pr-summaries/pr-summary-<N>.md`), is low-risk.
+- An in-place edit of a TypeScript, JavaScript or JSON file (`.ts`, `.mts`,
+  `.cts`, `.js`, `.mjs`, `.cjs`, `.json`, `.jsonc`) is formatting-only, so
+  low-risk, when the new blob is exactly what `deno fmt --no-config` prints
+  for the old blob, read from stdin. Two blobs that merely format to the same
+  output are not enough. The formatter parses and never executes the
+  repository's code, keeps string and template-literal contents, and runs in an
+  empty temporary directory, so no repository config is read. A parse error, a
+  timeout, a blob over 512 Ki UTF-16 code units, a blob containing invalid
+  UTF-8 or any of the markers `UNPROVABLE_TEXT` lists in
+  `worker/deno/lib/repair_delta_review.ts` (such as `use strict`, `@ts-`,
+  `ignore` or `disable`, matched anywhere in the file and case-insensitively,
+  not only in comments), an executable file or a mode change, an added or
+  deleted file, or more than 20 changed files stays behavioural.
+- Any other content change is behavioural, including whitespace-only changes in
+  other languages (Python and YAML indentation carry meaning), lockfiles,
+  workflows, and a formatting change mixed with a behavioural edit in the same
+  repair.
+- A delta that cannot be read is treated as behavioural.
+
+For a behavioural repair the runner dismisses the fleet reviewer's own
+approvals, with a message naming the repair's kind and saying why, so the
+reviewer's rule-8 delta review runs before the PR merges. Only APPROVED reviews
+whose body carries the `/review-fleet-prs` marker on its own line are dismissed.
+Approvals without that line, such as human approvals, are kept, and so is an
+approval at the pushed head. GitHub reports a PR's head a little after a push,
+so the dismissal is given the pushed commit and re-reads the PR until GitHub
+reports it; if GitHub never does, the dismissal fails rather than keep an
+approval of the pre-push head as current. A low-risk repair, or one that pushed
+nothing, keeps the approval and makes no extra GitHub calls. No new check,
+reviewer, agent call or CI run is added. In the babysitter the dismissal runs
+before the PR body sync, so a failed sync or description publish cannot skip
+it. Every route dismisses through `dismissStaleApprovalsWithRetry`, which
+makes up to three attempts, retrying a transient `gh` failure with back-off.
+In the babysitter a review repair's final failure throws, so its
+pending-publication record retries on the next scan as other publication
+failures do; a CI or conflict repair has no such record, and its final failure
+is logged as a warning that the approval stands. The worker's CI-fix,
+merge-conflict and review-fix processors also retry through the same helper
+before they log a final failure as a warning and carry on; the CI-fix processor
+still re-arms auto-merge, because #4291's contract is that no label, review or
+finding withholds the re-arm. The #4657 verifier still verifies review findings
+once, before it dismisses a change request; nothing is verified twice.
+
+```mermaid
+flowchart TD
+    R["CI, conflict or review-fix repair pushed"] --> C{"Classify the repair's delta"}
+    C -->|"no change, or only a PR summary file"| K["Keep approval, no extra calls"]
+    C -->|"conflict, other change or unreadable"| D["Dismiss marked fleet approvals not at the pushed head"]
+    D --> V["Reviewer's rule-8 delta review runs"]
+    V --> M["PR merges only after that review"]
+```
 
 ## Container repairs
 
@@ -621,7 +714,9 @@ instruction and the babysitter logs that the repair runs without RTK.
 The repair container receives:
 
 - the agent's read-only repository token, as `GH_TOKEN`, minted again on each
-  token restart;
+  token restart. It also reads the clone's same-owner cargo git dependencies
+  that the App installation reaches, so the pre-push gate's cargo build can
+  fetch a private sibling crate (Issue #5704);
 - the clone and the scratch directory (prompt file), read-write, with the
   clone's `.git` mounted read-only over the clone;
 - a tracked-files copy of the worker checkout, written on the host to
@@ -774,7 +869,10 @@ incident that is only cooling down between attempts does not fall back
 (Issue #5671). A failed handoff is retried without another agent
 session. The shared tally also bounds sessions on a different host. A moved
 head retains the attempt history and receives a changed-diagnosis prompt with
-fenced, redacted prior evidence.
+fenced, redacted prior evidence. Each evidence line keeps 300 characters, except
+a reply the in-container pre-push gate withheld, whose line keeps the gate's own
+bounded message (up to 1,500 characters) without the host and gate preambles, so
+the failed-test summary reaches the next attempt and the handoff (Issue #5700).
 
 A fleet-authored marker deduplicates the handoff across hosts and restarts. The
 stall self-repair ladder consumes the CI cap for eligible blocking red-CI stalls

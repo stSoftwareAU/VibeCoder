@@ -22,6 +22,7 @@ import * as mergeGate from "../lib/milestone_merge_gate.ts";
 async function withTree(
   files: string[],
   body: (root: string) => Promise<void>,
+  contents: Record<string, string> = {},
 ): Promise<void> {
   const root = await Deno.makeTempDir({ prefix: "project-manifests-4413-" });
   try {
@@ -30,7 +31,7 @@ async function withTree(
       await Deno.mkdir(path.slice(0, path.lastIndexOf("/")), {
         recursive: true,
       });
-      await Deno.writeTextFile(path, "{}\n");
+      await Deno.writeTextFile(path, contents[file] ?? "{}\n");
     }
     await body(root);
   } finally {
@@ -139,13 +140,14 @@ Deno.test("findProjectManifests - a manifest covers nested projects of its own t
   await withTree(
     ["deno.json", "a/deno.json", "a/Cargo.toml", "b/Cargo.toml"],
     async (root) => {
-      // Root Deno covers `a`'s Deno; Cargo is still discovered below it.
+      // Root Deno workspace covers `a`'s Deno; Cargo is still discovered below it.
       assertEquals(summarise(root, await findProjectManifests(root)), [
         "deno:/",
         "cargo:/a",
         "cargo:/b",
       ]);
     },
+    { "deno.json": '{"workspace":["./a"]}\n' },
   );
   await withTree(
     ["Cargo.toml", "a/Cargo.toml", "a/deno.json"],
@@ -167,6 +169,7 @@ Deno.test("findProjectManifests - stops descending once both toolchains are cove
         "cargo:/",
       ]);
     },
+    { "deno.json": '{"workspace":["./a"]}\n' },
   );
 });
 
@@ -180,6 +183,7 @@ Deno.test("findProjectManifests - reports every sibling project in sorted order"
         "deno:/z",
       ]);
     },
+    { "a/deno.json": '{"workspace":["./b"]}\n' },
   );
   await withTree(["z/x/deno.json", "a/y/deno.json"], async (root) => {
     assertEquals(summarise(root, await findProjectManifests(root)), [
@@ -206,4 +210,35 @@ Deno.test("findProjectManifests - an unreadable subdirectory contributes nothing
       await Deno.chmod(`${root}/b`, 0o755);
     }
   });
+});
+
+Deno.test("findProjectManifests - a non-workspace root Deno manifest does not hide a nested Deno project (Issue #5749)", async () => {
+  await withTree(
+    ["deno.jsonc", "web/deno.json", "Cargo.toml"],
+    async (root) => {
+      assertEquals(summarise(root, await findProjectManifests(root)), [
+        "deno:/",
+        "cargo:/",
+        "deno:/web",
+      ]);
+    },
+    {
+      "deno.jsonc":
+        '{\n  // fmt only\n  "fmt": { "exclude": ["docs/archive/"] }\n}\n',
+    },
+  );
+});
+
+Deno.test("findProjectManifests - a workspace root covers its nested Deno project; an unparseable root does not (Issue #5749)", async () => {
+  await withTree(["deno.json", "web/deno.json"], async (root) => {
+    assertEquals(summarise(root, await findProjectManifests(root)), [
+      "deno:/",
+    ]);
+  }, { "deno.json": '{"workspace":["./web"]}\n' });
+  await withTree(["deno.json", "web/deno.json"], async (root) => {
+    assertEquals(summarise(root, await findProjectManifests(root)), [
+      "deno:/",
+      "deno:/web",
+    ]);
+  }, { "deno.json": "{not json" });
 });

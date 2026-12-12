@@ -156,7 +156,7 @@ Deno.test("workflows - every setup-deno step is followed by the exact-key Deno m
       step.unshift((lines[next] ?? "").trim());
       assert(
         step.some((s) =>
-          /uses: actions\/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9$/
+          /uses: actions\/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9(?:\s+#.*)?$/
             .test(s)
         ),
         `${name}:${

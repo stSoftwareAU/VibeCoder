@@ -19,6 +19,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { stripCodeSpans } from "./issue_dependencies.ts";
 import { isClosingFence, parseFenceLine } from "./markdown_code_spans.ts";
 
@@ -28,6 +29,14 @@ export interface BlockedDependency {
   repo?: string;
   /** The dependency's issue number. */
   number: number;
+  /**
+   * Issue #5725: set only for a same-repo bare `#N` declared on a deployment
+   * prerequisite line (`Requires deployment of #N` / `Depends on deployment of
+   * #N`). The deferral then records `Requires deployment of #N`, which the
+   * dependency gate holds until #N's code reaches the default branch, rather
+   * than `Depends on #N`, which it releases as soon as #N closes.
+   */
+  deployment?: true;
 }
 
 /** A blocked-shaped agent outcome. */
@@ -74,6 +83,15 @@ const BLOCKED_HEADING_RE = /^[ \t]*#{1,6}\s+(?:\*\*|__)?blocked\b/i;
  */
 const DEPENDENCY_DECLARATION_RE =
   /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?(?:depends\s+on|blocked\s+by)\b/i;
+
+/**
+ * A `Requires deployment of #N` declaration line (Issue #5725). Read only on
+ * the no-changes shape: the committed path ({@link detectBlockedOutcome}'s
+ * `declaredHeadingOnly`) keeps its pre-#5725 behaviour, so a run that
+ * committed work is never deferred on a deployment line.
+ */
+const DEPLOYMENT_DECLARATION_RE =
+  /^[ \t]*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?requires\s+deployment\s+of\b/i;
 
 /** A markdown heading — where a blocked section ends. */
 const HEADING_RE = /^[ \t]*#{1,6}\s/;
@@ -173,17 +191,34 @@ function fencedLines(lines: readonly string[]): boolean[] {
  * @param strippedSection - The section with code spans and fences removed.
  * @param isSelf - Predicate marking the issue being worked, which is never its
  *   own dependency.
+ * @param deployment - Read `Requires deployment of #N` / `Depends on
+ *   deployment of #N` lines as deployment prerequisites (Issue #5725). False
+ *   on the committed shape, which keeps its pre-#5725 behaviour.
  * @returns The declared dependency, or `undefined` when no declaration line
  *   names one.
  */
 function declaredDependency(
   strippedSection: string,
   isSelf: (dep: BlockedDependency) => boolean,
+  deployment: boolean,
 ): BlockedDependency | undefined {
   for (const line of strippedSection.split("\n")) {
-    if (!DEPENDENCY_DECLARATION_RE.test(line)) continue;
+    const declares = DEPENDENCY_DECLARATION_RE.test(line) ||
+      (deployment && DEPLOYMENT_DECLARATION_RE.test(line));
+    if (!declares) continue;
     const declared = referencesIn(line).find((dep) => !isSelf(dep));
-    if (declared) return declared;
+    if (!declared) continue;
+    // Issue #5725: on the no-changes shape, a same-repo reference on a
+    // deployment prerequisite line is recorded as one, so the gate holds until
+    // the code is deployed. The committed shape never sets the flag.
+    if (
+      deployment &&
+      declared.repo === undefined &&
+      extractDeploymentPrerequisites(line).includes(declared.number)
+    ) {
+      return { ...declared, deployment: true };
+    }
+    return declared;
   }
   return undefined;
 }
@@ -241,7 +276,11 @@ export function detectBlockedOutcome(
       dep.number === self.issueNumber &&
       (dep.repo === undefined || sameRepo(dep.repo, self.repo));
     const dependencies = referencesIn(stripped).filter((dep) => !isSelf(dep));
-    const declared = declaredDependency(stripped, isSelf);
+    const declared = declaredDependency(
+      stripped,
+      isSelf,
+      !options?.declaredHeadingOnly,
+    );
     if (options?.declaredHeadingOnly) {
       if (!declared) continue;
       return {
@@ -269,12 +308,16 @@ export function formatDependencyRef(dep: BlockedDependency): string {
 }
 
 /**
- * The body line the dependency gate reads — `Depends on owner/repo#N`.
+ * The body line the dependency gate reads — `Depends on owner/repo#N`, or
+ * `Requires deployment of #N` for a deployment prerequisite (Issue #5725).
  *
  * `extractDependencyReferences` / `isDependencyBlocked` parse exactly this
  * form, so a deferred issue is skipped by the next claim until the dependency
- * closes.
+ * closes (or, for a deployment prerequisite, until its code is deployed).
  */
 export function buildDependencyLine(dep: BlockedDependency): string {
+  if (dep.deployment) {
+    return `Requires deployment of ${formatDependencyRef(dep)}`;
+  }
   return `Depends on ${formatDependencyRef(dep)}`;
 }

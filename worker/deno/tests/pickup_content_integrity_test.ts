@@ -825,6 +825,8 @@ Deno.test(
         createDeps: () => {
           throw new Error("createDeps must not run for blocked content");
         },
+        ghCommandFn: () =>
+          Promise.reject(new Error("gh: offline in unit test")),
         runOrchestrator: (ctx) => {
           orchestratorCalls.push(ctx);
           return Promise.resolve({
@@ -906,6 +908,8 @@ Deno.test(
         }),
         // deno-lint-ignore no-explicit-any
         createDeps: () => stubDeps as any,
+        ghCommandFn: () =>
+          Promise.reject(new Error("gh: offline in unit test")),
         runOrchestrator: (ctx) => {
           orchestratorCalls.push(ctx);
           return Promise.resolve({
@@ -988,6 +992,8 @@ Deno.test(
         createDeps: () => {
           throw new Error("createDeps must not run for blocked content");
         },
+        ghCommandFn: () =>
+          Promise.reject(new Error("gh: offline in unit test")),
         runOrchestrator: (ctx) => {
           orchestratorCalls.push(ctx);
           return Promise.resolve({
@@ -1068,6 +1074,8 @@ Deno.test(
         }),
         // deno-lint-ignore no-explicit-any
         createDeps: () => stubDeps as any,
+        ghCommandFn: () =>
+          Promise.reject(new Error("gh: offline in unit test")),
         runOrchestrator: (ctx) => {
           orchestratorCalls.push(ctx);
           return Promise.resolve({

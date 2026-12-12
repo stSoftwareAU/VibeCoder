@@ -18,6 +18,14 @@
  * never itself an ancestor of the default branch — an ancestor of a merged
  * partial-rollup head, checked with the GitHub compare API.
  *
+ * A dependency delivered into its milestone branch has no closing reference:
+ * GitHub records none for a PR merged into `milestone/<slug>`. So when a closed
+ * issue has no merged closing PR and belongs to a milestone, its merge commits
+ * are read from the merged PRs into that milestone branch whose head is
+ * `issue-<N>-…` (the first page of closed PRs only). A closed-unmerged PR still
+ * carries a test-merge commit, so only a PR with a `merged_at` counts. The
+ * ancestry checks then run exactly as for a closing PR.
+ *
  * Fails safe throughout: any lookup failure reports "not landed" (`false`)
  * rather than releasing the hold against unmerged work, and every failure
  * is logged rather than swallowed.
@@ -25,11 +33,15 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { createMilestoneBranchName } from "./git_branch.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
+import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import { isValidBranchName } from "./repo_rulesets.ts";
 import { isValidRepoSlug } from "./repo_slug.ts";
 import {
   type GhCommandFn,
   listMergedPartialRollupHeads,
+  listMergedPartialRollupRevisions,
   type PartialRollupLookupOptions,
 } from "./milestone_partial_rollup.ts";
 
@@ -46,6 +58,8 @@ export interface DependencyLandedOptions {
   log?: (message: string) => void;
   /** Passed through to `listMergedPartialRollupHeads` (fleet author check). */
   rollupLookup?: PartialRollupLookupOptions;
+  /** Require a successful production deployment of the delivered revision. */
+  requireDeployment?: boolean;
 }
 
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -69,8 +83,52 @@ interface GraphQLLandedResponse {
   };
 }
 
+/** One row of the REST `repos/<repo>/pulls` listing, as far as it is read. */
+interface MilestonePull {
+  head?: { ref?: string } | null;
+  merged_at?: string | null;
+  merge_commit_sha?: string | null;
+}
+
 function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/**
+ * Merge commits of the merged PRs into `milestone/<slug>` that belong to
+ * `issueNumber` (Issue #5725). GitHub records no closing reference for these,
+ * so the milestone branch's own pulls listing is the only record.
+ */
+async function mergedMilestoneBranchShas(
+  repo: string,
+  issueNumber: number,
+  milestoneTitle: string,
+  ghFn: GhCommandFn,
+): Promise<string[]> {
+  const branch = createMilestoneBranchName(milestoneTitle);
+  if (!isValidBranchName(branch)) {
+    throw new Error(`milestone branch "${branch}" failed the allowlist`);
+  }
+  // SIMPLE-ON-PURPOSE: first page of 100 closed PRs only — upgrade when a milestone branch exceeds 100 closed PRs.
+  const raw = await ghFn([
+    "api",
+    `repos/${repo}/pulls?state=closed&base=${
+      encodeURIComponent(branch)
+    }&per_page=100`,
+  ]);
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new Error(`repos/${repo} pulls for "${branch}" were not an array`);
+  }
+  return (parsed as Array<MilestonePull | null>)
+    .filter((pull) =>
+      typeof pull?.merged_at === "string" &&
+      issueNumberFromBranch(pull.head?.ref ?? "") === issueNumber
+    )
+    .map((pull) => pull?.merge_commit_sha)
+    .filter((sha): sha is string =>
+      typeof sha === "string" && SHA_PATTERN.test(sha)
+    );
 }
 
 /** True when `sha` is already an ancestor of `target` (landed relative to it). */
@@ -87,6 +145,83 @@ export async function isAncestorOf(
     ".status",
   ])).trim();
   return status === "behind" || status === "identical";
+}
+
+/**
+ * Read the latest production deployment and its latest status. A pending,
+ * failed, inactive, or unreadable deployment is not evidence of delivery.
+ * The deployed commit must also belong to the trusted default branch.
+ */
+async function productionRevision(
+  repo: string,
+  branch: string,
+  ghFn: GhCommandFn,
+): Promise<string | undefined> {
+  const deployments = JSON.parse(
+    await ghFn([
+      "api",
+      `repos/${repo}/deployments?environment=production&per_page=1`,
+    ]),
+  ) as {
+    id?: number;
+    sha?: string;
+    environment?: string;
+    production_environment?: boolean;
+  }[];
+  if (!Array.isArray(deployments)) return undefined;
+  const deployment = deployments[0];
+  if (
+    deployment?.production_environment !== true ||
+    deployment.environment !== "production" ||
+    !Number.isSafeInteger(deployment.id) || deployment.id! <= 0 ||
+    typeof deployment.sha !== "string" || !SHA_PATTERN.test(deployment.sha)
+  ) return undefined;
+  const statuses = JSON.parse(
+    await ghFn([
+      "api",
+      `repos/${repo}/deployments/${deployment.id}/statuses?per_page=1`,
+    ]),
+  ) as { state?: string }[];
+  if (!Array.isArray(statuses) || statuses[0]?.state !== "success") {
+    return undefined;
+  }
+  return await isAncestorOf(repo, branch, deployment.sha, ghFn)
+    ? deployment.sha
+    : undefined;
+}
+
+/** Final milestone rollup revisions, including squash merges. */
+async function mergedFinalRollupRevisions(
+  repo: string,
+  branch: string,
+  milestone: string,
+  ghFn: GhCommandFn,
+): Promise<{ head: string; merge: string }[]> {
+  const milestoneBranch = createMilestoneBranchName(milestone);
+  if (!isValidBranchName(milestoneBranch)) return [];
+  const owner = repo.split("/")[0]!;
+  const pulls = JSON.parse(
+    await ghFn([
+      "api",
+      `repos/${repo}/pulls?state=closed&base=${
+        encodeURIComponent(branch)
+      }&head=${encodeURIComponent(owner + ":" + milestoneBranch)}&per_page=100`,
+    ]),
+  ) as {
+    head?: { sha?: string };
+    merged_at?: string;
+    merge_commit_sha?: string;
+  }[];
+  if (!Array.isArray(pulls)) return [];
+  return pulls.flatMap((pull) => {
+    const head = pull.head?.sha;
+    const merge = pull.merge_commit_sha;
+    return typeof pull.merged_at === "string" &&
+        typeof head === "string" && SHA_PATTERN.test(head) &&
+        typeof merge === "string" && SHA_PATTERN.test(merge)
+      ? [{ head, merge }]
+      : [];
+  });
 }
 
 /**
@@ -109,6 +244,7 @@ export function createDependencyLandedLookup(
   const log = options.log ?? console.warn;
   const memo = new Map<number, Promise<boolean>>();
   let branchPromise: Promise<string> | undefined;
+  let deploymentPromise: Promise<string | undefined> | undefined;
 
   async function resolveDefaultBranch(): Promise<string> {
     if (defaultBranch !== undefined) return defaultBranch;
@@ -137,6 +273,12 @@ export function createDependencyLandedLookup(
         throw new Error(`default branch "${branch}" failed the allowlist`);
       }
 
+      // Cache deployment evidence only for this scan, just like the branch.
+      const target = options.requireDeployment
+        ? await (deploymentPromise ??= productionRevision(repo, branch, ghFn))
+        : branch;
+      if (target === undefined) return false;
+
       const slash = repo.indexOf("/");
       const owner = repo.substring(0, slash);
       const name = repo.substring(slash + 1);
@@ -155,25 +297,59 @@ export function createDependencyLandedLookup(
       const parsed = JSON.parse(raw) as GraphQLLandedResponse;
       const issue = parsed.data?.repository?.issue;
 
-      const mergedShas = (issue?.closedByPullRequestsReferences?.nodes ?? [])
+      let mergedShas = (issue?.closedByPullRequestsReferences?.nodes ?? [])
         .filter((node) => node.merged === true)
         .map((node) => node.mergeCommit?.oid)
         .filter((oid): oid is string =>
           typeof oid === "string" && SHA_PATTERN.test(oid)
         );
 
+      const milestoneTitle = issue?.milestone?.title;
+      if (mergedShas.length === 0 && milestoneTitle) {
+        mergedShas = await mergedMilestoneBranchShas(
+          repo,
+          issueNumber,
+          milestoneTitle,
+          ghFn,
+        );
+      }
+
       if (mergedShas.length === 0) {
-        throw new Error("no merged closing PR with a merge commit");
+        throw new Error(
+          "no merged closing PR or merged milestone-branch PR with a merge commit",
+        );
       }
 
       for (const sha of mergedShas) {
-        if (await isAncestorOf(repo, branch, sha, ghFn)) {
+        if (await isAncestorOf(repo, target, sha, ghFn)) {
           return true;
         }
       }
 
-      const milestoneTitle = issue?.milestone?.title;
-      if (milestoneTitle) {
+      if (milestoneTitle && options.requireDeployment) {
+        const rollups = [
+          ...await listMergedPartialRollupRevisions(
+            repo,
+            milestoneTitle,
+            ghFn,
+            options.rollupLookup ?? {},
+          ),
+          ...await mergedFinalRollupRevisions(
+            repo,
+            branch,
+            milestoneTitle,
+            ghFn,
+          ),
+        ];
+        for (const rollup of rollups) {
+          if (!(await isAncestorOf(repo, target, rollup.merge, ghFn))) {
+            continue;
+          }
+          for (const sha of mergedShas) {
+            if (await isAncestorOf(repo, rollup.head, sha, ghFn)) return true;
+          }
+        }
+      } else if (milestoneTitle) {
         const heads = await listMergedPartialRollupHeads(
           repo,
           milestoneTitle,
@@ -219,4 +395,37 @@ export function createDependencyLandedLookup(
     }
     return cached;
   };
+}
+
+/** Resolve only the deployment prerequisites mentioned by this scan's issues. */
+export async function collectDeployedPrerequisites(
+  repo: string,
+  issues: readonly { number: number; body?: string | null }[],
+  ghFn: GhCommandFn,
+): Promise<ReadonlySet<number>> {
+  const open = new Set(issues.map((issue) => issue.number));
+  const candidates = new Set(
+    issues.flatMap((issue) => extractDeploymentPrerequisites(issue.body ?? "")),
+  );
+  const lookup = createDependencyLandedLookup(repo, undefined, ghFn, {
+    requireDeployment: true,
+  });
+  const deployed = new Set<number>();
+  for (const number of candidates) {
+    if (open.has(number) || !Number.isSafeInteger(number) || number <= 0) {
+      continue;
+    }
+    try {
+      const state = (await ghFn([
+        "api",
+        `repos/${repo}/issues/${number}`,
+        "--jq",
+        ".state",
+      ])).trim().toLowerCase();
+      if (state === "closed" && await lookup(number)) deployed.add(number);
+    } catch {
+      // Missing evidence retains the hold.
+    }
+  }
+  return deployed;
 }

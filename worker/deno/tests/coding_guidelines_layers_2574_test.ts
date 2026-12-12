@@ -180,6 +180,7 @@ const CODE_ONLY = [
   "## Visual Documentation",
   "## Pre-PR Security Self-Check",
   "### Playwright MCP (Container Headless Browser)",
+  "## Release and Deployment",
   "## Test Execution Best Practices",
   "### Cypress — Disable Video Recording",
   "## Safe E2E Test Execution",
@@ -405,6 +406,10 @@ const CODE_PHASE_HEADINGS_BEFORE_2574 = [
   // either — and the pr_feedback prompt's "## Escape Hatch" became this.
   "## Decide, Never Hand Back",
   "## Execution Environment — Sandboxed Container, No Host Browser",
+  // Issue #5890: the issue prompt sorts criteria into doable, blocked and
+  // external before any work starts, so unattended runs never loop on asks
+  // only another issue or a person can satisfy.
+  "## First: what can this run finish unattended?",
   "## Fixing the Failure",
   "## General Coding Principles",
   "## Handling Untrusted Content",
@@ -430,6 +435,8 @@ const CODE_PHASE_HEADINGS_BEFORE_2574 = [
   "## Pre-PR Security Self-Check",
   "## Proactive Validation",
   "## Project Guidelines",
+  // Issue #5716: the new release contract must reach code-writing phases.
+  "## Release and Deployment",
   "## Repository Isolation — No Cross-Repo Coupling",
   "## Reproduction Status — Say How Far You Actually Reproduced the Bug",
   "## Response Message",
@@ -458,6 +465,8 @@ const CODE_PHASE_HEADINGS_BEFORE_2574 = [
   "### Avoid Running Full E2E Suites",
   "### Base-branch failures",
   "### Blocked on another issue → say so; the worker defers",
+  // Issue #5695: optional escaped-regression record in the issue prompt.
+  "### Confirmed escaped regression — record why it escaped",
   "### Cypress — Disable Video Recording",
   // Issue #2873: the time-deferral section of prompts/issue/prompt.md.
   "### Data not there yet → emit the defer-until marker (Issue #2873)",

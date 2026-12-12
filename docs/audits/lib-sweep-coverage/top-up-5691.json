@@ -1,0 +1,14 @@
+{
+  "issue": 5691,
+  "chunk": "top-up-5691",
+  "title": "top-up: delivered-fix guard",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5691",
+  "definition": "modules added so a merge never silently restores behaviour the base branch has already replaced: delivered_fix_guard.ts, and delivered_fix_overlap.ts, which routes only PRs overlapping a delivered fix through the guarded merge, and delivered_fix_refresh.ts, which holds a clone-free GitHub branch refresh (behind_target escalation, stall repair, auto-merge sweep, fleet PR babysitter) for a PR overlapping a delivered fix (#5691)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/delivered_fix_guard.ts",
+    "worker/deno/lib/delivered_fix_overlap.ts",
+    "worker/deno/lib/delivered_fix_refresh.ts"
+  ],
+  "sweptAt": "c3061b3ec2960614ebe0f1f8e2d55fbbcef529c4"
+}

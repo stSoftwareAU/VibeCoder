@@ -118,6 +118,8 @@ import { LABEL_DEFAULTS } from "./config_defaults.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 // Issue #4037: the audit's per-repo probe also feeds the access store.
 import { recordRepoProbeBestEffort } from "./monitored_repo_access.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
+import { collectDeployedPrerequisites } from "./dependency_landed.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { isTimeDeferred } from "./time_deferral.ts";
 
@@ -560,6 +562,8 @@ export interface ClassifyOptions {
    * the same fail-safe as `openPRs`.
    */
   openMilestones?: ReadonlySet<string>;
+  /** Closed prerequisites with successful deployment evidence this scan. */
+  deployedPrerequisites?: ReadonlySet<number>;
   /**
    * Issue numbers whose priority label an untrusted author added (Issue
    * #4212). The claim scan refuses those as `label-author-not-allowed`.
@@ -603,6 +607,9 @@ export interface ClassifyOptions {
  * still holds this issue while any **other** milestone of the repo is open,
  * because `isDependencyBlocked` (Issue #2173) refuses it until that milestone
  * merges. Empty means "no data" and no hold is applied.
+ *
+ * Deployment prerequisites remain held until positive deployment evidence,
+ * independently of milestone state (Issue #5725). Missing evidence holds.
  */
 function isDependencyBlockedByOpenIssue(
   body: string | undefined,
@@ -611,8 +618,13 @@ function isDependencyBlockedByOpenIssue(
   knownRepos: ReadonlySet<string>,
   candidateMilestone: string,
   openMilestones: ReadonlySet<string> = new Set<string>(),
+  deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
 ): boolean {
   if (body === undefined) return false;
+  const deploymentHeld = extractDeploymentPrerequisites(body).some(
+    (num) => openIssueNumbers.has(num) || !deployedPrerequisites.has(num),
+  );
+  if (deploymentHeld) return true;
   const refs = extractDependencyReferencesDetailed(body);
   const lowerRepo = repo.trim().toLowerCase();
   // The candidate's own milestone is never a cross-milestone blocker: an
@@ -866,7 +878,8 @@ export function classifyIssues(
     // suppressed the case it exists to catch.
     if (
       repo !== "" &&
-      (openIssueNumbers.size > 0 || openMilestones.size > 0) &&
+      (openIssueNumbers.size > 0 || openMilestones.size > 0 ||
+        extractDeploymentPrerequisites(issue.body ?? "").length > 0) &&
       isDependencyBlockedByOpenIssue(
         issue.body,
         repo,
@@ -874,6 +887,7 @@ export function classifyIssues(
         knownRepos,
         issue.milestone,
         openMilestones,
+        opts.deployedPrerequisites,
       )
     ) {
       result.push({
@@ -1423,6 +1437,11 @@ export async function auditClaimableState(
       }
     }
 
+    const deployedPrerequisites = await collectDeployedPrerequisites(
+      repo,
+      issues,
+      ghFn,
+    );
     const verdicts = classifyIssues(issues, {
       workerUser: opts.workerUser,
       pushCapableAuthors: opts.pushCapableAuthors,
@@ -1435,6 +1454,7 @@ export async function auditClaimableState(
       // Issue #2533: a dependency closed inside another open milestone is
       // held by the scan until that milestone merges.
       openMilestones,
+      deployedPrerequisites,
       // Issue #1249: the audit already knows which repositories the fleet
       // monitors, so a dependency on anything else is not a blocker it can
       // be silenced by.

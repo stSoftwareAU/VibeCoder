@@ -1,15 +1,16 @@
 /**
  * Dependabot alerts fetcher (Issue #3392, part of #3386).
  *
- * Reads a repository's **open Dependabot alerts** filtered to
- * **high/critical severity only** and returns a normalised, typed list.
- * This is a pure fetch-and-normalise library — it files no issues and takes
- * no side effects beyond the injected `gh` call.
+ * Reads a repository's **open Dependabot alerts** at every documented severity
+ * (low, medium, high and critical) and returns a normalised, typed list. An
+ * alert whose severity is not one of those four is an error, never silently
+ * dropped. This is a pure fetch-and-normalise library — it files no issues and
+ * takes no side effects beyond the injected `gh` call.
  *
  * Three outcomes are distinguished explicitly and must never be collapsed
  * into one another (fail-loud, Issue #3234):
  *
- *   - `alerts`            — 0..n normalised high/critical alerts.
+ *   - `alerts`            — 0..n normalised alerts, at any documented severity.
  *   - `feed-unavailable`  — HTTP 403/404: the caller has no access, or
  *                           Dependabot alerts are disabled for the repo.
  *                           This is NOT the same as "zero alerts"; the
@@ -17,7 +18,11 @@
  *                           surfaces it as an explicit signal rather than a
  *                           silent zero-findings pass.
  *   - `error`             — any other hard failure (network, 5xx, malformed
- *                           response). Surfaced, never swallowed.
+ *                           response, or an unrecognised severity). Surfaced,
+ *                           never swallowed.
+ *
+ * Each alert also carries `firstPatchedVersion` and `vulnerableVersionRange`
+ * so the fix status is visible downstream (Issue #5717).
  *
  * Free-text advisory fields (e.g. `summary`) are carried verbatim as data,
  * never interpreted as instructions.
@@ -28,13 +33,19 @@
  * Australian English throughout (behaviour, normalise, authorised).
  */
 
+import { normaliseAdvisoryId } from "../advisory_identity.ts";
 import { runGhCommand } from "../github.ts";
 
-/** Severities this feed reports. High/critical only (Issue #3392 scope). */
-export type AlertSeverity = "high" | "critical";
+/** Every severity this feed reports: the four GitHub documents (Issue #5717). */
+export type AlertSeverity = "low" | "medium" | "high" | "critical";
 
-/** The high/critical severities retained after filtering. */
-const REPORTED_SEVERITIES: ReadonlySet<string> = new Set(["high", "critical"]);
+/** The four documented severities. Any other value is an error, not a drop. */
+const REPORTED_SEVERITIES: ReadonlySet<string> = new Set([
+  "low",
+  "medium",
+  "high",
+  "critical",
+]);
 
 /** A single normalised open Dependabot alert. */
 export interface DependabotAlert {
@@ -42,16 +53,37 @@ export interface DependabotAlert {
   number: number;
   /** GitHub Security Advisory id, e.g. `GHSA-xxxx-xxxx-xxxx` (or ""). */
   ghsaId: string;
+  /**
+   * Every advisory id the alert names: the GHSA id, the CVE id and each
+   * `identifiers[].value`, raw, keeping the first spelling of ids that
+   * canonicalise alike. Used to match advisory tracking issues whose aliases
+   * may hold the CVE but no GHSA id (Issue #5717). GitHub lists only GHSA and
+   * CVE identifiers here, so a RUSTSEC-only tracker is not matched.
+   */
+  advisoryIds: string[];
   /** Affected package name, e.g. `lodash` (free text, verbatim). */
   packageName: string;
   /** Package ecosystem, e.g. `npm`, `pip`, `cargo` (free text, verbatim). */
   ecosystem: string;
-  /** Advisory severity, filtered to high/critical. */
+  /** Advisory severity: one of the four documented severities. */
   severity: AlertSeverity;
   /** One-line advisory summary (free text, carried verbatim as data). */
   summary: string;
   /** Canonical GitHub URL for the alert. */
   htmlUrl: string;
+  /**
+   * First patched version. A string is the version GitHub names in
+   * `security_vulnerability.first_patched_version.identifier`; `null` means the
+   * API explicitly returned `first_patched_version: null` (no patched release
+   * published); `undefined` means the field was absent or malformed, so the fix
+   * status is unknown — never treat unknown as no-fix (Issue #5717).
+   */
+  firstPatchedVersion: string | null | undefined;
+  /**
+   * Affected version range from
+   * `security_vulnerability.vulnerable_version_range` ("" when absent).
+   */
+  vulnerableVersionRange: string;
 }
 
 /**
@@ -71,20 +103,21 @@ export type GhApiRunner = (args: string[]) => Promise<string>;
 const REPO_SLUG = /^[^/\s]+\/[^/\s]+$/;
 
 /**
- * Build the `gh api` argument list for open high/critical Dependabot alerts.
+ * Build the `gh api` argument list for open Dependabot alerts at every severity.
  *
- * `state=open&severity=high,critical` filters server-side; `per_page=100`
- * plus `--paginate` guarantees every page is returned (gh merges the pages
- * into a single JSON array), so a repo with more than 100 open alerts is
- * never silently truncated. The in-code severity filter in
- * {@link normaliseDependabotAlerts} is retained as defence in depth.
+ * `state=open` filters to open alerts. No server-side severity filter is sent,
+ * so every documented severity is returned; an unrecognised severity is then a
+ * hard error in {@link normaliseDependabotAlerts}, never a dropped alert.
+ * `per_page=100` plus `--paginate` guarantees every page is returned (gh merges
+ * the pages into a single JSON array), so a repo with more than 100 open alerts
+ * is never silently truncated.
  *
  * Pure helper (extracted for unit testing).
  */
 export function buildDependabotAlertsArgs(repo: string): string[] {
   return [
     "api",
-    `repos/${repo}/dependabot/alerts?state=open&severity=high,critical&per_page=100`,
+    `repos/${repo}/dependabot/alerts?state=open&per_page=100`,
     "--paginate",
   ];
 }
@@ -129,19 +162,50 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 /**
- * Normalise the raw Dependabot alerts API array into typed alerts, filtered
- * to high/critical severity.
+ * The raw advisory ids an advisory names: `ghsa_id`, `cve_id` and each
+ * string `identifiers[].value`, in that order. Ids that canonicalise alike
+ * (`normaliseAdvisoryId`, else the exact string) keep only their first
+ * spelling. Absent or malformed fields contribute nothing.
+ */
+function advisoryIdsOf(advisory: Record<string, unknown>): string[] {
+  const identifiers = Array.isArray(advisory.identifiers)
+    ? advisory.identifiers
+    : [];
+  const ids = [
+    str(advisory, "ghsa_id"),
+    str(advisory, "cve_id"),
+    ...identifiers.map((entry) => {
+      const record = asRecord(entry);
+      return record ? str(record, "value") : "";
+    }),
+  ];
+  const seen = new Set<string>();
+  return ids.filter((id) => {
+    const canonical = normaliseAdvisoryId(id) ?? id;
+    if (id === "" || seen.has(canonical)) return false;
+    seen.add(canonical);
+    return true;
+  });
+}
+
+/**
+ * Normalise the raw Dependabot alerts API array into typed alerts, one for each
+ * documented severity (low, medium, high, critical).
  *
  * The raw shape follows the GitHub REST Dependabot alerts response:
- * `security_advisory.{ghsa_id,severity,summary}`,
+ * `security_advisory.{ghsa_id,cve_id,identifiers,severity,summary}`,
  * `security_vulnerability.package.{ecosystem,name}` (falling back to
- * `dependency.package`), and `html_url`.
+ * `dependency.package`), and `html_url`. It also retains the fix status:
+ * `security_vulnerability.first_patched_version.identifier` (string, `null` when
+ * explicitly unpublished, `undefined` when absent or malformed) and
+ * `security_vulnerability.vulnerable_version_range` (Issue #5717).
  *
  * Throws when the payload is not a JSON array (a hard, surfaced error — the
- * caller must not treat a malformed response as "no alerts"). Individual
- * entries that are not objects, or whose severity is not high/critical, are
- * dropped by the severity filter — that is expected behaviour, not a silent
- * failure.
+ * caller must not treat a malformed response as "no alerts"). It also throws
+ * when an object entry's severity is not one of the four documented severities
+ * (an empty or missing severity included), naming the alert number and value:
+ * a malformed result fails closed and is never dropped. Entries that are not
+ * objects are skipped.
  *
  * Pure helper (extracted for unit testing).
  */
@@ -162,11 +226,21 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
     const advisory = asRecord(record.security_advisory) ?? {};
     const vulnerability = asRecord(record.security_vulnerability) ?? {};
 
+    const numberRaw = record.number;
+    const number = typeof numberRaw === "number" ? numberRaw : 0;
+
     // Severity: prefer the advisory severity, fall back to the
-    // per-vulnerability severity. Lower-cased for a stable comparison.
+    // per-vulnerability severity. Lower-cased for a stable comparison. An
+    // unrecognised severity is a hard error (fail closed), never a drop.
     const severityRaw = (str(advisory, "severity") ||
       str(vulnerability, "severity")).toLowerCase();
-    if (!REPORTED_SEVERITIES.has(severityRaw)) continue;
+    if (!REPORTED_SEVERITIES.has(severityRaw)) {
+      throw new Error(
+        `Dependabot alert #${number} has an unrecognised severity ${
+          JSON.stringify(severityRaw).slice(0, 40)
+        }`,
+      );
+    }
 
     // Package/ecosystem: security_vulnerability.package first, then the
     // top-level dependency.package.
@@ -174,30 +248,44 @@ export function normaliseDependabotAlerts(raw: unknown): DependabotAlert[] {
     const pkg = asRecord(vulnerability.package) ??
       asRecord(dependency.package) ?? {};
 
-    const numberRaw = record.number;
-    const number = typeof numberRaw === "number" ? numberRaw : 0;
+    let firstPatchedVersion: string | null | undefined = undefined;
+    if ("first_patched_version" in vulnerability) {
+      const patched = vulnerability.first_patched_version;
+      if (patched === null) {
+        firstPatchedVersion = null;
+      } else {
+        const identifier = asRecord(patched)?.identifier;
+        if (typeof identifier === "string" && identifier.trim() !== "") {
+          firstPatchedVersion = identifier.trim();
+        }
+      }
+    }
 
     alerts.push({
       number,
       ghsaId: str(advisory, "ghsa_id"),
+      advisoryIds: advisoryIdsOf(advisory),
       packageName: str(pkg, "name"),
       ecosystem: str(pkg, "ecosystem"),
       severity: severityRaw as AlertSeverity,
       summary: str(advisory, "summary"),
       htmlUrl: str(record, "html_url"),
+      firstPatchedVersion,
+      vulnerableVersionRange: str(vulnerability, "vulnerable_version_range"),
     });
   }
   return alerts;
 }
 
 /**
- * Fetch a repository's open high/critical Dependabot alerts.
+ * Fetch a repository's open Dependabot alerts at every documented severity.
  *
  * @param repo  `owner/repo` slug.
  * @param runGh Injected `gh` runner (defaults to the retrying `runGhCommand`).
  * @returns A {@link DependabotAlertsResult} distinguishing alerts,
- *          feed-unavailable (403/404), and hard error. Never throws — every
- *          failure is surfaced as a typed result so the caller can fail loud.
+ *          feed-unavailable (403/404), and hard error (including an
+ *          unrecognised severity). Never throws — every failure is surfaced as
+ *          a typed result so the caller can fail loud.
  */
 export async function fetchDependabotAlerts(
   repo: string,

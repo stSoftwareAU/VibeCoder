@@ -1,9 +1,9 @@
 /**
  * Phase 4 — Quality Gate (with remediation).
  *
- * Runs the quality gate once, and if it fails, invokes Claude with a
- * fix prompt and reruns. Bounded to two attempts: the initial run plus
- * one remediation cycle. Reports a detailed failure (with baseline
+ * Runs quality, tries one optional bump rollback when applicable, then
+ * invokes Claude and reruns if the saved graph also fails. Bounded to an
+ * initial check, one optional fallback check and one remediation cycle. Reports a detailed failure (with baseline
  * context) if the gate still fails after the fix attempt. Single
  * responsibility: ensure quality passes or record a diagnostic failure.
  *
@@ -28,15 +28,23 @@ import {
 import { formatDetailedFailureMessage } from "../failure_message.ts";
 import {
   formatGateStageOutcomes,
+  type GateStageOutcome,
   stageOutcomesFrom,
 } from "../gate_stage_outcome.ts";
 import { redactedHeadTail } from "../redacted_text.ts";
 import {
+  DEPENDENCY_SELECTION_GATE_MARKER,
   detectFailureCategory,
   isInfrastructureFailure,
 } from "../failure_diagnosis.ts";
 import { shouldRetryInfrastructureFailure } from "../infra_retry.ts";
-import { parkInFlightBuild } from "../heavy_build_gate.ts";
+import {
+  CARGO_BUILD_SKIPPED_FOR_MERGE,
+  deferralSkipsCargoForMerge,
+  HostDiskParkError,
+  parkInFlightBuild,
+} from "../heavy_build_gate.ts";
+import { protectiveStopOf } from "../protective_stop.ts";
 import { isBaselineAwareQualityGateEnabled } from "../baseline_aware_gate.ts";
 import {
   decideGateBypass,
@@ -57,7 +65,10 @@ import {
   GUEST_MEMORY_FLOOR_MARKER,
   GuestMemoryFloorError,
 } from "../guest_memory_floor.ts";
-import { releaseRunAtFinishDeadline } from "./run_wip_preservation.ts";
+import {
+  releaseInterruptedRun,
+  releaseRunAtFinishDeadline,
+} from "./run_wip_preservation.ts";
 
 /**
  * Result of a single quality-gate body pass — see `runQualityGateBody`.
@@ -77,6 +88,39 @@ interface QualityGateBodyResult {
    * failure is not from the quality gate itself (e.g. runQualityGate errored).
    */
   qualityFailureMessage?: string;
+}
+
+/**
+ * The stage recorded when the cargo headroom is short with the host above its
+ * floor (Issue #5739), so the run-stats comment says cargo was left to CI.
+ */
+const CARGO_DEFERRED_STAGE: GateStageOutcome = {
+  name: "cargo builds",
+  status: "SKIPPED",
+  reason: `${CARGO_BUILD_SKIPPED_FOR_MERGE} (Issue #4326): the host is above ` +
+    `its disk floor but short of the cargo headroom (Issue #5739)`,
+};
+
+/**
+ * Release the run for a host-disk park at the quality gate, keeping the
+ * agent's work on the issue branch (Issues #5077, #5739).
+ */
+function releaseHostDiskPark(
+  ctx: IssueContext,
+  state: PhaseState,
+  deps: WorkerDeps,
+  stop: HostDiskParkError,
+): Promise<PhaseResult> {
+  return releaseInterruptedRun(ctx, state, deps, {
+    category: "host_disk",
+    cause: "host-disk-park",
+    prefix: stop.message,
+    logMessage:
+      "The host disk is below its floor at the quality gate; parking and " +
+      "preserving the work for the next claim (Issue #5739)",
+    agentStarted: true,
+    error: stop,
+  });
 }
 
 /** Characters of quality output carried into the fix prompt. */
@@ -227,11 +271,11 @@ export async function workOnIssueQualityGate(
   }
 
   // Issue #1613: Dependency-bump audit gate. If the gate has ultimately
-  // failed and a `bump-deps.sh` bump was applied earlier in the pipeline,
-  // revert the bump and re-run the gate once. If quality only passes
-  // without the bump, the substantive change still ships — the bump is
-  // recorded as `rejected_by_audit` for the completion phase to surface
-  // via PR comment.
+  // failed and a `bump-deps.sh` bump is still applied (the pre-repair
+  // fallback in `runQualityGateBody` did not pass, or did not run), revert
+  // the bump and re-run the gate once more. A repair commit made during
+  // this run may only pass without the bump; the substantive change still
+  // ships and the bump is recorded as `rejected_by_audit`.
   if (
     phaseResult.status === "failure" &&
     !agentTurnLimit &&
@@ -285,7 +329,7 @@ export async function workOnIssueQualityGate(
 }
 
 /**
- * Attempt the bump-deps audit gate (Issue #1613).
+ * Attempt the optional bump fallback before paid remediation (Issue #5751).
  *
  * Undoes the bump commit with `git revert`, re-runs `quality.sh` once, and:
  *
@@ -322,10 +366,20 @@ async function attemptBumpAudit(
     return null;
   }
 
+  const clean = await deps.git.runGitCommand(["status", "--porcelain"], {
+    cwd: state.repoPath,
+  });
+  if (!clean.ok || clean.value.code !== 0 || clean.value.stdout.trim() !== "") {
+    logger.warn(
+      "bump audit: working tree is not verified clean; rollback refused",
+    );
+    return null;
+  }
+
   // Capture HEAD now so we can restore on a failed audit. May include
   // Claude's remediation commits added on top of the bump.
   const currentHead = await deps.git.runGitCommand(
-    ["rev-parse", "HEAD"],
+    ["rev-parse", "--verify", "HEAD"],
     { cwd: state.repoPath },
   );
   if (!currentHead.ok) {
@@ -335,6 +389,10 @@ async function attemptBumpAudit(
     return null;
   }
   const restoreSha = currentHead.value.stdout.trim();
+  if (currentHead.value.code !== 0 || restoreSha === "") {
+    logger.warn("bump audit: current HEAD is unverified; rollback refused");
+    return null;
+  }
 
   const bumpSha = await resolveBumpCommitSha(state, deps, bumpInfo);
   if (bumpSha === null) {
@@ -376,6 +434,29 @@ async function attemptBumpAudit(
     options: { strict: false, sequential: false, validatePrompts: false },
   });
 
+  // The recheck's stages describe the reverted tree; they stand only when the
+  // revert is kept. A bump that is not exonerated is re-applied below, so its
+  // gate stages must still describe the failure being reported.
+  const stagesBeforeRecheck = state.qualityGateStages;
+  state.qualityGateStages = recheck.ok
+    ? stageOutcomesFrom(recheck.value.checks)
+    : [];
+  const afterCheck = await deps.git.runGitCommand(["status", "--porcelain"], {
+    cwd: state.repoPath,
+  });
+  if (
+    !afterCheck.ok || afterCheck.value.code !== 0 ||
+    afterCheck.value.stdout.trim() !== ""
+  ) {
+    return {
+      status: "failure",
+      // Not `internal_error`: that category is retried in-process as
+      // infrastructure, which would re-enter the audit on a tree it refused.
+      category: "dependency_selection",
+      reason:
+        `${DEPENDENCY_SELECTION_GATE_MARKER}: the fallback quality check left an unverified or dirty working tree; automatic restoration refused`,
+    };
+  }
   const passedWithoutBump = recheck.ok && recheck.value.passed;
 
   if (passedWithoutBump) {
@@ -398,16 +479,18 @@ async function attemptBumpAudit(
   // above — `restoreSha` is the head the branch had before the audit, so
   // nothing that was ever pushed is rewound (Issue #1714).
   logger.info("bump audit: quality still fails without bump, restoring HEAD");
+  state.qualityGateStages = stagesBeforeRecheck;
   const restore = await deps.git.runGitCommand(
     ["reset", "--hard", restoreSha],
     { cwd: state.repoPath },
   );
   if (!restore.ok || restore.value.code !== 0) {
-    logger.warn("bump audit: failed to restore HEAD after audit", {
-      error: restore.ok
-        ? restore.value.stderr.trim() || `exit code ${restore.value.code}`
-        : restore.error.message,
-    });
+    return {
+      status: "failure",
+      category: "dependency_selection",
+      reason:
+        `${DEPENDENCY_SELECTION_GATE_MARKER}: the fallback could not restore the pre-audit HEAD; automatic repair stopped`,
+    };
   }
   return null;
 }
@@ -479,7 +562,7 @@ async function resolveFormatBase(
 }
 
 /**
- * Single-pass quality gate logic — runs the gate and one Claude fix attempt
+ * Single-pass quality gate logic — tries optional rollback before one Claude fix attempt
  * if the first run fails. Returns the phase outcome plus, when the gate
  * itself failed, the raw quality-output failure message for
  * `handleIssueFailure`. Does NOT call `handleIssueFailure` itself; that is
@@ -498,19 +581,34 @@ async function runQualityGateBody(
   const logger = deps.logger;
   const maxAttempts = 2; // Initial check + 1 fix attempt
 
-  // The gate runs the repository's own cargo or deno. Below the floor that
-  // build is the host's fault, and it is not recorded as a failed gate
-  // (Issue #4360).
-  const park = await parkInFlightBuild(state.repoPath);
-  if (park) {
-    logger.warn(park, { repo });
+  // Below the floor no build step starts, and the park is the host's fault,
+  // not a failed gate (Issue #4360). The agent has already produced the work,
+  // so the run is released through the protective stop that keeps it on the
+  // issue branch, as the execute phase does (Issues #5077, #5739).
+  const park = await (deps.quality.parkBuild ?? parkInFlightBuild)(
+    state.repoPath,
+  );
+  if (park && !deferralSkipsCargoForMerge(park)) {
     return {
-      phaseResult: {
-        category: "internal_error",
-        status: "failure",
-        reason: park,
-      },
+      phaseResult: await releaseHostDiskPark(
+        ctx,
+        state,
+        deps,
+        new HostDiskParkError(park, true),
+      ),
     };
+  }
+  // Above the floor and short only of the cargo headroom: this gate runs no
+  // cargo build (cargo runs in the pre-push gate and in CI), so it runs as
+  // usual and records the cargo builds as deferred to CI, as a merge-only sync
+  // does (Issues #4326, #5739). The PR is raised and CI is the cargo gate.
+  if (park) {
+    logger.warn(
+      `Cargo headroom is short with the host above its floor; the quality ` +
+        `gate runs without cargo builds and ${CARGO_BUILD_SKIPPED_FOR_MERGE} ` +
+        `(Issue #5739): ${park}`,
+      { repo },
+    );
   }
 
   // Holds a focused Claude retry prompt when the post-Claude run only
@@ -558,7 +656,10 @@ async function runQualityGateBody(
 
     // Issue #3726: what each stage did, so an audit can tell a skipped stage
     // from a passed one.
-    state.qualityGateStages = stageOutcomesFrom(qualityResult.value.checks);
+    state.qualityGateStages = [
+      ...stageOutcomesFrom(qualityResult.value.checks),
+      ...(park ? [CARGO_DEFERRED_STAGE] : []),
+    ];
     logger.info("Quality gate stage outcomes", {
       attempt,
       stages: formatGateStageOutcomes(state.qualityGateStages),
@@ -690,6 +791,24 @@ async function runQualityGateBody(
       }
     }
 
+    // Optional refresh failure gets one deterministic rollback before a paid
+    // repair. The same required gate must pass on the saved graph.
+    const rawFailure = qualityResult.value.output;
+    if (
+      attempt === 1 && state.bumpInfo?.status === "applied" &&
+      !isInfrastructureFailure(detectFailureCategory(rawFailure)) &&
+      !rawFailure.startsWith(GUEST_MEMORY_FLOOR_MARKER) &&
+      hostDiskInfrastructureFailure(rawFailure) === null
+    ) {
+      const fallback = await attemptBumpAudit(state, deps);
+      if (fallback !== null) {
+        if (fallback.status === "continue") {
+          state.qualityGateOutcome = { status: "passed", attempt };
+        }
+        return { phaseResult: fallback };
+      }
+    }
+
     if (attempt >= maxAttempts) {
       logger.warn("Quality gate failed after fix attempt", {
         // Head as well as tail (Issue #1852) — the gate names a check as it
@@ -808,9 +927,16 @@ async function runQualityGateBody(
           },
         };
       }
-      // The fix agent was stopped because the host is out of disk. Return
-      // that infrastructure failure now: the loop's next pass would start
-      // another quality run (Issue #4360).
+      // The fix agent was parked for the host disk. Release the run keeping
+      // the work, as the gate's own park does (Issue #5739); the loop's next
+      // pass would start another quality run (Issue #4360).
+      const stop = protectiveStopOf(fixResult.error);
+      if (stop instanceof HostDiskParkError) {
+        return {
+          phaseResult: await releaseHostDiskPark(ctx, state, deps, stop),
+        };
+      }
+      // An untyped disk-full failure stays an infrastructure failure.
       const hostDisk = hostDiskInfrastructureFailure(fixResult.error.message);
       if (hostDisk) return { phaseResult: hostDisk };
     }

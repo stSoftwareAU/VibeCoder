@@ -95,24 +95,51 @@ For each advisory, answer all of:
 - **Exposed** — open two sub-issues:
   1. **Audit** — confirm the exposure with code search / tests (precedent:).
   2. **Remediation** — patch, sanitise, or upgrade as needed (see
-     [Emergency dependency override](#emergency-dependency-override) below if
-     the fix is a dependency bump being held back by the quarantine window).
+     [Emergency dependency override](#emergency-dependency-override) below:
+     a fixed release inside the quarantine window is adopted at once).
      Then add an entry to [SECURITY.md](../SECURITY.md) once the audit concludes
      (precedent:).
 
 ## Emergency dependency override
 
-The repo quarantines new dependency releases for **24 hours** before they may be
+The repo quarantines new dependency releases for its configured window (**24
+hours** by default) before they may be
 adopted — `renovate.json` `minimumReleaseAge: "24 hours"` for the ecosystems
 Renovate owns (npm, GitHub Actions), `deno.json` `minimumDependencyAge`
 (`age: "P1D"`) for Deno deps, and `VIBE_BUMP_QUARANTINE_HOURS` (default `24`) for
 `bump-deps.sh`. This window blunts the "publish a malicious version, get
 auto-merged within minutes" attack, and it is the correct default.
 
-The same window is **wrong** in one specific case: a CVE in a current dependency
-is being **actively exploited** and upstream has shipped a fixed release inside
-the quarantine window. Waiting 24 hours to adopt that fix prolongs the exposure.
-For that case — and only that case — a maintainer may bypass the quarantine.
+**Security fixes are not quarantined.** The window protects routine bumps
+against supply-chain attacks; it is the wrong tool for a vulnerability fix,
+where waiting only prolongs the exposure. A release that an OSV / GHSA /
+RustSec advisory names as its fixed version is adopted straight away, with no
+maintainer override and no evidence of active exploitation required:
+
+- Renovate opens vulnerability-fix PRs with no wait
+  (`vulnerabilityAlerts.minimumReleaseAge: null`), and Dependabot's cooldown
+  never applies to its security updates.
+- The worker's `bump-deps.sh` audit, its Cargo selection and the
+  `advisory-qualify` gate all admit such a release inside the window
+  (`worker/deno/lib/quarantine_exemption.ts`). They need positive evidence
+  from OSV or crates.io; when either cannot answer, the ordinary window holds.
+- The advisory tracker treats a fix inside the window as a suitable fix, so
+  its tracking issue is actionable at once instead of deferred.
+- Deno's native `minimumDependencyAge` knows nothing of advisories, and
+  automation never edits it or its `exclude` globs: a standing package glob
+  would also let the next routine release of that package skip the window.
+  A Deno fix still inside the window waits for it unless a maintainer
+  authorises the [emergency override](#emergency-dependency-override).
+
+A yanked release is never a fix, and every other version the change moves must
+still clear the window. A yank alone does not lift the window: yanking needs
+the same registry credential as publishing, so a stolen token could yank the
+current release and publish a new one. A young replacement for a yanked
+release therefore still waits unless an advisory names it.
+
+The override below is now only for adopting a **routine** release (one no
+advisory names as its fix) inside the window, which
+should be rare.
 
 **Who may bypass.** A repo maintainer (an `allowed_authors` member). The bypass
 is a deliberate, recorded exception, not a routine merge.
@@ -122,9 +149,14 @@ is a deliberate, recorded exception, not a routine merge.
 - The advisory is confirmed **Exposed** by the triage above (we actually use the
   affected component on a reachable path).
 - The CVE is under **active exploitation** (upstream advisory, CISA KEV, or
-  credible public reports), so the 24h delay carries real risk.
+  credible public reports), so waiting out the window carries real risk.
 - Upstream has published a **fixed release** and you have read its changelog —
   the fix is a genuine patch, not an unrelated republish.
+- The release is not a security fix as defined above (those need no
+  override), and the risk cannot otherwise be mitigated.
+- A maintainer has approved the **exact package and version**, with the evidence
+  above recorded. An immature patch alone is not an emergency authorisation,
+  and no agent run grants it.
 
 **How to bypass** (pick one, lowest-friction first):
 
@@ -149,54 +181,59 @@ is a deliberate, recorded exception, not a routine merge.
   recorded exception.
 
   For a Deno dep, add the package glob to the `deno.json` `minimumDependencyAge`
-  `exclude` list with the same emergency comment instead.
+  `exclude` list beside each affected lock (this repository has
+  `worker/deno/deno.json` and `container/deno-seed/deno.json`). Do not put a
+  comment in `deno.json`: the advisory gate parses it as strict JSON and fails
+  closed on a comment. Record the emergency rationale (CVE id, exploitation
+  evidence, approving maintainer, "remove after upgrade") in the PR description
+  and the SECURITY.md entry instead.
+
+  Once that change merges, the advisory gate and tracker (see
+  [advisory lifecycle](ADVISORY-LIFECYCLE.md)) see the package's minimum age as
+  0, reading the `deno.json` beside each lock (the base branch's for the gate).
+  The fixed release then counts as a suitable fix only when it is compatible
+  with the resolved version: an incompatible fix stays `incompatible`, and one
+  whose compatibility is unknown stays `unknown`. Only then is the advisory's
+  tracking issue promoted to actionable rather than deferred. The PR's own edit
+  to the glob does not qualify that PR, because the gate reads the base branch's
+  `deno.json`. Cargo has no per-crate override in these checks.
 
 **After the upgrade.** Record the bypass in the [SECURITY.md](../SECURITY.md)
 "Known upstream advisories" entry (CVE id, active-exploitation evidence,
 approving maintainer, date) and **revert** any temporary `minimumReleaseAge: "0"`
-rule or `exclude` glob so the full 24h quarantine is restored for the next
+rule or `exclude` glob so the full window is restored for the next
 release. The override is a fast-lane for one package on one occasion, never a
 standing change.
 
 This emergency path is purely about *expediting a legitimate fix* — it does not
 weaken the quarantine for any other dependency.
 
-**The CI-fix agent applies the same publish-age bypass automatically, and only
-when every release that clears the advisory is inside the window.** When a
-dependency audit (`deno audit`, `cargo audit`, or any check whose log reports
-a `GHSA-` or `RUSTSEC-` advisory) is red on a pull request the worker maintains,
-the CI-fix prompt (`prompts/ci_fix/prompt.md`, "Dependency audit failures")
-tells the agent to apply the advisory-clearing change — a direct bump, a
-`deno.json` / `package.json` override for a transitive npm entry, or a
-`Cargo.toml` `[patch]` or parent-crate bump — to the newest release outside
-the 24h window that clears the advisory; it is applied regardless of publish
-age only when every release that clears the advisory is still inside the
-window, the one case the emergency path above exists for: a fixed release
-inside the quarantine window (stSoftwareAU/VibeCoder#4471). Its **trigger**
-is narrower than the maintainer path above rather than the same: no judgement
-about active exploitation is made, and no maintainer approval is sought — a red audit naming an advisory against
-the version currently in the lockfile is the whole condition.
+**The CI-fix agent never applies this bypass to a routine release** (Issue #5751). When a dependency
+audit (`deno audit`, `cargo audit`, or any check whose log reports a `GHSA-` or
+`RUSTSEC-` advisory) is red on a pull request the worker maintains, the CI-fix
+prompt (`prompts/ci_fix/prompt.md`, "Dependency audit failures") tells the agent
+to apply the advisory-clearing change — a direct bump, a `deno.json` /
+`package.json` override for a transitive npm entry, or a `Cargo.toml` `[patch]`
+or parent-crate bump — at the newest release outside the repository's
+configured window that clears the advisory, never a yanked one. A release the
+advisory itself names as the fix is adopted even when it is inside the window,
+since a security fix is not quarantined (for a Deno dependency, only once
+Deno's own resolver accepts it, as above). Every other
+version the change moves in the lockfile, including the crates a parent bump
+pulls in, must be outside the window too: the agent reads the diff of every
+lockfile at any depth (`git diff -- '*Cargo.lock' '*deno.lock'` from the
+repository root, since a bare `Cargo.lock deno.lock` pathspec misses a nested
+lockfile such as `worker/deno/deno.lock`) and holds each one at its newest
+release outside the window (`cargo update -p <crate> --precise <version>`)
+(stSoftwareAU/VibeCoder#4437). It never passes an age below the configured one
+and never edits `minimumDependencyAge`, its `exclude` globs or a
+`minimumReleaseAge` rule.
 
-The limit is the same as a maintainer's. The agent passes an explicit zero age
-for the advisory-clearing version only, and only in that all-in-window case —
-the fixed package, or the parent crate's version that carries the fix (`deno outdated --update
---minimum-dependency-age=0 <pkg>`; on Cargo, `cargo update -p <parent>
---precise <version>` after raising its requirement) — and does **not** touch
-the repository's `minimumDependencyAge` config or its `exclude` globs, so there
-is no temporary rule to revert afterwards. Every other version the change moves
-in the lockfile, including the crates a parent bump pulls in, keeps the full
-24h floor: the agent reads the diff of every lockfile at any depth
-(`git diff -- '*Cargo.lock' '*deno.lock'` from the repository root, since a
-bare `Cargo.lock deno.lock` pathspec misses a nested lockfile such as
-`worker/deno/deno.lock`) and holds each one at its newest release outside the
-window (`cargo update -p <crate> --precise <version>`)
-(stSoftwareAU/VibeCoder#4437). Only a version with an older release that
-satisfies the advisory-clearing version's requirement is held back. A moved
-version that the advisory-clearing version requires, and that has no release
-outside the window meeting that requirement (crates or packages published
-together, such as `arrow-*` with `parquet`, or `@aws-sdk/*`), is part of the
-advisory-clearing change: the agent takes the oldest release that satisfies the
-requirement and names it, with its age, in the `.pr_response_message` reply.
+Issue 5751 had the agent make no dependency change while every fixing release
+was still inside the window, waiting until one aged out. The maintainer
+reversed that on 9 December 2026 (Issue #5878): the quarantine is there to protect against
+supply-chain attacks, not to block CVE fixes, so the named fix is adopted at
+once.
 
 The CI-fix prompt tells the agent that a red audit is fixed in the PR even
 when the base is red — the same advisory red on the base branch is never

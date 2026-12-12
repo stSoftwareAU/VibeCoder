@@ -97,6 +97,7 @@ function makeClient(
   lookup: "ok" | "throw" | "no-state" = "ok",
   dependencyAuthor = "human",
   dependencyCreatedAt = "",
+  issueBody = "Original body.",
 ): GitHubClient {
   return {
     getIssue: (_repo, number) => {
@@ -107,7 +108,7 @@ function makeClient(
       return Promise.resolve({
         number,
         title: "Example issue",
-        body: "Original body.",
+        body: number === ISSUE ? issueBody : "Original body.",
         labels: ["work-on"],
         author: dependency ? dependencyAuthor : "human",
         assignees: ["testbot"],
@@ -294,7 +295,8 @@ Deno.test(
 
 // (e) A blocked output repeated on a thread that already carries a prior
 // deferral for the same dependency must not defer again; it is retried
-// (Issue #4227).
+// (Issue #4227). The body declares the dependency, so the earlier deferral
+// reached the gate (an unrecorded one is deferred again, Issue #5684).
 Deno.test(
   "declared_handoff_phase - a repeat blocked deferral retries, never a human (Issue #3088, #4227)",
   async () => {
@@ -305,7 +307,18 @@ Deno.test(
       `## Deferred — blocked on ${DEP}\n\n…\n\n${buildDeferralMarker(DEP)}`,
     );
     const deps = createMockDeps({
-      github: { createClient: () => makeClient(calls, [priorComment]) },
+      github: {
+        createClient: () =>
+          makeClient(
+            calls,
+            [priorComment],
+            "OPEN",
+            "ok",
+            "human",
+            "",
+            `Original body.\n\nDepends on ${DEP}`,
+          ),
+      },
     });
 
     const result = await workOnIssueDeclaredHandoff(
@@ -1017,3 +1030,37 @@ Deno.test("declared handoff retains network and token causes through the failure
     assertEquals(emitted?.category, category);
   }
 });
+
+// Issue #5725: the committed path keeps its pre-#5725 behaviour. A
+// `Requires deployment of #N` line is not a declaration there, so a run that
+// committed work continues to a PR whether #N is open or closed, and the
+// issue body is not edited.
+const DEPLOYMENT_OUTPUT = `## Blocked: the tooling is not deployed yet
+
+Requires deployment of #20
+`;
+
+for (const state of ["OPEN", "CLOSED"] as const) {
+  Deno.test(
+    `declared_handoff_phase - a deployment line with #N ${state.toLowerCase()} continues on the committed path (Issue #5725)`,
+    async () => {
+      const calls = makeCalls();
+      const deps = createMockDeps({
+        github: { createClient: () => makeClient(calls, [], state) },
+      });
+
+      const result = await workOnIssueDeclaredHandoff(
+        makeContext(),
+        makeState(DEPLOYMENT_OUTPUT),
+        deps,
+      );
+
+      assertEquals(result.status, "continue");
+      assertEquals(calls.postComment, []);
+      assertEquals(calls.editIssue, 0);
+      assertEquals(calls.addLabel, []);
+      assertEquals(calls.closeIssue, 0);
+      assertEquals(calls.unassignIssue, 0);
+    },
+  );
+}

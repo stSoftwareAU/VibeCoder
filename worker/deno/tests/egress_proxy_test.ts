@@ -11,11 +11,13 @@
  * The pure parsing tests run in this process and touch no sockets.
  */
 
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
   formatEgressDenial,
+  formatEgressIdle,
   parseEgressAllowlist,
   sanitiseEgressHost,
+  startEgressProxy,
 } from "../lib/egress_proxy.ts";
 
 const SCENARIO_SCRIPT = new URL(
@@ -162,6 +164,18 @@ Deno.test("egress proxy logs the resolver error as detail and keeps it out of th
   await runScenario("refuse-resolver-error");
 });
 
+Deno.test("egress proxy retries a failed resolution and then tunnels the connection", async () => {
+  await runScenario("resolve-retry-then-tunnel");
+});
+
+Deno.test("egress proxy retries resolution the configured number of times before refusing", async () => {
+  await runScenario("refuse-after-resolve-retries");
+});
+
+Deno.test("egress proxy bounds a resolver that never answers and names the timeout", async () => {
+  await runScenario("resolve-timeout-bounds-hang");
+});
+
 Deno.test("egress proxy logs the connector error as detail and keeps it out of the 403 body", async () => {
   await runScenario("refuse-connector-error");
 });
@@ -217,6 +231,60 @@ Deno.test("formatEgressDenial redacts a token carried in the detail", () => {
     "[EGRESS_DENIED] host=allowed.example port=443 reason=resolve-failed detail=lookup failed for ***REDACTED***",
   );
   assertEquals(/[\r\n]/.test(line), false, "redacted line kept a CR or LF");
+});
+
+Deno.test("formatEgressIdle writes an idle line, not a denial", () => {
+  assertEquals(
+    formatEgressIdle("allowed.example", 443),
+    "[EGRESS_IDLE] host=allowed.example port=443",
+  );
+  assertEquals(
+    formatEgressIdle("-", 0),
+    "[EGRESS_IDLE] host=- port=0",
+  );
+});
+
+Deno.test("formatEgressIdle keeps CR and LF out of the host", () => {
+  assertEquals(
+    formatEgressIdle("evil\r\n.example", 443),
+    "[EGRESS_IDLE] host=evil.example port=443",
+  );
+});
+
+Deno.test("formatEgressIdle redacts a token carried in the hostname", () => {
+  const token = `ghp_${"a".repeat(36)}`;
+  assertEquals(
+    formatEgressIdle(token, 443),
+    "[EGRESS_IDLE] host=***REDACTED*** port=443",
+  );
+});
+
+Deno.test("startEgressProxy validates the resolve bounds before binding", async () => {
+  const base = {
+    hostname: "127.0.0.1",
+    port: 0,
+    allowlist: ["allowed.example"],
+  };
+  await assertRejects(
+    () => startEgressProxy({ ...base, resolveRetries: -1 }),
+    RangeError,
+    "resolveRetries must be a non-negative integer",
+  );
+  await assertRejects(
+    () => startEgressProxy({ ...base, resolveRetries: 1.5 }),
+    RangeError,
+    "resolveRetries must be a non-negative integer",
+  );
+  await assertRejects(
+    () => startEgressProxy({ ...base, resolveTimeoutMs: 0 }),
+    RangeError,
+    "resolveTimeoutMs must be a positive integer",
+  );
+  await assertRejects(
+    () => startEgressProxy({ ...base, resolveRetryDelayMs: 0 }),
+    RangeError,
+    "resolveRetryDelayMs must be a positive integer",
+  );
 });
 
 Deno.test("parseEgressAllowlist splits a comma-separated string", () => {

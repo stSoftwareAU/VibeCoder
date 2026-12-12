@@ -52,8 +52,7 @@ import { extractMilestonePriority } from "./milestone_priority.ts";
 import type { DependencyBlocker, IssueFetcher } from "./issue_dependencies.ts";
 import {
   buildWorkOnDependencyGraph,
-  detectDependencyCycles,
-  findCyclePath,
+  releasedCycleMembers,
 } from "./issue_dependencies.ts";
 import {
   filterTrustedLabels,
@@ -747,7 +746,9 @@ export async function collectWorkOnCandidates(
   // the worker breaks the cycle itself, in issue-number order — the
   // lowest-numbered member of each cycle is worked, and the rest wait on it as
   // ordinary dependencies, clearing as it closes. A member that also waits on
-  // an open issue outside its cycle is a real wait and stays blocked. The
+  // an open issue outside its cycle is a real wait and stays blocked. A
+  // member held by a deployment prerequisite is not released by ordering,
+  // because only a production deployment can meet that wait (Issue #5725). The
   // graph is built only from the dependency-blocked set and only when at least
   // two such issues exist (a cross-issue cycle cannot form otherwise); every
   // read is a `memoFetcher` cache hit, so no extra `gh` calls are made.
@@ -757,16 +758,14 @@ export async function collectWorkOnCandidates(
       repo,
       dependencyBlockedIssues,
     );
-    const cycleSet = new Set(detectDependencyCycles(cycleNodes));
-    for (const issueNumber of [...cycleSet].sort((a, b) => a - b)) {
-      const path = findCyclePath(cycleNodes, issueNumber);
-      if (Math.min(...path) !== issueNumber) continue;
+    const released = releasedCycleMembers(
+      repo,
+      cycleNodes,
+      (n) => dependencyBlockedContext.get(n)?.blockers,
+    );
+    for (const issueNumber of released) {
       const context = dependencyBlockedContext.get(issueNumber);
       if (!context) continue;
-      const onlyCycle = context.blockers.every((b) =>
-        b.repo === repo && b.number !== issueNumber && cycleSet.has(b.number)
-      );
-      if (!onlyCycle) continue;
       const entry = blockedDetails.findIndex((b) =>
         b.issueNumber === issueNumber && b.reason === "dependency-blocked"
       );

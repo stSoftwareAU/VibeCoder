@@ -49,7 +49,12 @@ import {
 import { isGraftContextEnabled } from "./graft_context_config.ts";
 import { deleteResumeState } from "./resume_state_store.ts";
 import {
+  ADMIN_REPAIR_BLOCKER_RECHECK_DAYS,
+  adminRepairBlockerComment,
   isAdminOnlyRepoSettingsIssue,
+  parseAdminRepairBlocker,
+  type RecordedAdminRepairBlocker,
+  RepoAdminBlockedError,
   RepoAdminRefusalError,
 } from "./admin_only_finding.ts";
 import { REPO_ADMIN_REFUSED } from "./run_outcome_classifier.ts";
@@ -199,6 +204,43 @@ export async function reconcileAlreadyLandedFailure(
   };
 }
 
+/**
+ * The run outcome for a finished run: the one a phase already stated, else the
+ * one derived from the result and the run state. It is the single place the
+ * state's `workFingerprint` (Issue #5726) reaches the release outcome.
+ */
+export function outcomeForResult(
+  result: WorkOnIssueResult,
+  state: PhaseState,
+  startedAtMs: number,
+): RunOutcome {
+  return result.outcome ?? deriveRunOutcome({
+    category: result.category,
+    ...(result.categories ? { categories: result.categories } : {}),
+    ...(result.termination ? { termination: result.termination } : {}),
+    ...(result.classification ? { classification: result.classification } : {}),
+    success: result.success,
+    phase: result.phase,
+    reason: result.reason,
+    timings: result.timings,
+    prUrl: state.prUrl,
+    prNumber: state.prNumber,
+    elapsedSeconds: (Date.now() - startedAtMs) / 1000,
+    // A timeout kill states its extension history on the release comment
+    // (Issue #768) rather than needing a dig through the runner.
+    ...(state.extensionTelemetry
+      ? { extensions: state.extensionTelemetry }
+      : {}),
+    // Where the work in progress ended up (Issue #770), when a stopped
+    // run preserved it on a pushed branch.
+    ...(state.preservedWip ? { preservedWip: state.preservedWip } : {}),
+    // A resumed run that changed nothing (Issue #5726).
+    ...(state.workFingerprint
+      ? { workFingerprint: state.workFingerprint }
+      : {}),
+  });
+}
+
 async function workOnIssueRecorded(
   ctx: IssueContext,
   deps: WorkerDeps,
@@ -265,29 +307,7 @@ async function workOnIssueRecorded(
     // failure, or a deliberate no-PR. Derived once, here, from the result
     // every terminal return produced — no per-return plumbing to forget.
     outcome = withRunOutcomeNotes(
-      result.outcome ?? deriveRunOutcome({
-        category: result.category,
-        ...(result.categories ? { categories: result.categories } : {}),
-        ...(result.termination ? { termination: result.termination } : {}),
-        ...(result.classification
-          ? { classification: result.classification }
-          : {}),
-        success: result.success,
-        phase: result.phase,
-        reason: result.reason,
-        timings: result.timings,
-        prUrl: state.prUrl,
-        prNumber: state.prNumber,
-        elapsedSeconds: (Date.now() - startedAtMs) / 1000,
-        // A timeout kill states its extension history on the release comment
-        // (Issue #768) rather than needing a dig through the runner.
-        ...(state.extensionTelemetry
-          ? { extensions: state.extensionTelemetry }
-          : {}),
-        // Where the work in progress ended up (Issue #770), when a stopped
-        // run preserved it on a pushed branch.
-        ...(state.preservedWip ? { preservedWip: state.preservedWip } : {}),
-      }),
+      outcomeForResult(result, state, startedAtMs),
       // Facts the run wants stated whatever it achieved (Issue #210).
       state.releaseNotes ?? [],
     );
@@ -536,10 +556,14 @@ async function workOnIssueCore(
     // on one changes nothing and completion fails "no commits ahead". So the
     // worker applies the setting itself through `repo_settings_harden.ts`
     // before cloning the repo or running Claude, and closes the finding
-    // (Issue #4298). A token that cannot apply it is recorded as a failure on
-    // the normal `failed-once` ladder and retried — never handed to a human.
-    // A setting the repository or its token refused is category `unknown` with
-    // class `repo-config` (Issue #4461): it steps the failed-once ladder and its
+    // (Issue #4298). The repair is read-first (Issue #5727): it plans read-only,
+    // checks the token's role, and only then writes. A blocker it diagnoses is
+    // recorded once as a marker comment on the finding; on later claims the
+    // worker reads its own recorded blockers back and, while nothing has
+    // changed (planned writes, diagnosed reads or the token's role) and the record is under
+    // seven days old, sends no write and exits as an expected skip. A setting the
+    // repository or its token refused is category `unknown` with class
+    // `repo-config` (Issue #4461): it steps the failed-once ladder and its
     // escalating cooldown, and the run-failure filer suppresses it as repo-config.
     // Any other failure stays `internal_error`, a worker-crash that is transient
     // (Issue #4442).
@@ -549,14 +573,76 @@ async function workOnIssueCore(
         { repo: ctx.repo, issueNumber: ctx.issueNumber },
       );
       let refusedByRepo = false;
+      let unchangedKind: string | null = null;
       const repair = await runPhase(
         "admin_only_repair",
         async () => {
+          const ghClient = deps.github.createClient(logger);
+          const knownBlockers: RecordedAdminRepairBlocker[] = [];
+          try {
+            const comments = await ghClient.getIssueComments(
+              ctx.repo,
+              ctx.issueNumber,
+            );
+            for (const comment of comments) {
+              if (
+                comment.author.toLowerCase() !== ctx.githubUser.toLowerCase()
+              ) {
+                continue;
+              }
+              // The fingerprint covers the finding, token role, planned writes
+              // or diagnosed reads. A change the plan cannot see (rulesets
+              // becoming available on the plan, an org ruleset removed) is
+              // rechecked with one write at most weekly: an old or undated
+              // record is not passed.
+              const postedAt = Date.parse(comment.createdAt ?? "");
+              if (
+                Number.isNaN(postedAt) ||
+                Date.now() - postedAt >
+                  ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 86_400_000
+              ) {
+                continue;
+              }
+              const recorded = parseAdminRepairBlocker(comment.body);
+              if (recorded) knownBlockers.push(recorded);
+            }
+          } catch (err) {
+            // Worst case is one repeated write, never a silent success.
+            logger.warn("Failed to read recorded repository-admin blockers", {
+              repo: ctx.repo,
+              issueNumber: ctx.issueNumber,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
           const applied = await deps.github.repairRepoSettingsFinding(
             ctx.repo,
             ctx.issueBody,
+            knownBlockers,
           );
           if (!applied.ok) {
+            if (applied.error instanceof RepoAdminBlockedError) {
+              if (applied.error.unchanged) {
+                unchangedKind = applied.error.blocker.kind;
+                return {
+                  category: "unknown",
+                  status: "early_exit",
+                  reason: "admin_only_blocker_unchanged",
+                };
+              }
+              try {
+                await ghClient.postComment(
+                  ctx.repo,
+                  ctx.issueNumber,
+                  adminRepairBlockerComment(applied.error.blocker),
+                );
+              } catch (err) {
+                logger.warn("Failed to record the repository-admin blocker", {
+                  repo: ctx.repo,
+                  issueNumber: ctx.issueNumber,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              }
+            }
             // Only a declared repository or token refusal is `repo-config`;
             // an unmapped finding, a hardener fault or a 422/5xx write stays
             // a worker-crash (Issue #4442).
@@ -568,7 +654,6 @@ async function workOnIssueCore(
                 `Repository-admin finding not applied: ${applied.error.message}`,
             };
           }
-          const ghClient = deps.github.createClient(logger);
           try {
             await ghClient.closeIssue(
               ctx.repo,
@@ -595,6 +680,19 @@ async function workOnIssueCore(
           };
         },
       );
+      if (unchangedKind !== null) {
+        const reason =
+          `Repository-admin finding still blocked (${unchangedKind}), unchanged since recorded — no write sent`;
+        return {
+          success: false,
+          expectedSkip: true,
+          category: "unknown",
+          phase: "admin_only_repair",
+          reason,
+          timings,
+          outcome: expectedNoPrOutcome("admin_only_repair", reason),
+        };
+      }
       if (repair.status === "failure") {
         return {
           category: repair.category,
@@ -970,7 +1068,25 @@ async function workOnIssueCore(
     // Runs the per-repo `bump-deps.sh` (when present) before the
     // quality gate. No-op when the script is absent, preserving
     // backwards-compatible behaviour for repos that haven't opted in.
-    await runPhase("bump_deps", () => workOnIssueBumpDeps(ctx, state, deps));
+    const bumpResult = await runPhase(
+      "bump_deps",
+      () => workOnIssueBumpDeps(ctx, state, deps),
+    );
+    // A refresh that cannot be rolled back leaves a tree nothing audited:
+    // stop before the quality gate and completion carry it into a PR. Other
+    // phase failures keep the old behaviour of continuing.
+    if (
+      bumpResult.status === "failure" &&
+      bumpResult.category === "dependency_selection"
+    ) {
+      return {
+        category: bumpResult.category,
+        success: false,
+        phase: "bump_deps",
+        reason: bumpResult.reason,
+        timings,
+      };
+    }
 
     // Phase 4 — Quality Gate
     const qualityResult = await runPhase(

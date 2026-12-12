@@ -705,3 +705,82 @@ Deno.test("review verifier credentials fail when GitHub grants a write permissio
     }
   });
 });
+
+Deno.test("agent token also reaches the clone's same-owner cargo git dependency the installation reaches (Issue #5704)", async () => {
+  await withTestKey(async (privateKeyPath) => {
+    const dirs = await repairDirs();
+    try {
+      await Deno.writeTextFile(`${dirs.dir}/Cargo.toml`, "[package]\n");
+      await Deno.writeTextFile(
+        `${dirs.dir}/Cargo.lock`,
+        [
+          'source = "git+https://github.com/owner/private-dep#1"',
+          'source = "git+https://github.com/owner/not-installed#1"',
+          'source = "git+https://github.com/elsewhere/lib#1"',
+        ].join("\n"),
+      );
+      const requests: Array<{ url: string; body: unknown }> = [];
+      const logs: string[] = [];
+      const started = await startBabysitterAgent(
+        { appId: "123", installationId: "456", privateKeyPath },
+        "owner/repo",
+        {
+          ...dirs,
+          prompt: "repair",
+          fetchFn: fakeTokenExchange(
+            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            requests,
+          ),
+          accessibleRepositories: () =>
+            Promise.resolve(new Set(["owner/repo", "owner/private-dep"])),
+          log: (message) => logs.push(message),
+          container: fakeContainer([]),
+        },
+        () => Promise.resolve(true),
+      );
+      assertEquals(started, true);
+      assertEquals(requests[0]!.body, {
+        repositories: ["private-dep", "repo"],
+        permissions: BABYSITTER_AGENT_PERMISSIONS,
+      });
+      assert(logs.some((line) => line.includes("owner/not-installed")));
+    } finally {
+      await Deno.remove(dirs.root, { recursive: true });
+    }
+  });
+});
+
+Deno.test("agent token stays on the PR's repository when the clone has no cargo git dependency (Issue #5704)", async () => {
+  await withTestKey(async (privateKeyPath) => {
+    const dirs = await repairDirs();
+    try {
+      const requests: Array<{ url: string; body: unknown }> = [];
+      let listed = false;
+      await startBabysitterAgent(
+        { appId: "123", installationId: "456", privateKeyPath },
+        "owner/repo",
+        {
+          ...dirs,
+          prompt: "repair",
+          fetchFn: fakeTokenExchange(
+            { permissions: BABYSITTER_AGENT_PERMISSIONS },
+            requests,
+          ),
+          accessibleRepositories: () => {
+            listed = true;
+            return Promise.resolve(new Set<string>());
+          },
+          container: fakeContainer([]),
+        },
+        () => Promise.resolve(true),
+      );
+      assertEquals(listed, false);
+      assertEquals(requests[0]!.body, {
+        repositories: ["repo"],
+        permissions: BABYSITTER_AGENT_PERMISSIONS,
+      });
+    } finally {
+      await Deno.remove(dirs.root, { recursive: true });
+    }
+  });
+});

@@ -13,6 +13,7 @@ import { assertEquals, assertRejects } from "@std/assert";
 import {
   _resetGhSpawnRunner,
   _setGhSpawnRunner,
+  MAX_CONCURRENT_GH_PROCESSES,
   type PrimaryQuotaRefusal,
   resetGhRestageAttempts,
   runGhOrThrow,
@@ -934,4 +935,39 @@ Deno.test("spawnGh #3433 - a failed head/base lookup fails closed", async () => 
     ["pr", "edit", "7", "--repo", "me/target", "--base", "main"],
     true,
   );
+});
+
+Deno.test("spawnGh - concurrent gh processes are bounded by MAX_CONCURRENT_GH_PROCESSES, so a per-repo sweep cannot burst (Issue #5743)", async () => {
+  let inFlight = 0;
+  let peak = 0;
+  const releases: Array<() => void> = [];
+  _setGhSpawnRunner(async () => {
+    inFlight++;
+    peak = Math.max(peak, inFlight);
+    await new Promise<void>((resolve) => releases.push(resolve));
+    inFlight--;
+    return { code: 0, success: true, stdout: "", stderr: "" };
+  });
+  try {
+    // A startup sweep over 22 repositories, fired at once.
+    const calls = Array.from(
+      { length: 22 },
+      (_, i) => spawnGh(["pr", "list", "--repo", `o/r${i}`]),
+    );
+    // Let every call that may start, start.
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+    assertEquals(peak, MAX_CONCURRENT_GH_PROCESSES);
+    // Drain: each finished call admits exactly one queued call.
+    while (releases.length > 0) {
+      releases.shift()!();
+      for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    }
+    const results = await Promise.all(calls);
+    assertEquals(results.length, 22);
+    assertEquals(results.every((r) => r.success), true);
+    assertEquals(peak, MAX_CONCURRENT_GH_PROCESSES);
+    assertEquals(inFlight, 0);
+  } finally {
+    _resetGhSpawnRunner();
+  }
 });

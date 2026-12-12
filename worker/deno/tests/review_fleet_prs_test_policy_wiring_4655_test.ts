@@ -101,6 +101,8 @@ interface Fx {
 }
 
 const BASE_BRANCH = "main";
+// The compare answer's merge base (Issue #5692); contents read there are base contents.
+const MERGE_BASE = "b".repeat(40);
 
 // The head read is `gh pr view --json headRefOid,...`: the fields are one arg.
 const isHeadRead = (args: string[]) =>
@@ -130,6 +132,9 @@ function answer(args: string[], fx: Fx, headReads: number): string {
     }
     throw new Error("gh: Not Found (HTTP 404)");
   }
+  if (/^repos\/[^/]+\/[^/]+\/compare\//.test(endpoint)) {
+    return JSON.stringify({ merge_base: MERGE_BASE, files: [] });
+  }
   const file = /^repos\/([^/]+\/[^/]+)\/contents\/(.+)\?ref=([^?&]+)$/.exec(
     endpoint,
   );
@@ -143,7 +148,7 @@ function answer(args: string[], fx: Fx, headReads: number): string {
     const ref = decodeURIComponent(file[3]!);
     const table = ref === SHA
       ? { ...CONTENTS, ...fx.contents }
-      : ref === BASE_BRANCH
+      : ref === BASE_BRANCH || ref === MERGE_BASE
       ? { ...fx.base }
       : {};
     const v = table[path];
@@ -1312,7 +1317,14 @@ Deno.test("never approved: a meaningful change with no usable note is changes_re
       problems(s),
       "meaningful test change has no review note",
     );
-    assertEquals(calls, []);
+    // The regression scan (Issue #5692) reads compare and contents only.
+    assertEquals(
+      calls.filter((c) =>
+        !(c[0] === "api" &&
+          /\/(compare\/|contents\/)/.test(c[1] ?? ""))
+      ),
+      [],
+    );
   }
 });
 

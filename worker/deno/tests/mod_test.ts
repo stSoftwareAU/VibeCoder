@@ -243,7 +243,11 @@ Deno.test("mod - createDefaultRegistry has all built-in commands registered", ()
   // Issue #4658 added `pr-completion-report` (count 160 → 161).
   // Issue #4768 added `babysitter-repair` (count 161 -> 162).
   // Issue #4958 added `token-economizer-report` (count 162 → 163).
-  assertEquals(commands.length, 163);
+  // Issue #5717 added `advisory-qualify` and `advisory-track` (count 163 → 165).
+  // Issue #5855 removed `batch-api` (count 165 → 164).
+  assertEquals(commands.length, 164);
+  assertEquals(commands.includes("advisory-qualify"), true);
+  assertEquals(commands.includes("advisory-track"), true);
   assertEquals(commands.includes("babysitter-repair"), true);
   assertEquals(commands.includes("token-economizer-report"), true);
   assertEquals(commands.includes("reclaim-host-caches"), true);
@@ -311,6 +315,8 @@ Deno.test("mod - createDefaultRegistry has all built-in commands registered", ()
   assertEquals(commands.includes("raise-all-idle-tasks"), true);
   assertEquals(commands.includes("raise-single-idle-task"), true);
   assertEquals(commands.includes("collect-security-batch"), true);
+  // The Batch API helpers were deleted (Issue #5855).
+  assertEquals(commands.includes("batch-api"), false);
   assertEquals(commands.includes("run-id"), true);
   assertEquals(commands.includes("diagnose"), true);
   assertEquals(commands.includes("grill-me-processor"), true);

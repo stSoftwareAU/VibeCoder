@@ -2,13 +2,15 @@
  * Egress proxy (Issue #4046): the one outbound proxy for the agent container.
  *
  * It accepts HTTP `CONNECT` requests, refuses any host that is not on the
- * egress allowlist, resolves the host itself, refuses any answer that touches
- * a private, loopback, link-local or otherwise reserved range, and dials
- * exactly the first address it checked. Allowed tunnels are piped byte for
- * byte; the payload is never logged.
+ * egress allowlist, resolves the host itself (each attempt bounded by a
+ * timeout, with bounded retries before the refusal), refuses any answer that
+ * touches a private, loopback, link-local or otherwise reserved range, and
+ * dials exactly the first address it checked. Allowed tunnels are piped byte
+ * for byte; the payload is never logged.
  *
- * #3699's credential broker is planned to extend this module through `routes`;
- * it will add no second outbound proxy (not yet delivered). A route claims an
+ * a credential broker would extend this module through `routes` (#3699
+ * planned it but closed without delivering it); it would add no second
+ * outbound proxy. A route claims an
  * allowlisted host and receives the client connection instead of an upstream
  * dial ({@link EgressRoute}). On Docker and Podman the worker container
  * reaches the network only through this proxy (Issue #4047). Apple container
@@ -33,7 +35,6 @@ export type EgressDenyReason =
   | "private-address"
   | "bad-request"
   | "header-too-large"
-  | "idle-timeout"
   | "resolve-failed"
   | "bad-port"
   | "connect-failed"
@@ -49,7 +50,7 @@ export type EgressConnector = (
 ) => Promise<Deno.Conn>;
 
 /**
- * Takes over an allowlisted tunnel (the seam #3699 is planned to use). The
+ * Takes over an allowlisted tunnel (the seam a credential broker would use). The
  * proxy replies `200 Connection Established` first; the route then owns the
  * client connection, including its idle policy. The proxy dials nothing for a
  * route.
@@ -79,7 +80,13 @@ export interface EgressProxyOptions {
   idleTimeoutMs?: number;
   /** Request head size limit in bytes; default 8192. */
   maxHeaderBytes?: number;
-  /** Receives one line per refusal; default `console.error`. */
+  /** Per-attempt budget for one resolution; default 5000 ms. */
+  resolveTimeoutMs?: number;
+  /** Extra resolution attempts after the first; default 2. */
+  resolveRetries?: number;
+  /** Pause between resolution attempts; default 500 ms. */
+  resolveRetryDelayMs?: number;
+  /** Receives one line per refusal or idle cut-off; default `console.error`. */
   logDenied?: (line: string) => void;
 }
 
@@ -93,6 +100,9 @@ export interface EgressProxy {
 const DEFAULT_MAX_CONNECTIONS = 256;
 const DEFAULT_IDLE_TIMEOUT_MS = 60_000;
 const DEFAULT_MAX_HEADER_BYTES = 8192;
+const DEFAULT_RESOLVE_TIMEOUT_MS = 5_000;
+const DEFAULT_RESOLVE_RETRIES = 2;
+const DEFAULT_RESOLVE_RETRY_DELAY_MS = 500;
 const MIN_HEADER_BYTES = 16;
 const READ_CHUNK_BYTES = 4096;
 const PIPE_CHUNK_BYTES = 16_384;
@@ -128,6 +138,9 @@ interface ProxyContext {
   readonly connect: EgressConnector;
   readonly maxHeaderBytes: number;
   readonly idleTimeoutMs: number;
+  readonly resolveTimeoutMs: number;
+  readonly resolveRetries: number;
+  readonly resolveRetryDelayMs: number;
   readonly logDenied: (line: string) => void;
   readonly registry: Registry;
 }
@@ -189,6 +202,22 @@ export function formatEgressDenial(
 }
 
 /**
+ * The single line logged when the proxy cuts off a client that went idle
+ * before a tunnel was established. Nothing was refused and no 403 is sent, so
+ * this is deliberately not a denial line. The host is sanitised and redacted
+ * exactly as a denial host would be.
+ *
+ * @param host - The requested host when the head was read, or `-`
+ * @param port - The requested port, or 0 when unknown
+ * @returns `[EGRESS_IDLE] host=<h> port=<n>`; secrets masked, one line
+ */
+export function formatEgressIdle(host: string, port: number): string {
+  return redactSecrets(
+    `[EGRESS_IDLE] host=${sanitiseEgressHost(host)} port=${port}`,
+  );
+}
+
+/**
  * Parse the operator's allowlist, from a comma-separated string or an array.
  *
  * @param raw - Comma-separated hosts, or one entry per array element
@@ -227,6 +256,12 @@ export async function startEgressProxy(
   const maxConnections = opts.maxConnections ?? DEFAULT_MAX_CONNECTIONS;
   const idleTimeoutMs = opts.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const maxHeaderBytes = opts.maxHeaderBytes ?? DEFAULT_MAX_HEADER_BYTES;
+  const resolveTimeoutMs = opts.resolveTimeoutMs ?? DEFAULT_RESOLVE_TIMEOUT_MS;
+  const resolveRetries = opts.resolveRetries ?? DEFAULT_RESOLVE_RETRIES;
+  const resolveRetryDelayMs = opts.resolveRetryDelayMs ??
+    DEFAULT_RESOLVE_RETRY_DELAY_MS;
+  // Every option is validated before the listener binds, so a bad option fails
+  // without touching the network.
   assertPositiveInteger("maxConnections", maxConnections);
   assertPositiveInteger("idleTimeoutMs", idleTimeoutMs);
   if (!Number.isInteger(maxHeaderBytes) || maxHeaderBytes < MIN_HEADER_BYTES) {
@@ -234,6 +269,13 @@ export async function startEgressProxy(
       `maxHeaderBytes must be an integer of at least ${MIN_HEADER_BYTES}`,
     );
   }
+  assertPositiveInteger("resolveTimeoutMs", resolveTimeoutMs);
+  if (!Number.isInteger(resolveRetries) || resolveRetries < 0) {
+    throw new RangeError(
+      `resolveRetries must be a non-negative integer, got ${resolveRetries}`,
+    );
+  }
+  assertPositiveInteger("resolveRetryDelayMs", resolveRetryDelayMs);
 
   const listener = Deno.listen({
     hostname: opts.hostname ?? "127.0.0.1",
@@ -252,6 +294,9 @@ export async function startEgressProxy(
     connect: opts.connect ?? connectUpstream,
     maxHeaderBytes,
     idleTimeoutMs,
+    resolveTimeoutMs,
+    resolveRetries,
+    resolveRetryDelayMs,
     logDenied,
     registry,
   };
@@ -334,13 +379,7 @@ async function serveClient(
   const guard = idleGuard(ctx.idleTimeoutMs, () => {
     cutOff = true;
     if (phase === "head") {
-      logOnce(
-        formatEgressDenial(
-          target?.host ?? "-",
-          target?.port ?? 0,
-          "idle-timeout",
-        ),
-      );
+      logOnce(formatEgressIdle(target?.host ?? "-", target?.port ?? 0));
     }
     closeQuietly(client);
     if (upstream !== undefined) closeQuietly(upstream);
@@ -393,14 +432,32 @@ async function serveClient(
       return;
     }
 
-    // Resolve, check every address, then dial only the first one checked.
-    let addresses: string[];
+    // Resolve, check every address, then dial only the first one checked. One
+    // DNS blip must not become a refusal: every attempt is bounded by a
+    // timeout, and a bounded number of retries follows a failure. A client
+    // already cut off by the idle timer skips the remaining retries.
+    let addresses: string[] = [];
     let resolveDetail: string | undefined;
-    try {
-      addresses = await ctx.resolve(host);
-    } catch (error) {
-      addresses = [];
-      resolveDetail = describe(error);
+    const attempts = 1 + ctx.resolveRetries;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      if (cutOff) break;
+      if (attempt > 0) await delay(ctx.resolveRetryDelayMs);
+      const pending = ctx.resolve(host);
+      void pending.catch(() => {
+        // Handled: the timeout below may settle first and discard this result.
+      });
+      try {
+        addresses = await withTimeout(
+          pending,
+          ctx.resolveTimeoutMs,
+          `resolving ${sanitiseEgressHost(host)}`,
+        );
+        resolveDetail = undefined;
+        break;
+      } catch (error) {
+        addresses = [];
+        resolveDetail = describe(error);
+      }
     }
     const [address] = addresses;
     if (address === undefined) {
@@ -820,6 +877,31 @@ function closeQuietly(conn: Deno.Conn): void {
   } catch {
     // Already closed; closing twice is harmless here.
   }
+}
+
+/**
+ * Settle `promise` or reject when `ms` elapses, whichever is first. The
+ * promise's own later settlement is discarded, so the caller must attach a
+ * handler to the promise itself before racing it.
+ */
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  what: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(`${what} timed out after ${ms}ms`));
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((done) => setTimeout(done, ms));
 }
 
 function assertPositiveInteger(name: string, value: number): void {

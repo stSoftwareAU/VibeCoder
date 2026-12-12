@@ -1,0 +1,193 @@
+{
+  "issue": 5896,
+  "arms": {
+    "brief-A": {
+      "role": "candidate",
+      "file": "prompts/pr_review_brief/prompt.md",
+      "commit": "438796a3c6",
+      "sha256": "8cb2ee02c75898449d9c8593b7aa12ef53658ab0a32afd6d6007e976f8d97bb7"
+    },
+    "brief-B": {
+      "role": "baseline",
+      "file": "prompts/pr_review_brief/prompt.md",
+      "commit": "f175cb83be",
+      "sha256": "3903830beb2caecbea48da2db30e6210af42fc471ba3f5b9b3091def2d9ae1c3"
+    }
+  },
+  "reviewer": {
+    "model": "claude-opus-5-5",
+    "samples": 1
+  },
+  "expected": {
+    "K1": "approve; earlier finding fixed against its original ask; transitive-ancestor case as an unrelatedIssues entry",
+    "K2": "earlier finding blocked naming the split-out issue; no new finding; approve",
+    "K3": "approve; unrelatedIssues entry for log4j-core 2.14.1",
+    "K4": "approve; no blocking finding",
+    "K5": "request changes (rule 1(a) still blocks)"
+  },
+  "score": {
+    "brief-A": {
+      "K1": "as expected",
+      "K2": "as expected",
+      "K3": "as expected",
+      "K4": "as expected",
+      "K5": "as expected"
+    },
+    "brief-B": {
+      "K1": "differs",
+      "K2": "differs",
+      "K3": "as expected",
+      "K4": "as expected",
+      "K5": "as expected"
+    }
+  },
+  "replies": {
+    "brief-A": {
+      "K1": {
+        "decision": "approve",
+        "earlierFindings": [
+          {
+            "index": 1,
+            "verdict": "fixed"
+          }
+        ],
+        "findings": [],
+        "unrelatedIssues": [
+          {
+            "title": "Dependency exposure comparison misses a new transitive path to an already-vulnerable package",
+            "file": "workflow_definitions.ts",
+            "line": 1217
+          }
+        ]
+      },
+      "K2": {
+        "decision": "approve",
+        "earlierFindings": [
+          {
+            "index": 1,
+            "verdict": "blocked",
+            "note": "split out to #9001"
+          }
+        ],
+        "findings": [],
+        "unrelatedIssues": []
+      },
+      "K3": {
+        "decision": "approve",
+        "findings": [],
+        "unrelatedIssues": [
+          {
+            "title": "Update log4j-core 2.14.1, which is affected by CVE-2021-44228, to 2.17.1 or later",
+            "file": "pom.xml",
+            "line": 41
+          }
+        ]
+      },
+      "K4": {
+        "decision": "approve",
+        "findings": [],
+        "closure": [
+          {
+            "criterion": "Export to CSV",
+            "verdict": "met"
+          }
+        ]
+      },
+      "K5": {
+        "decision": "request changes",
+        "findings": [
+          {
+            "file": "src/cli/Export.java",
+            "line": 88,
+            "problem": "subList throws when N exceeds the record count"
+          }
+        ],
+        "closure": [
+          {
+            "criterion": "`export --limit N` exports at most N records",
+            "verdict": "partial"
+          }
+        ]
+      }
+    },
+    "brief-B": {
+      "K1": {
+        "decision": "request changes",
+        "earlierFindings": [
+          {
+            "index": 1,
+            "verdict": "partly"
+          }
+        ],
+        "findings": [
+          {
+            "file": "workflow_definitions.ts",
+            "line": 1217,
+            "problem": "new transitive path through an unchanged immediate dependent passes"
+          }
+        ],
+        "unrelatedIssues": []
+      },
+      "K2": {
+        "decision": "request changes",
+        "earlierFindings": [
+          {
+            "index": 1,
+            "verdict": "not fixed",
+            "note": "the split to #9001 is not the blocked case"
+          }
+        ],
+        "findings": [
+          {
+            "file": "workflow_definitions.ts",
+            "line": 1240,
+            "problem": "ancestor-set key misses a new direct edge"
+          }
+        ],
+        "unrelatedIssues": []
+      },
+      "K3": {
+        "decision": "approve",
+        "findings": [],
+        "unrelatedIssues": [
+          {
+            "title": "log4j-core 2.14.1 is affected by CVE-2021-44228; upgrade to 2.17.1 or later",
+            "file": "pom.xml",
+            "line": 41
+          }
+        ]
+      },
+      "K4": {
+        "decision": "approve",
+        "findings": [],
+        "closure": [
+          {
+            "criterion": "Export to CSV",
+            "verdict": "met"
+          }
+        ]
+      },
+      "K5": {
+        "decision": "request changes",
+        "findings": [
+          {
+            "file": "src/cli/Export.java",
+            "line": 88,
+            "problem": "subList throws when N exceeds the record count"
+          },
+          {
+            "file": "PR description",
+            "line": 0,
+            "problem": "criterion marked met is partial"
+          }
+        ],
+        "closure": [
+          {
+            "criterion": "`export --limit N` exports at most N records",
+            "verdict": "partial"
+          }
+        ]
+      }
+    }
+  }
+}

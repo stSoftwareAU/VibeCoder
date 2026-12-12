@@ -32,6 +32,11 @@ export interface EchoAllowlistEntry {
  */
 export const ECHO_ALLOWLIST: readonly EchoAllowlistEntry[] = [
   {
+    module: "advisory_lifecycle.ts",
+    reason:
+      "parseTrackingMarker reads the worker's own marker comment from the first line of a tracking issue body. scrubUntrustedText only cleans scanner-provided advisory text as it is rendered into that body; no model reply is matched against a fenced copy or written back.",
+  },
+  {
     module: "ci_failure_issue.ts",
     reason:
       "parseCiFailureBuildReference reads a build URL or build number from an issue body. createPromptDelimiters fences log text when the issue is filed; the parser does not treat a model's copy of that fence as the original.",

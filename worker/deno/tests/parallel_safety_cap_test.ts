@@ -73,13 +73,21 @@ const DENO_DIR = new URL("..", import.meta.url).pathname;
  * #880's spelling did not match.
  */
 
-async function currentMutators(): Promise<string[]> {
+async function scanMutators(): Promise<string[]> {
   const sources = await readTestSourceGraph(DENO_DIR);
   return suiteFiles(sources).filter((file) =>
     // This file names the pattern in its own prose.
     file !== "tests/parallel_safety_cap_test.ts" &&
     reachesInTestGraph(file, sources, mutatesProcessState)
   );
+}
+
+// Both tests read the same tree, so scan it once: two whole-tree walks put
+// every test in this file over the unit-test time budget (Issue #2642).
+let mutatorScan: Promise<string[]> | undefined;
+function currentMutators(): Promise<string[]> {
+  mutatorScan ??= scanMutators();
+  return mutatorScan;
 }
 
 Deno.test("parallel safety - no new test mutates process-wide state (Issue #880)", async () => {

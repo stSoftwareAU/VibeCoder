@@ -70,6 +70,9 @@ Deno.test("DEPLOYMENT.md documents that spawned repo scripts inherit the resolve
 
 Deno.test("TROUBLESHOOTING.md documents the bump status a failed deno pre-flight produces", async () => {
   const deps: BumpDepsDeps = {
+    checkpointWorkingTree: () =>
+      Promise.resolve({ ok: true, value: undefined }),
+    qualifyGraph: () => Promise.resolve({ ok: true, value: undefined }),
     fileExists: () => Promise.resolve(true),
     // What an unattended host without ~/.deno/bin really sees.
     runScript: () =>
@@ -79,6 +82,7 @@ Deno.test("TROUBLESHOOTING.md documents the bump status a failed deno pre-flight
     getHeadSha: () => Promise.resolve({ ok: true, value: "deadbeef" }),
     commitFiles: () => Promise.resolve({ ok: true, value: "cafebabe" }),
     auditBumpedVersions: () => Promise.resolve(emptyBumpAgeAudit()),
+    readConfiguredAge: () => Promise.resolve({ kind: "absent" }),
   };
   const result = await runBumpDeps({ repoPath: "/tmp/repo" }, deps);
   assertEquals(result.status, "rejected_by_script");

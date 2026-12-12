@@ -15,19 +15,24 @@
  *     dependency closes (a `blocked` label is the fallback when the body
  *     cannot be edited);
  *   * the claim is released with the outcome
- *     `deferred: depends on owner/repo#N`, which the release comment states.
+ *     `deferred: depends on owner/repo#N` (or `deferred: requires deployment of
+ *     #N` for a deployment prerequisite, Issue #5725), which the release
+ *     comment states.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
 import {
+  type BlockedDependency,
   type BlockedOutcome,
   buildDependencyLine,
   formatDependencyRef,
 } from "./blocked_outcome.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { expectedNoPrOutcome, type RunOutcome } from "./run_outcome.ts";
 import { releaseClaim as defaultReleaseClaim } from "./claim_release.ts";
+import { isFleetAuthor } from "./fleet_authors.ts";
 import { assertWorkerCanApplyLabel } from "./worker_label_guard.ts";
 import { upsertWorkerRecordLine } from "./worker_record_block.ts";
 import type { GitHubClient, Logger, Result } from "../types.ts";
@@ -73,7 +78,7 @@ export function buildDeferralMarker(ref: string): string {
  * quietly repeating.
  *
  * @param comments - Comment text to search — the full thread where available,
- *   the budgeted prompt blob otherwise (see {@link hasPriorDeferralOnThread}).
+ *   the budgeted prompt blob otherwise (see {@link countFleetDeferralsOnThread}).
  * @param ref - `owner/repo#N` of the dependency this run reports.
  */
 export function hasPriorDeferral(comments: string, ref: string): boolean {
@@ -81,7 +86,7 @@ export function hasPriorDeferral(comments: string, ref: string): boolean {
   return comments.toLowerCase().includes(buildDeferralMarker(ref));
 }
 
-/** Options accepted by {@link hasPriorDeferralOnThread}. */
+/** Options accepted by {@link countFleetDeferralsOnThread}. */
 export interface PriorDeferralLookup {
   ghClient: Pick<GitHubClient, "getIssueComments">;
   repo: string;
@@ -100,26 +105,39 @@ export interface PriorDeferralLookup {
  * `IMPLEMENTATION_COMMENT_LIMITS` (20 comments / 12,000 chars). On a busy
  * thread that cap drops the earlier `vibe-blocked-deferral` marker, and
  * {@link hasPriorDeferral} over that blob alone never sees the repeat — so the
- * worker defers the same dependency again on every scan. This fetches the
- * issue's whole comment history instead and checks every comment, from every
- * author: a fleet runs several worker accounts, so restricting the scan to one
- * login would miss a marker a different account posted. A forged marker from
- * an untrusted author can only stop this issue's deferral early (the
- * repeat-deferral branch, which retries it as not finished), never suppress a
- * real one, so scanning every author costs nothing on the downside.
+ * worker would defer the same dependency again on every scan. The issue's
+ * whole comment history is read instead, and every fleet account's comments
+ * count: a fleet runs several worker accounts, so restricting the scan to this
+ * host's login would miss a marker a sibling posted.
  *
- * @returns true when a prior deferral for `ref` is found anywhere on the
- *   thread.
+ * The loop guard needs the count, not just the yes/no, to tell a deferral
+ * that never reached the issue body (Issue #5684: the body edit failed under
+ * an exhausted GraphQL quota, so the gate had nothing to hold on) from a
+ * deferral that did and still came back. The first is re-deferred, up to
+ * {@link MAX_UNRECORDED_DEFERRALS} times; the second is the loop the guard
+ * exists for, and is retried on the failure ladder with its cooldown
+ * (Issue #4227), never handed to a human.
+ *
+ * Only markers from `fleetAuthors` count (this host, its siblings and the
+ * service accounts): anyone who can comment can paste the marker, and a
+ * forged one must not stop a legitimate deferral.
+ *
+ * Falls back to the budgeted prompt blob when the thread cannot be read; the
+ * blob carries no authors, so each marker occurrence in it counts once.
+ *
+ * @returns The number of earlier fleet deferrals on `ref`.
  */
-export async function hasPriorDeferralOnThread(
-  opts: PriorDeferralLookup,
-): Promise<boolean> {
+export async function countFleetDeferralsOnThread(
+  opts: PriorDeferralLookup & { fleetAuthors: readonly string[] },
+): Promise<number> {
   const { ghClient, repo, issueNumber, ref, fallbackComments, logger } = opts;
+  const fleet = [...opts.fleetAuthors];
   try {
     const comments = await ghClient.getIssueComments(repo, issueNumber);
-    return comments.some((c) =>
-      typeof c.body === "string" && hasPriorDeferral(c.body, ref)
-    );
+    return comments.filter((c) =>
+      typeof c.body === "string" && hasPriorDeferral(c.body, ref) &&
+      isFleetAuthor(c.author, fleet)
+    ).length;
   } catch (err) {
     logger.warn(
       "Failed to read the full comment thread for the deferral loop guard " +
@@ -131,9 +149,22 @@ export async function hasPriorDeferralOnThread(
         error: err instanceof Error ? err.message : String(err),
       },
     );
-    return hasPriorDeferral(fallbackComments, ref);
+    return fallbackComments
+      ? fallbackComments.toLowerCase().split(buildDeferralMarker(ref)).length -
+        1
+      : 0;
   }
 }
+
+/**
+ * How many deferrals on one dependency may be posted while the issue body
+ * still does not declare it (Issue #5684). Each one means the body edit
+ * failed, so the gate never held; past this many the body edit is evidently
+ * failing for a reason a retry will not clear, and the usual repeat handling
+ * (the failure ladder and its cooldown) takes over rather than an agent run
+ * on every scan.
+ */
+export const MAX_UNRECORDED_DEFERRALS = 3;
 
 /** Injectable dependencies for {@link deferBlockedIssue} (testing). */
 export interface DeferBlockedIssueDeps {
@@ -197,8 +228,20 @@ export interface DeferBlockedIssueResult {
 }
 
 /** The release-comment summary — the wording the acceptance criteria name. */
-export function buildDeferralSummary(ref: string): string {
-  return `deferred: depends on ${ref}`;
+export function buildDeferralSummary(dep: BlockedDependency): string {
+  if (dep.deployment) return `deferred: requires deployment of #${dep.number}`;
+  return `deferred: depends on ${formatDependencyRef(dep)}`;
+}
+
+/** The comment sentence naming the recorded line and when the gate releases. */
+function recordedSentence(blocked: BlockedOutcome, ref: string): string {
+  if (blocked.dependency.deployment) {
+    return `\`Requires deployment of ${ref}\` is recorded below, and the ` +
+      `dependency gate skips this issue until ${ref}'s code reaches the ` +
+      `default branch — no human action is needed.`;
+  }
+  return `\`Depends on ${ref}\` is recorded below, and the dependency gate ` +
+    `skips this issue until ${ref} closes — no human action is needed.`;
 }
 
 /** The public comment explaining the deferral, quoting the agent's reason. */
@@ -219,8 +262,8 @@ export function buildDeferralComment(
   return `## Deferred — blocked on ${ref}\n\n` +
     lead +
     `so the issue stays open and keeps its discovery label. ` +
-    `\`Depends on ${ref}\` is recorded below, and the dependency gate skips ` +
-    `this issue until ${ref} closes — no human action is needed.\n\n` +
+    recordedSentence(blocked, ref) +
+    `\n\n` +
     `**Reason given by the run:**\n\n` +
     `${blocked.reason.split("\n").map((l) => `> ${l}`).join("\n")}\n\n` +
     `<details>\n<summary>Full output</summary>\n\n` +
@@ -229,10 +272,17 @@ export function buildDeferralComment(
 }
 
 /** True when `body` already declares `dep` in a form the gate reads. */
-function bodyDeclaresDependency(
+export function bodyDeclaresDependency(
   body: string,
   blocked: BlockedOutcome,
 ): boolean {
+  if (blocked.dependency.deployment) {
+    // A plain `Depends on #N` is released once #N closes, so it does not
+    // declare the deployment prerequisite (Issue #5725).
+    return extractDeploymentPrerequisites(body).includes(
+      blocked.dependency.number,
+    );
+  }
   const wanted = formatDependencyRef(blocked.dependency).toLowerCase();
   return extractDependencyReferencesDetailed(body).some((ref) =>
     `${ref.repo ?? ""}#${ref.number}`.toLowerCase() === wanted
@@ -375,7 +425,7 @@ export async function deferBlockedIssue(
 
   const outcome = expectedNoPrOutcome(
     committedBranch ? "declared_handoff" : "handle_no_changes",
-    buildDeferralSummary(ref),
+    buildDeferralSummary(blocked.dependency),
   );
   await releaseClaim(ghClient, repo, issueNumber, githubUser, logger, {
     outcome,

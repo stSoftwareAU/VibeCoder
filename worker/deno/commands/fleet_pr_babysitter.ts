@@ -1,10 +1,21 @@
+import {
+  type FiledSplitOut,
+  fileSplitOutIssues,
+  SPLIT_OUT_REQUESTS_FILE,
+  splitOutLinkLines,
+  type SplitOutRequest,
+  takeSplitOutRequests,
+} from "../lib/babysitter_split_out.ts";
 import { buildDedupMarker } from "../lib/needs_human_escalation.ts";
 import { fenceUntrustedIssueText } from "../lib/prompt_delimiter.ts";
 import { neutraliseAgentMarkers } from "../lib/agent_marker_neutralisation.ts";
 import { isFleetAuthor } from "../lib/fleet_authors.ts";
 import { BABYSITTER_HANDOFF_MARKER } from "../lib/babysitter_retry_state.ts";
 import { isBabysitterReady } from "../lib/babysitter_ready.ts";
-import { isGateInfrastructureResponse } from "../lib/babysitter_tree_gate.ts";
+import {
+  gateBlockedReason,
+  isGateInfrastructureResponse,
+} from "../lib/babysitter_tree_gate.ts";
 import {
   type BaseFailureDecision,
   classifyBaseRedFailures,
@@ -24,7 +35,11 @@ import { loadConfig } from "../lib/config.ts";
 import { atomicWrite } from "../lib/file_utils.ts";
 import { fingerprintWorkerReviewPolicy } from "../lib/pr_completion_report.ts";
 import { fnv1a64Hex } from "../lib/auto_fix_attempt_tracker.ts";
-import { reviewRepairFindings } from "../lib/earlier_findings.ts";
+import {
+  PERSISTENT_FINDING_REVIEWS,
+  persistentEarlierFindings,
+  reviewRepairFindings,
+} from "../lib/earlier_findings.ts";
 import {
   appendPrDiscoveryEvent,
   reportHostId,
@@ -36,6 +51,15 @@ import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
+import {
+  assessRepairDelta,
+  dismissStaleApprovalsWithRetry,
+  failedClosedAssessment,
+} from "../lib/repair_delta_review.ts";
+import {
+  trialMergeAtReviewedHead,
+  trialMergeDeliveredFixCheck,
+} from "../lib/git_pull.ts";
 import { runGitArgv } from "../lib/git_timeout.ts";
 import {
   createWriteRepoAllowlistContext,
@@ -89,6 +113,7 @@ import {
   startBabysitterAppAuth,
 } from "../lib/fleet_babysitter_app.ts";
 import { selectBabysitterRepositories } from "../lib/fleet_babysitter_repositories.ts";
+import { readCargoGitDependencyRepos } from "../lib/cargo_git_dependency_repos.ts";
 import type { FetchFn } from "../lib/github_app_auth.ts";
 import {
   babysitterHostCredentialPaths,
@@ -119,7 +144,10 @@ import {
   saveShiftLeftLedger,
 } from "../lib/shift_left_failures.ts";
 import { RUN_FAILURE_TARGET_REPO } from "../lib/run_failure_issue.ts";
-import { requestReadyBranchUpdate } from "../lib/required_branch_checks_4613.ts";
+import {
+  DeliveredFixRefreshHeld,
+  requestDeliveredFixCheckedRefresh,
+} from "../lib/delivered_fix_refresh.ts";
 import { redactSecrets } from "../lib/secret_redaction.ts";
 import { getRepoConfig } from "../lib/repo_config.ts";
 import { issueNumberFromBranch } from "../lib/issue_branch_candidates.ts";
@@ -128,6 +156,7 @@ import {
   resolveMaxAutoFixAttempts,
 } from "../lib/auto_fix_attempt_tracker.ts";
 import {
+  BABYSITTER_HANDOFF_KEY_PREFIX,
   BabysitterFailure,
   babysitterFailureSignature,
   BabysitterNeedsHuman,
@@ -775,6 +804,98 @@ async function readRequestedReviews(
     throw new Error("Invalid review response");
   }
   return requestedReviews(pages.flat());
+}
+
+/** Marks the comment the no-progress breaker posts; one per head. */
+export const PERSISTENT_FINDING_HOLD_MARKER =
+  "<!-- vibe-babysitter-persistent-finding-hold";
+
+/**
+ * No-progress breaker. A push resets the substantive-attempt cap, so a
+ * finding the worker cannot resolve (blocked on another issue, an owner
+ * decision, scope it cannot reach) used to loop forever: partial push, the
+ * same finding carried forward, another repair run. When any original finding
+ * has been carried forward in PERSISTENT_FINDING_REVIEWS reviews, label the PR
+ * needs-human (which `reason()` already skips), say why once, and stop.
+ *
+ * A person who removes the label gets one more repair round on that head; the
+ * hold returns only if a later review still carries the finding.
+ *
+ * Returns true when the PR is held.
+ */
+export async function holdPersistentFindings(
+  repo: string,
+  prNumber: number,
+  head: string,
+  gh: (args: string[]) => Promise<string>,
+): Promise<boolean> {
+  const reviews = JSON.parse(
+    await gh([
+      "api",
+      `repos/${repo}/pulls/${prNumber}/reviews`,
+      "--paginate",
+      "--slurp",
+    ]),
+  );
+  if (!Array.isArray(reviews) || !reviews.every(Array.isArray)) {
+    throw new Error("Invalid review response");
+  }
+  const stuck = persistentEarlierFindings(reviews.flat() as Review[]);
+  if (stuck.length === 0) return false;
+  const marker = `${PERSISTENT_FINDING_HOLD_MARKER} head=${head} -->`;
+  const comments = JSON.parse(
+    await gh([
+      "api",
+      `repos/${repo}/issues/${prNumber}/comments`,
+      "--paginate",
+      "--slurp",
+    ]),
+  );
+  const alreadyHeld = Array.isArray(comments) &&
+    comments.flat().some((comment) =>
+      typeof comment?.body === "string" && comment.body.includes(marker)
+    );
+  // A person released an earlier hold on this head: honour it for one round.
+  if (alreadyHeld) return false;
+  const listed = stuck.slice(0, 5).map((text) =>
+    `- ${redactSecrets(text).slice(0, 400)}`
+  );
+  const body = [
+    marker,
+    BABYSITTER_HANDOFF_MARKER,
+    "",
+    `Repair paused: ${
+      stuck.length === 1
+        ? "a review finding has"
+        : `${stuck.length} review findings have`
+    } come back after ${PERSISTENT_FINDING_REVIEWS} or more pushes, so another automatic repair round is unlikely to resolve ${
+      stuck.length === 1 ? "it" : "them"
+    }. This usually means the ask depends on another open issue, needs an owner decision, or is outside this PR's scope.`,
+    "",
+    ...listed,
+    "",
+    "Options: merge the delivered increment and split the rest into an issue that says `Depends on #N`; narrow the scope; or remove `needs-human` to allow one more repair round.",
+  ].join("\n");
+  await gh([
+    "api",
+    `repos/${repo}/issues/${prNumber}/labels`,
+    "--method",
+    "POST",
+    "--field",
+    `labels[]=${NEEDS_HUMAN_LABEL}`,
+  ]);
+  await gh([
+    "api",
+    `repos/${repo}/issues/${prNumber}/comments`,
+    "--method",
+    "POST",
+    "--field",
+    `body=${body}`,
+  ]);
+  console.log(
+    `${repo}#${prNumber}: held as needs-human; ${stuck.length} finding(s) persisted across ${PERSISTENT_FINDING_REVIEWS}+ reviews`,
+  );
+  return true;
 }
 
 export async function readSharedBabysitterAttempts(
@@ -1592,6 +1713,21 @@ export interface BabysitterRepairFinishDeps {
   validateAndCommit?: typeof validateAndCommit;
   /** The runner's `gh`, for PR reads and the description edit. */
   gh?: GhRunner;
+  /**
+   * Files the agent's split-out requests as idle-task issues (Issue #5896).
+   * Defaults to `fileSplitOutIssues` with this finish's `gh` runner.
+   */
+  fileSplitOuts?: (
+    repo: string,
+    prNumber: number,
+    requests: readonly SplitOutRequest[],
+  ) => Promise<FiledSplitOut[]>;
+  /**
+   * Private label-cache directory for the default split-out filer's label
+   * ensure. Tests pass one, so they never touch the host's shared per-account
+   * label cache; production leaves it unset.
+   */
+  splitOutCacheDir?: string;
   syncBodyDeps?: SyncPrBodyDeps;
   syncBodyFn?: typeof syncPrBodyFromSummary;
   /**
@@ -1629,6 +1765,8 @@ export interface BabysitterRepairChange {
   checkBaseline?: string;
   /** The agent's proposed PR description, already taken out of the clone. */
   proposal?: string;
+  /** The agent's split-out requests, already taken out of the clone (Issue #5896). */
+  splitOuts?: SplitOutRequest[];
   /** The agent's reply, which the review verifier reads alongside the fixes (Issue #4657). */
   agentReply?: string;
   /** Runner-owned exchange directory for the description edit. */
@@ -1844,6 +1982,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
   expectedHead: string;
   reviews: Review[];
   agentReply?: string;
+  splitOutIssues?: readonly number[];
   gh: GhRunner;
   verifyReviews: BabysitterRepairFinishDeps["verifyReviews"];
 }): Promise<{ verified: Review[]; outage?: string }> {
@@ -1854,6 +1993,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
     expectedHead,
     reviews,
     agentReply,
+    splitOutIssues,
     gh,
     verifyReviews,
   } = options;
@@ -1875,6 +2015,7 @@ async function reviewsVerifiedAtPublishedHead(options: {
       baseRef: `origin/${pr.baseRefName}`,
       reviews,
       agentReply,
+      splitOutIssues,
       timeoutSeconds: REVIEW_VERIFICATION_TIMEOUT_SECONDS,
       logger: createLogger(),
     });
@@ -1948,9 +2089,16 @@ export interface BabysitterRepairFinish {
  * published head and description (Issue #4657). An outage, a partial or
  * missing verdict, or a moved head or description keeps them open without
  * blocking the push. A CI or conflict repair addresses no review, so it has
- * nothing to verify. Every other failure throws, so reviews stay open. The
- * next scan retries, except when the proposal is refused over a governing
- * summary: that record is cleared, since a retry would refuse it again.
+ * nothing to verify. Any repair that pushed also routes the fleet reviewer's
+ * approvals of an older head: when the classifier judges the repair's delta
+ * behavioural, they are dismissed so the reviewer reviews the repair before the
+ * PR merges (Issue #5843). A review repair takes that route without a second
+ * verification. Every other failure throws, so reviews stay open. The next
+ * scan retries, except when the proposal is refused over a governing summary:
+ * that record is cleared, since a retry would refuse it again. A review repair
+ * files the agent's split-out requests as issues, comments the links on the PR
+ * and tells the verifier, before it verifies; a filing failure leaves those
+ * findings open without undoing the push (Issue #5896).
  */
 export async function finishBabysitterRepair(
   repo: string,
@@ -2052,6 +2200,65 @@ export async function finishBabysitterRepair(
     proposal: change.proposal,
     pushed: expectedHead !== pr.headRefOid || !!change.pushedByEarlierRepair,
   });
+  // When it pushed, the fleet reviewer's approval of the older head may no
+  // longer cover the repaired delta: the classifier decides, and a behavioural
+  // delta dismisses the approval so the reviewer reviews the repair before
+  // merge (Issue #5843). Every repair kind takes this route, including a review
+  // repair that also resolves a merge conflict. It runs before the body sync,
+  // so a failed sync or publish cannot skip it. A review repair's throw keeps
+  // the publication record, so the next scan re-runs this. A CI or conflict
+  // repair has no such record and `fix()` finds nothing actionable once CI is
+  // pending or green, so its dismissal is retried here and a final failure is
+  // logged with its consequence, as the worker processors do.
+  if (expectedHead !== pr.headRefOid || change.pushedByEarlierRepair) {
+    const route = async () => {
+      // A conflicting PR's repair resolves the conflict, whatever else.
+      const kind = pr.mergeable === "CONFLICTING"
+        ? "conflict"
+        : reviews.length > 0
+        ? "review"
+        : "ci";
+      // A resumed publication no longer knows the repair's own delta, and
+      // `<head>^` needs history a shallow checkout lacks, so fail closed.
+      const from = change.checkBaseline !== undefined &&
+          change.checkBaseline !== "HEAD"
+        ? change.checkBaseline
+        : pr.headRefOid;
+      const assessment = change.pushedByEarlierRepair &&
+          expectedHead === pr.headRefOid
+        ? failedClosedAssessment(
+          "the repair's own delta is not known on a resumed publication",
+        )
+        : await assessRepairDelta(
+          kind,
+          repoPath,
+          from,
+          expectedHead,
+          deps.runGit ?? runHardenedRepairGit,
+        );
+      await dismissStaleApprovalsWithRetry({
+        repo,
+        prNumber: pr.number,
+        kind,
+        assessment,
+        pushedHead: expectedHead,
+        gh,
+        log: (message) => console.log(message),
+      });
+    };
+    if (deps.publication) await route();
+    else {
+      try {
+        await route();
+      } catch (error) {
+        console.warn(
+          `${repo}#${pr.number}: could not dismiss stale fleet approvals after the repair; the approval stands, so the PR can merge before /review-fleet-prs reviews the repair (Issue #5843): ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
+  }
   // The publication callback always runs or the sync throws, so it assigns this.
   let finish!: BabysitterRepairFinish;
   try {
@@ -2082,6 +2289,48 @@ export async function finishBabysitterRepair(
           gh,
         });
         // A CI or conflict repair addresses no review, so nothing is verified.
+        // A review repair verifies its reviews once, here; the stale-approval
+        // dismissal above is not a second verification.
+        let splitOutIssues: number[] = [];
+        let agentReply = change.agentReply;
+        if (reviews.length > 0 && (change.splitOuts?.length ?? 0) > 0) {
+          try {
+            const filed = await (deps.fileSplitOuts
+              ? deps.fileSplitOuts(repo, pr.number, change.splitOuts!)
+              : fileSplitOutIssues(repo, pr.number, change.splitOuts!, {
+                gh,
+                ...(deps.splitOutCacheDir !== undefined
+                  ? { cacheDir: deps.splitOutCacheDir }
+                  : {}),
+              }));
+            if (filed.length > 0) {
+              const links = splitOutLinkLines(filed);
+              await gh([
+                "pr",
+                "comment",
+                String(pr.number),
+                "--repo",
+                repo,
+                "--body",
+                links,
+              ]);
+              splitOutIssues = filed.map((f) =>
+                f.issue
+              );
+              agentReply = `${agentReply ?? ""}\n\n${links}`;
+            }
+          } catch (error) {
+            console.warn(
+              `${repo}#${pr.number}: split-out filing failed, so those findings stay open: ${
+                redactSecrets(
+                  error instanceof Error ? error.message : String(error),
+                )
+              }`,
+            );
+            splitOutIssues = [];
+            agentReply = change.agentReply;
+          }
+        }
         const checked = reviews.length === 0
           ? { verified: reviews, outage: undefined }
           : await reviewsVerifiedAtPublishedHead({
@@ -2090,7 +2339,8 @@ export async function finishBabysitterRepair(
             repoPath,
             expectedHead,
             reviews,
-            agentReply: change.agentReply,
+            agentReply,
+            splitOutIssues,
             gh,
             verifyReviews: deps.verifyReviews,
           });
@@ -2515,6 +2765,39 @@ export async function babysitterChromiumSelfCheck(
 }
 
 /**
+ * The same-owner cargo git dependencies of the repair clone that the agent's
+ * read-only token must also reach, so cargo in the container can fetch a
+ * private sibling crate (Issue #5704). Only repositories the App installation
+ * reaches are kept; any other is named in the log and left out, so its fetch
+ * fails as before. A clone with no such dependency costs no API call.
+ */
+export async function readableCargoDependencies(
+  app: BabysitterAppConfig,
+  repo: string,
+  clone: string,
+  deps: {
+    accessible: () => Promise<ReadonlySet<string>>;
+    log: (message: string) => void;
+  },
+): Promise<string[]> {
+  const owner = repo.split("/")[0]!;
+  const named = (await readCargoGitDependencyRepos(clone, owner)).filter(
+    (dep) => dep.toLowerCase() !== repo.toLowerCase(),
+  );
+  if (!named.length) return [];
+  const accessible = await deps.accessible();
+  const outside = named.filter((dep) => !accessible.has(dep.toLowerCase()));
+  if (outside.length) {
+    deps.log(
+      `${repo}: cargo git dependencies outside the babysitter App installation stay unreadable to the repair agent: ${
+        outside.join(", ")
+      } (App ${app.appId})`,
+    );
+  }
+  return named.filter((dep) => accessible.has(dep.toLowerCase()));
+}
+
+/**
  * Runs one babysitter repair session in the worker container (Issue #4770).
  * Mints the agent's read-only token and bounds the session by its expiry. The
  * repair runs through {@link runBabysitterRepairContainer} with no host
@@ -2548,13 +2831,22 @@ export async function startBabysitterAgent(
     /** The PR's base branch, forwarded to the in-container pre-push gate. */
     baseBranch?: string;
     container?: Partial<BabysitterContainerDeps>;
+    /** Repositories the App installation reaches, lower-case (Issue #5704). */
+    accessibleRepositories?: () => Promise<ReadonlySet<string>>;
+    log?: (message: string) => void;
   },
   beforeSpawn: () => Promise<boolean>,
 ): Promise<boolean> {
+  const fetchFn = options.fetchFn ?? globalThis.fetch;
   const minted = await mintBabysitterAgentToken(
     app,
     repo,
-    options.fetchFn ?? globalThis.fetch,
+    fetchFn,
+    await readableCargoDependencies(app, repo, options.dir, {
+      accessible: options.accessibleRepositories ??
+        (() => accessibleBabysitterRepositories(app, fetchFn)),
+      log: options.log ?? console.log,
+    }),
   );
   options.onTokenExpiry?.(minted.expiresAt);
   const sessionMs = Math.min(
@@ -2632,7 +2924,7 @@ export function buildRepairPrompt(
   const verify = why === "failed CI"
     ? " Reproduce the failing CI check locally first: read the failing step from .github/workflows and run the same command the workflow runs, with the same flags. Fix the root cause, then run that command again and confirm it passes before reporting ready. Other open feedback (reviews, verifier or bot comments) is out of scope for a CI repair and does not withhold BABYSITTER_READY once the failing checks pass; submitted reviews are addressed by a later review repair. Also run the checks in the repository's local gate (quality.sh, when present) that cover the files you changed."
     : why === "requested review changes"
-    ? " After addressing the review, run the repository's formatter, linter, type or compile check and the tests covering the files you changed, the way its local gate (quality.sh, when present) runs them, and confirm they pass before reporting ready."
+    ? ` After addressing the review, run the repository's formatter, linter, type or compile check and the tests covering the files you changed, the way its local gate (quality.sh, when present) runs them, and confirm they pass before reporting ready. A finding that is discovered work (a new edge case, stricter semantics, hardening beyond the criterion's words, or a pre-existing defect) may be split out instead of fixed: write a JSON array of {"title","body"} objects to ${SPLIT_OUT_REQUESTS_FILE} at the repository root (at most 3), and the babysitter files each as an idle-task issue and links it on the PR. Never split out a finding that shows the diff itself is wrong, unsafe, untested or regresses behaviour, or fails a case an acceptance criterion explicitly names, and never the remainder of the PR's own issue.`
     : " For merge conflicts, focus solely on resolving the conflict. Then run the formatter, linter, type or compile check for the packages you touched, the way the repository's local gate (quality.sh, when present) runs them, and fix what the resolution broke. Do not run the full regression suite, manifest checks, or fix unrelated issues. Other open feedback (reviews, verifier or bot comments) is out of scope for a conflict repair and does not withhold BABYSITTER_READY once the conflict is resolved and those checks pass.";
   const summaryGuidance = issueNumber === null
     ? "If the repository keeps a per-PR summary that CI checks, rewrite this PR's summary in the same fix so every claim, count and result matches the pushed head, instead of adding a follow-up note beside the old text. Other summaries, including any the base merge brought in, belong to the PRs that wrote them."
@@ -2738,6 +3030,7 @@ export interface FixDeps {
   startLockRenewal?: typeof startBranchUpdateLockRenewal;
   commit?: typeof validateAndCommit;
   mergeBase?: typeof mergeBaseForRepair;
+  trialMergeDeliveredFixCheck?: typeof trialMergeDeliveredFixCheck;
   env?: (name: string) => string | undefined;
   armAutoMerge?: typeof armBabysitterAutoMerge;
   /** Decides whether a failed-CI PR's failures are already red on its base (Issue #4921). */
@@ -2754,22 +3047,38 @@ export interface FixDeps {
   dismiss?: BabysitterRepairFinishDeps["dismiss"];
   /** Independent review verifier; defaults to the production verifier (Issue #4657). */
   verifyReviews?: BabysitterRepairFinishDeps["verifyReviews"];
+  /** Files the agent's split-out requests; defaults to `gh` filing (Issue #5896). */
+  fileSplitOuts?: BabysitterRepairFinishDeps["fileSplitOuts"];
   journalAttempt?: typeof journalBabysitterAttempt;
 }
 
 const EVIDENCE_LINES = 5;
 const EVIDENCE_LINE_CHARS = 300;
 
-/** Keep the newest bounded, redacted diagnostics for a stuck repair. */
+/** The host's preamble to a reply that did not report READY (Issue #5700). */
+export const NO_READY_EXPLANATION_PREFIX =
+  "agent did not report that its fix was ready; refusing to push. " +
+  "Untrusted agent explanation: ";
+
+/**
+ * Keep the newest bounded, redacted diagnostics for a stuck repair. A reply the
+ * in-container gate withheld keeps the gate's bounded message, not the host and
+ * gate preambles, so the failed-test summary reaches the next attempt
+ * (Issue #5700).
+ */
 export function appendEvidence(
   previous: readonly string[] | undefined,
   head: string,
   message: string,
   now = new Date(),
 ): string[] {
-  const line = `${now.toISOString()} head ${head.slice(0, 12)}: ${
-    redactSecrets(message).replace(/\s+/g, " ").slice(0, EVIDENCE_LINE_CHARS)
-  }`;
+  const redacted = redactSecrets(message);
+  const gateReason = redacted.startsWith(NO_READY_EXPLANATION_PREFIX)
+    ? gateBlockedReason(redacted.slice(NO_READY_EXPLANATION_PREFIX.length))
+    : null;
+  const text = (gateReason ?? redacted).replace(/\s+/g, " ");
+  const kept = gateReason === null ? text.slice(0, EVIDENCE_LINE_CHARS) : text;
+  const line = `${now.toISOString()} head ${head.slice(0, 12)}: ${kept}`;
   return [...(previous ?? []), line].slice(-EVIDENCE_LINES);
 }
 
@@ -2816,7 +3125,9 @@ export async function escalateStuckRepair(
   const signature = babysitterFailureSignature(repo, prNumber, failureIdentity);
   const marker = buildDedupMarker(
     `${
-      failureIdentity === "failed CI" ? "auto-fix-cap" : "babysitter-handoff"
+      failureIdentity === "failed CI"
+        ? "auto-fix-cap"
+        : BABYSITTER_HANDOFF_KEY_PREFIX
     }:${signature}:${record.observedHead}`,
   );
   const pages: unknown = JSON.parse(
@@ -3194,20 +3505,70 @@ export async function fix(
         ghCommandFn: gh,
       });
       lockReleased = true;
-      const update = await requestReadyBranchUpdate(
+      // Issue #5691: GitHub's update-branch merges the base server-side, past
+      // the delivered-fix guard; a PR that overlaps a delivered fix, or cannot
+      // be checked, is held for the branch-update loop's trial merge.
+      const update = await requestDeliveredFixCheckedRefresh({
         repo,
-        pr.number,
+        prNumber: pr.number,
         gh,
-        pr.baseRefName,
-        pr.headRefOid,
-        sleep,
-        { fleetAuthors: authors },
-        "babysitter-behind",
-        deps.baseRefreshCounterDir,
-      );
+        expectedBase: pr.baseRefName,
+        expectedHead: pr.headRefOid,
+        sleepFn: sleep,
+        authorOptions: { fleetAuthors: authors },
+        source: "babysitter-behind",
+        counterDir: deps.baseRefreshCounterDir,
+        ...(pr.isCrossRepository === false &&
+            !isFleetAuthor(pr.author.login, authors)
+          ? {
+            trialMerge: async (
+              head: string,
+              base: string,
+              _headSha: string,
+              baseSha: string,
+            ) => {
+              if (head !== pr.headRefName || base !== pr.baseRefName) {
+                return {
+                  ok: false as const,
+                  detail: "PR refs changed before trial",
+                };
+              }
+              dir = await Deno.makeTempDir({
+                prefix: `fleet-pr-babysitter-${Deno.pid}-`,
+              });
+              dir = await Deno.realPath(dir);
+              await (deps.clone ?? cloneForRepair)(repo, dir);
+              return await trialMergeAtReviewedHead(
+                head,
+                base,
+                pr.headRefOid,
+                {
+                  cwd: dir,
+                  baseSha,
+                  readBase: (d) =>
+                    exec("git", [
+                      "rev-parse",
+                      "--verify",
+                      `refs/remotes/origin/${base}^{commit}`,
+                    ], d),
+                  ...(deps.trialMergeDeliveredFixCheck
+                    ? { check: deps.trialMergeDeliveredFixCheck }
+                    : {}),
+                  readHead: (d) =>
+                    exec("git", ["rev-parse", "--verify", "HEAD^{commit}"], d),
+                },
+              );
+            },
+          }
+          : {}),
+      });
       if (!update.ok) {
         console.log(
-          `${repo}#${pr.number}: branch refresh skipped or failed: ${update.error.message}; next action: re-read branch-refresh eligibility; next eligible at ${
+          `${repo}#${pr.number}: ${
+            update.error instanceof DeliveredFixRefreshHeld
+              ? "branch refresh held for the delivered-fix check"
+              : "branch refresh skipped or failed"
+          }: ${update.error.message}; next action: re-read branch-refresh eligibility; next eligible at ${
             new Date(Date.now() + 5 * 60_000).toISOString()
           }`,
         );
@@ -3248,6 +3609,10 @@ export async function fix(
     retryRecord = choice.retry;
     const why = choice.why;
     const reviews = choice.reviews;
+    if (
+      why === "requested review changes" &&
+      await holdPersistentFindings(repo, pr.number, pr.headRefOid, gh)
+    ) return;
     if (!babysitterRetryEligible(retryRecord, Date.now(), pr.headRefOid)) {
       console.log(
         `${repo}#${pr.number}: deferred (${retryRecord!.blockerClass}: ${
@@ -3562,9 +3927,7 @@ export async function fix(
         );
       }
       throw new BabysitterNeedsHuman(
-        "agent did not report that its fix was ready; refusing to push. " +
-          "Untrusted agent explanation: " +
-          redactSecrets(response).slice(0, 2000),
+        NO_READY_EXPLANATION_PREFIX + redactSecrets(response).slice(0, 2000),
       );
     }
     await (deps.resetGitConfig ?? resetRepairCloneGitConfig)(dir, repo);
@@ -3573,6 +3936,18 @@ export async function fix(
       throw new Error("agent changed HEAD; refusing to push");
     }
     let pushed = false;
+    let splitOutRequests: SplitOutRequest[] = [];
+    try {
+      splitOutRequests = await takeSplitOutRequests(dir);
+    } catch (error) {
+      console.warn(
+        `${repo}#${pr.number}: split-out requests ignored: ${
+          redactSecrets(
+            error instanceof Error ? error.message : String(error),
+          )
+        }`,
+      );
+    }
     const finish = await finishBabysitterRepair(repo, pr, dir, login, reviews, {
       runCommand: exec,
       validateAndCommit: deps.commit,
@@ -3581,6 +3956,7 @@ export async function fix(
       publication,
       dismiss: deps.dismiss,
       verifyReviews,
+      fileSplitOuts: deps.fileSplitOuts,
       onPushed: async (pushedHead) => {
         pushed = true;
         retryRecord = {
@@ -3606,6 +3982,7 @@ export async function fix(
       checkBaseline,
       mergedBase,
       proposal: await takePrBodyProposal(dir),
+      splitOuts: splitOutRequests,
       agentReply: response,
       exchange,
     });
