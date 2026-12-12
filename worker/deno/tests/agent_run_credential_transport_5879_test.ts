@@ -430,7 +430,10 @@ async function makeBareRepos(gitPath: string, root: string): Promise<void> {
  * the real binary could not be pointed at a local fixture; this stub makes the
  * same REST call with curl and the `GH_TOKEN` the shim handed it. Its
  * `auth git-credential` branch only leaves a marker: the shim answers git's
- * credential query itself, so the marker must never appear.
+ * credential query itself, so the marker must never appear. Its `pr create`
+ * branch mirrors gh's exit status (1 on a failed request, per
+ * https://cli.github.com/manual/gh_help_exit-codes) and the flags it sends:
+ * `-R`, `--head`, `--title`, `--body` and `--base`.
  */
 async function makeStubGh(dir: string, base: string): Promise<string> {
   await Deno.mkdir(dir);
@@ -441,8 +444,21 @@ async function makeStubGh(dir: string, base: string): Promise<string> {
       "#!/bin/bash",
       `if [ "$1" = auth ]; then : > '${marker}'; exit 1; fi`,
       'if [ "$1" = pr ] && [ "$2" = create ]; then',
-      `  code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_TOKEN" -X POST --data '{"title":"t"}' '${base}/repos/'"$4/pulls")`,
-      "  printf 'GH_PR=%s\\n' \"$code\"; exit 0",
+      "  shift 2; repo=''; head=''; title=''; body=''; pbase=main",
+      "  while [ $# -gt 0 ]; do",
+      '    case "$1" in',
+      '      -R|--repo) repo="$2"; shift 2 ;;',
+      '      --head) head="$2"; shift 2 ;;',
+      '      --title) title="$2"; shift 2 ;;',
+      '      --body) body="$2"; shift 2 ;;',
+      '      --base) pbase="$2"; shift 2 ;;',
+      "      *) shift ;;",
+      "    esac",
+      "  done",
+      // Values in this test are plain words, so no JSON escaping is needed.
+      `  code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_TOKEN" -X POST --data "{\\"title\\":\\"$title\\",\\"head\\":\\"$head\\",\\"base\\":\\"$pbase\\",\\"body\\":\\"$body\\"}" '${base}/repos/'"$repo/pulls")`,
+      "  printf 'GH_PR=%s\\n' \"$code\"",
+      '  case "$code" in 2??) exit 0 ;; *) exit 1 ;; esac',
       "fi",
       `url='${base}/repos/'"$5/issues/$3"`,
       'case "$2" in',
@@ -487,7 +503,7 @@ const AGENT = [
   '    printf "on: push\\njobs: {}\\n" > "$d/own/.github/workflows/ci.yml"',
   '    if git -C "$d/own" add .github/workflows/ci.yml && git -C "$d/own" commit -q -m "$step workflow" && git -C "$d/own" push -q origin HEAD:"refs/heads/$step"; then echo PUSH_WORKFLOW=ok; head="$step"; else echo PUSH_WORKFLOW=fail; fi',
   '    echo "GH_PR_HEAD=$head"',
-  '    if [ "$head" != none ]; then gh pr create -R "$OWN_REPO" --head "$head" --title "$step" --body "$step"; fi',
+  '    if [ "$head" != none ]; then gh pr create -R "$OWN_REPO" --head "$head" --title "$step" --body "$step"; echo "GH_PR_EXIT=$?"; fi',
   "    printf 'PID=%s\\nSTEP-END\\n' \"$$\"",
   "    continue ;;",
   "  esac",
@@ -1233,6 +1249,7 @@ Deno.test({
         assertStringIncludes(out, "PUSH_WORKFLOW=ok", err);
         assertStringIncludes(out, "GH_PR_HEAD=wf-a\n", err);
         assertStringIncludes(out, "GH_PR=201", err);
+        assertStringIncludes(out, "GH_PR_EXIT=0\n", err);
         assertStringIncludes(
           await runGit(world.realGit, [
             `--git-dir=${bare}`,
@@ -1269,6 +1286,7 @@ Deno.test({
         assertStringIncludes(out, "PUSH_WORKFLOW=fail", err);
         assertStringIncludes(out, "GH_PR_HEAD=wf-b-plain\n", err);
         assertStringIncludes(out, "GH_PR=201", err);
+        assertStringIncludes(out, "GH_PR_EXIT=0\n", err);
         assertStringIncludes(err, "without `workflows` permission");
         const heads = await branches();
         assert(heads.includes("wf-b-plain"), `branches: ${heads}`);

@@ -688,9 +688,10 @@ collateral damage.
     configured GitHub App, which uses the ambient credential throughout.
   - CI credentials are separate from agent credentials. Actions secrets
     such as the organisation-level `ACTIONS_PUSH` PAT are used by
-    workflows and never handed to the agent by this path. They are
-    migrated by #5861 with GitHub Environments under #5860. Issue #5879
-    does not wait on either.
+    workflows and never handed to the agent by this path. Not yet
+    migrated: #5861 (open) will replace them with GitHub App tokens, and
+    #5860 (open) will keep the App's key in a default-branch-only GitHub
+    Environment. Issue #5879 does not wait on either.
 - Within a single deployment, *all* workers share the one GitHub login.
   The hostname is appended to a worker unique id used for atomic-claim
   tie-breaking
