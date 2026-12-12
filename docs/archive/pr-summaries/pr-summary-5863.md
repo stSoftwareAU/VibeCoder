@@ -53,10 +53,11 @@ Acceptance Criteria), so this is Part of #5863.
 - Intent revalidation:
   `Intent revalidation: review — reviewed main@a3b4dd95e26f — since 2026-12-08T08:31:14Z (issue opened) — 2 overlapping, 0 cited by an owner, 1 delivered by this issue — INCOMPLETE: …`.
   Classification: **partially superseded**. `main@a3b4dd95e26f` (#5930)
-  delivered most of the issue, and this PR narrows the remaining detection
-  gaps (two criteria stay partial, as the criteria list below records). #5921 and #5899 edit other sections of `CODING-STANDARDS.md` and
-  contradict nothing here. The INCOMPLETE items (`_test.go`, `conftest.py`) are
-  file-name patterns, not repository paths, so there was no file to check.
+  delivered most of the issue, and this PR narrows the remaining detection gaps
+  (two criteria stay partial, as the criteria list below records). #5921 and
+  #5899 edit other sections of `CODING-STANDARDS.md` and contradict nothing
+  here. The INCOMPLETE items (`_test.go`, `conftest.py`) are file-name patterns,
+  not repository paths, so there was no file to check.
 - `gh secret set --help` (gh on this host) lists the value flags `-a/--app`,
   `-b/--body`, `-e/--env`, `-f/--env-file`, `-o/--org`, `-r/--repos` and
   `-v/--visibility`. The earlier `--body-file` entry was not a real flag.
