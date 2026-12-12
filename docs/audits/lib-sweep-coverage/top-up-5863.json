@@ -1,0 +1,14 @@
+{
+  "issue": 5863,
+  "chunk": "top-up-5863",
+  "title": "top-up: security review of the secret-exfiltration and test start-up code scanners",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5863",
+  "definition": "modules added for the security review of the deterministic scanners that catch secret exfiltration in workflows and start-up code in test files (issue #5863): secret_exfiltration_scanner.ts, test_startup_code_scanner.ts, fleet_review_secret_scan.ts",
+  "status": "claimed",
+  "sweptAt": "c6c89d8b82ead870e3b40be1ae48cab2755c9415",
+  "paths": [
+    "worker/deno/lib/secret_exfiltration_scanner.ts",
+    "worker/deno/lib/test_startup_code_scanner.ts",
+    "worker/deno/lib/fleet_review_secret_scan.ts"
+  ]
+}

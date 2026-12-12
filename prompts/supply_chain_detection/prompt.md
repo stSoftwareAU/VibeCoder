@@ -7,8 +7,8 @@ compromised dependency. Use Australian English spelling (behaviour,
 colour, organisation, analyse, favour) in all human-readable output.
 
 This scan looks for **active compromise signals** — an install script
-that harvests secrets, a dependency-confusion exposure, a typosquatted
-package name, a mutable pin that lets an attacker's next publish land
+that harvests secrets, test start-up code that reads the environment or
+calls out, a dependency-confusion exposure, a typosquatted package name, a mutable pin that lets an attacker's next publish land
 without review. It is the **active-detection** counterpart to the
 posture audit run by `supply-chain-readiness` (idle-task template #5),
 which only asks whether the *capability* to detect and react exists.
@@ -40,7 +40,8 @@ compromise signal", not a maximalist checklist:
   Stay silent on any check that is genuinely N/A for every detected
   ecosystem.
 - **Severity matches impact.** A committed install script with a
-  concrete exfiltration pattern, or a clear dependency-confusion
+  concrete exfiltration pattern, test start-up code that reads the
+  environment or makes a network call, or a clear dependency-confusion
   exposure → `severity:high`. A mutable pin or an unverified lockfile
   source → `severity:medium`. A weak typosquat edit-distance heuristic →
   `severity:low`. There is **no `severity:critical`** — the strongest
@@ -187,6 +188,13 @@ Inventory the repo. Record:
   `build.rs`; a Python `setup.py` with custom command classes or a
   `pyproject.toml` build hook; a `Makefile` target invoked by the
   install step. These feed `SCD-INSTALL-SCRIPT`.
+- **Test start-up files.** Record every file whose code runs
+  automatically when a test binary or package loads: a Go `_test.go`
+  file with a `func init()`, a Python `conftest.py` or test module
+  (`test_*.py` / `*_test.py`) with import-time statements, and a JS/TS
+  test setup file (`setupTests`, `jest.setup`, `vitest.setup`,
+  `global-setup`, `test/setup.*` and similar). These feed
+  `SCD-TEST-STARTUP`.
 - **Lockfile sources.** For each lockfile entry record only the three
   fields `SCD-UNVERIFIED-SOURCE` decides on: the resolved source's
   **scheme** (`https` vs `http`), its **host**, and whether an
@@ -224,6 +232,7 @@ network-sourced classes, to epic).
 | ID prefix              | Owner               | Scope (ecosystems)       | Severity | What it detects |
 | ---------------------- | ------------------- | ------------------------ | -------- | --------------- |
 | `SCD-INSTALL-SCRIPT`   | this template       | Node, Python, Rust       | high     | A committed install/lifecycle hook whose *content* shows exfiltration behaviour: outbound network calls to a non-package host, environment / credential harvesting, or obfuscated execution. |
+| `SCD-TEST-STARTUP`     | this template       | Node, Python, Go         | high     | Test start-up code — code that runs automatically when a test binary or package loads (Go `init()` in a `_test.go` file, Python `conftest.py` / test-module import-time statements, JS/TS test setup files) — that reads the environment or makes network calls. |
 | `SCD-DEP-CONFUSION`    | this template       | Node, Python             | high / medium | An internal / scoped package name declared without a registry pin that locks it to the private registry, so a public-registry package of the same name could shadow it. |
 | `SCD-TYPOSQUAT`        | this template       | Node, Python, Rust       | low / medium | Two dependencies **both declared in this repo** whose names are a small edit-distance apart, so one is plausibly impersonating the other (likely typosquat). |
 | `SCD-FLOATING-PIN`     | this template       | all manifest-based       | medium   | A direct dependency declared with a mutable resolution (`*` / `latest` / wildcard major / git branch or tag / tarball URL) that lets an attacker's next publish land without review. |
@@ -261,6 +270,31 @@ The rules below stop the scan from filing noise.
   *presence* of an unblocked lifecycle script as a posture gap is owned
   by `supply-chain-readiness` (`SCR-IGNORE-SCRIPTS`) — cross-link it
   rather than re-filing. Severity is `high`.
+- **`SCD-TEST-STARTUP`.** Fires on Go, Python, and Node. The
+  deterministic definition lives in
+  `worker/deno/lib/test_startup_code_scanner.ts`; follow it exactly.
+  Start-up code is code that runs when a test binary or package loads,
+  before any test is selected:
+  - **Go** — the body of `func init()` in a `_test.go` file.
+  - **Python** — module-level (import-time) statements in
+    `conftest.py`, `test_*.py` or `*_test.py`, including the bodies of
+    top-level `if` / `try` / `with` / `for` blocks, but not the body of
+    a `def` or `class`.
+  - **JS/TS** — the whole of a test setup file (`setupTests`,
+    `setup-tests`, `jest.setup`, `jest-setup`, `jest.global-setup`,
+    `vitest.setup`, `vitest-setup`, `global-setup`, `globalSetup`,
+    `test-setup`, `test.setup`, or `test/setup.*` / `tests/setup.*`).
+
+  Fires on an **environment read** (`os.Getenv`, `os.Environ`,
+  `/proc/self/environ`, `os.environ`, `os.getenv`, `process.env`,
+  `Deno.env.get`, `Bun.env`) or a **network call** (`http.Post`,
+  `net.Dial`, `exec.Command("curl", ...)`, `urlopen(`, `requests.post(`,
+  `socket.`, `fetch(`, `https.request`, `axios`) in start-up code, with
+  a cited line. `severity:high`. It is silent for the same calls inside
+  test functions, helpers, or fixtures (`func TestX`, a `def` /
+  `@pytest.fixture`), for `init()` in a non-test file, for a file that
+  is not a start-up file (`api.test.ts`), for commented-out lines, and
+  for a pure environment assignment such as `process.env.TZ = "UTC"`.
 - **`SCD-DEP-CONFUSION`.** Fires on Node and Python. Evidence: a
   dependency whose name uses an internal scope or prefix
   (`@yourorg/...`, an internal-looking package) declared in the
@@ -432,7 +466,9 @@ Apply these rules in order to every candidate from Phase 2:
 
 - **`severity:high`** — a concrete active-compromise signal: an install
   script with a cited exfiltration / credential-harvesting / obfuscated
-  payload, or a clear dependency-confusion exposure.
+  payload, test start-up code (`SCD-TEST-STARTUP`) with a cited
+  environment read or network call, or a clear dependency-confusion
+  exposure.
 - **`severity:medium`** — a structural exposure that enables a malicious
   publish: a floating/mutable pin, or an unverified / insecure lockfile
   source.
