@@ -2005,6 +2005,61 @@ Deno.test(
   },
 );
 
+Deno.test(
+  "runTask - secret-exfiltration pre-filer reports an unparseable workflow as not checked",
+  async () => {
+    const numbers = [956, 957, 958, 959, 960, 961, 962, 963];
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: numbers,
+      knownOpen: [],
+      issueCreateNumbers: [...numbers],
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () =>
+        Promise.resolve([
+          {
+            path: ".github/workflows/ci.yml",
+            rawText: "jobs: [\n  nothing\n",
+            parsed: null,
+            kind: "workflow" as const,
+          },
+        ]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    const exfil = creates.filter((c) =>
+      c.body.includes("<!-- finding-id: BP-SECRET-EXFIL-ci -->")
+    );
+    assertEquals(exfil.length, 1);
+    const c = exfil[0]!;
+    assertStringIncludes(
+      c.title,
+      "Workflow could not be parsed, so the secret-exfiltration check " +
+        "could not be run (`.github/workflows/ci.yml`)",
+    );
+    assertStringIncludes(c.body, "is not valid YAML");
+    assertStringIncludes(c.body, "check 27");
+    assertStringIncludes(c.body, "Fix the YAML syntax");
+    assert(!/rotate/i.test(c.title + c.body), c.body);
+    assert(!/exposes? secrets/i.test(c.title + c.body), c.title);
+    assert(c.labels.includes("severity:high"));
+  },
+);
+
 // ---------------------------------------------------------------------------
 // Native milestone-branch-filter pre-filer (Issue #3360)
 // ---------------------------------------------------------------------------

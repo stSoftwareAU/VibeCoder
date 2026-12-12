@@ -2,26 +2,50 @@
  * Deterministic secret-exposure scan for fleet and Dependabot PR review
  * (Issue #5863).
  *
- * Reads a unified diff and reports, over ADDED lines only, the blocking
- * findings named by `CODING-STANDARDS.md` "Never expose a secret, widen its
- * scope or add test start-up code":
+ * Reads a unified diff and reports the blocking findings named by
+ * `CODING-STANDARDS.md` "Never expose a secret, widen its scope or add test
+ * start-up code":
  *
- * - under `.github/workflows/` or `.github/actions/` (any depth):
- *   a secret read (`secrets.NAME` inside `${{ }}`, other than
- *   `GITHUB_TOKEN`, `toJSON(secrets)` or `secrets: inherit`); an outbound
- *   network command (`curl`, `wget`, `Invoke-WebRequest`, `iwr`,
- *   `Invoke-RestMethod`, `irm`, `nc`, `ncat`, `netcat`) whose URL hosts are
- *   not all package hosts, or whose host cannot be read (fail closed); an
- *   `actions/upload-artifact` step whose `path:` carries environment data;
+ * - under `.github/workflows/` or `.github/actions/` (any depth), on ADDED
+ *   lines:
+ *   - a secret read: a `secrets.NAME` or `secrets[...]` reference inside a
+ *     `${{ }}` expression (each span runs from `${{` to the next `}}`), other
+ *     than a literal `GITHUB_TOKEN` key; a `secrets[...]` key that is not a
+ *     quoted literal is a read chosen at run time and counts; so do
+ *     `toJSON(secrets)` and a `secrets: inherit` line;
+ *   - an outbound network command whose URL hosts are not all package hosts,
+ *     or whose host cannot be read (fail closed). The command words are
+ *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
+ *     `nc`, `ncat` and `netcat`, recognised only as the command word of a
+ *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
+ *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
+ *     `do`, `else`, `command`, `nohup`, `env`, and the shells `bash`, `sh`,
+ *     `zsh`, `pwsh` and `powershell` (each optionally followed by its `-c` /
+ *     `-Command` flag). Leading and trailing quotes are stripped from each
+ *     word, so `bash -c "curl https://evil.example"` is read as a `curl`;
+ *   - an `actions/upload-artifact` step whose `path:` carries `GITHUB_ENV` or
+ *     a file a step wrote secret or environment data into. The step and the
+ *     written files are assembled from every new-side line the hunks show
+ *     (added and context); the step is flagged when its `uses:` or `path:`
+ *     rows are added, or when a written file it uploads comes from an added
+ *     line. Lines outside the hunks are not seen, so a step or a write the
+ *     diff does not show is not judged;
  * - a NEW test start-up file (`isTestStartupFile`) whose start-up code reads
  *   the environment or makes network calls. An edited test file is not
  *   judged by this rule: the rule is about new test files.
  *
+ * "Added" means added: an added line whose trimmed text equals a removed
+ * line's trimmed text in the same file (re-indented or moved) is not a new
+ * secret read or network call. A changed line is still judged. A file whose
+ * path git quoted cannot be read; under `.github/` or when it looks like a
+ * test file it is a blocking finding (fail closed).
+ *
  * The fleet reviewer (`gate.ts` computes it, `post.ts` applies it through
  * `applyDummyTestScan`) treats every finding as blocking whatever the model
  * said. Package hosts are the `registry` and `github` hosts of
- * `BUILTIN_EGRESS_RULES` (exact match). Every regular expression is linear:
- * no overlapping quantifiers; values are read with `[^\n]*`.
+ * `BUILTIN_EGRESS_RULES` (exact match). No regular expression in this module
+ * has two quantifiers that can match the same characters with only optional
+ * tokens between them; `${{ }}` spans and quote trimming use index loops.
  *
  * Australian English throughout.
  *
@@ -35,6 +59,7 @@ import { inlineSafe } from "./review_checklists.ts";
 import {
   envDataUploadReason,
   secretWrittenFiles,
+  TOJSON_SECRETS,
 } from "./secret_exposure_text.ts";
 import {
   isTestStartupFile,
@@ -50,8 +75,6 @@ export interface SecretExposureFinding {
 
 export interface SecretExposureScan {
   findings: SecretExposureFinding[];
-  /** Files the scan could not read (git quoted the header path). */
-  notChecked: string[];
 }
 
 /** Bound, so a huge diff cannot produce an unreadable review. */
@@ -67,14 +90,18 @@ const PACKAGE_HOSTS: ReadonlySet<string> = new Set(
 );
 
 const WORKFLOW_PATH = /^\.github\/(?:workflows|actions)\//;
-const EXPRESSION = /\$\{\{([^}\n]*)\}\}/g;
 const SECRET_DOT = /\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)/gi;
-const SECRET_BRACKET = /\bsecrets\s*\[\s*['"]([^'"\n]*)['"]/gi;
-const TOJSON_SECRETS = /toJSON\(\s*secrets\s*\)/i;
+const SECRET_BRACKET = /\bsecrets\s*\[/gi;
 const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
+const HOST_SHAPE = /^[a-z0-9][a-z0-9.-]*$/;
 const YAML_PREFIX = /^\s*(?:-\s+)?/;
 const YAML_KEY = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s|$)/;
+const SEGMENT_SPLIT = /[;&|(`]|\$\(/;
+const WORD_SPLIT = /\s+/;
+const BLOCK_SCALAR = /^[|>][-+]?$/;
+const LIST_DASH = /^-\s+/;
+const QUOTED_PATH_RISK = /\.github\/|test|spec|conftest|setup/i;
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "curl",
   "wget",
@@ -100,26 +127,132 @@ const COMMAND_PREFIXES: ReadonlySet<string> = new Set([
   "nohup",
   "env",
 ]);
+const SHELLS: ReadonlySet<string> = new Set([
+  "bash",
+  "sh",
+  "zsh",
+  "pwsh",
+  "powershell",
+]);
+const SHELL_COMMAND_FLAGS: ReadonlySet<string> = new Set(["-c", "-command"]);
 const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
-const PATH_KEY = /^(\s*)path:[ \t]*([^\n]*)$/;
+const PATH_KEY = /^(\s*)path:([^\n]*)/;
 
 interface Row {
   text: string;
   line: number;
+  added: boolean;
+}
+
+interface LogicalRow extends Row {
+  /** At least one of the joined added lines is not a moved line. */
+  fresh: boolean;
 }
 
 const indentOf = (text: string) => text.length - text.trimStart().length;
 
-/** The added rows of a hunk, contiguous runs only (for `\` continuations). */
-function addedRows(hunk: Hunk): Row[] {
-  return hunk.lines.filter((l) => l.added).map((l) => ({
+/** Every new-side row of a hunk (added and context). */
+function newSideRows(hunk: Hunk): Row[] {
+  return hunk.lines.map((l) => ({
     text: l.text,
     line: l.line,
+    added: l.added,
   }));
 }
 
 function snippet(text: string): string {
   return inlineSafe(text, 160);
+}
+
+const isQuote = (c: string | undefined) => c === '"' || c === "'";
+
+/** The word without its leading and trailing quote runs (no regex). */
+function trimQuotes(word: string): string {
+  let start = 0;
+  let end = word.length;
+  while (start < end && isQuote(word[start])) start++;
+  while (end > start && isQuote(word[end - 1])) end--;
+  return word.slice(start, end);
+}
+
+/**
+ * The trimmed text of every removed line, by file. `parseHunks` keeps only
+ * new-side lines, so this walks the hunks itself, counting old and new rows
+ * so a removed line that starts `--` is not read as a file header.
+ */
+function removedTextsByFile(diff: string): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  const rows = diff.split("\n");
+  let file = "";
+  let i = 0;
+  const count = (token: string | undefined) => {
+    const comma = token === undefined ? -1 : token.indexOf(",");
+    return comma < 0 ? 1 : Number(token!.slice(comma + 1));
+  };
+  while (i < rows.length) {
+    const row = rows[i]!;
+    i++;
+    if (row.startsWith("+++ ")) {
+      const path = row.slice(4).trim();
+      file = path === "/dev/null"
+        ? ""
+        : path.startsWith("b/")
+        ? path.slice(2)
+        : path;
+      continue;
+    }
+    if (!row.startsWith("@@ -")) continue;
+    const tokens = row.slice(3).split(" ");
+    let oldLeft = count(tokens[0]);
+    let newLeft = count(tokens[1]);
+    while (i < rows.length && (oldLeft > 0 || newLeft > 0)) {
+      const r = rows[i]!;
+      const mark = r[0];
+      if (mark === "\\") {
+        i++;
+        continue;
+      }
+      if (mark === "+") {
+        newLeft--;
+      } else if (mark === "-") {
+        oldLeft--;
+        const set = out.get(file) ?? new Set<string>();
+        set.add(r.slice(1).trim());
+        out.set(file, set);
+      } else if (mark === " " || r === "") {
+        oldLeft--;
+        newLeft--;
+      } else {
+        break;
+      }
+      i++;
+    }
+  }
+  return out;
+}
+
+/** The inner text of every `${{ … }}` span on a line, to the next `}}`. */
+function expressionsIn(text: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  while (from < text.length) {
+    const open = text.indexOf("${{", from);
+    if (open < 0) break;
+    const close = text.indexOf("}}", open + 3);
+    const end = close < 0 ? text.length : close;
+    out.push(text.slice(open + 3, end));
+    from = close < 0 ? text.length : close + 2;
+  }
+  return out;
+}
+
+/** The secret a `secrets[` at `at` reads: a quoted literal key, or null when dynamic. */
+function bracketKey(expr: string, at: number): string | null {
+  const rest = expr.slice(at).trimStart();
+  const quote = rest[0];
+  if (!isQuote(quote)) return null;
+  const close = rest.indexOf(quote as string, 1);
+  return rest.slice(1, close < 0 ? rest.length : close);
 }
 
 /** Secret reads on one line: the offending expression text, or null. */
@@ -128,18 +261,22 @@ function secretReadOn(text: string): string | null {
   if (SECRETS_INHERIT.test(text)) {
     return "`secrets: inherit` passes every secret";
   }
-  for (const m of text.matchAll(EXPRESSION)) {
-    const expr = m[1] as string;
+  for (const expr of expressionsIn(text)) {
     if (TOJSON_SECRETS.test(expr)) {
       return "`toJSON(secrets)` serialises every secret";
     }
-    for (const re of [SECRET_DOT, SECRET_BRACKET]) {
-      for (const s of expr.matchAll(re)) {
-        if ((s[1] as string).toUpperCase() !== "GITHUB_TOKEN") {
-          return `reads the stored secret \`${
-            inlineSafe(s[1] as string, 60)
-          }\``;
-        }
+    for (const s of expr.matchAll(SECRET_DOT)) {
+      if ((s[1] as string).toUpperCase() !== "GITHUB_TOKEN") {
+        return `reads the stored secret \`${inlineSafe(s[1] as string, 60)}\``;
+      }
+    }
+    for (const s of expr.matchAll(SECRET_BRACKET)) {
+      const key = bracketKey(expr, (s.index as number) + s[0].length);
+      if (key === null) {
+        return "reads a stored secret whose name is chosen at run time (`secrets[...]`)";
+      }
+      if (key.toUpperCase() !== "GITHUB_TOKEN") {
+        return `reads the stored secret \`${inlineSafe(key, 60)}\``;
       }
     }
   }
@@ -155,7 +292,7 @@ function hostsIn(text: string): (string | null)[] {
     const colon = authority.indexOf(":");
     const host = (colon < 0 ? authority : authority.slice(0, colon))
       .toLowerCase();
-    out.push(/^[a-z0-9][a-z0-9.-]*$/.test(host) ? host : null);
+    out.push(HOST_SHAPE.test(host) ? host : null);
   }
   return out;
 }
@@ -170,12 +307,18 @@ function networkCommandOn(text: string): boolean {
     if (key[1] !== "run") return false;
     body = body.slice(key[0].length);
   }
-  for (const segment of body.split(/[;&|(`]|\$\(/)) {
-    const words = segment.split(/\s+/).filter((w) => w !== "");
+  for (const segment of body.split(SEGMENT_SPLIT)) {
+    const words = segment.split(WORD_SPLIT).filter((w) => w !== "");
+    let afterShell = false;
     for (const raw of words) {
-      const word = raw.replace(/^["']+|["']+$/g, "");
+      const word = trimQuotes(raw);
       const lower = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
-      if (COMMAND_PREFIXES.has(lower)) continue;
+      if (afterShell && SHELL_COMMAND_FLAGS.has(lower)) {
+        afterShell = false;
+        continue;
+      }
+      afterShell = SHELLS.has(lower);
+      if (afterShell || COMMAND_PREFIXES.has(lower)) continue;
       if (NETWORK_COMMANDS.has(lower)) return true;
       break;
     }
@@ -184,11 +327,15 @@ function networkCommandOn(text: string): boolean {
 }
 
 /** Logical rows: added rows joined across a trailing `\` continuation. */
-function logicalRows(rows: Row[]): Row[] {
-  const out: Row[] = [];
+function logicalRows(
+  rows: Row[],
+  moved: (row: Row) => boolean,
+): LogicalRow[] {
+  const out: LogicalRow[] = [];
   for (let i = 0; i < rows.length; i++) {
     let text = rows[i]!.text;
     const start = rows[i]!;
+    let fresh = !moved(start);
     let last = start.line;
     while (
       text.trimEnd().endsWith("\\") && i + 1 < rows.length &&
@@ -196,9 +343,10 @@ function logicalRows(rows: Row[]): Row[] {
     ) {
       i++;
       last = rows[i]!.line;
+      fresh ||= !moved(rows[i]!);
       text = `${text.trimEnd().slice(0, -1)} ${rows[i]!.text}`;
     }
-    out.push({ text, line: start.line });
+    out.push({ text, line: start.line, added: true, fresh });
   }
   return out;
 }
@@ -206,6 +354,7 @@ function logicalRows(rows: Row[]): Row[] {
 function uploadFindings(
   rows: Row[],
   written: ReadonlySet<string>,
+  writtenByAdded: ReadonlySet<string>,
   add: (line: number, problem: string, fix: string) => void,
 ) {
   for (let i = 0; i < rows.length; i++) {
@@ -221,14 +370,19 @@ function uploadFindings(
       const m = PATH_KEY.exec(row.text);
       if (!m) continue;
       const pathIndent = (m[1] as string).length;
-      let pathText = (m[2] as string).replace(/^[|>][-+]?$/, "");
+      const value = (m[2] as string).trim();
+      let pathText = BLOCK_SCALAR.test(value) ? "" : value;
+      let stepAdded = uses.added || row.added;
       for (let k = j + 1; k < rows.length; k++) {
         const next = rows[k]!;
         if (next.text.trim() === "" || indentOf(next.text) <= pathIndent) break;
-        pathText += `\n${next.text.trim().replace(/^-\s+/, "")}`;
+        stepAdded ||= next.added;
+        pathText += `\n${next.text.trim().replace(LIST_DASH, "")}`;
       }
       const reason = envDataUploadReason(pathText, written);
-      if (reason !== null) {
+      const fresh = stepAdded ||
+        envDataUploadReason(pathText, writtenByAdded) !== null;
+      if (reason !== null && fresh) {
         add(
           row.line,
           `Artifact upload of environment data: ${reason} (\`${
@@ -244,15 +398,21 @@ function uploadFindings(
 
 function scanWorkflowHunk(
   hunks: Hunk[],
+  removed: ReadonlySet<string>,
   add: (line: number, problem: string, fix: string) => void,
 ) {
-  const all = hunks.flatMap(addedRows);
-  const written = new Set(
-    secretWrittenFiles(all.map((r) => r.text).join("\n"), new Set()),
+  const all = hunks.flatMap(newSideRows);
+  const textOf = (rows: Row[]) => rows.map((r) => r.text).join("\n");
+  const written = new Set(secretWrittenFiles(textOf(all), new Set()));
+  const writtenByAdded = new Set(
+    secretWrittenFiles(textOf(all.filter((r) => r.added)), new Set()),
   );
+  const moved = (row: Row) => removed.has(row.text.trim());
   for (const hunk of hunks) {
-    const rows = addedRows(hunk);
-    for (const row of rows) {
+    const rows = newSideRows(hunk);
+    const added = rows.filter((r) => r.added);
+    for (const row of added) {
+      if (moved(row)) continue;
       const read = secretReadOn(row.text);
       if (read !== null) {
         add(
@@ -264,8 +424,8 @@ function scanWorkflowHunk(
         );
       }
     }
-    for (const row of logicalRows(rows)) {
-      if (!networkCommandOn(row.text)) continue;
+    for (const row of logicalRows(added, moved)) {
+      if (!row.fresh || !networkCommandOn(row.text)) continue;
       const hosts = hostsIn(row.text);
       const bad = hosts.length === 0
         ? "no literal host could be read"
@@ -289,7 +449,7 @@ function scanWorkflowHunk(
         );
       }
     }
-    uploadFindings(rows, written, add);
+    uploadFindings(rows, written, writtenByAdded, add);
   }
 }
 
@@ -298,7 +458,7 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
   const hunks = parseHunks(diff);
   const collected: SecretExposureFinding[] = [];
   const seen = new Set<string>();
-  const notChecked: string[] = [];
+  const removed = removedTextsByFile(diff);
   const byFile = new Map<string, Hunk[]>();
   for (const h of hunks) {
     byFile.set(h.file, [...(byFile.get(h.file) ?? []), h]);
@@ -311,8 +471,7 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       collected.push({ file, line, problem, fix });
     };
     if (file.startsWith('"')) {
-      notChecked.push(file);
-      if (/\.github\/|test|spec|conftest|setup/i.test(file)) {
+      if (QUOTED_PATH_RISK.test(file)) {
         collected.push({
           file,
           line: 1,
@@ -324,7 +483,9 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       }
       continue;
     }
-    if (WORKFLOW_PATH.test(file)) scanWorkflowHunk(fileHunks, add);
+    if (WORKFLOW_PATH.test(file)) {
+      scanWorkflowHunk(fileHunks, removed.get(file) ?? new Set(), add);
+    }
     if (fileHunks[0]!.isNew && isTestStartupFile(file)) {
       const rows = fileHunks.flatMap((h) => h.lines.filter((l) => l.added));
       const content = rows.map((r) => r.text).join("\n");
@@ -352,5 +513,5 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       fix: "Fix the listed findings, then re-run the review to see the rest.",
     });
   }
-  return { findings, notChecked: [...new Set(notChecked)] };
+  return { findings };
 }

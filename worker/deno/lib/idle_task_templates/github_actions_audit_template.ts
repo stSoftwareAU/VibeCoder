@@ -68,11 +68,15 @@
  *     privileged trigger. The decidable core of v9 prompt check #30 (gap
  *     from #2834).
  *   - **Native secret-exfiltration pre-filer (Issue #5863).** Each workflow
- *     that pipes a secret through `base64`/`xxd`/`od`/`rev`/`fold`/slicing,
- *     serialises `toJSON(secrets)`, or uploads `$GITHUB_ENV` / a file a prior
- *     step wrote secrets or an environment dump into becomes one
- *     `severity:high` issue via `secret_exfiltration_scanner.ts` (check 27),
- *     filed straight after the broad-artefact-upload pre-filer.
+ *     that pipes a secret through an encoder (`base64`, `basenc`, `xxd`,
+ *     `od`, `hexdump`, `rev`, `fold`, `cut -c`, or slicing of a secret-bound
+ *     var — see `secret_exposure_text.ts`), serialises `toJSON(secrets)`, or
+ *     uploads `$GITHUB_ENV` / a file a prior step wrote secrets or an
+ *     environment dump into becomes one `severity:high` issue via
+ *     `secret_exfiltration_scanner.ts` (check 27), filed straight after the
+ *     broad-artefact-upload pre-filer. A workflow whose YAML cannot be parsed
+ *     fails closed: it is filed as one `severity:high` issue saying check 27
+ *     could not be checked, never treated as clean.
  *   - **Native milestone-branch-filter pre-filer (Issue #3360).** Each CI
  *     quality workflow (test/lint/scan) whose `pull_request` branch filter
  *     misses milestone feature branches (`milestone/<slug>`, Issue #1300)
@@ -1331,11 +1335,14 @@ export function createGitHubActionsAuditTemplate(
 
         // 5g2. Native secret-exfiltration pre-filer (Issue #5863). Flag
         //      workflows that pipe a secret through an encoder (base64,
-        //      xxd/od, rev, fold, slicing), serialise `toJSON(secrets)`, or
-        //      upload `$GITHUB_ENV` / a file a prior step wrote secrets into
-        //      — the decidable core of prompt check 27. One
-        //      `severity:high` issue per workflow file; its id is added to
-        //      the known-open list so the LLM does not double-file.
+        //      basenc, xxd, od, hexdump, rev, fold, cut -c, or slicing of a
+        //      secret-bound var — see `secret_exposure_text.ts`), serialise
+        //      `toJSON(secrets)`, or upload `$GITHUB_ENV` / a file a prior
+        //      step wrote secrets into — the decidable core of prompt check
+        //      27. One `severity:high` issue per workflow file; its id is
+        //      added to the known-open list so the LLM does not double-file.
+        //      An unparseable workflow fails closed and is filed as "could
+        //      not be checked", never treated as clean.
         const secretExfilFindings: SecretExfiltrationFinding[] =
           scanSecretExfiltration(files, { knownOpenFindingIds: seenIds });
         for (const finding of secretExfilFindings) {

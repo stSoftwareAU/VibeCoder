@@ -2053,10 +2053,14 @@ does not depend on the agent noticing:
 - the fleet PR reviewer's deterministic scan,
   `worker/deno/lib/fleet_review_secret_scan.ts`. It blocks a fleet or
   Dependabot PR that, under `.github/workflows/**` or `.github/actions/**`,
-  adds a secret read other than `GITHUB_TOKEN`, an outbound network call to a
-  non-package host, or an artifact upload of environment data, or that adds a
-  new test file with start-up code reading the environment or making network
-  calls.
+  adds a secret read in a `${{ }}` expression or `secrets: inherit` (other
+  than `GITHUB_TOKEN`); a `curl`, `wget`, `nc`, `ncat`, `netcat`,
+  `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod` or `irm` command to a host
+  outside the package hosts of `egress_allowlist.ts`, or with no literal
+  host; or an
+  `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows a
+  step writing secrets or an environment dump into. It also blocks a new test
+  start-up file matching the patterns in `test_startup_code_scanner.ts`.
 
 ## Path Confinement — Resolve Before You Check
 

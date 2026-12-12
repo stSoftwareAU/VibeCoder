@@ -8,7 +8,8 @@ colour, organisation, analyse, favour) in all human-readable output.
 
 This scan looks for **active compromise signals** — an install script
 that harvests secrets, test start-up code that reads the environment or
-calls out, a dependency-confusion exposure, a typosquatted package name, a mutable pin that lets an attacker's next publish land
+calls out, a dependency-confusion exposure, a typosquatted package name,
+a mutable pin that lets an attacker's next publish land
 without review. It is the **active-detection** counterpart to the
 posture audit run by `supply-chain-readiness` (idle-task template #5),
 which only asks whether the *capability* to detect and react exists.
@@ -232,7 +233,7 @@ network-sourced classes, to epic).
 | ID prefix              | Owner               | Scope (ecosystems)       | Severity | What it detects |
 | ---------------------- | ------------------- | ------------------------ | -------- | --------------- |
 | `SCD-INSTALL-SCRIPT`   | this template       | Node, Python, Rust       | high     | A committed install/lifecycle hook whose *content* shows exfiltration behaviour: outbound network calls to a non-package host, environment / credential harvesting, or obfuscated execution. |
-| `SCD-TEST-STARTUP`     | this template       | Node, Python, Go         | high     | Test start-up code — code that runs automatically when a test binary or package loads (Go `init()` in a `_test.go` file, Python `conftest.py` / test-module import-time statements, JS/TS test setup files) — that reads the environment or makes network calls. |
+| `SCD-TEST-STARTUP`     | this template       | Node, Python, Go         | high     | Test start-up code — code that runs automatically when a test binary or package loads (Go `init()` in a `_test.go` file, Python `conftest.py` / test-module import-time statements, JS/TS test setup files) — that makes one of the recognised environment reads or network calls listed under `SCD-TEST-STARTUP` below. |
 | `SCD-DEP-CONFUSION`    | this template       | Node, Python             | high / medium | An internal / scoped package name declared without a registry pin that locks it to the private registry, so a public-registry package of the same name could shadow it. |
 | `SCD-TYPOSQUAT`        | this template       | Node, Python, Rust       | low / medium | Two dependencies **both declared in this repo** whose names are a small edit-distance apart, so one is plausibly impersonating the other (likely typosquat). |
 | `SCD-FLOATING-PIN`     | this template       | all manifest-based       | medium   | A direct dependency declared with a mutable resolution (`*` / `latest` / wildcard major / git branch or tag / tarball URL) that lets an attacker's next publish land without review. |
@@ -285,13 +286,31 @@ The rules below stop the scan from filing noise.
     `vitest.setup`, `vitest-setup`, `global-setup`, `globalSetup`,
     `test-setup`, `test.setup`, or `test/setup.*` / `tests/setup.*`).
 
-  Fires on an **environment read** (`os.Getenv`, `os.Environ`,
-  `/proc/self/environ`, `os.environ`, `os.getenv`, `process.env`,
-  `Deno.env.get`, `Bun.env`) or a **network call** (`http.Post`,
-  `net.Dial`, `exec.Command("curl", ...)`, `urlopen(`, `requests.post(`,
-  `socket.`, `fetch(`, `https.request`, `axios`) in start-up code, with
-  a cited line. `severity:high`. It is silent for the same calls inside
-  test functions, helpers, or fixtures (`func TestX`, a `def` /
+  Fires on one of these recognised forms in start-up code, with a cited
+  line — the list is the definition, not "any environment access":
+  - **Environment read** — Go `os.Getenv` / `os.LookupEnv` /
+    `os.Environ` (or the `syscall` equivalents) and a
+    `/proc/self/environ` path; Python `os.environ`, `os.environb`,
+    `os.getenv`, and a bare `getenv(`, `environ[` or `environ.get(`
+    (after `from os import ...`); JS/TS `process.env`,
+    `const { env } = process`, `Deno.env.get` / `Deno.env.toObject`,
+    `Bun.env`.
+  - **Network call** — Go `http.Get` / `http.Post` / `http.NewRequest`
+    and similar, an `http.Client`, `net.Dial`, `tls.Dial`,
+    `exec.Command("curl", ...)` (also `wget`, `nc`, `sh`, `bash`);
+    Python `urllib.request`, `urlopen(`, `requests.post(` and similar,
+    `http.client`, `socket.`, `httpx.`, a `subprocess` call naming
+    `curl` / `wget`; JS/TS `fetch(`, `https.request`, `net.connect`,
+    `XMLHttpRequest`, `axios`, an `exec` / `spawn` call naming
+    `curl` / `wget`.
+
+  Comments and string-literal contents do not count (a
+  `"see process.env docs"` string or a `// os.Getenv` comment is
+  silent); JS template `${...}` and Python f-string `{...}`
+  interpolations do. A Python line is judged per `;`-separated
+  statement, so `import os; T = os.environ["X"]` fires.
+  `severity:high`. It is silent for the same calls inside test
+  functions, helpers, or fixtures (`func TestX`, a `def` /
   `@pytest.fixture`), for `init()` in a non-test file, for a file that
   is not a start-up file (`api.test.ts`), for commented-out lines, and
   for a pure environment assignment such as `process.env.TZ = "UTC"`.

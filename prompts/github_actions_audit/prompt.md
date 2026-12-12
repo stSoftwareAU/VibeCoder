@@ -720,16 +720,31 @@ Cite the workflow path and line range for each.
       prior step of the same job wrote secrets into
       (`echo "${{ secrets.X }}" > creds.txt` then `path: creds.txt`).
 
-    **The decidable core is pre-filed natively.** The
-    `secret_exfiltration_scanner.ts` pre-filer files the encoded-secret
-    commands, `toJSON(secrets)` serialisation, and `upload-artifact` steps
-    whose `path` includes `$GITHUB_ENV` or a file a prior step wrote secrets
-    or an environment dump into, before this run, under the id
-    `BP-SECRET-EXFIL-<workflow-basename>` (one per workflow file) with the id
-    in the known-open list. Do **not** re-file those. Spend this check on the
-    other forms (a plain unmasked `echo` of a secret, secrets written to
-    `$GITHUB_OUTPUT`, `set -x` traces, secret-bearing files uploaded by other
-    means).
+    **The forms the native scanner recognises are pre-filed.** Before this
+    run the `secret_exfiltration_scanner.ts` pre-filer files, under the id
+    `BP-SECRET-EXFIL-<workflow-basename>` (one per workflow file, with the id
+    in the known-open list):
+    - one command or pipeline that references a secret
+      (`${{ secrets.X }}`, `toJSON(secrets)`, or an env var bound to a
+      secret at workflow, job or step level) and applies `base64`, `basenc`,
+      `xxd`, `od`, `hexdump`, `rev`, `fold` or `cut -c`;
+    - bash slicing of an env var bound to a secret (`${VAR:N}`,
+      `${VAR:N:M}`, `${VAR: -N}`);
+    - `toJSON(secrets)` anywhere in a step; and
+    - an `actions/upload-artifact` step whose `path` includes `$GITHUB_ENV`
+      or a file an earlier step of the same job wrote a secret,
+      `toJSON(secrets)`/`toJSON(env)` or an environment dump (`env`,
+      `printenv`, `export -p`, `declare -x`, bare `set`,
+      `Get-ChildItem env:`) into via `>`, `>>` or `tee`.
+
+    Do **not** re-file a workflow that already has an open
+    `BP-SECRET-EXFIL-<workflow-basename>` finding for the same step. Any
+    encoded, serialised or env-bearing upload form the scanner does **not**
+    recognise — for example `openssl base64`, encoding inside a called
+    script, or `python -c` encoding — is still a `severity:high` check-27
+    finding under the generic id, as are the other forms above (a plain
+    unmasked `echo` of a secret, secrets written to `$GITHUB_OUTPUT`, `set -x`
+    traces, secret-bearing files uploaded by other means).
 
     **Stable id.** `BP-SECRET-EXFIL-<workflow-basename>` for the natively
     pre-filed forms; generic `BP-<12 hex>` for every other form. **Severity.**

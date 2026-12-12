@@ -6,8 +6,36 @@
  * package loads, before any individual test is selected: a Go `init()` in a
  * `_test.go` file, Python `conftest.py` / test-module import-time
  * statements, and JS/TS test setup files. A payload hidden there executes
- * inside every existing test job, so an environment read or a network call
- * in such code is the signal this scanner reports.
+ * inside every existing test job, so a recognised environment read or
+ * network call in such code is the signal this scanner reports.
+ *
+ * Recognised forms (the scanner reports these, not every conceivable read):
+ * - Go environment: `os.Getenv`, `os.LookupEnv`, `os.Environ`, the `syscall`
+ *   equivalents, and a `/proc/self/environ` path.
+ * - Go network: `http.Get` / `Post` / `PostForm` / `Head` / `NewRequest` /
+ *   `DefaultClient`, an `http.Client` literal, `net.Dial`, `tls.Dial`, and
+ *   `exec.Command` whose first arguments name `curl`, `wget`, `nc`, `sh` or
+ *   `bash`.
+ * - Python environment: `os.environ`, `os.environb`, `os.getenv`, and a bare
+ *   `getenv(`, `environ[` or `environ.get(` (after `from os import ...`).
+ * - Python network: `urllib.request`, `urlopen(`, `requests.get` / `post` /
+ *   `put` / `patch` / `request`, `http.client`, `socket.`, `httpx.`, and a
+ *   `subprocess` call naming `curl` or `wget`.
+ * - JS/TS environment: `process.env` (except a pure assignment such as
+ *   `process.env.TZ = "UTC"`), `const { env } = process`, `Deno.env.get`,
+ *   `Deno.env.toObject`, and `Bun.env`.
+ * - JS/TS network: `fetch(`, `https.request` / `http.get`, `net.connect`,
+ *   `XMLHttpRequest`, `axios`, and an `exec` / `spawn` call naming `curl` or
+ *   `wget`.
+ *
+ * Before matching, comments are removed and string-literal contents are
+ * blanked, so a call named only in a comment or a string is not reported.
+ * Interpolations (`${...}` in JS templates, `{...}` in Python f-strings)
+ * stay as code. Process-spawn arguments and the `/proc/self/environ` path
+ * are literals by nature, so those checks read the comment-free text with
+ * strings intact, starting at the spawn call itself. Python lines are split
+ * on `;` and each statement is judged on its own; only a pure `import` /
+ * `from` statement is skipped.
  *
  * The scan is linear and line-based. Every regular expression avoids
  * overlapping quantifiers so hostile input cannot trigger catastrophic
@@ -32,8 +60,8 @@ const JS_SETUP_BASENAME = new RegExp(
 const JS_SETUP_DIR = new RegExp(`(?:^|/)tests?/setup\\.${JS_EXT}$`);
 
 const GO_INIT_HEADER = /^\s*func\s+init\s*\(\s*\)/;
-const GO_ENV =
-  /\b(?:os|syscall)\.(?:Getenv|LookupEnv|Environ)\b|\/proc\/self\/environ/;
+const GO_ENV = /\b(?:os|syscall)\.(?:Getenv|LookupEnv|Environ)\b/;
+const GO_PROC_ENVIRON = /\/proc\/self\/environ/;
 const GO_NET =
   /\bhttp\.(?:Get|Post|PostForm|Head|NewRequest|DefaultClient)\b|&http\.Client\b|\bhttp\.Client\{|\bnet\.Dial(?:Timeout)?\(|\btls\.Dial\(/;
 const GO_EXEC = /\bexec\.Command(?:Context)?\(/;
@@ -41,17 +69,19 @@ const GO_EXEC_TARGET =
   /["`](?:\/(?:usr\/)?(?:local\/)?bin\/)?(?:curl|wget|nc|sh|bash)["`]/;
 
 const PY_ENV = /\bos\.(?:environ|getenv|environb)\b/;
+const PY_ENV_BARE = /(?<![\w.])(?:getenv\(|environ(?:\[|\.get\())/;
 const PY_NET =
   /\burllib\.request\b|\burlopen\(|\brequests\.(?:get|post|put|patch|request)\(|\bhttp\.client\b|(?<![\w.])socket\.|\bhttpx\./;
 const PY_SUBPROCESS = /\bsubprocess\.\w+\(/;
 const PY_FETCH_TOOL = /\b(?:curl|wget)\b/;
 const PY_BLOCK_HEADER = /^(?:async\s+def|def|class)\b/;
 const PY_IMPORT = /^(?:import|from)\s/;
-const PY_STRING_LITERAL = /"[^"\n]*"|'[^'\n]*'/g;
 
 const JS_ENV = /\bprocess\.env\b|\bDeno\.env\.(?:get|toObject)\b|\bBun\.env\b/;
 const JS_ENV_ASSIGN =
   /^\s*process\.env(?:\.\w+|\["[^"\n]*"\]|\['[^'\n]*'\])\s*=(?!=)/;
+const JS_ENV_DESTRUCTURE = /\{([^{}\n]*)\}\s*=\s*process\b(?![\w$.])/;
+const JS_ENV_KEY = /(?:^|,)\s*env\b/;
 const JS_NET =
   /(?<![\w$.])fetch\(|\bglobalThis\.fetch\(|\bhttps?\.(?:request|get)\(|\bnet\.(?:connect|createConnection)\(|\bXMLHttpRequest\b|\baxios\b/;
 const JS_EXEC = /\b(?:exec|execSync|execFile|execFileSync|spawn|spawnSync)\(/;
@@ -150,32 +180,227 @@ function goInitBodyLines(lines: string[]): boolean[] {
   return inBody;
 }
 
+/**
+ * Per-line views of C-like source (Go, JS/TS), each the same length as the
+ * original line so match offsets carry across: `code` has comments and
+ * string-literal contents blanked; `keep` has only comments blanked.
+ */
+interface MaskedLines {
+  code: string[];
+  keep: string[];
+}
+
+/**
+ * Blank comments and string-literal contents. Block comments and backtick
+ * strings carry across lines. With `interpolate` (JS/TS), backslash escapes
+ * apply inside backticks and `${...}` inside a template stays code.
+ */
+function maskCLike(lines: string[], interpolate: boolean): MaskedLines {
+  const code: string[] = [];
+  const keep: string[] = [];
+  let blockComment = false;
+  // -1 = inside a backtick string; n >= 0 = brace depth inside `${...}`
+  const frames: number[] = [];
+  for (const line of lines) {
+    let c = "";
+    let k = "";
+    let quote = "";
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i] ?? "";
+      const next = line[i + 1] ?? "";
+      const top = frames[frames.length - 1];
+      if (blockComment) {
+        if (ch === "*" && next === "/") {
+          blockComment = false;
+          i++;
+          c += "  ";
+          k += "  ";
+        } else {
+          c += " ";
+          k += " ";
+        }
+        continue;
+      }
+      if (quote || top === -1) {
+        if (ch === "\\" && (quote || interpolate)) {
+          const pair = line.slice(i, i + 2);
+          c += " ".repeat(pair.length);
+          k += pair;
+          i++;
+        } else if (ch === (quote || "`")) {
+          if (quote) quote = "";
+          else frames.pop();
+          c += ch;
+          k += ch;
+        } else if (!quote && interpolate && ch === "$" && next === "{") {
+          frames.push(0);
+          i++;
+          c += "${";
+          k += "${";
+        } else {
+          c += " ";
+          k += ch;
+        }
+        continue;
+      }
+      if (ch === "/" && next === "/") {
+        const rest = " ".repeat(line.length - i);
+        c += rest;
+        k += rest;
+        break;
+      }
+      if (ch === "/" && next === "*") {
+        blockComment = true;
+        i++;
+        c += "  ";
+        k += "  ";
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === "`") frames.push(-1);
+      else if (top !== undefined && top >= 0) {
+        if (ch === "{") frames[frames.length - 1] = top + 1;
+        else if (ch === "}") {
+          if (top === 0) frames.pop();
+          else frames[frames.length - 1] = top - 1;
+        }
+      }
+      c += ch;
+      k += ch;
+    }
+    code.push(c);
+    keep.push(k);
+  }
+  return { code, keep };
+}
+
 function scanGo(content: string): TestStartupHit[] {
   const lines = content.split("\n");
   const inBody = goInitBodyLines(lines);
+  const { code, keep } = maskCLike(lines, false);
   const hits: TestStartupHit[] = [];
-  let inBlockComment = false;
   for (let i = 0; i < lines.length; i++) {
-    const trimmed = (lines[i] ?? "").trim();
-    if (inBlockComment) {
-      if (trimmed.includes("*/")) inBlockComment = false;
-      continue;
-    }
-    if (trimmed.startsWith("/*")) {
-      if (!trimmed.includes("*/")) inBlockComment = true;
-      continue;
-    }
-    if (trimmed.startsWith("//") || !inBody[i]) continue;
+    if (!inBody[i]) continue;
     const line = lines[i] ?? "";
-    if (GO_ENV.test(line)) hits.push(hit(i, "go-init", "environment", line));
-    let network = GO_NET.test(line);
-    if (!network && GO_EXEC.test(line)) {
-      const window = lines.slice(i, i + 3).join(" ");
+    const masked = code[i] ?? "";
+    const kept = keep[i] ?? "";
+    if (GO_ENV.test(masked) || GO_PROC_ENVIRON.test(kept)) {
+      hits.push(hit(i, "go-init", "environment", line));
+    }
+    let network = GO_NET.test(masked);
+    const exec = network ? null : GO_EXEC.exec(masked);
+    if (exec) {
+      const window = [
+        kept.slice(exec.index),
+        keep[i + 1] ?? "",
+        keep[i + 2] ?? "",
+      ].join(" ");
       network = GO_EXEC_TARGET.test(window);
     }
     if (network) hits.push(hit(i, "go-init", "network", line));
   }
   return hits;
+}
+
+interface PythonMaskedLine {
+  code: string;
+  keep: string;
+  /** The triple-quote delimiter left open at the end of the line, or "". */
+  openTriple: string;
+}
+
+const PY_STRING_PREFIX = "rRbBfFuU";
+
+function isWordChar(ch: string): boolean {
+  return (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") ||
+    (ch >= "0" && ch <= "9") || ch === "_";
+}
+
+/**
+ * Blank the `#` comment and string-literal contents of one Python line,
+ * keeping the length. f-string `{...}` interpolations stay code.
+ */
+function maskPython(line: string): PythonMaskedLine {
+  let c = "";
+  let k = "";
+  let quote = "";
+  let fstring = false;
+  let interp = 0;
+  let innerQuote = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i] ?? "";
+    const next = line[i + 1] ?? "";
+    if (quote && interp > 0) {
+      if (innerQuote) {
+        if (ch === "\\") {
+          const pair = line.slice(i, i + 2);
+          c += " ".repeat(pair.length);
+          k += pair;
+          i++;
+          continue;
+        }
+        if (ch === innerQuote) {
+          innerQuote = "";
+          c += ch;
+        } else c += " ";
+        k += ch;
+        continue;
+      }
+      if (ch === '"' || ch === "'") innerQuote = ch;
+      else if (ch === "{") interp++;
+      else if (ch === "}") interp--;
+      c += ch;
+      k += ch;
+      continue;
+    }
+    if (quote) {
+      if (ch === "\\") {
+        const pair = line.slice(i, i + 2);
+        c += " ".repeat(pair.length);
+        k += pair;
+        i++;
+      } else if (line.startsWith(quote, i)) {
+        c += quote;
+        k += quote;
+        i += quote.length - 1;
+        quote = "";
+      } else if (fstring && ch === "{" && next !== "{") {
+        interp = 1;
+        c += ch;
+        k += ch;
+      } else if (fstring && ch === "{") {
+        c += "  ";
+        k += "{{";
+        i++;
+      } else {
+        c += " ";
+        k += ch;
+      }
+      continue;
+    }
+    if (ch === "#") {
+      const rest = " ".repeat(line.length - i);
+      c += rest;
+      k += rest;
+      break;
+    }
+    if (ch === '"' || ch === "'") {
+      const triple = ch.repeat(3);
+      quote = line.startsWith(triple, i) ? triple : ch;
+      let j = i - 1;
+      while (j >= 0 && PY_STRING_PREFIX.includes(line[j] ?? "")) j--;
+      const prefix = line.slice(j + 1, i);
+      fstring = (prefix.includes("f") || prefix.includes("F")) &&
+        (j < 0 || !isWordChar(line[j] ?? ""));
+      c += quote;
+      k += quote;
+      i += quote.length - 1;
+      continue;
+    }
+    c += ch;
+    k += ch;
+  }
+  return { code: c, keep: k, openTriple: quote.length === 3 ? quote : "" };
 }
 
 function scanPython(content: string): TestStartupHit[] {
@@ -203,52 +428,61 @@ function scanPython(content: string): TestStartupHit[] {
         defIndents.push(indent);
       }
     }
-    const stripped = trimmed.replace(PY_STRING_LITERAL, '""');
-    for (const ch of stripped) {
+    const { code, keep, openTriple } = maskPython(line);
+    for (const ch of code) {
       if (ch === "(" || ch === "[" || ch === "{") parenDepth++;
       else if (ch === ")" || ch === "]" || ch === "}") {
         parenDepth = Math.max(0, parenDepth - 1);
-      } else if (ch === "#") break;
+      }
     }
-    for (const delimiter of ['"""', "'''"]) {
-      const parts = trimmed.split(delimiter).length - 1;
-      if (parts % 2 === 1) tripleDelimiter = delimiter;
+    if (openTriple) tripleDelimiter = openTriple;
+    if (defIndents.length > 0) continue;
+    let environment = false;
+    let network = false;
+    let start = 0;
+    while (start <= code.length) {
+      const semicolon = code.indexOf(";", start);
+      const end = semicolon < 0 ? code.length : semicolon;
+      const statement = code.slice(start, end);
+      start = end + 1;
+      if (PY_IMPORT.test(statement.trimStart())) continue;
+      environment ||= PY_ENV.test(statement) || PY_ENV_BARE.test(statement);
+      const subprocess = PY_SUBPROCESS.exec(statement);
+      network ||= PY_NET.test(statement) ||
+        (subprocess !== null &&
+          PY_FETCH_TOOL.test(
+            keep.slice(end - statement.length + subprocess.index, end),
+          ));
     }
-    const insideDef = defIndents.length > 0;
-    if (insideDef || PY_IMPORT.test(trimmed)) continue;
-    if (PY_ENV.test(line)) {
+    if (environment) {
       hits.push(hit(i, "python-import-time", "environment", line));
     }
-    const network = PY_NET.test(line) ||
-      (PY_SUBPROCESS.test(line) && PY_FETCH_TOOL.test(line));
     if (network) hits.push(hit(i, "python-import-time", "network", line));
   }
   return hits;
 }
 
+function readsJsEnvironment(code: string): boolean {
+  if (JS_ENV.test(code)) return true;
+  const destructure = JS_ENV_DESTRUCTURE.exec(code);
+  return destructure !== null && JS_ENV_KEY.test(destructure[1] ?? "");
+}
+
 function scanJs(content: string): TestStartupHit[] {
   const lines = content.split("\n");
+  const { code, keep } = maskCLike(lines, true);
   const hits: TestStartupHit[] = [];
-  let inBlockComment = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    const trimmed = line.trim();
-    if (inBlockComment) {
-      if (trimmed.includes("*/")) inBlockComment = false;
-      continue;
-    }
-    if (trimmed.startsWith("/*")) {
-      if (!trimmed.includes("*/")) inBlockComment = true;
-      continue;
-    }
-    if (trimmed.startsWith("//")) continue;
-    const assignment = JS_ENV_ASSIGN.exec(line);
-    const readable = assignment ? line.slice(assignment[0].length) : line;
-    if (JS_ENV.test(readable)) {
+    const masked = code[i] ?? "";
+    const assignment = JS_ENV_ASSIGN.exec(masked);
+    const readable = assignment ? masked.slice(assignment[0].length) : masked;
+    if (readsJsEnvironment(readable)) {
       hits.push(hit(i, "js-setup-file", "environment", line));
     }
-    const network = JS_NET.test(line) ||
-      (JS_EXEC.test(line) && PY_FETCH_TOOL.test(line));
+    const exec = JS_EXEC.exec(masked);
+    const network = JS_NET.test(masked) ||
+      (exec !== null && PY_FETCH_TOOL.test((keep[i] ?? "").slice(exec.index)));
     if (network) hits.push(hit(i, "js-setup-file", "network", line));
   }
   return hits;

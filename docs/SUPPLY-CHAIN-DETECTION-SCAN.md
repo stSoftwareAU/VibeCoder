@@ -105,7 +105,7 @@ to epic, and are never filed here.
 | ID prefix | Owner | Scope (ecosystems) | Severity | What it detects |
 | --------- | ----- | ------------------ | -------- | --------------- |
 | `SCD-INSTALL-SCRIPT` | this template | Node, Python, Rust | high | A committed install/lifecycle hook whose content shows exfiltration: outbound network call to a non-package host, credential/environment harvesting, or obfuscated execution. |
-| `SCD-TEST-STARTUP` | this template | Node, Python, Go | high | Test start-up code — code that runs automatically when a test binary or package loads (Go `init()` in a `_test.go` file, Python `conftest.py` / test-module import-time statements, JS/TS test setup files) — that reads the environment or makes network calls. |
+| `SCD-TEST-STARTUP` | this template | Node, Python, Go | high | Test start-up code — code that runs automatically when a test binary or package loads (Go `init()` in a `_test.go` file, Python `conftest.py` / test-module import-time statements, JS/TS test setup files) — that makes one of the recognised environment reads or network calls listed below. |
 | `SCD-DEP-CONFUSION` | this template | Node, Python | high / medium | An internal/scoped package name declared without a registry pin binding it to the private registry, so a public package of the same name could shadow it. |
 | `SCD-TYPOSQUAT` | this template | Node, Python, Rust | low / medium | A direct dependency whose name is a small edit-distance variant of a well-known popular package. |
 | `SCD-FLOATING-PIN` | this template | all manifest-based | medium | A direct dependency declared with a mutable resolution (`*`/`latest`/wildcard major/git branch/tarball URL) that lets an attacker's next publish land without review. |
@@ -118,10 +118,18 @@ to epic, and are never filed here.
 | `SCD-ACTIONS-PIN` | **cross-link only** | n/a | n/a | Owned by `github-actions-audit` (#4). |
 | `SCD-POSTURE` | **cross-link only** | n/a | n/a | Readiness/posture gaps owned by `supply-chain-readiness` (#5). |
 
-`SCD-TEST-STARTUP` rule: it fires on an environment read (`os.Getenv`,
-`os.environ`, `process.env`, `Deno.env.get`, ...) or a network call
-(`http.Post`, `requests.post`, `fetch(`, `curl` via `exec`, ...) in start-up
-code, with a cited line. Start-up code is a Go `func init()` body in a
+`SCD-TEST-STARTUP` rule: it fires on one of the recognised environment-read
+forms (Go `os.Getenv` / `os.LookupEnv` / `os.Environ` and
+`/proc/self/environ`; Python `os.environ` / `os.getenv` and a bare
+`getenv(` / `environ[` / `environ.get(`; JS/TS `process.env`,
+`const { env } = process`, `Deno.env.get`, `Bun.env`) or recognised
+network-call forms (`http.Post`, `net.Dial`, `requests.post`, `urlopen(`,
+`socket.`, `fetch(`, `axios`, `curl` / `wget` via `exec` / `subprocess`, and
+the rest listed in the scanner) in start-up code, with a cited line. The list
+is the definition, not "any environment access". Comments and
+string-literal contents do not count; JS `${...}` and Python f-string
+`{...}` interpolations do, and a Python line is judged per `;`-separated
+statement. Start-up code is a Go `func init()` body in a
 `_test.go` file; Python module-level statements (including top-level
 `if` / `try` / `with` / `for` bodies, but not `def` / `class` bodies) in
 `conftest.py`, `test_*.py` or `*_test.py`; and the whole of a JS/TS test

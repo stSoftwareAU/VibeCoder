@@ -28,7 +28,7 @@ export function unquote(value: string): string {
 }
 
 /** `${{ secrets.X }}` / `${{ secrets['X'] }}` reference. */
-export const SECRETS_EXPR = /\$\{\{\s*secrets[.[]/;
+const SECRETS_EXPR = /\$\{\{\s*secrets[.[]/;
 export const TOJSON_SECRETS = /\btojson\(\s*secrets\s*\)/i;
 const TOJSON_ENV = /\btojson\(\s*env\s*\)/i;
 /** `$VAR`, `${VAR`, `$env:VAR` — group 1 is the variable name. */
@@ -39,7 +39,7 @@ const VAR_SLICE =
 /** Encoding command words, matched as whole words in a command. */
 const ENCODER_WORD =
   /(?:^|[\s|;&(`])(base64|basenc|xxd|od|hexdump|rev|fold)(?=$|[\s|;&)`])/;
-export const CUT_CHARS = /(?:^|[\s|;&(`])cut\s+-[A-Za-z]{0,4}c/;
+const CUT_CHARS = /(?:^|[\s|;&(`])cut\s+-[A-Za-z]{0,4}c/;
 
 const ENV_BARE = /(?:^|\|)\s*(?:env|set)\s*(?=$|[|>])/;
 const PRINTENV = /(?:^|\|)\s*printenv(?=$|[\s|>])/;
@@ -117,7 +117,11 @@ function slicesSecretVar(
 
 /**
  * For shell text, the encoding name when one command (pipeline) both
- * references a secret and applies an encoding/obfuscation; otherwise null.
+ * references a secret (`${{ secrets.X }}`, `toJSON(secrets)` or a var in
+ * `secretVars`) and applies one of `base64`, `basenc`, `xxd`, `od`,
+ * `hexdump`, `rev`, `fold` (returned as that word) or `cut -c` (returned as
+ * `"cut -c"`); or `"slice"` when a var in `secretVars` is bash-sliced
+ * (`${VAR:N}`, `${VAR:N:M}`, `${VAR: -N}`). Otherwise null.
  */
 export function encodedSecretCommand(
   text: string,
@@ -171,8 +175,9 @@ export function secretWrittenFiles(
 
 /**
  * Reason when an `actions/upload-artifact` `path:` value (possibly a
- * multi-line list) includes `GITHUB_ENV` or a file a prior step wrote
- * secrets into; otherwise null.
+ * multi-line list; `!` exclusion lines are ignored) includes `GITHUB_ENV` or
+ * one of `writtenFiles` — files a prior step wrote a secret, serialised
+ * `secrets`/`env` context or an environment dump into; otherwise null.
  */
 export function envDataUploadReason(
   pathText: string,

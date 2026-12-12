@@ -11,8 +11,10 @@
  *
  *   - `encoded-secret-output` — a shell command that references a secret
  *     (`${{ secrets.X }}`, `toJSON(secrets)`, or an env var bound to a secret
- *     at workflow, job or step level) AND applies `base64`, `basenc`, `xxd`,
- *     `od`, `hexdump`, `rev`, `fold`, `cut -c`, or bash slicing `${VAR:N:M}`.
+ *     at workflow, job or step level) AND, in the same command or pipeline,
+ *     applies `base64`, `basenc`, `xxd`, `od`, `hexdump`, `rev`, `fold` or
+ *     `cut -c`; or bash-slices an env var bound to a secret (`${VAR:N}`,
+ *     `${VAR:N:M}`, `${VAR: -N}`).
  *   - `secrets-serialised` — `toJSON(secrets)` anywhere in a step.
  *   - `env-artifact-upload` — an `actions/upload-artifact` step whose `path`
  *     includes `$GITHUB_ENV`, or a file an EARLIER step of the same job wrote
@@ -22,9 +24,10 @@
  * Stable id is `BP-SECRET-EXFIL-<workflow-basename>` — one finding per
  * workflow file, severity `high`, mirroring `artifact_upload_scanner.ts`
  * (same live-step selection, in-source `best-practice-ignore` markers and
- * dedup). A workflow whose YAML cannot be parsed but which mentions secrets
- * is reported as not checked (an `unparsed` item) rather than treated as
- * clean.
+ * dedup). Every workflow whose YAML cannot be parsed (`parsed === null`)
+ * fails closed: it yields a single `unparsed` item, meaning check 27 could
+ * not be run on the file, and its finding asks for the YAML to be fixed
+ * rather than claiming a secret was exposed.
  *
  * The pure shell-text helpers (`encodedSecretCommand`, `secretWrittenFiles`,
  * `envDataUploadReason`) live in `secret_exposure_text.ts`, which imports no
@@ -50,7 +53,6 @@ import {
   encodedSecretCommand,
   encoderLineRe,
   envDataUploadReason,
-  SECRETS_EXPR,
   secretWrittenFiles,
   TOJSON_SECRETS,
 } from "./secret_exposure_text.ts";
@@ -169,8 +171,9 @@ function claimLine(
 }
 
 /**
- * Scan every workflow file for the three secret-exfiltration forms and
- * return one finding per offending file, sorted by id.
+ * Scan every workflow file for the three secret-exfiltration forms (plus an
+ * `unparsed` item for YAML that does not parse) and return one finding per
+ * offending file, sorted by id.
  */
 export function scanSecretExfiltration(
   files: readonly WorkflowFile[],
@@ -187,22 +190,18 @@ export function scanSecretExfiltration(
     const rawLines = file.rawText.split("\n");
     const claimed = new Set<number>();
 
-    if (!isRecord(file.parsed)) {
-      // Unparseable YAML is reported as not checked, never as clean.
-      if (
-        file.parsed === null &&
-        (SECRETS_EXPR.test(file.rawText) || /\bsecrets\./.test(file.rawText))
-      ) {
-        items.push({
-          job: "unparsed",
-          stepIndex: 0,
-          line: 1,
-          kind: "unparsed",
-          detail: "YAML could not be parsed, so secret exfiltration was not " +
-            "checked",
-        });
-      }
-    } else if (isRecord(file.parsed.jobs)) {
+    if (file.parsed === null) {
+      // Unparseable YAML fails closed: always reported as not checked, never
+      // treated as clean.
+      items.push({
+        job: "unparsed",
+        stepIndex: 0,
+        line: 1,
+        kind: "unparsed",
+        detail: "YAML could not be parsed, so secret exfiltration was not " +
+          "checked",
+      });
+    } else if (isRecord(file.parsed) && isRecord(file.parsed.jobs)) {
       for (const [jobName, jobValue] of Object.entries(file.parsed.jobs)) {
         if (!isRecord(jobValue) || !Array.isArray(jobValue.steps)) continue;
         const written = new Set<string>();
@@ -268,11 +267,50 @@ export function scanSecretExfiltration(
   return findings;
 }
 
+/**
+ * Finding for a workflow whose YAML could not be parsed: it says check 27
+ * could not be run and asks for the YAML to be fixed. It makes no claim that
+ * a secret was exposed and gives no rotation advice.
+ */
+function buildUnparsedFinding(
+  file: WorkflowFile,
+  id: string,
+  items: readonly SecretExfiltrationItem[],
+): SecretExfiltrationFinding {
+  return {
+    findingId: id,
+    workflowPath: file.path,
+    items,
+    severity: "high",
+    title: `🔴 Workflow could not be parsed, so the secret-exfiltration ` +
+      `check could not be run (\`${file.path}\`)`,
+    file: file.path,
+    lines: 1,
+    whyItMatters:
+      `\`${file.path}\` is not valid YAML, so audit check 27 (secrets ` +
+      "dumped to logs, outputs or uploaded artefacts) could not be run on " +
+      "it. The file has not been shown to be safe: until it parses, any " +
+      "encoded secret output, `toJSON(secrets)` dump or secret-bearing " +
+      "artefact upload in it goes unchecked.",
+    suggestedFix:
+      "Fix the YAML syntax so the workflow parses (for example with " +
+      "`actionlint` or a YAML linter); the next audit will then run check 27 " +
+      "on it. If the file is intentionally not a workflow, suppress it with " +
+      `an in-source \`# best-practice-ignore: ${id} — <reason>\` comment.`,
+    evidence: items
+      .map((i) => `\`${file.path}\`:${i.line} — ${i.kind}: ${i.detail}`)
+      .join("\n"),
+  };
+}
+
 function buildFinding(
   file: WorkflowFile,
   id: string,
   items: readonly SecretExfiltrationItem[],
 ): SecretExfiltrationFinding {
+  if (items.every((i) => i.kind === "unparsed")) {
+    return buildUnparsedFinding(file, id, items);
+  }
   const count = items.length;
   const list = items
     .map((i) =>

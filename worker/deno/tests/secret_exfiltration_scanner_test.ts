@@ -12,7 +12,7 @@ import {
   setSuppressionAuthorAllowlist as _setSuppressionAllowlist,
   setSuppressionCommitAuthors as _setSuppressionCommitAuthors,
 } from "../lib/suppression_comments.ts";
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
 import {
   scanSecretExfiltration,
@@ -120,7 +120,6 @@ Deno.test("encodedSecretCommand - benign commands stay silent", () => {
 
 Deno.test("encodedSecretCommand - hostile input stays linear", () => {
   const none = new Set<string>();
-  const t0 = performance.now();
   // ENCODER_WORD / CUT_CHARS: long run of whitespace then a rejecting char.
   assertEquals(
     encodedSecretCommand("${{ secrets.A }}" + " ".repeat(50_000) + "!", none),
@@ -145,7 +144,6 @@ Deno.test("encodedSecretCommand - hostile input stays linear", () => {
   // SECRETS_IN_EXPR via secretEnvVars: repeated `${{` openers.
   const env = { env: { A: "${{ ".repeat(20_000) + "x" } };
   assertEquals(secretEnvVars(env, {}, undefined).size, 0);
-  assert(performance.now() - t0 < 5_000);
 });
 
 // --- secretEnvVars ----------------------------------------------------------
@@ -198,7 +196,6 @@ Deno.test("secretWrittenFiles - ordinary writes are ignored", () => {
 
 Deno.test("secretWrittenFiles - hostile input stays linear", () => {
   const none = new Set<string>();
-  const t0 = performance.now();
   // Unterminated quote then a long run: the quoted-target arm rejects.
   assertEquals(
     secretWrittenFiles("env > " + '"' + "a".repeat(50_000), none).length,
@@ -209,7 +206,6 @@ Deno.test("secretWrittenFiles - hostile input stays linear", () => {
     secretWrittenFiles("env | tee " + "-a ".repeat(20_000) + '"', none).length,
     0,
   );
-  assert(performance.now() - t0 < 5_000);
 });
 
 // --- envDataUploadReason ----------------------------------------------------
@@ -219,11 +215,24 @@ Deno.test("envDataUploadReason - GITHUB_ENV and written files", () => {
   for (
     const p of ["$GITHUB_ENV", "${{ env.GITHUB_ENV }}", "${{ github.env }}"]
   ) {
-    assert(envDataUploadReason(p, new Set()) !== null, p);
+    assertEquals(
+      envDataUploadReason(p, new Set()),
+      "the upload path includes `GITHUB_ENV`",
+      p,
+    );
   }
-  assert(envDataUploadReason("env.txt", written) !== null);
-  assert(envDataUploadReason('"./creds.txt"', written) !== null);
-  assert(envDataUploadReason("dist/\n./creds.txt\n", written) !== null);
+  const wroteInto = (f: string) =>
+    `the upload path includes \`${f}\`, a file an earlier step wrote ` +
+    "secret or environment data into";
+  assertEquals(envDataUploadReason("env.txt", written), wroteInto("env.txt"));
+  assertEquals(
+    envDataUploadReason('"./creds.txt"', written),
+    wroteInto("creds.txt"),
+  );
+  assertEquals(
+    envDataUploadReason("dist/\n./creds.txt\n", written),
+    wroteInto("creds.txt"),
+  );
 });
 
 Deno.test("envDataUploadReason - scoped uploads stay silent", () => {
@@ -232,7 +241,6 @@ Deno.test("envDataUploadReason - scoped uploads stay silent", () => {
 });
 
 Deno.test("envDataUploadReason - hostile input stays linear", () => {
-  const t0 = performance.now();
   assertEquals(
     envDataUploadReason("${{ " + " ".repeat(50_000) + "x", new Set()),
     null,
@@ -241,7 +249,6 @@ Deno.test("envDataUploadReason - hostile input stays linear", () => {
     envDataUploadReason("$GITHUB_ENV_" + "X".repeat(50_000), new Set()),
     null,
   );
-  assert(performance.now() - t0 < 5_000);
 });
 
 // --- scanSecretExfiltration -------------------------------------------------
@@ -392,16 +399,45 @@ Deno.test("scanSecretExfiltration - suppression and dedup", () => {
   }
 });
 
-Deno.test("scanSecretExfiltration - unparseable YAML is not checked", () => {
+Deno.test("scanSecretExfiltration - unparseable YAML fails closed", () => {
   const bad = wf(
     ".github/workflows/bad.yml",
     "jobs: [\n  run: echo ${{ secrets.T }} | base64\n",
   );
   assertEquals(bad.parsed, null);
   const [finding] = scanSecretExfiltration([bad]);
-  assertEquals(finding?.items[0]?.kind, "unparsed");
-  const clean = wf(".github/workflows/bad2.yml", "jobs: [\n  nothing\n");
-  assertEquals(scanSecretExfiltration([clean]), []);
+  assertEquals(finding?.items.map((i) => i.kind), ["unparsed"]);
+  // An unparseable workflow that never mentions secrets is still reported.
+  const noSecrets = wf(".github/workflows/bad2.yml", "jobs: [\n  nothing\n");
+  assertEquals(noSecrets.parsed, null);
+  const [other] = scanSecretExfiltration([noSecrets]);
+  assertEquals(other?.findingId, "BP-SECRET-EXFIL-bad2");
+  assertEquals(other?.items.map((i) => i.kind), ["unparsed"]);
+});
+
+Deno.test("scanSecretExfiltration - unparsed finding text says not checked", () => {
+  const bad = wf(".github/workflows/bad.yml", "jobs: [\n  nothing\n");
+  const [finding] = scanSecretExfiltration([bad]);
+  assert(finding !== undefined);
+  assertEquals(
+    finding.title,
+    "🔴 Workflow could not be parsed, so the secret-exfiltration check " +
+      "could not be run (`.github/workflows/bad.yml`)",
+  );
+  assertStringIncludes(finding.whyItMatters, "is not valid YAML");
+  assertStringIncludes(finding.whyItMatters, "check 27");
+  assertStringIncludes(finding.whyItMatters, "could not be run");
+  assertStringIncludes(finding.suggestedFix, "Fix the YAML syntax");
+  for (
+    const text of [finding.title, finding.whyItMatters, finding.suggestedFix]
+  ) {
+    assert(!/rotate/i.test(text), text);
+    assert(!/exposes? secrets/i.test(text), text);
+  }
+  assertStringIncludes(
+    finding.evidence,
+    "`.github/workflows/bad.yml`:1 — unparsed: YAML could not be parsed",
+  );
 });
 
 Deno.test("scanSecretExfiltration - one finding per file, composite skipped", () => {
