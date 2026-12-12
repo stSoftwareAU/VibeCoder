@@ -3601,14 +3601,19 @@ matter. `checkDeliveredFixes` compares the merged tree with what the trusted
 base tip changed since the branch's merge base with it (the
 "delivered fixes"). Prose, lockfiles and `docs/` are not checked. Issue #5691.
 
-- **`restores-obsolete-value`**: a numeric value of three or more digits
-  (`30_840`, `30,840` and `30840` are the same value) that the fix removed from
-  a delivered file and that the fix file's own text at the base tip no longer
-  contains, re-added by the result in a non-excluded file. Comment-only lines
+- **`restores-obsolete-value`**: a numeric value of three or more integer
+  digits (`30_840`, `30,840` and `30840` are the same value), with a decimal
+  fraction read as part of the same value: `331.67` and `331.20` are different
+  values, `340.10` and `340.1` are the same, and a dotted run such as
+  `192.168.1.1` is not a number (Issue #5880). The value is the one the fix
+  removed from a delivered file and that the fix file's own text at the base
+  tip no longer contains, re-added by the result in a non-excluded file.
+  Comment-only lines
   are excluded: a line starting `//`, `/*`, `*` (but not `* 30_840;`, a numeric
   continuation), `# ` or a shebang `#!/`, `-- ` or `<!--`; `--flag`, `#field`,
-  `#[attr]` and `#![attr]` are code. Values of at least five digits with at
-  least four significant digits (excluding trailing zeroes) are distinctive;
+  `#[attr]` and `#![attr]` are code. Values of at least five digits, counting
+  a decimal fraction's digits, with at least four significant digits
+  (excluding trailing zeroes) are distinctive (Issue #5880);
   other values require the same file, a restored line, or a shared identifier
   directly bound to or compared with the value (`name = 502`,
   `name: Type = 502`, `name === 502`, or a quoted JSON key `"name": 502`; a
