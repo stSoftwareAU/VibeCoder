@@ -6,10 +6,11 @@ The agent's per-run write token now follows the run's role. Before this change
 every run got `contents`, `pull_requests`, `issues` and `workflows` write. That
 included runs whose prompts forbid branches, commits and pull requests.
 
-- **Discussion roles** (`question`, `planning`, `grill_me`) now get `issues:
-  write` only. `contents`, `pull_requests`, `metadata`, `actions`, `checks` and
-  `statuses` are read, and there is no `workflows`. Such a run cannot push,
-  edit a workflow or open a pull request.
+- **Discussion roles** (`question`, `planning`, `grill_me`) now get
+  `issues:
+  write` only. `contents`, `pull_requests`, `metadata`, `actions`,
+  `checks` and `statuses` are read, and there is no `workflows`. Such a run
+  cannot push, edit a workflow or open a pull request.
 - **Every other phase** keeps the issue-role ceiling, the only one with
   `workflows: write`.
 
@@ -20,12 +21,11 @@ grants wider than the role allows is refused and revoked. Part of #5879.
 
 ### Intent and Rationale
 
-- The owner asked for "the minimum permissions required by the trusted role"
-  and "`workflows: write` only where the role permits workflow edits". Three
-  runner phases have prompts that forbid branches, commits and pull requests
+- The owner asked for "the minimum permissions required by the trusted role" and
+  "`workflows: write` only where the role permits workflow edits". Three runner
+  phases have prompts that forbid branches, commits and pull requests
   (`prompts/question/prompt.md:38`, `prompts/planning/prompt.md:14`,
-  `prompts/grill-me/prompt.md:10`), so they need no push or workflow
-  permission.
+  `prompts/grill-me/prompt.md:10`), so they need no push or workflow permission.
 - One owner decides the rule: `agentWriteCeilingForPhase` in
   `worker/deno/lib/agent_run_credential.ts`. `provisionAgentGhCredential` passes
   its result to the write minter (the request) and to `startRunCredential` (the
@@ -76,8 +76,8 @@ flowchart LR
   - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::the write mint follows the run's role: a question run gets no workflows or push permission, an execute run keeps workflows: write (Issue #5879)`
   - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential asks for the discussion ceiling for every discussion phase (question, planning, grill_me) and the issue-role ceiling otherwise (Issue #5879)`
   - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a discussion-phase launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`
-  - All three were observed failing against main's `agent_run_credential.ts`
-    and `claude_runner.ts`. The question-phase mint asked for `contents: write`,
+  - All three were observed failing against main's `agent_run_credential.ts` and
+    `claude_runner.ts`. The question-phase mint asked for `contents: write`,
     `pull_requests: write` and `workflows: write`, and the wide token was
     provisioned instead of refused. All three pass at the head.
 - **Original trigger closed.** A question, planning or grill-me run's write
@@ -107,8 +107,8 @@ flowchart LR
   outstanding:
   - The staged `hosts.yml` and the App key are readable by the agent's uid
     (R11).
-  - Phases outside the three discussion roles (`clarification`,
-    `security_scan`, the idle scans and others) still get `workflows: write`.
+  - Phases outside the three discussion roles (`clarification`, `security_scan`,
+    the idle scans and others) still get `workflows: write`.
   - Default-branch protection of the target repository is not set by this code.
   - The 403 for a push to another repository comes from the fixture only.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
@@ -133,18 +133,18 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Every changed call site needs a test that goes red without
-  it: the verification ceiling for a discussion role was untested — evidence:
-  `worker/deno/lib/agent_run_credential.ts:1162` — reason: fixed in this diff.
-  A new test drives a question-phase launch whose minted token carries
+- **violation** — Every changed call site needs a test that goes red without it:
+  the verification ceiling for a discussion role was untested — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1162` — reason: fixed in this diff. A
+  new test drives a question-phase launch whose minted token carries
   `contents: write` or `workflows: write`, asserts the
   `[AGENT_GH_TOKEN_MINT_FAILED]` refusal and the revocation, and includes
   allowed controls.
 - **violation** — Every outcome of a branch you add needs a test: `planning` and
   `grill_me` were untested — evidence:
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts:494` — reason:
-  fixed in this diff. A new test drives every discussion phase, `execute` and
-  no phase through production provisioning.
+  fixed in this diff. A new test drives every discussion phase, `execute` and no
+  phase through production provisioning.
 - **violation** — The PR summary contradicted the diff (it still listed
   `workflows: write` as ungated) — evidence:
   `docs/archive/pr-summaries/pr-summary-5879.md:101` — reason: fixed in this
@@ -172,8 +172,8 @@ flowchart LR
     covers the runner wiring.
   - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential asks for the discussion ceiling for every discussion phase (question, planning, grill_me) and the issue-role ceiling otherwise (Issue #5879)`.
   - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a discussion-phase launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`.
-    It includes a provisioned control with the exact discussion permissions,
-    and the same wide token provisioned for `execute`.
+    It includes a provisioned control with the exact discussion permissions, and
+    the same wide token provisioned for `execute`.
 - Existing tests edited:
   - `phase: undefined,` was added to the 8 existing `provisionAgentGhCredential`
     calls, now that the field is required. They are in
@@ -182,8 +182,8 @@ flowchart LR
     `worker/deno/tests/credential_isolation_5849_test.ts`.
   - No assertion changed. An undefined phase keeps the issue-role ceiling, so
     each test still reaches the path it pins.
-- The three new tests failed against main's production files, as described
-  under Evidence.
+- The three new tests failed against main's production files, as described under
+  Evidence.
 - At the head, the credential test files passed (36 passed, 0 failed) on
   `deno task test:unit tests/agent_run_credential_5879_test.ts tests/agent_run_credential_spawn_5879_test.ts`.
 - `./quality.sh`: passed on the final code (`deno tests`, `deno lint`,
