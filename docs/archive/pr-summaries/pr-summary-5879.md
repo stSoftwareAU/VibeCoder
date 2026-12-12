@@ -5,8 +5,8 @@
 Two more agent phases now get the discussion write ceiling: the security scan
 (`security_scan`) and the clarity assessment (`clarification`). Neither pushes,
 edits a workflow or opens a pull request. Until now their per-run write token
-carried the issue-role ceiling, with `contents`, `pull_requests` and
-`workflows` write.
+carried the issue-role ceiling, with `contents`, `pull_requests` and `workflows`
+write.
 
 They now get `issues: write`, with `contents`, `pull_requests`, `metadata`,
 `actions`, `checks` and `statuses` read and no `workflows`. A token GitHub
@@ -17,11 +17,10 @@ discussion phases. Part of #5879.
 
 ### Intent and Rationale
 
-- The owner asked for "the minimum permissions required by the trusted role"
-  and "`workflows: write` only where the role permits workflow edits". The last
-  increment capped `question`, `planning` and `grill_me`. Its summary listed
-  the security scan and clarification as phases that still got
-  `workflows: write`.
+- The owner asked for "the minimum permissions required by the trusted role" and
+  "`workflows: write` only where the role permits workflow edits". The last
+  increment capped `question`, `planning` and `grill_me`. Its summary listed the
+  security scan and clarification as phases that still got `workflows: write`.
 - The security scan's prompt is read-only ("No `git add`, `git commit`, or
   `git push`", `prompts/security_scan/prompt.md:68`). It runs with Write, Edit,
   MultiEdit and NotebookEdit disabled (`SECURITY_SCAN_DISALLOWED_TOOLS`,
@@ -35,14 +34,14 @@ discussion phases. Part of #5879.
 
 - The rule still has one owner: `DISCUSSION_PHASES` and
   `agentWriteCeilingForPhase` in `worker/deno/lib/agent_run_credential.ts`. The
-  same ceiling is used for the mint request and to verify every token, first
-  and refreshed.
+  same ceiling is used for the mint request and to verify every token, first and
+  refreshed.
 - It stays a short list of no-push phases, not a list of workflow-editing
   phases. An unknown or missing phase keeps the issue-role ceiling, so an
   authorised workflow push in a phase nobody has classified is never refused.
   Only phases confirmed from code and prompt to never push were added.
-- Bash stays enabled for the security scan, so the push restriction rests on
-  the token ceiling (GitHub refuses the push), not on disabling tools.
+- Bash stays enabled for the security scan, so the push restriction rests on the
+  token ceiling (GitHub refuses the push), not on disabling tools.
 
 ### Undiscoverable Facts
 
@@ -130,10 +129,11 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A Code Change Owes a Docs Change: the `AGENT_ISSUE_ROLE_PERMISSIONS`
-  doc comment still said "every role except the discussion roles" — evidence:
-  `worker/deno/lib/agent_run_credential.ts:80` — reason: fixed in this diff; it
-  now says every runner phase not in `DISCUSSION_PHASES`.
+- **violation** — A Code Change Owes a Docs Change: the
+  `AGENT_ISSUE_ROLE_PERMISSIONS` doc comment still said "every role except the
+  discussion roles" — evidence: `worker/deno/lib/agent_run_credential.ts:80` —
+  reason: fixed in this diff; it now says every runner phase not in
+  `DISCUSSION_PHASES`.
 - **violation** — PR summary contradicted the diff (it still said the security
   scan and clarification keep `workflows: write`) — evidence:
   `docs/archive/pr-summaries/pr-summary-5879.md:110` — reason: fixed in this
@@ -159,22 +159,22 @@ flowchart LR
 
 - Added (no existing test or assertion edited):
   - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a security-scan or clarification run gets the discussion ceiling: no workflows or push permission (Issue #5879)`.
-    It goes through the real `runClaudeWithTimeout` against a fake GitHub
-    token endpoint. It asserts the exact discussion permission set for both
-    phases, and has an `execute` control that keeps `workflows` and `contents`
-    write.
+    It goes through the real `runClaudeWithTimeout` against a fake GitHub token
+    endpoint. It asserts the exact discussion permission set for both phases,
+    and has an `execute` control that keeps `workflows` and `contents` write.
   - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a security-scan or clarification launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`.
     For each phase:
     - A `contents: write` token and a `workflows: write` token are each refused
-      with `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and the cause text, with
-      no token in the reason, and are revoked.
+      with `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and the cause text, with no
+      token in the reason, and are revoked.
     - A control token with exactly the discussion permissions is provisioned.
 - Red against the unchanged lib, then green at the head, as stated under
   Evidence. At the head,
   `deno task test:unit tests/agent_run_credential_5879_test.ts tests/agent_run_credential_spawn_5879_test.ts`
   passed (38 passed, 0 failed).
-- The runner call sites `security_scanner.ts:439` and `clarity_assessment.ts:459`
-  are unchanged; the new tests pass the phase literals directly.
+- The runner call sites `security_scanner.ts:439` and
+  `clarity_assessment.ts:459` are unchanged; the new tests pass the phase
+  literals directly.
 - `./quality.sh < /dev/null` passed on 2c7142e85 (deno tests, lint, type check,
   fmt, semgrep, markdownlint, gitleaks and the rest). Config integration and
   checkov were skipped by the gate because their tools are not installed here.
@@ -184,9 +184,9 @@ flowchart LR
 
 Not done or not checked:
 
-- The staged `hosts.yml` remains readable by the agent's uid. Closing that
-  needs the coding agent to run under a separate account, which this
-  increment does not attempt.
+- The staged `hosts.yml` remains readable by the agent's uid. Closing that needs
+  the coding agent to run under a separate account, which this increment does
+  not attempt.
 - `workflows: write` is still granted to every phase outside the five no-push
   phases.
 - The default-branch protection check at launch is not implemented. The setup
