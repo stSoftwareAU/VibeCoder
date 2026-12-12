@@ -37,10 +37,15 @@ line 1 is now read with that missing context in mind. Closes #5688.
   line (uncorroborated closer), or to the first raw `*/`, or the end of the hunk
   when there is none (a `* …` first line with no stray closer). Code after that
   closer is still judged as before. `add` and `note` route any verdict on a line
-  in that region to a `comment` note.
+  in that region to a `comment` note, carrying the rule it downgrades; when the
+  note cannot be recorded (already noted, or the note cap is full), the verdict
+  is reported as the finding it would have been, so a real dummy test is never
+  dropped silently.
 - `DummyTestNote.kind` gains `comment`, with its own checklist text and a
   preamble clause. The `unseen` text ("asserts nothing the diff shows") would be
-  false for a line that may not be a test at all.
+  false for a line that may not be a test at all. A `comment` note that
+  downgrades a specific rule keeps the rule's requirement in its item text, so
+  an ignored or success-only test cannot read as `met`.
 - A hunk that starts inside a comment with no `*` prefix and no closer in view
   is still read as code. This corner is marked `SIMPLE-ON-PURPOSE` in
   `maskHunk`, and the docs bullet scopes the claim to `* …` lines.
