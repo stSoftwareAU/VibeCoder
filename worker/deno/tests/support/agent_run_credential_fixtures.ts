@@ -113,6 +113,19 @@ export const INSTALLATION_ID = "7";
 /** The account that owns the synthetic repositories. */
 export const OWNER = "acme";
 const API = "https://api.github.com";
+
+/**
+ * A stable positive integer standing in for a synthetic repository's immutable
+ * ID (Issue #5879), so every mint that reaches `fullName` reports the same ID.
+ */
+export function repositoryIdFor(fullName: string): number {
+  let hash = 0;
+  for (const ch of fullName) {
+    hash = (hash * 31 + ch.charCodeAt(0)) % 2_000_000_011;
+  }
+  return hash + 1;
+}
+
 export const INSTALLATION_URL = `${API}/app/installations/${INSTALLATION_ID}`;
 export const TOKENS_URL = `${INSTALLATION_URL}/access_tokens`;
 export const REVOKE_URL = `${API}/installation/token`;
@@ -338,7 +351,10 @@ export class FakeGitHub {
       // An installation-wide mint reports no repository list at all; only a
       // narrowed mint carries `repositories`, exactly as GitHub answers it.
       if (narrowed !== undefined || this.narrowReadToken) {
-        answer.repositories = fullNames.map((full_name) => ({ full_name }));
+        answer.repositories = fullNames.map((full_name) => ({
+          id: repositoryIdFor(full_name),
+          full_name,
+        }));
       }
       return json(201, answer);
     }

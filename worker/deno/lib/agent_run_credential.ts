@@ -35,8 +35,9 @@
  * push.
  *
  * Fail closed. A token that is wider than requested (a repository the write
- * token did not ask for, a read token that was narrowed to a repository list,
- * or a permission above its ceiling) is never written, and it is revoked.
+ * token did not ask for, or one whose immutable ID is not the run's first, a
+ * read token that was narrowed to a repository list, or a permission above its
+ * ceiling) is never written, and it is revoked.
  * When refresh keeps failing, the still-valid tokens stay until they expire
  * and their files are then removed. The worker does not give up there: it
  * starts another refresh series 5 minutes after each failed one, and a
@@ -195,6 +196,8 @@ export interface MintedRunToken {
   expiresAt: Date;
   permissions?: Record<string, string>;
   repositories?: string[];
+  /** The immutable IDs GitHub reports for the repositories above (Issue #5879). */
+  repositoryIds?: number[];
 }
 
 /** Permission levels in ascending order of reach (Issue #5879). */
@@ -333,8 +336,10 @@ export function capRolePermissions(
  * reported repositories do not match the scope the mint asked for: exactly the
  * requested repository for the write token, and no repository list at all for
  * the installation-wide read token (GitHub reports none for a token minted
- * without `repositories`, so any list means the token was narrowed). The error
- * never contains the token.
+ * without `repositories`, so any list means the token was narrowed). The
+ * write token must also report the immutable ID of its one repository, and
+ * that ID must be `repositoryId` when the run already has one (Issue #5879).
+ * The error never contains the token.
  */
 export function verifyRunToken(
   minted: MintedRunToken,
@@ -343,6 +348,8 @@ export function verifyRunToken(
     ceiling: Readonly<Record<string, string>>;
     scope: "repository" | "installation";
     nowMs: number;
+    /** The pinned ID of the run's first accepted write token (Issue #5879). */
+    repositoryId?: number;
   },
 ): void {
   if (!(minted.expiresAt.getTime() > opts.nowMs)) {
@@ -395,6 +402,21 @@ export function verifyRunToken(
       `The agent token reaches ${described}, not exactly ${opts.repository}; refusing it`,
     );
   }
+  // Issue #5879: a name can be re-created or renamed onto another repository,
+  // so the immutable ID GitHub reports is what pins the repository.
+  const reachedIds = minted.repositoryIds;
+  if (reachedIds === undefined || reachedIds.length !== 1) {
+    throw new Error(
+      `GitHub did not report the immutable ID of the repository the agent token reaches; cannot confirm it is ${opts.repository}`,
+    );
+  }
+  if (opts.repositoryId !== undefined && reachedIds[0] !== opts.repositoryId) {
+    throw new Error(
+      `The agent token reaches ${opts.repository} with repository ID ${
+        reachedIds[0]
+      }, not the ID ${opts.repositoryId} this run was first issued for; refusing it`,
+    );
+  }
 }
 
 /** Write the token atomically: a 0600 temporary file, then a rename. */
@@ -440,6 +462,8 @@ export class RunCredential {
   readonly #issued: string[] = [];
   /** Write-token permissions of the first accepted token: the ceiling for every later one. */
   #firstGranted: Readonly<Record<string, string>> | undefined;
+  /** Immutable repository ID of the first accepted write token (Issue #5879). */
+  #repositoryId: number | undefined;
   /** Read-token permissions of the first accepted read token, likewise. */
   #firstGrantedRead: Readonly<Record<string, string>> | undefined;
   #current:
@@ -582,6 +606,7 @@ export class RunCredential {
         ceiling: this.#firstGranted ?? this.#ceiling,
         scope: "repository",
         nowMs: this.#clock.now(),
+        repositoryId: this.#repositoryId,
       });
       verifyRunToken(readMinted, {
         repository: this.#repository,
@@ -622,6 +647,9 @@ export class RunCredential {
         read: { token: read.token, expiresAt: read.expiresAt },
       };
       this.#firstGranted ??= { ...write.permissions };
+      // A refresh must reach the same repository, not a repository later created
+      // or renamed into the same name, so the first token's ID is kept.
+      this.#repositoryId ??= write.repositoryIds?.[0];
       this.#firstGrantedRead ??= { ...read.permissions };
       this.#issued.push(write.token, read.token);
       this.#clearRemoval();
@@ -1009,6 +1037,9 @@ export function productionRunTokenMinter(cfg: {
       expiresAt: minted.expiresAt,
       permissions: minted.permissions,
       repositories: minted.repositories,
+      ...(minted.repositoryIds === undefined
+        ? {}
+        : { repositoryIds: minted.repositoryIds }),
     };
   };
 }
@@ -1042,6 +1073,9 @@ export function productionRunReadTokenMinter(cfg: {
       expiresAt: minted.expiresAt,
       permissions: minted.permissions,
       repositories: minted.repositories,
+      ...(minted.repositoryIds === undefined
+        ? {}
+        : { repositoryIds: minted.repositoryIds }),
     };
   };
 }
