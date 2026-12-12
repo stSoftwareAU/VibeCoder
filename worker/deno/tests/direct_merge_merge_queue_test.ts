@@ -20,7 +20,11 @@ const FLEET = ["VibeCoderST", "stservice"];
 /** Approving review from outside the fleet — the Ockham#116 shape. */
 const outsideApproval = {
   fetchReviewsFn: () =>
-    Promise.resolve([{ author: "nleck", state: "APPROVED" as const }]),
+    Promise.resolve([{
+      author: "nleck",
+      state: "APPROVED" as const,
+      commitOid: HEAD_SHA,
+    }]),
 };
 
 /** Counts gate calls; the PRs here are green, so the gate would allow them. */
@@ -29,7 +33,7 @@ function countingGate(counter: { calls: number }): PreMergeGateFn {
     counter.calls++;
     return Promise.resolve({
       ok: true,
-      value: { allowed: true, headSha: HEAD_SHA },
+      value: { allowed: true, headSha: HEAD_SHA, baseRefName: DEFAULT_BRANCH },
     });
   };
 }
@@ -64,6 +68,8 @@ function ghDefaultBranchPr(
         : Promise.resolve(opts.rules);
     }
     if (joined.includes("/comments")) return Promise.resolve("[]");
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.startsWith("api repos/")) {
       return Promise.resolve(DEFAULT_BRANCH);
     }
