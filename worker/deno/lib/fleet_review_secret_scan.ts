@@ -190,7 +190,7 @@ const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
 const PATH_KEY = /^(\s*)path:([^\n]*)/;
 const ITEM_MARK = /^\s*-(?:\s+|$)/;
 /** The default branches; a deployment workflow may push to these only. */
-const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]);
+const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]); // allow-hardcoded-branch
 const DEPLOY_NAME = /deploy|release|publish/i;
 const SECRET_WRITE_METHODS: ReadonlySet<string> = new Set(["PUT", "POST"]);
 /** `gh secret set` flags whose next word is their value, not a flag. */
