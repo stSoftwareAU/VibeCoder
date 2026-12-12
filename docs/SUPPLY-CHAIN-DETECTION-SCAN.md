@@ -132,10 +132,13 @@ string-literal contents do not count; JS `${...}` and Python f-string
 statement. Start-up code is a Go `func init()` body in a
 `_test.go` file; Python module-level statements (including top-level
 `if` / `try` / `with` / `for` bodies and `class` bodies, which run at
-import, but not `def` bodies, even inside a class) in
-`conftest.py`, `test_*.py` or `*_test.py`; and the code of a JS/TS test
-setup file that runs when it loads (everything except function bodies that
-are only declared and never called there; a callback passed to another call,
+import, but not `def` bodies, even inside a class; a `def` header with its
+default arguments and annotations runs at import unless the def is nested in
+another def) in `conftest.py`, `test_*.py` or `*_test.py`; and the code of a
+JS/TS test setup file that runs when it loads (everything except function
+bodies that nothing at load time names: no call, method call or reference
+other than the function's own declaration and a bare argument of `test` / `it`
+/ `bench`, which only registers it; a callback passed to another call,
 a function called on the spot, a default or `module.exports` function and a
 runner `setup` / `teardown` function do run). It is silent for the same calls inside test functions or
 fixtures, for `init()` in non-test files, and for a pure environment

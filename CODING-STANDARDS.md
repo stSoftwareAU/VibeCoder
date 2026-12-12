@@ -2059,16 +2059,39 @@ does not depend on the agent noticing:
 - supply-chain-detection `SCD-TEST-STARTUP`, backed by
   `worker/deno/lib/test_startup_code_scanner.ts`;
 - the fleet PR reviewer's deterministic scan,
-  `worker/deno/lib/fleet_review_secret_scan.ts`. It blocks a fleet or
-  Dependabot PR that, under `.github/workflows/**` or `.github/actions/**`,
-  adds a secret read in a `${{ }}` expression or `secrets: inherit` (other
-  than `GITHUB_TOKEN`); a `curl`, `wget`, `nc`, `ncat`, `netcat`,
-  `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod` or `irm` command to a host
-  outside the package hosts of `egress_allowlist.ts`, or with no literal
-  host; or an
-  `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows a
-  step writing secrets or an environment dump into. It also blocks a new test
-  start-up file matching the patterns in `test_startup_code_scanner.ts`.
+  `worker/deno/lib/fleet_review_secret_scan.ts`. Under `.github/workflows/**`
+  or `.github/actions/**` it blocks a fleet or Dependabot PR that adds:
+  - a secret read in a `${{ }}` expression or `secrets: inherit` (other than
+    `GITHUB_TOKEN`);
+  - a network command (`curl`, `wget`, `nc`, `iwr` and the like) or
+    interpreter network API to a host outside the package hosts of
+    `egress_allowlist.ts` (loopback aside), or to an unreadable host (no
+    literal host fails closed);
+  - a shell or script row (`run:`, `script:`, or a line of a block scalar
+    whose owner is `run`/`script` or not visible in the hunk) naming an
+    `http(s)://` URL to a host outside the package hosts (loopback aside, as
+    above), unless every command on the row is `echo` or `printf`. A line of
+    a block scalar under another key (`body: |`, an `env:` variable) is not
+    shell;
+  - in a deployment workflow (file name matches deploy, release or publish, or
+    its hunks show an `environment:` key), a `push` trigger on a branch other
+    than `main` or `master` (block, inline, one-row flow-mapping or
+    multi-line flow-sequence form, `on` quoted or not), a `push` with
+    `branches-ignore` or with no `branches`/`tags` filter, a `push` list item
+    under `on:` (`- push`), or an added list item naming another branch whose
+    parent key is outside the diff context (fail closed). A branch moved
+    between keys (for example from `pull_request` to `push`) counts as added;
+  - a repository or organisation secret write: `gh secret set` without `--env`
+    or with `--org` (`--user` is not judged); a `gh api` write (effective
+    method PUT or POST, read as `gh` reads it) to an Actions, Dependabot or
+    Codespaces secrets path under `repos/<owner>/<repo>/` or `orgs/<org>/`;
+    or a direct REST call naming such a path (any host, any method, so it
+    fails closed). User-scope and environment secret paths are not judged;
+  - an `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows
+    a step writing secrets or an environment dump into.
+
+  It also blocks a new test start-up file matching the patterns in
+  `test_startup_code_scanner.ts`.
 
 ## Path Confinement — Resolve Before You Check
 
