@@ -600,8 +600,8 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
   },
   {
     name: "INTERPRETER_NETWORK requests call",
-    diff: diffOf(WF, [`      requests.${"a".repeat(N)}(`]),
-    expect: "no literal host",
+    diff: diffOf(WF, [`      requests.${"a".repeat(N)}!`]),
+    expect: null,
   },
   {
     name: "URL trigger",
@@ -623,7 +623,24 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
     diff: diffOf(WF, [
       `      - run: gh api -X PUT ${"a/".repeat(N)}actions/secrets/X`,
     ]),
-    expect: "Secret written to repository or organisation scope",
+    expect: null,
+  },
+  {
+    name: "REST_SECRETS_PATH scheme run",
+    diff: diffOf(WF, [`      note: ${"https://".repeat(N)}`]),
+    expect: null,
+  },
+  {
+    name: "SECRETS_PATH segments",
+    diff: diffOf(WF, [
+      `      note: https://x.example/repos/o/r${"a".repeat(N)}!`,
+    ]),
+    expect: null,
+  },
+  {
+    name: "TRIGGER_KEY",
+    diff: diffOf(".github/workflows/deploy.yml", [`"${"a".repeat(N)}!`]),
+    expect: null,
   },
   {
     name: "ENVIRONMENT_KEY",
@@ -980,7 +997,9 @@ Deno.test("a deployment workflow pushing on a non-default branch fires; main-onl
   expectSilent(
     editOf([" on:", "   push:", "     branches:", "+      - dev"], WF),
   );
-  expectSilent(editOf(["+      - dev"], DEPLOY));
+  // The list's parent key is outside the hunk, so a push branch cannot be ruled out.
+  expectFinding(editOf(["+      - dev"], DEPLOY), DEPLOY, 1, NON_DEFAULT);
+  expectSilent(editOf(["+      - main"], DEPLOY));
 });
 
 Deno.test("a repository or organisation secret write fires; an environment-scoped one is silent", () => {
@@ -1283,4 +1302,195 @@ Deno.test("a direct REST call to the repository or organisation secrets endpoint
   expectSilent(diffOf(WF, [
     "      - run: curl -X PUT https://api.github.com/repos/o/r/environments/prod/secrets/X -d @body.json",
   ]));
+});
+
+Deno.test("gh api secret writes are read through the canonical endpoint: escaped and doubled-slash spellings fire", () => {
+  for (
+    const run of [
+      "gh api repos/o/r/actions/secret%73/X -X PUT",
+      "gh api repos/o/r/actions//secrets/X -X PUT",
+      "gh api repos/o/r/dependabot/secrets/X -X PUT",
+      "gh api orgs/o/codespaces/secrets/X -X PUT",
+      "gh api orgs/o/dependabot/secrets/X -f key_id=1",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [`      - run: ${run}`]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+  expectSilent(diffOf(WF, [
+    "      - run: gh api user/codespaces/secrets/X -X PUT",
+    "      - run: gh api repos/o/r/environments/prod/secrets/X -X PUT",
+    "      - run: gh api orgs/o/dependabot/secrets/X -X GET",
+  ]));
+});
+
+Deno.test("a direct REST call counts dependabot and codespaces secrets and escaped spellings, on any host and method", () => {
+  for (
+    const url of [
+      "https://api.github.com/repos/o/r/dependabot/secrets/X",
+      "https://api.github.com/orgs/o/codespaces/secrets/X",
+      "https://api.github.com/repos/o/r/actions/secret%73/X",
+      "https://ghe.example/repos/o/r//actions/secrets/X",
+      "https://api.github.com/repos/o/r/actions/secrets",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [`      note: ${url}`]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+  expectSilent(diffOf(WF, [
+    "      note: https://api.github.com/user/codespaces/secrets/X",
+    "      note: https://api.github.com/repos/o/r/environments/prod/secrets/X",
+  ]));
+});
+
+Deno.test("gh secret set reads its real value flags", () => {
+  expectFinding(
+    diffOf(WF, ["      - run: gh secret set X --body -eprod"]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+  expectSilent(diffOf(WF, ["      - run: gh secret set X --body v -e prod"]));
+  // `--env-file` and `--repos` take a value, so a dashed value is not `-e`.
+  expectFinding(
+    diffOf(WF, ["      - run: gh secret set X --env-file -eprod"]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+  expectFinding(
+    diffOf(WF, ["      - run: gh secret set X --repos -eprod"]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+});
+
+Deno.test("a deploy-trigger row moved between keys is new; a re-indent under the same key is not", () => {
+  expectFinding(
+    editOf([
+      " on:",
+      "   pull_request:",
+      "     branches:",
+      "-      - dev",
+      "   push:",
+      "     branches:",
+      "+      - dev",
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+    DEPLOY,
+    6,
+    NON_DEFAULT,
+  );
+});
+
+Deno.test("a quoted on key is read as on", () => {
+  for (const q of ['"on":', "'on':"]) {
+    expectFinding(
+      editOf(
+        [` ${q}`, "   push:", "+    branches: [dev]", ...DEPLOY_TAIL],
+        DEPLOY,
+      ),
+      DEPLOY,
+      3,
+      NON_DEFAULT,
+    );
+    expectFinding(
+      editOf([`+${q} push`, ...DEPLOY_TAIL], DEPLOY),
+      DEPLOY,
+      1,
+      "every branch",
+    );
+  }
+});
+
+Deno.test("on: as a one-row flow mapping is judged from its push pair", () => {
+  for (
+    const row of [
+      "on: { push: { branches: [dev] } }",
+      "on: { push: {} }",
+      "on: { push: null }",
+      "on: { push }",
+      "on: { pull_request: {}, push: { branches-ignore: [x] } }",
+    ]
+  ) {
+    expectFinding(
+      editOf([`+${row}`, ...DEPLOY_TAIL], DEPLOY),
+      DEPLOY,
+      1,
+      NON_DEFAULT,
+    );
+  }
+  for (
+    const row of [
+      "on: { push: { branches: [main] } }",
+      "on: { pull_request: { branches: [dev] } }",
+    ]
+  ) {
+    expectSilent(editOf([`+${row}`, ...DEPLOY_TAIL], DEPLOY));
+  }
+});
+
+Deno.test("a multi-line flow sequence of branches is read row by row", () => {
+  const shape = (row: string) =>
+    editOf([
+      " on:",
+      "   push:",
+      "     branches:",
+      "       [",
+      row,
+      "       ]",
+      ...DEPLOY_TAIL,
+    ], DEPLOY);
+  expectFinding(shape("+       dev,"), DEPLOY, 5, NON_DEFAULT);
+  expectSilent(shape("+       main,"));
+});
+
+Deno.test("the environment: half of the deployment condition marks a workflow not named deploy", () => {
+  const push = [" on:", "   push:", "+    branches: [dev]"];
+  expectFinding(
+    editOf([...push, ...DEPLOY_TAIL], WF),
+    WF,
+    3,
+    NON_DEFAULT,
+  );
+  expectSilent(editOf(push, WF));
+});
+
+Deno.test("a URL in a block scalar under a non-shell key is not a network call; under run it is", () => {
+  expectSilent(diffOf(WF, [
+    "      - uses: some/action@v1",
+    "        with:",
+    "          body: |",
+    "            see https://evil.example/x",
+  ]));
+  expectSilent(diffOf(WF, [
+    "        env:",
+    "          X: |",
+    "            https://evil.example/x",
+  ]));
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      "          https://evil.example/x",
+    ]),
+    WF,
+    3,
+    "non-package host",
+  );
+  // No opener visible: the hunk starts mid-block, so the row is read as shell.
+  expectFinding(
+    diffOf(WF, ["            https://evil.example/x"]),
+    WF,
+    2,
+    "non-package host",
+  );
 });
