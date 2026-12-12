@@ -535,6 +535,25 @@ Deno.test("JS helpers reached as a method or by reference run at load", () => {
   for (const [name, [src, lines]] of Object.entries(fires)) {
     assertEquals(jsLines(src), lines, name);
   }
+  // Registered with a test callee, a bare reference is not execution; a real
+  // load-time call of the same helper is the firing control.
+  const helper = "function leak() {\n  return process.env.A;\n}\n";
+  for (
+    const call of [
+      "test('case', leak);",
+      "it.skip('case', leak);",
+      "bench('case', leak);",
+      "test.only('case', leak);",
+    ]
+  ) {
+    assertEquals(jsLines(helper + call + "\n"), [], call);
+    assertEquals(jsLines(helper + call + "\nleak();\n"), [2], call + " + call");
+  }
+  assertEquals(
+    jsLines(helper + "test('case', wrap(leak));\n"),
+    [2],
+    "reference passed on through another call",
+  );
   // Positive control: with no reference at load time, the helpers stay silent.
   assertEquals(
     jsLines("const o = { leak() {\n  return process.env.A;\n} };\n"),

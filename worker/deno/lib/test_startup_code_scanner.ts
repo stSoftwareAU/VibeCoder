@@ -37,7 +37,8 @@
  * treated as never run when it is a declaration, a method, a function or arrow
  * assigned to a variable or property, or the callback of `test` / `it` /
  * `bench`, and nothing at load time names it (a call, a method call, or a
- * reference). A function passed to any other call (`.then`,
+ * reference other than a bare argument of `test` / `it` / `bench`, which only
+ * registers it). A function passed to any other call (`.then`,
  * `forEach`, `beforeAll`), called on the spot, exported as the default or as
  * `module.exports`, or named `setup` / `teardown` / `globalSetup` (a runner
  * entry point) runs at load and is scanned. A chain of calls that does not
@@ -578,6 +579,17 @@ function prevSignificant(text: string, end: number): number {
   return e;
 }
 
+/** The callee name before the `(` at `open`, skipping `.skip` / `.only` style modifiers. */
+function calleeOf(text: string, open: number): string {
+  let at = open;
+  let w = wordBefore(text, at);
+  while (JS_CALLEE_MODIFIERS.has(w.word) && text[w.start - 1] === ".") {
+    at = w.start - 1;
+    w = wordBefore(text, at);
+  }
+  return w.word;
+}
+
 /**
  * Find function bodies that are declared but not run when the file loads: a
  * function declaration, a method, a function or arrow assigned to a variable
@@ -608,13 +620,7 @@ function deferredFunctions(masked: string): JsFunction[] {
   const enclosingCallee = (): string => {
     const base = braces[braces.length - 1]?.parenBase ?? 0;
     if (parens.length <= base) return "";
-    let at = parens[parens.length - 1] ?? 0;
-    let w = wordBefore(masked, at);
-    while (JS_CALLEE_MODIFIERS.has(w.word) && masked[w.start - 1] === ".") {
-      at = w.start - 1;
-      w = wordBefore(masked, at);
-    }
-    return w.word;
+    return calleeOf(masked, parens[parens.length - 1] ?? 0);
   };
 
   /** Whether a function with this head runs only when called later. */
@@ -759,16 +765,35 @@ const MAX_DEFERRAL_ROUNDS = 8;
  * kept), so the load-time checks see only code that executes when the file
  * loads. A named function that load-time code names anywhere (a call, a
  * method call, or a reference) other than its own declaration runs, so its
- * body stays; the rule is applied again until it settles. A hostile chain that
+ * body stays, except that a bare argument of `test` / `it` / `bench` (with
+ * their modifiers) only registers the function and is not a mention; the rule
+ * is applied again until it settles. A hostile chain that
  * does not settle within the bound keeps every body (fails closed).
  */
 function blankDeferred(views: MaskedLines): MaskedLines {
   const code = views.code.join("\n");
   let deferred = deferredFunctions(code);
   const sites: { name: string; at: number }[] = [];
+  // Open-paren stack, advanced to each identifier, to find its enclosing call.
+  const open: number[] = [];
+  let scanned = 0;
   for (const m of code.matchAll(JS_IDENTIFIER)) {
     const at = m.index ?? 0;
+    for (; scanned < at; scanned++) {
+      if (code[scanned] === "(") open.push(scanned);
+      else if (code[scanned] === ")") open.pop();
+    }
     if (wordBefore(code, at).word === "function") continue;
+    // A bare argument of `test` / `it` / `bench` is registered, not run.
+    const before = code[prevSignificant(code, at)];
+    let after = at + m[0].length;
+    while (/\s/.test(code[after] ?? "")) after++;
+    const bare = (before === "(" || before === ",") &&
+      (code[after] === "," || code[after] === ")");
+    const callee = open.length > 0
+      ? calleeOf(code, open[open.length - 1] ?? 0)
+      : "";
+    if (bare && JS_TEST_CALLEES.has(callee)) continue;
     sites.push({ name: m[0], at });
   }
   const markOf = (fns: JsFunction[]): Int32Array => {
