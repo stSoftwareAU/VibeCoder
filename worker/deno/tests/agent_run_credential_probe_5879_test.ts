@@ -451,6 +451,7 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
       const outcome = await provisionAgentGhCredential({
         baseEnv: {},
         repository: REPO,
+        phase: undefined,
         appConfig: {
           appId: APP_ID,
           installationId: INSTALLATION_ID,
@@ -525,6 +526,7 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
       const outcome = await provisionAgentGhCredential({
         baseEnv: {},
         repository: REPO,
+        phase: undefined,
         appConfig: {
           appId: APP_ID,
           installationId: INSTALLATION_ID,
