@@ -2,73 +2,54 @@
 
 ## Summary
 
-The twelve idle-task scans that run an agent now get the discussion write
-ceiling: `best_practices`, `dead_code`, `deprecated_api`, `doc_coverage`,
-`documentation_audit`, `format_drift`, `orphan_deps`,
-`private_repo_reference_audit`, `retro`, `test_audit`, `github_actions_audit`
-and `supply_chain_readiness`.
-
-None of them pushes, edits a workflow or opens a pull request. Until now their
-per-run write token carried the issue-role ceiling, with `contents`,
-`pull_requests` and `workflows` write. They now get `issues: write`, with
-`contents`, `pull_requests`, `metadata`, `actions`, `checks` and `statuses` read
-and no `workflows`. A token GitHub grants wider than that is refused before
-launch and revoked, as for the other discussion phases.
-
-The existing containment harness also gains a test that builds the production
-launch plan for every supported runtime and provider: the `gh` and provider
-credential mounts stay read-only, and no GitHub App key at the credential root
-or `GITHUB_APP_*` env reaches the container. No container is started. Part of
-#5879.
+The agent's per-run write token is now pinned to the target repository's
+immutable ID, not only to its `owner/name`. `getInstallationToken` reads each
+reached repository's `id` from GitHub's `access_tokens` response. The run's
+first write token must report exactly one repository ID. Every later write
+token, from a refresh or the replacement for a revoked token, must report that
+same ID. A token that fails either check is refused and revoked: for the first
+token the agent does not launch, and for a later one the held token stays in
+use. Part of #5879.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner asked for "the minimum permissions required by the trusted role" and
-  "`workflows: write` only where the role permits workflow edits". The last
-  increment's summary listed `dead_code`, `orphan_deps` and `doc_coverage` as
-  no-push phases that still got `workflows: write`.
-- Each of the twelve templates under `worker/deno/lib/idle_task_templates/`
-  calls `runIdleTaskClaude` with its phase literal and `disallowedTools`
-  including `Write` and `Edit`. Each matching `prompts/<phase>/prompt.md`
-  forbids `git commit` and `git push` and files issues, never a pull request.
-  `retro` only reads pull requests (`gh pr list`, `gh pr view`).
-- Bash stays enabled in these scans, so the push restriction rests on the token
-  ceiling: GitHub refuses the push.
+- The issue asks the orchestrator to "prefer immutable repository ID". Until now
+  each refresh was checked only by name, so a repository deleted and re-created,
+  or another repository renamed into the same `owner/name` during a long run,
+  would have been accepted as the run's own.
+- This is the smallest change that binds the run to one repository for its whole
+  life: one more check in the existing `verifyRunToken`, using the ID from the
+  response GitHub already sends. The mint request and the routing are unchanged.
 
 ### Essential Design Decisions
 
-- The rule still has one owner: `DISCUSSION_PHASES` and
-  `agentWriteCeilingForPhase` in `worker/deno/lib/agent_run_credential.ts`. The
-  same ceiling is used for the mint request and to verify every token, first and
-  refreshed.
-- It stays a closed list of no-push phases. An unknown or missing phase keeps
-  the issue-role ceiling, so an authorised workflow push in a phase nobody has
-  classified is never refused. Phases that open pull requests (`execute`,
-  `spelling_fix`, `bump_deps`, `baseline_quality` and the like) keep the
-  issue-role ceiling.
-- `DISCUSSION_PHASES` is now exported so the docs-drift test reads the live set
-  rather than retyping it.
+- Write tokens are pinned by verification, not minted by ID. Each refresh still
+  asks for the name and must come back with the first token's ID. Minting by ID
+  would let a renamed repository pass the ID check and then fail the name check,
+  so it adds nothing.
+- A write token that reports no repository ID is refused (fail closed). GitHub's
+  `access_tokens` response always carries `id`. `getInstallationToken` returns
+  `repositoryIds` only when every entry has one, and refuses an `id` that is
+  present but is not a positive integer. Its other callers keep the shape they
+  had.
+- The read token is unchanged: it must still report no repository list.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@a8114daa6c86 — since
+- Intent revalidation: unverified — reviewed main@6ad096e02ac7 — since
   2026-12-09T07:07:21Z (issue opened) — NOT verified: `hosts.yml` is named
   without a directory and is not a file at the root of main, so it was not
-  checked. Classification: **actionable**.
-  - The worker's check was unverified. The branch was merged with main at
-    a8114daa6; the main commits since the issue opened are this issue's own
-    increments (#5885, #5910, #5913, #5918, #5920, #5923) and unrelated work
-    (#5924, #5717 increments). None contradicts this change.
-- Earlier increments, already merged, delivered:
-  - the two-token pair with refresh, probe, revocation and continued retry;
-  - the shim's per-call token file and git credential routing;
-  - the discussion ceiling for `question`, `planning`, `grill_me`,
-    `clarification`, `security_scan`, `summarise`, `health` and
-    `duplicated_knowledge`.
-
-  This PR does not change any of them.
+  checked. Classification: **actionable**. The worker's check was unverified.
+  The branch starts at main@6ad096e02, the merge of this issue's previous
+  increment (#5932). The earlier increments of this issue (#5885, #5910, #5913,
+  #5918, #5920, #5923, #5932) delivered the token pair, refresh, probe,
+  revocation, continued retry and phase ceilings, and none contradicts this
+  change.
+- The reviewer comment on #5885 asked for refresh to keep retrying after a
+  failed bounded series. That is already on main: `#scheduleContinuedRetry` in
+  `worker/deno/lib/agent_run_credential.ts`.
 
 ## Evidence
 
@@ -76,164 +57,107 @@ Backend only: no UI file changes.
 
 ```mermaid
 flowchart LR
-    P["runner phase"] --> F{"in DISCUSSION_PHASES?"}
-    F -- "discussion roles, no-push runner phases<br/>and the twelve idle-task scans" --> D["discussion ceiling<br/>issues: write, rest read,<br/>no workflows"]
-    F -- "any other or none" --> I["issue-role ceiling<br/>incl. workflows: write"]
-    D --> M["mint request + verification"]
-    I --> M
+    M["mint write token<br/>(name)"] --> V{"verifyRunToken"}
+    V -- "no ID, or more than one" --> R["refuse + revoke"]
+    V -- "first token" --> P["pin its repository ID"]
+    V -- "later token, ID ≠ pinned" --> R
+    V -- "later token, same ID" --> W["write token file"]
+    P --> W
 ```
 
-- Regression tests:
-  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::an idle-task scan run gets the discussion ceiling through runIdleTaskClaude: no workflows or push permission (Issue #5879)`
-  - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge and the idle-task scans) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`
-  - Against the base `agent_run_credential.ts` (with only `DISCUSSION_PHASES`
-    exported so the docs test compiles), the three touched test files ran
-    `38 passed | 6 failed`: both tests above failed, as did the three docs tests
-    and the `missingPhases` helper test. At the head they pass.
-- **Original trigger closed.** A write token for any of the twelve scans now
-  carries no `workflows` and no write on `contents` or `pull_requests`, so
-  GitHub refuses a push, a workflow edit or a pull request from that run.
-  - No trivial bypass: the mint request and the check of every token use the
-    same ceiling, and a token GitHub grants wider is refused before launch and
-    revoked.
-  - The phase comes from trusted worker code (the literal at each template's
-    `runIdleTaskClaude` call), never from agent output.
+- Regression test:
+  `worker/deno/tests/agent_run_credential_repo_id_5879_test.ts::a refresh whose write token reaches a different repository ID under the same name is refused and revoked, and the first token stays in use (Issue #5879)`.
+- Red on the unfixed library: the new file ran 1 passed and 3 failed. The
+  refresh with a different ID was accepted (`Values are not equal`). A write
+  token with no ID was not refused (`Expected function to throw`).
+  `getInstallationToken` returned no IDs and did not refuse `id: "101"`. The
+  passing test was the same-ID positive control. At the head all 4 pass.
+- **Original trigger closed.** A token for any other repository is now refused
+  even when it carries the same `owner/name`. Its write token file is never
+  written and the token is revoked.
+  - No trivial bypass: a token that reports no ID, or more than one, is refused
+    too.
+  - The pin comes from GitHub's own response to the trusted worker's first mint,
+    never from agent output or a git remote.
+  - The first accepted token sets the pin once (`??=`), and every later token is
+    checked against it.
 - Issues cited as provenance: #5879 (Isolate each LLM run with a
   single-repository GitHub App token and automatic renewal).
 
 ## Acceptance Criteria
 
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
-- **partial** — Actual launch boundary, using synthetic credentials: agent
-  cannot read broad credentials or App key; its write token targets exactly the
-  issue's repository, its read token carries only read permissions (no write
-  permission on any repository), and role permissions are capped — evidence:
-  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts`,
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts`,
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reviewer: partial —
-  reason: the agent runs as the worker's uid, so the staged `hosts.yml` and the
-  App private key stay readable from disk; the 403 for another repository is
-  shown only with fixtures, never live; no test pushes a permitted workflow
-  edit; the default-branch protection is not implemented.
-- **met** — Fake clock + controlled token endpoint: one uninterrupted
-  long-running agent performs successful git and gh operations across at least
-  two token expirations/rotations; exercise expiry, transient failure, revoked
-  token, concurrent runs, cancellation/cleanup, and fail-closed permanent
-  failure — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts` — reviewer: met
-  (delivered by earlier merged increments of this issue).
-- **partial** — Existing supported container runtimes and providers continue to
-  function; use existing containment test harness, no parallel architecture.
-  Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env`,
-  `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
-  partial — reason: the existing harness now builds the launch plan for every
-  runtime and provider, but no container was started on any runtime, so
-  "continue to function" is not measured; no docker or podman is installed on
-  this host.
-- **partial** — Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step — evidence:
-  `worker/deno/lib/agent_run_credential.ts` — reviewer: partial — reason: the
-  code change is small and needs no human step, but R11 is one very long table
-  cell and `docs/CONTAINMENT.md` carries a reflow-only hunk, which the reviewer
-  judged hard to review.
-- **unrequested** — the docs-drift test
-  `worker/deno/tests/agent_write_ceiling_5879_docs_test.ts` — reviewer:
-  unrequested — reason: the three docs restate the phase list, and **Change
-  every copy of a twinned rule** asks for a test that fails when the copies
-  disagree.
-- **unrequested** — `DISCUSSION_PHASES` changed from `const` to `export const` —
-  reviewer: unrequested — reason: the docs-drift test imports the live set
-  instead of retyping it.
-- **unrequested** — `docs/CONTAINMENT.md` re-wraps the unchanged "refused by
-  GitHub itself with 403" sentence — reviewer: unrequested — reason: `deno fmt`
-  re-flowed the paragraph after the phase list grew; the words are unchanged.
-- **unrequested** — `descriptorFor(kind)` exported from
-  `worker/deno/tests/support/container_launch_fixture.ts` — reviewer:
-  unrequested — reason: the standards reviewer asked the new per-runtime test to
-  reuse the shared fixture rather than add a fourth copy of the descriptor
-  builder; `dockerDescriptor()` now calls it.
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **violation** — Dummy tests (an assertion that cannot fail): the new
-  per-runtime test checked that no run argument carried the synthetic key or
-  broad credential value, which the plan builder never reads — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reason: fixed in this
-  diff; the value assertion was removed.
-- **violation** — Reuse over reinvention / DRY: an inline runtime descriptor
-  duplicated `descriptorFor` — evidence:
-  `worker/deno/tests/support/container_launch_fixture.ts` — reason: fixed in
-  this diff; the fixture now exports `descriptorFor`.
-- **violation** — No over-claim: the test title said "no GitHub App key" while
-  only a key at the credential root is checked — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reason: fixed in this
-  diff; the title now names the credential root and `GITHUB_APP_*` env.
-- **violation** — KISS: the test built the full credential fixture it does not
-  use, and the file header did not mention it — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reason: fixed in this
-  diff; it uses plain paths and the header records it.
-- **clean** — Checked and found compliant: the twelve phase literals match the
-  templates' `runIdleTaskClaude` calls, each disables Write and Edit, and each
-  prompt forbids push and pull requests; the call-site test drives the real
-  `runIdleTaskClaude` with independent literal expectations and an `execute`
-  control; the docs test narrows with `section()` before `flat()` and has a
-  positive control; one owner (`agentWriteCeilingForPhase`); SECURITY.md,
-  CONTAINMENT and THREAT-MODEL R11 list the same phases; the CONTAINMENT and R11
-  additions say the same thing as the per-runtime test measures (launch plan
-  only, no container started); the per-runtime test walks the live runtime and
-  provider registries with positive controls and also catches a bare
-  `--env NAME`; Australian English spelling.
+- **missing** — "Keep the App signing key, shared PAT, any other write-capable
+  or broader-permission token, staged hosts.yml, other run credentials and
+  credential helpers that can return them inaccessible via filesystem,
+  environment and process inspection" — reason: the agent still runs as the
+  worker's uid, so the staged `hosts.yml` and the App key stay readable from
+  disk. Closing that needs a separate account for the agent, which this
+  increment does not change.
+- **missing** — "Protect the target repository's default branch so the write
+  token can only land changes through a PR." — reason: there is no check at
+  launch. Default-branch rulesets are managed by the existing ruleset
+  reconciliation, which skips repositories that take direct pushes (Issue
+  #4356).
+- **missing** — "demonstrate other-repository writes rejected by GitHub
+  authority using disposable authorised test repos where available" — reason:
+  external: needs live disposable repositories and App credentials, which this
+  run does not have. The 403 is shown only by the transport fixture.
+- **missing** — "Existing supported container runtimes and providers continue to
+  function" — reason: external: no container runtime is installed on this host.
+  The launch plan is checked per runtime and provider, but no container was
+  started.
+- **missing** — "handle expiration/401 with a bounded safe retry where
+  appropriate" — reason: the worker replaces a revoked token, but the agent's
+  own failed call is not retried.
+- **missing** — "Verify normal git fetch/push, issue/PR operations, and
+  permitted workflow edits" — reason: no test pushes a permitted workflow edit
+  through git or gh.
+- **missing** — "Coordinate #5861 worker PAT retirement" — reason: not addressed
+  by this increment.
 
 ## Test Plan
 
-- Added:
-  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::an idle-task scan run gets the discussion ceiling through runIdleTaskClaude: no workflows or push permission (Issue #5879)`.
-    It drives `runIdleTaskClaude` against a fake GitHub token endpoint with only
-    the write allowlist seeded, and asserts the exact discussion permission set
-    for all twelve phases; an `execute` control keeps `workflows` and `contents`
-    write.
-  - `worker/deno/tests/agent_write_ceiling_5879_docs_test.ts`: three tests that
-    each restatement in `SECURITY.md`, `docs/CONTAINMENT.md` and
-    `docs/THREAT-MODEL.md` R11 names every phase in `DISCUSSION_PHASES` and no
-    underscore-joined identifier that keeps the issue-role ceiling, plus one
-    test for each helper.
-  - `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env`.
-    In the existing containment harness, it builds the production launch plan
-    for every registered runtime (Docker, Podman, Apple container) times every
-    registered provider. Red-checked by temporarily adding a
-    `--env GITHUB_APP_PRIVATE_KEY_PATH` (bare, and with a value) to the Podman
-    plan: it failed on `podman / claude`; the lib was restored.
-- Edited:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a no-push runner-phase launch (…)`
-  gained the twelve phases in its loop and a wider title. No assertion was
-  removed; the earlier five phases are still checked.
-- Red against the base lib and green at the head, as under Evidence. At the
-  head,
-  `deno task test:unit tests/agent_run_credential_5879_test.ts tests/agent_run_credential_spawn_5879_test.ts tests/agent_write_ceiling_5879_docs_test.ts tests/threat_model_docs_test.ts tests/containment_docs_test.ts < /dev/null`
-  passed (66 passed, 0 failed).
-- After the per-runtime test,
-  `deno task test:unit tests/credential_isolation_5849_test.ts tests/container_launch_test.ts tests/threat_model_docs_test.ts tests/containment_docs_test.ts tests/agent_write_ceiling_5879_docs_test.ts tests/agent_run_credential_5879_test.ts tests/agent_run_credential_spawn_5879_test.ts < /dev/null`
-  passed (147 passed, 0 failed), and every test importing the launch fixture
-  passed (17 passed).
-- `./quality.sh < /dev/null` passed on fa98e1307. Config integration and checkov
+- Added `worker/deno/tests/agent_run_credential_repo_id_5879_test.ts` with four
+  tests:
+  - The different-ID refresh (named under Evidence) asserts that the refresh
+    returns `false`, both token files still hold the first pair,
+    `["ghs_test_2", "ghs_read_2"]` are revoked, and the single warning names
+    `not the ID 101` and holds no token text.
+  - A positive control: a refresh reporting the same ID 101 succeeds and the
+    file holds the new token.
+  - `verifyRunToken` refuses a write token that reports no repository ID, and
+    accepts the same token with `repositoryIds: [101]`.
+  - `getInstallationToken` returns `repositoryIds: [101]` from a fake `201`
+    response, refuses a string `id`, and omits `repositoryIds` when an entry has
+    no `id` while `repositories` is still reported.
+- Edited fixtures, with no assertion removed or changed:
+  - `worker/deno/tests/support/agent_run_credential_fixtures.ts`: the shared
+    `FakeGitHub` now gives each reported repository a stable integer `id`, as
+    GitHub does, from a new `repositoryIdFor` helper.
+  - `worker/deno/tests/agent_run_credential_5879_test.ts` (six write-token
+    fixtures) and `worker/deno/tests/gh_guard_shim_test.ts` (the rotation test's
+    `mintWrite`) now report `repositoryIds: [4242]`.
+  - Without the ID these tests would stop at the new refusal before reaching
+    what they assert. Each still reaches its own assertion: the targeted runs
+    below pass, including the refusal tests with their original message
+    substrings.
+- Targeted runs at the head:
+  - `deno task test:unit` over the new file, the four other `*_5879_test.ts`
+    credential suites, `credential_isolation_5849_test.ts`,
+    `github_app_installation_permissions_4572_test.ts`,
+    `installation_token_scope_1391_test.ts`, `github_app_auth_test.ts` and
+    `fleet_babysitter_app_test.ts` gave 138 + 3 passed, 0 failed.
+  - `gh_guard_shim_test.ts` with the probe and transport suites gave 57 passed,
+    0 failed.
+  - `threat_model_docs_test.ts` and `agent_write_ceiling_5879_docs_test.ts` gave
+    15 passed.
+- `./quality.sh < /dev/null` passed on df52c2d9d. Config integration and checkov
   were skipped by the gate because their tools are not installed here.
+- Docs: the write-token verification sentences in `SECURITY.md` and
+  `docs/THREAT-MODEL.md` R11 now state the repository-ID check. A grep for
+  `names exactly that repository` finds only those two places.
 
-Not done or not checked:
-
-- The staged `hosts.yml` and the App key file remain readable by the agent's
-  uid. Closing that needs the agent to run under a separate account.
-- The default-branch protection check at launch is not implemented.
-- No 403 from GitHub itself for a push to another repository.
-- No container was started on any runtime; no docker or podman is installed.
-- No test pushes a permitted workflow edit through git or gh.
-- Repository-ID targeting, a 401 retry on the agent's own call, and #5861
-  coordination.
-- CI on the head was not observed.
+Not done or not checked: the `missing` entries above. CI on the head was not
+observed.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
