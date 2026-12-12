@@ -110,6 +110,15 @@ The change is backend, prompt and docs only; there is no UI.
   - Command:
     `deno test -A --filter … tests/github_actions_audit_template_test.ts`, run
     both ways.
+- **The original trigger is closed.** The regression test's input, a workflow
+  `run:` step that pipes a secret through `base64`, is now filed by the check-27
+  pre-filer as a `severity:high` `BP-SECRET-EXFIL-*` issue. No trivial rewrite
+  of that input gets past it. The same step written with another listed encoder,
+  a `\` continuation, a re-wrapped `run: |` block or a sliced secret is also
+  filed, and each of these has a test in `secret_exfiltration_scanner_test.ts`.
+  Fleet review goes further and blocks any added non-`GITHUB_TOKEN` secret read
+  in a workflow or action, whatever encoding follows it. The bypasses listed
+  below are separate vectors, not rewrites of this input.
 - **The original triggers are now caught:**
   - A secret piped through `base64`, `xxd` or `od` (or another listed encoder),
     or sliced, so that it escapes log masking. Check 27 now files these
