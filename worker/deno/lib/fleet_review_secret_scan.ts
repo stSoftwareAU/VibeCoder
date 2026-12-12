@@ -125,6 +125,19 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
  */
 const INTERPRETER_NETWORK =
   /\bfetch\s*\(|\burllib\b|\brequests\.(?:get|post|put|patch|request)\b|\bhttpx?\.|\bhttps?\.(?:get|request)\s*\(|\bXMLHttpRequest\b|\baxios\b|\bNet::HTTP\b|\bsocket\.(?:socket|create_connection)\b|\bnet\.connect\b|\bWebClient\b|\/dev\/(?:tcp|udp)\//;
+/**
+ * Workflow and action keys whose values are labels or references, never code:
+ * an interpreter API named there (`name: Check urllib`) is not a call.
+ */
+const METADATA_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "description",
+  "id",
+  "uses",
+  "if",
+  "title",
+  "author",
+]);
 /** A deployment job's `environment:` key (a list item or a plain key). */
 const ENVIRONMENT_KEY = /^(?:-\s+)?environment\s*:/;
 const COMMAND_PREFIXES: ReadonlySet<string> = new Set([
@@ -352,10 +365,15 @@ function networkCommandOn(text: string): boolean {
   return false;
 }
 
-/** Whether a line calls an interpreter's network API (comments excluded). */
+/**
+ * Whether a line calls an interpreter's network API. Comments and metadata
+ * values (`name:`, `uses:` and the like) are not code.
+ */
 function interpreterNetworkOn(text: string): boolean {
   const trimmed = text.trimStart();
   if (trimmed.startsWith("#") || trimmed.startsWith("//")) return false;
+  const key = YAML_KEY.exec(text.replace(YAML_PREFIX, ""));
+  if (key && METADATA_KEYS.has(key[1] as string)) return false;
   return INTERPRETER_NETWORK.test(text);
 }
 
