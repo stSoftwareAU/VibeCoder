@@ -5,9 +5,9 @@
 This increment records how the default branch is kept from the agent's per-run
 write token. Earlier increments for this issue are already merged.
 
-- **Rule of Two record.** `docs/AGENT-ACCOUNTABILITY.md` (Theme 3, "Current
-  Vibe Coder behaviour") now says that GitHub, not the worker, keeps the
-  issue-role write token off the default branch, through a `pull_request` rule.
+- **Rule of Two record.** `docs/AGENT-ACCOUNTABILITY.md` (Theme 3, "Current Vibe
+  Coder behaviour") now says that GitHub, not the worker, keeps the issue-role
+  write token off the default branch, through a `pull_request` rule.
   `repo-settings-harden` adds that rule to a PR-only default branch
   (GHA-PERM-004, Issue #2680), the Actions audit reports a default branch
   without one, and VibeCoder's committed `infra/rulesets/main.json` carries one
@@ -44,8 +44,8 @@ No production code changes. Part of #5879.
 ### Essential Design Decisions
 
 - **No launch-time refusal.** Runs on a branch without a `pull_request` rule
-  still launch. Refusing them would strand direct-push repositories, which
-  Issue #2680's design leaves to the owner.
+  still launch. Refusing them would strand direct-push repositories, which Issue
+  #2680's design leaves to the owner.
 - **Docs are scoped to the issue role.** Only `AGENT_ISSUE_ROLE_PERMISSIONS`
   carries `contents: write`. Discussion roles cap `contents` at read, so they
   cannot push at all.
@@ -60,8 +60,8 @@ No production code changes. Part of #5879.
   without a directory and is not a file at the root of main, so it was not
   checked. Classification: **actionable**.
   - The worker's check was unverified, so this run listed the commits since the
-    issue opened with `gh api …/commits?sha=main&since=…&path=…`. The files
-    were `INTENT.md` (none), `worker/deno/lib/agent_run_credential.ts`,
+    issue opened with `gh api …/commits?sha=main&since=…&path=…`. The files were
+    `INTENT.md` (none), `worker/deno/lib/agent_run_credential.ts`,
     `worker/deno/lib/github_app_auth.ts`,
     `worker/deno/lib/gh_credential_stage.ts`, `docs/THREAT-MODEL.md`,
     `docs/CONTAINMENT.md`, `docs/AGENT-ACCOUNTABILITY.md`,
@@ -100,7 +100,8 @@ flowchart LR
     `docs/THREAT-MODEL.md` through `assertPins`.
   - Red against the base branch's two docs: `1 passed | 1 failed`, with
     `AssertionError: section is missing pin "Default-branch protection for the
-    agent's write token"`. Green at the head.
+    agent's write token"`.
+    Green at the head.
 - **Live-source test.**
   `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the facts the default-branch record cites hold: VibeCoder's committed ruleset requires a pull request with no bypass actors, and no agent token ceiling grants administration (Issue #5879)`.
   - It parses `infra/rulesets/main.json`: a `pull_request` rule is present and
@@ -186,11 +187,13 @@ flowchart LR
   Issue #2680) — reviewer: partial — reason: external: the protection is
   GitHub's `pull_request` rule, which the existing `repo-settings-harden`
   applies. It needs an admin token, so an operator applies it per repository
-  with `deno run -A worker/deno/mod.ts repo-settings-harden --repo <owner/repo>
-  --apply`. The command reports each direct-push branch, and the owner decides
-  those. A ruleset that lists the App as a bypass actor must have that entry
-  removed by a repository admin. The record names all of these, and the worker
-  does not check them at launch.
+  with
+  `deno run -A worker/deno/mod.ts repo-settings-harden --repo <owner/repo>
+  --apply`.
+  The command reports each direct-push branch, and the owner decides those. A
+  ruleset that lists the App as a bypass actor must have that entry removed by a
+  repository admin. The record names all of these, and the worker does not check
+  them at launch.
 - **missing** — "handle expiration/401 with a bounded safe retry where
   appropriate" — evidence:
   `worker/deno/tests/agent_run_credential_probe_5879_test.ts::a token the probe finds revoked is replaced through refresh: the file holds the new token, the warning names the repository without token text, and stop revokes only the replacement`
@@ -220,8 +223,8 @@ flowchart LR
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — Documentation-drift tests, condition 1 "Section-scoped"
-  (enforced by review): the R11 pins read the row from the whole file and
-  pinned through `flatWholeFile` — evidence:
+  (enforced by review): the R11 pins read the row from the whole file and pinned
+  through `flatWholeFile` — evidence:
   `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts:55` —
   reason: fixed in this diff. The row is now read from
   `section(threatModel, "Residual risks")`, and the cell is pinned through
@@ -232,10 +235,10 @@ flowchart LR
   `docs/AGENT-ACCOUNTABILITY.md:821` and `docs/THREAT-MODEL.md:269` — reason:
   fixed in this diff. Both now say "the issue-role write token".
 - **clean** — Australian English; the Theme 3 pins are section-scoped with an
-  absence check through `withoutSection`. Conditions 2 to 4 hold: the rule is one
-  code cannot express, facts come from live sources, and each pin identifies its
-  rule. Every pin is text this diff adds, so the test fails without it. Claims
-  about `repo_settings_harden.ts`, `repo_settings_scanner.ts` and
+  absence check through `withoutSection`. Conditions 2 to 4 hold: the rule is
+  one code cannot express, facts come from live sources, and each pin identifies
+  its rule. Every pin is text this diff adds, so the test fails without it.
+  Claims about `repo_settings_harden.ts`, `repo_settings_scanner.ts` and
   `agent_run_credential.ts` are backed by the head code. No named-but-absent
   tests; the insertion points break no back-references. Optional notes not
   chased: "GHA-PERM-004" is retyped (it is not exported), and the
@@ -251,15 +254,15 @@ re-dispatched on Opus. Both reviewed head `9d99240295`. The fixes above are in
 
 ## Test Plan
 
-- Added
-  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts`
+- Added `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts`
   (two tests). On the final docs:
   `deno test --allow-read worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts worker/deno/tests/agent_credential_pat_coordination_5879_docs_test.ts`
   gave `4 passed | 0 failed`. With the base branch's two docs restored, it gave
   `1 passed | 1 failed`. The red is the first test, on its first pin.
 - No existing test was edited.
 - `npx markdownlint-cli2` on the two docs: 0 issues.
-- `./quality.sh < /dev/null` on head `7f8fbb87f4`: `Result: PASSED (with
+- `./quality.sh < /dev/null` on head `7f8fbb87f4`:
+  `Result: PASSED (with
   skipped checks)`.
   - All other stages passed: deno tests, deno lint, type check, fmt,
     markdownlint, mermaid, semgrep and gitleaks.
@@ -276,8 +279,8 @@ re-dispatched on Opus. Both reviewed head `9d99240295`. The fixes above are in
 Not done or not checked:
 
 - the `partial` and `missing` entries above;
-- live GitHub verification of the `pull_request` rule's refusal, or of any
-  fleet repository's live rulesets;
+- live GitHub verification of the `pull_request` rule's refusal, or of any fleet
+  repository's live rulesets;
 - container launches per runtime;
 - CI on the head, which was not observed;
 - a re-review of the fix commit `7f8fbb87f4`.
