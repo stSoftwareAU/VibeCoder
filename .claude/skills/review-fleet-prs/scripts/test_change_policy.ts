@@ -428,8 +428,9 @@ async function workerClaimProblem(
  * (fleet branches only) and anchored `Part of #N` lines. Each candidate must be
  * an issue (not a PR) by a trusted author, or (Issue #4763) a same-repo issue
  * that passes the worker's claim rule (`workerClaimProblem`); anything else is
- * a problem string. A `fetch failed:` problem means the links could not be
- * read: retry, not a finding.
+ * a problem string. A trusted author excludes fleet service accounts (Issue
+ * #5686): their issues need the claim rule. A `fetch failed:` problem means the
+ * links could not be read: retry, not a finding.
  */
 export async function resolveGoverningIssues(
   pr: { repo: string; number: number; kind: "fleet" | "dependabot" },
@@ -529,6 +530,7 @@ export async function resolveGoverningIssues(
   }
 
   const trusted = new Set(policy.trustedLogins.map(normaliseLogin));
+  const fleet = new Set(policy.fleetWorkerLogins.map(normaliseLogin));
   const issues: GoverningIssue[] = [];
   for (const c of candidates) {
     const ref = `${c.repo}#${c.number}`;
@@ -562,10 +564,14 @@ export async function resolveGoverningIssues(
       continue;
     }
     const login = asRecord(x.user)?.login;
-    const byAssociation = c.repo.toLowerCase() === pr.repo.toLowerCase() &&
+    // Issue #5686: fleet service accounts are never trusted authors.
+    const fleetAuthor = typeof login === "string" &&
+      fleet.has(normaliseLogin(login));
+    const byAssociation = !fleetAuthor &&
+      c.repo.toLowerCase() === pr.repo.toLowerCase() &&
       typeof x.author_association === "string" &&
       TRUSTED_ASSOCIATIONS.has(x.author_association);
-    const byLogin = typeof login === "string" &&
+    const byLogin = !fleetAuthor && typeof login === "string" &&
       trusted.has(normaliseLogin(login));
     if (!byAssociation && !byLogin) {
       const sameRepo = c.repo.toLowerCase() === pr.repo.toLowerCase();
