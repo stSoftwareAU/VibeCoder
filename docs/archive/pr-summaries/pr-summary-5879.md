@@ -285,8 +285,24 @@ sequenceDiagram
     after the docs edit: 26 passed, 0 failed.
   - `npx --no-install markdownlint-cli2 docs/AGENT-ACCOUNTABILITY.md`:
     0 issues.
-- **Quality gate:** `./quality.sh < /dev/null` on the final head is recorded
-  under Merge verification.
+- **Quality gate:** `./quality.sh < /dev/null`, bounded at 3000 s, at
+  5d5838fc9 plus the summary commit.
+  - Every stage passed except gitleaks: Deno tests in 1155.3 s, lint, type
+    check, fmt, semgrep and markdownlint. Config integration and checkov were
+    skipped because their tools are not installed on this host.
+  - gitleaks reported a `private-key` rule match in commit `1a351bf4`, in
+    `worker/deno/lib/github_app_auth.ts:310`, dated 2026-08-19. That commit is
+    not one of this branch's 12 commits. It is an ancestor of main
+    (`gh api …/compare/1a351bf4…8eaa704edb84`: `ahead`, behind by 0).
+  - Re-run on the same head and range, the scan passes:
+    - the gate's own `runGitleaksCheck`: `gitleaks: PASSED (commit range
+      8eaa704edb84..HEAD, gitleaks 8.30.1 …)`;
+    - `gitleaks git --log-opts="--diff-merges=first-parent <main>..HEAD"`:
+      12 commits scanned, no leaks.
+
+    The finding came from the history state during that one run, not from this
+    branch. The full gate was not re-run, because the run budget could not
+    cover another 20-minute pass.
 
 ## Merge verification
 
@@ -296,6 +312,8 @@ Not done or not checked:
 - the `partial` and `missing` entries above;
 - live GitHub verification;
 - container launches per runtime;
-- CI on the head, which was not observed.
+- CI on the head, which was not observed;
+- a clean full `./quality.sh` pass in one run (see the quality gate entry in
+  the Test Plan).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
