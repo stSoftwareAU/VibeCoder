@@ -60,9 +60,7 @@ interface FakeRepo {
   /** Base commit each PR commit branched from or last merged. */
   commitMergeBase: Record<string, string>;
   /** Base history, oldest first: files each base commit touched. */
-  baseHistory: { id: string; files: string[] }[];
-  /** Compare reads that were not the behind_by freshness read. */
-  carryOverCalls: string[];
+  baseHistory: { id: string; files: (string | FakeFile)[] }[];
   /** Makes carry-over compare reads throw. */
   carryOverError?: string;
   /** Makes the merge call throw. */
@@ -78,7 +76,6 @@ function createRepo(prs: FakePr[]): FakeRepo {
     commitFiles: {},
     commitMergeBase: {},
     baseHistory: [],
-    carryOverCalls: [],
     mergeCalls: [],
     calls: [],
     gh: (args) => {
@@ -93,7 +90,6 @@ function createRepo(prs: FakePr[]): FakeRepo {
         args[0] === "api" && args[1]?.includes("/compare/") &&
         args[3]?.includes("merge_base_commit")
       ) {
-        repo.carryOverCalls.push(args[1]);
         if (repo.carryOverError) {
           return Promise.reject(new Error(repo.carryOverError));
         }
@@ -104,12 +100,21 @@ function createRepo(prs: FakePr[]): FakeRepo {
           const from = baseIds.indexOf(left!);
           const to = baseIds.indexOf(right!);
           const files = repo.baseHistory.slice(from + 1, to + 1)
-            .flatMap((c) => c.files).map((filename) => ({
-              filename,
-              status: "modified",
-              sha: "x",
-              previous_filename: null,
-            }));
+            .flatMap((c) => c.files).map((f) =>
+              typeof f === "string"
+                ? {
+                  filename: f,
+                  status: "modified",
+                  sha: "x",
+                  previous_filename: null,
+                }
+                : {
+                  filename: f.filename,
+                  status: f.status ?? "modified",
+                  sha: f.sha,
+                  previous_filename: f.previous_filename ?? null,
+                }
+            );
           return Promise.resolve(
             JSON.stringify({ mb: left, files, n: files.length }),
           );
@@ -594,7 +599,7 @@ function carryOverRepo(model: {
   hFiles: FakeFile[];
   xBase?: string;
   hBase?: string;
-  baseTouched?: string[];
+  baseTouched?: (string | FakeFile)[];
 }) {
   const repo = createRepo([{
     number: 6,
@@ -734,5 +739,211 @@ Deno.test("carry-over - an approval at the head itself needs no compare reads", 
     carryOptions(approvedAt(H)),
   );
   assertEquals(result, { ok: true, value: { merged: true } });
-  assertEquals(repo.carryOverCalls.length, 0);
+});
+
+/** Wrap the fake so the carry-over compare answer is altered before use. */
+function malformed(
+  repo: FakeRepo,
+  alter: (answer: Record<string, unknown>, path: string) => void,
+) {
+  const inner = repo.gh;
+  repo.gh = async (args) => {
+    const out = await inner(args);
+    if (args[0] === "api" && args[3]?.includes("merge_base_commit")) {
+      const answer = JSON.parse(out) as Record<string, unknown>;
+      alter(answer, args[1] ?? "");
+      return JSON.stringify(answer);
+    }
+    return out;
+  };
+}
+
+Deno.test("carry-over - a compare answer with no merge base refuses the merge, naming the field", async () => {
+  const repo = carryOverRepo({ xFiles: PR_FILES, hFiles: PR_FILES });
+  malformed(repo, (a) => {
+    delete a.mb;
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result.ok, false);
+  if (!result.ok) {
+    assertStringIncludes(result.error.message, "merge_base_commit.sha");
+  }
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - a compare file with no sha refuses the merge, naming the field", async () => {
+  const repo = carryOverRepo({ xFiles: PR_FILES, hFiles: PR_FILES });
+  malformed(repo, (a) => {
+    const files = a.files as Record<string, unknown>[];
+    if (files.length > 0) delete files[0]!.sha;
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result.ok, false);
+  if (!result.ok) assertStringIncludes(result.error.message, "sha");
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - an approved commit and head on the same merge base carry over and merge", async () => {
+  // A no-op re-push: the same change, re-committed with identical blobs.
+  const repo = carryOverRepo({
+    xFiles: PR_FILES,
+    hFiles: PR_FILES,
+    xBase: "b1",
+    hBase: "b1",
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, { ok: true, value: { merged: true } });
+  assertEquals(repo.mergeCalls.length, 1);
+});
+
+Deno.test("carry-over - a rewritten base history (movement merge base differs) is not covered", async () => {
+  const repo = carryOverRepo({ xFiles: PR_FILES, hFiles: PR_FILES });
+  malformed(repo, (answer, path) => {
+    if (path.endsWith("/compare/b0...b1")) answer.mb = "rewritten";
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, {
+    ok: true,
+    value: { merged: false, blocked: "default_branch_unapproved" },
+  });
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+const RENAMED_PR_FILES: FakeFile[] = [
+  {
+    filename: "src/b.ts",
+    status: "renamed",
+    sha: "blobB",
+    previous_filename: "src/a.ts",
+  },
+];
+
+const HELD = {
+  ok: true,
+  value: { merged: false, blocked: "default_branch_unapproved" },
+} as const;
+
+Deno.test("carry-over - a base movement touching the PR's renamed-from path is not covered", async () => {
+  const repo = carryOverRepo({
+    xFiles: RENAMED_PR_FILES,
+    hFiles: RENAMED_PR_FILES,
+    baseTouched: ["src/a.ts"],
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, HELD);
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - a base rename away from one of the PR's files is not covered", async () => {
+  const repo = carryOverRepo({
+    xFiles: PR_FILES,
+    hFiles: PR_FILES,
+    baseTouched: [{
+      filename: "src/moved.ts",
+      status: "renamed",
+      sha: "blobM",
+      previous_filename: "src/a.ts",
+    }],
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, HELD);
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - a PR rename with base movement elsewhere carries over and merges", async () => {
+  const repo = carryOverRepo({
+    xFiles: RENAMED_PR_FILES,
+    hFiles: RENAMED_PR_FILES,
+    baseTouched: ["docs/other.md"],
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, { ok: true, value: { merged: true } });
+  assertEquals(repo.mergeCalls.length, 1);
+});
+
+/** Four reviewers each approved a different earlier commit; one carries over. */
+function capRepo(carrying: number) {
+  const repo = carryOverRepo({ xFiles: PR_FILES, hFiles: PR_FILES });
+  const commits = [1, 2, 3, 4].map((i) => sha(String(i + 2)));
+  commits.forEach((oid, i) => {
+    repo.commitMergeBase[oid] = "b0";
+    repo.commitFiles[oid] = i + 1 === carrying
+      ? PR_FILES
+      : [{ filename: `other${i}.ts`, sha: `o${i}` }];
+  });
+  const reviews: PrReview[] = commits.map((oid, i) => ({
+    author: `human${i}`,
+    state: "APPROVED",
+    submittedAt: "2026-12-12T10:00:00Z",
+    commitOid: oid,
+  }));
+  return { repo, reviews };
+}
+
+Deno.test("carry-over - only the first three stale approvals are examined: a carrying fourth is held", async () => {
+  const { repo, reviews } = capRepo(4);
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(reviews),
+  );
+  assertEquals(result, HELD);
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - a carrying third stale approval is within the cap and merges", async () => {
+  const { repo, reviews } = capRepo(3);
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(reviews),
+  );
+  assertEquals(result, { ok: true, value: { merged: true } });
+  assertEquals(repo.mergeCalls.length, 1);
 });

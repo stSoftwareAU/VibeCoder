@@ -91,10 +91,10 @@ export type MergeBlockedReason =
   | "head_too_recent"
   /**
    * The PR targets an unprotected default branch and carries no approving
-   * review from outside the fleet on the gated head commit (Issues #1082,
-   * #5693), so the human review the blast-radius guard (Issue #2416) demands
-   * is absent. A deliberate hold,
-   * not a fault: the PR is left open and re-evaluated next scan.
+   * review from outside the fleet that covers the gated head commit (approved
+   * on it, or carried over from an earlier commit whose PR change is
+   * unchanged) (Issues #1082, #5693), so the human review the blast-radius
+   * guard (Issue #2416) demands is absent. A deliberate hold, not a fault: the PR is left open and re-evaluated next scan.
    */
   | "default_branch_unapproved"
   | "milestone_rollup_merged"
@@ -242,8 +242,9 @@ export async function fetchHeadRecency(
 export interface DirectMergeOptions extends PreMergeGateOptions {
   /**
    * Permit a default-branch target when the PR carries an approving review
-   * from outside the fleet, given on the exact head commit the pre-merge gate
-   * validated (Issue #5693). Absent (the default) keeps the Issue #2416
+   * from outside the fleet that covers the gated head commit (approved on it,
+   * or carried over from an earlier commit whose PR change is unchanged;
+   * Issue #5693). Absent (the default) keeps the Issue #2416
    * refusal exactly as it was for every other call site.
    */
   approvedDefaultBranch?: ApprovedDefaultBranchPolicy;
@@ -1075,9 +1076,10 @@ export async function enforcePreMergeRequirements(
  * proceeds to the same gate as any other PR; that approval must cover the head
  * commit the gate validated — given at it, or at an earlier commit whose PR
  * change is unchanged and untouched by the base commits taken in since — so
- * one given before a repair push does not count (Issue #5693). Without that approval it is a
- * typed deferral (`blocked: "default_branch_unapproved"`), so the PR is held
- * and the hold is logged rather than retried as a failure forever.
+ * one given before a repair push does not count (Issue #5693). Without that
+ * approval it is a typed deferral (`blocked: "default_branch_unapproved"`), so
+ * the PR is held and the hold is logged rather than retried as a failure
+ * forever.
  *
  * Merge queue (Issue #4424): a default branch whose effective rules include a
  * merge queue is landed by that queue, never by a direct merge. Such a PR is

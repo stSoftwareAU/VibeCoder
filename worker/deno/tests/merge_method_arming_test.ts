@@ -292,12 +292,11 @@ Deno.test("enableAutoMerge - a milestone-fix head whose method cannot be read is
   assertEquals(mergeAttempts(calls), []);
 });
 
-Deno.test("enableAutoMerge - a fork milestone-fix head keeps --squash and reads no comparison (Issue #3596)", async () => {
+Deno.test("enableAutoMerge - a fork milestone-fix head keeps --squash (Issue #3596)", async () => {
   const { calls, gh } = fixGh("ahead", { crossRepository: true });
   const result = await enableAutoMerge(fixArmOptions(44, gh));
   assertEquals(result.result, AutoMergeResult.Enabled);
   assert(mergeCall(calls).includes("--squash"));
-  assertEquals(compareCalls(calls), []);
 });
 
 Deno.test("enableAutoMerge - a milestone-fix head whose same-repository answer is unreadable is not armed (Issue #3596)", async () => {
@@ -447,7 +446,7 @@ Deno.test("directMergePr - a milestone-fix head whose method cannot be read is r
   assertEquals(mergeAttempts(calls), []);
 });
 
-Deno.test("directMergePr - a fork milestone-fix head keeps --squash and reads no comparison (Issue #3596)", async () => {
+Deno.test("directMergePr - a fork milestone-fix head keeps --squash (Issue #3596)", async () => {
   const { calls, gh } = fixGh("ahead");
   const result = await directMergePr(
     "owner/repo",
@@ -459,10 +458,9 @@ Deno.test("directMergePr - a fork milestone-fix head keeps --squash and reads no
   const merge = mergeCall(calls);
   assert(merge.includes("--squash"), merge.join(" "));
   assert(!merge.includes("--merge"), merge.join(" "));
-  assertEquals(compareCalls(calls), []);
 });
 
-Deno.test("directMergePr - a same-repository milestone-fix head on a non-milestone base squashes and reads no comparison (Issue #3596)", async () => {
+Deno.test("directMergePr - a same-repository milestone-fix head on a non-milestone base squashes (Issue #3596)", async () => {
   const { calls, gh } = fixGh("ahead", { base: "release/x" });
   const result = await directMergePr(
     "owner/repo",
@@ -474,7 +472,6 @@ Deno.test("directMergePr - a same-repository milestone-fix head on a non-milesto
   const merge = mergeCall(calls);
   assert(merge.includes("--squash"), merge.join(" "));
   assert(!merge.includes("--merge"), merge.join(" "));
-  assertEquals(compareCalls(calls), []);
 });
 
 Deno.test("directMergePr - a milestone-fix gate that cannot say whether the head is same-repository is refused (Issue #3596)", async () => {

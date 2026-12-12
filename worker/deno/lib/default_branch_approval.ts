@@ -201,21 +201,18 @@ interface CompareReading {
 /** GitHub's compare endpoint lists at most this many files. */
 const COMPARE_FILE_CAP = 300;
 
-/**
- * SIMPLE-ON-PURPOSE: at most this many distinct earlier approved commits are
- * examined, so the carry-over costs a bounded number of API calls. Upgrade
- * when: a PR is seen with approvals from more than three reviewers at three
- * different earlier commits, each of which would have carried over.
- */
+// SIMPLE-ON-PURPOSE: examine at most three earlier approved commits (bounded API calls) — upgrade when a PR is seen whose approvals at more than three earlier commits would each have carried over
 const MAX_CARRY_OVER_COMMITS = 3;
 
 const COMPARE_JQ =
   '{mb: .merge_base_commit.sha, files: [.files[]? | {filename, status, sha, previous_filename}], n: (.files | if type == "array" then length else null end)}';
 
 /**
- * Read `compare/<left>...<right>`. Returns `null` when the answer cannot prove
- * anything (malformed, no merge base, or at the compare file cap); a thrown gh
- * call propagates so the caller can refuse the merge.
+ * Read `compare/<left>...<right>`. Returns `null` only at the compare file cap,
+ * a documented GitHub limit that cannot prove anything. A malformed answer
+ * throws an Error naming the field, and so does a failing gh call, so the
+ * caller refuses the merge with the cause rather than reading it as "not
+ * covered".
  */
 async function readCompare(
   repo: string,
@@ -229,29 +226,42 @@ async function readCompare(
     "--jq",
     COMPARE_JQ,
   ]);
+  const malformed = (what: string): Error =>
+    new Error(`compare ${left}...${right} answer is malformed: ${what}`);
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw.trim());
-  } catch {
-    return null;
+  } catch (error: unknown) {
+    const cause = error instanceof Error ? error.message : String(error);
+    throw malformed(`unparseable JSON (${cause})`);
   }
-  if (typeof parsed !== "object" || parsed === null) return null;
+  if (typeof parsed !== "object" || parsed === null) {
+    throw malformed("not a JSON object");
+  }
   const obj = parsed as Record<string, unknown>;
-  if (typeof obj.mb !== "string" || obj.mb.trim() === "") return null;
-  if (typeof obj.n !== "number" || obj.n >= COMPARE_FILE_CAP) return null;
-  if (!Array.isArray(obj.files) || obj.files.length !== obj.n) return null;
+  if (typeof obj.mb !== "string" || obj.mb.trim() === "") {
+    throw malformed("missing merge_base_commit.sha");
+  }
+  if (typeof obj.n !== "number") throw malformed("missing files");
+  if (obj.n >= COMPARE_FILE_CAP) return null;
+  if (!Array.isArray(obj.files) || obj.files.length !== obj.n) {
+    throw malformed("files does not match its count");
+  }
   const files: CompareFile[] = [];
   for (const f of obj.files) {
-    if (typeof f !== "object" || f === null) return null;
+    if (typeof f !== "object" || f === null) {
+      throw malformed("a files entry is not an object");
+    }
     const e = f as Record<string, unknown>;
-    if (
-      typeof e.filename !== "string" || typeof e.status !== "string" ||
-      typeof e.sha !== "string"
-    ) return null;
+    for (const field of ["filename", "status", "sha"]) {
+      if (typeof e[field] !== "string") {
+        throw malformed(`a files entry is missing ${field}`);
+      }
+    }
     files.push({
-      filename: e.filename,
-      status: e.status,
-      sha: e.sha,
+      filename: e.filename as string,
+      status: e.status as string,
+      sha: e.sha as string,
       previous: typeof e.previous_filename === "string"
         ? e.previous_filename
         : "",
@@ -317,9 +327,9 @@ async function changeCarriesOver(
  * Covered when an approval was given at the head itself, or at an earlier
  * commit whose PR change is provably the same as the head's and untouched by
  * the base commits the head took in since — a clean base-sync push then needs
- * no fresh human approval. Anything unprovable (file list at the compare cap,
- * missing fields) is "not covered"; a failing gh call is an error, so the
- * merge is refused rather than assumed.
+ * no fresh human approval. A file list at the compare cap is unprovable, so
+ * "not covered"; a failing gh call or a malformed answer is an error, so the
+ * merge is refused with the cause rather than assumed.
  */
 export async function approvalCoversHead(
   repo: string,
