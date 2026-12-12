@@ -36,6 +36,11 @@ export interface PrReview {
    * oldest, so it can never displace one that has a timestamp.
    */
   submittedAt?: string;
+  /**
+   * The commit the review was given on, from `commit.oid` (Issue #5693). The
+   * direct merge counts an approval only when this is the gated head commit.
+   */
+  commitOid?: string;
 }
 
 /**
@@ -98,11 +103,17 @@ export async function fetchPrReviews(
       : undefined;
     const state = obj.state;
     if (typeof author !== "string" || typeof state !== "string") continue;
-    reviews.push(
-      typeof obj.submittedAt === "string" && obj.submittedAt
-        ? { author, state, submittedAt: obj.submittedAt }
-        : { author, state },
-    );
+    const commit = typeof obj.commit === "object" && obj.commit !== null
+      ? (obj.commit as Record<string, unknown>).oid
+      : undefined;
+    reviews.push({
+      author,
+      state,
+      ...(typeof obj.submittedAt === "string" && obj.submittedAt
+        ? { submittedAt: obj.submittedAt }
+        : {}),
+      ...(typeof commit === "string" && commit ? { commitOid: commit } : {}),
+    });
   }
   return reviews;
 }
@@ -114,10 +125,17 @@ export async function fetchPrReviews(
  * not by array order — so an approval later withdrawn (`CHANGES_REQUESTED`,
  * `DISMISSED`) does not authorise a merge. `COMMENTED` reviews are ignored
  * entirely: GitHub does not let them clear or replace a verdict either.
+ *
+ * When `headSha` is given, the latest approving review must also have been
+ * given on that exact commit (compared trimmed and case-insensitively), so an
+ * approval given before a later push no longer authorises the merge. A review
+ * with no recorded commit does not count then (fail closed; Issue #5693).
+ * Omitting `headSha` keeps the commit-blind behaviour.
  */
 export function hasNonFleetApproval(
   reviews: readonly PrReview[],
   fleetAuthors: readonly string[],
+  headSha?: string,
 ): boolean {
   const fleet = new Set(
     fleetAuthors
@@ -125,7 +143,10 @@ export function hasNonFleetApproval(
       .filter((a) => a.length > 0),
   );
 
-  const latestByReviewer = new Map<string, { state: string; at: number }>();
+  const latestByReviewer = new Map<
+    string,
+    { state: string; at: number; oid: string }
+  >();
   for (const review of reviews) {
     const login = review.author.trim().toLowerCase();
     if (!login || fleet.has(login)) continue;
@@ -138,9 +159,17 @@ export function hasNonFleetApproval(
     const at = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
     const current = latestByReviewer.get(login);
     if (current === undefined || at >= current.at) {
-      latestByReviewer.set(login, { state, at });
+      latestByReviewer.set(login, {
+        state,
+        at,
+        oid: (review.commitOid ?? "").trim().toLowerCase(),
+      });
     }
   }
 
-  return [...latestByReviewer.values()].some((v) => v.state === "APPROVED");
+  const head = headSha?.trim().toLowerCase();
+  return [...latestByReviewer.values()].some((v) =>
+    v.state === "APPROVED" &&
+    (head === undefined || (v.oid !== "" && v.oid === head))
+  );
 }

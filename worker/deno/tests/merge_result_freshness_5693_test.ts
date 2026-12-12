@@ -15,7 +15,12 @@
  */
 
 import { assertEquals, assertStringIncludes } from "@std/assert";
-import { directMergePr, type PreMergeGateFn } from "../lib/direct_merge.ts";
+import {
+  directMergePr,
+  enforcePreMergeRequirements,
+  type PreMergeGateFn,
+} from "../lib/direct_merge.ts";
+import type { PrReview } from "../lib/default_branch_approval.ts";
 
 const REPO = "owner/repo";
 const SLUG = "widgets";
@@ -262,7 +267,9 @@ Deno.test("freshness - rollup into the default branch is rechecked too", async (
     approvedDefaultBranch: {
       fleetAuthors: ["fleet-bot"],
       fetchReviewsFn: () =>
-        Promise.resolve([{ author: "human", state: "APPROVED" }]),
+        Promise.resolve([
+          { author: "human", state: "APPROVED", commitOid: sha("c") },
+        ]),
     },
     isBaseMergeQueuedFn: () => Promise.resolve(false),
   };
@@ -291,4 +298,208 @@ Deno.test("freshness - rollup into the default branch is rechecked too", async (
   );
   assertEquals(merged, { ok: true, value: { merged: true } });
   assertEquals(level.mergeCalls.length, 1);
+});
+
+Deno.test("freshness - stale review after repair: an approval of the old head no longer lands the default-branch PR", async () => {
+  const oldSha = sha("1");
+  const newSha = sha("2");
+  const repo = createRepo([{
+    number: 4,
+    base: "main",
+    head: "issue-4-thing",
+    sha: newSha,
+    gatedAtAdvance: 0,
+  }]);
+  let reviews: PrReview[] = [
+    {
+      author: "human",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T10:00:00Z",
+      commitOid: oldSha,
+    },
+  ];
+  const options = {
+    approvedDefaultBranch: {
+      fleetAuthors: ["fleet-bot"],
+      fetchReviewsFn: () => Promise.resolve(reviews),
+    },
+    isBaseMergeQueuedFn: () => Promise.resolve(false),
+  };
+
+  const held = await directMergePr(REPO, 4, repo.gh, gateFor(repo), options);
+  assertEquals(held, {
+    ok: true,
+    value: { merged: false, blocked: "default_branch_unapproved" },
+  });
+  assertEquals(repo.mergeCalls.length, 0);
+
+  // The reviewer approves again, this time at the repaired head.
+  reviews = [
+    ...reviews,
+    {
+      author: "human",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T11:00:00Z",
+      commitOid: newSha,
+    },
+  ];
+  const landed = await directMergePr(REPO, 4, repo.gh, gateFor(repo), options);
+  assertEquals(landed, { ok: true, value: { merged: true } });
+  assertEquals(repo.mergeCalls.length, 1);
+  const argv = repo.mergeCalls[0] ?? [];
+  assertEquals(argv[argv.indexOf("--match-head-commit") + 1], newSha);
+});
+
+/**
+ * A gh fake the REAL gate (`enforcePreMergeRequirements`) can read end to end.
+ * Check runs are answered from state, keyed by the commit asked about, so a
+ * check on any other commit than the rollup head is never seen.
+ */
+function createRollupGateRepo(state: {
+  headSha: string;
+  /** Check-run conclusion per commit SHA. */
+  conclusions: Record<string, string>;
+  /** How far the rollup head is behind the base tip. */
+  behindBy: number;
+}) {
+  const mergeCalls: string[][] = [];
+  const head = `milestone/${SLUG}`;
+  const gh = (args: string[]): Promise<string> => {
+    const joined = args.join(" ");
+    if (args[0] === "pr" && args[1] === "merge") {
+      mergeCalls.push(args);
+      return Promise.resolve("Merged");
+    }
+    if (joined.includes("default_branch")) return Promise.resolve("main");
+    if (args[0] === "pr" && args[1] === "view") {
+      const json = args[args.indexOf("--json") + 1];
+      if (json === "baseRefName") return Promise.resolve("main");
+      if (json === "headRefOid") {
+        return Promise.resolve(JSON.stringify({ headRefOid: state.headSha }));
+      }
+      if (json === "headRefOid,commits") {
+        return Promise.resolve(JSON.stringify({
+          headSha: state.headSha,
+          committedDate: "2026-01-01T00:00:00Z",
+        }));
+      }
+      if (json === "baseRefName,headRefName,isCrossRepository") {
+        return Promise.resolve(JSON.stringify({
+          baseRefName: "main",
+          headRefName: head,
+          isCrossRepository: false,
+        }));
+      }
+    }
+    if (args[0] === "api" && args[1] === "graphql") {
+      // The rollup read is unavailable, so the gate falls back to REST; only
+      // the branch-state query (which asks for `compare`) is answered.
+      if (!joined.includes("compare(")) {
+        return Promise.reject(new Error("GraphQL rollup unavailable"));
+      }
+      return Promise.resolve(JSON.stringify({
+        data: {
+          repository: {
+            p0: {
+              number: 5,
+              mergeable: "MERGEABLE",
+              baseRef: { compare: { aheadBy: 3, behindBy: state.behindBy } },
+            },
+          },
+        },
+      }));
+    }
+    const commitRead = /^repos\/[^/]+\/[^/]+\/commits\/([^/]+)\/(.+)$/.exec(
+      args[1] ?? "",
+    );
+    if (args[0] === "api" && commitRead) {
+      const [, commit, what] = commitRead;
+      const conclusion = state.conclusions[commit!];
+      if (what!.startsWith("check-runs")) {
+        return Promise.resolve(JSON.stringify(
+          conclusion
+            ? {
+              total_count: 1,
+              check_runs: [{
+                id: 1,
+                name: "integration",
+                status: "completed",
+                conclusion,
+              }],
+            }
+            : { total_count: 0, check_runs: [] },
+        ));
+      }
+      if (what === "status") {
+        return Promise.resolve(
+          JSON.stringify({ state: "pending", statuses: [] }),
+        );
+      }
+      if (what!.startsWith("check-suites")) {
+        return Promise.resolve(JSON.stringify({ check_suites: [] }));
+      }
+    }
+    if (args[0] === "api" && args[1]?.includes("/compare/")) {
+      return Promise.resolve(String(state.behindBy));
+    }
+    return Promise.reject(new Error(`Unexpected gh command: ${joined}`));
+  };
+  return { gh, mergeCalls };
+}
+
+Deno.test("freshness - rollup integration check on the combined head gates the real merge gate", async () => {
+  const combined = sha("e");
+  const options = {
+    approvedDefaultBranch: {
+      fleetAuthors: ["fleet-bot"],
+      fetchReviewsFn: () =>
+        Promise.resolve([
+          {
+            author: "human",
+            state: "APPROVED",
+            submittedAt: "2026-12-12T10:00:00Z",
+            commitOid: combined,
+          },
+        ]),
+    },
+    isBaseMergeQueuedFn: () => Promise.resolve(false),
+  };
+
+  // The integration check on the combined commit is failing: not merged.
+  const failing = createRollupGateRepo({
+    headSha: combined,
+    conclusions: { [combined]: "failure", [sha("f")]: "success" },
+    behindBy: 0,
+  });
+  const blocked = await directMergePr(
+    REPO,
+    5,
+    failing.gh,
+    enforcePreMergeRequirements,
+    options,
+  );
+  assertEquals(blocked, {
+    ok: true,
+    value: { merged: false, blocked: "checks_failed" },
+  });
+  assertEquals(failing.mergeCalls.length, 0);
+
+  // Passing on the combined commit and level with the base: merges once,
+  // pinned to that commit.
+  const passing = createRollupGateRepo({
+    headSha: combined,
+    conclusions: { [combined]: "success" },
+    behindBy: 0,
+  });
+  const merged = await directMergePr(
+    REPO,
+    5,
+    passing.gh,
+    enforcePreMergeRequirements,
+    options,
+  );
+  assertEquals(merged, { ok: true, value: { merged: true } });
+  assertEquals(passing.mergeCalls.length, 1);
+  const argv = passing.mergeCalls[0] ?? [];
+  assertEquals(argv[argv.indexOf("--match-head-commit") + 1], combined);
 });

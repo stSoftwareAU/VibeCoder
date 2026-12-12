@@ -14,6 +14,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { directMergePr, type PreMergeGateFn } from "../lib/direct_merge.ts";
 import {
+  fetchPrReviews,
   hasNonFleetApproval,
   type PrReview,
 } from "../lib/default_branch_approval.ts";
@@ -157,7 +158,9 @@ Deno.test("approved default-branch PR merges (the Ockham#116 shape)", async () =
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -239,7 +242,9 @@ Deno.test("an approved default-branch PR whose CI is red is still refused", asyn
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -267,7 +272,9 @@ Deno.test("an approved default-branch PR whose head just moved is still refused"
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -445,7 +452,9 @@ Deno.test("an approved default-branch PR merges whatever its pre-PR review recor
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -479,4 +488,75 @@ Deno.test("enableAutoMerge arms a protected PR while a fleet pre-PR review recor
 
   assertEquals(outcome.result, AutoMergeResult.Enabled, outcome.message);
   assert(issued.some((call) => call.includes("--auto")));
+});
+
+// ---------------------------------------------------------------------------
+// Approval bound to the head commit (Issue #5693)
+// ---------------------------------------------------------------------------
+
+Deno.test("fetchPrReviews reads the reviewed commit from the real gh shape (Issue #5693)", async () => {
+  const oid = "44d78960e315101d3d921d961fa14b4f1fc7e1f1";
+  const reviews = await fetchPrReviews(
+    REPO,
+    7,
+    () =>
+      Promise.resolve(JSON.stringify([
+        {
+          author: { login: "stsoftware-pr-reviewer" },
+          commit: { oid },
+          state: "APPROVED",
+          submittedAt: "2026-12-12T10:03:20Z",
+        },
+        { author: { login: "nleck" }, state: "APPROVED" },
+      ])),
+  );
+  assertEquals(reviews, [
+    {
+      author: "stsoftware-pr-reviewer",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T10:03:20Z",
+      commitOid: oid,
+    },
+    { author: "nleck", state: "APPROVED" },
+  ]);
+});
+
+Deno.test("with a head SHA, only an approval given at that head counts (Issue #5693)", () => {
+  const at = (commitOid?: string, submittedAt = "2026-12-12T10:00:00Z") => ({
+    author: "nleck",
+    state: "APPROVED",
+    submittedAt,
+    ...(commitOid === undefined ? {} : { commitOid }),
+  });
+  assertEquals(hasNonFleetApproval([at("abc123")], FLEET, "abc123"), true);
+  assertEquals(hasNonFleetApproval([at("abc123")], FLEET, "def456"), false);
+  assertEquals(hasNonFleetApproval([at()], FLEET, "abc123"), false);
+  // Without a head SHA the commit is not consulted.
+  assertEquals(hasNonFleetApproval([at()], FLEET), true);
+  // Case and surrounding whitespace do not matter.
+  assertEquals(hasNonFleetApproval([at("ABC123")], FLEET, " abc123 "), true);
+  // The latest approval is at the head; an older one at another commit is moot.
+  assertEquals(
+    hasNonFleetApproval(
+      [
+        at("old111", "2026-12-12T09:00:00Z"),
+        at("abc123", "2026-12-12T10:00:00Z"),
+      ],
+      FLEET,
+      "abc123",
+    ),
+    true,
+  );
+  // The latest verdict is the stale one: the earlier head approval is superseded.
+  assertEquals(
+    hasNonFleetApproval(
+      [
+        at("abc123", "2026-12-12T09:00:00Z"),
+        at("old111", "2026-12-12T10:00:00Z"),
+      ],
+      FLEET,
+      "abc123",
+    ),
+    false,
+  );
 });

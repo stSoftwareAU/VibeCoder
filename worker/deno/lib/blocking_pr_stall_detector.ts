@@ -1037,7 +1037,7 @@ export interface ResolveGreenBlockingPrDeps {
  * Hand a green blocking PR to the worker's merge path and classify the result.
  *
  * `directMergePr` applies the approval gate: a default-branch PR without an
- * approving review from outside the fleet comes back
+ * approving review from outside the fleet on its current head commit comes back
  * `default_branch_unapproved` — healthy, awaiting a human, so nothing is
  * posted. Any other PR goes through the pre-merge gate and merges. Every other
  * refusal is a loud warning and a retry next cycle; this function never

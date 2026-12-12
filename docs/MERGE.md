@@ -692,21 +692,34 @@ Paths checked:
 
 - Direct merge (`directMergePr`): CI re-read at merge time, behind check, head
   pin, and the final base recheck.
+- Approved default branch (Issue #1082): on a default branch with no required
+  checks, the approval must be on the gated head commit. An approval given
+  before a repair or branch-update push no longer counts, so the PR is held as
+  `default_branch_unapproved` until it is approved at the new head. This has a
+  cost: a branch-update merge push needs a fresh approval too.
 - GitHub auto-merge (`enableAutoMerge` in `pr_auto_merge.ts`): GitHub merges
   once the required checks pass. Freshness against a moved base is GitHub's own
   job, and it holds only where the branch rule requires branches to be up to
   date (strict) or a merge queue is used. A base with no required checks is
   routed through the gated direct merge (Issue #4375). A merge-queue base is
-  left to the queue (Issue #4424).
+  left to the queue (Issue #4424). Existing tests pin this routing:
+  `worker/deno/tests/pr_auto_merge_test.ts` (the Issue #4375 unprotected-base
+  tests) and `worker/deno/tests/pr_auto_merge_merge_queue_test.ts`. The
+  default-branch ruleset the fleet writes itself is strict unless it uses a
+  merge queue (`buildDefaultBranchRulesetBody` in
+  `worker/deno/lib/repo_rulesets.ts`, pinned by
+  `worker/deno/tests/repo_rulesets_test.ts`). A non-strict base arises only
+  where a ruleset or protection the fleet did not write governs the branch,
+  since the fleet defers to such rules (`planDefaultBranchRuleset` in
+  `worker/deno/lib/default_branch_ruleset.ts`).
 - Milestone rollup into the default branch: the rollup PR is held to the
   default branch's protection or merge queue. Under the approved-default-branch
   policy for a base with no required checks, it takes the direct path above,
   including the final recheck. So the combined milestone result is validated
   before it reaches the default branch on the direct path, and on a native
   auto-merge base whose required checks are strict or use a merge queue. It
-  does not hold on a non-strict native auto-merge base, or for an approval
-  given before a repair push on the approved-default-branch path (see the
-  residual limitations below).
+  does not hold on a non-strict native auto-merge base (see the residual
+  limitations below).
 - Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these
   take the direct path, so the same recheck applies whichever method lands
   them. A same-repository sync head lands with `--merge`. A milestone-fix head
@@ -724,11 +737,8 @@ Residual GitHub limitations:
   recheck narrows the window to one API round trip but cannot close it. Only
   strict up-to-date protection or a merge queue closes it on GitHub's side.
 - On a base whose required checks are not strict, native auto-merge can land a
-  head that is behind the base. The worker does not change branch protection.
-- Under the approved-default-branch policy, the approval is not tied to the
-  head commit. GitHub's "dismiss stale approvals" is a branch-protection
-  setting, and such a base has none, so an approval given before a repair push
-  still counts.
+  head that is behind the base. The worker does not change branch protection
+  it did not write.
 
 #### The milestone base is behind the default branch
 

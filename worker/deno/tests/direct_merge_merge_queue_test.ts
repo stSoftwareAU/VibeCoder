@@ -20,7 +20,11 @@ const FLEET = ["VibeCoderST", "stservice"];
 /** Approving review from outside the fleet — the Ockham#116 shape. */
 const outsideApproval = {
   fetchReviewsFn: () =>
-    Promise.resolve([{ author: "nleck", state: "APPROVED" as const }]),
+    Promise.resolve([{
+      author: "nleck",
+      state: "APPROVED" as const,
+      commitOid: HEAD_SHA,
+    }]),
 };
 
 /** Counts gate calls; the PRs here are green, so the gate would allow them. */

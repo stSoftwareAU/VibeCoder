@@ -90,8 +90,9 @@ export type MergeBlockedReason =
   | "head_too_recent"
   /**
    * The PR targets an unprotected default branch and carries no approving
-   * review from outside the fleet (Issue #1082), so the human review the
-   * blast-radius guard (Issue #2416) demands is absent. A deliberate hold,
+   * review from outside the fleet on the gated head commit (Issues #1082,
+   * #5693), so the human review the blast-radius guard (Issue #2416) demands
+   * is absent. A deliberate hold,
    * not a fault: the PR is left open and re-evaluated next scan.
    */
   | "default_branch_unapproved"
@@ -240,7 +241,8 @@ export async function fetchHeadRecency(
 export interface DirectMergeOptions extends PreMergeGateOptions {
   /**
    * Permit a default-branch target when the PR carries an approving review
-   * from outside the fleet. Absent (the default) keeps the Issue #2416
+   * from outside the fleet, given on the exact head commit the pre-merge gate
+   * validated (Issue #5693). Absent (the default) keeps the Issue #2416
    * refusal exactly as it was for every other call site.
    */
   approvedDefaultBranch?: ApprovedDefaultBranchPolicy;
@@ -1069,7 +1071,9 @@ export async function enforcePreMergeRequirements(
  * {@link ApprovedDefaultBranchPolicy} — only `enableAutoMerge` does, and only
  * for a base with no required checks, where native auto-merge is unusable — a
  * default-branch PR carrying an approving review from outside the fleet
- * proceeds to the same gate as any other PR. Without that approval it is a
+ * proceeds to the same gate as any other PR; that approval must name the head
+ * commit the gate validated, so one given before a later push does not count
+ * (Issue #5693). Without that approval it is a
  * typed deferral (`blocked: "default_branch_unapproved"`), so the PR is held
  * and the hold is logged rather than retried as a failure forever.
  *
@@ -1128,8 +1132,9 @@ export async function directMergePr(
       ),
     };
   }
+  const policy = options.approvedDefaultBranch;
+  let reviews: PrReview[] = [];
   if (guard.value) {
-    const policy = options.approvedDefaultBranch;
     if (!policy) {
       return {
         ok: false,
@@ -1143,7 +1148,6 @@ export async function directMergePr(
     // There is no protection on this base, so the review has to be real —
     // an approval from a login outside the fleet. Fail closed: an unreadable
     // review list is a refusal, never an implied approval.
-    let reviews: PrReview[];
     try {
       reviews = await (policy.fetchReviewsFn ?? fetchPrReviews)(
         repo,
@@ -1233,6 +1237,18 @@ export async function directMergePr(
       error: new Error(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the head SHA its checks were read for, so the merge cannot be pinned to it. Failing closed; will retry on the next maintenance scan (Issue #3946).`,
       ),
+    };
+  }
+
+  // The approval must name the gated head commit, so an approval given before
+  // a later push no longer counts (Issue #5693).
+  if (
+    guard.value && policy &&
+    !hasNonFleetApproval(reviews, policy.fleetAuthors, headSha)
+  ) {
+    return {
+      ok: true,
+      value: { merged: false, blocked: "default_branch_unapproved" },
     };
   }
 
