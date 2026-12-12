@@ -9,9 +9,10 @@
  *
  * Issue #986 removed the CI-server clients this suite also covered, along
  * with the vendor they belonged to. What remains are the clients core owns
- * outright. A private extension's own client is bounded by the extension —
- * `bounded_fetch.ts` is exported for exactly that, and the provider contract
- * in `ci_log_provider.ts` says a provider never throws.
+ * outright (ImgBB, the npm registry and the OSV advisory scan). A private
+ * extension's own client is bounded by the extension — `bounded_fetch.ts` is
+ * exported for exactly that, and the provider contract in `ci_log_provider.ts`
+ * says a provider never throws.
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
@@ -24,6 +25,11 @@ import {
 } from "@std/assert";
 import { uploadToImgbb } from "../lib/imgbb_upload.ts";
 import { fetchNpmTimeData } from "../lib/npm_package_age.ts";
+import {
+  fetchAdvisoryFixedVersions,
+  type OsvScanDeps,
+  scanPackagesWithOsv,
+} from "../lib/osv_advisory_scan.ts";
 
 /** A response body that never ends, reporting cancellation. */
 function endlessResponse(chunkBytes = 64 * 1024): {
@@ -169,4 +175,95 @@ Deno.test("fetchNpmTimeData - an endless packument is refused, not buffered", as
     "exceeded",
   );
   assert(endless.cancelled(), "the registry stream must be cancelled");
+});
+
+// ── OSV advisory scan ───────────────────────────────────────────────────
+
+function osvDeps(fetchFn: typeof fetch): OsvScanDeps {
+  return {
+    fetch: fetchFn,
+    fetchTimeData: () => Promise.reject(new Error("registry not expected")),
+    fetchCrateVersions: () =>
+      Promise.reject(new Error("registry not expected")),
+    now: new Date("2026-12-03T00:00:00.000Z"),
+  };
+}
+
+const OSV_OPTIONS = {
+  inventory: "worker/deno/deno.lock",
+  minimumAgeHoursFor: () => 24,
+};
+const LODASH = {
+  ecosystem: "npm" as const,
+  name: "lodash",
+  version: "4.17.20",
+};
+
+Deno.test("scanPackagesWithOsv - OSV querybatch request carries an abort signal", async () => {
+  const cap = capturingFetch(() => Response.json({ results: [{}] }));
+  const scan = await scanPackagesWithOsv(
+    [LODASH],
+    OSV_OPTIONS,
+    osvDeps(cap.fetchFn as typeof fetch),
+  );
+  assertEquals(scan, { kind: "complete", findings: [] });
+  assert(
+    cap.init()?.signal instanceof AbortSignal,
+    "OSV request must be bounded by a signal",
+  );
+});
+
+Deno.test("scanPackagesWithOsv - an endless querybatch body fails the scan, not buffered", async () => {
+  const endless = endlessResponse();
+  const scan = await scanPackagesWithOsv(
+    [LODASH],
+    OSV_OPTIONS,
+    osvDeps((() => Promise.resolve(endless.response)) as typeof fetch),
+  );
+  assert(scan.kind === "failed");
+  assert(scan.reason.startsWith("OSV querybatch body"), scan.reason);
+  assertStringIncludes(scan.reason, "exceeded the 16777216-byte limit");
+  assert(endless.cancelled(), "the OSV body stream must be cancelled");
+});
+
+Deno.test("scanPackagesWithOsv - an endless vulnerability record body fails the scan, not buffered", async () => {
+  const endless = endlessResponse();
+  const fetchFn = ((url: string | URL | Request) => {
+    const target = String(url);
+    if (target === "https://api.osv.dev/v1/querybatch") {
+      return Promise.resolve(Response.json({
+        results: [{ vulns: [{ id: "GHSA-7p2c-4hm3-jw9x", modified: "x" }] }],
+      }));
+    }
+    if (target.startsWith("https://api.osv.dev/v1/vulns/")) {
+      return Promise.resolve(endless.response);
+    }
+    return Promise.reject(new Error(`unexpected URL ${target}`));
+  }) as typeof fetch;
+  const scan = await scanPackagesWithOsv(
+    [LODASH],
+    OSV_OPTIONS,
+    osvDeps(fetchFn),
+  );
+  assert(scan.kind === "failed");
+  assert(
+    scan.reason.startsWith("OSV vulnerability GHSA-7p2c-4hm3-jw9x body"),
+    scan.reason,
+  );
+  assertStringIncludes(scan.reason, "exceeded the 16777216-byte limit");
+  assert(endless.cancelled(), "the OSV body stream must be cancelled");
+});
+
+Deno.test("fetchAdvisoryFixedVersions - an endless query body rejects, not buffered", async () => {
+  const endless = endlessResponse();
+  const error = await assertRejects(
+    () =>
+      fetchAdvisoryFixedVersions("npm", "lodash", {
+        fetch: () => Promise.resolve(endless.response),
+      }),
+    Error,
+    "OSV query body",
+  );
+  assertStringIncludes(error.message, "exceeded the 16777216-byte limit");
+  assert(endless.cancelled(), "the OSV body stream must be cancelled");
 });
