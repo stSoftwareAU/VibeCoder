@@ -1201,7 +1201,7 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
   });
 });
 
-Deno.test("provisionAgentGhCredential asks for the discussion ceiling for every discussion phase (question, planning, grill_me) and the issue-role ceiling otherwise (Issue #5879)", async () => {
+Deno.test("provisionAgentGhCredential asks for the discussion ceiling for the discussion roles (question, planning, grill_me) and the issue-role ceiling otherwise (Issue #5879)", async () => {
   const discussion = {
     contents: "read",
     pull_requests: "read",
@@ -1362,7 +1362,7 @@ Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when Git
   );
 });
 
-Deno.test("provisionAgentGhCredential refuses a security-scan or clarification launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
+Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
   const discussion = {
     contents: "read",
     pull_requests: "read",
@@ -1419,7 +1419,15 @@ Deno.test("provisionAgentGhCredential refuses a security-scan or clarification l
     return { outcome, revoked };
   };
 
-  for (const phase of ["security_scan", "clarification"]) {
+  for (
+    const phase of [
+      "security_scan",
+      "clarification",
+      "summarise",
+      "health",
+      "duplicated_knowledge",
+    ]
+  ) {
     const push = await launch({ ...discussion, contents: "write" }, phase);
     assertEquals(push.outcome.kind, "failed", `phase ${phase}: push`);
     assert(push.outcome.kind === "failed");

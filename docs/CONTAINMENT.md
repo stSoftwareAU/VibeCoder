@@ -223,10 +223,14 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   permissions capped at the role ceiling and intersected with what the
   installation holds. The ceiling follows the run's role: a question,
   planning or grill-me run, a clarification run (the clarity assessment,
-  whose output the worker parses) or a security_scan run (read-only prompt,
-  Write and Edit disabled) gets `issues: write`, read on contents, pull
-  requests, metadata, actions, checks and statuses, and no `workflows` (no
-  push, no workflow edits, no pull request), and every other run gets the
+  whose output the worker parses), a security_scan run (read-only prompt,
+  Write and Edit disabled), a summarise run (text-in/text-out, Bash, Write
+  and Edit disabled), a health run (the health and Fable probes, whose only
+  prompt is "Respond with exactly: OK") or a duplicated_knowledge run
+  (read-only prompt that files issues, never a pull request) gets
+  `issues: write`, read on contents, pull requests, metadata, actions, checks
+  and statuses, and no `workflows` (no push, no workflow edits, no pull
+  request), and every other run gets the
   issue-role ceiling with `workflows: write`. It is what `gh` uses, so an
   issue/PR operation or a git push outside that repository is refused by
   GitHub itself with 403 — the token does not reach anywhere else.

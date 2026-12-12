@@ -2,11 +2,17 @@
 
 ## Summary
 
-Two more agent phases now get the discussion write ceiling: the security scan
-(`security_scan`) and the clarity assessment (`clarification`). Neither pushes,
-edits a workflow or opens a pull request. Until now their per-run write token
-carried the issue-role ceiling, with `contents`, `pull_requests` and `workflows`
-write.
+Five more agent phases now get the discussion write ceiling:
+
+- the security scan (`security_scan`);
+- the clarity assessment (`clarification`);
+- summarisation (`summarise`);
+- the health and Fable probes (`health`);
+- the duplicated-knowledge scan (`duplicated_knowledge`).
+
+None of them pushes, edits a workflow or opens a pull request. Until now their
+per-run write token carried the issue-role ceiling, with `contents`,
+`pull_requests` and `workflows` write.
 
 They now get `issues: write`, with `contents`, `pull_requests`, `metadata`,
 `actions`, `checks` and `statuses` read and no `workflows`. A token GitHub
@@ -29,6 +35,18 @@ discussion phases. Part of #5879.
 - The clarity assessment (`worker/deno/lib/clarity_assessment.ts:459`) returns
   output that the worker parses (`parseClarityAssessmentOutput`). It needs no
   push.
+- `summarise` runs with `SUMMARISE_DISALLOWED_TOOLS` (Bash, Write and Edit
+  disabled, `worker/deno/lib/claude_runner.ts:5252`). It is text in, text out.
+- `health` is the health check and the Fable probe. The only prompt for both is
+  "Respond with exactly: OK" (`claude_runner.ts:4930`, `:5091`). Bash stays
+  enabled there, so only the token ceiling stops a push.
+- `duplicated_knowledge` runs twice:
+  - The batch review has Bash, Write and Edit disabled and returns a JSON array
+    (`worker/deno/lib/duplicate_scan_review.ts:47`).
+  - The filing run (`duplicated_knowledge_template.ts:362`) has Write and Edit
+    disabled. Its prompt is read-only and "files **issues**, never a PR"
+    (`prompts/duplicated_knowledge/prompt.md:111`), using only `gh issue` and
+    `gh label` calls, which `issues: write` covers.
 
 ### Essential Design Decisions
 
@@ -39,7 +57,10 @@ discussion phases. Part of #5879.
 - It stays a short list of no-push phases, not a list of workflow-editing
   phases. An unknown or missing phase keeps the issue-role ceiling, so an
   authorised workflow push in a phase nobody has classified is never refused.
-  Only phases confirmed from code and prompt to never push were added.
+  Only phases confirmed from code and prompt to never push were added. The doc
+  comments now say the list is closed. Other no-push idle-task phases, such as
+  `dead_code`, `orphan_deps` and `doc_coverage`, still get the issue-role
+  ceiling.
 - Bash stays enabled for the security scan, so the push restriction rests on the
   token ceiling (GitHub refuses the push), not on disabling tools.
 
@@ -67,25 +88,29 @@ Backend only: no UI file changes.
 ```mermaid
 flowchart LR
     P["runner phase"] --> F{"in DISCUSSION_PHASES?"}
-    F -- "question / planning / grill_me /<br/>clarification / security_scan" --> D["discussion ceiling<br/>issues: write, rest read,<br/>no workflows"]
+    F -- "question / planning / grill_me /<br/>clarification / security_scan /<br/>summarise / health / duplicated_knowledge" --> D["discussion ceiling<br/>issues: write, rest read,<br/>no workflows"]
     F -- "any other or none" --> I["issue-role ceiling<br/>incl. workflows: write"]
     D --> M["mint request + verification"]
     I --> M
 ```
 
 - Regression tests:
-  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a security-scan or clarification run gets the discussion ceiling: no workflows or push permission (Issue #5879)`
-  - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a security-scan or clarification launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`
-  - Both were observed failing against the unchanged `agent_run_credential.ts`
-    (`36 passed | 2 failed`):
-    - The `security_scan` mint asked for `contents: write`,
-      `pull_requests: write` and `workflows: write`.
-    - A wide token was `provisioned` where `failed` was expected.
-  - Both pass at the head.
-- **Original trigger closed.** A security-scan or clarification run's write
-  token now carries no `workflows` and no write on `contents` or
-  `pull_requests`, so GitHub refuses a push, a workflow edit or a pull request
-  from that run.
+  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a no-push runner phase (security_scan, clarification, summarise, health, duplicated_knowledge) gets the discussion ceiling: no workflows or push permission (Issue #5879)`
+  - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`
+  - Each phase group was observed failing against the unchanged
+    `agent_run_credential.ts`:
+    - For `security_scan` and `clarification` (`36 passed | 2 failed`), the
+      `security_scan` mint asked for `contents: write`, `pull_requests: write`
+      and `workflows: write`.
+    - For `summarise`, `health` and `duplicated_knowledge` (`38 passed |
+      2 failed`), the `summarise` mint asked for the same three write
+      permissions, and a token with push permission was `provisioned` where
+      `failed` was expected.
+  - Both pass at the head (`38 passed | 0 failed`, after the two pairs of tests
+    were merged into one test per file).
+- **Original trigger closed.** A write token for any of the five phases now
+  carries no `workflows` and no write on `contents` or `pull_requests`. GitHub
+  therefore refuses a push, a workflow edit or a pull request from that run.
   - No trivial bypass: the mint request and the check of every token use the
     same ceiling, and a token GitHub grants wider is refused before launch and
     revoked.
@@ -102,25 +127,28 @@ flowchart LR
   cannot read broad credentials or App key; its write token targets exactly the
   issue's repository, its read token carries only read permissions (no write
   permission on any repository), and role permissions are capped — evidence:
-  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts` — reviewer: partial —
-  reason: role capping now covers five no-push phases. Still outstanding:
-  - The staged `hosts.yml` remains readable by the agent's uid (R11).
-  - Other phases that may push keep `workflows: write`.
-  - The 403 for a push to another repository is shown by the fixture only.
+  `worker/deno/tests/credential_isolation_5849_test.ts`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts`,
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts` — reviewer:
+  partial — reason: the agent runs as the worker's uid, so it can still read
+  the staged `hosts.yml` and the App private key file from disk, and the
+  boundary was checked only on the agent's environment, never inside a real
+  container.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
   token, concurrent runs, cancellation/cleanup, and fail-closed permanent
   failure — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts` — reviewer:
-  met
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops`
+  — reviewer: met
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
   `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
-  partial — reason: the docs state the five-phase ceiling, but no container was
-  started on any runtime (none is installed on this host).
+  partial — reason: the docs state the eight-phase ceiling, but no supported
+  runtime or provider was exercised. No docker or podman is installed on this
+  host, so the real-container test in `container_containment_test.ts` was
+  skipped.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
   acceptance step — evidence: `worker/deno/lib/agent_run_credential.ts` —
   reviewer: met
@@ -129,70 +157,82 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
+- **violation** — DRY (a test copied in tests): each test file had two new tests
+  that differed only in their phase lists — evidence:
+  `worker/deno/tests/agent_run_credential_5879_test.ts:1365`,
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts:523` — reason:
+  fixed in this diff; each file now has one test that loops over all five
+  phases.
+- **violation** — Prose about the PR's own change: the module and
+  `agentWriteCeilingForPhase` comments described the discussion ceiling by
+  property ("a runner phase that never pushes"), but the set is a closed list —
+  evidence: `worker/deno/lib/agent_run_credential.ts:10`, `:148` — reason:
+  fixed in this diff; they now say "listed in `DISCUSSION_PHASES`", and the
+  list is closed.
+- **violation** — A Code Change Owes a Docs Change: an existing test name said
+  "every discussion phase (question, planning, grill_me)" — evidence:
+  `worker/deno/tests/agent_run_credential_5879_test.ts:1204` — reason: fixed in
+  this diff; it now says "the discussion roles (question, planning, grill_me)".
+  Only the name was changed; no assertion was edited.
 - **violation** — A Code Change Owes a Docs Change: the
   `AGENT_ISSUE_ROLE_PERMISSIONS` doc comment still said "every role except the
   discussion roles" — evidence: `worker/deno/lib/agent_run_credential.ts:80` —
-  reason: fixed in this diff; it now says every runner phase not in
-  `DISCUSSION_PHASES`.
-- **violation** — PR summary contradicted the diff (it still said the security
-  scan and clarification keep `workflows: write`) — evidence:
-  `docs/archive/pr-summaries/pr-summary-5879.md:110` — reason: fixed in this
-  diff; the summary was rewritten for this head.
-- **clean** — Review-enforced rules checked:
-  - Check where you insert.
-  - Documentation-drift tests (none added).
-  - Prose about the PR's own change, checked against `security_scanner.ts:176`
-    and `:439`, `clarity_assessment.ts:459` and the security-scan prompt.
-  - Dummy and "how" tests.
-  - Refusal tests refused by the rule they name, with an allowed control.
-  - Failure-reason tests assert the cause.
-  - Skip reason on each `ignore`.
-  - Private temp directories.
-  - Nothing exists only for a test.
-  - DRY, one owner.
+  reason: fixed in this diff.
+- **clean** — Checked and found compliant:
+  - Australian English.
+  - `SECURITY.md`, `docs/THREAT-MODEL.md` (R11) and `docs/CONTAINMENT.md` list
+    the same eight phases as `DISCUSSION_PHASES`.
+  - Each new comment's claim about a phase was checked against the runner and
+    its prompt.
+  - Refusal tests have an allowed control, and failure-reason tests assert the
+    cause.
+  - No dummy tests.
   - Named tests exist.
   - Provenance numbers.
   - Fail loud.
-  - Australian English.
 
 ## Test Plan
 
-- Added (no existing test or assertion edited):
-  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a security-scan or clarification run gets the discussion ceiling: no workflows or push permission (Issue #5879)`.
+- Added (one test per file; no existing assertion was edited):
+  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a no-push runner phase (security_scan, clarification, summarise, health, duplicated_knowledge) gets the discussion ceiling: no workflows or push permission (Issue #5879)`.
     It goes through the real `runClaudeWithTimeout` against a fake GitHub token
-    endpoint. It asserts the exact discussion permission set for both phases,
-    and has an `execute` control that keeps `workflows` and `contents` write.
-  - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a security-scan or clarification launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`.
+    endpoint. It asserts the exact discussion permission set for all five
+    phases. An `execute` control keeps `workflows` and `contents` write.
+  - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`.
     For each phase:
     - A `contents: write` token and a `workflows: write` token are each refused
       with `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and the cause text, with no
       token in the reason, and are revoked.
     - A control token with exactly the discussion permissions is provisioned.
+- One existing test was renamed: "…for every discussion phase (question,
+  planning, grill_me)…" became "…for the discussion roles (question, planning,
+  grill_me)…". Its body was not changed.
 - Red against the unchanged lib, then green at the head, as stated under
   Evidence. At the head,
-  `deno task test:unit tests/agent_run_credential_5879_test.ts tests/agent_run_credential_spawn_5879_test.ts`
-  passed (38 passed, 0 failed).
-- The runner call sites `security_scanner.ts:439` and
-  `clarity_assessment.ts:459` are unchanged; the new tests pass the phase
-  literals directly.
-- `./quality.sh < /dev/null` passed on 2c7142e85 (deno tests, lint, type check,
-  fmt, semgrep, markdownlint, gitleaks and the rest). Config integration and
+  `deno task test:unit tests/agent_run_credential_5879_test.ts tests/agent_run_credential_spawn_5879_test.ts < /dev/null`
+  passed (38 passed, 0 failed). `threat_model_docs_test.ts` and
+  `containment_docs_test.ts` passed.
+- The new tests pass the phase literals straight to `runClaudeWithTimeout`. The
+  runner call sites are unchanged, and only `summarise` has its caller's phase
+  literal pinned by another test (`tests/claude_runner_test.ts:859`).
+- `./quality.sh < /dev/null` passed on 2c7142e85. Config integration and
   checkov were skipped by the gate because their tools are not installed here.
-  The follow-up commit changed only comment and doc wording. On that commit,
-  `deno fmt`, `deno lint`, markdownlint and the two test files were re-run, and
-  all passed.
+  For this head, `deno fmt`, `deno lint`, `deno check` and the tests above were
+  re-run on the changed files, and all passed. The worker re-runs the full gate.
 
 Not done or not checked:
 
 - The staged `hosts.yml` remains readable by the agent's uid. Closing that needs
   the coding agent to run under a separate account, which this increment does
   not attempt.
-- `workflows: write` is still granted to every phase outside the five no-push
-  phases.
+- `workflows: write` is still granted to every phase outside the eight
+  `DISCUSSION_PHASES`, including no-push idle-task phases such as `dead_code`,
+  `orphan_deps` and `doc_coverage`.
 - The default-branch protection check at launch is not implemented. The setup
   sync's ruleset deliberately skips direct-push repositories.
 - No 403 from GitHub itself for a push to another repository.
-- No container was started on any runtime.
+- No container was started on any runtime. No docker or podman is installed
+  here, so the real-container containment test was skipped.
 - Repository-ID targeting.
 - A 401 retry on the agent's own call.
 - #5861 coordination.

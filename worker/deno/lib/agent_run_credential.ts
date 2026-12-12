@@ -7,8 +7,9 @@
  * - a **write token** scoped to the single repository the run works on, capped
  *   to the ceiling for the run's role, chosen by the runner phase
  *   (`agentWriteCeilingForPhase`): `AGENT_ISSUE_ROLE_PERMISSIONS`, or
- *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a runner phase that never pushes,
- *   edits workflows or opens a pull request (see `DISCUSSION_PHASES`); and
+ *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a runner phase listed in
+ *   `DISCUSSION_PHASES` (each confirmed never to push, edit workflows or open
+ *   a pull request); and
  * - a **read token** covering every repository in the installation, carrying
  *   only `contents: read`, `metadata: read` and `issues: read`
  *   (`AGENT_READ_ROLE_PERMISSIONS`), so an issue that needs its family of
@@ -123,7 +124,14 @@ export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
  *   forbid branches, commits and pull requests;
  * - the clarity assessment (`clarification`), whose output the worker parses;
  * - the security scan (`security_scan`), whose prompt is read-only and which
- *   runs with Write and Edit disabled.
+ *   runs with Write and Edit disabled;
+ * - summarisation (`summarise`), which is text-in/text-out with Bash, Write and
+ *   Edit disabled;
+ * - the health and Fable probes (`health`), whose only prompt is "Respond with
+ *   exactly: OK";
+ * - the duplicated-knowledge scan (`duplicated_knowledge`), whose batch review
+ *   returns a JSON array with Bash, Write and Edit disabled, and whose filing
+ *   run's prompt is read-only and files issues, never a pull request.
  */
 const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
   "question",
@@ -131,13 +139,16 @@ const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
   "grill_me",
   "clarification",
   "security_scan",
+  "summarise",
+  "health",
+  "duplicated_knowledge",
 ]);
 
 /**
  * The write-token ceiling for a run's phase (Issue #5879): the discussion
- * ceiling for a phase in {@link DISCUSSION_PHASES} (a runner phase that never
- * pushes), otherwise the issue-role ceiling, which is the only one carrying
- * `workflows: write`.
+ * ceiling for a phase listed in {@link DISCUSSION_PHASES}, otherwise the
+ * issue-role ceiling, which is the only one carrying `workflows: write`. The
+ * list is closed: a no-push phase not on it still gets the issue-role ceiling.
  */
 export function agentWriteCeilingForPhase(
   phase: string | undefined,

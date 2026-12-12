@@ -522,13 +522,21 @@ Deno.test({
 
 Deno.test({
   name:
-    "a security-scan or clarification run gets the discussion ceiling: no workflows or push permission (Issue #5879)",
+    "a no-push runner phase (security_scan, clarification, summarise, health, duplicated_knowledge) gets the discussion ceiling: no workflows or push permission (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
   // The agent stub is a bash script, which cannot run on Windows.
   ignore: Deno.build.os === "windows",
   async fn() {
     await withTempDir(async (dir) => {
-      for (const phase of ["security_scan", "clarification"]) {
+      for (
+        const phase of [
+          "security_scan",
+          "clarification",
+          "summarise",
+          "health",
+          "duplicated_knowledge",
+        ]
+      ) {
         const body = await writeMintBodyForPhase(dir, phase);
         assertEquals(body?.repositories, ["target"], `phase ${phase}`);
         assertEquals(
