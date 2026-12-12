@@ -152,6 +152,10 @@ import {
   withWriteRepoAllowlistContext,
 } from "./write_repo_allowlist.ts";
 import {
+  createClaimedIssueGuardContext,
+  withClaimedIssueGuardContext,
+} from "./claimed_issue_guard.ts";
+import {
   getInaccessibleRepos,
   logRepoAccessOnce,
 } from "./monitored_repo_access.ts";
@@ -4899,36 +4903,46 @@ async function runSlot(
         // Every line written on behalf of this claim — the pool's own, the
         // issue phases, the agent's progress heartbeats — is attributed to
         // `[sN repo#issue]` (Issue #4181).
+        //
+        // Every claim also gets its OWN claimed-issue guard (Issue #5914): the
+        // guard bakes the agent's lifecycle-guarded claim into the gh shim and
+        // picks the run's write-token and git-credential target (Issue #5879).
+        // A shared guard let the second claim's seed overwrite the first's, and
+        // the first finisher's reset clear the sibling's claim.
         const outcome = await withWriteRepoAllowlistContext(
           createWriteRepoAllowlistContext(),
           () =>
-            runInSlotContext(
-              {
-                slotId,
-                repo: issue.repo,
-                issueNumber: issue.issueNumber,
-                // The run publishes the deadline it is working to (Issue
-                // #4297), including every progress extension, so the shutdown
-                // drain sees a legitimately extended run as in-flight rather
-                // than as a hang.
-                onRunDeadline: (deadline) => {
-                  pool.registry.noteRunDeadline(
-                    issue.repo,
-                    issue.milestoneTitle,
-                    deadline,
-                  );
-                },
-              },
+            withClaimedIssueGuardContext(
+              createClaimedIssueGuardContext(),
               () =>
-                runSlotIssue(
-                  slotId,
-                  issue,
-                  config,
-                  deps,
-                  tracker,
-                  endTime,
-                  pool,
-                  runStarted,
+                runInSlotContext(
+                  {
+                    slotId,
+                    repo: issue.repo,
+                    issueNumber: issue.issueNumber,
+                    // The run publishes the deadline it is working to (Issue
+                    // #4297), including every progress extension, so the shutdown
+                    // drain sees a legitimately extended run as in-flight rather
+                    // than as a hang.
+                    onRunDeadline: (deadline) => {
+                      pool.registry.noteRunDeadline(
+                        issue.repo,
+                        issue.milestoneTitle,
+                        deadline,
+                      );
+                    },
+                  },
+                  () =>
+                    runSlotIssue(
+                      slotId,
+                      issue,
+                      config,
+                      deps,
+                      tracker,
+                      endTime,
+                      pool,
+                      runStarted,
+                    ),
                 ),
             ),
         );
