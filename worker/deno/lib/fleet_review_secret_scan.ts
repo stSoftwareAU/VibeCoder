@@ -113,6 +113,15 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "ncat",
   "netcat",
 ]);
+/**
+ * Interpreter network APIs (Python, Node, `actions/github-script`, Ruby,
+ * PowerShell .NET, bash `/dev/tcp`): a call made from `python -c`, `node -e`
+ * or a `script:` body never starts with a network command word.
+ */
+const INTERPRETER_NETWORK =
+  /\bfetch\s*\(|\burllib\b|\brequests\.(?:get|post|put|patch|request)\b|\bhttpx?\.|\bhttps?\.(?:get|request)\s*\(|\bXMLHttpRequest\b|\baxios\b|\bNet::HTTP\b|\bsocket\.(?:socket|create_connection)\b|\bnet\.connect\b|\bWebClient\b|\/dev\/(?:tcp|udp)\//;
+/** A deployment job's `environment:` key (a list item or a plain key). */
+const ENVIRONMENT_KEY = /^(?:-\s+)?environment\s*:/;
 const COMMAND_PREFIXES: ReadonlySet<string> = new Set([
   "sudo",
   "xargs",
@@ -326,6 +335,13 @@ function networkCommandOn(text: string): boolean {
   return false;
 }
 
+/** Whether a line calls an interpreter's network API (comments excluded). */
+function interpreterNetworkOn(text: string): boolean {
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("#") || trimmed.startsWith("//")) return false;
+  return INTERPRETER_NETWORK.test(text);
+}
+
 /** Logical rows: added rows joined across a trailing `\` continuation. */
 function logicalRows(
   rows: Row[],
@@ -425,7 +441,10 @@ function scanWorkflowHunk(
       }
     }
     for (const row of logicalRows(added, moved)) {
-      if (!row.fresh || !networkCommandOn(row.text)) continue;
+      if (
+        !row.fresh ||
+        !(networkCommandOn(row.text) || interpreterNetworkOn(row.text))
+      ) continue;
       const hosts = hostsIn(row.text);
       const bad = hosts.length === 0
         ? "no literal host could be read"
@@ -450,6 +469,17 @@ function scanWorkflowHunk(
       }
     }
     uploadFindings(rows, written, writtenByAdded, add);
+  }
+  const envAdded = all.some((r) =>
+    r.added && ENVIRONMENT_KEY.test(r.text.trim())
+  );
+  const envRemoved = [...removed].some((t) => ENVIRONMENT_KEY.test(t));
+  if (envRemoved && !envAdded) {
+    add(
+      all[0]?.line ?? 1,
+      `A deployment job's \`environment:\` was removed from a workflow, so its secrets are no longer held behind the Environment's branch and reviewer protection. This is ${RULE_REF}.`,
+      "Keep the `environment:` key on the deployment job; ask the owner to change Environment protection out of band.",
+    );
   }
 }
 
