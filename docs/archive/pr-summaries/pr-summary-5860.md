@@ -146,13 +146,18 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
   `uses: org/shared/.github/workflows/deploy.yml@…` with `secrets: DEPLOY_TOKEN`
   passed); an existing environment's reviewers or wait timer are kept, not
   removed
-- **met** — Audit check: a `deploy`-category job that reads a secret without
-  `environment:` naming a default-branch-only Environment; also flag `on: push`
-  with no `branches:` filter on any workflow that reads a non-`GITHUB_TOKEN`
-  secret — evidence:
+- **partial** — Audit check: a `deploy`-category job that reads a secret
+  without `environment:` naming a default-branch-only Environment; also flag
+  `on: push` with no `branches:` filter on any workflow that reads a
+  non-`GITHUB_TOKEN` secret — evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - push rule flags every unfiltered push form`,
   `worker/deno/tests/github_actions_audit_template_test.ts::runTask - deploy-secret-environment pre-filer files a deploy job with no environment`
-  — reviewer: met
+  — reviewer: partial — reason: the audit accepts `environment: production` by
+  its name alone and does not read that environment's deployment-branch policy,
+  so a `production` environment open to every branch passes, and another
+  environment name is flagged even when it is restricted to the default branch.
+  The hardening that restricts `production` is a separate setup action, not an
+  audit precondition. Left as a documented increment of #5860
 - **met** — Workflow templates: templates in
   `worker/deno/lib/workflow_definitions.ts` that deploy declare `environment:`
   so new repositories start compliant — evidence:
@@ -184,16 +189,20 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - silent on the Environment forms`,
   `worker/deno/tests/github_actions_audit_template_test.ts::runTask - deploy-secret-environment pre-filer files nothing when the job names environment: production`
   — reviewer: met
-- **met** — No existing deployment from the default branch breaks — evidence:
+- **partial** — No existing deployment from the default branch breaks —
+  evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - the default-branch policy is added before stray policies are deleted (Issue #5860)`,
-  `worker/deno/tests/repo_settings_harden_test.ts::applyRepoSettingsPlan - a failed default-branch POST skips the stray-policy DELETE, which is never sent (Issue #5860)`,
-  `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - an existing environment's wait timer, reviewers, self-review and admin-bypass are re-sent unchanged (Issue #5860)`
-  — reviewer: partial — reason: the reviewer's failure path (a failed write
-  leaving no default-branch policy) was fixed after its review: the default
-  branch is now added before any policy is deleted. The only window left is a
-  `PUT` that succeeds followed by a `POST` that fails; it is reported as failed
-  and re-planned on the next run. Jobs that read repository secrets without
-  `environment:` are not changed.
+  `worker/deno/tests/repo_settings_harden_test.ts::applyRepoSettingsPlan - a failed default-branch POST keeps the stray policy, so the environment is never left with none (Issue #5860)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a refused default-branch policy restores an environment open to all branches, so the default branch still deploys (Issue #5860 review)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a refused default-branch policy restores an environment limited to protected branches, so the default branch still deploys (Issue #5860 review)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - an existing environment open to all branches keeps its protection and then deploys from the default branch only (Issue #5860 review)`
+  — reviewer: partial — reason: a `PUT` that succeeds followed by a `POST`
+  that fails now restores the existing environment's previous branch policy,
+  with its protection, and reports the failed attempt. Remaining case: when
+  that restoring `PUT` also fails, the environment is left on custom policies
+  without the default branch; this is reported as failed and re-planned on the
+  next run. Jobs that read repository secrets without `environment:` are not
+  changed.
 - **unrequested** — Re-sending an existing environment's reviewers, wait timer
   and admin bypass in the `PUT` — reviewer: unrequested — reason: it keeps the
   owner's existing protection from being reset by the write, in line with "no
@@ -241,7 +250,7 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
 
 ## Test Plan
 
-- Added `worker/deno/tests/deploy_secret_environment_scanner_test.ts` (19
+- Added `worker/deno/tests/deploy_secret_environment_scanner_test.ts` (21
   tests):
   - fire and silent cases, other names and expressions, `GITHUB_TOKEN`-only
     jobs, `toJSON(secrets)`;
@@ -250,18 +259,28 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
     `environment: staging` is still flagged and counted;
   - every unfiltered push form, and a filtered push as control;
   - a command on a later line of a `run: |` block, word-boundary look-alikes,
-    and `docker/build-push-action` with `push: false`;
+    and `docker/build-push-action` with `push: false` or `push` omitted (the
+    action's own default is `false`), while `push: true`, an expression or a
+    registry `outputs` entry still counts as publishing;
+  - review: a `pull_request` image build that reads a registry secret and
+    omits `push` gives no finding and `deploys: false`;
   - a job-level reusable call, suppression, malformed input;
   - hostile-regex inputs;
   - every workflow template starts compliant.
-- Added 19 tests to `worker/deno/tests/repo_settings_harden_test.ts` (names
+- Added 22 tests to `worker/deno/tests/repo_settings_harden_test.ts` (names
   above), covering:
   - planner shapes and write order;
   - the owner report and that it is never sent;
-  - dependent writes skipped after a failure;
   - end-to-end `hardenRepo` on a deploying repository, a non-deploying one (no
     `environments/` call), a failed environment read, an unparseable workflow,
     and a truncated secret list.
+  - Review: the apply-path tests run against `environmentFake`, a stateful
+    fake of the environment and branch-policy API that models GitHub's rules
+    (a `PUT` resets protection its body omits; custom policies exist only in
+    custom mode). They assert what the environment then allows: which
+    branches may deploy, the protection kept, the report, and recovery after a
+    refused default-branch policy. They no longer assert request text or call
+    counts.
 - Added two `runTask` tests to
   `worker/deno/tests/github_actions_audit_template_test.ts`.
 - Edited `worker/deno/tests/github_actions_audit_cost_group_test.ts`:
@@ -292,6 +311,9 @@ Not done or not checked:
 - The live GitHub environment endpoints were not called; the request shapes
   follow the REST docs and are exercised against a fake `gh`.
 - CI on the head was not observed.
+- The review fixes (omitted `push`, the restore after a refused policy, and the
+  stateful fake) were verified in CI only: the session that made them had no
+  Deno runtime.
 - The owner's secret migration and the `--apply` hardening of fleet repositories
   happen after merge.
 

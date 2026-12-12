@@ -458,7 +458,10 @@ For each monitored repository, in order:
      timer are ever added; an existing Environment's reviewers, wait timer and
      admin-bypass setting are re-sent unchanged, so the write cannot reset
      them. Any other
-     branch or tag policy is deleted. A job that deploys from a tag or
+     branch or tag policy is deleted. If GitHub refuses the default-branch
+     policy after an existing Environment was switched to custom policies,
+     its previous policy is put back, with its protection, and the failure
+     is reported, so default-branch deployments keep working. A job that deploys from a tag or
      another branch with `environment: production` is refused once this
      applies, because deployments run only from the default branch. A
      repository that does not deploy reads nothing. **Owner step:** the
