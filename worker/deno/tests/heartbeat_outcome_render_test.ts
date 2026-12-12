@@ -11,8 +11,10 @@ import {
   formatDuration,
   OUTCOME_BLOCK_MAX_LENGTH,
   OUTCOME_DETAIL_MAX_LENGTH,
+  OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH,
   parseHeartbeatMarker,
   parseReleaseAttemptFromBody,
+  releaseReasonLine,
   renderHeartbeatBody,
   renderRunOutcomeClause,
 } from "../lib/heartbeat_storage.ts";
@@ -21,6 +23,11 @@ import {
   getFailureCategoryDisplay,
   getFailureDiagnosisOneliner,
 } from "../lib/failure_diagnosis.ts";
+import {
+  type HeavyBuildDiskReading,
+  inFlightParkReason,
+  judgeHostDiskForBuild,
+} from "../lib/heavy_build_gate.ts";
 import { type RunOutcome, withRunOutcomeNotes } from "../lib/run_outcome.ts";
 
 const NOW = 1_700_000_000; // 2023-11-14 22:13:20 UTC
@@ -342,4 +349,91 @@ Deno.test("outcome render - a blocked PR block stays bounded (Issue #2044)", () 
   });
   assert(clause.length <= OUTCOME_BLOCK_MAX_LENGTH, `clause ${clause.length}`);
   assert(clause.includes("…"), "truncated with an ellipsis");
+});
+
+// ---------------------------------------------------------------------------
+// Host-disk park detail (Issue #5797)
+// ---------------------------------------------------------------------------
+
+/** The host-disk monitor's reading while the host is below its floor. */
+const LOW_HOST_DISK: HeavyBuildDiskReading = {
+  status: {
+    level: "low",
+    availableBytes: 38.5e9,
+    totalBytes: 460.4e9,
+    source: "launch-baseline",
+    detail:
+      "host (estimated from the launcher's reading 0 min ago) 38.5 GB free (8.4%) of 460.4 GB, floor 46.0 GB — below the floor — ephemeral cargo root refresh in progress (last measured 0.0 GB 25 min ago; growth since then is not measured yet) on the container's own layer; its growth since the launcher's reading is not in this estimate (Issue #5105)",
+  },
+  floorBytes: 46.0e9,
+  trimRefused: false,
+};
+
+/** Long enough that the preserved-WIP line is wide (Issue #5797). */
+const LONG_BRANCH =
+  "issue-5797-prevent-recurrent-mid-cycle-host-disk-parks-by-adm-redo-2";
+
+/** The park message, built by the real in-flight producers. */
+function hostDiskParkMessage(): string {
+  const message = inFlightParkReason(judgeHostDiskForBuild(LOW_HOST_DISK));
+  assert(message !== null, "a low host-disk reading must park the build");
+  return message;
+}
+
+function parkOutcome(
+  category: "host_disk" | "timeout",
+  message: string,
+): RunOutcome {
+  return {
+    kind: "no_pr",
+    category,
+    phase: "execute",
+    elapsedSeconds: 25 * 60,
+    message,
+    preservedWip: { branch: LONG_BRANCH },
+  };
+}
+
+const ATTRIBUTION_TAIL = "growth since then is not measured yet";
+const PARK_NOTE = "Parked as infrastructure (Issue #4360).";
+
+Deno.test("outcome render - host-disk park: the no_pr clause keeps the growth attribution and the park note (Issue #5797)", () => {
+  const clause = renderRunOutcomeClause(
+    parkOutcome("host_disk", hostDiskParkMessage()),
+  );
+  assertStringIncludes(clause, ATTRIBUTION_TAIL);
+  assertStringIncludes(clause, PARK_NOTE);
+});
+
+Deno.test("outcome render - host-disk park: the superseded release pointer keeps the growth attribution (Issue #5797)", () => {
+  const line = releaseReasonLine(
+    parkOutcome("host_disk", hostDiskParkMessage()),
+  );
+  assertStringIncludes(line, ATTRIBUTION_TAIL);
+  assertStringIncludes(line, PARK_NOTE);
+});
+
+Deno.test("outcome render - host-disk park: any other category keeps the 200-character detail bound (Issue #5797)", () => {
+  const outcome = parkOutcome("timeout", hostDiskParkMessage());
+  const clause = renderRunOutcomeClause(outcome);
+  assert(!clause.includes(ATTRIBUTION_TAIL), clause);
+  assert(clause.includes("…"), "truncated with an ellipsis");
+  const line = releaseReasonLine(outcome);
+  assert(!line.includes(ATTRIBUTION_TAIL), line);
+  assert(line.includes("…"), "truncated with an ellipsis");
+});
+
+Deno.test("outcome render - host-disk park: the detail stays bounded by OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH (Issue #5797)", () => {
+  const marker = "MARKER-PAST-THE-HOST-DISK-BOUND";
+  const message = `${hostDiskParkMessage()} ${
+    "x".repeat(OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH)
+  } ${marker}`;
+  const clause = renderRunOutcomeClause(parkOutcome("host_disk", message));
+  assert(clause.includes("…"), "truncated with an ellipsis");
+  assert(!clause.includes(marker), "text past the bound must not be rendered");
+  const detail = clause.split("**Detail:** ")[1] ?? "";
+  assert(
+    detail.length <= OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH,
+    `detail ${detail.length} chars`,
+  );
 });
