@@ -64,6 +64,19 @@ escalation.
    `dummyTestScan`; `post.ts` adds its findings whatever the reply says, and
    what it cannot judge alone is already a checklist item in
    `reviewChecklists`.
+   The gate's deterministic secret-exposure scan
+   (`worker/deno/lib/fleet_review_secret_scan.ts`, Issue #5863) records its
+   result as `secretExposureScan`, and `post.ts` adds its findings whatever
+   the reply says. Under `.github/workflows/` or `.github/actions/` it blocks
+   an added secret read in a `${{ }}` expression or `secrets: inherit` (other
+   than `GITHUB_TOKEN`); an added `curl`, `wget`, `nc`, `ncat`, `netcat`,
+   `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod` or `irm` command to a host
+   outside the package hosts of `egress_allowlist.ts`, or with no literal
+   host; and an
+   `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows a
+   step writing secrets or an environment dump into. It also blocks a new
+   test start-up file matching the patterns in
+   `test_startup_code_scanner.ts`.
 4. **Test changes are judged for meaningful protection; the test-change policy
    applies to every repo, with no opt-in.** The test is never removed,
    skipped, weakened or loosened just to make the quality gate pass, and the
@@ -430,6 +443,9 @@ fields as follows:
   verdict) lets `post.ts` add a blocking finding itself for a file that could
   not be applied or an item the reply left without a verdict, and `post.ts`
   refuses an entry without it.
+  The entry's `secretExposureScan` (Issue #5863) travels the same way: it
+  adds no checklist item, and `post.ts` blocks on its findings whatever the
+  reply says.
 - `{{CLOSURE_ENTRIES}}` — the entry's `closureEntries` value, verbatim, or
   the empty string when it is empty. The gate reads the PR body and uses
   `renderClosureEntriesSection(metClosureItems(body))`: criteria marked `met`

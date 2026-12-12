@@ -10,6 +10,7 @@ import {
   applyDummyTestScan,
   type DummyTestScan,
 } from "../../../../worker/deno/lib/dummy_test_scan.ts";
+import type { SecretExposureScan } from "../../../../worker/deno/lib/fleet_review_secret_scan.ts";
 // Posts one /review-fleet-prs review (Issue #2678).
 //
 // Input: a JSON file { pr: <one "ready" entry from gate.ts>, review: <the
@@ -130,6 +131,7 @@ export function reviewForPost(
   pr: Pick<Input["pr"], "checklistState" | "previousFindings"> & {
     capabilityJudgement?: CapabilityFixtureJudgement;
     dummyTestScan?: DummyTestScan;
+    secretExposureScan?: SecretExposureScan;
   },
 ): FableReview {
   const state = pr.checklistState as ChecklistState | undefined;
@@ -160,9 +162,13 @@ export function reviewForPost(
     ? applyCapabilityJudgement(withEarlier, pr.capabilityJudgement)
     : withEarlier;
   // The dummy-test scan's findings block whatever the model said (#5016).
-  return pr.dummyTestScan
+  const withDummy = pr.dummyTestScan
     ? applyDummyTestScan(withCapability, pr.dummyTestScan)
     : withCapability;
+  // So do the secret-exposure scan's (#5863); the dedupe is shared.
+  return pr.secretExposureScan
+    ? applyDummyTestScan(withDummy, pr.secretExposureScan)
+    : withDummy;
 }
 
 async function run(cmd: string, args: string[]) {

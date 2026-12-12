@@ -710,15 +710,48 @@ Cite the workflow path and line range for each.
     - dumps `toJson(secrets)` into a `run:` echo or step output (serialises
       **all** secrets to a world-/collaborator-readable log);
     - runs `echo "${{ secrets.MY_SECRET }}"` without masking (partial or
-      reformatted secret values escape GitHub's auto-masking); or
+      reformatted secret values escape GitHub's auto-masking);
+    - passes a secret through an encoding or obfuscation that defeats
+      GitHub's log masking — `base64`, `xxd`/`od`/hex dumps, `rev`, `fold`
+      (one character per line), or string slicing of a secret
+      (`${TOKEN:0:4}`) — every such form is `severity:high`; or
     - uploads an artefact containing the runner environment file
-      (`$GITHUB_ENV`) or an `env` dump with secrets expanded.
+      (`$GITHUB_ENV`), an `env` dump with secrets expanded, or a file a
+      prior step of the same job wrote secrets into
+      (`echo "${{ secrets.X }}" > creds.txt` then `path: creds.txt`).
 
-    **Stable id.** Generic `BP-<12 hex>`. **Severity.** `severity:high`
-    (a leaked secret requires immediate rotation). **Suggested fix** —
-    remove the dump/echo; for debugging, mask additional secret shapes
-    with `echo "::add-mask::$DERIVED_TOKEN"` before they reach the log,
-    and never upload secret-bearing files.
+    **The forms the native scanner recognises are pre-filed.** Before this
+    run the `secret_exfiltration_scanner.ts` pre-filer files, under the id
+    `BP-SECRET-EXFIL-<workflow-basename>` (one per workflow file, with the id
+    in the known-open list):
+    - one command or pipeline that references a secret
+      (`${{ secrets.X }}`, `toJSON(secrets)`, or an env var bound to a
+      secret at workflow, job or step level) and applies `base64`, `basenc`,
+      `xxd`, `od`, `hexdump`, `rev`, `fold` or `cut -c`;
+    - bash slicing of an env var bound to a secret (`${VAR:N}`,
+      `${VAR:N:M}`, `${VAR: -N}`);
+    - `toJSON(secrets)` anywhere in a step; and
+    - an `actions/upload-artifact` step whose `path` includes `$GITHUB_ENV`
+      or a file an earlier step of the same job wrote a secret,
+      `toJSON(secrets)`/`toJSON(env)` or an environment dump (`env`,
+      `printenv`, `export -p`, `declare -x`, bare `set`,
+      `Get-ChildItem env:`) into via `>`, `>>` or `tee`.
+
+    Do **not** re-file a workflow that already has an open
+    `BP-SECRET-EXFIL-<workflow-basename>` finding for the same step. Any
+    encoded, serialised or env-bearing upload form the scanner does **not**
+    recognise — for example `openssl base64`, encoding inside a called
+    script, or `python -c` encoding — is still a `severity:high` check-27
+    finding under the generic id, as are the other forms above (a plain
+    unmasked `echo` of a secret, secrets written to `$GITHUB_OUTPUT`, `set -x`
+    traces, secret-bearing files uploaded by other means).
+
+    **Stable id.** `BP-SECRET-EXFIL-<workflow-basename>` for the natively
+    pre-filed forms; generic `BP-<12 hex>` for every other form. **Severity.**
+    `severity:high` (a leaked secret requires immediate rotation).
+    **Suggested fix** — remove the dump/echo; for debugging, mask additional
+    secret shapes with `echo "::add-mask::$DERIVED_TOKEN"` before they reach
+    the log, and never upload secret-bearing files.
 
 ### Action cache poisoning (SITF T-C007)
 
@@ -1423,6 +1456,8 @@ bucket:
 - `BP-DUP-XFILE-<12 hex>` (check 20)
 - `BP-OBSOLETE-REF-<12 hex>` (check 21)
 - `BP-ARTIFACT-UPLOAD-<workflow-basename>` (check 30 — one per file)
+- `BP-SECRET-EXFIL-<workflow-basename>` (check 27 — encoded secrets,
+  `toJSON(secrets)`, env-bearing artefact uploads; one per file)
 - `BP-AI-INJECTION-<workflow-basename>-<job>-<step-index>` (check 31,
   explicit-`with:` core — matches the `run_injection_scanner.ts`
   pre-filer)
