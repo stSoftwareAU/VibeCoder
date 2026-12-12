@@ -844,6 +844,114 @@ Deno.test("claim rule: a same-repo issue by a fleet worker is usable once a trus
   assertEquals(r.problems, []);
 });
 
+Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER association or a trusted login; it needs a non-fleet approval (Issue #5686)", async () => {
+  const asMember = (login: string) => ({
+    [ISSUE_KEY]: {
+      ...ISSUE_4733,
+      user: { login },
+      author_association: "MEMBER",
+    },
+  });
+  const fleetLabels = [
+    labelled("work-on", FLEET_AUTHOR, ADDED_AT),
+    {
+      event: "unlabeled",
+      label: { name: "work-on" },
+      actor: { login: FLEET_AUTHOR },
+      created_at: LATER,
+    },
+  ];
+
+  // (a) MEMBER association alone does not trust a fleet account's issue.
+  const byAssociation = await resolveGoverningIssues(
+    FLEET,
+    CLAIM,
+    fakeGh({ ...claimFx(fleetLabels), issues: asMember(FLEET_AUTHOR) }).runGh,
+  );
+  assertEquals(byAssociation.issues, []);
+  assert(
+    byAssociation.problems.some((p) => p.includes("not by a trusted author")),
+    JSON.stringify(byAssociation.problems),
+  );
+
+  // (b) A fleet login in trustedLogins does not trust it either (byLogin route).
+  const byLogin = await resolveGoverningIssues(
+    FLEET,
+    {
+      trustedLogins: ["nleck", FLEET_AUTHOR],
+      fleetWorkerLogins: [FLEET_AUTHOR],
+    },
+    fakeGh({ ...claimFx(fleetLabels), issues: asMember(FLEET_AUTHOR) }).runGh,
+  );
+  assertEquals(byLogin.issues, []);
+  assert(
+    byLogin.problems.some((p) => p.includes("not by a trusted author")),
+    JSON.stringify(byLogin.problems),
+  );
+
+  // (c) A non-fleet approval, a trusted login's top-priority, makes it usable.
+  const approved = await resolveGoverningIssues(
+    FLEET,
+    CLAIM,
+    fakeGh({
+      ...claimFx([labelled("top-priority", "nleck", ADDED_AT)], []),
+      issues: asMember(FLEET_AUTHOR),
+    }).runGh,
+  );
+  assertEquals(approved.issues.map((i) => `${i.repo}#${i.number}`), [
+    ISSUE_KEY,
+  ]);
+  assertEquals(approved.problems, []);
+
+  // (d) Control: a non-fleet member is still trusted by association.
+  const alice = await resolveGoverningIssues(
+    FLEET,
+    CLAIM,
+    fakeGh({ ...claimFx([]), issues: asMember("alice") }).runGh,
+  );
+  assertEquals(alice.issues.map((i) => `${i.repo}#${i.number}`), [ISSUE_KEY]);
+  assertEquals(alice.problems, []);
+
+  // (e) Cross-repo: a fleet account's OWNER issue is refused even when that
+  // login is trusted; a non-fleet login in the same position is usable.
+  const crossRepo = (login: string) => ({
+    pr: {
+      ...PR_VIEW,
+      closingIssuesReferences: [{
+        number: 3416,
+        repository: { name: "other", owner: { login: "stranger" } },
+      }],
+    },
+    issues: {
+      "stranger/other#3416": {
+        ...ISSUE_3416,
+        user: { login },
+        author_association: "OWNER",
+      },
+    },
+  });
+  const fleetOwner = await resolveGoverningIssues(
+    FLEET,
+    { trustedLogins: [FLEET_AUTHOR], fleetWorkerLogins: [FLEET_AUTHOR] },
+    fakeGh(crossRepo(FLEET_AUTHOR)).runGh,
+  );
+  assertEquals(fleetOwner.issues, []);
+  assert(
+    fleetOwner.problems.some((p) => p.includes("not by a trusted author")),
+    JSON.stringify(fleetOwner.problems),
+  );
+  const strangerOwner = await resolveGoverningIssues(
+    FLEET,
+    { trustedLogins: ["stranger"], fleetWorkerLogins: [FLEET_AUTHOR] },
+    fakeGh(crossRepo("stranger")).runGh,
+  );
+  assertEquals(
+    strangerOwner.issues.map((i) => `${i.repo}#${i.number}`),
+    ["stranger/other#3416"],
+  );
+  assertEquals(strangerOwner.problems, []);
+});
+
 Deno.test("claim rule: the worker's own branch issue is approved through assessTestChanges", async () => {
   const { result } = await assess([note({
     kind: "other",

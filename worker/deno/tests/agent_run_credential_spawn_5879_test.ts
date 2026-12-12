@@ -519,3 +519,46 @@ Deno.test({
     }, "agent-run-spawn-test-");
   },
 });
+
+Deno.test({
+  name:
+    "a no-push runner phase (security_scan, clarification, summarise, health, duplicated_knowledge) gets the discussion ceiling: no workflows or push permission (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The agent stub is a bash script, which cannot run on Windows.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      for (
+        const phase of [
+          "security_scan",
+          "clarification",
+          "summarise",
+          "health",
+          "duplicated_knowledge",
+        ]
+      ) {
+        const body = await writeMintBodyForPhase(dir, phase);
+        assertEquals(body?.repositories, ["target"], `phase ${phase}`);
+        assertEquals(
+          body?.permissions,
+          {
+            contents: "read",
+            pull_requests: "read",
+            issues: "write",
+            metadata: "read",
+            actions: "read",
+            checks: "read",
+            statuses: "read",
+          },
+          `phase ${phase}: requested permissions`,
+        );
+      }
+
+      // Control: the same temp dir still mints the issue ceiling for execute.
+      const execute = await writeMintBodyForPhase(dir, "execute");
+      assertEquals(execute?.repositories, ["target"]);
+      assertEquals(execute?.permissions?.workflows, "write");
+      assertEquals(execute?.permissions?.contents, "write");
+    }, "agent-run-spawn-test-");
+  },
+});
