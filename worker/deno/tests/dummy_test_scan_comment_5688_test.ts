@@ -163,3 +163,45 @@ Deno.test("code after a stray closer that is not proof of a comment is still jud
   assertEquals(found(scan), [`${TS_PATH}:42 no-assertion`]);
   assertEquals(noted(scan), []);
 });
+
+Deno.test("a real empty test in an unplaceable region is still reported when the note cap is full (Issue #5688 review)", () => {
+  // Ten mock-interaction tests fill the note cap, then an edited hunk puts an
+  // empty test where the scan cannot place it: the downgrade note cannot be
+  // recorded, so the verdict keeps its finding.
+  const mockLines = Array.from({ length: 10 }, (_, i) => [
+    `+it("m${i}", () => {`,
+    "+  const send = vi.fn();",
+    "+  notify(send);",
+    "+  expect(send).toHaveBeenCalledTimes(1);",
+    "+});",
+    "+",
+  ]).flat();
+  const diff = [
+    edited("tests/notify_test.ts", "@@ -0,0 +1,60 @@", mockLines),
+    edited(TS_PATH, "@@ -30,1 +30,5 @@", [
+      " const x = 1;",
+      '+Deno.test("empty", () => {});',
+      "+function blank(s: string) {",
+      "+  return /^\\s*/.test(s);",
+      "+}",
+    ]),
+  ].join("\n");
+  const scan = scanDummyTests(diff);
+  assertEquals(scan.notes.length, 10);
+  assertEquals(found(scan), [`${TS_PATH}:31 no-assertion`]);
+});
+
+Deno.test("an ignored test in an unplaceable region keeps its rule in the note item (Issue #5688 review)", () => {
+  const diff = edited(TS_PATH, "@@ -30,1 +30,5 @@", [
+    " const x = 1;",
+    '+Deno.test.ignore("skipped", () => { assertEquals(1, 1); });',
+    "+function blank(s: string) {",
+    "+  return /^\\s*/.test(s);",
+    "+}",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), [`${TS_PATH}:31 comment`]);
+  const item = dummyTestNotesReview(scan).state.expected[0]!.item;
+  assertStringIncludes(item, "not ignored or skipped without a reason");
+});
