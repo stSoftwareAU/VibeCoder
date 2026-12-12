@@ -161,6 +161,10 @@ flowchart LR
     control checks the record appears nowhere else in that file.
   - It pins the R11 risk cell, read from the "⚖️ Residual risks" section of
     `docs/THREAT-MODEL.md` through `assertPins`.
+  - The audit control id it pins is imported as
+    `DEFAULT_BRANCH_REVIEW_CONTROL_ID` from
+    `worker/deno/lib/repo_settings_scanner.ts`, which uses the same constant in
+    its finding, so a renamed or dropped control fails the test.
   - Red against the base branch's two docs: `1 passed | 1 failed`, with
     `AssertionError: section is missing pin "Default-branch protection for the
     agent's write token"`.

@@ -27,6 +27,7 @@ import {
   AGENT_ISSUE_ROLE_PERMISSIONS,
   AGENT_READ_ROLE_PERMISSIONS,
 } from "../lib/agent_run_credential.ts";
+import { DEFAULT_BRANCH_REVIEW_CONTROL_ID } from "../lib/repo_settings_scanner.ts";
 
 const THEME3 = "Theme 3 — Rule of Two (capability concentration)";
 
@@ -39,7 +40,7 @@ Deno.test("the Rule of Two section and R11 record that GitHub, not the worker, k
     "the issue-role write token carries `contents: write`",
     "GitHub, not the worker, keeps it off the default branch",
     "not verified live",
-    "GHA-PERM-004",
+    DEFAULT_BRANCH_REVIEW_CONTROL_ID,
     "`infra/rulesets/main.json`",
     "grants `administration`",
     "does not check the branch's rules before launch",
@@ -76,7 +77,7 @@ Deno.test("the Rule of Two section and R11 record that GitHub, not the worker, k
     "the issue-role write token carries `contents: write`",
     "GitHub, not the worker, decides whether it can push to the default branch",
     "not verified live",
-    "GHA-PERM-004",
+    DEFAULT_BRANCH_REVIEW_CONTROL_ID,
     "`infra/rulesets/main.json`",
     "does not check the branch's rules before launch",
     "can push to the default branch directly",
