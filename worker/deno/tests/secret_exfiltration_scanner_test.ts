@@ -15,12 +15,14 @@ import {
 import { assert, assertEquals } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
 import {
-  encodedSecretCommand,
-  envDataUploadReason,
   scanSecretExfiltration,
   secretEnvVars,
-  secretWrittenFiles,
 } from "../lib/secret_exfiltration_scanner.ts";
+import {
+  encodedSecretCommand,
+  envDataUploadReason,
+  secretWrittenFiles,
+} from "../lib/secret_exposure_text.ts";
 import type { WorkflowFile } from "../lib/workflow_scan_common.ts";
 
 function wf(path: string, rawText: string): WorkflowFile {

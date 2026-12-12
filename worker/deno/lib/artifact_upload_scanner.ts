@@ -57,6 +57,7 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
+import { unquote } from "./secret_exposure_text.ts";
 import {
   selectLiveSteps,
   type WorkflowFile,
@@ -162,16 +163,6 @@ export function workflowBasename(path: string): string {
   const base = path.slice(path.lastIndexOf("/") + 1);
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(0, dot) : base;
-}
-
-/** Strip surrounding single/double quotes from a trimmed scalar. */
-export function unquote(value: string): string {
-  const v = value.trim();
-  const q = v[0];
-  if ((q === '"' || q === "'") && v.endsWith(q) && v.length >= 2) {
-    return v.slice(1, -1);
-  }
-  return v;
 }
 
 /**

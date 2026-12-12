@@ -26,6 +26,11 @@
  * is reported as not checked (an `unparsed` item) rather than treated as
  * clean.
  *
+ * The pure shell-text helpers (`encodedSecretCommand`, `secretWrittenFiles`,
+ * `envDataUploadReason`) live in `secret_exposure_text.ts`, which imports no
+ * YAML module so the fleet-review scripts can share them. This module keeps
+ * the YAML-aware workflow scan.
+ *
  * Pure aside from reading the already-parsed/raw `WorkflowFile`. Never throws
  * on malformed input. Every regex here is free of overlapping quantifiers and
  * reads at most one line at a time, so hostile workflow text cannot cause
@@ -38,10 +43,17 @@ import {
   isRecord,
   isUploadArtifactStep,
   slugify,
-  unquote,
   uploadPathValue,
   workflowBasename,
 } from "./artifact_upload_scanner.ts";
+import {
+  encodedSecretCommand,
+  encoderLineRe,
+  envDataUploadReason,
+  SECRETS_EXPR,
+  secretWrittenFiles,
+  TOJSON_SECRETS,
+} from "./secret_exposure_text.ts";
 import {
   selectLiveSteps,
   type WorkflowFile,
@@ -90,33 +102,8 @@ export interface ScanSecretExfiltrationOptions {
 // Regexes (single-line, no overlapping quantifiers)
 // ---------------------------------------------------------------------------
 
-/** `${{ secrets.X }}` / `${{ secrets['X'] }}` reference. */
-const SECRETS_EXPR = /\$\{\{\s*secrets[.[]/;
 /** A `secrets.` reference somewhere inside one `${{ … }}` expression. */
 const SECRETS_IN_EXPR = /\$\{\{[^}$]*\bsecrets[.[]/;
-const TOJSON_SECRETS = /\btojson\(\s*secrets\s*\)/i;
-const TOJSON_ENV = /\btojson\(\s*env\s*\)/i;
-/** `$VAR`, `${VAR`, `$env:VAR` — group 1 is the variable name. */
-const VAR_REF = /\$(?:env:)?\{?([A-Za-z_][A-Za-z0-9_]*)/g;
-/** `${VAR:N}` / `${VAR:N:M}` / `${VAR: -N}` — group 1 is the variable name. */
-const VAR_SLICE =
-  /\$\{([A-Za-z_][A-Za-z0-9_]*):(?:[0-9]+| -[0-9]+)(?::-?[0-9]+)?\}/g;
-/** Encoding command words, matched as whole words in a command. */
-const ENCODER_WORD =
-  /(?:^|[\s|;&(`])(base64|basenc|xxd|od|hexdump|rev|fold)(?=$|[\s|;&)`])/;
-const CUT_CHARS = /(?:^|[\s|;&(`])cut\s+-[A-Za-z]{0,4}c/;
-
-const ENV_BARE = /(?:^|\|)\s*(?:env|set)\s*(?=$|[|>])/;
-const PRINTENV = /(?:^|\|)\s*printenv(?=$|[\s|>])/;
-const ENV_EXPORT = /(?:^|\|)\s*(?:export\s+-p|declare\s+-x)(?=$|[\s|>])/;
-const PS_ENV_DUMP = /(?:^|\|)\s*(?:Get-ChildItem|gci|dir)\s+env:/i;
-
-const REDIRECT_TARGET = />>?\s*("[^"\n]*"|'[^'\n]*'|[^\s|;&<>()"']+)/g;
-const TEE_TARGET =
-  /(?:^|[\s|])tee\s+(?:-[A-Za-z]+\s+)*("[^"\n]*"|'[^'\n]*'|[^\s|;&<>()"'-][^\s|;&<>()"']*)/g;
-
-const GITHUB_ENV_PATH =
-  /\$(?:\{|env:)?GITHUB_ENV\b|\$\{\{\s*(?:env\.GITHUB_ENV|github\.env)\s*\}\}/;
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -149,126 +136,6 @@ export function secretEnvVars(
   return out;
 }
 
-/**
- * Join `\` line continuations, then split into commands on `;`, `&&`, `||`
- * and newlines. Pipes are kept inside one segment so a pipeline is one unit.
- */
-function commandSegments(text: string): string[] {
-  const joined = text.replace(/\\\r?\n/g, " ").replace(/\|[ \t]*\r?\n/g, "| ");
-  return joined.split(/;|&&|\|\||\r?\n/).map((s) => s.trim()).filter((s) =>
-    s !== ""
-  );
-}
-
-function referencesSecretVar(
-  segment: string,
-  secretVars: ReadonlySet<string>,
-): boolean {
-  if (secretVars.size === 0) return false;
-  for (const m of segment.matchAll(VAR_REF)) {
-    if (secretVars.has(m[1] as string)) return true;
-  }
-  return false;
-}
-
-function referencesSecret(
-  segment: string,
-  secretVars: ReadonlySet<string>,
-): boolean {
-  return SECRETS_EXPR.test(segment) || TOJSON_SECRETS.test(segment) ||
-    referencesSecretVar(segment, secretVars);
-}
-
-function slicesSecretVar(
-  segment: string,
-  secretVars: ReadonlySet<string>,
-): boolean {
-  if (secretVars.size === 0) return false;
-  for (const m of segment.matchAll(VAR_SLICE)) {
-    if (secretVars.has(m[1] as string)) return true;
-  }
-  return false;
-}
-
-/**
- * For shell text, the encoding name when one command (pipeline) both
- * references a secret and applies an encoding/obfuscation; otherwise null.
- */
-export function encodedSecretCommand(
-  text: string,
-  secretVars: ReadonlySet<string>,
-): string | null {
-  for (const segment of commandSegments(text)) {
-    if (slicesSecretVar(segment, secretVars)) return "slice";
-    if (!referencesSecret(segment, secretVars)) continue;
-    const word = ENCODER_WORD.exec(segment);
-    if (word) return word[1] as string;
-    if (CUT_CHARS.test(segment)) return "cut -c";
-  }
-  return null;
-}
-
-function dumpsEnvironment(segment: string): boolean {
-  return ENV_BARE.test(segment) || PRINTENV.test(segment) ||
-    ENV_EXPORT.test(segment) || PS_ENV_DUMP.test(segment);
-}
-
-/** Strip quotes and leading `./` for comparing file targets. */
-function normalisePath(value: string): string {
-  let v = unquote(value);
-  while (v.startsWith("./")) v = v.slice(2);
-  return v;
-}
-
-/**
- * File targets (`>`, `>>`, `tee [-a] file`) of commands that reference a
- * secret, serialise `toJSON(secrets)`/`toJSON(env)`, or dump the environment.
- */
-export function secretWrittenFiles(
-  text: string,
-  secretVars: ReadonlySet<string>,
-): string[] {
-  const out: string[] = [];
-  for (const segment of commandSegments(text)) {
-    const sensitive = referencesSecret(segment, secretVars) ||
-      TOJSON_ENV.test(segment) || dumpsEnvironment(segment);
-    if (!sensitive) continue;
-    for (const re of [REDIRECT_TARGET, TEE_TARGET]) {
-      for (const m of segment.matchAll(re)) {
-        const target = normalisePath(m[1] as string);
-        if (target === "" || target.startsWith("/dev/")) continue;
-        if (!out.includes(target)) out.push(target);
-      }
-    }
-  }
-  return out;
-}
-
-/**
- * Reason when an `actions/upload-artifact` `path:` value (possibly a
- * multi-line list) includes `GITHUB_ENV` or a file a prior step wrote
- * secrets into; otherwise null.
- */
-export function envDataUploadReason(
-  pathText: string,
-  writtenFiles: ReadonlySet<string>,
-): string | null {
-  const written = new Set([...writtenFiles].map(normalisePath));
-  for (const rawLine of pathText.split("\n")) {
-    const line = unquote(rawLine);
-    if (line === "" || line.startsWith("!")) continue;
-    if (GITHUB_ENV_PATH.test(line)) {
-      return "the upload path includes `GITHUB_ENV`";
-    }
-    const norm = normalisePath(line);
-    if (written.has(norm)) {
-      return `the upload path includes \`${norm}\`, a file an earlier step ` +
-        "wrote secret or environment data into";
-    }
-  }
-  return null;
-}
-
 // ---------------------------------------------------------------------------
 // Scan
 // ---------------------------------------------------------------------------
@@ -299,14 +166,6 @@ function claimLine(
     }
   }
   return 1;
-}
-
-function encoderLineRe(name: string): RegExp {
-  if (name === "slice") return /\$\{[A-Za-z_][A-Za-z0-9_]*:/;
-  if (name === "cut -c") return CUT_CHARS;
-  return new RegExp(
-    `(?:^|[\\s|;&(\`])${name}(?=$|[\\s|;&)\`])`,
-  );
 }
 
 /**

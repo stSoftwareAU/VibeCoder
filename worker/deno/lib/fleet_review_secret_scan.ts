@@ -35,7 +35,7 @@ import { inlineSafe } from "./review_checklists.ts";
 import {
   envDataUploadReason,
   secretWrittenFiles,
-} from "./secret_exfiltration_scanner.ts";
+} from "./secret_exposure_text.ts";
 import {
   isTestStartupFile,
   scanTestStartupCode,
