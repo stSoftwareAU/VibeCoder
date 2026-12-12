@@ -221,19 +221,22 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   `GH_TOKEN` from the original environment cannot shadow a refreshed token.
 - **What the write token can reach.** The claimed issue's repository only, with
   permissions capped at the role ceiling and intersected with what the
-  installation holds. The ceiling follows the run's role: a question,
-  planning or grill-me run, a clarification run (the clarity assessment,
-  whose output the worker parses), a security_scan run (read-only prompt,
-  Write and Edit disabled), a summarise run (text-in/text-out, Bash, Write
-  and Edit disabled), a health run (the health and Fable probes, whose only
-  prompt is "Respond with exactly: OK") or a duplicated_knowledge run
-  (read-only prompt that files issues, never a pull request) gets
-  `issues: write`, read on contents, pull requests, metadata, actions, checks
-  and statuses, and no `workflows` (no push, no workflow edits, no pull
-  request), and every other run gets the
+  installation holds. The ceiling follows the run's role: a question, planning
+  or grill-me run, a clarification run (the clarity assessment, whose output the
+  worker parses), a security_scan run (read-only prompt, Write and Edit
+  disabled), a summarise run (text-in/text-out, Bash, Write and Edit disabled),
+  a health run (the health and Fable probes, whose only prompt is "Respond with
+  exactly: OK"), a duplicated_knowledge run (read-only prompt that files issues,
+  never a pull request) or an idle-task scan run (best_practices, dead_code,
+  deprecated_api, doc_coverage, documentation_audit, format_drift, orphan_deps,
+  private_repo_reference_audit, retro, test_audit, github_actions_audit or
+  supply_chain_readiness: read-only prompts that file issues, never a pull
+  request, with Write and Edit disabled) gets `issues: write`, read on contents,
+  pull requests, metadata, actions, checks and statuses, and no `workflows` (no
+  push, no workflow edits, no pull request), and every other run gets the
   issue-role ceiling with `workflows: write`. It is what `gh` uses, so an
-  issue/PR operation or a git push outside that repository is refused by
-  GitHub itself with 403 — the token does not reach anywhere else.
+  issue/PR operation or a git push outside that repository is refused by GitHub
+  itself with 403 — the token does not reach anywhere else.
 - **What the read token can reach.** Every repository in the installation,
   with `contents: read`, `metadata: read` and `issues: read` only — no write
   permission on any repository, and never narrowed to a repository list. Git
@@ -299,8 +302,14 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   environment handed to the agent holds the write token. It holds no value of
   the staged credential, the read token or the App signing key, although
   `GH_CONFIG_DIR` still names the staged `hosts.yml`. The harness starts no
-  container and was not run per runtime or provider. R11 stays open, and R9 (provider credentials) is
-  not addressed by this and stays open.
+  container, and the provisioning test was not run per runtime or provider. A
+  second test in the same harness builds the production launch plan for every
+  registered runtime (Docker, Podman, Apple container) and every registered
+  provider: each plan still mounts the `gh` sub-directory and that provider's
+  sub-directory read-only, and none mounts a GitHub App key kept at the
+  credential directory's root or passes a `GITHUB_APP_*` `--env`. That is the
+  launch plan only; no container was started on any runtime. R11 stays open,
+  and R9 (provider credentials) is not addressed by this and stays open.
 
 ## The container root filesystem is read-only
 

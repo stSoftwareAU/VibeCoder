@@ -8,7 +8,7 @@
  * held only the download lines and `error: Test failed`. Each run of download
  * lines now collapses to one marker line before the tail is taken.
  *
- * The output shapes are those Deno 2.9.8 printed for `deno task test:unit`
+ * The output shapes are those Deno 2.9.9 printed for `deno task test:unit`
  * with `deno test --reporter=dot`, colour codes included. The entry points are
  * driven with injected fakes; no check is spawned.
  *
