@@ -455,7 +455,9 @@ For each monitored repository, in order:
      created, or restricted, so its deployment-branch policy allows only the
      default branch: a branch push such as a `probe-*` branch can then no
      longer read the Environment's secrets. No required reviewers and no wait
-     timer are set, and any an owner has set are left alone. Any other
+     timer are ever added; an existing Environment's reviewers, wait timer and
+     admin-bypass setting are re-sent unchanged, so the write cannot reset
+     them. Any other
      branch or tag policy is deleted. A job that deploys from a tag or
      another branch with `environment: production` is refused once this
      applies, because deployments run only from the default branch. A

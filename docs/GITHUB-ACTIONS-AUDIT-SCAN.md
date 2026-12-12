@@ -259,7 +259,7 @@ sequenceDiagram
     opt deprecation findings survive dedup
         Template->>GH: file BP-RUNNER-… issues (one per finding)
     end
-    Template->>Template: native scanners (SHA-pin, permissions, script-injection, trigger, persist-credentials, artefact-upload, milestone-filter)
+    Template->>Template: native scanners (SHA-pin, permissions, script-injection, trigger, persist-credentials, artefact-upload, deploy-secret-environment, milestone-filter)
     opt native findings survive dedup
         Template->>GH: file BP-SHA-PIN-… / BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… / BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… / BP-DEPLOY-SECRET-ENV-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… / BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… issues
     end
@@ -291,7 +291,7 @@ flowchart TD
     Lint -- no --> FileLinter[File BP-LINTER-github-actions<br/>severity:high — counts to 6-cap]:::output
     FileLinter --> Runner[Runner-deprecation scan]:::phase
     Runner --> PreRunner[File surviving BP-RUNNER-… findings<br/>one issue each]:::output
-    PreRunner --> Native[Native scanners:<br/>SHA-pin, permissions, script-injection, trigger,<br/>persist-credentials, artefact-upload, milestone-filter,<br/>gitleaks-drift, gitleaks-PR-coverage]:::phase
+    PreRunner --> Native[Native scanners:<br/>SHA-pin, permissions, script-injection, trigger,<br/>persist-credentials, artefact-upload, deploy-secret-environment,<br/>milestone-filter,<br/>gitleaks-drift, gitleaks-PR-coverage]:::phase
     Native --> PreNative[File surviving BP-SHA-PIN-… /<br/>BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… /<br/>BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… /<br/>BP-DEPLOY-SECRET-ENV-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… /<br/>BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… findings]:::output
     PreNative --> Run[Invoke Claude<br/>read-only static review<br/>known-open = pre-filed + existing]:::phase
     Run --> Cap[Triage — drop unbacked,<br/>dedup, suppress, cap at 6<br/>high > medium > low]:::phase
@@ -929,8 +929,10 @@ workflow file**:
 repository-settings hardening, so GitHub refuses its secrets to a workflow
 running on any other branch (the HashiCorp `probe-*` branch attack, December
 2026). The pre-filer runs after the broad-artefact-upload pre-filer and adds its
-id to the known-open list so the LLM does not double-file. A scanner failure is
-swallowed so it never aborts the audit.
+id to the known-open list so the LLM does not double-file. It shares the native
+pre-filer block's `try`/`catch`: a scanner failure never aborts the audit, but
+it is **logged at `ERROR`** (`native pre-filer block failed`), not swallowed, and
+it ends the block, so the pre-filers after it in that run do not execute.
 
 ### Native milestone-branch-filter pre-filer
 

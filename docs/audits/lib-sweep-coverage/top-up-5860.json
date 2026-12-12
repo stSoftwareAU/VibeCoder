@@ -1,0 +1,12 @@
+{
+  "issue": 5860,
+  "chunk": "top-up-5860",
+  "title": "top-up: deploy-secret environment scanner",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5860",
+  "definition": "Native audit pre-filer for deploy secrets not locked to the default-branch Environment: deploy_secret_environment_scanner.ts (#5860)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/deploy_secret_environment_scanner.ts"
+  ],
+  "sweptAt": "5b280fc1ea0c35da1e7e8cdc942b336de9b97529"
+}

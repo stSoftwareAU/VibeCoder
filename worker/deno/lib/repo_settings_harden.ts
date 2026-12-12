@@ -182,6 +182,14 @@ export interface RepoSettingsSnapshot {
         protected_branches?: boolean;
         custom_branch_policies?: boolean;
       } | null;
+      /** The owner's protection rules, re-sent unchanged on the PUT. */
+      protection_rules?: Array<{
+        type?: string;
+        wait_timer?: number;
+        prevent_self_review?: boolean;
+        reviewers?: Array<{ type?: string; reviewer?: { id?: number } }>;
+      }>;
+      can_admins_bypass?: boolean;
     };
     /** Its custom deployment-branch policies; [] when none were read. */
     branchPolicies: Array<{ id: number; name?: string; type?: string }>;
@@ -678,10 +686,48 @@ export function planImmutableReleasesReport(
 }
 
 /**
+ * The protection an existing environment already has, in the shape the PUT
+ * accepts (Issue #5860). Only fields present are carried; nothing is added.
+ */
+function carriedProtection(
+  environment: NonNullable<RepoSettingsSnapshot["deployment"]>["environment"],
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (!environment) return out;
+  const rules = Array.isArray(environment.protection_rules)
+    ? environment.protection_rules
+    : [];
+  for (const rule of rules) {
+    if (rule.type === "wait_timer" && typeof rule.wait_timer === "number") {
+      out["wait_timer"] = rule.wait_timer;
+    } else if (rule.type === "required_reviewers") {
+      if (typeof rule.prevent_self_review === "boolean") {
+        out["prevent_self_review"] = rule.prevent_self_review;
+      }
+      const reviewers: Array<{ type: string; id: number }> = [];
+      for (const r of Array.isArray(rule.reviewers) ? rule.reviewers : []) {
+        const id = r.reviewer?.id;
+        if (typeof r.type === "string" && typeof id === "number") {
+          reviewers.push({ type: r.type, id });
+        }
+      }
+      if (reviewers.length > 0) out["reviewers"] = reviewers;
+    }
+  }
+  if (typeof environment.can_admins_bypass === "boolean") {
+    out["can_admins_bypass"] = environment.can_admins_bypass;
+  }
+  return out;
+}
+
+/**
  * Plan the deployment Environment (Issue #5860): `production` exists and its
- * deployment-branch policy allows only the default branch. Only the policy is
- * sent — never reviewers or a wait timer, and an owner's existing ones are not
- * touched. Secrets the deploy jobs read that still sit at repository or
+ * deployment-branch policy allows only the default branch. Reviewers and a
+ * wait timer are never added. GitHub's PUT may reset what the body omits, so
+ * an existing environment's reviewers, wait timer, self-review prevention and
+ * admin-bypass setting are re-sent unchanged. The default-branch policy is
+ * added before any stray policy is deleted, so the default branch is never
+ * without access mid-run. Secrets the deploy jobs read that still sit at repository or
  * organisation level are reported for the owner (names only, never sent).
  */
 export function planDeployEnvironment(
@@ -710,6 +756,7 @@ export function planDeployEnvironment(
           protected_branches: false,
           custom_branch_policies: true,
         },
+        ...carriedProtection(environment),
       }),
       warning:
         `A job that deploys from a tag or any branch other than ${defaultBranch} with \`environment: ${DEPLOY_ENVIRONMENT_NAME}\` is refused once this applies: the organisation rule is that deployments run only from the default branch.`,
@@ -718,6 +765,17 @@ export function planDeployEnvironment(
   const isDefault = (p: { name?: string; type?: string }) =>
     (p.type ?? "branch") === "branch" && p.name === defaultBranch;
   const policies = hadCustom ? deployment.branchPolicies : [];
+  if (!policies.some(isDefault)) {
+    steps.push({
+      kind: "deploy-environment",
+      title:
+        `Allow deployments from ${defaultBranch} only in '${DEPLOY_ENVIRONMENT_NAME}'`,
+      method: "POST",
+      endpoint: `${base}/deployment-branch-policies`,
+      body: JSON.stringify({ name: defaultBranch, type: "branch" }),
+      dependsOn: ["deploy-environment"],
+    });
+  }
   for (const p of policies) {
     if (isDefault(p)) continue;
     steps.push({
@@ -727,17 +785,6 @@ export function planDeployEnvironment(
       }' deployment-branch policy from '${DEPLOY_ENVIRONMENT_NAME}'`,
       method: "DELETE",
       endpoint: `${base}/deployment-branch-policies/${p.id}`,
-      dependsOn: ["deploy-environment"],
-    });
-  }
-  if (!policies.some(isDefault)) {
-    steps.push({
-      kind: "deploy-environment",
-      title:
-        `Allow deployments from ${defaultBranch} only in '${DEPLOY_ENVIRONMENT_NAME}'`,
-      method: "POST",
-      endpoint: `${base}/deployment-branch-policies`,
-      body: JSON.stringify({ name: defaultBranch, type: "branch" }),
       dependsOn: ["deploy-environment"],
     });
   }
@@ -1892,6 +1939,8 @@ interface ActionFileScan {
   codeqlWorkflows: string[];
   /** Deploy detection over the workflows (Issue #5860). */
   deployment: ReturnType<typeof deployJobSecretNames>;
+  /** Workflow files whose YAML did not parse (Issue #5860). */
+  unparsedWorkflows: string[];
 }
 
 /**
@@ -1914,6 +1963,7 @@ async function scanActionFiles(
   const out = new Set<string>();
   const codeql: string[] = [];
   const workflowFiles: WorkflowFile[] = [];
+  const unparsedWorkflows: string[] = [];
   for (const file of await listActionFiles(repo, branch, gh)) {
     const rawText = await gh([
       "api",
@@ -1926,6 +1976,12 @@ async function scanActionFiles(
       try {
         parsed = parseYaml(rawText);
       } catch {
+        parsed = null;
+      }
+      if (
+        parsed === null || typeof parsed !== "object" || Array.isArray(parsed)
+      ) {
+        unparsedWorkflows.push(file);
         parsed = null;
       }
       workflowFiles.push({
@@ -1953,6 +2009,7 @@ async function scanActionFiles(
     references: [...out].sort(),
     codeqlWorkflows: codeql,
     deployment: deployJobSecretNames(workflowFiles),
+    unparsedWorkflows,
   };
 }
 
@@ -2480,10 +2537,12 @@ async function hardenRepoInto(
   let allowListFault: string | undefined;
   let references: string[] = [];
   let deployScan: ActionFileScan["deployment"] | undefined;
+  let unparsedWorkflows: string[] = [];
   try {
     const scan = await scanActionFiles(repo, branch, gh);
     references = scan.references;
     deployScan = scan.deployment;
+    unparsedWorkflows = scan.unparsedWorkflows;
     snapshot.codeqlWorkflows = scan.codeqlWorkflows;
   } catch (err) {
     // An unreadable workflow tree fails the allow-list alone — never an
@@ -2494,12 +2553,19 @@ async function hardenRepoInto(
   }
   // The deployment Environment (Issue #5860): read only where the default
   // branch deploys. An unreadable environment plans nothing for it.
-  if (
-    deployScan?.deploys &&
-    (options.onlyKinds === undefined ||
-      options.onlyKinds.includes("deploy-environment") ||
-      options.onlyKinds.includes("deploy-secret-migration"))
-  ) {
+  const deployKindsWanted = options.onlyKinds === undefined ||
+    options.onlyKinds.includes("deploy-environment") ||
+    options.onlyKinds.includes("deploy-secret-migration");
+  if (unparsedWorkflows.length > 0 && deployKindsWanted) {
+    results.push(readFailure(
+      "deploy-environment",
+      unparsedWorkflows[0] ?? "workflows",
+      `could not parse ${
+        unparsedWorkflows.join(", ")
+      }: whether the default branch deploys is unknown, so the deployment Environment was not judged`,
+    ));
+  }
+  if (deployScan?.deploys && deployKindsWanted) {
     const deployment = await readDeployment(
       repo,
       deployScan.secretNames,
@@ -2649,7 +2715,9 @@ async function readDeployment(
   }
   const names = async (path: string): Promise<string[] | undefined> => {
     const endpoint = `repos/${repo}/actions/${path}?per_page=100`;
-    const r = await readSurface<{ secrets?: Array<{ name?: unknown }> }>(
+    const r = await readSurface<
+      { total_count?: unknown; secrets?: Array<{ name?: unknown }> }
+    >(
       gh,
       endpoint,
     );
@@ -2657,9 +2725,18 @@ async function readDeployment(
       results.push(readFailure("deploy-secret-migration", endpoint, r.detail));
       return undefined;
     }
-    return (r.value?.secrets ?? []).map((s) => s.name).filter((
+    const read = (r.value?.secrets ?? []).map((s) => s.name).filter((
       n,
     ): n is string => typeof n === "string");
+    const total = r.value?.total_count;
+    if (typeof total === "number" && total > read.length) {
+      results.push(readFailure(
+        "deploy-secret-migration",
+        endpoint,
+        `${total} secrets, only the first ${read.length} were read; the owner list may be incomplete`,
+      ));
+    }
+    return read;
   };
   return {
     secretNames,

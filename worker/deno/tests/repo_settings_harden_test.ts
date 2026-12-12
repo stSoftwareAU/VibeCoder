@@ -3519,3 +3519,131 @@ Deno.test("hardenRepo - an environment read failing with a non-404 error is a fa
   assertEquals(found.map((r) => r.status), ["failed"]);
   assertEquals(writes, []);
 });
+
+Deno.test("planDeployEnvironment - an existing environment's wait timer, reviewers, self-review and admin-bypass are re-sent unchanged (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: null,
+      protection_rules: [
+        { type: "wait_timer", wait_timer: 30 },
+        {
+          type: "required_reviewers",
+          prevent_self_review: true,
+          reviewers: [
+            { type: "User", reviewer: { id: 7 } },
+            { type: "Team", reviewer: { id: 9 } },
+          ],
+        },
+        { type: "branch_policy" },
+      ],
+      can_admins_bypass: false,
+    },
+  });
+  assertEquals(JSON.parse(plan[0]?.body ?? "null"), {
+    deployment_branch_policy: {
+      protected_branches: false,
+      custom_branch_policies: true,
+    },
+    wait_timer: 30,
+    prevent_self_review: true,
+    reviewers: [{ type: "User", id: 7 }, { type: "Team", id: 9 }],
+    can_admins_bypass: false,
+  });
+});
+
+Deno.test("planDeployEnvironment - the default-branch policy is added before stray policies are deleted (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [{ id: 2, name: "release/*", type: "branch" }],
+  });
+  assertEquals(plan.map((s) => [s.method, s.endpoint]), [
+    ["POST", `${ENV_BASE}/deployment-branch-policies`],
+    ["DELETE", `${ENV_BASE}/deployment-branch-policies/2`],
+  ]);
+  assertEquals(plan.map((s) => s.dependsOn), [
+    ["deploy-environment"],
+    ["deploy-environment"],
+  ]);
+});
+
+Deno.test("applyRepoSettingsPlan - a failed default-branch POST skips the stray-policy DELETE, which is never sent (Issue #5860)", async () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [{ id: 2, name: "release/*", type: "branch" }],
+  });
+  const sent: string[] = [];
+  const gh = (args: string[]): Promise<string> => {
+    sent.push(args.join(" "));
+    if (args.includes("POST")) return Promise.reject(new Error("HTTP 422"));
+    return Promise.resolve("{}");
+  };
+  const results = await applyRepoSettingsPlan("o/r", plan, {
+    apply: true,
+    ghCommandFn: gh,
+  });
+  assertEquals(results.map((r) => r.status), ["failed", "skipped"]);
+  assert(results[1]?.detail?.includes("not attempted"));
+  assertEquals(sent.length, 1);
+  assert(!sent.some((s) => s.includes("DELETE")));
+});
+
+Deno.test("hardenRepo - a workflow that cannot be parsed is a failed deploy-environment result naming it (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const path = ".github/workflows/broken.yml";
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, { [path]: "on: [push\njobs: {" }),
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "deploy-environment"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(path));
+  assert(found[0]?.detail?.includes("could not parse"));
+  assertEquals(writes, []);
+});
+
+Deno.test("hardenRepo - a secret list with more secrets than were read is a failed result, and the names read still count (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      total_count: 150,
+      secrets: [{ name: "NPM_TOKEN" }, { name: "OTHER" }],
+    },
+  };
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const failed = report.results.filter((r) =>
+    r.step.kind === "deploy-secret-migration" && r.status === "failed"
+  );
+  assertEquals(failed.length, 1);
+  assert(failed[0]?.detail?.includes("150 secrets, only the first 2"));
+  const owner = report.results.find((r) =>
+    r.step.kind === "deploy-secret-migration" && r.status === "skipped"
+  );
+  assert(owner?.detail?.includes("NPM_TOKEN"));
+});

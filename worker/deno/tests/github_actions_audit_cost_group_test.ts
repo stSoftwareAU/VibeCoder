@@ -45,9 +45,14 @@ async function section(heading: string): Promise<string> {
   assert(start >= 0, `section '${heading}' not found`);
   const level = heading.match(/^#+/)![0];
   const rest = text.slice(start + heading.length);
-  const nextRe = new RegExp(`\\n#{1,${level.length}} `);
-  const m = rest.match(nextRe);
-  return flatten(heading + (m ? rest.slice(0, m.index) : rest));
+  let end = rest.length;
+  for (const m of rest.matchAll(/\n(#+) /g)) {
+    if (m[1].length <= level.length) {
+      end = m.index;
+      break;
+    }
+  }
+  return flatten(heading + rest.slice(0, end));
 }
 
 const COST_CHECKS = [37, 38, 39, 40, 41];
