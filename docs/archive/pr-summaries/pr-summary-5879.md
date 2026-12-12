@@ -203,7 +203,7 @@ sequenceDiagram
   (Issue #4356). A launch-time refusal would undo that newer contract (see
   Essential Design Decisions). The fixture still lets the write token push to
   `main`.
-- **partial** — "handle expiration/401 with a bounded safe retry where
+- **missing** — "handle expiration/401 with a bounded safe retry where
   appropriate" — evidence:
   `worker/deno/tests/agent_run_credential_probe_5879_test.ts::a token the probe finds revoked is replaced through refresh: the file holds the new token, the warning names the repository without token text, and stop revokes only the replacement`
   — reviewer: missing — reason: the worker side is on main. Expiry is refreshed
@@ -212,7 +212,7 @@ sequenceDiagram
   which does not retry the agent's own failed call. That is deliberate: a re-run
   could repeat an earlier write in the same command. Between probes, a revoked
   token's calls still fail for up to 5 minutes.
-- **met** — "Coordinate #5861 worker PAT retirement, but do not wait on its
+- **partial** — "Coordinate #5861 worker PAT retirement, but do not wait on its
   Actions workflow migration (#5860); separate CI credentials from agent
   credentials" — evidence:
   `worker/deno/tests/agent_credential_pat_coordination_5879_docs_test.ts::the identity section records that the agent's per-run credential is separate from the worker PAT and from CI secrets, and names what still reaches the PAT (Issue #5879)`
