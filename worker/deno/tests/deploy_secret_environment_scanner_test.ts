@@ -269,7 +269,12 @@ Deno.test("isDeployJob - look-alike text is not a deploy (word boundaries)", () 
     isDeployJob({ steps: [{ uses: "softprops/action-gh-release@v2" }] }),
     true,
   );
-  assertEquals(isDeployJob({ environment: "staging" }), true);
+  // An `environment:` key alone is not a deploy, except the deployment
+  // Environment itself (Issue #5860).
+  assertEquals(isDeployJob({ environment: "staging" }), false);
+  assertEquals(isDeployJob({ environment: "scanning-secrets" }), false);
+  assertEquals(isDeployJob({ environment: "production" }), true);
+  assertEquals(isDeployJob({ environment: { name: "Production" } }), true);
   assertEquals(isDeployJob("nope"), false);
   assertEquals(isDeployJob(null), false);
 });
@@ -426,6 +431,39 @@ jobs:
     ]),
     { deploys: true, secretNames: ["NPM_TOKEN"] },
   );
+});
+
+Deno.test("scan - a gitleaks-style scan job gated by another Environment is not a deploy (Issue #5860)", () => {
+  const gitleaks = wf(
+    ".github/workflows/gitleaks.yml",
+    `on: pull_request
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    environment: scanning-secrets
+    steps:
+      - uses: actions/checkout@v4
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_LICENSE: \${{ secrets.GITLEAKS_LICENSE }}
+`,
+  );
+  assert(gitleaks.parsed !== null);
+  assertEquals(scanDeploySecretEnvironments([gitleaks]), []);
+  assertEquals(deployJobSecretNames([gitleaks]), {
+    deploys: false,
+    secretNames: [],
+  });
+
+  // A publish job under another Environment is still flagged and counted.
+  const staging = publishWorkflow({ jobExtra: "    environment: staging" });
+  const findings = scanDeploySecretEnvironments([gitleaks, staging]);
+  assertEquals(findings.length, 1);
+  assertEquals(findings[0]!.items[0]!.environment, "staging");
+  assertEquals(deployJobSecretNames([gitleaks, staging]), {
+    deploys: true,
+    secretNames: ["NPM_TOKEN"],
+  });
 });
 
 Deno.test("scan - every workflow template starts compliant", () => {

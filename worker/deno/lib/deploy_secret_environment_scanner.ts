@@ -238,14 +238,19 @@ function stepIsDeploy(step: unknown): boolean {
   return false;
 }
 
-/** Does this job publish or release (the prompt's `deploy` category)? */
+/**
+ * Does this job publish or release (the prompt's `deploy` category)? Judged
+ * from its steps. An `environment:` key alone does not make a job a deploy
+ * job — the fleet's gitleaks pattern gates a scan job with
+ * `environment: scanning-secrets` — except the deployment Environment itself
+ * (`production`), which only a deploy job is meant to name.
+ */
 export function isDeployJob(jobValue: unknown): boolean {
   if (!isRecord(jobValue)) return false;
   // A job-level reusable call cannot declare `environment:`; the called
   // workflow is scanned on its own.
   if (typeof jobValue["uses"] === "string") return false;
-  const env = jobValue["environment"];
-  if (typeof env === "string" || isRecord(env)) return true;
+  if (isDeployEnvironment(declaredEnvironment(jobValue))) return true;
   const steps = jobValue["steps"];
   return Array.isArray(steps) && steps.some(stepIsDeploy);
 }

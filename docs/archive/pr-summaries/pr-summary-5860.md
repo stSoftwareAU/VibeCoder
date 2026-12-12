@@ -44,8 +44,12 @@ Moving the secret values is the owner's step and stays open. Part of #5860.
 ### Essential Design Decisions
 
 - **What counts as deploying.** A repository "deploys" when a deploy job reads a
-  non-`GITHUB_TOKEN` secret, because only then is there a secret to lock. These
-  are not detected and get no Environment:
+  non-`GITHUB_TOKEN` secret, because only then is there a secret to lock. A job
+  is a deploy job from its steps (the publish/release commands and actions), or
+  when it already names `environment: production`. An `environment:` key alone
+  does not count, so the fleet's gitleaks job gated by
+  `environment: scanning-secrets` is neither flagged nor counted. These are not
+  detected and get no Environment:
   - a deploy that uses OIDC or `GITHUB_TOKEN` alone;
   - a deploy done through a job-level reusable-workflow call (GitHub does not
     allow `environment:` on such a job; a local called workflow is scanned on
@@ -129,13 +133,18 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Settings (automatic, no human gate): each fleet repository that
+- **partial** — Settings (automatic, no human gate): each fleet repository that
   deploys has a deployment Environment whose deployment-branch policy allows
   only the repository's default branch; no required reviewers and no wait timer
   — evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - custom policies keep the default branch and delete every other (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploying repository gets the production environment planned, then written under apply (Issue #5860)`
-  — reviewer: met
+  — reviewer: met — reason: delivered for a repository whose deploy job reads a
+  non-`GITHUB_TOKEN` secret; two kinds of deploying repository are not detected
+  and get no Environment — a deploy using OIDC or `GITHUB_TOKEN` alone, and a
+  deploy through a job-level reusable-workflow call (for example
+  `uses: org/shared/.github/workflows/deploy.yml@…` with `secrets: DEPLOY_TOKEN`
+  passed)
 - **met** — Audit check: a `deploy`-category job that reads a secret without
   `environment:` naming a default-branch-only Environment; also flag `on: push`
   with no `branches:` filter on any workflow that reads a non-`GITHUB_TOKEN`
@@ -230,17 +239,20 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
 
 ## Test Plan
 
-- Added `worker/deno/tests/deploy_secret_environment_scanner_test.ts` (18
+- Added `worker/deno/tests/deploy_secret_environment_scanner_test.ts` (19
   tests):
   - fire and silent cases, other names and expressions, `GITHUB_TOKEN`-only
     jobs, `toJSON(secrets)`;
+  - a gitleaks-style `pull_request` job under `environment: scanning-secrets`
+    gives no finding and `deploys: false`, while a publish job under
+    `environment: staging` is still flagged and counted;
   - every unfiltered push form, and a filtered push as control;
   - a command on a later line of a `run: |` block, word-boundary look-alikes,
     and `docker/build-push-action` with `push: false`;
   - a job-level reusable call, suppression, malformed input;
   - hostile-regex inputs;
   - every workflow template starts compliant.
-- Added 21 tests to `worker/deno/tests/repo_settings_harden_test.ts` (names
+- Added 19 tests to `worker/deno/tests/repo_settings_harden_test.ts` (names
   above), covering:
   - planner shapes and write order;
   - the owner report and that it is never sent;
