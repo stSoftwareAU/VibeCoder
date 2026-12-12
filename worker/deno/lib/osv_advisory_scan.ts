@@ -4,8 +4,9 @@
  * Queries api.osv.dev for each locked package version, fetches each distinct
  * advisory record once, and turns the result into advisory groups with a fix
  * suitability each. The scan fails closed: any network error, non-2xx status,
- * malformed body, unsupported pagination or advisory without a recognised id
- * returns `{ kind: "failed", reason }`, never a partial `complete`.
+ * body over the size cap, malformed body, unsupported pagination or advisory
+ * without a recognised id returns `{ kind: "failed", reason }`, never a
+ * partial `complete`.
  *
  * Network access is injected through {@link OsvScanDeps}.
  */
@@ -75,6 +76,12 @@ const OSV_API = "https://api.osv.dev/v1";
 const BATCH_SIZE = 1000;
 const VULN_CONCURRENCY = 8;
 const REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * Cap on one api.osv.dev response body (16 MiB): far above a 1000-query batch
+ * or one advisory record, low enough that a hostile stream cannot exhaust the
+ * heap.
+ */
+const OSV_MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const CRATES_API = "https://crates.io/api/v1/crates";
 export const CRATES_USER_AGENT =
   "VibeCoder advisory scan (https://github.com/stSoftwareAU/VibeCoder)";
@@ -198,8 +205,12 @@ async function osvRequest(
     await response.body?.cancel().catch(() => undefined);
     throw new ScanFailure(`OSV ${what} returned HTTP ${response.status}`);
   }
+  const read = await readTextBounded(response, OSV_MAX_RESPONSE_BYTES);
+  if (!read.ok) {
+    throw new ScanFailure(`OSV ${what} body could not be read: ${read.error}`);
+  }
   try {
-    return await response.json();
+    return JSON.parse(read.value);
   } catch (error: unknown) {
     throw new ScanFailure(
       `OSV ${what} body is not valid JSON: ${
