@@ -1393,7 +1393,9 @@ Deno.test("a direct REST read of the secrets endpoint is silent, and a real writ
 });
 
 Deno.test("a URL-valued literal secret body reaches neither finding on its row nor the posted review (PR #5936 review)", async () => {
-  const literal = "https://hooks.example/" + "s3cr3t-hook-value-9x7";
+  // Checked by its secret part, which is what must not leak.
+  const secret = "s3cr3t-hook-value-9x7";
+  const literal = "https://hooks.example/" + secret;
   for (
     const row of [
       `      - run: gh secret set DEPLOY_KEY --body ${literal}`,
@@ -1407,7 +1409,7 @@ Deno.test("a URL-valued literal secret body reaches neither finding on its row n
       `${row}: the network finding still fires`,
     );
     assertEquals(
-      scan.findings.filter((f) => JSON.stringify(f).includes(literal)),
+      scan.findings.filter((f) => JSON.stringify(f).includes(secret)),
       [],
       `${row}: a finding quotes the literal body`,
     );
@@ -1417,7 +1419,7 @@ Deno.test("a URL-valued literal secret body reaches neither finding on its row n
       reviewForPost(clean, entry),
       [],
     );
-    assert(!body.includes(literal), `${row}: posted review body carries it`);
+    assert(!body.includes(secret), `${row}: posted review body carries it`);
   }
 });
 
