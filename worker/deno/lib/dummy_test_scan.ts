@@ -77,15 +77,18 @@ export interface DummyTestFinding {
  * out of view: one an edited file's test calls, or a callback it registers
  * that is not defined in view. `comment` for a verdict on a line that may lie
  * inside a block comment opened above the hunk (Issue #5688); a `comment`
- * note that downgrades a specific rule carries that rule, so the item keeps
- * the rule's requirement.
+ * note carries every rule or `interaction` verdict it replaces on its line, so
+ * the item keeps each one's requirement (Issue #5688 review).
  */
 export interface DummyTestNote {
   file: string;
   line: number;
   kind: "interaction" | "unseen" | "comment";
-  rule?: DummyTestRule;
+  rules?: CommentRequirement[];
 }
+
+/** A verdict a `comment` note can replace: a hard rule, or a mock interaction. */
+export type CommentRequirement = DummyTestRule | "interaction";
 
 export interface DummyTestScan {
   findings: DummyTestFinding[];
@@ -1435,7 +1438,7 @@ export function scanDummyTests(diff: string): DummyTestScan {
   const findings: DummyTestFinding[] = [];
   const notes: DummyTestNote[] = [];
   const seen = new Set<string>();
-  const noted = new Set<string>();
+  const noted = new Map<string, DummyTestNote>();
   // Per file, the new-side line ranges (inclusive) a block comment opened above
   // the hunk may reach, where a verdict cannot be placed (Issue #5688).
   const unsure = new Map<string, Array<[number, number]>>();
@@ -1448,24 +1451,35 @@ export function scanDummyTests(diff: string): DummyTestScan {
     rule?: DummyTestRule,
   ): boolean => {
     const key = `${file}:${line}`;
-    if (noted.has(key) || notes.length >= MAX_DUMMY_TEST_NOTES) return false;
-    noted.add(key);
-    const kept = unsureAt(file, line) ? "comment" : kind;
-    notes.push({
-      file,
-      line,
-      kind: kept,
-      ...(rule !== undefined ? { rule } : {}),
-    });
+    const unsureHere = unsureAt(file, line);
+    let replaced: CommentRequirement | undefined = rule;
+    if (replaced === undefined && kind === "interaction") replaced = kind;
+    const prior = noted.get(key);
+    if (prior !== undefined) {
+      // A line already noted is placed (Issue #5688 review): a further verdict
+      // in an unplaceable region joins that note's requirements.
+      const rules = prior.rules ?? [];
+      if (unsureHere && replaced !== undefined && !rules.includes(replaced)) {
+        prior.rules = [...rules, replaced];
+      }
+      return true;
+    }
+    if (notes.length >= MAX_DUMMY_TEST_NOTES) return false;
+    const recorded: DummyTestNote = { file, line, kind };
+    if (unsureHere) {
+      recorded.kind = "comment";
+      if (replaced !== undefined) recorded.rules = [replaced];
+    }
+    noted.set(key, recorded);
+    notes.push(recorded);
     return true;
   };
   const add = (file: string, line: number, rule: DummyTestRule) => {
     const key = `${file}:${line}:${rule}`;
     if (unsureAt(file, line)) {
       // A verdict that would have been a finding is never dropped (Issue
-      // #5688 review): when the downgrade note cannot be recorded — already
-      // noted, or the note cap is full — the verdict is reported as the
-      // finding it would have been.
+      // #5688 review): it joins the line's note, and only when the note cap
+      // is full is it reported as the finding it would have been.
       if (note(file, line, "comment", rule)) return;
     }
     if (seen.has(key) || findings.length >= MAX_DUMMY_TEST_FINDINGS) return;
@@ -1946,22 +1960,23 @@ export function scanDummyTests(diff: string): DummyTestScan {
   return { findings, notes };
 }
 
-/** The reviewer item text of a comment note's rule, when it carries one. */
-const COMMENT_RULE_REQUIREMENT: Record<DummyTestRule, string> = {
-  "no-assertion": "a test that asserts an observable outcome",
+/** What a test must do to meet each verdict a comment note replaces. */
+const COMMENT_REQUIREMENT: Record<CommentRequirement, string> = {
+  "no-assertion": "asserts an observable outcome",
   "success-only":
-    "a test that asserts the actual value or error the code produces, not only that it succeeded",
-  "ignored-without-reason":
-    "a test that is not ignored or skipped without a reason",
+    "asserts the actual value or error the code produces, not only that it succeeded",
+  "ignored-without-reason": "is not ignored or skipped without a reason",
+  "interaction":
+    "asserts an observable outcome and whose mock stands at a real external boundary (network, broker, clock)",
 };
 
 /** The text of a reviewer-note checklist item; the reply copies it exactly. */
 export function dummyTestNoteItem(note: DummyTestNote): string {
   const path = inlineSafe(note.file, 200).replace(/[^\w./ ()@+~[\]-]/g, "_");
   if (note.kind === "comment") {
-    const requirement = note.rule !== undefined
-      ? COMMENT_RULE_REQUIREMENT[note.rule]
-      : "a test that asserts an observable outcome";
+    const rules: CommentRequirement[] = note.rules ?? ["no-assertion"];
+    const requirement = "a test that " +
+      rules.map((r) => COMMENT_REQUIREMENT[r]).join(", and that ");
     return `${path}:${note.line} may sit inside a block comment that opens above the diff, so the scan cannot tell whether it is a test: met only if it is comment text, or ${requirement}.`;
   }
   return note.kind === "interaction"

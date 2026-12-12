@@ -205,3 +205,33 @@ Deno.test("an ignored test in an unplaceable region keeps its rule in the note i
   const item = dummyTestNotesReview(scan).state.expected[0]!.item;
   assertStringIncludes(item, "not ignored or skipped without a reason");
 });
+
+Deno.test("two verdicts on one line of an unplaceable region are one comment note, not a finding (Issue #5688 review)", () => {
+  const diff = edited(TS_PATH, "@@ -10,2 +10,3 @@", [
+    " * surfaces, plans and runs the tests.",
+    "+ * requires it (Issue #5676) and it (Issue #5680) to agree.",
+    " * and the verifier apply the same rules.",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), [`${TS_PATH}:11 comment`]);
+});
+
+Deno.test("a downgraded mock-interaction note keeps the external-boundary condition in its item (Issue #5688 review)", () => {
+  const diff = edited(TS_PATH, "@@ -30,1 +30,5 @@", [
+    " const x = 1;",
+    '+it("m", () => { expect(run()).toBe(3); expect(send).toHaveBeenCalledTimes(1); });',
+    "+function blank(s: string) {",
+    "+  return /^\\s*/.test(s);",
+    "+}",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), [`${TS_PATH}:31 comment`]);
+  const item = dummyTestNotesReview(scan).state.expected[0]!.item;
+  assertStringIncludes(item, "block comment");
+  assertStringIncludes(
+    item,
+    "real external boundary (network, broker, clock)",
+  );
+});

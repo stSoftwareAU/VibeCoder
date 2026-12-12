@@ -37,15 +37,16 @@ line 1 is now read with that missing context in mind. Closes #5688.
   line (uncorroborated closer), or to the first raw `*/`, or the end of the hunk
   when there is none (a `* …` first line with no stray closer). Code after that
   closer is still judged as before. `add` and `note` route any verdict on a line
-  in that region to a `comment` note, carrying the rule it downgrades; when the
-  note cannot be recorded (already noted, or the note cap is full), the verdict
-  is reported as the finding it would have been, so a real dummy test is never
-  dropped silently.
+  in that region to a `comment` note, carrying every rule or mock-interaction
+  verdict it replaces. A second verdict on a line already noted joins that note.
+  Only when the note cap is full is the verdict reported as the finding it would
+  have been, so a real dummy test is never dropped silently.
 - `DummyTestNote.kind` gains `comment`, with its own checklist text and a
   preamble clause. The `unseen` text ("asserts nothing the diff shows") would be
-  false for a line that may not be a test at all. A `comment` note that
-  downgrades a specific rule keeps the rule's requirement in its item text, so
-  an ignored or success-only test cannot read as `met`.
+  false for a line that may not be a test at all. A `comment` note keeps the
+  requirement of each verdict it replaces in its item text, so an ignored or
+  success-only test cannot read as `met`, and a downgraded mock-interaction
+  note keeps its real-external-boundary condition.
 - A hunk that starts inside a comment with no `*` prefix and no closer in view
   is still read as code. This corner is marked `SIMPLE-ON-PURPOSE` in
   `maskHunk`, and the docs bullet scopes the claim to `* …` lines.
@@ -85,7 +86,7 @@ flowchart TD
 
 ## Test Plan
 
-- Added `worker/deno/tests/dummy_test_scan_comment_5688_test.ts` with ten cases:
+- Added `worker/deno/tests/dummy_test_scan_comment_5688_test.ts` with fourteen cases:
   - (a) The PR #5687 hunk shape gives no finding and no note.
   - (b) Control: the same prose as a complete comment gives nothing.
   - (c) A hunk that opens on comment prose with no closer gives one `comment`
@@ -105,6 +106,14 @@ flowchart TD
     a `comment` note for the test.
   - (j) Code after an uncorroborated stray closer is still judged: the empty
     test after it is refused, the asserting test accepted.
+  - (k) Review: with the note cap full, an empty test in an unplaceable region
+    is still reported as a `no-assertion` finding.
+  - (l) Review: an ignored test in an unplaceable region keeps "not ignored or
+    skipped without a reason" in its note item.
+  - (m) Review: comment prose with two `it (` candidates on one line of an
+    unplaceable region gives one `comment` note and no finding.
+  - (n) Review: a mock-interaction assertion in an unplaceable region gives a
+    `comment` note whose item keeps the real-external-boundary condition.
 - Red against the unfixed code, observed: (a) reported
   `repo_settings_harden_test.ts:7 no-assertion`, (c) reported
   `:11 no-assertion`, and (f) reported `:8` as well as `:10`
@@ -127,6 +136,8 @@ flowchart TD
   `dummyTestNotesReview`, which renders a `comment` note as a checklist item
   with no change to either caller. In the verifier's counter-examples they now
   receive a note where the previous head returned nothing.
+- (m) and (n) were written for the second review and are verified in CI: this
+  session had no Deno runtime to run them locally.
 - Docs updated to match: the `CODING-STANDARDS.md` dummy-test scan bullets,
   `docs/review-checklists.md` "Dummy-test scan checks", and
   `.claude/skills/review-fleet-prs/SKILL.md`, which lists what the scan puts in
