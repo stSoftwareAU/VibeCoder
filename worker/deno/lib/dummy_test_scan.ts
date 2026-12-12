@@ -75,13 +75,20 @@ export interface DummyTestFinding {
  * A reviewer note: `interaction` for a mock-interaction assertion, `unseen`
  * for a test that asserts nothing the diff shows and may assert in a function
  * out of view: one an edited file's test calls, or a callback it registers
- * that is not defined in view.
+ * that is not defined in view. `comment` for a verdict on a line that may lie
+ * inside a block comment opened above the hunk (Issue #5688); a `comment`
+ * note carries every rule or `interaction` verdict it replaces on its line, so
+ * the item keeps each one's requirement (Issue #5688 review).
  */
 export interface DummyTestNote {
   file: string;
   line: number;
-  kind: "interaction" | "unseen";
+  kind: "interaction" | "unseen" | "comment";
+  rules?: CommentRequirement[];
 }
+
+/** A verdict a `comment` note can replace: a hard rule, or a mock interaction. */
+export type CommentRequirement = DummyTestRule | "interaction";
 
 export interface DummyTestScan {
   findings: DummyTestFinding[];
@@ -273,6 +280,61 @@ export function maskSource(src: string, lang: Lang): string {
     i++;
   }
   return out.join("");
+}
+
+/**
+ * Offset of the first block-comment closer in `masked` that closes no
+ * block-comment opener before it, or -1 (Issue #5688).
+ */
+function strayCloser(masked: string): number {
+  let open = false;
+  for (let k = 0; k + 1 < masked.length; k++) {
+    const pair = masked[k]! + masked[k + 1]!;
+    if (pair === (open ? "*/" : "/*")) {
+      open = !open;
+      k++;
+    } else if (!open && pair === "*/") return k;
+  }
+  return -1;
+}
+
+/**
+ * A hunk's text masked as {@link maskSource} does, for a hunk that may begin
+ * inside a block comment opened above it (Issue #5688). With the file's first
+ * line in view the text is masked as it stands. A block-comment closer that
+ * closes no opener in view, where every line up to it reads as a comment line
+ * (` * …`, or a bare closer), shows the hunk began inside a comment, so the
+ * text up to it is masked as comment. A stray closer on any other line is not
+ * proof: {@link maskSource} leaves one in code it misreads (a regex literal
+ * after a keyword, a nested Rust comment), so the text is masked as code and
+ * `unsure` reaches the closer's line. A hunk whose first non-blank line reads
+ * as a comment line with no stray closer cannot be placed either: it is masked
+ * as code, and `unsure` reaches the first raw closer, or the end. `unsure` is
+ * the last line index the comment could reach, so the scan's verdicts up to it
+ * become notes; it is -1 when the reading is certain.
+ */
+function maskHunk(
+  text: string,
+  lang: Lang,
+  fromStart: boolean,
+): { masked: string; unsure: number } {
+  const asCode = maskSource(text, lang);
+  if (fromStart) return { masked: asCode, unsure: -1 };
+  const lineOf = (at: number) => text.slice(0, at).split("\n").length - 1;
+  const stray = strayCloser(asCode);
+  if (stray >= 0) {
+    const prose = text.slice(0, stray).split("\n")
+      .every((l) => l.trim() === "" || l.trim().startsWith("*"));
+    if (prose) {
+      return { masked: maskSource("/*" + text, lang).slice(2), unsure: -1 };
+    }
+    return { masked: asCode, unsure: lineOf(stray) };
+  }
+  // SIMPLE-ON-PURPOSE: only a " * " first line marks an unplaceable comment — upgrade when a starless comment opened above a hunk yields a false finding
+  const first = text.split("\n").find((l) => l.trim() !== "") ?? "";
+  if (!/^\s*\*/.test(first)) return { masked: asCode, unsure: -1 };
+  const close = text.indexOf("*/");
+  return { masked: asCode, unsure: lineOf(close < 0 ? text.length : close) };
 }
 
 /**
@@ -1361,6 +1423,8 @@ function problemFor(rule: DummyTestRule): string {
  * Scan a unified diff for dummy tests and mock-interaction assertions. A test
  * with no assertion that calls a helper defined in view is judged by that
  * helper's assertions; in an edited file a call out of view makes it a note.
+ * A hunk that may begin inside a block comment opened above it is read by
+ * {@link maskHunk}, and a verdict it cannot place as code is a `comment` note.
  * A callback registered by name, or through a registration helper's callback
  * parameter (judged at each call of that helper), is judged by the function it
  * names; a callback the diff cannot resolve is a note. An inline test body that
@@ -1374,8 +1438,50 @@ export function scanDummyTests(diff: string): DummyTestScan {
   const findings: DummyTestFinding[] = [];
   const notes: DummyTestNote[] = [];
   const seen = new Set<string>();
+  const noted = new Map<string, DummyTestNote>();
+  // Per file, the new-side line ranges (inclusive) a block comment opened above
+  // the hunk may reach, where a verdict cannot be placed (Issue #5688).
+  const unsure = new Map<string, Array<[number, number]>>();
+  const unsureAt = (file: string, line: number) =>
+    unsure.get(file)?.some(([a, b]) => line >= a && line <= b) ?? false;
+  const note = (
+    file: string,
+    line: number,
+    kind: DummyTestNote["kind"],
+    rule?: DummyTestRule,
+  ): boolean => {
+    const key = `${file}:${line}`;
+    const unsureHere = unsureAt(file, line);
+    let replaced: CommentRequirement | undefined = rule;
+    if (replaced === undefined && kind === "interaction") replaced = kind;
+    const prior = noted.get(key);
+    if (prior !== undefined) {
+      // A line already noted is placed (Issue #5688 review): a further verdict
+      // in an unplaceable region joins that note's requirements.
+      const rules = prior.rules ?? [];
+      if (unsureHere && replaced !== undefined && !rules.includes(replaced)) {
+        prior.rules = [...rules, replaced];
+      }
+      return true;
+    }
+    if (notes.length >= MAX_DUMMY_TEST_NOTES) return false;
+    const recorded: DummyTestNote = { file, line, kind };
+    if (unsureHere) {
+      recorded.kind = "comment";
+      if (replaced !== undefined) recorded.rules = [replaced];
+    }
+    noted.set(key, recorded);
+    notes.push(recorded);
+    return true;
+  };
   const add = (file: string, line: number, rule: DummyTestRule) => {
     const key = `${file}:${line}:${rule}`;
+    if (unsureAt(file, line)) {
+      // A verdict that would have been a finding is never dropped (Issue
+      // #5688 review): it joins the line's note, and only when the note cap
+      // is full is it reported as the finding it would have been.
+      if (note(file, line, "comment", rule)) return;
+    }
     if (seen.has(key) || findings.length >= MAX_DUMMY_TEST_FINDINGS) return;
     seen.add(key);
     findings.push({
@@ -1385,13 +1491,6 @@ export function scanDummyTests(diff: string): DummyTestScan {
       problem: problemFor(rule),
       fix: FIX_TEXT[rule],
     });
-  };
-  const noted = new Set<string>();
-  const note = (file: string, line: number, kind: DummyTestNote["kind"]) => {
-    const key = `${file}:${line}`;
-    if (noted.has(key) || notes.length >= MAX_DUMMY_TEST_NOTES) return;
-    noted.add(key);
-    notes.push({ file, line, kind });
   };
 
   const hunks = parseHunks(diff);
@@ -1500,7 +1599,17 @@ export function scanDummyTests(diff: string): DummyTestScan {
   for (const [h, hunk] of hunks.entries()) {
     const lang = langOf(hunk.file);
     if (lang === null) continue;
-    const masked = maskSource(hunk.lines.map((l) => l.text).join("\n"), lang);
+    const placed = maskHunk(
+      hunk.lines.map((l) => l.text).join("\n"),
+      lang,
+      hunk.isNew || hunk.lines[0]!.line === 1,
+    );
+    const masked = placed.masked;
+    if (placed.unsure >= 0) {
+      const ranges = unsure.get(hunk.file) ?? [];
+      ranges.push([hunk.lines[0]!.line, hunk.lines[placed.unsure]!.line]);
+      unsure.set(hunk.file, ranges);
+    }
     scanHunk(masked);
     const spans = definitionSpans(masked, lang);
     const scope = scopeOf(masked, spans);
@@ -1851,9 +1960,25 @@ export function scanDummyTests(diff: string): DummyTestScan {
   return { findings, notes };
 }
 
+/** What a test must do to meet each verdict a comment note replaces. */
+const COMMENT_REQUIREMENT: Record<CommentRequirement, string> = {
+  "no-assertion": "asserts an observable outcome",
+  "success-only":
+    "asserts the actual value or error the code produces, not only that it succeeded",
+  "ignored-without-reason": "is not ignored or skipped without a reason",
+  "interaction":
+    "asserts an observable outcome and whose mock stands at a real external boundary (network, broker, clock)",
+};
+
 /** The text of a reviewer-note checklist item; the reply copies it exactly. */
 export function dummyTestNoteItem(note: DummyTestNote): string {
   const path = inlineSafe(note.file, 200).replace(/[^\w./ ()@+~[\]-]/g, "_");
+  if (note.kind === "comment") {
+    const rules: CommentRequirement[] = note.rules ?? ["no-assertion"];
+    const requirement = "a test that " +
+      rules.map((r) => COMMENT_REQUIREMENT[r]).join(", and that ");
+    return `${path}:${note.line} may sit inside a block comment that opens above the diff, so the scan cannot tell whether it is a test: met only if it is comment text, or ${requirement}.`;
+  }
   return note.kind === "interaction"
     ? `${path}:${note.line} asserts a mock interaction: met only if the test also asserts an observable outcome and the mock stands at a real external boundary (network, broker, clock).`
     : `${path}:${note.line} asserts nothing the diff shows: met only if a helper it calls, or the callback it registers, asserts an observable outcome.`;
@@ -1876,7 +2001,7 @@ export function dummyTestNotesReview(scan: DummyTestScan): CapabilityReview {
     markdown: [
       "### Dummy-test scan: tests to judge",
       "",
-      `The deterministic dummy-test scan found tests this change adds or edits that it cannot judge alone: a mock-interaction assertion, or a test with no visible assertion that calls a function, or registers a callback, out of view. A test that asserts which internal functions or mocks were called, how often or in what order is a "how" test, and a test that asserts nothing is a dummy test; both are refused by ${DUMMY_TEST_RULES_SECTION}. Report EVERY item below in the reply \`checklist\` array as \`met\`, \`missing\` or \`not applicable\`, copying the checklist name and the item text exactly. Any \`missing\` item is also a blocking finding.`,
+      `The deterministic dummy-test scan found tests this change adds or edits that it cannot judge alone: a mock-interaction assertion, a test with no visible assertion that calls a function, or registers a callback, out of view, or a test that may sit inside a block comment opened above the diff. A test that asserts which internal functions or mocks were called, how often or in what order is a "how" test, and a test that asserts nothing is a dummy test; both are refused by ${DUMMY_TEST_RULES_SECTION}. Report EVERY item below in the reply \`checklist\` array as \`met\`, \`missing\` or \`not applicable\`, copying the checklist name and the item text exactly. Any \`missing\` item is also a blocking finding.`,
       "",
       `Checklist \`${DUMMY_TEST_CHECKLIST}\``,
       ...items.map((item, i) => `${i + 1}. ${item}`),
