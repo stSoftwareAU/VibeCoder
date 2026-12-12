@@ -95,16 +95,16 @@ Regression test:
   on the head: 138 passed, 0 failed.
 - `deno fmt --check`, `deno lint` and `deno check` on the two changed source
   files: clean.
-- `./quality.sh`: not completed. It passed every stage up to "release-tag
-  ruleset", including semgrep, gitleaks and markdownlint. It was then still
-  running when its 900 s bound ran out (exit 124), with no failure reported. The
-  run budget left too little time for a second full run.
-
-<!-- vibe-quality-gate-skipped reason="the full gate hit its 900 s bound after every reported stage passed; budget left no room for a re-run" -->
+- `./quality.sh`: passed, including deno tests, lint, type check and fmt.
+  Config integration and checkov were skipped because their tools are not
+  installed on this host. A first run was cut off by its 900 s bound with no
+  failure reported. A second run with a 1500 s bound passed in about 20
+  minutes.
 
 Not done or not checked:
 
-- The full quality gate did not finish (see above).
 - The live #5684/#5685 call was not re-run against GitHub.
+- Config integration and checkov did not run locally.
+- CI on the head was not observed.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
