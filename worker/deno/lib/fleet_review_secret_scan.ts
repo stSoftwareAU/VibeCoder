@@ -13,8 +13,10 @@
  *     than a literal `GITHUB_TOKEN` key; a `secrets[...]` key that is not a
  *     quoted literal is a read chosen at run time and counts; so do
  *     `toJSON(secrets)` and a `secrets: inherit` line;
- *   - an outbound network call whose URL hosts are not all package hosts, or
- *     whose host cannot be read (fail closed). A network command word (below)
+ *   - an outbound network call whose URL hosts are not all package hosts (a
+ *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
+ *     runner and is allowed), or whose host cannot be read (fail closed). A
+ *     network command word (below)
  *     or an interpreter network API (`INTERPRETER_NETWORK`) is judged; so is
  *     any code row that names an `http(s)://` URL, whatever it calls. Comments
  *     and metadata values (`name:`, `uses:` …) are not code. The command words are
@@ -29,15 +31,19 @@
  *   - in a deployment workflow under `.github/workflows/` only (one whose
  *     rows show an `environment:` key, or whose file name matches deploy,
  *     release or publish), an added `push` trigger that names a branch other
- *     than `main` or `master` (inline or as items under `branches:`, quotes
+ *     than `main` or `master` (inline, as items under `branches:`, or as a
+ *     one-row flow mapping such as `push: { branches: [dev] }`; quotes
  *     stripped), that carries `branches-ignore:`, or that shows neither
  *     `branches:` nor `tags:` (a `push` whose children run past the hunk is
  *     flagged, fail closed). The default branch is `main` or `master`. Rows
  *     are walked by indentation; a row whose `on:` → `push:` ancestry the hunk
  *     does not show is not judged;
  *   - a repository or organisation secret write: `gh secret set` without
- *     `--env`/`-e`, or with `--org`/`-o`, or a `gh api` `PUT`/`POST` to an
- *     `actions/secrets/` path (an `environments/<env>/secrets/` path is not);
+ *     `--env`/`-e`, or with `--org`/`-o`, or a `gh api` write to an
+ *     `actions/secrets/` path: an explicit `PUT`/`POST`, or fields (`-f`,
+ *     `-F`, `--field`, `--raw-field`, `--input`) with no explicit method, since
+ *     gh sends those as a `POST`. An `environments/<env>/secrets/` path is not
+ *     one, and an explicit `GET` is a read;
  *   - an `actions/upload-artifact` step whose `path:` carries `GITHUB_ENV` or
  *     a file a step wrote secret or environment data into. The step and the
  *     written files are assembled from every new-side line the hunks show
@@ -59,7 +65,8 @@
  * The fleet reviewer (`gate.ts` computes it, `post.ts` applies it through
  * `applyDummyTestScan`) treats every finding as blocking whatever the model
  * said. Package hosts are the `registry` and `github` hosts of
- * `BUILTIN_EGRESS_RULES` (exact match). No regular expression in this module
+ * `BUILTIN_EGRESS_RULES` (exact match); loopback hosts are allowed as well.
+ * No regular expression in this module
  * has two quantifiers that can match the same characters with only optional
  * tokens between them; `${{ }}` spans and quote trimming use index loops.
  *
@@ -112,6 +119,8 @@ const SECRET_BRACKET = /\bsecrets\s*\[/gi;
 const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
 const HOST_SHAPE = /^[a-z0-9][a-z0-9.-]*$/;
+/** Loopback never leaves the runner, so a call to it is not outbound. */
+const LOOPBACK_HOST = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
 const YAML_PREFIX = /^\s*(?:-\s+)?/;
 const YAML_RUN_PREFIX = /^\s*(?:-\s+)?run:[ \t]*/;
 const YAML_KEY = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s|$)/;
@@ -193,6 +202,8 @@ const SECRET_VALUE_FLAGS: ReadonlySet<string> = new Set([
 ]);
 const NON_DEFAULT_BRANCH =
   "Deployment trigger on a non-default branch added to a workflow";
+const NO_FILTER =
+  "a `push` trigger with no `branches` or `tags` filter runs on every branch";
 const DEPLOY_FIX =
   "Keep deployment workflows on `push` to the default branch only.";
 const SCOPE_FIX =
@@ -390,19 +401,31 @@ function secretReadOn(text: string): string | null {
   return null;
 }
 
-/** Hosts a logical line names; null entries are hosts that cannot be read. */
+/**
+ * Hosts a logical line names; null entries are hosts that cannot be read. A
+ * bracketed IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and
+ * shaped hosts pass, so any other bracketed host stays unreadable.
+ */
 function hostsIn(text: string): (string | null)[] {
   const out: (string | null)[] = [];
   for (const m of text.matchAll(URL_AUTHORITY)) {
     let authority = m[1] as string;
     authority = authority.slice(authority.lastIndexOf("@") + 1);
+    const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
     const colon = authority.indexOf(":");
-    const host = (colon < 0 ? authority : authority.slice(0, colon))
-      .toLowerCase();
-    out.push(HOST_SHAPE.test(host) ? host : null);
+    const host = (close >= 0
+      ? authority.slice(0, close + 1)
+      : colon < 0
+      ? authority
+      : authority.slice(0, colon)).toLowerCase();
+    out.push(HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null);
   }
   return out;
 }
+
+/** A host a network call may name: a package host, or loopback (not outbound). */
+const allowedHost = (host: string) =>
+  PACKAGE_HOSTS.has(host) || LOOPBACK_HOST.test(host);
 
 /** A shell command: its lowercased command word and the words after it. */
 interface ShellCommand {
@@ -477,32 +500,58 @@ function interpreterNetworkOn(text: string): boolean {
   return isCodeRow(text) && INTERPRETER_NETWORK.test(text);
 }
 
-/** Whether `gh api` arguments name an `actions/secrets/` path with PUT or POST. */
+/**
+ * Whether a `gh api` word passes a field or body (`-f`, `-F`, `--field`,
+ * `--raw-field`, `--input`, attached or `=`-joined). gh sends such a request as
+ * a POST unless a method is given.
+ */
+function isApiFieldFlag(w: string): boolean {
+  if (w.startsWith("--")) {
+    return ["--field", "--raw-field", "--input"].some((f) =>
+      w === f || w.startsWith(`${f}=`)
+    );
+  }
+  return w.startsWith("-f") || w.startsWith("-F");
+}
+
+/**
+ * Whether `gh api` arguments name an `actions/secrets/` path and write to it:
+ * an explicit PUT or POST, or fields with no explicit method (gh defaults to
+ * POST). An explicit GET is a read, fields or not.
+ */
 function apiSecretWrite(args: string[]): boolean {
   let path = false;
+  let explicit = false;
   let write = false;
+  let fields = false;
   for (let i = 0; i < args.length; i++) {
     const w = args[i]!;
     if (w === "-X" || w === "--method") {
+      explicit = true;
       write ||= SECRET_WRITE_METHODS.has((args[i + 1] ?? "").toUpperCase());
       i++;
     } else if (w.startsWith("--method=")) {
+      explicit = true;
       write ||= SECRET_WRITE_METHODS.has(
         w.slice("--method=".length).toUpperCase(),
       );
     } else if (w.startsWith("-X") && !w.startsWith("--")) {
+      explicit = true;
       write ||= SECRET_WRITE_METHODS.has(w.slice(2).toUpperCase());
+    } else if (isApiFieldFlag(w)) {
+      fields = true;
     }
     if (w.includes("actions/secrets/")) path = true;
   }
-  return path && write;
+  return path && (write || (!explicit && fields));
 }
 
 /**
  * The reason a `gh` command writes a secret into repository or organisation
  * scope, or null. `gh secret set` without `--env`/`-e`, or with `--org`/`-o`,
- * does; so does a `gh api` PUT or POST to an `actions/secrets/` path (an
- * `environments/<env>/secrets/` path does not match).
+ * does; so does a `gh api` write to an `actions/secrets/` path (an explicit PUT
+ * or POST, or fields with no explicit method; an `environments/<env>/secrets/`
+ * path does not match).
  */
 function secretScopeWriteOn(text: string): string | null {
   const body = shellBodyOf(text);
@@ -569,6 +618,68 @@ function inlineValues(value: string): string[] {
   return v.split(",").map((s) => trimQuotes(s.trim())).filter((s) => s !== "");
 }
 
+/** One `key: value` entry of a YAML flow mapping, the key unquoted. */
+interface FlowPair {
+  key: string;
+  value: string;
+}
+
+/**
+ * The entries of a flow mapping that opens and closes on one row (`{ a: [b,
+ * c] }`), or null for any other value (a block value, or a mapping that runs
+ * on). A comma inside `[ ]` or `{ }` does not split entries. One index walk.
+ */
+function flowMapOf(value: string): FlowPair[] | null {
+  const v = value.split(" #")[0]!.trim();
+  if (!v.startsWith("{") || !v.endsWith("}")) return null;
+  const body = v.slice(1, -1);
+  const pairs: FlowPair[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i <= body.length; i++) {
+    const c = body.charAt(i);
+    if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+    if (i === body.length || (c === "," && depth === 0)) {
+      const entry = body.slice(from, i);
+      from = i + 1;
+      const colon = entry.indexOf(":");
+      if (colon >= 0) {
+        pairs.push({
+          key: trimQuotes(entry.slice(0, colon).trim()),
+          value: entry.slice(colon + 1),
+        });
+      }
+    }
+  }
+  return pairs;
+}
+
+/**
+ * The reason a one-row `push: { … }` mapping is not a default-branch push, or
+ * null. `branches-ignore` fires. A `branches` filter fires when it names a
+ * branch other than `main` or `master`, and is silent otherwise. With no
+ * `branches` filter, a `tags` filter is silent and neither filter fires.
+ */
+function flowPushReason(pairs: FlowPair[]): string | null {
+  const pair = (key: string) => pairs.find((p) => p.key === key);
+  if (pair("branches-ignore") !== undefined) {
+    return "`branches-ignore` runs on every branch except the listed ones";
+  }
+  const branches = pair("branches");
+  if (branches !== undefined) {
+    const named = inlineValues(branches.value).find((b) =>
+      !DEFAULT_BRANCHES.has(b)
+    );
+    return named === undefined
+      ? null
+      : `a \`branches\` filter names \`${
+        inlineSafe(named, 60)
+      }\`, which is not \`main\` or \`master\``;
+  }
+  return pair("tags") === undefined ? NO_FILTER : null;
+}
+
 /**
  * Deployment triggers on a branch other than `main` or `master` (see the
  * module doc). One linear walk over a hunk's new-side rows: `frames` holds the
@@ -599,10 +710,7 @@ function deployTriggersIn(
   };
   const finishPush = () => {
     if (pending !== null && !pending.filtered) {
-      report(
-        pending.row,
-        "a `push` trigger with no `branches` or `tags` filter runs on every branch",
-      );
+      report(pending.row, NO_FILTER);
     }
     pending = null;
   };
@@ -652,13 +760,16 @@ function deployTriggersIn(
       );
     }
     if (n === 1 && r.key === "on" && inlineValues(r.rest).includes("push")) {
-      report(
-        row,
-        "a `push` trigger with no `branches` or `tags` filter runs on every branch",
-      );
+      report(row, NO_FILTER);
     }
     if (n === 2 && keys[0] === "on" && r.key === "push") {
-      pending = { row, indent: r.indent, children: null, filtered: false };
+      const pairs = flowMapOf(r.rest);
+      if (pairs === null) {
+        pending = { row, indent: r.indent, children: null, filtered: false };
+      } else {
+        const why = flowPushReason(pairs);
+        if (why !== null) report(row, why);
+      }
     }
   }
   finishPush();
@@ -843,10 +954,10 @@ function scanWorkflowHunk(
         ? "no literal host could be read"
         : hosts.some((h) => h === null)
         ? "a host could not be read"
-        : hosts.find((h) => !PACKAGE_HOSTS.has(h as string)) !== undefined
+        : hosts.find((h) => !allowedHost(h as string)) !== undefined
         ? `the host \`${
           inlineSafe(
-            hosts.find((h) => !PACKAGE_HOSTS.has(h as string)) as string,
+            hosts.find((h) => !allowedHost(h as string)) as string,
             80,
           )
         }\` is not a package host`

@@ -2064,8 +2064,8 @@ does not depend on the agent noticing:
   secret read in a `${{ }}` expression or `secrets: inherit` (other than
   `GITHUB_TOKEN`); a network command (`curl`, `wget`, `nc`, `iwr` and the like)
   or interpreter network API to a host outside the package hosts of
-  `egress_allowlist.ts`, or to an unreadable host (no literal host fails
-  closed); a code line naming an `http(s)://` URL to a non-package host; in a
+  `egress_allowlist.ts` (loopback aside), or to an unreadable host (no literal
+  host fails closed); a code line naming an `http(s)://` URL to a non-package host; in a
   deployment workflow (`.github/workflows/**`), a `push` trigger on a branch
   other than `main` or `master`; a `gh secret set` or `gh api` write to
   repository or organisation secret scope; or an `actions/upload-artifact` of

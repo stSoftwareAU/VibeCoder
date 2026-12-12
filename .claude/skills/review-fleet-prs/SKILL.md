@@ -71,8 +71,8 @@ escalation.
    an added secret read in a `${{ }}` expression or `secrets: inherit` (other
    than `GITHUB_TOKEN`); an added network command (`curl`, `wget`, `nc`,
    `iwr` and the like) or interpreter network API to a host outside the
-   package hosts of `egress_allowlist.ts`, or to an unreadable host (no
-   literal host fails closed); an added code line naming an `http(s)://` URL
+   package hosts of `egress_allowlist.ts` (loopback aside), or to an
+   unreadable host (no literal host fails closed); an added code line naming an `http(s)://` URL
    to a non-package host; in a deployment workflow under `.github/workflows/`,
    an added `push` trigger on a branch other than `main` or `master`; an
    added `gh secret set` or `gh api` write to repository or organisation

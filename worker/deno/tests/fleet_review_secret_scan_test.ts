@@ -110,6 +110,34 @@ Deno.test("a userinfo trick does not pass as a package host", () => {
   );
 });
 
+Deno.test("loopback is not outbound: localhost, 127.x and [::1] are silent; look-alike hosts fire", () => {
+  expectSilent(diffOf(WF, ["      - run: curl http://127.0.0.1:8931/"]));
+  expectSilent(diffOf(WF, ["      - run: curl http://127.1.2.3/"]));
+  expectSilent(
+    diffOf(WF, ['          await page.goto("http://localhost:3000/");']),
+  );
+  expectSilent(diffOf(WF, ["      - run: curl http://[::1]:80/"]));
+  expectFinding(
+    diffOf(WF, ["      - run: curl http://127.0.0.1.evil.example/"]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, ["      - run: curl http://localhost.evil.example/"]),
+    WF,
+    2,
+    "non-package host",
+  );
+  // Only `[::1]` is read as loopback; any other bracketed IPv6 host stays unreadable.
+  expectFinding(
+    diffOf(WF, ["      - run: curl http://[2001:db8::1]/"]),
+    WF,
+    2,
+    "a host could not be read",
+  );
+});
+
 Deno.test("a wget in a composite action fires", () => {
   const path = ".github/actions/foo/action.yml";
   expectFinding(
@@ -959,6 +987,92 @@ Deno.test("a repository or organisation secret write fires; an environment-scope
   ) {
     expectSilent(diffOf(WF, [run]));
   }
+});
+
+Deno.test("a gh api call to a secrets path that passes fields without an explicit GET is a write", () => {
+  for (
+    const run of [
+      "      - run: gh api repos/o/r/actions/secrets/X -f encrypted_value=abc -f key_id=1",
+      "      - run: gh api repos/o/r/actions/secrets/X -F key_id=1",
+      "      - run: gh api repos/o/r/actions/secrets/X --field encrypted_value=abc",
+      "      - run: gh api repos/o/r/actions/secrets/X --raw-field key_id=1",
+      "      - run: gh api repos/o/r/actions/secrets/X --input body.json",
+      "      - run: gh api repos/o/r/actions/secrets/X -fkey_id=1",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [run]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+  for (
+    const run of [
+      "      - run: gh api repos/o/r/actions/secrets/public-key",
+      "      - run: gh api repos/o/r/actions/secrets/public-key -X GET -f per_page=1",
+      "      - run: gh api repos/o/r/actions/secrets/public-key --method GET -f per_page=1",
+      "      - run: gh api repos/o/r/environments/prod/secrets/X -f encrypted_value=abc",
+    ]
+  ) {
+    expectSilent(diffOf(WF, [run]));
+  }
+});
+
+Deno.test("a flow-style push mapping is judged from its own pairs", () => {
+  expectFinding(
+    editOf(
+      [" on:", "+  push: { branches: [main, dev] }", ...DEPLOY_TAIL],
+      DEPLOY,
+    ),
+    DEPLOY,
+    2,
+    NON_DEFAULT,
+  );
+  expectFinding(
+    editOf(
+      [" on:", "+  push: {branches: [main, 'release/*']}", ...DEPLOY_TAIL],
+      DEPLOY,
+    ),
+    DEPLOY,
+    2,
+    NON_DEFAULT,
+  );
+  expectFinding(
+    editOf(
+      [" on:", "+  push: { branches-ignore: [dev] }", ...DEPLOY_TAIL],
+      DEPLOY,
+    ),
+    DEPLOY,
+    2,
+    "branches-ignore",
+  );
+  expectFinding(
+    editOf([" on:", "+  push: {}", ...DEPLOY_TAIL], DEPLOY),
+    DEPLOY,
+    2,
+    "every branch",
+  );
+  expectSilent(
+    editOf([" on:", "+  push: { branches: [main] }", ...DEPLOY_TAIL], DEPLOY),
+  );
+  expectSilent(
+    editOf([" on:", "+  push: {tags: ['v*']}", ...DEPLOY_TAIL], DEPLOY),
+  );
+  expectSilent(
+    editOf(
+      [" on:", '+  push: { branches: [main, "master"] }', ...DEPLOY_TAIL],
+      DEPLOY,
+    ),
+  );
+  expectSilent(editOf([" on:", "+  push: { branches: [dev] }"], WF));
+});
+
+Deno.test("a long flow push mapping with many branches lists one finding for the first named branch", () => {
+  const row = `+  push: { branches: [main, ${"dev, ".repeat(N)}main] }`;
+  const scan = scanSecretExposure(editOf([" on:", row], DEPLOY));
+  assertEquals(scan.findings.length, 1);
+  assertStringIncludes(scan.findings[0]!.problem, "names `dev`");
 });
 
 // ---- hostile input for the trigger walker (exact output, no timing) --------
