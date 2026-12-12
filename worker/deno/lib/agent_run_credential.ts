@@ -495,6 +495,12 @@ export class RunCredential {
   #rejectedCheckTimer: number | undefined;
   /** True while {@link #probeHeld} awaits an answer, so no second probe runs. */
   #probing = false;
+  /**
+   * True once a marker removal failure was reported: the agent can keep the
+   * marker unremovable for the whole run, so it is reported once, not every
+   * check (Issue #5879).
+   */
+  #markerFailureWarned = false;
   #pendingWait: { id: number; resolve: () => void } | undefined;
   #inFlight: Promise<boolean> | undefined;
   #stopping: Promise<void> | undefined;
@@ -912,6 +918,8 @@ export class RunCredential {
   }
 
   #warnMarkerFailed(err: unknown): void {
+    if (this.#markerFailureWarned) return;
+    this.#markerFailureWarned = true;
     this.#deps.warn(this.#scrub(
       `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not remove the rejected-token marker for ${this.#repository}: ${
         this.#describe(err)

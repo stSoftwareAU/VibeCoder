@@ -291,7 +291,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   `erase` makes the shim touch `gh-token-rejected` in the run's directory, and
   the worker checks for that marker every 15 seconds and probes at once when
   it is there. Only the probe's 401 mints replacements, through the bounded
-  retries. A `gh` call sends no `erase`, so on its own it waits for the
+  retries; an agent that touches the marker itself can cost up to two
+  read-only probe calls every 15 seconds against the installation's rate
+  limit. A `gh` call sends no `erase`, so on its own it waits for the
   5-minute check. The agent's failed call is not retried, because re-running
   it could repeat a write. Live
   verification against disposable GitHub repositories has not been done; the

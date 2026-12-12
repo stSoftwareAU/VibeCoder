@@ -279,18 +279,18 @@ Deno.test("a rejected marker found while a refresh is in flight is taken without
       warnings,
       recordingProbe(probed, () => VALID),
     );
-    // Once `hold` is set, the next write mint waits for the test to release it.
-    let hold: Promise<void> | undefined;
+    // Once `gate.hold` is set, the next write mint waits for the test to release it.
+    const gate: { hold?: Promise<void> } = {};
     const cred = await startRunCredential({ dir, repository: REPO }, {
       ...deps,
       mintWrite: async () => {
-        if (hold !== undefined) await hold;
+        if (gate.hold !== undefined) await gate.hold;
         return await deps.mintWrite();
       },
     });
 
     const release = Promise.withResolvers<void>();
-    hold = release.promise;
+    gate.hold = release.promise;
     const refreshed = cred.refresh();
     await Deno.writeTextFile(cred.rejectedMarkerFile, "");
     clock.advance(CHECK_MS);
@@ -313,7 +313,7 @@ Deno.test("a rejected marker found while a refresh is in flight is taken without
   });
 });
 
-Deno.test("a rejected marker that cannot be removed warns with the cause, probes nothing, and the checks continue (Issue #5879)", async () => {
+Deno.test("a rejected marker that cannot be removed warns once with the cause, probes nothing, and the checks continue (Issue #5879)", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const clock = new FakeClock(START);
@@ -335,27 +335,35 @@ Deno.test("a rejected marker that cannot be removed warns with the cause, probes
     await Deno.mkdir(cred.rejectedMarkerFile);
     await Deno.writeTextFile(`${cred.rejectedMarkerFile}/blocker`, "");
 
-    for (let check = 1; check <= 2; check++) {
+    // The agent can keep the marker unremovable for the whole run, so the
+    // failure is reported once rather than every 15 seconds.
+    for (let check = 1; check <= 3; check++) {
       clock.advance(CHECK_MS);
       await settle(
-        () =>
-          warnings.length === check &&
-          clock.pendingDelays().includes(CHECK_MS),
-        `check ${check} warned and the next one is scheduled`,
+        () => clock.pendingDelays().includes(CHECK_MS),
+        `check ${check} ran and the next one is scheduled`,
       );
+      await yieldToEventLoop();
     }
-    for (const warning of warnings) {
-      assert(
-        warning.startsWith(
-          "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not remove the rejected-token marker for acme/widgets: ",
-        ),
-        warning,
-      );
-      assertStringIncludes(warning, "not empty");
-      assert(!warning.includes("ghs_test_"));
-    }
+    assertEquals(warnings.length, 1, warnings.join("\n"));
+    const [warning = ""] = warnings;
+    assert(
+      warning.startsWith(
+        "[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not remove the rejected-token marker for acme/widgets: ",
+      ),
+      warning,
+    );
+    assertStringIncludes(warning, "not empty");
+    assert(!warning.includes("ghs_test_"));
     assertEquals(probed, []);
     assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
+
+    // The checks still run: a marker that can be removed is probed at the next.
+    await Deno.remove(cred.rejectedMarkerFile, { recursive: true });
+    await Deno.writeTextFile(cred.rejectedMarkerFile, "");
+    clock.advance(CHECK_MS);
+    await settle(() => probed.length > 0, "the next check probed");
+    assertEquals(warnings.length, 1, warnings.join("\n"));
 
     await cred.stop();
     assertEquals(clock.pendingCount(), 0);

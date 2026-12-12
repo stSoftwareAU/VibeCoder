@@ -14,7 +14,10 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import { AGENT_GH_TOKEN_FILE_NAME } from "../lib/agent_run_credential.ts";
+import {
+  AGENT_GH_TOKEN_FILE_NAME,
+  AGENT_GH_TOKEN_REJECTED_FILE_NAME,
+} from "../lib/agent_run_credential.ts";
 import {
   createClaimedIssueGuardContext,
   seedClaimedIssueGuard,
@@ -656,6 +659,65 @@ Deno.test({
       assertEquals(execute?.repositories, ["target"]);
       assertEquals(execute?.permissions?.workflows, "write");
       assertEquals(execute?.permissions?.contents, "write");
+    }, "agent-run-spawn-test-");
+  },
+});
+
+/** Written by the stub: whether its credential `erase` left the marker. */
+const MARKER_LOG = "rejected-marker.log";
+
+/**
+ * A stub that tells git's credential helper — the `gh` on its PATH, the guard
+ * shim — that GitHub refused the run's credential, then records whether the
+ * "token rejected" marker now sits beside its token file. It records while it
+ * runs, because the credential directory goes when the run ends.
+ */
+const ERASE_STUB = [
+  `printf 'protocol=https\\nhost=github.com\\npath=${RUN_REPOSITORY}\\n\\n' | gh auth git-credential erase`,
+  `if [ -e "\${VIBE_AGENT_GH_TOKEN_FILE%/*}/${AGENT_GH_TOKEN_REJECTED_FILE_NAME}" ]; then seen=yes; else seen=no; fi`,
+  `printf '%s' "$seen" > "\${0%/*}/${MARKER_LOG}"`,
+  `printf '{"type":"result","result":"ok"}\\n'`,
+  "exit 0",
+].join("\n");
+
+Deno.test({
+  name:
+    "a claimed-issue run hands the guard shim its rejected-token marker: the agent's credential erase leaves the marker beside its token file (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The agent stub is a bash script, which cannot run on Windows.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(ERASE_STUB, (stub) =>
+            withClaimedIssueGuardContext(
+              createClaimedIssueGuardContext(),
+              async () => {
+                seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                const result = await runClaudeWithTimeout({
+                  clock: fakeClock(),
+                  prompt: "test",
+                  timeoutSeconds: 30,
+                  killAfterSeconds: 2,
+                  agentBinaryPath: stub.path,
+                  env: appEnv(keyPath),
+                });
+                assert(
+                  result.ok,
+                  `expected ok, got ${!result.ok && result.error}`,
+                );
+                assertEquals(
+                  await Deno.readTextFile(`${stub.dir}/${MARKER_LOG}`),
+                  "yes",
+                );
+              },
+            )),
+      );
     }, "agent-run-spawn-test-");
   },
 });
