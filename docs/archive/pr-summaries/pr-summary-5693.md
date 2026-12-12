@@ -265,11 +265,11 @@ Issue numbers cited:
 - The 13 direct-merge, auto-merge and approval suites passed on `bbddf3c0b4`
   (359 passed, 0 failed). A later review-fix commit rewrote
   `worker/deno/tests/merge_result_freshness_5693_test.ts` (the fake repository
-  model and the assertions); that file alone was re-run on the final head
-  (24 passed, 0 failed). The other 12 suites were not re-run after that commit.
+  model and the assertions); that file alone was re-run on the final head (24
+  passed, 0 failed). The other 12 suites were not re-run after that commit.
 - `./quality.sh` passed on `bbddf3c0b4` (1182 s), before that test-only commit,
-  so it does not cover the final head. Config integration and checkov
-  were skipped: no `.config.json`, and no checkov on PATH.
+  so it does not cover the final head. Config integration and checkov were
+  skipped: no `.config.json`, and no checkov on PATH.
 
 Not checked:
 
