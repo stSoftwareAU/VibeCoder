@@ -139,12 +139,13 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
   — evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - custom policies keep the default branch and delete every other (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploying repository gets the production environment planned, then written under apply (Issue #5860)`
-  — reviewer: met — reason: delivered for a repository whose deploy job reads a
-  non-`GITHUB_TOKEN` secret; two kinds of deploying repository are not detected
-  and get no Environment — a deploy using OIDC or `GITHUB_TOKEN` alone, and a
-  deploy through a job-level reusable-workflow call (for example
+  — reviewer: partial — reason: delivered for a repository whose deploy job
+  reads a non-`GITHUB_TOKEN` secret; two kinds of deploying repository are not
+  detected and get no Environment — a deploy using OIDC or `GITHUB_TOKEN` alone,
+  and a deploy through a job-level reusable-workflow call (for example
   `uses: org/shared/.github/workflows/deploy.yml@…` with `secrets: DEPLOY_TOKEN`
-  passed)
+  passed); an existing environment's reviewers or wait timer are kept, not
+  removed
 - **met** — Audit check: a `deploy`-category job that reads a secret without
   `environment:` naming a default-branch-only Environment; also flag `on: push`
   with no `branches:` filter on any workflow that reads a non-`GITHUB_TOKEN`
@@ -175,7 +176,8 @@ such secret it finds in the deploy jobs and keeps the issue open for that step.
   reviewer: partial — reason: external: the Environment is written when setup's
   repository-settings hardening runs with `--apply` on each fleet repository
   after merge, and the secrets live only there once the owner completes the step
-  above
+  above; the two undetected deploy kinds named under Settings also get no
+  Environment
 - **met** — The audit check fires on a fixture with a repo-level deploy secret
   and stays silent on the Environment form — evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - fires on a repo-level deploy secret without an environment`,
