@@ -1362,7 +1362,7 @@ Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when Git
   );
 });
 
-Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
+Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge and the idle-task scans) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
   const discussion = {
     contents: "read",
     pull_requests: "read",
@@ -1426,6 +1426,18 @@ Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (sec
       "summarise",
       "health",
       "duplicated_knowledge",
+      "best_practices",
+      "dead_code",
+      "deprecated_api",
+      "doc_coverage",
+      "documentation_audit",
+      "format_drift",
+      "orphan_deps",
+      "private_repo_reference_audit",
+      "retro",
+      "test_audit",
+      "github_actions_audit",
+      "supply_chain_readiness",
     ]
   ) {
     const push = await launch({ ...discussion, contents: "write" }, phase);

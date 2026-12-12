@@ -14,6 +14,7 @@ import {
 import {
   CONTAINER_RUNTIMES,
   type ContainerRuntimeDescriptor,
+  type ContainerRuntimeKind,
 } from "../../lib/container_runtime.ts";
 
 /** The repository's real manifest — the source of the in-container layout. */
@@ -23,16 +24,23 @@ export const MANIFEST: ContainerManifest = parseContainerManifest(
   ),
 );
 
-export function dockerDescriptor(): ContainerRuntimeDescriptor {
-  const candidate = CONTAINER_RUNTIMES["docker"];
+/** The probed descriptor for one supported runtime (Issue #5879). */
+export function descriptorFor(
+  kind: ContainerRuntimeKind,
+): ContainerRuntimeDescriptor {
+  const candidate = CONTAINER_RUNTIMES[kind];
   return {
-    platform: "linux",
-    kind: "docker",
+    platform: kind === "apple-container" ? "darwin" : "linux",
+    kind,
     executable: candidate.executable,
     displayName: candidate.displayName,
     dialect: candidate.dialect,
-    probed: ["docker"],
+    probed: [kind],
   };
+}
+
+export function dockerDescriptor(): ContainerRuntimeDescriptor {
+  return descriptorFor("docker");
 }
 
 export function launchInputs(credentialDir: string): ContainerLaunchInputs {
