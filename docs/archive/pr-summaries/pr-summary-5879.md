@@ -30,8 +30,8 @@ already merged.
   in the run's credential directory. `RunCredential`
   (`worker/deno/lib/agent_run_credential.ts`) looks for that marker every 15
   seconds and, when it is there, probes the held tokens at once. Only the
-  probe's 401 mints replacements, through the existing bounded refresh retry
-  (30 s, 60 s, 120 s). `claude_runner.ts` passes the marker path to the shim.
+  probe's 401 mints replacements, through the existing bounded refresh retry (30
+  s, 60 s, 120 s). `claude_runner.ts` passes the marker path to the shim.
   `SECURITY.md`, `docs/CONTAINMENT.md` and R11 describe the new path. The
   agent's own failed call is still not retried. At most one probe runs at a
   time, and a marker the worker cannot remove is warned about once.
@@ -57,9 +57,8 @@ Part of #5879.
 ### Essential Design Decisions
 
 - **The marker triggers a check, not a mint.** The agent runs as the worker's
-  uid, so it can touch the marker itself. Touching it buys at most one
-  read-only probe per 15 seconds. Only a 401 from GitHub on the held token mints
-  anything.
+  uid, so it can touch the marker itself. Touching it buys at most one read-only
+  probe per 15 seconds. Only a 401 from GitHub on the held token mints anything.
 - **No retry of the agent's call.** Re-running a failed command could repeat a
   write it had already made. The agent sees the failure and the next call reads
   the replaced token from the file.
@@ -135,17 +134,17 @@ Worker code, docs and tests: no UI file changes.
   `gh: line 35: …/gone/gh-token-rejected: No such file or directory` on stderr
   before the brace fix. The "cannot be removed" test failed against the old
   warning wording, and then with `Actual 3 / Expected 1` warnings before the
-  warn-once fix. The "probe is pending" test failed without the in-flight
-  guard: `probed` was `["ghs_test_1","ghs_test_1"]`. The "checks stop" test
-  failed with the pair-removal `#clearRejectedCheck()` call deleted.
+  warn-once fix. The "probe is pending" test failed without the in-flight guard:
+  `probed` was `["ghs_test_1","ghs_test_1"]`. The "checks stop" test failed with
+  the pair-removal `#clearRejectedCheck()` call deleted.
 
   Not red-checked: the "refresh in flight" test passes with the `#inFlight`
   condition removed, because `#probeHeld` already returns early during a
-  refresh. The shim and provision wiring tests were not red-checked; the
-  runner spawn test was.
+  refresh. The shim and provision wiring tests were not red-checked; the runner
+  spawn test was.
 - **Not shown:** git's sending of `erase` after a 401 is git's documented
-  credential-helper behaviour. The tests feed `erase` to the shim directly;
-  the transport fixture does not drive a real git 401 through it.
+  credential-helper behaviour. The tests feed `erase` to the shim directly; the
+  transport fixture does not drive a real git 401 through it.
 
 ```mermaid
 flowchart LR
@@ -307,26 +306,26 @@ flowchart LR
 - **violation** — A new argument reaches every caller, each with a test that
   goes red without it: `rejectedMarkerFile` through `prepareGhGuardShim`,
   `provisionAgentGhCredential` and `claude_runner.ts` — evidence:
-  `worker/deno/lib/claude_runner.ts:1851` — reason: fixed in this diff. There
-  is a shim test, a provision-outcome assertion and a spawn test through the
-  real runner. The spawn test failed with the runner argument removed.
+  `worker/deno/lib/claude_runner.ts:1851` — reason: fixed in this diff. There is
+  a shim test, a provision-outcome assertion and a spawn test through the real
+  runner. The spawn test failed with the runner argument removed.
 - **violation** — Every outcome of a new branch needs a test (`#checkRejected`:
   a marker during a refresh, a marker that cannot be removed, and the checks
   stopping and restarting with the pair) — evidence:
   `worker/deno/lib/agent_run_credential.ts` — reason: fixed in this diff, with
   three tests.
-- **violation** — Nothing exists only for a test: the `takeRejectedMarker`
-  seam — evidence: `worker/deno/lib/agent_run_credential.ts` — reason: fixed in
-  this diff. The seam is removed, and the tests drive the real marker file.
+- **violation** — Nothing exists only for a test: the `takeRejectedMarker` seam
+  — evidence: `worker/deno/lib/agent_run_credential.ts` — reason: fixed in this
+  diff. The seam is removed, and the tests drive the real marker file.
 - **violation** — A failure reason names the cause ("could not read" for a
   failed remove), and the test names lacked the "(Issue #5879)" suffix —
   evidence: `worker/deno/lib/agent_run_credential.ts`,
   `worker/deno/tests/agent_run_credential_rejected_marker_5879_test.ts` —
   reason: fixed in this diff.
 - **violation** — Never fail silently: the shim discarded a failed marker write
-  without saying why, and a failed redirect still printed a bash error — evidence:
-  `worker/deno/lib/gh_guard_shim.ts:466` — reason: fixed in this diff. The
-  redirect is braced, and the comment names the 5-minute fallback.
+  without saying why, and a failed redirect still printed a bash error —
+  evidence: `worker/deno/lib/gh_guard_shim.ts:466` — reason: fixed in this diff.
+  The redirect is braced, and the comment names the 5-minute fallback.
 - **violation** — Concurrent probes logged one 401 twice; a marker that cannot
   be removed warned every 15 s — evidence:
   `worker/deno/lib/agent_run_credential.ts` — reason: fixed in this diff, with
@@ -340,11 +339,11 @@ flowchart LR
   parameter with one caller, and `#warnMarkerFailed` could be inlined —
   evidence: `worker/deno/lib/agent_run_credential.ts:904` — reason: not fixed.
   These are left over from removing the seam.
-- **clean** — Docs claims in `SECURITY.md`, `docs/CONTAINMENT.md` and R11
-  match the shim and `RunCredential`: `erase` only, the 15-second check, a
-  probe at once, a mint only on the probe's 401, and no retry of the agent's
-  call. Australian English. `[SECURITY]` messages go through `#scrub`. Timers
-  are cleared on stop. The default-branch drift test is section-scoped, with
+- **clean** — Docs claims in `SECURITY.md`, `docs/CONTAINMENT.md` and R11 match
+  the shim and `RunCredential`: `erase` only, the 15-second check, a probe at
+  once, a mint only on the probe's 401, and no retry of the agent's call.
+  Australian English. `[SECURITY]` messages go through `#scrub`. Timers are
+  cleared on stop. The default-branch drift test is section-scoped, with
   live-source checks.
 
 The first Standards pass and the first Spec pass reviewed the first marker
@@ -352,10 +351,10 @@ commit `1a58b809ea`. Their findings are fixed in `760fe8a289` and `2aff419a69`.
 The final Standards pass reviewed `760fe8a289`; its open blocking item, the
 runner wiring test, is fixed in `2aff419a69`. The final Spec pass reviewed
 `760fe8a289`. Neither reviewed `2aff419a69`, which adds the runner test, the
-warn-once fix, the probe-cost sentence and a lint fix.
-The first pass's correctness findings are fixed: the braced redirect and the
-single in-flight probe. So are the final Spec pass's: the warning repeating
-every 15 s, and the missing probe cost in the docs.
+warn-once fix, the probe-cost sentence and a lint fix. The first pass's
+correctness findings are fixed: the braced redirect and the single in-flight
+probe. So are the final Spec pass's: the warning repeating every 15 s, and the
+missing probe cost in the docs.
 
 ## Test Plan
 
@@ -368,14 +367,13 @@ every 15 s, and the missing probe cost in the docs.
   (eight tests) and two tests in `worker/deno/tests/gh_guard_shim_test.ts`, and
   extended one provision test in
   `worker/deno/tests/agent_run_credential_5879_test.ts`. The marker, probe,
-  credential, spawn, transport, shim and #5849 isolation suites, plus every
-  test that reads `SECURITY.md`, were run with
-  `deno test --allow-all … < /dev/null` on head `760fe8a289`. Result:
-  `1114 passed | 0 failed`. On head `2aff419a69`, the marker, spawn,
-  credential, probe, transport, shim and #5849 isolation suites gave
-  `116 passed | 0 failed`.
-- The docs tests that read `docs/THREAT-MODEL.md` or `docs/CONTAINMENT.md`
-  gave `57 passed | 0 failed | 1 ignored` after the R11 and CONTAINMENT edits.
+  credential, spawn, transport, shim and #5849 isolation suites, plus every test
+  that reads `SECURITY.md`, were run with `deno test --allow-all … < /dev/null`
+  on head `760fe8a289`. Result: `1114 passed | 0 failed`. On head `2aff419a69`,
+  the marker, spawn, credential, probe, transport, shim and #5849 isolation
+  suites gave `116 passed | 0 failed`.
+- The docs tests that read `docs/THREAT-MODEL.md` or `docs/CONTAINMENT.md` gave
+  `57 passed | 0 failed | 1 ignored` after the R11 and CONTAINMENT edits.
 - `deno check`, `deno lint` and `deno fmt --check` are clean on the changed
   TypeScript files.
 - The provision test is the only existing test edited. It keeps its old
