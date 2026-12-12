@@ -384,9 +384,7 @@ every 15 s, and the missing probe cost in the docs.
   `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md` and `SECURITY.md`: 0 issues.
 - The docs tests that read `docs/THREAT-MODEL.md` or `docs/CONTAINMENT.md`:
   `57 passed | 0 failed | 1 ignored`.
-- `./quality.sh < /dev/null` on the earlier docs-only head `7f8fbb87f4` (not
-  re-run on the code commits; the worker re-runs the gate before raising the
-  pull request):
+- `./quality.sh < /dev/null` on the code head `2aff419a69`:
   `Result: PASSED (with
   skipped checks)`.
   - All other stages passed: deno tests, deno lint, type check, fmt,
@@ -406,7 +404,6 @@ Not done or not checked:
   repository's live rulesets;
 - container launches per runtime;
 - CI on the head, which was not observed;
-- `./quality.sh` on the code commits `1a58b809ea` and `760fe8a289`;
 - a real git 401 driven through the shim's `erase` (the tests feed `erase`
   directly).
 
