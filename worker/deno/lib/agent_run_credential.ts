@@ -24,7 +24,10 @@
  * one token keeps working with no restart and no shared cache. The held tokens
  * are checked every 5 minutes with a read-only request, and a 401 triggers a
  * replacement through the same bounded retry; a refresh that then fails
- * removes the revoked token's file at once.
+ * removes the revoked token's file at once. When GitHub refuses a token git
+ * was given, git's credential `erase` makes the shim touch `<dir>/gh-token-rejected`;
+ * the worker looks for that marker every 15 seconds and, when it is there,
+ * runs the same check at once, at most once per interval.
  *
  * Why: a token minted for the whole installation carries the App's full reach
  * on every repository the installation covers. A run confined to one
@@ -76,6 +79,12 @@ export const AGENT_GH_TOKEN_FILE_NAME = "gh-token";
 
 /** File name, inside the credential's private directory, holding the read token. */
 export const AGENT_GH_READ_TOKEN_FILE_NAME = "gh-read-token";
+
+/**
+ * File name, inside the credential's private directory, of the marker git's
+ * credential helper touches when GitHub refuses a token (Issue #5879).
+ */
+export const AGENT_GH_TOKEN_REJECTED_FILE_NAME = "gh-token-rejected";
 
 /**
  * The ceiling on the permissions an agent run's write token may carry
@@ -216,6 +225,9 @@ const DEFAULT_RETRY_DELAYS_MS: readonly number[] = [30_000, 60_000, 120_000];
 /** Default wait between read-only checks of the held token (Issue #5879). */
 const DEFAULT_PROBE_INTERVAL_MS = 5 * 60_000;
 
+/** Default wait between checks for the "token rejected" marker (Issue #5879). */
+const DEFAULT_REJECTED_CHECK_INTERVAL_MS = 15_000;
+
 /** Default wait before another refresh series after one fails (Issue #5879). */
 const DEFAULT_CONTINUED_RETRY_MS = 5 * 60_000;
 
@@ -269,6 +281,8 @@ export interface RunCredentialOptions {
   retryDelaysMs?: readonly number[];
   /** Wait between read-only checks of the held token; default 5 minutes. */
   probeIntervalMs?: number;
+  /** Wait between checks for the "token rejected" marker; default 15 seconds. */
+  rejectedCheckIntervalMs?: number;
   /** Wait before another refresh series after one fails; default 5 minutes. */
   continuedRetryIntervalMs?: number;
 }
@@ -447,12 +461,15 @@ export class RunCredential {
   readonly tokenFile: string;
   /** Absolute path of the read-token file git's credential helper reads. */
   readonly readTokenFile: string;
+  /** Absolute path of the marker git's credential `erase` touches (Issue #5879). */
+  readonly rejectedMarkerFile: string;
   readonly #repository: string;
   readonly #ceiling: Readonly<Record<string, string>>;
   readonly #readCeiling: Readonly<Record<string, string>>;
   readonly #refreshMarginMs: number;
   readonly #retryDelaysMs: readonly number[];
   readonly #probeIntervalMs: number;
+  readonly #rejectedCheckIntervalMs: number;
   readonly #continuedRetryIntervalMs: number;
   readonly #deps: RunCredentialDeps;
   readonly #clock: RunCredentialClock;
@@ -475,6 +492,15 @@ export class RunCredential {
   #refreshTimer: number | undefined;
   #removalTimer: number | undefined;
   #probeTimer: number | undefined;
+  #rejectedCheckTimer: number | undefined;
+  /** True while {@link #probeHeld} awaits an answer, so no second probe runs. */
+  #probing = false;
+  /**
+   * True once a marker removal failure was reported: the agent can keep the
+   * marker unremovable for the whole run, so it is reported once, not every
+   * check (Issue #5879).
+   */
+  #markerFailureWarned = false;
   #pendingWait: { id: number; resolve: () => void } | undefined;
   #inFlight: Promise<boolean> | undefined;
   #stopping: Promise<void> | undefined;
@@ -486,6 +512,7 @@ export class RunCredential {
     const dir = opts.dir.replace(/[\\/]+$/, "");
     this.tokenFile = `${dir}/${AGENT_GH_TOKEN_FILE_NAME}`;
     this.readTokenFile = `${dir}/${AGENT_GH_READ_TOKEN_FILE_NAME}`;
+    this.rejectedMarkerFile = `${dir}/${AGENT_GH_TOKEN_REJECTED_FILE_NAME}`;
     this.#repository = opts.repository;
     this.#ceiling = opts.ceiling ?? AGENT_ISSUE_ROLE_PERMISSIONS;
     this.#readCeiling = opts.readCeiling ?? AGENT_READ_ROLE_PERMISSIONS;
@@ -495,6 +522,8 @@ export class RunCredential {
     );
     this.#retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
     this.#probeIntervalMs = opts.probeIntervalMs ?? DEFAULT_PROBE_INTERVAL_MS;
+    this.#rejectedCheckIntervalMs = opts.rejectedCheckIntervalMs ??
+      DEFAULT_REJECTED_CHECK_INTERVAL_MS;
     this.#continuedRetryIntervalMs = opts.continuedRetryIntervalMs ??
       DEFAULT_CONTINUED_RETRY_MS;
     this.#deps = deps;
@@ -655,6 +684,7 @@ export class RunCredential {
       this.#clearRemoval();
       this.#scheduleRefresh();
       this.#scheduleProbe();
+      this.#scheduleRejectedCheck();
       return { ok: true };
     });
   }
@@ -702,6 +732,7 @@ export class RunCredential {
     this.#clearRemoval();
     if (current.write.revoked === true || current.read.revoked === true) {
       this.#current = undefined;
+      this.#clearRejectedCheck();
       void this.#removeTokenFiles();
       return;
     }
@@ -716,6 +747,7 @@ export class RunCredential {
       void this.#serialFiles(async () => {
         if (this.#current !== held) return;
         this.#current = undefined;
+        this.#clearRejectedCheck();
         await this.#removeTokenFiles();
       });
     }, delay);
@@ -766,6 +798,7 @@ export class RunCredential {
     this.#clearRefresh();
     this.#clearRemoval();
     this.#clearProbe();
+    this.#clearRejectedCheck();
     const pending = this.#pendingWait;
     if (pending !== undefined) {
       this.#clock.clearTimer(pending.id);
@@ -836,6 +869,66 @@ export class RunCredential {
     }
   }
 
+  #clearRejectedCheck(): void {
+    if (this.#rejectedCheckTimer !== undefined) {
+      this.#clock.clearTimer(this.#rejectedCheckTimer);
+      this.#rejectedCheckTimer = undefined;
+    }
+  }
+
+  /** Look for the "token rejected" marker once per interval; needs a probe. */
+  #scheduleRejectedCheck(): void {
+    this.#clearRejectedCheck();
+    if (this.#stopped || this.#deps.probe === undefined) return;
+    this.#rejectedCheckTimer = this.#clock.setTimer(() => {
+      this.#rejectedCheckTimer = undefined;
+      void this.#checkRejected();
+    }, this.#rejectedCheckIntervalMs);
+  }
+
+  /**
+   * Take the marker and, when it was there, probe the held tokens at once
+   * (Issue #5879). Only the probe's 401 replaces them, through the bounded
+   * refresh series; a refresh already in flight replaces them anyway, and a
+   * probe already running checks them anyway, so no probe runs then. With no
+   * pair held there is nothing to check, and the next written pair starts the
+   * checks again. Never rejects.
+   */
+  async #checkRejected(): Promise<void> {
+    if (this.#stopped || this.#current === undefined) return;
+    const marked = await this.#removeRejectedMarker(this.rejectedMarkerFile);
+    if (this.#stopped || this.#current === undefined) return;
+    if (marked && this.#inFlight === undefined && !this.#probing) {
+      this.#clearProbe();
+      await this.#probeHeld();
+      if (this.#stopped || this.#current === undefined) return;
+    }
+    this.#scheduleRejectedCheck();
+  }
+
+  /** Remove the marker; true when it existed. A failure warns, never throws. */
+  async #removeRejectedMarker(path: string): Promise<boolean> {
+    try {
+      await Deno.remove(path);
+      return true;
+    } catch (err) {
+      if (!(err instanceof Deno.errors.NotFound)) this.#warnMarkerFailed(err);
+      return false;
+    }
+  }
+
+  #warnMarkerFailed(err: unknown): void {
+    if (this.#markerFailureWarned) return;
+    this.#markerFailureWarned = true;
+    this.#deps.warn(this.#scrub(
+      `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not remove the rejected-token marker for ${this.#repository}: ${
+        this.#describe(err)
+      }. The tokens are still checked every ${
+        this.#minutesPhrase(this.#probeIntervalMs)
+      }.`,
+    ));
+  }
+
   /** Check the held token once per probe interval; absent probe means none. */
   #scheduleProbe(): void {
     this.#clearProbe();
@@ -860,38 +953,43 @@ export class RunCredential {
       this.#scheduleProbe();
       return;
     }
-    for (const kind of ["write", "read"] as const) {
-      const probed = held[kind].token;
-      let result: TokenProbeResult;
-      try {
-        result = await deps.probe(probed);
-      } catch (err) {
-        result = { kind: "unknown", cause: this.#describe(err) };
-      }
-      if (this.#stopped || this.#current?.[kind].token !== probed) continue;
-      if (result.kind === "unknown") {
+    this.#probing = true;
+    try {
+      for (const kind of ["write", "read"] as const) {
+        const probed = held[kind].token;
+        let result: TokenProbeResult;
+        try {
+          result = await deps.probe(probed);
+        } catch (err) {
+          result = { kind: "unknown", cause: this.#describe(err) };
+        }
+        if (this.#stopped || this.#current?.[kind].token !== probed) continue;
+        if (result.kind === "unknown") {
+          this.#deps.warn(this.#scrub(
+            `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub ${kind} token scoped to ${this.#repository}: ${result.cause}. The tokens stay in use and are checked again in ${
+              this.#minutesPhrase(this.#probeIntervalMs)
+            }.`,
+          ));
+        }
+        if (result.kind !== "revoked") continue;
         this.#deps.warn(this.#scrub(
-          `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub ${kind} token scoped to ${this.#repository}: ${result.cause}. The tokens stay in use and are checked again in ${
-            this.#minutesPhrase(this.#probeIntervalMs)
-          }.`,
+          `[SECURITY] [AGENT_GH_TOKEN_REVOKED] GitHub rejected the agent GitHub ${kind} token scoped to ${this.#repository} with 401; minting replacements.`,
         ));
+        // Already revoked, so stop() must not revoke it again.
+        const at = this.#issued.indexOf(probed);
+        if (at !== -1) this.#issued.splice(at, 1);
+        // The pending refresh for this pair is cancelled: the series started
+        // below replaces the pair now, and if that series fails it schedules its
+        // own continued retry.
+        this.#clearRefresh();
+        held[kind] = { ...held[kind], revoked: true };
+        this.#refreshInBackground();
+        return;
       }
-      if (result.kind !== "revoked") continue;
-      this.#deps.warn(this.#scrub(
-        `[SECURITY] [AGENT_GH_TOKEN_REVOKED] GitHub rejected the agent GitHub ${kind} token scoped to ${this.#repository} with 401; minting replacements.`,
-      ));
-      // Already revoked, so stop() must not revoke it again.
-      const at = this.#issued.indexOf(probed);
-      if (at !== -1) this.#issued.splice(at, 1);
-      // The pending refresh for this pair is cancelled: the series started below
-      // replaces the pair now, and if that series fails it schedules its own
-      // continued retry.
-      this.#clearRefresh();
-      held[kind] = { ...held[kind], revoked: true };
-      this.#refreshInBackground();
-      return;
+      this.#scheduleProbe();
+    } finally {
+      this.#probing = false;
     }
-    this.#scheduleProbe();
   }
 
   /** A duration in whole minutes, as words for a warning, e.g. "5 minutes". */
@@ -1140,6 +1238,7 @@ export type AgentGhCredentialOutcome =
     env: Record<string, string>;
     tokenFile: string;
     readTokenFile: string;
+    rejectedMarkerFile: string;
     stop(): Promise<void>;
   }
   | { kind: "failed"; reason: string }; // caller must refuse to launch the agent
@@ -1273,6 +1372,7 @@ export async function provisionAgentGhCredential(input: {
     env,
     tokenFile: credential.tokenFile,
     readTokenFile: credential.readTokenFile,
+    rejectedMarkerFile: credential.rejectedMarkerFile,
     stop: () => {
       stopping ??= (async () => {
         await credential.stop();
