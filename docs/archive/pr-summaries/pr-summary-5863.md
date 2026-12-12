@@ -203,8 +203,10 @@ The change is backend, prompt and docs only; there is no UI.
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` — reviewer:
   partial — reason: removing `environment:` now has a fire/silent fixture, but
   moving an Environment secret into repository or organisation scope and a
-  deployment trigger on a non-default branch still have no detector, and the
-  reviewer found no fire/silent fixture for check-27 encoded output
+  deployment trigger on a non-default branch still have no detector (check-27
+  encoded output is covered by
+  `secret_exfiltration_scanner_test.ts::encodedSecretCommand - flags each encoding of a secret`
+  and `... - benign commands stay silent`, which the reviewer was not shown)
 - **met** — `CODING-STANDARDS.md` carries the agent rules and the relevant
   prompts link to it rather than restating them — evidence:
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::coding guidelines Non-negotiables and issue Workflow Files link to the standard (Issue #5863)`
