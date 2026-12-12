@@ -10,22 +10,25 @@ A `host_disk` outcome now gets a 700-character detail bound
 same allowance. Every other outcome is unchanged.
 
 PR #5845 (`27d74fa65e`) already landed the admission, measurement and reclaim
-scope. The growth seen after it deployed is still unattributed, and no
-park-free cycle has been observed on the affected host. Part of #5797.
+scope. The growth seen after it deployed is still unattributed, and no park-free
+cycle has been observed on the affected host. Part of #5797.
 
-- [x] Revalidate the issue against `main` and confirm PR #5845's scope is present.
+- [x] Revalidate the issue against `main` and confirm PR #5845's scope is
+      present.
 - [x] Keep the host-disk attribution whole in the release record (this diff).
-- [ ] Attribute the host growth and observe a park-free Rust-heavy cycle on the affected host.
+- [ ] Attribute the host growth and observe a park-free Rust-heavy cycle on the
+      affected host.
 
 ## Spec
 
 ### Intent and Rationale
 
 - The attribution criterion could not be met because the record dropped the
-  attribution. The comment on #5797 itself ends `ephemeral cargo root refresh
-  in progress (last me…`. This change makes the next park on any host record
-  its own attribution, so the cause can be read from GitHub. It does not need
-  log access.
+  attribution. The comment on #5797 itself ends
+  `ephemeral cargo root refresh
+  in progress (last me…`. This change makes the
+  next park on any host record its own attribution, so the cause can be read
+  from GitHub. It does not need log access.
 - No admission or reclaim behaviour changes. The growth after deployment is
   unattributed, so changing the guard would be a speculative fix, and a new
   guard would be the parallel guard the issue rules out.
@@ -42,16 +45,17 @@ park-free cycle has been observed on the affected host. Part of #5797.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@a3b4dd95e26f — since 2026-12-05T05:57:09Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue.
-  Classification: partially superseded. PR #5845 (`27d74fa65e`, merged
-  2026-12-11) delivered the admission, measurement, reclaim and wording scope.
-  Attribution and host-side verification remain.
-- Release comments since that merge show host `d7b87461…` running the fix,
-  then parking. At 10:20Z it deferred a Rust claim with the
-  #5797 "headroom held by 1 other admitted cargo build" wording. At about
-  10:58Z it parked VibeCoder#5879 at 20.0 GB free, against a 46.0 GB floor.
-  Other parks on 460.4 GB hosts included non-cargo VibeCoder issues (#5879,
-  #5896). This is single-host-family evidence, not fleet-wide.
+- Intent revalidation: clear — reviewed main@a3b4dd95e26f — since
+  2026-12-05T05:57:09Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: partially superseded. PR #5845
+  (`27d74fa65e`, merged 2026-12-11) delivered the admission, measurement,
+  reclaim and wording scope. Attribution and host-side verification remain.
+- Release comments since that merge show host `d7b87461…` running the fix, then
+  parking. At 10:20Z it deferred a Rust claim with the #5797 "headroom held by 1
+  other admitted cargo build" wording. At about 10:58Z it parked VibeCoder#5879
+  at 20.0 GB free, against a 46.0 GB floor. Other parks on 460.4 GB hosts
+  included non-cargo VibeCoder issues (#5879, #5896). This is single-host-family
+  evidence, not fleet-wide.
 - `FailureCategory` spells the host-disk class `host_disk`. `host-disk` is only
   its display name.
 
@@ -72,9 +76,16 @@ flowchart LR
 
 ## Reproduction
 
-- **symptom** — host-disk park release comments end mid-attribution (`…ephemeral cargo root refresh in progress (last me…`), so the growth cannot be attributed from the record; the parks themselves continue on 460.4 GB hosts.
-- **status** — `partial` — reason: the record truncation was observed red against the unfixed code and green after the fix; the unattributed host growth itself happens on fleet hosts this container cannot reach and was not reproduced.
-- **regression test** — `worker/deno/tests/heartbeat_outcome_render_test.ts::outcome render - host-disk park: the no_pr clause keeps the growth attribution and the park note (Issue #5797)`
+- **symptom** — host-disk park release comments end mid-attribution
+  (`…ephemeral cargo root refresh in progress (last me…`), so the growth cannot
+  be attributed from the record; the parks themselves continue on 460.4 GB
+  hosts.
+- **status** — `partial` — reason: the record truncation was observed red
+  against the unfixed code and green after the fix; the unattributed host growth
+  itself happens on fleet hosts this container cannot reach and was not
+  reproduced.
+- **regression test** —
+  `worker/deno/tests/heartbeat_outcome_render_test.ts::outcome render - host-disk park: the no_pr clause keeps the growth attribution and the park note (Issue #5797)`
 
 ## Acceptance Criteria
 
@@ -86,15 +97,15 @@ flowchart LR
   image-store sizes on host `d7b87461…`, and record the launcher checkout's
   `git rev-parse HEAD`. That the host ran the fix is already shown above.
 - **missing** — Verify launcher parity and a subsequent real affected-host
-  Rust-heavy cycle completing without a host-disk park. — reason: external:
-  the affected host must complete a Rust-heavy cycle without a park. First run
+  Rust-heavy cycle completing without a host-disk park. — reason: external: the
+  affected host must complete a Rust-heavy cycle without a park. First run
   `cd worker/deno && deno test -A tests/launcher_parity_test.ts < /dev/null` on
   that host's launcher checkout, and confirm it contains `27d74fa65e`.
 
 ## Test Plan
 
-- Added four tests to `worker/deno/tests/heartbeat_outcome_render_test.ts`.
-  They build the park message with the real producers (`judgeHostDiskForBuild`,
+- Added four tests to `worker/deno/tests/heartbeat_outcome_render_test.ts`. They
+  build the park message with the real producers (`judgeHostDiskForBuild`,
   `inFlightParkReason`) and the monitor's detail format.
   - The `no_pr` clause keeps the attribution tail and the park note when a long
     preserved-WIP line is present.
@@ -106,8 +117,8 @@ flowchart LR
   clause ended at `…(last me…`. Green after: `20 passed | 0 failed`.
 - No existing assertion was edited or removed.
 - The 27 test files that assert the `no_pr` block or release text, plus
-  `worker/deno/tests/heartbeat_body_render_test.ts`, passed: 577 passed,
-  0 failed.
+  `worker/deno/tests/heartbeat_body_render_test.ts`, passed: 577 passed, 0
+  failed.
 - `timeout 1500 ./quality.sh < /dev/null` on `97710279`: exit 0, PASSED with
   skipped checks. Config integration and Checkov were skipped because their
   tooling is not installed in this container.
