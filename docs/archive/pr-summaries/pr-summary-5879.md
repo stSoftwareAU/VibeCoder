@@ -102,10 +102,11 @@ flowchart LR
     - For `security_scan` and `clarification` (`36 passed | 2 failed`), the
       `security_scan` mint asked for `contents: write`, `pull_requests: write`
       and `workflows: write`.
-    - For `summarise`, `health` and `duplicated_knowledge` (`38 passed |
-      2 failed`), the `summarise` mint asked for the same three write
-      permissions, and a token with push permission was `provisioned` where
-      `failed` was expected.
+    - For `summarise`, `health` and `duplicated_knowledge`
+      (`38 passed |
+      2 failed`), the `summarise` mint asked for the same
+      three write permissions, and a token with push permission was
+      `provisioned` where `failed` was expected.
   - Both pass at the head (`38 passed | 0 failed`, after the two pairs of tests
     were merged into one test per file).
 - **Original trigger closed.** A write token for any of the five phases now
@@ -130,10 +131,9 @@ flowchart LR
   `worker/deno/tests/credential_isolation_5849_test.ts`,
   `worker/deno/tests/agent_run_credential_5879_test.ts`,
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts` — reviewer:
-  partial — reason: the agent runs as the worker's uid, so it can still read
-  the staged `hosts.yml` and the App private key file from disk, and the
-  boundary was checked only on the agent's environment, never inside a real
-  container.
+  partial — reason: the agent runs as the worker's uid, so it can still read the
+  staged `hosts.yml` and the App private key file from disk, and the boundary
+  was checked only on the agent's environment, never inside a real container.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; exercise expiry, transient failure, revoked
@@ -166,9 +166,9 @@ flowchart LR
 - **violation** — Prose about the PR's own change: the module and
   `agentWriteCeilingForPhase` comments described the discussion ceiling by
   property ("a runner phase that never pushes"), but the set is a closed list —
-  evidence: `worker/deno/lib/agent_run_credential.ts:10`, `:148` — reason:
-  fixed in this diff; they now say "listed in `DISCUSSION_PHASES`", and the
-  list is closed.
+  evidence: `worker/deno/lib/agent_run_credential.ts:10`, `:148` — reason: fixed
+  in this diff; they now say "listed in `DISCUSSION_PHASES`", and the list is
+  closed.
 - **violation** — A Code Change Owes a Docs Change: an existing test name said
   "every discussion phase (question, planning, grill_me)" — evidence:
   `worker/deno/tests/agent_run_credential_5879_test.ts:1204` — reason: fixed in
@@ -215,10 +215,10 @@ flowchart LR
 - The new tests pass the phase literals straight to `runClaudeWithTimeout`. The
   runner call sites are unchanged, and only `summarise` has its caller's phase
   literal pinned by another test (`tests/claude_runner_test.ts:859`).
-- `./quality.sh < /dev/null` passed on 2c7142e85. Config integration and
-  checkov were skipped by the gate because their tools are not installed here.
-  For this head, `deno fmt`, `deno lint`, `deno check` and the tests above were
-  re-run on the changed files, and all passed. The worker re-runs the full gate.
+- `./quality.sh < /dev/null` passed on 2c7142e85. Config integration and checkov
+  were skipped by the gate because their tools are not installed here. For this
+  head, `deno fmt`, `deno lint`, `deno check` and the tests above were re-run on
+  the changed files, and all passed. The worker re-runs the full gate.
 
 Not done or not checked:
 
