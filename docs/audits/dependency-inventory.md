@@ -25,7 +25,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 
 | Image | Digest | Declared in | Verdict |
 | --- | --- | --- | --- |
-| docker.io/denoland/deno:bin-2.9.8 | sha256:b507583d3c68ba69f3ed2ce5969ae5b8b70f43421c781279c7aea06435263543 | container/Containerfile:19 (ARG DENO_IMAGE) | digest-pinned |
+| docker.io/denoland/deno:bin-2.9.9 | sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | container/Containerfile:19 (ARG DENO_IMAGE) | digest-pinned |
 | docker.io/floci/floci:2.3.0 | sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | container/Containerfile:21 (ARG FLOCI_IMAGE) | digest-pinned |
 | docker.io/library/ruby:3.4-trixie | sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | container/Containerfile:23 (ARG BASE_IMAGE) | digest-pinned |
 
@@ -93,5 +93,5 @@ Top-level imports of `container/deno-seed/deno.json` resolved through `container
 
 | Tool | Version | Source | Verdict |
 | --- | --- | --- | --- |
-| Deno | 2.9.8 | .deno-version | exact version |
+| Deno | 2.9.9 | .deno-version | exact version |
 | Node.js | 24.22.1 | .node-version | exact version |
