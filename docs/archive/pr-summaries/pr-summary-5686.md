@@ -15,9 +15,10 @@ needs a pickup label added by a trusted, non-fleet login. Closes #5686.
 
 ### Intent and Rationale
 
-- `CODING-STANDARDS.md` and the review brief (`.claude/skills/review-fleet-prs/SKILL.md`)
-  already say "service accounts stay untrusted authors". The code checked that
-  only in the fallback claim rule, so a MEMBER service account skipped it.
+- `CODING-STANDARDS.md` and the review brief
+  (`.claude/skills/review-fleet-prs/SKILL.md`) already say "service accounts
+  stay untrusted authors". The code checked that only in the fallback claim
+  rule, so a MEMBER service account skipped it.
 - The fix is one `fleetAuthor` flag that both `byAssociation` and `byLogin`
   check. Excluded authors fall through to the existing claim rule. No new rule
   was written.
@@ -48,7 +49,8 @@ needs a pickup label added by a trusted, non-fleet login. Closes #5686.
     (`git ls-files` finds none).
 - The issue's observation (`stservice` issue #5684 with association MEMBER
   accepted as governing PR #5685) was made by the reviewer against live GitHub
-  data. It was not re-run here. The test reproduces the same shape with fixtures.
+  data. It was not re-run here. The test reproduces the same shape with
+  fixtures.
 
 ## Evidence
 
@@ -91,9 +93,18 @@ Regression test:
 - No existing test was edited.
 - `deno task test:unit tests/review_fleet_prs_test_policy_4655_test.ts tests/review_fleet_prs_test_policy_wiring_4655_test.ts`
   on the head: 138 passed, 0 failed.
-- `./quality.sh`: result recorded in the final commit message of this run.
+- `deno fmt --check`, `deno lint` and `deno check` on the two changed source
+  files: clean.
+- `./quality.sh`: not completed. It passed every stage up to "release-tag
+  ruleset", including semgrep, gitleaks and markdownlint. It was then still
+  running when its 900 s bound ran out (exit 124), with no failure reported. The
+  run budget left too little time for a second full run.
 
-Not done or not checked: none of the issue's asks is left. The live #5684/#5685
-call was not re-run against GitHub.
+<!-- vibe-quality-gate-skipped reason="the full gate hit its 900 s bound after every reported stage passed; budget left no room for a re-run" -->
+
+Not done or not checked:
+
+- The full quality gate did not finish (see above).
+- The live #5684/#5685 call was not re-run against GitHub.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
