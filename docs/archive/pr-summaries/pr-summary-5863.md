@@ -53,8 +53,8 @@ Acceptance Criteria), so this is Part of #5863.
 - Intent revalidation:
   `Intent revalidation: review — reviewed main@a3b4dd95e26f — since 2026-12-08T08:31:14Z (issue opened) — 2 overlapping, 0 cited by an owner, 1 delivered by this issue — INCOMPLETE: …`.
   Classification: **partially superseded**. `main@a3b4dd95e26f` (#5930)
-  delivered most of the issue, and this PR implements the remaining detection
-  gaps. #5921 and #5899 edit other sections of `CODING-STANDARDS.md` and
+  delivered most of the issue, and this PR narrows the remaining detection
+  gaps (two criteria stay partial, as the criteria list below records). #5921 and #5899 edit other sections of `CODING-STANDARDS.md` and
   contradict nothing here. The INCOMPLETE items (`_test.go`, `conftest.py`) are
   file-name patterns, not repository paths, so there was no file to check.
 - `gh secret set --help` (gh on this host) lists the value flags `-a/--app`,
@@ -270,9 +270,11 @@ flowchart LR
   `env GH_TOKEN=$PAT gh secret set FOO --org acme`,
   `GH_TOKEN=$PAT gh api -X PUT repos/o/r/actions/secrets/X -f a=b` and
   `A=1 B=x/y gh secret set FOO`, and is silent on
-  `GH_TOKEN=$PAT gh secret set FOO --env prod`. Before the fix in
-  `shellCommandsIn` that test failed at the head
-  (`FAILED | 93 passed | 1 failed`).
+  `GH_TOKEN=$PAT gh secret set FOO --env prod`. Run on the head
+  `worker/deno/tests/fleet_review_secret_scan_test.ts` (95 tests) against the
+  production file from before the `shellCommandsIn` fix, it gave
+  `FAILED | 93 passed | 2 failed`; against the head's production file it gives
+  `ok | 95 passed | 0 failed`.
 - `every spelling of a gh api secret write gets the same verdict` now asserts
   each spelling's finding line and problem text through `expectFinding`, not
   only that some finding exists.
