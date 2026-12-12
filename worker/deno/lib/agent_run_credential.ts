@@ -139,7 +139,7 @@ export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
  *   read-only and file findings as issues, never a pull request, and which run
  *   with Write and Edit disabled.
  */
-const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
+export const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
   "question",
   "planning",
   "grill_me",
