@@ -3524,7 +3524,10 @@ function environmentFake(
     }
     if (!state?.policy?.custom_branch_policies) throw NOT_FOUND();
     if (endpoint === `${policies}?per_page=100` && method === "GET") {
-      return JSON.stringify({ branch_policies: state.policies });
+      return JSON.stringify({
+        total_count: state.policies.length,
+        branch_policies: state.policies,
+      });
     }
     if (endpoint === policies && method === "POST") {
       if (opts.failPolicyPost) return refuse("HTTP 422: refused");
@@ -3800,6 +3803,44 @@ Deno.test("applyRepoSettingsPlan - a failed default-branch POST keeps the stray 
   assert(results[1]?.detail?.includes("not attempted"));
   const names = fake.environment()?.policies.map((p) => p.name);
   assertEquals(names, ["release/*"]);
+});
+
+Deno.test("hardenRepo - a truncated deployment-branch policy list fails the environment step and writes nothing (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/environments/production`]: {
+      name: "production",
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+      protection_rules: [],
+    },
+    [`repos/${repo}/environments/production/deployment-branch-policies?per_page=100`]:
+      {
+        total_count: 101,
+        branch_policies: Array.from(
+          { length: 100 },
+          (_, i) => ({ id: i + 1, name: `release/${i}`, type: "branch" }),
+        ),
+      },
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "deploy-environment"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes("101"));
+  assertEquals(writes, []);
 });
 
 Deno.test("hardenRepo - a workflow that cannot be parsed is a failed deploy-environment result naming it (Issue #5860)", async () => {

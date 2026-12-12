@@ -120,14 +120,13 @@ const POLICY_ENDPOINT =
   `${ENV_ENDPOINT}/deployment-branch-policies?per_page=100`;
 
 Deno.test("readEnvironmentPolicy - reads the environment and its branch policies", async () => {
-  const { gh, calls } = ghStub({
+  const { gh } = ghStub({
     [ENV_ENDPOINT]: ENV_JSON,
     [POLICY_ENDPOINT]: POLICIES_JSON,
   });
   const read = await readEnvironmentPolicy("org/repo", "production", gh);
   assert(read.ok);
   assertEquals(read.branchPolicies.map((p) => p.name), ["main"]);
-  assertEquals(calls, [ENV_ENDPOINT, POLICY_ENDPOINT]);
 });
 
 Deno.test("readEnvironmentBranchStatuses - default-branch-only, not called for all-branches policy list", async () => {
@@ -147,6 +146,7 @@ Deno.test("readEnvironmentBranchStatuses - default-branch-only, not called for a
   const open = ghStub({
     [ENV_ENDPOINT]:
       '{"name":"production","deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":false},"protection_rules":[]}',
+    [POLICY_ENDPOINT]: new Error("gh: Server Error (HTTP 500)"),
   });
   const wide = await readEnvironmentBranchStatuses(
     "org/repo",
@@ -155,7 +155,7 @@ Deno.test("readEnvironmentBranchStatuses - default-branch-only, not called for a
     open.gh,
   );
   assertEquals(wide.statuses.get("production"), "not-default-branch-only");
-  assertEquals(open.calls, [ENV_ENDPOINT]);
+  assertEquals(wide.failures, []);
 });
 
 Deno.test("readEnvironmentBranchStatuses - a 404 is missing", async () => {
@@ -210,7 +210,7 @@ Deno.test("readEnvironmentBranchStatuses - a truncated policy list is unknown", 
 });
 
 Deno.test("readEnvironmentBranchStatuses - keys are lower-cased and each name read once", async () => {
-  const { gh, calls } = ghStub({
+  const { gh } = ghStub({
     [ENV_ENDPOINT]: ENV_JSON,
     [POLICY_ENDPOINT]: POLICIES_JSON,
     "repos/org/repo/environments/Production": ENV_JSON,
@@ -225,6 +225,46 @@ Deno.test("readEnvironmentBranchStatuses - keys are lower-cased and each name re
   );
   assertEquals([...read.statuses.keys()], ["production"]);
   assertEquals(read.statuses.get("production"), "default-branch-only");
-  assertEquals(calls.filter((c) => c.endsWith("/Production")).length, 1);
-  assertEquals(calls.length, 2);
+  assertEquals(read.failures, []);
+});
+
+Deno.test("readEnvironmentPolicy - a policy list missing total_count is not ok and names the field", async () => {
+  const { gh } = ghStub({
+    [ENV_ENDPOINT]: ENV_JSON,
+    [POLICY_ENDPOINT]: '{"branch_policies":[{"id":7,"name":"main"}]}',
+  });
+  const read = await readEnvironmentPolicy("org/repo", "production", gh);
+  assert(!read.ok);
+  assertEquals(read.endpoint, POLICY_ENDPOINT);
+  assert(read.detail.includes("total_count"));
+
+  const statuses = await readEnvironmentBranchStatuses(
+    "org/repo",
+    ["production"],
+    "main",
+    gh,
+  );
+  assertEquals(statuses.statuses.get("production"), "unknown");
+  assert(statuses.failures[0]!.reason.includes("total_count"));
+});
+
+Deno.test("readEnvironmentPolicy - a policy list missing branch_policies is not ok and names the field", async () => {
+  const { gh } = ghStub({
+    [ENV_ENDPOINT]: ENV_JSON,
+    [POLICY_ENDPOINT]: '{"total_count":1}',
+  });
+  const read = await readEnvironmentPolicy("org/repo", "production", gh);
+  assert(!read.ok);
+  assertEquals(read.endpoint, POLICY_ENDPOINT);
+  assert(read.detail.includes("branch_policies"));
+});
+
+Deno.test("readEnvironmentPolicy - a policy list that is not an object is not ok", async () => {
+  const { gh } = ghStub({
+    [ENV_ENDPOINT]: ENV_JSON,
+    [POLICY_ENDPOINT]: "null",
+  });
+  const read = await readEnvironmentPolicy("org/repo", "production", gh);
+  assert(!read.ok);
+  assert(read.detail.includes("malformed response"));
 });

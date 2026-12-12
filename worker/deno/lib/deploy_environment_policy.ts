@@ -1,13 +1,16 @@
 /**
- * Deployment Environment branch policy: the one owner of the
- * "default-branch-only" rule (Issue #5860).
+ * Deployment Environment branch policy: the "default-branch-only" rule
+ * (Issue #5860).
  *
  * A deployment Environment keeps its secrets from a pushed `probe-*` branch
  * only when its deployment-branch policy allows the default branch and nothing
  * else. Both the hardening planner (`repo_settings_harden.ts`, which writes the
  * policy) and the audit (`deploy_secret_environment_scanner.ts` through the
  * github-actions-audit template, which reads it) must agree on what counts, so
- * the rule and the reads live here and nowhere else.
+ * the predicates the rule is built from (`customPoliciesOnly`,
+ * `isDefaultBranchPolicy`) and the Environment read (`readEnvironmentPolicy`)
+ * live here. The audit judges with `environmentBranchStatus`; hardening plans
+ * its writes from the same predicates.
  *
  * Australian English throughout (behaviour, organisation, authorised).
  */
@@ -133,16 +136,31 @@ export async function readEnvironmentPolicy(
   try {
     const list = JSON.parse(await gh(["api", endpoint])) as {
       total_count?: unknown;
-      branch_policies?: BranchPolicyRead[];
+      branch_policies?: unknown;
     } | null;
-    branchPolicies = list?.branch_policies ?? [];
-    const total = list?.total_count;
-    if (typeof total === "number" && total > branchPolicies.length) {
+    const malformed = (field: string): EnvironmentPolicyRead => ({
+      ok: false,
+      endpoint,
+      detail: `malformed response from ${endpoint}: missing \`${field}\``,
+    });
+    if (typeof list !== "object" || list === null) {
+      return {
+        ok: false,
+        endpoint,
+        detail: `malformed response from ${endpoint}: not an object`,
+      };
+    }
+    if (!Array.isArray(list.branch_policies)) {
+      return malformed("branch_policies");
+    }
+    if (typeof list.total_count !== "number") return malformed("total_count");
+    branchPolicies = list.branch_policies as BranchPolicyRead[];
+    if (list.total_count > branchPolicies.length) {
       return {
         ok: false,
         endpoint,
         detail:
-          `${total} deployment-branch policies, only the first ${branchPolicies.length} were read`,
+          `${list.total_count} deployment-branch policies, only the first ${branchPolicies.length} were read`,
       };
     }
   } catch (err) {
