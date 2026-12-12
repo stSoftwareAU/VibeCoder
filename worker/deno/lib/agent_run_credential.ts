@@ -263,11 +263,6 @@ export interface RunCredentialDeps {
   probe?(token: string): Promise<TokenProbeResult>;
   /** Writes one token file atomically; defaults to the 0600 atomic writer. */
   writeTokenFile?(path: string, token: string): Promise<void>;
-  /**
-   * Removes the "token rejected" marker; true when it was there. Defaults to
-   * removing the file, warning on any failure other than its absence.
-   */
-  takeRejectedMarker?(path: string): Promise<boolean>;
 }
 
 /** Options for one run's credential. */
@@ -498,6 +493,8 @@ export class RunCredential {
   #removalTimer: number | undefined;
   #probeTimer: number | undefined;
   #rejectedCheckTimer: number | undefined;
+  /** True while {@link #probeHeld} awaits an answer, so no second probe runs. */
+  #probing = false;
   #pendingWait: { id: number; resolve: () => void } | undefined;
   #inFlight: Promise<boolean> | undefined;
   #stopping: Promise<void> | undefined;
@@ -886,22 +883,16 @@ export class RunCredential {
   /**
    * Take the marker and, when it was there, probe the held tokens at once
    * (Issue #5879). Only the probe's 401 replaces them, through the bounded
-   * refresh series; a refresh already in flight replaces them anyway, so no
-   * probe runs then. With no pair held there is nothing to check, and the next
-   * written pair starts the checks again. Never rejects.
+   * refresh series; a refresh already in flight replaces them anyway, and a
+   * probe already running checks them anyway, so no probe runs then. With no
+   * pair held there is nothing to check, and the next written pair starts the
+   * checks again. Never rejects.
    */
   async #checkRejected(): Promise<void> {
     if (this.#stopped || this.#current === undefined) return;
-    const take = this.#deps.takeRejectedMarker ??
-      ((path: string) => this.#removeRejectedMarker(path));
-    let marked = false;
-    try {
-      marked = await take(this.rejectedMarkerFile);
-    } catch (err) {
-      this.#warnMarkerFailed(err);
-    }
+    const marked = await this.#removeRejectedMarker(this.rejectedMarkerFile);
     if (this.#stopped || this.#current === undefined) return;
-    if (marked && this.#inFlight === undefined) {
+    if (marked && this.#inFlight === undefined && !this.#probing) {
       this.#clearProbe();
       await this.#probeHeld();
       if (this.#stopped || this.#current === undefined) return;
@@ -922,7 +913,7 @@ export class RunCredential {
 
   #warnMarkerFailed(err: unknown): void {
     this.#deps.warn(this.#scrub(
-      `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not read the rejected-token marker for ${this.#repository}: ${
+      `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not remove the rejected-token marker for ${this.#repository}: ${
         this.#describe(err)
       }. The tokens are still checked every ${
         this.#minutesPhrase(this.#probeIntervalMs)
@@ -954,38 +945,43 @@ export class RunCredential {
       this.#scheduleProbe();
       return;
     }
-    for (const kind of ["write", "read"] as const) {
-      const probed = held[kind].token;
-      let result: TokenProbeResult;
-      try {
-        result = await deps.probe(probed);
-      } catch (err) {
-        result = { kind: "unknown", cause: this.#describe(err) };
-      }
-      if (this.#stopped || this.#current?.[kind].token !== probed) continue;
-      if (result.kind === "unknown") {
+    this.#probing = true;
+    try {
+      for (const kind of ["write", "read"] as const) {
+        const probed = held[kind].token;
+        let result: TokenProbeResult;
+        try {
+          result = await deps.probe(probed);
+        } catch (err) {
+          result = { kind: "unknown", cause: this.#describe(err) };
+        }
+        if (this.#stopped || this.#current?.[kind].token !== probed) continue;
+        if (result.kind === "unknown") {
+          this.#deps.warn(this.#scrub(
+            `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub ${kind} token scoped to ${this.#repository}: ${result.cause}. The tokens stay in use and are checked again in ${
+              this.#minutesPhrase(this.#probeIntervalMs)
+            }.`,
+          ));
+        }
+        if (result.kind !== "revoked") continue;
         this.#deps.warn(this.#scrub(
-          `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED] could not check the agent GitHub ${kind} token scoped to ${this.#repository}: ${result.cause}. The tokens stay in use and are checked again in ${
-            this.#minutesPhrase(this.#probeIntervalMs)
-          }.`,
+          `[SECURITY] [AGENT_GH_TOKEN_REVOKED] GitHub rejected the agent GitHub ${kind} token scoped to ${this.#repository} with 401; minting replacements.`,
         ));
+        // Already revoked, so stop() must not revoke it again.
+        const at = this.#issued.indexOf(probed);
+        if (at !== -1) this.#issued.splice(at, 1);
+        // The pending refresh for this pair is cancelled: the series started
+        // below replaces the pair now, and if that series fails it schedules its
+        // own continued retry.
+        this.#clearRefresh();
+        held[kind] = { ...held[kind], revoked: true };
+        this.#refreshInBackground();
+        return;
       }
-      if (result.kind !== "revoked") continue;
-      this.#deps.warn(this.#scrub(
-        `[SECURITY] [AGENT_GH_TOKEN_REVOKED] GitHub rejected the agent GitHub ${kind} token scoped to ${this.#repository} with 401; minting replacements.`,
-      ));
-      // Already revoked, so stop() must not revoke it again.
-      const at = this.#issued.indexOf(probed);
-      if (at !== -1) this.#issued.splice(at, 1);
-      // The pending refresh for this pair is cancelled: the series started below
-      // replaces the pair now, and if that series fails it schedules its own
-      // continued retry.
-      this.#clearRefresh();
-      held[kind] = { ...held[kind], revoked: true };
-      this.#refreshInBackground();
-      return;
+      this.#scheduleProbe();
+    } finally {
+      this.#probing = false;
     }
-    this.#scheduleProbe();
   }
 
   /** A duration in whole minutes, as words for a warning, e.g. "5 minutes". */

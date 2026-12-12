@@ -2297,6 +2297,60 @@ Deno.test({
   },
 });
 
+Deno.test({
+  name:
+    "gh-guard-shim - the rejected-token marker path given to prepareGhGuardShim reaches the shim: git's credential erase creates that marker (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const stub = await makeTokenStubGh();
+    const tokenDir = await Deno.makeTempDir({
+      prefix: "gh_guard_prepare_marker_",
+    });
+    const tokenFile = `${tokenDir}/gh-token`;
+    const readTokenFile = `${tokenDir}/gh-read-token`;
+    const marker = `${tokenDir}/gh-token-rejected`;
+    await writeTokenFile(tokenFile, "ghs_write_5879\n");
+    await writeTokenFile(readTokenFile, "ghs_read_5879\n");
+    const shim = await withWriteRepoAllowlistContext(
+      createWriteRepoAllowlistContext(),
+      () =>
+        withClaimedIssueGuardContext(
+          createClaimedIssueGuardContext(),
+          async () => {
+            seedWriteRepoAllowlist("Acme/Target");
+            return expectInstalled(
+              await prepareGhGuardShim(
+                callerEnv(stub.dir, { GH_TOKEN: "ghs_stale" }),
+                undefined,
+                undefined,
+                tokenFile,
+                readTokenFile,
+                marker,
+              ),
+            );
+          },
+        ),
+    );
+    try {
+      assertEquals(await exists(marker), false);
+      const erase = await runShim(
+        shim.shimPath,
+        shim.env,
+        ["auth", "git-credential", "erase"],
+        "protocol=https\nhost=github.com\npath=Acme/Target.git\npassword=x\n\n",
+      );
+      assertEquals(erase.code, 0, erase.stderr);
+      assertEquals(erase.stdout, "");
+      assertEquals(await exists(marker), true);
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(stub.dir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Issue #5879 — one uninterrupted agent process across two token rotations
 // ---------------------------------------------------------------------------
@@ -2534,6 +2588,17 @@ Deno.test({
         "username=x-access-token\npassword=ghs_write_1\n",
       );
       assertEquals(await exists(stub.invoked), false);
+
+      // After stop() removes the run's directory, erase still exits 0 and
+      // prints nothing, so no shell error reaches the agent's output.
+      const goneDir = await install(`${tokenDir}/gone/gh-token-rejected`);
+      try {
+        const lateErase = await credential(goneDir, "erase");
+        assertEquals(lateErase.code, 0, lateErase.stderr);
+        assertEquals(lateErase.stderr, "");
+      } finally {
+        await goneDir.cleanup();
+      }
     } finally {
       await withMarker.cleanup();
       await without.cleanup();

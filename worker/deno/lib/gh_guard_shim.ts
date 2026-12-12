@@ -459,11 +459,15 @@ unset RUN_GH_TOKEN
   );
   // Issue #5879 — git sends `erase` when GitHub refuses the credential the
   // helper supplied; with a marker path, the wrapper touches it (a builtin, no
-  // PATH lookup) so the worker probes the held tokens at once. The call itself
-  // is not retried.
+  // PATH lookup) so the worker probes the held tokens at once. The braces send
+  // a failed redirect's own error to /dev/null too (a missing directory after
+  // stop()); a marker that cannot be written leaves the worker's 5-minute
+  // check to find the refused token. The call itself is not retried.
   const eraseAction = opts.rejectedMarkerFile === undefined
     ? "exit 0"
-    : `: > ${shellQuote(opts.rejectedMarkerFile)} 2>/dev/null || true; exit 0`;
+    : `{ : > ${
+      shellQuote(opts.rejectedMarkerFile)
+    }; } 2>/dev/null || true; exit 0`;
   const gitCredentialBlock = opts.tokenFile === undefined ||
       opts.readTokenFile === undefined || opts.targetRepository === undefined
     ? ""
