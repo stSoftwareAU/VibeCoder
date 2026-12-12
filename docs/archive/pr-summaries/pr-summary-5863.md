@@ -35,6 +35,11 @@ the new checks, and those are fixed here too. Closes #5863.
   Codespaces secrets under `repos/<owner>/<repo>/` or `orgs/<org>/`.
   `user/codespaces/secrets` and `environments/<env>/secrets` are not judged, so
   the default-branch Environment pattern of #5860 stays usable.
+- A shell command is the first word of a segment that is not a prefix (`sudo`,
+  `env`, …), a shell, a shell's `-c` flag or an inline variable assignment
+  (`NAME=value`). So `GH_TOKEN=$PAT gh secret set FOO` and
+  `env GH_TOKEN=$PAT gh api -X PUT …/actions/secrets/X` are read as `gh`
+  commands, not hidden behind the assignment.
 - A row counts as moved only when a removed row had the same text and the same
   key path. A `dev` branch moved from `pull_request` to `push` is a new
   deployment trigger.
@@ -75,8 +80,9 @@ flowchart LR
 
 - Security-fix regression proof: with the base branch's production files
   (`git checkout origin/main -- worker/deno/lib/fleet_review_secret_scan.ts worker/deno/lib/test_startup_code_scanner.ts`)
-  and this branch's tests, 27 tests fail (`FAILED | 94 passed | 27 failed`). At
-  the head all pass. The fixed tests include
+  and this branch's tests, the four related test files give
+  `FAILED | 125 passed | 27 failed`. At the head they give
+  `ok | 152 passed | 0 failed`. The fixed tests include
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a repository or organisation secret write fires; an environment-scoped one is silent`
   and
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a deployment workflow pushing on a non-default branch fires; main-only and non-deployment workflows are silent`.
@@ -239,6 +245,17 @@ flowchart LR
 - Tests added in `worker/deno/tests/test_startup_code_scanner_test.ts`:
   `Python def default arguments and decorators run at import time` and
   `JS helpers reached as a method or by reference run at load`.
+- Inline variable assignments before `gh`: the secret-scope test fires on
+  `GH_TOKEN="$PAT" gh secret set FOO --body x`,
+  `env GH_TOKEN=$PAT gh secret set FOO --org acme`,
+  `GH_TOKEN=$PAT gh api -X PUT repos/o/r/actions/secrets/X -f a=b` and
+  `A=1 B=x/y gh secret set FOO`, and is silent on
+  `GH_TOKEN=$PAT gh secret set FOO --env prod`. Before the fix in
+  `shellCommandsIn` that test failed at the head
+  (`FAILED | 93 passed | 1 failed`).
+- `every spelling of a gh api secret write gets the same verdict` now asserts
+  each spelling's finding line and problem text through `expectFinding`, not
+  only that some finding exists.
 - Edited expectations, all in tests this branch added (none from main):
   - `expectSilent(editOf(["+      - dev"], DEPLOY))` becomes a finding, as the
     review required (fail closed), with `- main` in the same shape as the silent
@@ -249,9 +266,12 @@ flowchart LR
   - The hostile `INTERPRETER_NETWORK requests call` input now ends on a rejected
     character, so it expects silence.
 - Red-to-green: base production files with these tests gave
-  `FAILED | 94 passed | 27 failed`. At the head the four related test files gave
-  `ok | 152 passed | 0 failed`.
-- Full `./quality.sh < /dev/null` on the final code commit:
+  `FAILED | 125 passed | 27 failed`. At the head the four related test files
+  (`fleet_review_secret_scan_test.ts`, `test_startup_code_scanner_test.ts`,
+  `secret_exfiltration_scanner_test.ts`,
+  `secret_exposure_rules_5863_docs_test.ts`) gave `ok | 152 passed | 0 failed`.
+- Full `./quality.sh < /dev/null` on the code commit before the
+  inline-assignment fix (the worker re-runs it on this head):
   `Result: PASSED
   (with skipped checks)`. Config integration and checkov were
   skipped because their tools are absent on this host.

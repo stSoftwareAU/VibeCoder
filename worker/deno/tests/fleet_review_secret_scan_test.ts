@@ -1009,6 +1009,11 @@ Deno.test("a repository or organisation secret write fires; an environment-scope
       "      - run: gh secret set DEPLOY_KEY --org acme",
       "      - run: sudo gh secret set X",
       "      - run: gh api -X PUT repos/o/r/actions/secrets/X",
+      // An inline variable assignment before the command is not the command.
+      '      - run: GH_TOKEN="$PAT" gh secret set FOO --body x',
+      "      - run: env GH_TOKEN=$PAT gh secret set FOO --org acme",
+      "      - run: GH_TOKEN=$PAT gh api -X PUT repos/o/r/actions/secrets/X -f a=b",
+      "      - run: A=1 B=x/y gh secret set FOO",
     ]
   ) {
     expectFinding(
@@ -1023,6 +1028,7 @@ Deno.test("a repository or organisation secret write fires; an environment-scope
       "      - run: gh secret set DEPLOY_KEY --env production",
       "      - run: gh secret list",
       "      - run: gh api repos/o/r/environments/prod/secrets/X -X PUT",
+      "      - run: GH_TOKEN=$PAT gh secret set FOO --env prod",
     ]
   ) {
     expectSilent(diffOf(WF, [run]));
@@ -1251,13 +1257,12 @@ Deno.test("every spelling of a gh api secret write gets the same verdict", () =>
     "PUT",
   ]);
   for (const s of spellings) {
-    const scan = scanSecretExposure(
+    expectFinding(
       diffOf(WF, [`      - run: gh ${s.argv.join(" ")}`]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
     );
-    const fired = scan.findings.some((f) =>
-      f.problem.includes("Secret written to repository or organisation scope")
-    );
-    assert(fired, `${s.label} (${s.argv.join(" ")}) should fire`);
   }
 });
 

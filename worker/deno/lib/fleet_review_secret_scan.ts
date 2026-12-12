@@ -237,6 +237,8 @@ const SHELLS: ReadonlySet<string> = new Set([
   "powershell",
 ]);
 const SHELL_COMMAND_FLAGS: ReadonlySet<string> = new Set(["-c", "-command"]);
+/** An inline shell variable assignment (`NAME=value`), which is not a command. */
+const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
 const PATH_KEY = /^(\s*)path:([^\n]*)/;
 const ITEM_MARK = /^\s*-(?:\s+|$)/;
@@ -495,7 +497,8 @@ interface ShellCommand {
 
 /**
  * The command of each shell segment of a shell text: the first word that is
- * not a prefix, a shell or a shell's `-c` flag, quotes stripped. The network
+ * not a prefix, a shell, a shell's `-c` flag or an inline variable assignment
+ * (`NAME=value`, before the command or after `env`), quotes stripped. The network
  * and `gh secret` checks both read commands through this one walk.
  */
 function shellCommandsIn(body: string): ShellCommand[] {
@@ -515,7 +518,9 @@ function shellCommandsIn(body: string): ShellCommand[] {
       }
       afterShell = SHELLS.has(lower);
       if (afterShell) shellName = lower;
-      if (afterShell || COMMAND_PREFIXES.has(lower)) continue;
+      if (
+        afterShell || COMMAND_PREFIXES.has(lower) || SHELL_ASSIGNMENT.test(word)
+      ) continue;
       out.push({ name: lower, args: words.slice(i + 1) });
       break;
     }
