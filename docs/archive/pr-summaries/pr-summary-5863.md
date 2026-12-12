@@ -3,7 +3,7 @@
 ## Summary
 
 PR #5930 (merged) delivered the agent rules, check 27, the fleet-review scan and
-`SCD-TEST-STARTUP`, but left three detection gaps open. This PR closes them:
+`SCD-TEST-STARTUP`, but left three detection gaps open. This PR narrows them:
 
 - fleet review missed network calls made through APIs it did not list;
 - the start-up scanner missed some code that runs at load;
@@ -11,7 +11,8 @@ PR #5930 (merged) delivered the agent rules, check 27, the fleet-review scan and
   trigger on a non-default branch, had no detector.
 
 The independent review of this branch then found evasions and false positives in
-the new checks, and those are fixed here too. Closes #5863.
+the new checks, and those are fixed here too. Two criteria stay partial (see
+Acceptance Criteria), so this is Part of #5863.
 
 ## Spec
 
@@ -82,7 +83,7 @@ flowchart LR
   (`git checkout origin/main -- worker/deno/lib/fleet_review_secret_scan.ts worker/deno/lib/test_startup_code_scanner.ts`)
   and this branch's tests, the four related test files give
   `FAILED | 125 passed | 27 failed`. At the head they give
-  `ok | 152 passed | 0 failed`. The fixed tests include
+  `ok | 153 passed | 0 failed`. The fixed tests include
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a repository or organisation secret write fires; an environment-scoped one is silent`
   and
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a deployment workflow pushing on a non-default branch fires; main-only and non-deployment workflows are silent`.
@@ -113,8 +114,12 @@ flowchart LR
   `worker/deno/tests/fleet_review_secret_scan_test.ts::gh api secret writes are read through the canonical endpoint: escaped and doubled-slash spellings fire`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::removing a deployment job's environment fires; keeping it is silent`
   — reviewer: met
-- **met** — adds `toJSON(secrets)`, `secrets: inherit`, or a deployment trigger
-  on a non-default branch — evidence:
+- **partial** — adds `toJSON(secrets)`, `secrets: inherit`, or a deployment
+  trigger on a non-default branch — reason: the default branch is matched as the
+  exact names `main` or `master` (`DEFAULT_BRANCHES`), so a `master` trigger in
+  a repository whose default is `main` is accepted, and a repository whose
+  default has another name has its legitimate trigger flagged; the repository's
+  real default branch is not read — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::secrets: inherit and toJSON(secrets) fire`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a deployment workflow pushing on a non-default branch fires; main-only and non-deployment workflows are silent`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::on: as a one-row flow mapping is judged from its push pair`
@@ -140,9 +145,12 @@ flowchart LR
   evidence:
   `worker/deno/tests/secret_exfiltration_scanner_test.ts::scanSecretExfiltration - GITHUB_ENV artefact upload`
   (delivered by #5930) — reviewer: met
-- **met** — any change under `.github/workflows/**` or `.github/actions/**` that
-  adds a secret read, an outbound network call to a non-package host, or an
-  artifact upload of environment data — evidence:
+- **partial** — any change under `.github/workflows/**` or `.github/actions/**`
+  that adds a secret read, an outbound network call to a non-package host, or an
+  artifact upload of environment data — reason: the network check judges shell
+  commands, a fixed `INTERPRETER_NETWORK` list of interpreter APIs, and rows
+  with a literal `http(s)` URL; an unlisted interpreter API that takes a
+  hostname argument rather than a URL is not read — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a URL on a shell or script row fires unless every command on it is echo or printf`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::an unlisted interpreter API with a literal non-package URL fires; a package-host URL and a URL in a comment or name are silent`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::loopback is not outbound: localhost, 127.x and [::1] are silent; look-alike hosts fire`
@@ -244,7 +252,19 @@ flowchart LR
   - hostile input: one hostile case per new or edited regex.
 - Tests added in `worker/deno/tests/test_startup_code_scanner_test.ts`:
   `Python def default arguments and decorators run at import time` and
-  `JS helpers reached as a method or by reference run at load`.
+  `JS helpers reached as a method or by reference run at load`. The latter also
+  asserts that a helper passed by name to `test`, `it.skip`, `bench` and
+  `test.only` stays deferred (silent), that the same helper fires when load-time
+  code also calls it, and that `test('case', wrap(leak))` fires.
+- Credential redaction (PR #5936 review):
+  `a credential on a flagged row reaches
+  neither the scan's findings nor the posted review`
+  in `worker/deno/tests/fleet_review_secret_scan_test.ts` drives synthetic
+  credentials (a literal `--body` value, an inline `GH_TOKEN=` assignment, a
+  bearer token in a network call) through `scanSecretExposure`, the gate entry,
+  `reviewForPost` and `reviewBody`, and asserts none appears. The scope-write
+  finding no longer quotes the row; the other findings quote it through
+  `redactSecrets` before truncation.
 - Inline variable assignments before `gh`: the secret-scope test fires on
   `GH_TOKEN="$PAT" gh secret set FOO --body x`,
   `env GH_TOKEN=$PAT gh secret set FOO --org acme`,
@@ -269,7 +289,7 @@ flowchart LR
   `FAILED | 125 passed | 27 failed`. At the head the four related test files
   (`fleet_review_secret_scan_test.ts`, `test_startup_code_scanner_test.ts`,
   `secret_exfiltration_scanner_test.ts`,
-  `secret_exposure_rules_5863_docs_test.ts`) gave `ok | 152 passed | 0 failed`.
+  `secret_exposure_rules_5863_docs_test.ts`) gave `ok | 153 passed | 0 failed`.
 - Full `./quality.sh < /dev/null` on the code commit before the
   inline-assignment fix (the worker re-runs it on this head):
   `Result: PASSED

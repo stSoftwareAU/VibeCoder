@@ -290,7 +290,8 @@ The rules below stop the scan from filing noise.
     declared (a function declaration, a method, a function or arrow
     assigned to a name, or the callback of `test` / `it`) and that
     nothing at load time names (a call, a method call, or a reference
-    such as `run(fn)`). A callback passed to another call (`.then`,
+    such as `run(fn)`; a bare argument of `test` / `it` / `bench` only
+    registers the function and is not a reference). A callback passed to another call (`.then`,
     `forEach`, `beforeAll`), a function called on the spot, a default or
     `module.exports` function and a runner `setup` / `teardown` /
     `globalSetup` function do run at load. A test setup file is (`setupTests`,
