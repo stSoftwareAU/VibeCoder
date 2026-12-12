@@ -297,6 +297,13 @@ export interface HardenStep {
    * or was held earlier in the run, this one is skipped, never written.
    */
   dependsOn?: readonly HardenStep["kind"][];
+  /**
+   * A write that puts back what an earlier step of this plan changed, sent
+   * only when this step fails (Issue #5860 review), so a half-applied change
+   * never leaves the repository worse than it was. `title` names what it
+   * restores, for the report.
+   */
+  undo?: { method: "PUT"; endpoint: string; body: string; title: string };
 }
 
 /** Options for {@link planRepoSettingsHardening}. */
@@ -743,6 +750,26 @@ export function planDeployEnvironment(
   const policyRight = environment !== undefined && hadCustom &&
     policy?.protected_branches !== true;
   const base = `environments/${encodeURIComponent(DEPLOY_ENVIRONMENT_NAME)}`;
+  // An existing environment that deploys today (all branches, or protected
+  // branches) is put back as it was if the default-branch policy cannot be
+  // added after the switch to custom policies (Issue #5860 review).
+  const restore: HardenStep["undo"] = environment !== undefined && !hadCustom
+    ? {
+      method: "PUT",
+      endpoint: base,
+      body: JSON.stringify({
+        deployment_branch_policy: policy
+          ? {
+            protected_branches: policy.protected_branches === true,
+            custom_branch_policies: false,
+          }
+          : null,
+        ...carriedProtection(environment),
+      }),
+      title:
+        `the '${DEPLOY_ENVIRONMENT_NAME}' environment's previous deployment-branch policy`,
+    }
+    : undefined;
   if (!policyRight) {
     steps.push({
       kind: "deploy-environment",
@@ -774,6 +801,7 @@ export function planDeployEnvironment(
       endpoint: `${base}/deployment-branch-policies`,
       body: JSON.stringify({ name: defaultBranch, type: "branch" }),
       dependsOn: ["deploy-environment"],
+      ...(restore ? { undo: restore } : {}),
     });
   }
   for (const p of policies) {
@@ -1669,11 +1697,37 @@ export async function applyRepoSettingsPlan(
         step,
         status: "failed",
         request,
-        detail: err instanceof Error ? err.message : String(err),
+        detail: await undoAfterFailure(
+          repo,
+          step,
+          errorMessage(err),
+          options.ghCommandFn,
+        ),
       });
     }
   }
   return out;
+}
+
+/**
+ * A failed step's detail, after sending its `undo` when it has one (Issue
+ * #5860 review). The detail says whether the earlier change was put back.
+ */
+async function undoAfterFailure(
+  repo: string,
+  step: HardenStep,
+  failure: string,
+  gh: GhCommandFn,
+): Promise<string> {
+  const undo = step.undo;
+  if (!undo) return failure;
+  try {
+    await ghWrite(gh, undo.method, `repos/${repo}/${undo.endpoint}`, undo.body);
+    return `${failure}; restored ${undo.title}`;
+  } catch (err) {
+    const why = errorMessage(err);
+    return `${failure}; restoring ${undo.title} also failed: ${why}`;
+  }
 }
 
 /**
