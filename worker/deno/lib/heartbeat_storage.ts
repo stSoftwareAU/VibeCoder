@@ -334,13 +334,10 @@ export function describeAttemptOutcome(
  */
 export function releaseReasonLine(outcome: RunOutcome | undefined): string {
   const terse = describeAttemptOutcome(outcome);
-  const detail = outcome?.kind === "no_pr_expected"
-    ? outcome.summary
+  const bounded = outcome?.kind === "no_pr_expected"
+    ? boundOutcomeText(outcome.summary, OUTCOME_DETAIL_MAX_LENGTH)
     : outcome?.kind === "no_pr"
-    ? outcome.message
-    : undefined;
-  const bounded = detail
-    ? boundOutcomeText(detail, outcomeDetailMaxLength(outcome))
+    ? boundNoPrDetail(outcome)
     : "";
   return bounded ? `${terse} — ${bounded}` : terse;
 }
@@ -577,6 +574,25 @@ export function outcomeDetailMaxLength(
 }
 
 /**
+ * The bounded `no_pr` detail both release sinks render (Issue #5797).
+ *
+ * A host-disk park's message is `formatDetailedFailureMessage` output: the
+ * park reason, then a blank line and the diagnostics and last-output
+ * appendix. The wider bound is for the park reason and its growth
+ * attribution only, so a host-disk detail is cut at that first blank line
+ * before it is bounded. Every other outcome keeps the standard bound over
+ * its whole message.
+ */
+function boundNoPrDetail(
+  outcome: Extract<RunOutcome, { kind: "no_pr" }>,
+): string {
+  const text = outcome.category === "host_disk"
+    ? outcome.message.split(/\n[ \t]*\n/, 1)[0] ?? ""
+    : outcome.message;
+  return boundOutcomeText(text, outcomeDetailMaxLength(outcome));
+}
+
+/**
  * The `**Work in progress:**` line for a preserved branch (Issue #770).
  *
  * A line that does not fit drops the handover clause and keeps the branch:
@@ -746,7 +762,7 @@ function renderOutcomeKindClause(outcome: RunOutcome): string {
       );
       const phase = boundOutcomeText(outcome.phase, 60);
       const detailMax = outcomeDetailMaxLength(outcome);
-      const detail = boundOutcomeText(outcome.message, detailMax);
+      const detail = boundNoPrDetail(outcome);
       // Where the work is (Issue #770), on its own line and BEFORE the raw
       // detail: a reader must be able to find the preserved branch even when
       // the message tail is trimmed to keep the block bounded.

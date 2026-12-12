@@ -29,6 +29,11 @@ import {
   judgeHostDiskForBuild,
 } from "../lib/heavy_build_gate.ts";
 import { type RunOutcome, withRunOutcomeNotes } from "../lib/run_outcome.ts";
+import {
+  DIAGNOSTICS_HEADING,
+  formatDetailedFailureMessage,
+} from "../lib/failure_message.ts";
+import { redactedTail } from "../lib/redacted_text.ts";
 
 const NOW = 1_700_000_000; // 2023-11-14 22:13:20 UTC
 const nowFn = () => NOW;
@@ -436,4 +441,26 @@ Deno.test("outcome render - host-disk park: the detail stays bounded by OUTCOME_
     detail.length <= OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH,
     `detail ${detail.length} chars`,
   );
+});
+
+Deno.test("outcome render - host-disk park: the production-shaped message renders the park reason without its diagnostics appendix (Issue #5797)", () => {
+  // Built as releaseInterruptedRun builds it: the park reason and WIP note,
+  // then formatDetailedFailureMessage's diagnostics and last-output block.
+  const snippet = "SNIPPET-FROM-THE-AGENT-LAST-OUTPUT";
+  const message = formatDetailedFailureMessage(
+    `${hostDiskParkMessage()} — Work preserved on \`${LONG_BRANCH}\`.`,
+    { elapsedSeconds: 1500, lastOutputSnippet: redactedTail(snippet, 500) },
+  );
+  const outcome = parkOutcome("host_disk", message);
+  const sinks: ReadonlyArray<readonly [string, string]> = [
+    ["no_pr clause", renderRunOutcomeClause(outcome)],
+    ["release pointer", releaseReasonLine(outcome)],
+  ];
+  for (const [sink, text] of sinks) {
+    assertStringIncludes(text, ATTRIBUTION_TAIL, sink);
+    assertStringIncludes(text, PARK_NOTE, sink);
+    for (const leaked of [DIAGNOSTICS_HEADING, "details", "summary", snippet]) {
+      assert(!text.includes(leaked), `${sink} leaked ${leaked}: ${text}`);
+    }
+  }
 });
