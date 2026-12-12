@@ -100,6 +100,10 @@ export interface ScanRepoSettingsOptions {
 }
 
 const FILE = "repository settings";
+
+/** Audit control id of the default branch's pull-request (approving review) rule. */
+export const DEFAULT_BRANCH_REVIEW_CONTROL_ID = "GHA-PERM-004";
+
 /** How the exempted check is named in the audit's skipped-checks list. */
 export const SECRET_PROTECTION_SKIP_CHECK = "secret scanning / push protection";
 /** Why it was skipped — rendered straight into the audit summary. */
@@ -316,7 +320,7 @@ export async function scanRepoSettings(
           `The pull-request rule on ${options.defaultBranch} sets required approving reviews to ${approvals}` +
           (pr ? "" : " (no pull_request rule at all)") +
           ". A change to .github/workflows/ — an unreviewed grant of CI credentials — can merge unreviewed " +
-          "(Issue #4397, GHA-PERM-004).",
+          `(Issue #4397, ${DEFAULT_BRANCH_REVIEW_CONTROL_ID}).`,
         suggestedFix:
           `${REPO_ADMIN_ACTION} On the ${options.defaultBranch} ruleset's pull_request rule set required approving review count to at least 1 ` +
           "and consider requiring last-push approval.",
