@@ -12,7 +12,9 @@ PR #5930 (merged) delivered the agent rules, check 27, the fleet-review scan and
 
 The independent review of this branch then found evasions and false positives in
 the new checks, and those are fixed here too. Two criteria stay partial (see
-Acceptance Criteria), so this is Part of #5863.
+Acceptance Criteria), so the issue stays open.
+
+Part of #5863
 
 ## Spec
 
@@ -276,6 +278,23 @@ flowchart LR
   production file from before the `shellCommandsIn` fix, it gave
   `FAILED | 93 passed | 2 failed`; against the head's production file it gives
   `ok | 95 passed | 0 failed`.
+- Second review round (PR #5936), in
+  `worker/deno/tests/fleet_review_secret_scan_test.ts`:
+  - `a direct REST read of the secrets endpoint is silent, and a real write
+    beside it still fires`:
+    a `secrets/public-key` call (any method) and a call whose every named method
+    is GET or HEAD are silent; PUT and POST calls, and a row pairing a read with
+    a write, fire. A direct REST call naming no method still fires (fail
+    closed).
+  - `a URL-valued literal secret body reaches neither finding on its row nor the
+    posted review`:
+    a `gh secret set` row is no longer quoted by any finding, including the
+    network finding.
+  - `reviewBody redacts a credential in a finding at the outbound sink`:
+    `reviewBody` now passes each finding's problem and fix through
+    `redactSecrets`.
+  - With the head's tests and the previous production files:
+    `FAILED | 95 passed | 3 failed`; at the head: `ok | 98 passed | 0 failed`.
 - `every spelling of a gh api secret write gets the same verdict` now asserts
   each spelling's finding line and problem text through `expectFinding`, not
   only that some finding exists.

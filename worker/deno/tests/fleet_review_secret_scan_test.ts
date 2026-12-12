@@ -10,7 +10,10 @@ import {
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
 import { ghEquivalentSpellings } from "./support/gh_guard_conformance.ts";
 import { reviewForPost } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
-import { reviewBody } from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
+import {
+  parseFableReview,
+  reviewBody,
+} from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
 import { loadTrustedCapabilityBundle } from "../lib/capability_security_guidance.ts";
 import {
   MAX_SECRET_EXPOSURE_FINDINGS,
@@ -1334,7 +1337,7 @@ Deno.test("gh api secret writes are read through the canonical endpoint: escaped
   ]));
 });
 
-Deno.test("a direct REST call counts dependabot and codespaces secrets and escaped spellings, on any host and method", () => {
+Deno.test("a direct REST call counts dependabot and codespaces secrets and escaped spellings, on any host, when no read method is named", () => {
   for (
     const url of [
       "https://api.github.com/repos/o/r/dependabot/secrets/X",
@@ -1355,6 +1358,83 @@ Deno.test("a direct REST call counts dependabot and codespaces secrets and escap
     "      note: https://api.github.com/user/codespaces/secrets/X",
     "      note: https://api.github.com/repos/o/r/environments/prod/secrets/X",
   ]));
+});
+
+Deno.test("a direct REST read of the secrets endpoint is silent, and a real write beside it still fires (PR #5936 review)", () => {
+  for (
+    const run of [
+      "      - run: curl -X GET https://api.github.com/repos/o/r/actions/secrets/public-key",
+      "      - run: curl https://api.github.com/repos/o/r/actions/secrets/public-key",
+      "      - run: curl -X PUT https://api.github.com/repos/o/r/actions/secrets/public-key",
+      "      - run: curl --request GET https://api.github.com/orgs/o/dependabot/secrets/X",
+      "      - run: curl -XHEAD https://api.github.com/repos/o/r/actions/secrets",
+      "          fetch('https://api.github.com/repos/o/r/actions/secrets/X', { method: 'GET' })",
+      "      - run: gh api https://api.github.com/repos/o/r/actions/secrets/X --method GET",
+    ]
+  ) {
+    expectSilent(diffOf(WF, [run]));
+  }
+  for (
+    const run of [
+      "      - run: curl -X PUT https://api.github.com/repos/o/r/actions/secrets/X -d @body.json",
+      "      - run: curl --request POST https://api.github.com/orgs/o/actions/secrets/X -d @body.json",
+      "          fetch('https://api.github.com/repos/o/r/actions/secrets/X', { method: 'PUT', body })",
+      "      - run: curl -X GET https://api.github.com/repos/o/r/actions/secrets/public-key && curl -X PUT https://api.github.com/repos/o/r/actions/secrets/X -d @b.json",
+      "      - run: gh api https://api.github.com/repos/o/r/actions/secrets/X -X PUT -f key_id=1",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [run]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+});
+
+Deno.test("a URL-valued literal secret body reaches neither finding on its row nor the posted review (PR #5936 review)", async () => {
+  const literal = "https://hooks.example/" + "s3cr3t-hook-value-9x7";
+  for (
+    const row of [
+      `      - run: gh secret set DEPLOY_KEY --body ${literal}`,
+      `      - run: gh secret set DEPLOY_KEY --env prod --body ${literal}`,
+    ]
+  ) {
+    const diff = diffOf(WF, [row]);
+    const scan = scanSecretExposure(diff);
+    assert(
+      scan.findings.some((f) => f.problem.includes("non-package host")),
+      `${row}: the network finding still fires`,
+    );
+    assertEquals(
+      scan.findings.filter((f) => JSON.stringify(f).includes(literal)),
+      [],
+      `${row}: a finding quotes the literal body`,
+    );
+    const entry = await runGate(diff);
+    const body = reviewBody(
+      "changes_requested",
+      reviewForPost(clean, entry),
+      [],
+    );
+    assert(!body.includes(literal), `${row}: posted review body carries it`);
+  }
+});
+
+Deno.test("reviewBody redacts a credential in a finding at the outbound sink (PR #5936 review)", () => {
+  const token = "ghp_" + "Zz9q".repeat(9);
+  const review = parseFableReview(JSON.stringify({
+    ...JSON.parse(clean),
+    findings: [{
+      file: WF,
+      line: 2,
+      problem: `quoted \`GH_TOKEN=${token} gh api\``,
+      fix: `drop ${token}`,
+    }],
+  }));
+  const body = reviewBody("changes_requested", review, []);
+  assert(!body.includes(token), "the token reached the posted body");
+  assertStringIncludes(body, "REDACTED");
 });
 
 Deno.test("gh secret set reads its real value flags", () => {

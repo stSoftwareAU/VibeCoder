@@ -94,8 +94,9 @@ escalation.
      write (effective method PUT or POST, read as `gh` reads it) to an
      Actions, Dependabot or Codespaces secrets path under
      `repos/<owner>/<repo>/` or `orgs/<org>/`; or a direct REST call naming
-     such a path (any host, any method, so it fails closed). User-scope and
-     environment secret paths are not judged;
+     such a path (any host; any method unless every method the row names is
+     GET or HEAD, so it fails closed). User-scope and environment secret
+     paths, and the `secrets/public-key` endpoint, are not judged;
    - an `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows
      a step writing secrets or an environment dump into.
 

@@ -247,6 +247,21 @@ const ITEM_MARK = /^\s*-(?:\s+|$)/;
 const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]); // allow-hardcoded-branch
 const DEPLOY_NAME = /deploy|release|publish/i;
 const SECRET_WRITE_METHODS: ReadonlySet<string> = new Set(["PUT", "POST"]);
+/** HTTP methods that only read; a direct REST call naming only these writes nothing. */
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+/**
+ * An explicit HTTP method on a code row: `-X`/`--request`/`--method`, or a
+ * `method` key or argument (`fetch(url, { method: "GET" })`,
+ * `requests.request(method="GET", …)`). Group 1 is the method.
+ */
+const EXPLICIT_METHOD =
+  /(?:(?:^|\s)(?:-X\s*|--(?:request|method)[=\s]+)|\bmethod['"]?\s*[:=]\s*)['"]?([A-Za-z]+)\b/g;
+/**
+ * The secrets endpoint's public encryption key. It holds no secret and accepts
+ * only GET (secret names cannot contain `-`), so neither a `gh api` call nor a
+ * direct REST call naming it writes a secret.
+ */
+const SECRETS_PUBLIC_KEY = /\/secrets\/public-key\/?$/i;
 /**
  * `gh secret set` flags that take a value, other than `-e/--env` and
  * `-o/--org` (which the scope check reads): the next word is their value.
@@ -624,9 +639,9 @@ function urlSecretsPath(url: string, child: boolean): boolean {
   if (slash < 0) return false;
   const path = afterScheme.slice(slash);
   const end = path.search(URL_PATH_END);
-  const m = SECRETS_PATH.exec(
-    canonicaliseGhEndpoint(end < 0 ? path : path.slice(0, end)),
-  );
+  const canon = canonicaliseGhEndpoint(end < 0 ? path : path.slice(0, end));
+  if (SECRETS_PUBLIC_KEY.test(canon)) return false;
+  const m = SECRETS_PATH.exec(canon);
   return m !== null && (!child || m[1] === "/");
 }
 
@@ -645,7 +660,8 @@ function apiSecretWrite(canon: string[]): boolean {
   if (!SECRET_WRITE_METHODS.has(method)) return false;
   return endpoint.includes("://")
     ? urlSecretsPath(endpoint, true)
-    : SECRETS_PATH.exec(endpoint)?.[1] === "/";
+    : SECRETS_PATH.exec(endpoint)?.[1] === "/" &&
+      !SECRETS_PUBLIC_KEY.test(endpoint);
 }
 
 /**
@@ -704,15 +720,24 @@ function secretScopeWriteOn(
 
 /**
  * The reason a code row calls the repository or organisation secrets endpoint
- * directly (`curl`, `requests.put`, …), or null. Any host and any method count
- * (method-blind, fail closed): each URL in a row is read from its scheme to
- * the next scheme, its path is percent-decoded and slash-collapsed as for `gh
- * api`, and it must be an Actions, Dependabot or Codespaces secrets path under
- * `repos/<owner>/<repo>/` or `orgs/<org>/`, so `user/codespaces/secrets` and
- * `environments/<env>/secrets/` do not match.
+ * directly (`curl`, `requests.put`, …), or null. Any host counts. A row whose
+ * explicit methods (`-X`/`--request`, a `method` key) are all GET or HEAD is a
+ * read; a row with no explicit method counts (fail closed). Each URL in a row
+ * is read from its scheme to the next scheme, its path is percent-decoded and
+ * slash-collapsed as for `gh api`, and it must be an Actions, Dependabot or
+ * Codespaces secrets path under `repos/<owner>/<repo>/` or `orgs/<org>/`, so
+ * `user/codespaces/secrets`, `environments/<env>/secrets/` and the
+ * `secrets/public-key` endpoint do not match.
  */
 function restSecretWriteOn(text: string): string | null {
   if (!isCodeRow(text)) return null;
+  const methods = Array.from(
+    text.matchAll(EXPLICIT_METHOD),
+    (m) => (m[1] as string).toUpperCase(),
+  );
+  if (methods.length > 0 && methods.every((m) => READ_METHODS.has(m))) {
+    return null;
+  }
   for (const token of text.split(URL_TOKEN_SPLIT)) {
     const starts = Array.from(token.matchAll(URL_SCHEME), (m) => m.index!);
     for (let i = 0; i < starts.length; i++) {
@@ -724,6 +749,31 @@ function restSecretWriteOn(text: string): string | null {
     }
   }
   return null;
+}
+
+/**
+ * Whether a row sets a secret in any scope (`gh secret set`, or a secret write
+ * as `secretScopeWriteOn`/`restSecretWriteOn` read it). Its text can carry the
+ * secret's literal value, which no signature redacts, so no finding quotes it.
+ */
+function setsSecretOn(text: string, keylessIsShell: boolean): boolean {
+  const body = shellBodyOf(text, keylessIsShell);
+  if (body !== null) {
+    for (const { name, args } of shellCommandsIn(body)) {
+      if (name !== "gh") continue;
+      const words = normaliseGhArgs(args);
+      if (words.some((w, i) => w === "secret" && words[i + 1] === "set")) {
+        return true;
+      }
+    }
+  }
+  return secretScopeWriteOn(text, keylessIsShell) !== null ||
+    restSecretWriteOn(text) !== null;
+}
+
+/** ` (`row`)` quoting an added row in a finding, or nothing on a secret-setting row. */
+function quoteRow(text: string, keylessIsShell: boolean): string {
+  return setsSecretOn(text, keylessIsShell) ? "" : ` (\`${snippet(text)}\`)`;
 }
 
 /**
@@ -1172,9 +1222,9 @@ function scanWorkflowHunk(
       if (read !== null) {
         add(
           row.line,
-          `Secret read added to a workflow: ${read} (\`${
-            snippet(row.text)
-          }\`). This is ${RULE_REF}.`,
+          `Secret read added to a workflow: ${read}${
+            quoteRow(row.text, keylessShell.get(row.line) ?? true)
+          }. This is ${RULE_REF}.`,
           "Remove the secret read; use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
         );
       }
@@ -1209,9 +1259,9 @@ function scanWorkflowHunk(
       if (bad !== null) {
         add(
           row.line,
-          `Outbound network call to a non-package host added to a workflow: ${bad} (\`${
-            snippet(row.text)
-          }\`). This is ${RULE_REF}.`,
+          `Outbound network call to a non-package host added to a workflow: ${bad}${
+            quoteRow(row.text, keyless)
+          }. This is ${RULE_REF}.`,
           "Remove the network call, or fetch only from a package registry host in the egress allowlist.",
         );
       }
