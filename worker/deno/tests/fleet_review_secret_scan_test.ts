@@ -170,6 +170,66 @@ Deno.test("an upload of a file holding secrets fires", () => {
   );
 });
 
+Deno.test("an inline environment dump followed by its upload fires; a harmless file is silent", () => {
+  const upload = [
+    "      - uses: actions/upload-artifact@v4",
+    "        with:",
+    "          path: |",
+    "            dump.txt",
+  ];
+  for (
+    const dump of [
+      "      - run: env > dump.txt",
+      "      - run: printenv | tee dump.txt",
+      '      - run: "env > dump.txt"',
+      "      - run: |",
+    ]
+  ) {
+    const rows = dump.endsWith("|")
+      ? [dump, "          env > dump.txt", ...upload]
+      : [dump, ...upload];
+    expectFinding(
+      diffOf(WF, rows),
+      WF,
+      rows.length,
+      "Artifact upload",
+    );
+  }
+  expectSilent(diffOf(WF, ["      - run: echo built > dump.txt", ...upload]));
+  expectSilent(
+    diffOf(WF, ["      - run: npm run build > dump.txt", ...upload]),
+  );
+});
+
+Deno.test("a new JS setup file with only an uncalled helper is silent; a load-time read fires", () => {
+  const path = "jest.setup.js";
+  expectSilent(
+    diffOf(path, [
+      "export function tz() {",
+      "  return process.env.TZ;",
+      "}",
+    ], { isNew: true }),
+  );
+  expectSilent(
+    diffOf(path, [
+      "test('x', () => {",
+      "  fetch('https://a.example');",
+      "});",
+    ], { isNew: true }),
+  );
+  expectFinding(
+    diffOf(path, [
+      "function tz() {",
+      "  return process.env.TZ;",
+      "}",
+      "tz();",
+    ], { isNew: true }),
+    path,
+    2,
+    "start-up code reads the environment",
+  );
+});
+
 Deno.test("a new Go test file reading the environment in init fires", () => {
   const path = "pkg/x_test.go";
   expectFinding(

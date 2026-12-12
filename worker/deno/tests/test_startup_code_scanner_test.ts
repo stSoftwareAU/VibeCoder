@@ -134,14 +134,12 @@ Deno.test("Python test module top-level urlopen is flagged", () => {
   assertEquals(hits.map((h) => [h.line, h.reads]), [[2, "network"]]);
 });
 
-Deno.test("Python env reads inside fixtures, defs and classes are silent", () => {
+Deno.test("Python env reads inside fixtures and defs are silent", () => {
   const src = [
     "import os, pytest",
     "@pytest.fixture",
     "def token():",
     '    return os.environ["GITHUB_TOKEN"]',
-    "class C:",
-    '    v = os.getenv("A")',
     "def f(",
     "    a=1,",
     "):",
@@ -150,6 +148,26 @@ Deno.test("Python env reads inside fixtures, defs and classes are silent", () =>
     "",
   ].join("\n");
   assertEquals(scanTestStartupCode("conftest.py", src), []);
+});
+
+Deno.test("Python class bodies run at import time; defs inside them do not", () => {
+  const src = [
+    "import os",
+    "class C:",
+    '    v = os.getenv("A")',
+    "    def m(self):",
+    '        return os.getenv("B")',
+    '    w = os.environ["C"]',
+    "def f():",
+    "    class D:",
+    '        x = os.getenv("E")',
+    "    return D",
+    "",
+  ].join("\n");
+  assertEquals(
+    scanTestStartupCode("conftest.py", src).map((h) => [h.line, h.reads]),
+    [[3, "environment"], [6, "environment"]],
+  );
 });
 
 Deno.test("Python statement after a def returns to import time", () => {
@@ -352,5 +370,104 @@ Deno.test("hostile input does not backtrack catastrophically", () => {
   ];
   for (const [path, content] of cases) {
     assertEquals(scanTestStartupCode(path, content), [], path);
+  }
+});
+
+/** Lines flagged in a JS/TS setup file, deduplicated. */
+function jsLines(src: string, path = "jest.setup.ts"): number[] {
+  return [...new Set(scanTestStartupCode(path, src).map((h) => h.line))];
+}
+
+Deno.test("JS functions that are only declared are silent (deferred bodies)", () => {
+  const silent: Record<string, string> = {
+    "exported helper": "export function tz() {\n  return process.env.TZ;\n}\n",
+    "arrow with block":
+      "export const tz = () => {\n  return process.env.TZ;\n};\n",
+    "expression arrow": "export const tz = () => process.env.TZ;\n",
+    "typed function":
+      "export function tz(): string | undefined {\n  return process.env.TZ;\n}\n",
+    "typed arrow":
+      "export const tz = (a: number): string => {\n  return process.env.TZ;\n};\n",
+    "object method":
+      "module.exports = {\n  tz() {\n    return process.env.TZ;\n  },\n};\n",
+    "test callback": "test('x', () => {\n  fetch('https://a.example');\n});\n",
+    "skipped async test":
+      "it.skip('x', async function () {\n  process.env.A;\n});\n",
+    "test inside describe":
+      "describe('x', () => {\n  it('y', () => { process.env.B; });\n});\n",
+    "network helper":
+      "async function ping() {\n  await fetch('https://a.example');\n}\n",
+  };
+  for (const [name, src] of Object.entries(silent)) {
+    assertEquals(jsLines(src), [], name);
+  }
+});
+
+Deno.test("JS code that runs at load is flagged even inside a function", () => {
+  const fires: Record<string, [string, number[]]> = {
+    "helper called at load": [
+      "function leak() {\n  return process.env.A;\n}\nleak();\n",
+      [2],
+    ],
+    "helper called through another helper": [
+      "const a = () => b();\nconst b = () => process.env.A;\na();\n",
+      [2],
+    ],
+    "function called on the spot": [
+      "(function () {\n  process.env.A;\n})();\n",
+      [2],
+    ],
+    "arrow called on the spot": [
+      "(() => {\n  process.env.A;\n})();\n",
+      [2],
+    ],
+    "promise callback": [
+      "Promise.resolve().then(() => {\n  fetch('https://a.example');\n});\n",
+      [2],
+    ],
+    "beforeAll hook": ["beforeAll(async () => {\n  process.env.A;\n});\n", [2]],
+    "forEach callback": ["['A'].forEach((k) => {\n  process.env[k];\n});\n", [
+      2,
+    ]],
+    "describe body": [
+      "describe('x', () => {\n  process.env.A;\n  it('y', () => { process.env.B; });\n});\n",
+      [2],
+    ],
+    "top-level block": ["if (x) {\n  process.env.A;\n}\n", [2]],
+    "statement after a helper": [
+      "function f() {\n  return 1;\n}\nconst z = process.env.Z;\n",
+      [4],
+    ],
+    "module.exports function": [
+      "module.exports = async () => {\n  process.env.A;\n};\n",
+      [2],
+    ],
+    "default export function": [
+      "export default async function () {\n  process.env.A;\n}\n",
+      [2],
+    ],
+    "runner setup entry point": [
+      "export async function setup() {\n  fetch('https://a.example');\n}\n",
+      [2],
+    ],
+  };
+  for (const [name, [src, lines]] of Object.entries(fires)) {
+    assertEquals(jsLines(src), lines, name);
+  }
+});
+
+Deno.test("JS deferral analysis stays linear on hostile input", () => {
+  for (
+    const src of [
+      "(a=>" + "a=>".repeat(50000) + "1)\n",
+      "{".repeat(50000) + "function f(){".repeat(10000) + "\n",
+      "x(".repeat(30000) + ") {",
+      "a = () => {\n".repeat(20000),
+    ]
+  ) {
+    assertEquals(
+      Array.isArray(scanTestStartupCode("jest.setup.ts", src)),
+      true,
+    );
   }
 });

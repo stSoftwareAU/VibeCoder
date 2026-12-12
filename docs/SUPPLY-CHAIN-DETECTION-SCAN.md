@@ -131,9 +131,13 @@ string-literal contents do not count; JS `${...}` and Python f-string
 `{...}` interpolations do, and a Python line is judged per `;`-separated
 statement. Start-up code is a Go `func init()` body in a
 `_test.go` file; Python module-level statements (including top-level
-`if` / `try` / `with` / `for` bodies, but not `def` / `class` bodies) in
-`conftest.py`, `test_*.py` or `*_test.py`; and the whole of a JS/TS test
-setup file. It is silent for the same calls inside test functions or
+`if` / `try` / `with` / `for` bodies and `class` bodies, which run at
+import, but not `def` bodies, even inside a class) in
+`conftest.py`, `test_*.py` or `*_test.py`; and the code of a JS/TS test
+setup file that runs when it loads (everything except function bodies that
+are only declared and never called there; a callback passed to another call,
+a function called on the spot, a default or `module.exports` function and a
+runner `setup` / `teardown` function do run). It is silent for the same calls inside test functions or
 fixtures, for `init()` in non-test files, and for a pure environment
 assignment such as `process.env.TZ = "UTC"`. The deterministic definition
 is [`worker/deno/lib/test_startup_code_scanner.ts`](../worker/deno/lib/test_startup_code_scanner.ts).

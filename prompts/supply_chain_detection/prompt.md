@@ -279,9 +279,17 @@ The rules below stop the scan from filing noise.
   - **Go** — the body of `func init()` in a `_test.go` file.
   - **Python** — module-level (import-time) statements in
     `conftest.py`, `test_*.py` or `*_test.py`, including the bodies of
-    top-level `if` / `try` / `with` / `for` blocks, but not the body of
-    a `def` or `class`.
-  - **JS/TS** — the whole of a test setup file (`setupTests`,
+    top-level `if` / `try` / `with` / `for` blocks and the body of a
+    `class` (it runs when the class statement runs), but not the body of
+    a `def` (including a `def` inside a class) until it is called.
+  - **JS/TS** — the code of a test setup file that runs when it loads,
+    which is everything except the body of a function that is only
+    declared (a function declaration, a method, a function or arrow
+    assigned to a name, or the callback of `test` / `it`) and is never
+    called at load time. A callback passed to another call (`.then`,
+    `forEach`, `beforeAll`), a function called on the spot, a default or
+    `module.exports` function and a runner `setup` / `teardown` /
+    `globalSetup` function do run at load. A test setup file is (`setupTests`,
     `setup-tests`, `jest.setup`, `jest-setup`, `jest.global-setup`,
     `vitest.setup`, `vitest-setup`, `global-setup`, `globalSetup`,
     `test-setup`, `test.setup`, or `test/setup.*` / `tests/setup.*`).

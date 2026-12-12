@@ -28,8 +28,9 @@
  *     written files are assembled from every new-side line the hunks show
  *     (added and context); the step is flagged when its `uses:` or `path:`
  *     rows are added, or when a written file it uploads comes from an added
- *     line. Lines outside the hunks are not seen, so a step or a write the
- *     diff does not show is not judged;
+ *     line. An inline `- run: env > f` row is read as its shell command, the
+ *     same as a `run: |` block line. Lines outside the hunks are not seen, so
+ *     a step or a write the diff does not show is not judged;
  * - a NEW test start-up file (`isTestStartupFile`) whose start-up code reads
  *   the environment or makes network calls. An edited test file is not
  *   judged by this rule: the rule is about new test files.
@@ -60,6 +61,7 @@ import {
   envDataUploadReason,
   secretWrittenFiles,
   TOJSON_SECRETS,
+  unquote,
 } from "./secret_exposure_text.ts";
 import {
   isTestStartupFile,
@@ -96,6 +98,7 @@ const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
 const HOST_SHAPE = /^[a-z0-9][a-z0-9.-]*$/;
 const YAML_PREFIX = /^\s*(?:-\s+)?/;
+const YAML_RUN_PREFIX = /^\s*(?:-\s+)?run:[ \t]*/;
 const YAML_KEY = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s|$)/;
 const SEGMENT_SPLIT = /[;&|(`]|\$\(/;
 const WORD_SPLIT = /\s+/;
@@ -167,6 +170,18 @@ function newSideRows(hunk: Hunk): Row[] {
     line: l.line,
     added: l.added,
   }));
+}
+
+/**
+ * Shell text of new-side rows for the shared shell helpers. An inline
+ * `- run: env > f` row carries its command after the YAML key, so the key is
+ * dropped (and a wholly quoted scalar unquoted); other rows are kept as is.
+ */
+function shellTextOf(rows: Row[]): string {
+  return rows.map((r) => {
+    const m = YAML_RUN_PREFIX.exec(r.text);
+    return m ? unquote(r.text.slice(m[0].length)) : r.text;
+  }).join("\n");
 }
 
 function snippet(text: string): string {
@@ -418,10 +433,9 @@ function scanWorkflowHunk(
   add: (line: number, problem: string, fix: string) => void,
 ) {
   const all = hunks.flatMap(newSideRows);
-  const textOf = (rows: Row[]) => rows.map((r) => r.text).join("\n");
-  const written = new Set(secretWrittenFiles(textOf(all), new Set()));
+  const written = new Set(secretWrittenFiles(shellTextOf(all), new Set()));
   const writtenByAdded = new Set(
-    secretWrittenFiles(textOf(all.filter((r) => r.added)), new Set()),
+    secretWrittenFiles(shellTextOf(all.filter((r) => r.added)), new Set()),
   );
   const moved = (row: Row) => removed.has(row.text.trim());
   for (const hunk of hunks) {
