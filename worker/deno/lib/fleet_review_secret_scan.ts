@@ -214,13 +214,19 @@ function trimQuotes(word: string): string {
   return word.slice(start, end);
 }
 
+/** An old-side row of a hunk: a context row or a removed one. */
+interface OldRow {
+  text: string;
+  removed: boolean;
+}
+
 /**
- * The trimmed text of every removed line, by file. `parseHunks` keeps only
- * new-side lines, so this walks the hunks itself, counting old and new rows
- * so a removed line that starts `--` is not read as a file header.
+ * The old-side rows of every hunk, by file. `parseHunks` keeps only new-side
+ * lines, so this walks the hunks itself, counting old and new rows so a
+ * removed line that starts `--` is not read as a file header.
  */
-function removedTextsByFile(diff: string): Map<string, Set<string>> {
-  const out = new Map<string, Set<string>>();
+function oldSideHunksByFile(diff: string): Map<string, OldRow[][]> {
+  const out = new Map<string, OldRow[][]>();
   const rows = diff.split("\n");
   let file = "";
   let i = 0;
@@ -244,6 +250,7 @@ function removedTextsByFile(diff: string): Map<string, Set<string>> {
     const tokens = row.slice(3).split(" ");
     let oldLeft = count(tokens[0]);
     let newLeft = count(tokens[1]);
+    const hunk: OldRow[] = [];
     while (i < rows.length && (oldLeft > 0 || newLeft > 0)) {
       const r = rows[i]!;
       const mark = r[0];
@@ -255,19 +262,47 @@ function removedTextsByFile(diff: string): Map<string, Set<string>> {
         newLeft--;
       } else if (mark === "-") {
         oldLeft--;
-        const set = out.get(file) ?? new Set<string>();
-        set.add(r.slice(1).trim());
-        out.set(file, set);
+        hunk.push({ text: r.slice(1), removed: true });
       } else if (mark === " " || r === "") {
         oldLeft--;
         newLeft--;
+        hunk.push({ text: r.slice(1), removed: false });
       } else {
         break;
       }
       i++;
     }
+    out.set(file, [...(out.get(file) ?? []), hunk]);
   }
   return out;
+}
+
+/** The trimmed text of every removed line in a file's old-side hunks. */
+function removedTexts(hunks: OldRow[][]): Set<string> {
+  return new Set(
+    hunks.flatMap((h) => h.filter((r) => r.removed).map((r) => r.text.trim())),
+  );
+}
+
+/**
+ * Whether a removed `environment:` key belonged to a job that survives: the
+ * nearest shallower row above it (its job) is kept, or is not in the hunk
+ * (fail closed). A job deleted whole, its own key row removed, loses nothing.
+ */
+function environmentRemovedFromKeptJob(hunks: OldRow[][]): boolean {
+  return hunks.some((hunk) =>
+    hunk.some((row, i) => {
+      if (!row.removed || !ENVIRONMENT_KEY.test(row.text.trim())) return false;
+      const indent = indentOf(row.text);
+      for (let j = i - 1; j >= 0; j--) {
+        const above = hunk[j]!;
+        const text = above.text.trim();
+        if (text === "" || text.startsWith("#")) continue;
+        if (indentOf(above.text) < indent) return !above.removed;
+      }
+      return true;
+    })
+  );
 }
 
 /** The inner text of every `${{ … }}` span on a line, to the next `}}`. */
@@ -517,9 +552,10 @@ function uploadFindings(
 
 function scanWorkflowHunk(
   hunks: Hunk[],
-  removed: ReadonlySet<string>,
+  oldHunks: OldRow[][],
   add: (line: number, problem: string, fix: string) => void,
 ) {
+  const removed = removedTexts(oldHunks);
   const all = hunks.flatMap(newSideRows);
   const before = writtenBeforeUploads(all);
   const moved = (row: Row) => removed.has(row.text.trim());
@@ -572,8 +608,7 @@ function scanWorkflowHunk(
   const envAdded = all.some((r) =>
     r.added && ENVIRONMENT_KEY.test(r.text.trim())
   );
-  const envRemoved = [...removed].some((t) => ENVIRONMENT_KEY.test(t));
-  if (envRemoved && !envAdded) {
+  if (environmentRemovedFromKeptJob(oldHunks) && !envAdded) {
     add(
       all[0]?.line ?? 1,
       `A deployment job's \`environment:\` was removed from a workflow, so its secrets are no longer held behind the Environment's branch and reviewer protection. This is ${RULE_REF}.`,
@@ -587,7 +622,7 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
   const hunks = parseHunks(diff);
   const collected: SecretExposureFinding[] = [];
   const seen = new Set<string>();
-  const removed = removedTextsByFile(diff);
+  const oldSide = oldSideHunksByFile(diff);
   const byFile = new Map<string, Hunk[]>();
   for (const h of hunks) {
     byFile.set(h.file, [...(byFile.get(h.file) ?? []), h]);
@@ -613,7 +648,7 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       continue;
     }
     if (WORKFLOW_PATH.test(file)) {
-      scanWorkflowHunk(fileHunks, removed.get(file) ?? new Set(), add);
+      scanWorkflowHunk(fileHunks, oldSide.get(file) ?? [], add);
     }
     if (fileHunks[0]!.isNew && isTestStartupFile(file)) {
       const rows = fileHunks.flatMap((h) => h.lines.filter((l) => l.added));

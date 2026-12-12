@@ -760,3 +760,12 @@ Deno.test("removing a deployment job's environment fires; keeping it is silent",
     `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,3 +1,3 @@\n   deploy:\n-    environment: production\n+    environment: prod\n     runs-on: ubuntu-latest\n`;
   expectSilent(renamedEnv);
 });
+
+Deno.test("deleting a whole deployment job is silent; its key alone from a kept job fires", () => {
+  const deletedJob =
+    `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,8 +1,4 @@\n jobs:\n-  deploy:\n-    environment: production\n-    runs-on: ubuntu-latest\n-    steps:\n   build:\n     runs-on: ubuntu-latest\n     steps:\n`;
+  expectSilent(deletedJob);
+  const keptJob =
+    `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,5 +1,4 @@\n jobs:\n   deploy:\n-    environment:\n-      name: production\n     runs-on: ubuntu-latest\n`;
+  expectFinding(keptJob, WF, 1, "environment:");
+});
