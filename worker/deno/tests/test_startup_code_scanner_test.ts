@@ -397,6 +397,10 @@ Deno.test("JS functions that are only declared are silent (deferred bodies)", ()
       "describe('x', () => {\n  it('y', () => { process.env.B; });\n});\n",
     "network helper":
       "async function ping() {\n  await fetch('https://a.example');\n}\n",
+    "uncalled function expression":
+      "const tz = function () {\n  return process.env.TZ;\n};\n",
+    "uncalled async function expression":
+      "const tz = async function () {\n  return process.env.TZ;\n};\n",
   };
   for (const [name, src] of Object.entries(silent)) {
     assertEquals(jsLines(src), [], name);
@@ -450,6 +454,22 @@ Deno.test("JS code that runs at load is flagged even inside a function", () => {
       "export async function setup() {\n  fetch('https://a.example');\n}\n",
       [2],
     ],
+    "function expression called by its binding": [
+      "const readTz = function () {\n  return process.env.TZ;\n};\nreadTz();\n",
+      [2],
+    ],
+    "named function expression called by its binding": [
+      "const readTz = function inner() {\n  return process.env.TZ;\n};\nreadTz();\n",
+      [2],
+    ],
+    "async function expression called by its binding": [
+      "const readTz = async function () {\n  return process.env.TZ;\n};\nreadTz();\n",
+      [2],
+    ],
+    "async arrow called by its binding": [
+      "const readTz = async () => {\n  return process.env.TZ;\n};\nreadTz();\n",
+      [2],
+    ],
   };
   for (const [name, [src, lines]] of Object.entries(fires)) {
     assertEquals(jsLines(src), lines, name);
@@ -465,9 +485,8 @@ Deno.test("JS deferral analysis stays linear on hostile input", () => {
       "a = () => {\n".repeat(20000),
     ]
   ) {
-    assertEquals(
-      Array.isArray(scanTestStartupCode("jest.setup.ts", src)),
-      true,
-    );
+    // No fixture reads the environment or calls the network, so any finding
+    // is a wrong one; the run finishing at all shows the pass stays linear.
+    assertEquals(scanTestStartupCode("jest.setup.ts", src), []);
   }
 });

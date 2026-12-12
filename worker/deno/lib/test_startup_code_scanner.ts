@@ -611,8 +611,11 @@ function deferredFunctions(masked: string): JsFunction[] {
     return word === "export";
   };
 
+  /** The binding a function expression is assigned to (`f = async ...`). */
   const assignedName = (headStart: number): string => {
-    const q = prevSignificant(masked, headStart);
+    let q = prevSignificant(masked, headStart);
+    const async = wordBefore(masked, q + 1);
+    if (async.word === "async") q = prevSignificant(masked, async.start);
     return masked[q] === "=" && masked[q + 1] !== ">"
       ? wordBefore(masked, q).word
       : "";
@@ -665,10 +668,14 @@ function deferredFunctions(masked: string): JsFunction[] {
         if (open >= 0) {
           const w = wordBefore(masked, open);
           const before = wordBefore(masked, w.start);
-          if (w.word === "function") head = w.start;
-          else if (before.word === "function" && w.word !== "") {
+          if (w.word === "function") {
+            head = w.start;
+            name = assignedName(head);
+          } else if (before.word === "function" && w.word !== "") {
+            // A named expression's own name is in scope only inside it, so
+            // load-time code calls it by the binding it is assigned to.
             head = before.start;
-            name = w.word;
+            name = assignedName(head) || w.word;
           } else if (w.word !== "" && !JS_CONTROL_WORDS.has(w.word)) {
             head = w.start;
             name = w.word;
