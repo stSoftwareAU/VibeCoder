@@ -114,6 +114,7 @@ import {
 } from "./gh_argv_canonical.ts";
 import { normaliseGhArgs } from "./gh_flag_parser.ts";
 import { inlineSafe } from "./review_checklists.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import {
   envDataUploadReason,
   secretWrittenFiles,
@@ -305,8 +306,12 @@ function shellTextOf(rows: Row[]): string {
   }).join("\n");
 }
 
+/**
+ * An added row quoted in a finding. Findings are posted in a GitHub review, so
+ * the row is redacted before it is flattened and truncated.
+ */
 function snippet(text: string): string {
-  return inlineSafe(text, 160);
+  return inlineSafe(redactSecrets(text), 160);
 }
 
 const isQuote = (c: string | undefined) => c === '"' || c === "'";
@@ -1219,9 +1224,9 @@ function scanWorkflowHunk(
       if (why !== null) {
         add(
           row.line,
-          `Secret written to repository or organisation scope in a workflow: ${why} (\`${
-            snippet(row.text)
-          }\`). This is ${RULE_REF}.`,
+          // The row is not quoted: a literal `--body` value or an inline
+          // token assignment on it is a credential no signature redacts.
+          `Secret written to repository or organisation scope in a workflow: ${why}. This is ${RULE_REF}.`,
           SCOPE_FIX,
         );
       }

