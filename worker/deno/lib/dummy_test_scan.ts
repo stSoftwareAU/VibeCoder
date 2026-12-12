@@ -313,6 +313,7 @@ function maskHunk(
   if (strayCloser(asCode) >= 0) {
     return { masked: maskSource("/*" + text, lang).slice(2), unsure: -1 };
   }
+  // SIMPLE-ON-PURPOSE: only a " * " first line marks an unplaceable comment — upgrade when a starless comment opened above a hunk yields a false finding
   const first = text.split("\n").find((l) => l.trim() !== "") ?? "";
   if (!/^\s*\*/.test(first)) return { masked: asCode, unsure: -1 };
   const close = text.indexOf("*/");
