@@ -230,6 +230,22 @@ Deno.test("a new JS setup file with only an uncalled helper is silent; a load-ti
   );
 });
 
+Deno.test("a new JS setup file's assigned function expression fires only when called at load", () => {
+  const path = "jest.setup.js";
+  const helper = [
+    "const readTz = function () {",
+    "  return process.env.TZ;",
+    "};",
+  ];
+  expectSilent(diffOf(path, helper, { isNew: true }));
+  expectFinding(
+    diffOf(path, [...helper, "readTz();"], { isNew: true }),
+    path,
+    2,
+    "start-up code reads the environment",
+  );
+});
+
 Deno.test("a new Go test file reading the environment in init fires", () => {
   const path = "pkg/x_test.go";
   expectFinding(
@@ -392,6 +408,53 @@ Deno.test("an unchanged upload of an unchanged secret file is not this diff's fi
     "           path: env.txt",
     "+      - run: make build",
   ]));
+});
+
+Deno.test("an added upload of a file a LATER unchanged step dumps the environment into is silent", () => {
+  // The upload runs first, so the harmless report.txt it ships never held
+  // the dump that a later step writes.
+  expectSilent(editOf([
+    "+      - uses: actions/upload-artifact@v4",
+    "+        with:",
+    "+          path: report.txt",
+    "       - run: env > report.txt",
+  ]));
+});
+
+Deno.test("an added upload is not judged by a same-named file another job wrote", () => {
+  // Each job has its own workspace, so the dump in `dump` never reaches the
+  // report.txt that `ship` uploads.
+  const jobs = (dumpJob: string[]) =>
+    editOf([
+      " jobs:",
+      ...dumpJob,
+      "   ship:",
+      "     runs-on: ubuntu-latest",
+      "     steps:",
+      "+      - run: echo built > report.txt",
+      "+      - uses: actions/upload-artifact@v4",
+      "+        with:",
+      "+          path: report.txt",
+    ]);
+  expectSilent(jobs([
+    "   dump:",
+    "     runs-on: ubuntu-latest",
+    "     steps:",
+    "       - run: env > report.txt",
+  ]));
+  // The same dump as an earlier step of the uploading job still fires.
+  const sameJob = editOf([
+    " jobs:",
+    "   ship:",
+    "     runs-on: ubuntu-latest",
+    "     steps:",
+    "       - run: env > report.txt",
+    "+      - uses: actions/upload-artifact@v4",
+    "+        with:",
+    "+          path: report.txt",
+  ]);
+  expectFinding(sameJob, WF, 8, "report.txt");
+  assertEquals(scanSecretExposure(sameJob).findings.length, 1);
 });
 
 // ---- hostile input: one per pattern, asserting the scan's output only ----

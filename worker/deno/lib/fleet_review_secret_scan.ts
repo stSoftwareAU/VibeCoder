@@ -104,6 +104,8 @@ const SEGMENT_SPLIT = /[;&|(`]|\$\(/;
 const WORD_SPLIT = /\s+/;
 const BLOCK_SCALAR = /^[|>][-+]?$/;
 const LIST_DASH = /^-\s+/;
+const LIST_ITEM = /^\s*-(?:\s|$)/;
+const NO_VARS: ReadonlySet<string> = new Set();
 const QUOTED_PATH_RISK = /\.github\/|test|spec|conftest|setup/i;
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "curl",
@@ -382,15 +384,83 @@ function logicalRows(
   return out;
 }
 
+/** Files that earlier steps wrote secret or environment data into. */
+interface WrittenBefore {
+  /** By any new-side row of those steps. */
+  all: ReadonlySet<string>;
+  /** By the added rows of those steps alone. */
+  added: ReadonlySet<string>;
+}
+
+const NOTHING_WRITTEN: WrittenBefore = { all: new Set(), added: new Set() };
+
+/**
+ * For each `upload-artifact` row (by line), the files that the EARLIER steps
+ * of the same steps list wrote secret or environment data into, as the native
+ * audit tracks them per job. A later step's write, or one in another job (its
+ * own workspace), does not count. A step is a list item and the deeper rows
+ * under it; a shallower key (`steps:`, a job name) ends the list. One pass.
+ */
+function writtenBeforeUploads(rows: Row[]): Map<number, WrittenBefore> {
+  type List = { indent: number; all: Set<string>; added: Set<string> };
+  const lists: List[] = [];
+  const out = new Map<number, WrittenBefore>();
+  let step: Row[] = [];
+  let stepList: List | null = null;
+  const closeStep = () => {
+    if (stepList !== null) {
+      const writes = (only: Row[]) =>
+        secretWrittenFiles(shellTextOf(only), NO_VARS);
+      for (const f of writes(step)) stepList.all.add(f);
+      for (const f of writes(step.filter((r) => r.added))) {
+        stepList.added.add(f);
+      }
+    }
+    step = [];
+    stepList = null;
+  };
+  for (const row of rows) {
+    const blank = row.text.trim() === "";
+    const indent = indentOf(row.text);
+    if (stepList !== null && (blank || indent > stepList.indent)) {
+      step.push(row);
+    } else if (!blank) {
+      closeStep();
+      const item = LIST_ITEM.test(row.text);
+      while (lists.length > 0) {
+        const top = lists[lists.length - 1]!;
+        if (top.indent < indent || (item && top.indent === indent)) break;
+        lists.pop();
+      }
+      if (item) {
+        if (lists[lists.length - 1]?.indent !== indent) {
+          lists.push({ indent, all: new Set(), added: new Set() });
+        }
+        stepList = lists[lists.length - 1]!;
+        step = [row];
+      }
+    }
+    if (UPLOAD_ARTIFACT.test(row.text)) {
+      out.set(
+        row.line,
+        stepList === null
+          ? NOTHING_WRITTEN
+          : { all: new Set(stepList.all), added: new Set(stepList.added) },
+      );
+    }
+  }
+  return out;
+}
+
 function uploadFindings(
   rows: Row[],
-  written: ReadonlySet<string>,
-  writtenByAdded: ReadonlySet<string>,
+  before: ReadonlyMap<number, WrittenBefore>,
   add: (line: number, problem: string, fix: string) => void,
 ) {
   for (let i = 0; i < rows.length; i++) {
     const uses = rows[i]!;
     if (!UPLOAD_ARTIFACT.test(uses.text)) continue;
+    const earlier = before.get(uses.line) ?? NOTHING_WRITTEN;
     const keyIndent = indentOf(
       uses.text.replace(YAML_PREFIX, (p) => " ".repeat(p.length)),
     );
@@ -410,9 +480,9 @@ function uploadFindings(
         stepAdded ||= next.added;
         pathText += `\n${next.text.trim().replace(LIST_DASH, "")}`;
       }
-      const reason = envDataUploadReason(pathText, written);
+      const reason = envDataUploadReason(pathText, earlier.all);
       const fresh = stepAdded ||
-        envDataUploadReason(pathText, writtenByAdded) !== null;
+        envDataUploadReason(pathText, earlier.added) !== null;
       if (reason !== null && fresh) {
         add(
           row.line,
@@ -433,10 +503,7 @@ function scanWorkflowHunk(
   add: (line: number, problem: string, fix: string) => void,
 ) {
   const all = hunks.flatMap(newSideRows);
-  const written = new Set(secretWrittenFiles(shellTextOf(all), new Set()));
-  const writtenByAdded = new Set(
-    secretWrittenFiles(shellTextOf(all.filter((r) => r.added)), new Set()),
-  );
+  const before = writtenBeforeUploads(all);
   const moved = (row: Row) => removed.has(row.text.trim());
   for (const hunk of hunks) {
     const rows = newSideRows(hunk);
@@ -482,7 +549,7 @@ function scanWorkflowHunk(
         );
       }
     }
-    uploadFindings(rows, written, writtenByAdded, add);
+    uploadFindings(rows, before, add);
   }
   const envAdded = all.some((r) =>
     r.added && ENVIRONMENT_KEY.test(r.text.trim())
