@@ -435,7 +435,9 @@ fields as follows:
   capability from the trusted VibeCoder guidance, that value also lists
   those checks, and when the repo has an `INTENT.md` that value also carries
   its base-ref section ("Owner's design intent"), and when the dummy-test scan found a mock-interaction
-  assertion or a test asserting nothing in view, it lists those too. They are the same checks the pre-PR verifier renders.
+  assertion, a test asserting nothing in view, or a line it would report that
+  may sit inside a block comment opened above the diff, it lists those too. They
+  are the same checks the pre-PR verifier renders.
   A pull request cannot replace them with a weaker copy. Pass the entry to `post.ts`
   verbatim: its `checklistState` (the load problem and the items owed a
   verdict) lets `post.ts` add a blocking finding itself for a file that could
