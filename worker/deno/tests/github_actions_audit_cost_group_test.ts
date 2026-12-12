@@ -47,7 +47,8 @@ async function section(heading: string): Promise<string> {
   const rest = text.slice(start + heading.length);
   let end = rest.length;
   for (const m of rest.matchAll(/\n(#+) /g)) {
-    if (m[1].length <= level.length) {
+    const hashes = m[1] ?? "";
+    if (hashes.length > 0 && hashes.length <= level.length) {
       end = m.index;
       break;
     }
