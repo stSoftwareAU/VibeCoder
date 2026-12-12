@@ -2,64 +2,60 @@
 
 ## Summary
 
-PR #5930 (merged) delivered the agent rules, check 27, the fleet-review scan
-and `SCD-TEST-STARTUP`, but left three detection gaps open. This PR closes
-them:
+PR #5930 (merged) delivered the agent rules, check 27, the fleet-review scan and
+`SCD-TEST-STARTUP`, but left three detection gaps open. This PR closes them:
 
 - fleet review missed network calls made through APIs it did not list;
 - the start-up scanner missed some code that runs at load;
-- moving a secret into repository or organisation scope, and adding a
-  deployment trigger on a non-default branch, had no detector.
+- moving a secret into repository or organisation scope, and adding a deployment
+  trigger on a non-default branch, had no detector.
 
-The independent review of this branch then found evasions and false positives
-in the new checks, and those are fixed here too. Closes #5863.
+The independent review of this branch then found evasions and false positives in
+the new checks, and those are fixed here too. Closes #5863.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner's rules (Issue #5863 Scope 1) need a deterministic detector for
-  each case, so the fleet reviewer blocks the bad form however the agent
-  behaved. The model reviewer remains a second line, not the only one.
+- The owner's rules (Issue #5863 Scope 1) need a deterministic detector for each
+  case, so the fleet reviewer blocks the bad form however the agent behaved. The
+  model reviewer remains a second line, not the only one.
 - `gh api` arguments are read through the existing `canonicaliseGhArgs` and
   `canonicaliseGhEndpoint` (`worker/deno/lib/gh_argv_canonical.ts`), not a
-  hand-rolled reader. Spellings such as `secret%73` and `actions//secrets`
-  then reach the same verdict as the canonical path.
+  hand-rolled reader. Spellings such as `secret%73` and `actions//secrets` then
+  reach the same verdict as the canonical path.
 
 ### Essential Design Decisions
 
-- The scan fails closed on what it cannot see. A list item naming a
-  non-default branch, whose parent key is outside the diff context in a
-  deployment workflow, is flagged. A URL row with no visible block-scalar
-  owner is read as shell. A direct REST call naming a secrets path is flagged
-  whatever its method.
+- The scan fails closed on what it cannot see. A list item naming a non-default
+  branch, whose parent key is outside the diff context in a deployment workflow,
+  is flagged. A URL row with no visible block-scalar owner is read as shell. A
+  direct REST call naming a secrets path is flagged whatever its method.
 - Repository and organisation secret scope covers Actions, Dependabot and
   Codespaces secrets under `repos/<owner>/<repo>/` or `orgs/<org>/`.
-  `user/codespaces/secrets` and `environments/<env>/secrets` are not
-  judged, so the default-branch Environment pattern of #5860 stays usable.
-- A row counts as moved only when a removed row had the same text and the
-  same key path. A `dev` branch moved from `pull_request` to `push` is a new
+  `user/codespaces/secrets` and `environments/<env>/secrets` are not judged, so
+  the default-branch Environment pattern of #5860 stays usable.
+- A row counts as moved only when a removed row had the same text and the same
+  key path. A `dev` branch moved from `pull_request` to `push` is a new
   deployment trigger.
 - The default branch is taken as `main` or `master` (marked
   `allow-hardcoded-branch`). A deployment workflow is one whose file name
-  matches deploy, release or publish, or whose hunks show an `environment:`
-  key.
+  matches deploy, release or publish, or whose hunks show an `environment:` key.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: `Intent revalidation: review — reviewed main@a3b4dd95e26f — since 2026-12-08T08:31:14Z (issue opened) — 2 overlapping, 0 cited by an owner, 1 delivered by this issue — INCOMPLETE: …`.
+- Intent revalidation:
+  `Intent revalidation: review — reviewed main@a3b4dd95e26f — since 2026-12-08T08:31:14Z (issue opened) — 2 overlapping, 0 cited by an owner, 1 delivered by this issue — INCOMPLETE: …`.
   Classification: **partially superseded**. `main@a3b4dd95e26f` (#5930)
-  delivered most of the issue, and this PR implements the remaining
-  detection gaps. #5921 and #5899 edit other sections of
-  `CODING-STANDARDS.md` and contradict nothing here. The INCOMPLETE items
-  (`_test.go`, `conftest.py`) are file-name patterns, not repository paths,
-  so there was no file to check.
-- `gh secret set --help` (gh on this host) lists the value flags
-  `-a/--app`, `-b/--body`, `-e/--env`, `-f/--env-file`, `-o/--org`,
-  `-r/--repos` and `-v/--visibility`. The earlier `--body-file` entry was
-  not a real flag.
-- The Spec and Standards reviewers first failed with HTTP 429 (Fable rate
-  limit) and were re-run on Opus.
+  delivered most of the issue, and this PR implements the remaining detection
+  gaps. #5921 and #5899 edit other sections of `CODING-STANDARDS.md` and
+  contradict nothing here. The INCOMPLETE items (`_test.go`, `conftest.py`) are
+  file-name patterns, not repository paths, so there was no file to check.
+- `gh secret set --help` (gh on this host) lists the value flags `-a/--app`,
+  `-b/--body`, `-e/--env`, `-f/--env-file`, `-o/--org`, `-r/--repos` and
+  `-v/--visibility`. The earlier `--body-file` entry was not a real flag.
+- The Spec and Standards reviewers first failed with HTTP 429 (Fable rate limit)
+  and were re-run on Opus.
 
 ## Evidence
 
@@ -79,40 +75,40 @@ flowchart LR
 
 - Security-fix regression proof: with the base branch's production files
   (`git checkout origin/main -- worker/deno/lib/fleet_review_secret_scan.ts worker/deno/lib/test_startup_code_scanner.ts`)
-  and this branch's tests, 27 tests fail (`FAILED | 94 passed | 27 failed`).
-  At the head all pass. The fixed tests include
+  and this branch's tests, 27 tests fail (`FAILED | 94 passed | 27 failed`). At
+  the head all pass. The fixed tests include
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a repository or organisation secret write fires; an environment-scoped one is silent`
   and
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a deployment workflow pushing on a non-default branch fires; main-only and non-deployment workflows are silent`.
 - Original trigger closed: a workflow edit that writes a repository or
   organisation secret, or adds a non-default-branch push to a deployment
-  workflow, is now a blocking finding. Both are read through gh's own
-  argument canonicalisation and YAML block, flow and quoted-key forms. The
-  spellings the review found (`secret%73`, `actions//secrets`, `on:` flow
-  mappings, multi-line flow sequences, a parent key outside the hunk, a
-  cross-key move) are each covered by a test. Input the scan cannot place
-  fails closed rather than passing.
-- Issue numbers cited: #5863 (Agent rules and audit checks from the
-  HashiCorp CI compromise (encoded secrets, test start-up code)), #5860
-  (Environments, a sibling in the set, already merged as `6e12a2379f`).
+  workflow, is now a blocking finding. Both are read through gh's own argument
+  canonicalisation and YAML block, flow and quoted-key forms. The spellings the
+  review found (`secret%73`, `actions//secrets`, `on:` flow mappings, multi-line
+  flow sequences, a parent key outside the hunk, a cross-key move) are each
+  covered by a test. Input the scan cannot place fails closed rather than
+  passing.
+- Issue numbers cited: #5863 (Agent rules and audit checks from the HashiCorp CI
+  compromise (encoded secrets, test start-up code)), #5860 (Environments, a
+  sibling in the set, already merged as `6e12a2379f`).
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — prints, encodes (base64, hex, reversal, splitting), uploads or
-  posts secrets or environment variables — evidence:
+- **met** — prints, encodes (base64, hex, reversal, splitting), uploads or posts
+  secrets or environment variables — evidence:
   `worker/deno/tests/secret_exfiltration_scanner_test.ts::scanSecretExfiltration - fold, od and slicing`
   (delivered by #5930) — reviewer: met
 - **met** — moves a secret out of a default-branch-only Environment into
-  repository or organisation scope, or removes `environment:` from a
-  deployment job — evidence:
+  repository or organisation scope, or removes `environment:` from a deployment
+  job — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a repository or organisation secret write fires; an environment-scoped one is silent`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::gh api secret writes are read through the canonical endpoint: escaped and doubled-slash spellings fire`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::removing a deployment job's environment fires; keeping it is silent`
   — reviewer: met
-- **met** — adds `toJSON(secrets)`, `secrets: inherit`, or a deployment
-  trigger on a non-default branch — evidence:
+- **met** — adds `toJSON(secrets)`, `secrets: inherit`, or a deployment trigger
+  on a non-default branch — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::secrets: inherit and toJSON(secrets) fire`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a deployment workflow pushing on a non-default branch fires; main-only and non-deployment workflows are silent`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::on: as a one-row flow mapping is judged from its push pair`
@@ -138,9 +134,9 @@ flowchart LR
   evidence:
   `worker/deno/tests/secret_exfiltration_scanner_test.ts::scanSecretExfiltration - GITHUB_ENV artefact upload`
   (delivered by #5930) — reviewer: met
-- **met** — any change under `.github/workflows/**` or `.github/actions/**`
-  that adds a secret read, an outbound network call to a non-package host,
-  or an artifact upload of environment data — evidence:
+- **met** — any change under `.github/workflows/**` or `.github/actions/**` that
+  adds a secret read, an outbound network call to a non-package host, or an
+  artifact upload of environment data — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a URL on a shell or script row fires unless every command on it is echo or printf`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::an unlisted interpreter API with a literal non-package URL fires; a package-host URL and a URL in a comment or name are silent`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::loopback is not outbound: localhost, 127.x and [::1] are silent; look-alike hosts fire`
@@ -154,8 +150,8 @@ flowchart LR
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::SCD-TEST-STARTUP is a high-severity catalogue row in the prompt and the design doc (Issue #5863)`
   — reviewer: met
 - **met** — Each rule above has a fixture-backed test (detection fires on the
-  bad form, silent on the good form), following the existing prompt test
-  pattern — evidence: the fire/silent tests named above, in
+  bad form, silent on the good form), following the existing prompt test pattern
+  — evidence: the fire/silent tests named above, in
   `worker/deno/tests/fleet_review_secret_scan_test.ts` and
   `worker/deno/tests/test_startup_code_scanner_test.ts` — reviewer: met
 - **met** — `CODING-STANDARDS.md` carries the agent rules and the relevant
@@ -163,18 +159,18 @@ flowchart LR
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::coding guidelines Non-negotiables and issue Workflow Files link to the standard (Issue #5863)`
   — reviewer: met
 - **unrequested** — the deployment-trigger and repository/organisation
-  secret-scope checks block in fleet review, beyond Scope 3's list —
-  reviewer: unrequested — reason: Scope 1 names both forms, and the "Done
-  when" needs a fire/silent detector for each rule. The fleet-review scan is
-  the existing place those detectors run.
+  secret-scope checks block in fleet review, beyond Scope 3's list — reviewer:
+  unrequested — reason: Scope 1 names both forms, and the "Done when" needs a
+  fire/silent detector for each rule. The fleet-review scan is the existing
+  place those detectors run.
 - **unrequested** — loopback hosts allowed, the echo/printf-only exemption and
   the widened `requests.<name>(` pattern — reviewer: unrequested — reason:
   loopback is not outbound, and the other two make the Scope 3 network rule
   accurate (fewer false blocks, fewer missed calls)
 - **unrequested** — the start-up scanner reads Python `def` headers and JS
   helpers reached by method call or reference, with matching prompt and
-  design-doc text — reviewer: unrequested — reason: these close missed cases
-  in the Scope 3/4 start-up rule; the reviewer traced them to the issue
+  design-doc text — reviewer: unrequested — reason: these close missed cases in
+  the Scope 3/4 start-up rule; the reviewer traced them to the issue
 
 ## Standards Review
 
@@ -183,17 +179,17 @@ flowchart LR
 - **violation** — Vet every regex on untrusted text: `REST_SECRETS_PATH`
   rescanned from every `http(s)://` (quadratic), with no hostile case —
   evidence: `worker/deno/lib/fleet_review_secret_scan.ts` — reason: fixed in
-  this diff (linear token walk; hostile cases `REST_SECRETS_PATH scheme run`
-  and `SECRETS_PATH segments`)
-- **violation** — `apiSecretWrite` re-implemented gh argument reading instead
-  of calling `canonicaliseGhArgs`, so `secret%73` and `actions//secrets`
-  writes passed — evidence: `worker/deno/lib/fleet_review_secret_scan.ts` —
-  reason: fixed in this diff
-- **violation** — gate over text: a branch item whose `push:` parent is
-  outside the hunk passed silently, and a test pinned that — evidence:
+  this diff (linear token walk; hostile cases `REST_SECRETS_PATH scheme run` and
+  `SECRETS_PATH segments`)
+- **violation** — `apiSecretWrite` re-implemented gh argument reading instead of
+  calling `canonicaliseGhArgs`, so `secret%73` and `actions//secrets` writes
+  passed — evidence: `worker/deno/lib/fleet_review_secret_scan.ts` — reason:
+  fixed in this diff
+- **violation** — gate over text: a branch item whose `push:` parent is outside
+  the hunk passed silently, and a test pinned that — evidence:
   `worker/deno/lib/fleet_review_secret_scan.ts`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts` — reason: fixed in
-  this diff (fails closed; the test now expects a finding)
+  `worker/deno/tests/fleet_review_secret_scan_test.ts` — reason: fixed in this
+  diff (fails closed; the test now expects a finding)
 - **violation** — gate over text: flow-mapping `on:`, quoted `"on":` and
   multi-line flow sequences were unread — evidence:
   `worker/deno/lib/fleet_review_secret_scan.ts` — reason: fixed in this diff
@@ -206,69 +202,69 @@ flowchart LR
   (block-scalar owner tracked per hunk)
 - **violation** — the docs claimed every repository/organisation secret write
   while the code checked only `actions/secrets` — evidence:
-  `CODING-STANDARDS.md`, `.claude/skills/review-fleet-prs/SKILL.md` —
-  reason: fixed in this diff (Dependabot and Codespaces paths added; prose
-  matches)
+  `CODING-STANDARDS.md`, `.claude/skills/review-fleet-prs/SKILL.md` — reason:
+  fixed in this diff (Dependabot and Codespaces paths added; prose matches)
 - **violation** — the URL clause in `CODING-STANDARDS.md` had no loopback
   exception, unlike its sibling clause — evidence: `CODING-STANDARDS.md` —
   reason: fixed in this diff
 - **violation** — no test reached the `environment:` half of the deployment
-  condition — evidence: `worker/deno/tests/fleet_review_secret_scan_test.ts`
-  — reason: fixed in this diff
-- **violation** — `SECRET_VALUE_FLAGS` listed a non-existent `--body-file`
-  and lacked the real value flags, and no test reached the skip — evidence:
+  condition — evidence: `worker/deno/tests/fleet_review_secret_scan_test.ts` —
+  reason: fixed in this diff
+- **violation** — `SECRET_VALUE_FLAGS` listed a non-existent `--body-file` and
+  lacked the real value flags, and no test reached the skip — evidence:
   `worker/deno/lib/fleet_review_secret_scan.ts` — reason: fixed in this diff
-  (flags from `gh secret set --help`; test `gh secret set reads its real
+  (flags from `gh secret set --help`; test
+  `gh secret set reads its real
   value flags`)
-- **clean** — Australian English; dummy and "how" tests (review-enforced):
-  every new test asserts findings or exact silence through the public scan;
-  check where you insert (review-enforced): nothing between a doc comment
-  and its item; hostile cases for `LOOPBACK_HOST`, `ITEM_MARK`, `DEPLOY_NAME`,
+- **clean** — Australian English; dummy and "how" tests (review-enforced): every
+  new test asserts findings or exact silence through the public scan; check
+  where you insert (review-enforced): nothing between a doc comment and its
+  item; hostile cases for `LOOPBACK_HOST`, `ITEM_MARK`, `DEPLOY_NAME`,
   `JS_IDENTIFIER` and `TRIGGER_KEY`; named test files exist; no stubs; no
   workflow file changed; no existing expectation from main removed
 
 ## Test Plan
 
-- Tests added in `worker/deno/tests/fleet_review_secret_scan_test.ts`. Each
-  test pairs a firing case with a silent one:
+- Tests added in `worker/deno/tests/fleet_review_secret_scan_test.ts`. Each test
+  pairs a firing case with a silent one:
   - secret scope: `gh secret set`, `gh api` in canonical, escaped and
-    doubled-slash spellings, Dependabot and Codespaces paths, and direct
-    REST calls;
-  - deployment triggers: block, inline, flow-mapping, quoted-`on`,
-    multi-line flow-sequence and list forms; a parent outside the hunk; a
-    cross-key move; the `environment:` half of the deployment condition;
-  - network: loopback, unlisted interpreter APIs, URL rows, and block
-    scalars under non-shell keys;
+    doubled-slash spellings, Dependabot and Codespaces paths, and direct REST
+    calls;
+  - deployment triggers: block, inline, flow-mapping, quoted-`on`, multi-line
+    flow-sequence and list forms; a parent outside the hunk; a cross-key move;
+    the `environment:` half of the deployment condition;
+  - network: loopback, unlisted interpreter APIs, URL rows, and block scalars
+    under non-shell keys;
   - hostile input: one hostile case per new or edited regex.
 - Tests added in `worker/deno/tests/test_startup_code_scanner_test.ts`:
   `Python def default arguments and decorators run at import time` and
   `JS helpers reached as a method or by reference run at load`.
 - Edited expectations, all in tests this branch added (none from main):
-  - `expectSilent(editOf(["+      - dev"], DEPLOY))` becomes a finding, as
-    the review required (fail closed), with `- main` in the same shape as
-    the silent control.
-  - The hostile `SECRET_WRITE gh api path` input
-    (`a/a/…/actions/secrets/X`) is not a `repos/`/`orgs/` path, so it now
-    expects silence. Real secret paths are covered by the gh api tests
-    above.
-  - The hostile `INTERPRETER_NETWORK requests call` input now ends on a
-    rejected character, so it expects silence.
+  - `expectSilent(editOf(["+      - dev"], DEPLOY))` becomes a finding, as the
+    review required (fail closed), with `- main` in the same shape as the silent
+    control.
+  - The hostile `SECRET_WRITE gh api path` input (`a/a/…/actions/secrets/X`) is
+    not a `repos/`/`orgs/` path, so it now expects silence. Real secret paths
+    are covered by the gh api tests above.
+  - The hostile `INTERPRETER_NETWORK requests call` input now ends on a rejected
+    character, so it expects silence.
 - Red-to-green: base production files with these tests gave
-  `FAILED | 94 passed | 27 failed`. At the head the four related test files
-  gave `ok | 152 passed | 0 failed`.
-- Full `./quality.sh < /dev/null` on the final code commit: `Result: PASSED
-  (with skipped checks)`. Config integration and checkov were skipped
-  because their tools are absent on this host.
-- Rules checked against this diff: the `CODING-STANDARDS.md` and
-  `SKILL.md` restatements of the scan were rewritten to give the same answer
-  as the module doc for loopback, echo/printf, secret paths and trigger
-  forms. No other restatement exists (`grep 'deterministic scan'`).
+  `FAILED | 94 passed | 27 failed`. At the head the four related test files gave
+  `ok | 152 passed | 0 failed`.
+- Full `./quality.sh < /dev/null` on the final code commit:
+  `Result: PASSED
+  (with skipped checks)`. Config integration and checkov were
+  skipped because their tools are absent on this host.
+- Rules checked against this diff: the `CODING-STANDARDS.md` and `SKILL.md`
+  restatements of the scan were rewritten to give the same answer as the module
+  doc for loopback, echo/printf, secret paths and trigger forms. No other
+  restatement exists (`grep 'deterministic scan'`).
 
 Not checked:
 
 - No live fleet PR review was run against a real diff.
-- GitHub's `branches` glob semantics are not emulated: the default branch
-  is matched by the exact names `main` and `master`.
-- The interpreter-API and direct-REST checks do not use the block-scalar
-  owner rule, so a `body: |` text naming `fetch(` or a secrets URL is still
-  flagged. This fails closed.
+- GitHub's `branches` glob semantics are not emulated: the default branch is
+  matched by the exact names `main` and `master`.
+- The interpreter-API and direct-REST checks do not use the block-scalar owner
+  rule, so a `body: |` text naming `fetch(` or a secrets URL is still flagged.
+  This fails closed.
