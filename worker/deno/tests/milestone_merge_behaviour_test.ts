@@ -192,7 +192,8 @@ function fakeGitHub(
       const comparison = compareRefs(
         topology,
         comparisonBase!,
-        comparisonHead!,
+        // Issue #5693: the merge-time recheck names the head by its SHA.
+        comparisonHead === HEAD_SHA ? PR_HEAD : comparisonHead!,
       );
       return Promise.resolve(`${comparison.behindBy}\n`);
     }

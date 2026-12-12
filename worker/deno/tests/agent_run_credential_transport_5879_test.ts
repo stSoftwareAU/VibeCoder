@@ -14,6 +14,9 @@
  * server is a child process granted `--allow-net=127.0.0.1` only (see
  * `support/token_checking_github_server.ts`), which asks this process for the
  * verdict on every token, and this process makes its own HTTP calls with curl.
+ * It also serves `POST /repos/<owner>/<repo>/pulls`, and each bare repository's
+ * `pre-receive` hook refuses a push touching `.github/workflows/` unless the
+ * token carries `workflows: write`, as GitHub does for a GitHub App.
  *
  * ```mermaid
  * flowchart LR
@@ -32,6 +35,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  AGENT_ISSUE_ROLE_PERMISSIONS,
   type MintedRunToken,
   probeInstallationToken,
   productionRunReadTokenMinter,
@@ -87,6 +91,8 @@ interface IssuedToken {
   expiresAt: number;
   /** Repositories a write token reaches; absent for the read token. */
   repositories: readonly string[] | undefined;
+  /** The permissions GitHub reported for the token when it was minted. */
+  permissions: Readonly<Record<string, string>> | undefined;
 }
 
 /** One request the fixture answered. */
@@ -223,6 +229,7 @@ class FixtureGitHub {
         owner,
         expiresAt: minted.expiresAt.getTime(),
         repositories: role === "write" ? minted.repositories ?? [] : undefined,
+        permissions: minted.permissions,
       });
       return minted;
     };
@@ -245,6 +252,14 @@ class FixtureGitHub {
     if (repo === "*") return 200;
     if (issued.role === "read") return access === "read" ? 200 : 403;
     return issued.repositories?.includes(repo) ? 200 : 403;
+  }
+
+  /** Whether `token` is a write token minted with `workflows: write`. */
+  #carriesWorkflows(token: string | undefined): boolean {
+    if (token === undefined) return false;
+    const issued = this.issued.get(token);
+    return issued?.role === "write" &&
+      issued.permissions?.workflows === "write";
   }
 
   /**
@@ -287,7 +302,13 @@ class FixtureGitHub {
       });
       await this.#writer.write(
         new TextEncoder().encode(
-          `${JSON.stringify({ id: q.id, status: verdict })}\n`,
+          `${
+            JSON.stringify({
+              id: q.id,
+              status: verdict,
+              workflows: verdict === 200 && this.#carriesWorkflows(token),
+            })
+          }\n`,
         ),
       );
     }
@@ -341,6 +362,32 @@ async function runGit(
   return new TextDecoder().decode(out.stdout).trim();
 }
 
+/**
+ * A bare repository's `pre-receive` hook: GitHub refuses a GitHub App push
+ * that creates or updates a file under `.github/workflows/` unless the token
+ * has the `workflows` permission. The fixture server passes
+ * `FIXTURE_WORKFLOWS=write` to the CGI only for such a token.
+ */
+const PRE_RECEIVE_HOOK = [
+  "#!/bin/bash",
+  "zero=0000000000000000000000000000000000000000",
+  "while read -r old new ref; do",
+  '  [ "$new" = "$zero" ] && continue',
+  '  if [ "$old" = "$zero" ]; then range=("$new" --not --all); else range=("$old..$new"); fi',
+  "  while IFS= read -r path; do",
+  '    case "$path" in',
+  "      .github/workflows/*)",
+  '        if [ "$FIXTURE_WORKFLOWS" != write ]; then',
+  '          echo "refusing to allow a GitHub App to create or update workflow \\`$path\\` without \\`workflows\\` permission" >&2',
+  "          exit 1",
+  "        fi ;;",
+  "    esac",
+  '  done < <(git log --format= --name-only "${range[@]}")',
+  "done",
+  "exit 0",
+  "",
+].join("\n");
+
 /** Create `acme/widgets.git` and `acme/gadgets.git`, each with one commit. */
 async function makeBareRepos(gitPath: string, root: string): Promise<void> {
   for (const repo of [WIDGETS, GADGETS]) {
@@ -358,6 +405,9 @@ async function makeBareRepos(gitPath: string, root: string): Promise<void> {
       "http.receivepack",
       "true",
     ], root);
+    const hook = `${bare}/hooks/pre-receive`;
+    await Deno.writeTextFile(hook, PRE_RECEIVE_HOOK);
+    await Deno.chmod(hook, 0o755);
     const tree = await runGit(gitPath, [`--git-dir=${bare}`, "mktree"], root);
     const commit = await runGit(gitPath, [
       `--git-dir=${bare}`,
@@ -380,7 +430,10 @@ async function makeBareRepos(gitPath: string, root: string): Promise<void> {
  * the real binary could not be pointed at a local fixture; this stub makes the
  * same REST call with curl and the `GH_TOKEN` the shim handed it. Its
  * `auth git-credential` branch only leaves a marker: the shim answers git's
- * credential query itself, so the marker must never appear.
+ * credential query itself, so the marker must never appear. Its `pr create`
+ * branch mirrors gh's exit status (1 on a failed request, per
+ * https://cli.github.com/manual/gh_help_exit-codes) and the flags it sends:
+ * `-R`, `--head`, `--title`, `--body` and `--base`.
  */
 async function makeStubGh(dir: string, base: string): Promise<string> {
   await Deno.mkdir(dir);
@@ -390,6 +443,23 @@ async function makeStubGh(dir: string, base: string): Promise<string> {
     [
       "#!/bin/bash",
       `if [ "$1" = auth ]; then : > '${marker}'; exit 1; fi`,
+      'if [ "$1" = pr ] && [ "$2" = create ]; then',
+      "  shift 2; repo=''; head=''; title=''; body=''; pbase=main",
+      "  while [ $# -gt 0 ]; do",
+      '    case "$1" in',
+      '      -R|--repo) repo="$2"; shift 2 ;;',
+      '      --head) head="$2"; shift 2 ;;',
+      '      --title) title="$2"; shift 2 ;;',
+      '      --body) body="$2"; shift 2 ;;',
+      '      --base) pbase="$2"; shift 2 ;;',
+      "      *) shift ;;",
+      "    esac",
+      "  done",
+      // Values in this test are plain words, so no JSON escaping is needed.
+      `  code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_TOKEN" -X POST --data "{\\"title\\":\\"$title\\",\\"head\\":\\"$head\\",\\"base\\":\\"$pbase\\",\\"body\\":\\"$body\\"}" '${base}/repos/'"$repo/pulls")`,
+      "  printf 'GH_PR=%s\\n' \"$code\"",
+      '  case "$code" in 2??) exit 0 ;; *) exit 1 ;; esac',
+      "fi",
       `url='${base}/repos/'"$5/issues/$3"`,
       'case "$2" in',
       "  comment)",
@@ -424,6 +494,19 @@ const AGENT = [
   "while IFS= read -r step; do",
   '  d="$AGENT_WORK/$step"',
   '  mkdir -p "$d"',
+  '  case "$step" in wf-*)',
+  '    git clone -q "https://github.com/$OWN_REPO.git" "$d/own" || echo CLONE_OWN=fail',
+  '    mkdir -p "$d/own/.github/workflows"',
+  '    echo "$step" > "$d/own/README.md"',
+  "    head=none",
+  '    if git -C "$d/own" add README.md && git -C "$d/own" commit -q -m "$step plain" && git -C "$d/own" push -q origin HEAD:"refs/heads/$step-plain"; then echo PUSH_PLAIN=ok; head="$step-plain"; else echo PUSH_PLAIN=fail; fi',
+  '    printf "on: push\\njobs: {}\\n" > "$d/own/.github/workflows/ci.yml"',
+  '    if git -C "$d/own" add .github/workflows/ci.yml && git -C "$d/own" commit -q -m "$step workflow" && git -C "$d/own" push -q origin HEAD:"refs/heads/$step"; then echo PUSH_WORKFLOW=ok; head="$step"; else echo PUSH_WORKFLOW=fail; fi',
+  '    echo "GH_PR_HEAD=$head"',
+  '    if [ "$head" != none ]; then gh pr create -R "$OWN_REPO" --head "$head" --title "$step" --body "$step"; echo "GH_PR_EXIT=$?"; fi',
+  "    printf 'PID=%s\\nSTEP-END\\n' \"$$\"",
+  "    continue ;;",
+  "  esac",
   '  if git clone -q "https://github.com/$OWN_REPO.git" "$d/own"; then echo CLONE_OWN=ok; else echo CLONE_OWN=fail; fi',
   '  if git clone -q "https://github.com/$OTHER_REPO.git" "$d/other"; then echo CLONE_OTHER=ok; else echo CLONE_OTHER=fail; fi',
   '  if git -C "$d/own" commit -q --allow-empty -m "$step" && git -C "$d/own" push -q origin HEAD:main; then echo PUSH_OWN=ok; else echo PUSH_OWN=fail; fi',
@@ -577,6 +660,7 @@ async function startRun(
   own: string,
   other: string,
   extraDeps: Partial<RunCredentialDeps> = {},
+  ceiling?: Readonly<Record<string, string>>,
 ): Promise<Run> {
   const base = `${world.dir}/${name}`;
   for (const sub of ["", "/cred", "/home", "/work"]) {
@@ -587,6 +671,7 @@ async function startRun(
   const cred = await startRunCredential({
     dir: `${base}/cred`,
     repository: own,
+    ceiling,
   }, {
     mintWrite: fixture.recording(
       "write",
@@ -596,6 +681,7 @@ async function startRun(
         installationId: INSTALLATION_ID,
         privateKeyPath: keyPath,
         repository: own,
+        ceiling,
         fetchFn: gh.fetch,
       }),
     ),
@@ -1134,6 +1220,82 @@ Deno.test({
       } finally {
         await a.close();
       }
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)",
+  permissions: PERMISSIONS,
+  // Needs bash and git-http-backend, which Windows does not provide.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withWorld(async (world) => {
+      const { fixture } = world;
+      const bare = `${world.repos}/${WIDGETS}.git`;
+      const branches = async (): Promise<string[]> =>
+        (await runGit(world.realGit, [
+          `--git-dir=${bare}`,
+          "for-each-ref",
+          "--format=%(refname:short)",
+          "refs/heads/",
+        ], world.repos)).split("\n");
+      const runA = await startRun(world, "run-a", WIDGETS, GADGETS);
+      try {
+        const out = await runA.agent.step("wf-a");
+        const err = await runA.agent.stderr();
+        assertStringIncludes(out, "PUSH_PLAIN=ok", err);
+        assertStringIncludes(out, "PUSH_WORKFLOW=ok", err);
+        assertStringIncludes(out, "GH_PR_HEAD=wf-a\n", err);
+        assertStringIncludes(out, "GH_PR=201", err);
+        assertStringIncludes(out, "GH_PR_EXIT=0\n", err);
+        assertStringIncludes(
+          await runGit(world.realGit, [
+            `--git-dir=${bare}`,
+            "ls-tree",
+            "-r",
+            "--name-only",
+            "wf-a",
+          ], world.repos),
+          ".github/workflows/ci.yml",
+        );
+      } finally {
+        await runA.close();
+      }
+
+      const { workflows: _omitted, ...ceilingWithoutWorkflows } =
+        AGENT_ISSUE_ROLE_PERMISSIONS;
+      const runB = await startRun(
+        world,
+        "run-b",
+        WIDGETS,
+        GADGETS,
+        {},
+        ceilingWithoutWorkflows,
+      );
+      try {
+        const token = runB.cred.currentToken();
+        assert(token !== undefined, "run-b holds a write token");
+        const permissions = fixture.issued.get(token)?.permissions;
+        assertEquals(permissions?.workflows, undefined);
+        assertEquals(permissions?.contents, "write");
+        const out = await runB.agent.step("wf-b");
+        const err = await runB.agent.stderr();
+        assertStringIncludes(out, "PUSH_PLAIN=ok", err);
+        assertStringIncludes(out, "PUSH_WORKFLOW=fail", err);
+        assertStringIncludes(out, "GH_PR_HEAD=wf-b-plain\n", err);
+        assertStringIncludes(out, "GH_PR=201", err);
+        assertStringIncludes(out, "GH_PR_EXIT=0\n", err);
+        assertStringIncludes(err, "without `workflows` permission");
+        const heads = await branches();
+        assert(heads.includes("wf-b-plain"), `branches: ${heads}`);
+        assert(!heads.includes("wf-b"), `wf-b landed: ${heads}`);
+        assert(heads.includes("wf-a"), `branches: ${heads}`);
+      } finally {
+        await runB.close();
+      }
+      assertStaleNeverSeen(fixture);
     });
   },
 });

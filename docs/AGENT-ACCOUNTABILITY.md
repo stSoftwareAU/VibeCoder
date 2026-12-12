@@ -669,6 +669,29 @@ collateral damage.
   (PAT) bound to a dedicated service account. The login is determined
   dynamically by `gh api user` against the configured `gh_config_dir`
   (see `docs/SWITCHING-IDENTITY.md`).
+- The coding agent's own GitHub credential is separate from that PAT on a
+  run with a single target repository (a claimed issue, or an idle-task
+  scan whose write allowlist holds exactly one repository) on a host with
+  a configured GitHub App (Issue #5879). Before launch the worker mints a
+  write token for that repository only and an installation-wide read-only
+  token from the organisation's GitHub App. The agent's `GH_TOKEN` and
+  git's credential helper use those, refreshed in place (see
+  `docs/THREAT-MODEL.md` R11 and `docs/CONTAINMENT.md`; implementation in
+  [`worker/deno/lib/agent_run_credential.ts`](../worker/deno/lib/agent_run_credential.ts)).
+  - Coordination with #5861 (replace bot PATs with GitHub Apps): retiring
+    the shared PAT does not change that agent path. What still reaches the
+    PAT: the staged `hosts.yml` in `GH_CONFIG_DIR`, which the agent can
+    still read from disk (R11); the worker's own `gh` calls and a run with
+    no single target repository, which use GitHub App installation tokens
+    but fall back to the ambient credential when minting fails
+    (`SECURITY.md`, "GitHub App Auth Fallback"); and a host with no
+    configured GitHub App, which uses the ambient credential throughout.
+  - CI credentials are separate from agent credentials. Actions secrets
+    such as the organisation-level `ACTIONS_PUSH` PAT are used by
+    workflows and never handed to the agent by this path. Not yet
+    migrated: #5861 (open) will replace them with GitHub App tokens, and
+    #5860 (open) will keep the App's key in a default-branch-only GitHub
+    Environment. Issue #5879 does not wait on either.
 - Within a single deployment, *all* workers share the one GitHub login.
   The hostname is appended to a worker unique id used for atomic-claim
   tie-breaking

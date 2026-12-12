@@ -1217,6 +1217,8 @@ function createGuardMock(
     if (joined.includes("default_branch")) {
       return Promise.resolve(defaultBranch);
     }
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.includes("pr merge")) {
       if (mergeResponse === null) {
         return Promise.reject(
@@ -1299,7 +1301,10 @@ Deno.test("direct_merge - prTargetsDefaultBranch errors when the default branch 
  * reports {@link FAKE_SHA} accordingly.
  */
 const allowGate: PreMergeGateFn = () =>
-  Promise.resolve({ ok: true, value: { allowed: true, headSha: FAKE_SHA } });
+  Promise.resolve({
+    ok: true,
+    value: { allowed: true, headSha: FAKE_SHA, baseRefName: "milestone/x" },
+  });
 
 /** A pre-merge gate that blocks with the given reason. */
 function blockGate(reason: PreMergeGateOutcome["reason"]): PreMergeGateFn {
