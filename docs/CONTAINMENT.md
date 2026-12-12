@@ -287,8 +287,13 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   configured GitHub App, a process that calls the real `gh` binary by absolute
   path with the stale environment token is not refreshed; it fails once that
   token expires rather than widening. On that run, a revoked token is found
-  only by the 5-minute check, so its calls fail with 401 for up to 5 minutes
-  until it is replaced; the agent's failed call is not retried. Live
+  by the 5-minute check, or sooner when git reports it: git's credential
+  `erase` makes the shim touch `gh-token-rejected` in the run's directory, and
+  the worker checks for that marker every 15 seconds and probes at once when
+  it is there. Only the probe's 401 mints replacements, through the bounded
+  retries. A `gh` call sends no `erase`, so on its own it waits for the
+  5-minute check. The agent's failed call is not retried, because re-running
+  it could repeat a write. Live
   verification against disposable GitHub repositories has not been done; the
   evidence is fixture tests. One of them
   (`worker/deno/tests/agent_run_credential_transport_5879_test.ts`) runs one
