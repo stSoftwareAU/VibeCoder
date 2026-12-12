@@ -2061,6 +2061,129 @@ Deno.test(
 );
 
 // ---------------------------------------------------------------------------
+// Native deploy-secret-environment pre-filer (Issue #5860)
+// ---------------------------------------------------------------------------
+
+/** A SHA-pinned `release.yml` publishing with a secret; optional environment. */
+function releaseWorkflow(withEnvironment: boolean) {
+  const rawText = [
+    "name: Release",
+    "on:",
+    "  push:",
+    "    branches: [main]",
+    "permissions:",
+    "  contents: read",
+    "jobs:",
+    "  publish:",
+    "    runs-on: ubuntu-latest",
+    ...(withEnvironment ? ["    environment: production"] : []),
+    "    steps:",
+    "      - run: npm publish",
+    "        env:",
+    "          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}",
+  ].join("\n");
+  const job: Record<string, unknown> = {
+    "runs-on": "ubuntu-latest",
+    ...(withEnvironment ? { environment: "production" } : {}),
+    steps: [
+      {
+        run: "npm publish",
+        env: { NODE_AUTH_TOKEN: "${{ secrets.NPM_TOKEN }}" },
+      },
+    ],
+  };
+  return {
+    path: ".github/workflows/release.yml",
+    rawText,
+    parsed: {
+      name: "Release",
+      on: { push: { branches: ["main"] } },
+      permissions: { contents: "read" },
+      jobs: { publish: job },
+    },
+    kind: "workflow" as const,
+  };
+}
+
+Deno.test(
+  "runTask - deploy-secret-environment pre-filer files a deploy job with no environment",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [960],
+      knownOpen: [],
+      issueCreateNumbers: [960],
+    });
+    let scanReceived: { knownOpen: string[] } | undefined;
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([releaseWorkflow(false)]),
+      runScanFn: (opts) => {
+        scanReceived = { knownOpen: [...opts.knownOpenFindingIds] };
+        return Promise.resolve({ ok: true, value: true });
+      },
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    const deployCreates = creates.filter((c) =>
+      c.body.includes("BP-DEPLOY-SECRET-ENV-release")
+    );
+    assertEquals(deployCreates.length, 1);
+    const c = deployCreates[0]!;
+    assertStringIncludes(
+      c.body,
+      "<!-- finding-id: BP-DEPLOY-SECRET-ENV-release -->",
+    );
+    assert(c.labels.includes(GITHUB_ACTIONS_AUDIT_LABEL));
+    assert(c.labels.includes("severity:high"));
+    assert(scanReceived !== undefined);
+    assert(scanReceived!.knownOpen.includes("BP-DEPLOY-SECRET-ENV-release"));
+  },
+);
+
+Deno.test(
+  "runTask - deploy-secret-environment pre-filer files nothing when the job names environment: production",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [],
+      knownOpen: [],
+      issueCreateNumbers: [],
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([releaseWorkflow(true)]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assert(!creates.some((c) => c.body.includes("BP-DEPLOY-SECRET-ENV")));
+  },
+);
+
+// ---------------------------------------------------------------------------
 // Native milestone-branch-filter pre-filer (Issue #3360)
 // ---------------------------------------------------------------------------
 

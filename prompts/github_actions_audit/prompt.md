@@ -214,7 +214,7 @@ no quoted row is not filed.
 6. **Honour the dedup lists.** Drop any candidate whose stable id matches
    the suppressed list or the known-open list. If both are `(none)` this
    is a no-op.
-7. **Working across a long run.** A whole-repo sweep of 41 checks over
+7. **Working across a long run.** A whole-repo sweep of 42 checks over
    every workflow yields more evidence than one context window holds, and
    that window is **compacted** rather than exhausted — you keep going
    after older detail has been summarised away. So **never wrap up the
@@ -262,7 +262,7 @@ Only 6 findings are ever filed (Phase 3), so an unbounded sweep whose
 surplus is then discarded is wasted work. Run the catalogue in band
 order and stop generating new candidates once the cap is reachable:
 
-1. **`severity:high` checks first** — 10, 22, 26, 27, 29a, 31, 32, plus
+1. **`severity:high` checks first** — 10, 22, 26, 27, 29a, 31, 32, 42, plus
    the high bands of 23, 24, 25, 35 and 36.
 2. **Then the `severity:medium` checks** — 1, 2, 3, 4, 5, 6, 7, 9, 11,
    12, 13, 14, 15, 16, 17, 28, 33, 34, 35, 36, plus the medium bands of
@@ -1193,6 +1193,39 @@ finding.
     shape. **Stable id** `BP-CI-COST-41-<12 hex>` from `(check, sorted
     workflow paths)`.
 
+### Deployment secrets locked to the default branch
+
+42. **Deploy secrets not locked to the default branch.** `severity:high`.
+    Flag a workflow when either holds:
+    - a `deploy`-category job (per the Definitions) reads a
+      non-`GITHUB_TOKEN` secret (`${{ secrets.NAME }}` at job or step
+      level) without `environment: production` — the fleet's
+      default-branch-only Environment, created by repository-settings
+      hardening; or
+    - the workflow triggers on `push` with no `branches:` filter and reads
+      a non-`GITHUB_TOKEN` secret anywhere.
+
+    **Why.** In the HashiCorp `probe-*` branch attack (December 2026) a
+    workflow on any pushed branch read repository-level secrets, so anyone
+    able to push a branch could exfiltrate every deployment credential. An
+    Environment limited to the default branch makes GitHub refuse its
+    secrets to every other branch.
+
+    **The decidable core is pre-filed natively.** The
+    `deploy_secret_environment_scanner.ts` pre-filer already files both
+    shapes deterministically before this run, with their ids in the
+    known-open list, so do not re-file them. Spend this check only on
+    variants the native single-file scan cannot see.
+
+    **Suggested fix.** Add `environment: production` to the deploy job,
+    move the secret into that Environment and delete the repository-level
+    copy, and add a `branches:` filter (the default branch) to `on: push`.
+
+    **Stable id.** `BP-DEPLOY-SECRET-ENV-<workflow-basename>`, matching the
+    native pre-filer so the two never double-file. One finding per workflow
+    file: list every offending job and the unfiltered `push` trigger in the
+    one issue body.
+
 <examples>
 
 These are worked verdicts on the boundaries the catalogue leans on
@@ -1372,7 +1405,10 @@ Apply these rules in order to every candidate from Phase 2:
   a same-repo guard; PWN-request chain (26); secret exfiltration (27);
   AI coding-action debug flag leaking secrets (29 high band);
   untrusted `github.event.*` reaching an AI agent prompt (31); the
-  end-to-end GitLost agentic-injection + public-exfil chain (32).
+  end-to-end GitLost agentic-injection + public-exfil chain (32);
+  a deploy job reading a secret outside the default-branch-only
+  Environment, or an unfiltered `on: push` in a workflow reading a secret
+  (42).
 - **`severity:medium`** — a hardening gap not directly exploitable:
   missing `permissions:`/`timeout-minutes`, EOL runtime, stale action
   major, missing concurrency, a privileged trigger without a
@@ -1428,6 +1464,8 @@ bucket:
 - `BP-DEPRECATED-RUNTIME-<owner>-<action>` (check 34)
 - `BP-CONTAINER-PIN-<image-slug>` (check 35)
 - `BP-CONTAINER-STALE-<image-slug>` (check 36)
+- `BP-DEPLOY-SECRET-ENV-<workflow-basename>` (check 42 — one per file,
+  matches the `deploy_secret_environment_scanner.ts` pre-filer)
 - `BP-CI-COST-<check>-<12 hex>` (checks 37–41) — the hex from
   `(check, sorted workflow paths)`
 
