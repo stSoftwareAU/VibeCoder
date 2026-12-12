@@ -8,8 +8,8 @@ validated. This PR closes both and records which delivery paths were checked.
 - **Base freshness at merge time.** Just before `gh pr merge`, `directMergePr`
   (`worker/deno/lib/direct_merge.ts`) compares the base with the gated head SHA
   through the existing `readCompareBehindBy`.
-  - If the head is behind the base, the PR is deferred as `behind_target` and
-    no merge call is made.
+  - If the head is behind the base, the PR is deferred as `behind_target` and no
+    merge call is made.
   - An empty or failed comparison refuses the merge and quotes the cause.
   - So does an allowed gate result that names no base.
 - **Approval freshness on the approved-default-branch path (Issue #1082).** The
@@ -24,21 +24,21 @@ validated. This PR closes both and records which delivery paths were checked.
   - A compare answer that is unreadable or malformed refuses the merge, naming
     the cause.
 
-`docs/MERGE.md` lists the paths checked and the residual GitHub limitations.
-One gap remains: native auto-merge on a non-strict default branch whose
-protection the fleet did not write. Part of #5693.
+`docs/MERGE.md` lists the paths checked and the residual GitHub limitations. One
+gap remains: native auto-merge on a non-strict default branch whose protection
+the fleet did not write. Part of #5693.
 
 ## Spec
 
 ### Intent and Rationale
 
 - `--match-head-commit` pins the head but not the base, and an approval was not
-  tied to any commit. Either gap let GitHub land content no check or review
-  had seen.
-- When the head is level with the base tip, the base is an ancestor of the
-  head. So the squash or merge-commit result has the head's tree, the one CI
-  ran on. The merge commit SHA differs; the tree does not. One compare call
-  per merge re-establishes this, with no CI re-run.
+  tied to any commit. Either gap let GitHub land content no check or review had
+  seen.
+- When the head is level with the base tip, the base is an ancestor of the head.
+  So the squash or merge-commit result has the head's tree, the one CI ran on.
+  The merge commit SHA differs; the tree does not. One compare call per merge
+  re-establishes this, with no CI re-run.
 
 ### Essential Design Decisions
 
@@ -107,28 +107,30 @@ Issue numbers cited:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Trace direct merge, GitHub auto-merge, milestone rollup,
-  sync/repair and retry paths. Verify required quality and review evidence
-  corresponds to the proposed merge result against current target; if already
-  enforced, document proof and pin regression tests rather than duplicate
-  gates. — evidence: `docs/MERGE.md` (Merge-result freshness, Paths checked),
+- **met** — Trace direct merge, GitHub auto-merge, milestone rollup, sync/repair
+  and retry paths. Verify required quality and review evidence corresponds to
+  the proposed merge result against current target; if already enforced,
+  document proof and pin regression tests rather than duplicate gates. —
+  evidence: `docs/MERGE.md` (Merge-result freshness, Paths checked),
   `worker/deno/tests/merge_result_freshness_5693_test.ts`, existing
   `worker/deno/tests/pr_auto_merge_test.ts`,
   `worker/deno/tests/pr_auto_merge_merge_queue_test.ts`,
   `worker/deno/tests/repo_rulesets_test.ts` — reviewer: partial — reason: the
-  reviewer said the retry path is documented only. Two tests drive it: "freshness
+  reviewer said the retry path is documented only. Two tests drive it:
+  "freshness
   - stale review after repair…" calls `directMergePr` again after the
-  `default_branch_unapproved` deferral and merges, and "freshness - concurrent
-  merges…" defers the second PR once the first advances the base.
-- **met** — On material head/base changes invalidate stale relevant evidence
-  and revalidate through existing required checks or native merge queue/strict
+    `default_branch_unapproved` deferral and merges, and "freshness - concurrent
+    merges…" defers the second PR once the first advances the base.
+- **met** — On material head/base changes invalidate stale relevant evidence and
+  revalidate through existing required checks or native merge queue/strict
   up-to-date protection where supported. Ensure no race permits unvalidated
   content delivery; distinguish merge result tree from merge commit SHA and
   support existing squash/merge policies. Never bypass branch protection. —
   evidence: `worker/deno/lib/direct_merge.ts`,
   `worker/deno/lib/default_branch_approval.ts`,
   `worker/deno/tests/merge_result_freshness_5693_test.ts::freshness - target
-  advancing after green CI defers behind_target with no merge` — reviewer: met
+  advancing after green CI defers behind_target with no merge`
+  — reviewer: met
 - **met** — Deterministic fixture tests for target advancing after green CI,
   concurrent merges, stale review/check after repair, rollup with integration
   check, and unchanged result reusing valid evidence. Any uncovered path fixed
@@ -137,27 +139,27 @@ Issue numbers cited:
   concurrent-merge, stale-review, stale-check, real-gate rollup and
   unchanged-result tests) — reviewer: met
 - **partial** — Keep sync-back inexpensive: no full CI for each unchanged sync,
-  no redundant runs on identical validated content/configuration, no
-  unnecessary human approval, no force-push. Required full combined-result
-  validation before default delivery. Report actual paths checked and residual
-  GitHub limitations. — evidence: `docs/MERGE.md` (Paths checked, Residual
-  GitHub limitations),
+  no redundant runs on identical validated content/configuration, no unnecessary
+  human approval, no force-push. Required full combined-result validation before
+  default delivery. Report actual paths checked and residual GitHub limitations.
+  — evidence: `docs/MERGE.md` (Paths checked, Residual GitHub limitations),
   `worker/deno/tests/merge_result_freshness_5693_test.ts::carry-over - a clean
-  base sync keeps the approval (no new human review)` — reviewer: partial —
-  reason: external: on a default branch whose required checks are not strict
-  and that the fleet did not protect, GitHub's native auto-merge can land a head
-  behind the base. The worker does not change protection it did not write, so
-  the repository owner must enable "require branches to be up to date" or a
-  merge queue on that branch. The fleet's own default-branch ruleset is already
-  strict (`buildDefaultBranchRulesetBody`).
+  base sync keeps the approval (no new human review)`
+  — reviewer: partial — reason: external: on a default branch whose required
+  checks are not strict and that the fleet did not protect, GitHub's native
+  auto-merge can land a head behind the base. The worker does not change
+  protection it did not write, so the repository owner must enable "require
+  branches to be up to date" or a merge queue on that branch. The fleet's own
+  default-branch ruleset is already strict (`buildDefaultBranchRulesetBody`).
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — a malformed compare answer was held as "awaiting approval",
-  which lost the cause — evidence: `worker/deno/lib/default_branch_approval.ts` —
-  reason: fixed in this diff (it now throws, naming the field; tests "carry-over
+  which lost the cause — evidence: `worker/deno/lib/default_branch_approval.ts`
+  — reason: fixed in this diff (it now throws, naming the field; tests
+  "carry-over
   - a compare answer with no merge base…" and "…a compare file with no sha…")
 - **violation** — some carry-over branch outcomes had no test (shared merge
   base, rewritten base history, renames, the cap) — evidence:
@@ -197,9 +199,9 @@ Issue numbers cited:
 
 ## Test Plan
 
-- `worker/deno/tests/merge_result_freshness_5693_test.ts` has 24 tests. The
-  fake answers compare calls from an in-memory model, and it refuses a merge
-  pinned to the wrong head.
+- `worker/deno/tests/merge_result_freshness_5693_test.ts` has 24 tests. The fake
+  answers compare calls from an in-memory model, and it refuses a merge pinned
+  to the wrong head.
   - Red against the unfixed code:
     - The base-recheck tests (target advancing, concurrent merges, unreadable
       evidence, missing base, rollup) failed against `0bb07e173`'s
@@ -240,8 +242,8 @@ Issue numbers cited:
   - `worker/deno/tests/sync_points_test.ts`
 - The 13 direct-merge, auto-merge and approval suites passed on the final code
   head (359 passed, 0 failed).
-- `./quality.sh` passed on `bbddf3c0b4` (1182 s). Config integration and
-  checkov were skipped: no `.config.json`, and no checkov on PATH.
+- `./quality.sh` passed on `bbddf3c0b4` (1182 s). Config integration and checkov
+  were skipped: no `.config.json`, and no checkov on PATH.
 
 Not checked:
 
