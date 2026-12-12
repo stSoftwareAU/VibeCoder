@@ -20,6 +20,10 @@
  *     directory's root, and paths outside every mount source, are shown not
  *     to be given to it, and the plan passes no `GITHUB_APP_*` `--env`. R11
  *     records that. Not checked on deployed hosts.
+ *   - Every runtime and provider (#5879): the launch plan is built for every
+ *     registered runtime and provider. Each keeps the gh and provider
+ *     credential mounts read-only, mounts no App key at the credential root
+ *     and passes no `GITHUB_APP_*` `--env`. No container is started.
  *
  * OPTIONAL LIVE TEST (not enforced in CI)
  *   - That the `agent` account, which runs untrusted repository commands,
@@ -65,7 +69,19 @@ import {
   buildContainerLaunchPlan,
   containerTargetPaths,
 } from "../lib/container_launch.ts";
-import { launchInputs, MANIFEST } from "./support/container_launch_fixture.ts";
+import {
+  descriptorFor,
+  launchInputs,
+  MANIFEST,
+} from "./support/container_launch_fixture.ts";
+import {
+  CONTAINER_RUNTIMES,
+  type ContainerRuntimeKind,
+} from "../lib/container_runtime.ts";
+import {
+  agentProviderIds,
+  resolveAgentProvider,
+} from "../lib/agent_provider.ts";
 import { readRepoDoc, section } from "./support/markdown_docs.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
 import { WORKER_ONLY_SECRET_ENV_VARS } from "../lib/agent_env.ts";
@@ -399,6 +415,62 @@ Deno.test("Issue #5849: the threat model records whether the launch plan gives t
     );
   } finally {
     await Deno.remove(fixture.root, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env", () => {
+  // The plan builder reads no files, so plain paths are enough here.
+  const credentialsDir = "/home/operator/.vibe-coder/credentials";
+  const keyPath = `${credentialsDir}/github-app.pem`;
+  const appEnvNames = WORKER_ONLY_SECRET_ENV_VARS.filter((name) =>
+    name.startsWith("GITHUB_APP_")
+  );
+  assert(appEnvNames.length > 0, "the worker-only list must name App vars");
+  const kinds = Object.keys(CONTAINER_RUNTIMES) as ContainerRuntimeKind[];
+  // Positive controls: the live registries are walked, not a retyped list.
+  assertEquals([...kinds].sort(), ["apple-container", "docker", "podman"]);
+  const providerIds = agentProviderIds();
+  assert(providerIds.length > 1, "more than one provider must be registered");
+
+  for (const kind of kinds) {
+    for (const id of providerIds) {
+      const provider = resolveAgentProvider(id);
+      const label = `${kind} / ${id}`;
+      const plan = buildContainerLaunchPlan({
+        ...launchInputs(credentialsDir),
+        descriptor: descriptorFor(kind),
+        agentProviders: [provider],
+      });
+      const hostMounts = plan.mounts.filter((mount) => !mount.volume);
+
+      // Still functions: git and gh read the staged credential from the gh
+      // sub-directory, and the provider reads its own sub-directory.
+      for (
+        const subdir of [GH_CREDENTIAL_SUBDIR, provider.credentials.subdir]
+      ) {
+        const mount = hostMounts.find((candidate) =>
+          candidate.source === `${credentialsDir}/${subdir}`
+        );
+        assert(mount, `${label}: ${subdir} credentials must be mounted`);
+        assertEquals(mount.readOnly, true, `${label}: ${subdir} read-only`);
+      }
+      // A key at the credential directory's root reaches no mount.
+      for (const mount of hostMounts) {
+        assert(
+          !covers(mount.source, keyPath),
+          `${label}: mount source ${mount.source} covers the App key`,
+        );
+      }
+      // No GitHub App variable is passed, bare or with a value.
+      for (const arg of plan.runArgs) {
+        assert(
+          !appEnvNames.some((name) =>
+            arg === name || arg.startsWith(`${name}=`)
+          ),
+          `${label}: run argument ${arg} passes a GitHub App variable`,
+        );
+      }
+    }
   }
 });
 
