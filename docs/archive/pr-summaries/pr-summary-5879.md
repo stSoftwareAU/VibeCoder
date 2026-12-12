@@ -192,8 +192,22 @@ sequenceDiagram
   from `worker/deno` at 8e5619ba4: 4 passed, 0 failed.
 - `deno task test:unit tests/threat_model_docs_test.ts tests/agent_write_ceiling_5879_docs_test.ts`
   after the docs edit: 15 passed, 0 failed.
-- `./quality.sh < /dev/null` at the head: see the commit that adds this
-  summary.
+- `./quality.sh < /dev/null` at 013a68603 did not finish. It was run twice,
+  bounded at 900 s and then 1500 s on a shared host (load average about 6 on
+  7 cores), and both runs were stopped by the bound. Every stage that reported
+  passed: the guard and hygiene checks, completeness checks, source targets,
+  mermaid, markdownlint, semgrep, gitleaks and the release-tag ruleset. Config
+  integration and checkov were skipped because their tools are not installed.
+  The Deno fmt, lint, type-check and test stages had not reported when the
+  bound stopped it. Run by hand from `worker/deno`: `deno fmt --check` (4140
+  files) and `deno lint` (4102 files) were clean, and `deno check` passed on
+  both changed test files.
+  <!-- vibe-quality-gate-skipped reason="the full gate ran twice, bounded at 900 s and 1500 s, without its Deno test stage finishing; the targeted tests, fmt, lint and type check passed" -->
+
+## Merge verification
+
+- Pending: the full `./quality.sh` test stage, run by the worker before the
+  pull request is raised, and CI on the head.
 
 Not done or not checked: the `partial` and `missing` entries above. CI on the
 head was not observed.
