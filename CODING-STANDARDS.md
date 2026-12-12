@@ -2065,10 +2065,15 @@ does not depend on the agent noticing:
   `GITHUB_TOKEN`); a network command (`curl`, `wget`, `nc`, `iwr` and the like)
   or interpreter network API to a host outside the package hosts of
   `egress_allowlist.ts` (loopback aside), or to an unreadable host (no literal
-  host fails closed); a code line naming an `http(s)://` URL to a non-package host; in a
-  deployment workflow (`.github/workflows/**`), a `push` trigger on a branch
-  other than `main` or `master`; a `gh secret set` or `gh api` write to
-  repository or organisation secret scope; or an `actions/upload-artifact` of
+  host fails closed); a shell or script line (`run:`, `script:` or a block line)
+  naming an `http(s)://` URL to a non-package host, unless every command on it
+  is `echo` or `printf`; in a deployment workflow (one whose file name matches
+  deploy, release or publish, or whose hunks show an `environment:` key), a
+  `push` trigger on a branch other than `main` or `master`, or a `push` trigger
+  as a list item (`- push`); a `gh secret set` or `gh api` write to repository
+  or organisation secret scope, or a direct REST call to the `actions/secrets`
+  endpoint (`--user` secrets are not judged); or an
+  `actions/upload-artifact` of
   `$GITHUB_ENV` or of a file the diff shows a step writing secrets or an
   environment dump into. It also blocks a new test start-up file matching the
   patterns in `test_startup_code_scanner.ts`.

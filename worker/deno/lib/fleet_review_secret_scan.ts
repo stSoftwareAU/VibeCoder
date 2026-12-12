@@ -16,10 +16,12 @@
  *   - an outbound network call whose URL hosts are not all package hosts (a
  *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
  *     runner and is allowed), or whose host cannot be read (fail closed). A
- *     network command word (below)
- *     or an interpreter network API (`INTERPRETER_NETWORK`) is judged; so is
- *     any code row that names an `http(s)://` URL, whatever it calls. Comments
- *     and metadata values (`name:`, `uses:` …) are not code. The command words are
+ *     network command word (below) or an interpreter network API
+ *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
+ *     with no YAML key, or whose key is `run` or `script`) that names an
+ *     `http(s)://` URL, whatever it calls, unless every command on it is `echo`
+ *     or `printf`. Comments and value rows (`name:`, `uses:`, `url:` under
+ *     `environment:`, `env:` values …) are not shell code. The command words are
  *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
  *     `nc`, `ncat` and `netcat`, recognised only as the command word of a
  *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
@@ -28,22 +30,29 @@
  *     `zsh`, `pwsh` and `powershell` (each optionally followed by its `-c` /
  *     `-Command` flag). Leading and trailing quotes are stripped from each
  *     word, so `bash -c "curl https://evil.example"` is read as a `curl`;
- *   - in a deployment workflow under `.github/workflows/` only (one whose
- *     rows show an `environment:` key, or whose file name matches deploy,
- *     release or publish), an added `push` trigger that names a branch other
- *     than `main` or `master` (inline, as items under `branches:`, or as a
- *     one-row flow mapping such as `push: { branches: [dev] }`; quotes
- *     stripped), that carries `branches-ignore:`, or that shows neither
- *     `branches:` nor `tags:` (a `push` whose children run past the hunk is
- *     flagged, fail closed). The default branch is `main` or `master`. Rows
- *     are walked by indentation; a row whose `on:` → `push:` ancestry the hunk
- *     does not show is not judged;
+ *   - in a deployment workflow under `.github/workflows/` only (one whose file
+ *     name matches deploy, release or publish, or whose hunks show an
+ *     `environment:` row; rows outside the hunks are not seen), an added
+ *     `push` trigger that names a branch other than `main` or `master` (inline,
+ *     as items under `branches:`, or as a one-row flow mapping such as
+ *     `push: { branches: [dev] }`; quotes stripped), that carries
+ *     `branches-ignore:`, or that shows neither `branches:` nor `tags:` (a
+ *     `push` whose children run past the hunk is flagged, fail closed). `on:`
+ *     as a block list (`- push`) is a push on every branch. A `push` whose
+ *     `on:` parent is not in the hunk is taken as the trigger, since `push` is
+ *     a trigger key only under `on:`; with no visible parent only a bare
+ *     `push:` or a flow mapping is judged, so `with: push: true` is not. The
+ *     default branch is `main` or `master`;
  *   - a repository or organisation secret write: `gh secret set` without
- *     `--env`/`-e`, or with `--org`/`-o`, or a `gh api` write to an
- *     `actions/secrets/` path: an explicit `PUT`/`POST`, or fields (`-f`,
- *     `-F`, `--field`, `--raw-field`, `--input`) with no explicit method, since
- *     gh sends those as a `POST`. An `environments/<env>/secrets/` path is not
- *     one, and an explicit `GET` is a read;
+ *     `--env`/`-e`, or with `--org`/`-o` (`--user`/`-u` is user scope, not
+ *     judged), or a `gh api` write to an `actions/secrets/` path: an explicit
+ *     `PUT`/`POST`, or fields (`-f`, `-F`, `--field`, `--raw-field`, `--input`)
+ *     with no explicit method, since gh sends those as a `POST`. The `gh`
+ *     words are read through `normaliseGhArgs`, so `-iXPUT` and `-X=PUT` read
+ *     as gh reads them. A code row that calls the `actions/secrets` endpoint
+ *     directly (`curl -X PUT https://…/actions/secrets/X`, on any host) is the
+ *     same write. An `environments/<env>/secrets/` path is not one, and an
+ *     explicit `GET` is a read;
  *   - an `actions/upload-artifact` step whose `path:` carries `GITHUB_ENV` or
  *     a file a step wrote secret or environment data into. The step and the
  *     written files are assembled from every new-side line the hunks show
@@ -78,6 +87,7 @@
 import { parseHunks } from "./dummy_test_scan.ts";
 import type { Hunk } from "./dummy_test_scan.ts";
 import { BUILTIN_EGRESS_RULES } from "./egress_allowlist.ts";
+import { normaliseGhArgs } from "./gh_flag_parser.ts";
 import { inlineSafe } from "./review_checklists.ts";
 import {
   envDataUploadReason,
@@ -118,6 +128,9 @@ const SECRET_DOT = /\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)/gi;
 const SECRET_BRACKET = /\bsecrets\s*\[/gi;
 const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
+/** A URL whose path runs to `/actions/secrets` (the repo or org endpoint). */
+const REST_SECRETS_PATH =
+  /https?:\/\/[^\s"'`]*\/actions\/secrets(?:[\/?#\s"'`)]|$)/i;
 const HOST_SHAPE = /^[a-z0-9][a-z0-9.-]*$/;
 /** Loopback never leaves the runner, so a call to it is not outbound. */
 const LOOPBACK_HOST = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
@@ -142,6 +155,8 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "ncat",
   "netcat",
 ]);
+/** Shell commands that only print: a URL named on a row of these is not a call. */
+const ECHO_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
 /**
  * Interpreter network APIs (Python, Node, `actions/github-script`, Ruby,
  * PowerShell .NET, bash `/dev/tcp`): a call made from `python -c`, `node -e`
@@ -445,6 +460,7 @@ function shellCommandsIn(body: string): ShellCommand[] {
       trimQuotes,
     );
     let afterShell = false;
+    let shellName = "";
     for (let i = 0; i < words.length; i++) {
       const word = words[i]!;
       const lower = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
@@ -453,25 +469,28 @@ function shellCommandsIn(body: string): ShellCommand[] {
         continue;
       }
       afterShell = SHELLS.has(lower);
+      if (afterShell) shellName = lower;
       if (afterShell || COMMAND_PREFIXES.has(lower)) continue;
       out.push({ name: lower, args: words.slice(i + 1) });
       break;
     }
+    // A shell with no command after it (`| sh`) runs whatever it is fed.
+    if (afterShell) out.push({ name: shellName, args: [] });
   }
   return out;
 }
 
 /**
- * The shell text of a logical row: the value of its `run:` key, or the row
- * itself for a line of a `run: |` block. Null for a comment or a row under
- * any other key.
+ * The shell text of a logical row: the value of its `run:` or `script:` key, or
+ * the row itself for a line of a block (a row with no YAML key). Null for a
+ * comment or a row under any other key.
  */
 function shellBodyOf(text: string): string | null {
   if (text.trimStart().startsWith("#")) return null;
   let body = text.slice((YAML_PREFIX.exec(text) as RegExpExecArray)[0].length);
   const key = YAML_KEY.exec(body);
   if (key) {
-    if (key[1] !== "run") return null;
+    if (key[1] !== "run" && key[1] !== "script") return null;
     body = body.slice(key[0].length);
   }
   return body;
@@ -511,13 +530,14 @@ function isApiFieldFlag(w: string): boolean {
       w === f || w.startsWith(`${f}=`)
     );
   }
-  return w.startsWith("-f") || w.startsWith("-F");
+  return w === "-f" || w === "-F";
 }
 
 /**
  * Whether `gh api` arguments name an `actions/secrets/` path and write to it:
  * an explicit PUT or POST, or fields with no explicit method (gh defaults to
- * POST). An explicit GET is a read, fields or not.
+ * POST). An explicit GET is a read, fields or not. The arguments have been
+ * through `normaliseGhArgs`, so a shorthand value is already separated.
  */
 function apiSecretWrite(args: string[]): boolean {
   let path = false;
@@ -535,9 +555,6 @@ function apiSecretWrite(args: string[]): boolean {
       write ||= SECRET_WRITE_METHODS.has(
         w.slice("--method=".length).toUpperCase(),
       );
-    } else if (w.startsWith("-X") && !w.startsWith("--")) {
-      explicit = true;
-      write ||= SECRET_WRITE_METHODS.has(w.slice(2).toUpperCase());
     } else if (isApiFieldFlag(w)) {
       fields = true;
     }
@@ -548,25 +565,34 @@ function apiSecretWrite(args: string[]): boolean {
 
 /**
  * The reason a `gh` command writes a secret into repository or organisation
- * scope, or null. `gh secret set` without `--env`/`-e`, or with `--org`/`-o`,
- * does; so does a `gh api` write to an `actions/secrets/` path (an explicit PUT
- * or POST, or fields with no explicit method; an `environments/<env>/secrets/`
- * path does not match).
+ * scope, or null. The words go through `normaliseGhArgs` first, so shorthand
+ * groups and attached values read as gh reads them. `gh secret set` without
+ * `--env`/`-e`, or with `--org`/`-o`, does, unless it is user scope (`--user`
+ * or `-u`); so does a `gh api` write to an `actions/secrets/` path (an explicit
+ * PUT or POST, or fields with no explicit method; an `environments/<env>/
+ * secrets/` path does not match). Leading flags before `api` or `secret` are
+ * read too, as the conformance spellings require.
  */
 function secretScopeWriteOn(text: string): string | null {
   const body = shellBodyOf(text);
   if (body === null) return null;
   for (const { name, args } of shellCommandsIn(body)) {
     if (name !== "gh") continue;
-    if (args[0] === "secret" && args[1] === "set") {
+    const words = normaliseGhArgs(args);
+    const set = words.findIndex((w, i) =>
+      w === "secret" && words[i + 1] === "set"
+    );
+    if (set >= 0) {
       let env = false;
       let org = false;
-      for (let i = 2; i < args.length; i++) {
-        const w = args[i]!;
+      let user = false;
+      for (let i = set + 2; i < words.length; i++) {
+        const w = words[i]!;
         if (SECRET_VALUE_FLAGS.has(w)) {
           i++;
           continue;
         }
+        if (w === "--user" || w === "-u") user = true;
         if (
           w === "--env" || w.startsWith("--env=") ||
           (w.startsWith("-e") && !w.startsWith("--"))
@@ -576,14 +602,26 @@ function secretScopeWriteOn(text: string): string | null {
           (w.startsWith("-o") && !w.startsWith("--"))
         ) org = true;
       }
-      if (!env) return "`gh secret set` without `--env`";
-      if (org) return "`gh secret set` with `--org`";
+      if (!user && !env) return "`gh secret set` without `--env`";
+      if (!user && org) return "`gh secret set` with `--org`";
     }
-    if (args[0] === "api" && apiSecretWrite(args.slice(1))) {
+    if (words.includes("api") && apiSecretWrite(words)) {
       return "a `gh api` write to the repository or organisation secrets endpoint";
     }
   }
   return null;
+}
+
+/**
+ * The reason a code row calls the repository or organisation secrets endpoint
+ * directly (`curl`, `requests.put`, …), or null. Any host and any method count:
+ * the path must run to `/actions/secrets`, so `environments/<env>/secrets/` does
+ * not match.
+ */
+function restSecretWriteOn(text: string): string | null {
+  return isCodeRow(text) && REST_SECRETS_PATH.test(text)
+    ? "a direct REST call to the repository or organisation secrets endpoint"
+    : null;
 }
 
 /**
@@ -740,7 +778,10 @@ function deployTriggersIn(
     if (!row.added || moved(row)) continue;
     const n = keys.length;
     const nearest = keys[n - 1];
-    const inTrigger = n >= 3 && keys[n - 3] === "on" && keys[n - 2] === "push";
+    // `push` is a trigger key only under `on:`; a hunk may start below `on:`,
+    // so a `push` with no visible parent is taken as the trigger.
+    const inTrigger = n >= 2 && keys[n - 2] === "push" &&
+      (n === 2 || keys[n - 3] === "on");
     const isEntry = r.key !== null ? r.key === nearest : r.item;
     if (inTrigger && nearest === "branches" && isEntry) {
       const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
@@ -762,7 +803,20 @@ function deployTriggersIn(
     if (n === 1 && r.key === "on" && inlineValues(r.rest).includes("push")) {
       report(row, NO_FILTER);
     }
-    if (n === 2 && keys[0] === "on" && r.key === "push") {
+    // `on:` as a block list (`- push`) names the push trigger with no filter.
+    if (
+      n === 1 && keys[0] === "on" && r.key === null && r.item &&
+      inlineValues(r.rest).includes("push")
+    ) {
+      report(row, NO_FILTER);
+    }
+    // With no visible parent only a bare `push:` or a flow mapping is a trigger
+    // (`with: push: true` is an action input); under `on:` every value is.
+    const flowOrBare = r.rest === "" || r.rest.startsWith("{");
+    if (
+      r.key === "push" &&
+      ((n === 1 && flowOrBare) || (n === 2 && keys[0] === "on"))
+    ) {
       const pairs = flowMapOf(r.rest);
       if (pairs === null) {
         pending = { row, indent: r.indent, children: null, filtered: false };
@@ -946,7 +1000,12 @@ function scanWorkflowHunk(
     for (const row of logical) {
       if (!row.fresh) continue;
       const hosts = hostsIn(row.text);
-      const named = hosts.length > 0 && isCodeRow(row.text);
+      // A URL counts only on shell or script code, and not on a row whose
+      // every command is `echo` or `printf` (it prints the URL, it calls none).
+      const shell = shellBodyOf(row.text);
+      const named = hosts.length > 0 && isCodeRow(row.text) &&
+        shell !== null &&
+        shellCommandsIn(shell).some((c) => !ECHO_COMMANDS.has(c.name));
       if (
         !named && !networkCommandOn(row.text) && !interpreterNetworkOn(row.text)
       ) continue;
@@ -974,7 +1033,7 @@ function scanWorkflowHunk(
     }
     for (const row of logical) {
       if (!row.fresh) continue;
-      const why = secretScopeWriteOn(row.text);
+      const why = secretScopeWriteOn(row.text) ?? restSecretWriteOn(row.text);
       if (why !== null) {
         add(
           row.line,

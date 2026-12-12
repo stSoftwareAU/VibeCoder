@@ -72,12 +72,15 @@ escalation.
    than `GITHUB_TOKEN`); an added network command (`curl`, `wget`, `nc`,
    `iwr` and the like) or interpreter network API to a host outside the
    package hosts of `egress_allowlist.ts` (loopback aside), or to an
-   unreadable host (no literal host fails closed); an added code line naming an `http(s)://` URL
-   to a non-package host; in a deployment workflow under `.github/workflows/`,
-   an added `push` trigger on a branch other than `main` or `master`; an
-   added `gh secret set` or `gh api` write to repository or organisation
-   secret scope; and an `actions/upload-artifact` of `$GITHUB_ENV` or of a
-   file the diff shows a step writing secrets or an environment dump into. It
+   unreadable host (no literal host fails closed); an added shell or script
+   line naming an `http(s)://` URL to a non-package host (a `url:` or `env:`
+   value, or an `echo`/`printf` line, is not a call); in a deployment workflow
+   (one whose file name matches deploy, release or publish, or whose hunks show
+   an `environment:` key), an added `push` trigger on a branch other than
+   `main` or `master`; an added `gh secret set` or `gh api` write to repository
+   or organisation secret scope, or a direct REST call to the `actions/secrets`
+   endpoint (`--user` secrets are not judged); and an
+   `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows a step writing secrets or an environment dump into. It
    also blocks a new test start-up file matching the patterns in
    `test_startup_code_scanner.ts`.
 4. **Test changes are judged for meaningful protection; the test-change policy

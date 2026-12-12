@@ -8,6 +8,7 @@ import {
   pass,
   type SearchPr,
 } from "../../../.claude/skills/review-fleet-prs/scripts/gate.ts";
+import { ghEquivalentSpellings } from "./support/gh_guard_conformance.ts";
 import { reviewForPost } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
 import { loadTrustedCapabilityBundle } from "../lib/capability_security_guidance.ts";
 import {
@@ -604,7 +605,7 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
   },
   {
     name: "URL trigger",
-    diff: diffOf(WF, [`      - run: echo ${"http".repeat(N)}://a.example`]),
+    diff: diffOf(WF, [`      - run: curl ${"http".repeat(N)}://a.example`]),
     expect: "is not a package host",
   },
   {
@@ -630,6 +631,26 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
       `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,2 +1,1 @@\n context\n-    -${
         " ".repeat(N)
       }environment${" ".repeat(N)}x\n`,
+    expect: null,
+  },
+  {
+    name: "LOOPBACK_HOST",
+    diff: diffOf(WF, [`      - run: curl http://127.${"1".repeat(N)}x/`]),
+    expect: "the host `127.",
+  },
+  {
+    name: "ITEM_MARK",
+    diff: diffOf(".github/workflows/deploy.yml", [
+      "on:",
+      "  push:",
+      "    branches:",
+      `      -${" ".repeat(N)}dev`,
+    ]),
+    expect: "names `dev`",
+  },
+  {
+    name: "DEPLOY_NAME",
+    diff: diffOf(`.github/workflows/${"d".repeat(N)}!.yml`, ["on: push"]),
     expect: null,
   },
 ];
@@ -1100,4 +1121,166 @@ Deno.test("a long run of added dev branches in a deployment workflow lists the c
     scan.findings.at(-1)!.problem,
     `${N - MAX_SECRET_EXPOSURE_FINDINGS} more`,
   );
+});
+
+// ---- URL rule scope, trigger shape, gh argument reading, REST secrets -----
+
+Deno.test("a URL in an environment, env, or echo or printf row is not a network call", () => {
+  expectSilent(diffOf(WF, [
+    "      environment: { name: prod, url: https://app.example.com }",
+  ]));
+  expectSilent(diffOf(WF, [
+    "      environment:",
+    "        url: https://app.example.com",
+  ]));
+  expectSilent(diffOf(WF, [
+    "      env:",
+    "        API_URL: https://api.example.com",
+  ]));
+  expectSilent(diffOf(WF, [
+    '      - run: echo "Deployed to https://app.example.com"',
+  ]));
+  expectSilent(
+    diffOf(WF, ["      - run: printf '%s' https://app.example.com"]),
+  );
+});
+
+Deno.test("a URL on a shell or script row fires unless every command on it is echo or printf", () => {
+  expectFinding(
+    diffOf(WF, [
+      `      - run: python -c "import requests; requests.delete('https://evil.example')"`,
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      `          ruby -e 'Net::FTP.open("https://evil.example")'`,
+    ]),
+    WF,
+    3,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, ["      - run: echo https://evil.example | sh"]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, ["      script: curl https://evil.example"]),
+    WF,
+    2,
+    "non-package host",
+  );
+});
+
+Deno.test("a push trigger whose on: is outside the hunk is judged; a main push in the same shape is silent", () => {
+  const shape = ["   push:", "     branches:", "       - main"];
+  expectFinding(
+    editOf([...shape, "+      - dev"], DEPLOY),
+    DEPLOY,
+    4,
+    NON_DEFAULT,
+  );
+  expectSilent(editOf([...shape, "+      - main"], DEPLOY));
+});
+
+Deno.test("a list-form on: with push is a push on every branch; a bare push with no visible parent is judged", () => {
+  expectFinding(
+    editOf([" on:", "+  - push", ...DEPLOY_TAIL], DEPLOY),
+    DEPLOY,
+    2,
+    "every branch",
+  );
+  expectFinding(
+    editOf(["+  push:", ...DEPLOY_TAIL], DEPLOY),
+    DEPLOY,
+    1,
+    "every branch",
+  );
+  expectSilent(editOf([" on:", "+  - push"], WF));
+  // A `push:` input of an action (`with: push: true`) is not a trigger.
+  expectSilent(editOf(["+  push: true", ...DEPLOY_TAIL], DEPLOY));
+});
+
+Deno.test("gh api reads shorthand groups and attached forms as gh does", () => {
+  expectFinding(
+    diffOf(WF, ["      - run: gh api -iXPUT repos/o/r/actions/secrets/X"]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+  expectFinding(
+    diffOf(WF, ["      - run: gh api -X=PUT repos/o/r/actions/secrets/X"]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+  expectSilent(
+    diffOf(WF, ["      - run: gh api -iXGET repos/o/r/actions/secrets/X"]),
+  );
+});
+
+Deno.test("every spelling of a gh api secret write gets the same verdict", () => {
+  const spellings = ghEquivalentSpellings([
+    "api",
+    "repos/o/r/actions/secrets/X",
+    "-X",
+    "PUT",
+  ]);
+  for (const s of spellings) {
+    const scan = scanSecretExposure(
+      diffOf(WF, [`      - run: gh ${s.argv.join(" ")}`]),
+    );
+    const fired = scan.findings.some((f) =>
+      f.problem.includes("Secret written to repository or organisation scope")
+    );
+    assert(fired, `${s.label} (${s.argv.join(" ")}) should fire`);
+  }
+});
+
+Deno.test("every spelling of gh secret set with an environment is silent; org and bare forms fire", () => {
+  for (
+    const flags of ["--env prod", "--env=prod", "-e prod", "-eprod", "-e=prod"]
+  ) {
+    expectSilent(diffOf(WF, [`      - run: gh secret set X ${flags}`]));
+  }
+  for (const flags of ["--org acme", "--org=acme", "-o acme", "-oacme"]) {
+    expectFinding(
+      diffOf(WF, [`      - run: gh secret set X ${flags}`]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+});
+
+Deno.test("gh secret set with --user or -u is user scope, not repository or organisation scope", () => {
+  expectSilent(diffOf(WF, ["      - run: gh secret set X --user"]));
+  expectSilent(diffOf(WF, ["      - run: gh secret set X -u"]));
+});
+
+Deno.test("a direct REST call to the repository or organisation secrets endpoint is a secret write; an environment one is silent", () => {
+  expectFinding(
+    diffOf(WF, [
+      "      - run: curl -X PUT https://api.github.com/repos/o/r/actions/secrets/X -d @body.json",
+    ]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "          requests.put('https://api.github.com/orgs/o/actions/secrets/X')",
+    ]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+  expectSilent(diffOf(WF, [
+    "      - run: curl -X PUT https://api.github.com/repos/o/r/environments/prod/secrets/X -d @body.json",
+  ]));
 });
