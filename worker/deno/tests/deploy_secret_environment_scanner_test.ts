@@ -503,6 +503,7 @@ jobs:
   assertEquals(deployJobSecretNames([build]), {
     deploys: false,
     secretNames: [],
+    readsAllSecrets: false,
   });
 });
 
@@ -616,12 +617,19 @@ Deno.test("deployJobSecretNames - names, test-only repos, and environment jobs",
   assertEquals(deployJobSecretNames([publishWorkflow()]), {
     deploys: true,
     secretNames: ["NPM_TOKEN"],
+    readsAllSecrets: false,
   });
   assertEquals(
     deployJobSecretNames([
       publishWorkflow({ env: "ALL: ${{ toJSON(secrets) }}" }),
     ]),
-    { deploys: true, secretNames: [] },
+    { deploys: true, secretNames: [], readsAllSecrets: true },
+  );
+  assertEquals(
+    deployJobSecretNames([
+      publishWorkflow({ env: "ONE: ${{ secrets[inputs.name] }}" }),
+    ]),
+    { deploys: true, secretNames: [], readsAllSecrets: true },
   );
   assertEquals(
     deployJobSecretNames([
@@ -635,7 +643,7 @@ jobs:
 `,
       ),
     ]),
-    { deploys: false, secretNames: [] },
+    { deploys: false, secretNames: [], readsAllSecrets: false },
   );
   // Already on the Environment: the owner must still confirm where the
   // secret lives, so it still counts.
@@ -643,7 +651,7 @@ jobs:
     deployJobSecretNames([
       publishWorkflow({ jobExtra: "    environment: production" }),
     ]),
-    { deploys: true, secretNames: ["NPM_TOKEN"] },
+    { deploys: true, secretNames: ["NPM_TOKEN"], readsAllSecrets: false },
   );
 });
 
@@ -667,6 +675,7 @@ jobs:
   assertEquals(deployJobSecretNames([gitleaks]), {
     deploys: false,
     secretNames: [],
+    readsAllSecrets: false,
   });
 
   // A publish job under another Environment is still flagged and counted.
@@ -679,6 +688,7 @@ jobs:
   assertEquals(deployJobSecretNames([gitleaks, staging]), {
     deploys: true,
     secretNames: ["NPM_TOKEN"],
+    readsAllSecrets: false,
   });
 });
 

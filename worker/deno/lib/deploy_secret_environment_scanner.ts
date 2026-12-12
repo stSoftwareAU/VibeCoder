@@ -325,13 +325,15 @@ function isDeployEnvironment(name: string | undefined): boolean {
 
 /**
  * Over the default branch's workflow files: does any deploy job read a
- * non-GITHUB_TOKEN secret, and which secret names do those deploy jobs read
- * (the `toJSON(secrets)` entry excluded — names only)?
+ * non-GITHUB_TOKEN secret, which secret names do those deploy jobs read
+ * (names only), and does any of them read the whole secrets context
+ * (`toJSON(secrets)` or `secrets[...]`), so could read any secret at all?
  */
 export function deployJobSecretNames(
   files: readonly WorkflowFile[],
-): { deploys: boolean; secretNames: string[] } {
+): { deploys: boolean; secretNames: string[]; readsAllSecrets: boolean } {
   let deploys = false;
+  let readsAllSecrets = false;
   const names = new Set<string>();
   for (const file of files) {
     if (file.kind !== "workflow" || !isRecord(file.parsed)) continue;
@@ -342,10 +344,13 @@ export function deployJobSecretNames(
       const secrets = jobSecretNames(file.parsed, jobValue);
       if (secrets.length === 0) continue;
       deploys = true;
-      for (const s of secrets) if (s !== WHOLE_CONTEXT_ENTRY) names.add(s);
+      for (const s of secrets) {
+        if (s === WHOLE_CONTEXT_ENTRY) readsAllSecrets = true;
+        else names.add(s);
+      }
     }
   }
-  return { deploys, secretNames: [...names].sort() };
+  return { deploys, secretNames: [...names].sort(), readsAllSecrets };
 }
 
 /**

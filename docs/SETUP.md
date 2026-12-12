@@ -467,11 +467,15 @@ For each monitored repository, in order:
      repository that does not deploy reads nothing. **Owner step:** the
      worker lists, by name only (it never reads a value), each secret the
      deploy jobs use that still sits at repository or organisation level, as
-     a `skipped: deploy-secret-migration: Owner step: …` entry. Only the
-     owner holds the values: move each into the `production` Environment
-     (Settings, Environments, production), then delete the old repository or
-     organisation copy. An unreadable Environment or secret list fails that
-     repository's line;
+     a `skipped: deploy-secret-migration: Owner step: …` entry. A deploy job
+     that reads the whole secrets context (`toJSON(secrets)` or
+     `secrets[...]`) can read any secret, so then every repository- and
+     organisation-level secret is listed, and only those the deploy jobs use
+     should move. Only the owner holds the values: move each into the
+     `production` Environment (Settings, Environments, production), then
+     delete the old repository or organisation copy, unless a non-deploy job
+     or another repository still reads it. An unreadable Environment or
+     secret list fails that repository's line;
    - the default branch requires **one approving review** (Issue #2680), so
      fleet PRs wait for the `/review-fleet-prs` skill or the owner instead of
      auto-merging unreviewed. A `pull_request` rule below one is raised in

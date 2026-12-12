@@ -183,6 +183,12 @@ export interface RepoSettingsSnapshot {
   deployment?: {
     /** Secret names the default branch's deploy jobs read (names only). */
     secretNames: string[];
+    /**
+     * A deploy job reads the whole secrets context (`toJSON(secrets)` or
+     * `secrets[...]`), so it can read any secret: every repository- and
+     * organisation-level secret is then listed for the owner.
+     */
+    readsAllSecrets?: boolean;
     /** The `production` environment; absent when it does not exist (404). */
     environment?: EnvironmentRead;
     /** Its custom deployment-branch policies; [] when none were read. */
@@ -728,8 +734,10 @@ function carriedProtection(
  * an existing environment's reviewers, wait timer, self-review prevention and
  * admin-bypass setting are re-sent unchanged. The default-branch policy is
  * added before any stray policy is deleted, so the default branch is never
- * without access mid-run. Secrets the deploy jobs read that still sit at repository or
- * organisation level are reported for the owner (names only, never sent).
+ * without access mid-run. Secrets the deploy jobs read that still sit at
+ * repository or organisation level are reported for the owner (names only,
+ * never sent). When a deploy job reads the whole secrets context it can read
+ * any of them, so every repository- and organisation-level secret is listed.
  */
 export function planDeployEnvironment(
   snapshot: RepoSettingsSnapshot,
@@ -809,9 +817,10 @@ export function planDeployEnvironment(
       dependsOn: ["deploy-environment"],
     });
   }
+  const readsAll = deployment.readsAllSecrets === true;
   const wanted = new Set(deployment.secretNames.map((n) => n.toUpperCase()));
   const matching = (names: string[] | undefined) =>
-    (names ?? []).filter((n) => wanted.has(n.toUpperCase()));
+    (names ?? []).filter((n) => readsAll || wanted.has(n.toUpperCase()));
   const levels = [
     { level: "repository", names: matching(deployment.repoSecretNames) },
     { level: "organisation", names: matching(deployment.orgSecretNames) },
@@ -830,7 +839,11 @@ export function planDeployEnvironment(
           )
         } into the '${DEPLOY_ENVIRONMENT_NAME}' Environment, then delete the old ${
           levels.map((l) => l.level).join(" and ")
-        }-level copy. Only the owner holds the values; the worker reads names only.`,
+        }-level copy.${
+          readsAll
+            ? " A deploy job reads the whole secrets context (toJSON(secrets) or secrets[...]), so every repository- and organisation-level secret is listed: move only those the deploy jobs use."
+            : ""
+        } Keep the old copy of any secret a non-deploy job or another repository still reads. Only the owner holds the values; the worker reads names only.`,
       },
     });
   }
@@ -2615,7 +2628,7 @@ async function hardenRepoInto(
   if (deployScan?.deploys && deployKindsWanted) {
     const deployment = await readDeployment(
       repo,
-      deployScan.secretNames,
+      deployScan,
       gh,
       results,
     );
@@ -2732,7 +2745,7 @@ async function hardenRepoInto(
  */
 async function readDeployment(
   repo: string,
-  secretNames: string[],
+  scan: { secretNames: string[]; readsAllSecrets: boolean },
   gh: GhCommandFn,
   results: HardenResult[],
 ): Promise<RepoSettingsSnapshot["deployment"] | undefined> {
@@ -2767,7 +2780,8 @@ async function readDeployment(
     return read;
   };
   return {
-    secretNames,
+    secretNames: scan.secretNames,
+    ...(scan.readsAllSecrets ? { readsAllSecrets: true } : {}),
     ...(read.environment ? { environment: read.environment } : {}),
     branchPolicies: read.branchPolicies,
     repoSecretNames: await names("secrets"),

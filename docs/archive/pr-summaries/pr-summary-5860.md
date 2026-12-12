@@ -12,6 +12,14 @@ from the GitHub API:
 - When the policy cannot be read, the run summary names it as a skipped check.
   It is never reported as compliant.
 
+The owner-step listing also now covers a deploy job that reads the whole
+secrets context (`toJSON(secrets)` or `secrets[...]`). Such a job can read any
+secret, but before this change it produced no names, so the owner got no
+migration list. Hardening now lists every repository- and organisation-level
+secret for that repository. The text tells the owner to move only the secrets
+the deploy jobs use, and to keep any old copy that a non-deploy job or another
+repository still reads.
+
 The rest of #5860 was delivered by #5928: hardening, the owner-step listing, the
 template check, and the unfiltered-`push` rule. Moving the secret values is
 still the owner's step. Part of #5860.
@@ -128,21 +136,30 @@ routes all fail closed or are surfaced:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - every workflow template starts compliant`
   — reviewer: met — reason: no template deploys (#5928). The test holds any
   future deploying template to check 42.
-- **missing** — Owner step: move each existing deployment secret from
+- **partial** — Owner step: move each existing deployment secret from
   repository/organisation level into the Environment, then delete the old copy;
   the worker can list which secrets need moving (names only) per repository —
-  reviewer: met — reason: external: only the owner holds the secret values. The
-  names-only list is delivered by #5928 (`planDeployEnvironment`,
-  `deploy-secret-migration` held step). For each name it lists, the owner runs
+  evidence:
+  `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - secrets at repository or organisation level are reported by name, case-insensitively, as one held owner step (Issue #5860)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - a deploy job reading the whole secrets context lists every repository and organisation secret for the owner (Issue #5860)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploy job reading the whole secrets context reports every repository secret for the owner (Issue #5860)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::applyRepoSettingsPlan - the owner step is reported and never sent, even under apply (Issue #5860)`
+  — reviewer: partial — reason: external: only the owner holds the secret values,
+  and the move-and-delete has not demonstrably happened. The worker's names-only
+  list is delivered (#5928, plus the whole-context case in this diff). For each
+  name it lists, the owner runs
   `gh secret set <NAME> --env production --repo <repo>` and then
-  `gh secret delete <NAME> --repo <repo>` (`--org` for an organisation secret).
+  `gh secret delete <NAME> --repo <repo>` (`--org` for an organisation secret,
+  and only once no other repository reads it).
 - **partial** — Every fleet repository that deploys has a default-branch-only
   Environment, and its deployment secrets live only there — evidence:
-  `worker/deno/lib/repo_settings_harden.ts` (`planDeployEnvironment`),
-  `worker/deno/lib/deploy_environment_policy.ts` — reviewer: partial — reason:
-  external: the Environment is written when setup's repository-settings
-  hardening runs with `--apply` across the fleet. The secrets live only there
-  once the owner completes the step above.
+  `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploying repository gets the production environment planned, then written under apply (Issue #5860)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - custom policies keep the default branch and delete every other (Issue #5860)`,
+  `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploy job reading the whole secrets context reports every repository secret for the owner (Issue #5860)`
+  — reviewer: partial — reason: external: the Environment is written when
+  setup's `repo-settings-harden` step runs with apply across the fleet, and
+  nothing shows that has happened yet. The secrets live only there once the
+  owner completes the step above. No worker-side code gap remains.
 - **met** — The audit check fires on a fixture with a repo-level deploy secret
   and stays silent on the Environment form — evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - fires on a repo-level deploy secret without an environment`,
@@ -198,6 +215,11 @@ routes all fail closed or are surfaced:
   this diff (one `literalEnvironment` helper used by `deployJobEnvironmentNames`
   and the scan)
 - **clean** — The reviewer checked these and found them compliant:
+  - The whole-secrets-context owner listing (second review, over that change
+    alone): outcome tests through `planDeployEnvironment` and `hardenRepo`; the
+    edited `deployJobSecretNames` equalities only add `readsAllSecrets`, and
+    none lost a check; secret-list read failures are still reported; SETUP.md
+    matches the code.
   - Australian English.
   - Outcome tests for every policy shape, including 404, 500 with the cause
     asserted, truncation and case folding.
@@ -242,10 +264,19 @@ routes all fail closed or are surfaced:
 - `worker/deno/tests/repo_settings_harden_test.ts`:
   - Added the truncated-list `hardenRepo` test.
   - The hardening fake now sends `total_count`. No assertion was removed.
-- Targeted runs of the four test files above: 272 passed, 0 failed.
-- `./quality.sh < /dev/null` on the final code commit passed with skipped
-  checks: config integration and checkov were skipped because their tools are
-  not installed here.
+  - Added the two whole-secrets-context tests: the `planDeployEnvironment` one
+    (repository A, B and organisation C all listed, with the move-only-what-
+    deploys and keep-the-old-copy caution) and the `hardenRepo` one (a deploy
+    job reading only `toJSON(secrets)` reports the repository secret). Both
+    were red before the fix: no owner step was planned.
+- `deployJobSecretNames` equalities now include `readsAllSecrets`. A
+  `secrets[inputs.name]` case was added, which asserts `true`.
+- Targeted runs of the four test files above: 274 passed, 0 failed.
+- `./quality.sh < /dev/null` passed on the code commit before the
+  whole-secrets-context change, with skipped checks: config integration and
+  checkov were skipped because their tools are not installed here. For that
+  change, `deno check`, `deno lint`, `deno fmt --check` and markdownlint were
+  run on the changed files. The worker re-runs the full gate on the head.
 
 Not done or not checked: the GitHub API responses were not observed live, and
 the owner's secret migration and fleet-wide `--apply` stay external.

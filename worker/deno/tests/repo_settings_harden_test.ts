@@ -3368,6 +3368,27 @@ Deno.test("planDeployEnvironment - secrets at repository or organisation level a
   assert(!detail.includes("OTHER"), detail);
 });
 
+Deno.test("planDeployEnvironment - a deploy job reading the whole secrets context lists every repository and organisation secret for the owner (Issue #5860)", () => {
+  const plan = deployPlan({
+    secretNames: [],
+    readsAllSecrets: true,
+    repoSecretNames: ["A", "B"],
+    orgSecretNames: ["C"],
+  });
+  const report = plan.filter((s) => s.kind === "deploy-secret-migration");
+  assertEquals(report.length, 1);
+  assertEquals(report[0]?.held?.status, "skipped");
+  const detail = report[0]?.held?.detail ?? "";
+  assert(detail.startsWith("Owner step:"), detail);
+  assert(detail.includes("repository-level A, B"), detail);
+  assert(detail.includes("organisation-level C"), detail);
+  assert(detail.includes("reads the whole secrets context"), detail);
+  // Listing every secret must not tell the owner to delete a copy that a
+  // non-deploy job or another repository still reads.
+  assert(detail.includes("move only those the deploy jobs use"), detail);
+  assert(detail.includes("Keep the old copy of any secret"), detail);
+});
+
 Deno.test("planDeployEnvironment - no matching or unread secret lists plan no owner step (Issue #5860)", () => {
   const none = (d: Partial<Deployment>) =>
     deployPlan({ secretNames: ["NPM_TOKEN"], ...d }).filter((s) =>
@@ -3892,4 +3913,34 @@ Deno.test("hardenRepo - a secret list with more secrets than were read is a fail
     r.step.kind === "deploy-secret-migration" && r.status === "skipped"
   );
   assert(owner?.detail?.includes("NPM_TOKEN"));
+});
+
+Deno.test("hardenRepo - a deploy job reading the whole secrets context reports every repository secret for the owner (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const workflow = DEPLOY_WORKFLOW.replace(
+    "NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}",
+    "ALL_SECRETS: ${{ toJSON(secrets) }}",
+  );
+  assert(!workflow.includes("secrets.NPM_TOKEN"), workflow);
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": workflow,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      secrets: [{ name: "PUBLISH_KEY" }],
+    },
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const owner = report.results.filter((r) =>
+    r.step.kind === "deploy-secret-migration"
+  );
+  assertEquals(owner.map((r) => r.status), ["skipped"]);
+  assert(owner[0]?.detail?.includes("PUBLISH_KEY"), owner[0]?.detail);
+  assertEquals(writes, []);
 });
