@@ -295,8 +295,13 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   unrestarted agent through the real `git` over smart HTTP and an API call
   through the `gh` shim across two rotations, against a local server that
   refuses expired, revoked and out-of-scope tokens; the `gh` binary behind the
-  shim is a stub that makes the call with the token the shim hands it. The
-  containment harness
+  shim is a stub that makes the call with the token the shim hands it. In the
+  same test the issue-role write token, which carries `workflows: write`,
+  pushes a workflow edit and opens a pull request on the agent's own
+  repository, while a write token minted with a ceiling that omits `workflows`
+  has the same workflow push refused and its plain push lands; the local
+  server's pre-receive hook models GitHub's workflows rule, so this is a
+  fixture result, not GitHub's behaviour. The containment harness
   (`worker/deno/tests/credential_isolation_5849_test.ts`) drives the per-run
   tokens through production provisioning with synthetic credentials. The
   environment handed to the agent holds the write token. It holds no value of
