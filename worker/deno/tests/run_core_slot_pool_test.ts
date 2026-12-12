@@ -37,6 +37,13 @@ import { createRendezvous, waitUntil } from "./support/rendezvous.ts";
 import { resetRunTimelineForTests } from "../lib/run_timeline.ts";
 import { startWipCheckpoints } from "../lib/wip_checkpoint.ts";
 import { resumeIssueBranch } from "../lib/issue_branch_resume.ts";
+import {
+  claimedIssueGuard,
+  resetClaimedIssueGuard,
+  seedClaimedIssueGuard,
+} from "../lib/claimed_issue_guard.ts";
+import { agentRunTargetRepository } from "../lib/agent_run_target.ts";
+import { prepareGhGuardShim } from "../lib/gh_guard_shim.ts";
 
 function createMockDeps(overrides?: Partial<RunCoreDeps>): RunCoreDeps {
   return {
@@ -2168,6 +2175,108 @@ Deno.test("slot pool - a claim's heartbeat pin stays inside its own allowlist co
   assertEquals(ownRepoWritable.get("o/b"), true, "o/b's pin was lost");
   assertEquals(snapshot.get("o/a"), ["o/reseeded"]);
   assertEquals(snapshot.get("o/b"), ["o/reseeded"]);
+});
+
+Deno.test("slot pool - two concurrent claims each keep their own claimed-issue guard, shim and token target (Issue #5914)", async () => {
+  withSilentAllowlistSinks();
+  const stubDir = await Deno.makeTempDir({ prefix: "issue-5914-gh-stub-" });
+  await Deno.writeTextFile(
+    `${stubDir}/gh`,
+    "#!/bin/bash\nprintf 'stub-gh-ok\\n'\n",
+  );
+  await Deno.chmod(`${stubDir}/gh`, 0o755);
+  const guardSeen = new Map<string, string | undefined>();
+  const targetSeen = new Map<string, string | undefined>();
+  const shimStatus = new Map<string, string>();
+  const shimHasOwnClaim = new Map<string, boolean>();
+  const shimHasSiblingClaim = new Map<string, boolean>();
+  const afterSiblingReset = new Map<string, string | undefined>();
+  let seeded = 0;
+  let aReset = false;
+  let now = 0;
+  const config = createDefaultRunCoreConfig();
+  const deps = createMockDeps({
+    now: () => now,
+    sleep: (ms?: number) => {
+      now += ms ?? 30_000;
+      return Promise.resolve();
+    },
+    findNextIssue: issueQueue([issue("o/a", 1), issue("o/b", 2)]),
+    processIssue: async (i) => {
+      // What issue_worker.ts does on every claim.
+      seedWriteRepoAllowlist(i.repo);
+      seedClaimedIssueGuard(i.repo, i.issueNumber);
+      seeded++;
+      await awaitClaims(() => seeded, 2);
+      const own = `${i.repo}#${i.issueNumber}`;
+      const sibling = i.repo === "o/a" ? "o/b#2" : "o/a#1";
+      const claim = claimedIssueGuard();
+      guardSeen.set(
+        i.repo,
+        claim ? `${claim.repo}#${claim.issueNumber}` : undefined,
+      );
+      targetSeen.set(i.repo, agentRunTargetRepository());
+      const outcome = await prepareGhGuardShim({
+        ...Deno.env.toObject(),
+        PATH: stubDir,
+      });
+      shimStatus.set(i.repo, outcome.status);
+      if (outcome.status === "installed") {
+        const wrapper = await Deno.readTextFile(outcome.shim.shimPath);
+        shimHasOwnClaim.set(i.repo, wrapper.includes(own));
+        shimHasSiblingClaim.set(i.repo, wrapper.includes(sibling));
+        await outcome.shim.cleanup();
+      }
+      if (i.repo === "o/a") {
+        resetClaimedIssueGuard(); // the first finisher's cleanup
+        aReset = true;
+      } else {
+        for (let n = 0; n < 500 && !aReset; n++) {
+          await new Promise((r) => setTimeout(r, 1));
+        }
+        const after = claimedIssueGuard();
+        afterSiblingReset.set(
+          i.repo,
+          after ? `${after.repo}#${after.issueNumber}` : undefined,
+        );
+        resetClaimedIssueGuard();
+      }
+      resetWriteRepoAllowlist(); // issue_worker.ts's finally
+      now += config.runDurationSeconds * 400;
+      return { ok: true, value: { success: true } };
+    },
+  });
+  try {
+    await runOneCycle(deps, 2);
+    // No claim seeded the process-wide default context.
+    assertEquals(claimedIssueGuard(), undefined);
+  } finally {
+    _resetWriteRepoAllowlistSinks();
+    resetWriteRepoAllowlist();
+    resetClaimedIssueGuard();
+    await Deno.remove(stubDir, { recursive: true });
+  }
+  // Each claim's guard, token target and shim are its own, never the sibling's.
+  assertEquals(guardSeen.get("o/a"), "o/a#1");
+  assertEquals(guardSeen.get("o/b"), "o/b#2");
+  assertEquals(targetSeen.get("o/a"), "o/a");
+  assertEquals(targetSeen.get("o/b"), "o/b");
+  assertEquals(shimStatus.get("o/a"), "installed");
+  assertEquals(shimStatus.get("o/b"), "installed");
+  assertEquals(shimHasOwnClaim.get("o/a"), true, "o/a's shim lacks its claim");
+  assertEquals(
+    shimHasSiblingClaim.get("o/a"),
+    false,
+    "o/a's shim carries o/b's claim",
+  );
+  assertEquals(shimHasOwnClaim.get("o/b"), true, "o/b's shim lacks its claim");
+  assertEquals(
+    shimHasSiblingClaim.get("o/b"),
+    false,
+    "o/b's shim carries o/a's claim",
+  );
+  // o/a's reset must not clear o/b's claim.
+  assertEquals(afterSiblingReset.get("o/b"), "o/b#2");
 });
 
 // ---------------------------------------------------------------------------

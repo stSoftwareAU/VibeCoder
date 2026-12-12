@@ -1,96 +1,106 @@
-# PR Summary — Issue #5717: the npm track job records CVE aliases
+# PR Summary — Issue #5717: offer the current audit templates to fleet repos with older audit workflows
 
 ## Summary
 
-Before this change, the scheduled `track` job in the fleet `npm-audit` workflow
-template (`worker/deno/lib/workflow_definitions.ts`, spec `npmAudit`) recorded
-only the GHSA id as an advisory alias. npm audit reports no CVE id, and
-`docs/ADVISORY-LIFECYCLE.md` said so. Criterion 2 asks for CVE/GHSA/RUSTSEC
-aliases. This PR makes four changes:
+Before this change, a fleet repository whose audit workflow ran only
+`cargo audit` or `npm audit` counted as having the `cargo-audit` or `npm-audit`
+spec. The workflow auditor therefore never offered it the current template, the
+one with the deduplicated tracking issues. This PR closes that migration gap
+under criterion 1 ("Migrate … reusable fleet patterns"):
 
-- It looks up every advisory in the GitHub advisory database
-  (`gh api advisories/<GHSA>`), not only those with a candidate fix, and reads
-  its `cve_id`: `null`, or a string matching `^CVE-[0-9]{4}-[0-9]{4,7}$`.
-- It records the CVE id beside the GHSA id in two places: the tracking marker's
-  `aliases` and the `- Advisory aliases:` line. It also adds a `- CVE id:` line,
-  which reads the id, "none assigned in the GitHub advisory database", or
-  "unknown (the GitHub advisory database did not answer)".
-- An advisory becomes `unknown` whatever its fix state when its record does not
-  answer, is unreadable, or carries a missing or unsafe `cve_id`. The issue is
-  created if it is absent, an existing one is left as it is, and the run fails.
-  The lookup warning now says the advisory's "aliases and fix are unknown". The
-  shared final error of `advisoryTrackingIssues` now reads "the fix or aliases
-  of an advisory could not be determined".
-- It updates `docs/ADVISORY-LIFECYCLE.md` to match.
+- The `cargo-audit` and `npm-audit` specs in
+  `worker/deno/lib/workflow_definitions.ts` each gain a second detection group:
+  the ecosystem's own tracking-marker reader from the template's `track` job.
+  - Cargo: `vibe-advisory-track key=\"(?<key>crates\\.io:`.
+  - npm: `vibe-advisory-track key=\"(?<key>npm:`.
+- New helper `advisoryTrackingReader(ecosystem)` produces that text. Both the
+  template's jq and the detection pattern use it, so the two cannot drift. The
+  rendered npm template is byte-identical to before.
+- The cargo template's "Audit dependencies" step comment changes; nothing else
+  in the rendered cargo template does. The comment had been copied from the npm
+  template and read "A scheduled run runs plain npm audit at high severity".
+  That text satisfied npm-audit's audit group, so in a Rust and Node repository
+  the npm-audit partial issue would have named `cargo-audit.yml`. The comment
+  now describes the cargo step: plain `cargo audit` on a schedule or without a
+  committed `Cargo.lock`, and exposure keyed by advisory, crate, version, source
+  and dependency edge.
+- A workflow that has the audit command but not the tracking job is now classed
+  partial. The next workflow sync raises its existing partial-match issue in
+  that repository, carrying the current template. A workflow built from the
+  template stays present.
+- Each ecosystem has its own pattern, so one ecosystem's template never
+  satisfies the other spec's tracking group.
+- An open workflow-sync request for these specs now stays open until the
+  template is adopted. `purge_stale_workflow_issues.ts` closes a request only
+  once its spec is present.
+- The `## Migration` section of `docs/ADVISORY-LIFECYCLE.md` describes all of
+  this.
 
-The other criteria stay partial (see below). Part of #5717.
+The criteria stay partial (see below). Part of #5717.
 
 ## Spec
 
 ### Intent and Rationale
 
-- npm tracking issues could not be matched to CVE-keyed reports. This job
-  already queries the GitHub advisory database for patched versions, so reading
-  `cve_id` from the same record adds no new source and no new permission.
+- The Migration section recorded that no fleet repository was offered the
+  current template. Adding a detection group reuses workflow sync's existing
+  partial-match issue, which already carries the template. A separate spec would
+  have filed a second audit workflow request beside the existing one.
 
 ### Essential Design Decisions
 
-- An unanswered advisory lookup now fails the run for a `deferred` (no-fix)
-  advisory too, rather than writing an issue without its CVE alias. This follows
-  two criteria: "errors fail closed" (criterion 1) and "do not call unknown
-  status no-fix" (criterion 3). A GitHub advisory database outage therefore
-  fails the weekly scheduled run. Pull request checks are not affected.
-- An existing issue with only the GHSA id is matched by key and the shared GHSA
-  alias, so it is updated in place to gain the CVE alias. No duplicate is filed
-  and no promotion comment is posted.
-- The CVE value is checked against an allow-list before it reaches the
-  HTML-comment marker. A value outside the pattern makes the advisory unknown.
-- An earlier commit on this branch gave deferred fleet issues a review date in
-  jq. It was removed before this PR, for three reasons from the Standards
-  reviewer:
-  - It restated `recheckFor` (`worker/deno/lib/advisory_lifecycle.ts`), and no
-    test checked that the two copies agree.
-  - It changed Cargo issue bodies with no Cargo test.
-  - The date moved with the real clock.
-
-  Fleet issues keep `recheck=""` and "Next review: every scheduled run of this
-  workflow", as on main.
+- The tracking pattern is the marker reader inside the jq. It is not the marker
+  name, because the template's YAML comment also names the marker, and a comment
+  must not count as a tracking job.
+- Each ecosystem has its own pattern. The auditor matches every file against
+  every spec, so a shared pattern would have made `npm-audit` present from
+  `cargo-audit.yml` alone.
+- The cargo template must not contain any npm-audit audit alternative
+  (`npm audit`, `npm-audit`, `audit-ci`). Otherwise `cargo-audit.yml` satisfies
+  npm-audit's audit group. The auditor keeps the first file that satisfies the
+  most groups, so the npm-audit partial issue would name the cargo file.
+- #1578 and #1579 decided that any alternative audit implementation satisfies
+  the audit capability. That still holds: the alternatives stay one OR group.
+  Only the new tracking group is reported missing.
+- Known limits, left as they are:
+  - The auditor scores each file separately, so an audit command and a tracking
+    job in two different files still read as partial.
+  - The auditor matches substrings in comments too. A fleet workflow whose
+    comment names `npm audit` or `cargo audit` still satisfies that spec's audit
+    group.
+  - Workflow sync does not raise a new partial issue while a fleet-authored one
+    with the same tag exists, open or closed. A closed issue retired by a
+    trusted applicability closure is the exception, so repositories whose
+    earlier partial issue was closed are not offered the template again.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@4ffa56453203 — since
+- Intent revalidation: review — reviewed main@b75928f2c7c3 — since
   2026-12-01T18:58:25Z (issue opened) — 8 overlapping, 0 cited by an owner, 3
   delivered by this issue — INCOMPLETE.
-  - **Classification: partially superseded.** Earlier parts were delivered by
-    #5765, #5805, #5886 and the later merged PRs for this issue (#5874, #5881,
-    #5888, #5898). #5752 and #5755 (Issue #5751) moved minimum age to selection
-    time.
-  - I judged the listed commits from their subjects and the head code. I did not
-    re-read each one through the API in this run, and none of them touches the
-    npm track step's alias handling.
-  - The worker's record did not check `notify_audit_failure.ts` or
+  - **Classification: partially superseded.** #5765, #5805, #5886 and the later
+    merged PRs for this issue delivered earlier parts. #5752 and #5755 (Issue
+    #5751) moved minimum age to selection time. None contradicts this change.
+  - The eight listed commits were checked in the previous PR for this issue. The
+    only commit main has gained since, `b75928f2c7c3` (#5913, Issue #5879),
+    touches no file this PR or the issue names; checked with `gh api`.
+  - The worker did not check `notify_audit_failure.ts` or
     `quarantine_exemption.ts`. This diff touches neither.
-- The real record for GHSA-xvch-5gv4-984h (minimist) has the `cve_id`
-  `CVE-2021-44906`. The tests use that pair.
-- Both reviewers were first dispatched on the Fable model and were refused with
-  HTTP 429 ("You've reached your Fable limit"). They then ran on Opus.
-- A previous run's PR creation failed with a GitHub GraphQL error ("Something
-  went wrong while executing your query"). The branch was already pushed.
+- Earlier closed partial-match issues suppress a new one, as `issueExistsByTag`
+  in `worker/deno/setup/workflow_sync.ts` shows. No fleet repository was
+  migrated or observed in this run.
 
 ## Evidence
 
-This is a backend workflow-template, test and docs change. It touches no UI
-files.
+Backend auditor, test and docs change only. No UI files are touched.
 
 ```mermaid
-flowchart TD
-    G["groups per GHSA + package"] --> A["gh api advisories/GHSA (every advisory)"]
-    A -->|"no answer, unreadable, bad cve_id"| U["unknown: issue created if absent,<br/>existing left as is, run fails"]
-    A -->|"cve_id string"| C["aliases = GHSA, CVE<br/>- CVE id: CVE-…"]
-    A -->|"cve_id null"| N["aliases = GHSA<br/>- CVE id: none assigned"]
-    C --> R["advisoryTrackingIssues('npm', …)"]
-    N --> R
-    R --> I["create / update in place / promote / close"]
+flowchart LR
+    W[Fleet repo audit workflow] --> A{audit command?}
+    A -- no --> M[missing: Add workflow issue]
+    A -- yes --> T{own ecosystem tracking reader?}
+    T -- no --> P[partial: Complete workflow issue carrying the current template]
+    T -- yes --> OK[present: request closed by purge]
 ```
 
 ## Acceptance Criteria
@@ -101,133 +111,167 @@ flowchart TD
   release-bound non-draft PR (unchanged lockfiles included). Migrate VibeCoder's
   own audit workflow and reusable fleet patterns; run independent
   inventories/jobs in parallel; keep scheduled scans to detect disclosures
-  between merges, never as a substitute for PR audit or a deployment gate —
-  evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run`
-  — reviewer: partial — reason: this diff makes an unanswered or malformed
-  advisory record fail closed for every npm advisory. Rolling the fleet
-  templates out to the fleet repos is not shown in this diff.
+  between merges, never as a substitute for PR audit or a deployment gate.
+  Distinguish scanner/registry errors or malformed results from successfully
+  scanned no-fix advisories; errors fail closed. Prefer structured scanner
+  output; do not blanket continue-on-error, ignore IDs indefinitely, or rely on
+  free-text model guesses. — evidence:
+  `worker/deno/tests/workflow_auditor_test.ts::workflow_auditor - an older npm audit workflow is PARTIAL, missing only tracking (Issue #5717)`,
+  `worker/deno/tests/workflow_auditor_test.ts::workflow_auditor - the current cargo template and an older npm audit workflow: only cargo-audit is PRESENT (Issue #5717)`,
+  `worker/deno/tests/setup_workflow_sync_test.ts::issueBodyPartial - cargo-audit partial body lists audit detected, tracking missing and the track job (Issue #5717)`
+  — reviewer: partial — reason: Rust and Node fleet repositories with older
+  audit workflows are now offered the current template. VibeCoder's own
+  workflows were migrated earlier. Still missing:
+  - A Deno fleet audit template; no Deno spec offers tracking.
+  - Nested lockfiles; the cargo and npm templates audit only the root lockfile.
+  - Structured scanner output for `java-dependency-check`.
+  - No fleet repository has been migrated yet.
 - **partial** — File/reconcile one deduplicated issue per canonical upstream
   advisory and affected dependency in each affected repo, including low/medium
-  severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an npm advisory's CVE id is recorded as an alias`,
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: an existing GHSA-only npm issue is updated in place when the CVE id appears`
-  — reviewer: partial — reason: npm issues now carry GHSA and CVE aliases and
-  are deduplicated in place. Fleet issue bodies still lack exposure, a fix
-  availability date, a remediation deadline under the canonical policy (no
-  numerical deadline is agreed) and a public/private split of sensitive detail.
+  severity and confirmed no-fix cases; alias CVE/GHSA/RUSTSEC IDs, capture
+  affected resolved versions/inventories, source URL, severity, exposure, first
+  seen, verified fixed version (or explicitly none/unknown), fix availability
+  date, remediation deadline per canonical policy, and next review. — evidence:
+  `worker/deno/tests/npm_audit_track_5717_test.ts`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` — reviewer: partial —
+  reason: this diff does not change it. Still missing:
+  - A Deno fleet template, so "each affected repo" does not hold for Deno.
+  - The exposure field.
+  - Internal-vulnerability marking and public-repo privacy in the fleet bodies.
+  - A remediation deadline. No canonical deadline policy is agreed, and the
+    issue says not to invent one.
 - **partial** — No available fix: report and create/update tracked issue, keep
-  it open, defer repair execution with a recheck date rather than burning agent
-  tokens attempting the impossible — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: npm advisory with no fix is tracked once and deduplicated`,
-  `worker/deno/tests/npm_audit_track_5717_test.ts::Issue #5717: a deferred npm advisory whose record does not answer is unknown and fails the run`
-  — reviewer: partial — reason: an unknown lookup now fails the run instead of
-  being counted as no-fix. Fleet issue bodies still have no recheck date, no
-  active-exploitation escalation and no remediation deadline, because the owner
-  has not agreed a deadline.
+  it open, defer repair execution with a recheck date; when a verified fix
+  appears update the SAME issue, clear defer marker, assign actionable
+  severity/priority and remediation deadline under agreed policy; escalate
+  active exploitation; close only after fresh evidence. — evidence:
+  `worker/deno/tests/advisory_lifecycle_test.ts`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` — reviewer: partial —
+  reason: this diff does not change it. Still missing:
+  - Promotion still sets no priority or deadline, because no policy is agreed.
+  - The fleet templates do not escalate active exploitation.
+  - Deno fleet repositories are not covered.
 - **partial** — Tests: repeated observations dedup, cross-feed aliases,
   unfixable finding passes advisory qualification but files issue, newly fixable
   promotes existing issue, deadline transition, mixed fixable/unfixable
   findings, unaffected versions, malformed/empty/unavailable feed, no stale
   results, PR unchanged-lock check required, concurrent filing, safe
-  permissions, no duplicate post-merge validation — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts`,
-  `worker/deno/tests/cargo_audit_template_5717_test.ts`,
-  `worker/deno/tests/npm_audit_template_5717_test.ts` — reviewer: partial —
-  reason: the tests cover dedup, CVE/GHSA aliases, unfixable findings that still
-  file an issue, promotion, and malformed or unavailable feeds. No test covers a
-  deadline transition or concurrent filing, and there is no recorded
-  demonstration on VibeCoder or on a Deno/Rust fleet repo.
+  permissions, no duplicate post-merge validation. Retain SAST/secrets
+  requirements and current supply-chain controls. Document migration and
+  demonstrate on VibeCoder and a representative Deno/Rust fleet repo without
+  blocking current AutoTrader deployment recovery. — evidence:
+  `docs/ADVISORY-LIFECYCLE.md` (`## Migration`),
+  `worker/deno/tests/purge_stale_workflow_issues_test.ts::purge - a cargo-audit request stays open for an older cargo audit workflow and closes for the current template (Issue #5717)`
+  — reviewer: partial — reason: the migration path is now documented and tested.
+  Still missing:
+  - A demonstration on a representative Deno/Rust fleet repository, which needs
+    writes to another repository, outside this run's `gh` scope.
+  - A deadline-transition test, which needs an agreed deadline policy.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — DRY: one owner per rule. The jq review date restated
-  `recheckFor` with no parity test — evidence:
-  `worker/deno/lib/workflow_definitions.ts:543` — reason: fixed in this diff
-  (the review date was removed, so fleet issues keep `recheck=""` as on main).
-- **violation** — A changed shared helper changed Cargo issue bodies with no
-  Cargo test — evidence: `worker/deno/lib/workflow_definitions.ts:547` — reason:
-  fixed in this diff (the helper's body is back to main's apart from the
-  reworded error, and the Cargo tests match that error's "could not be
-  determined").
-- **violation** — The tests were not repeatable: the review date followed the
-  real clock across midnight UTC — evidence:
-  `worker/deno/tests/npm_audit_track_5717_test.ts:204` — reason: fixed in this
-  diff (the date was removed, so the body no longer changes with the day).
-- **violation** — A new case re-reads the text it reaches: the lookup warning
-  and the final error still said "fix" only — evidence:
-  `worker/deno/lib/workflow_definitions.ts:1517` — reason: fixed in this diff
-  (both reworded, and asserted in full by "a deferred npm advisory whose record
-  does not answer is unknown and fails the run").
-- **clean** — The reviewer found these compliant:
+- **violation** — A test must be able to fail on the wrong input: the shared
+  tracking pattern let one ecosystem's template satisfy the other spec, and only
+  single-ecosystem fixtures were tested — evidence:
+  `worker/deno/lib/workflow_definitions.ts` — reason: fixed in this diff
+  (per-ecosystem `advisoryTrackingReader`, plus two Rust+Node tests that failed
+  on the first commit).
+- **violation** — Prose about the PR's own change: the doc said a partial issue
+  is raised "once" and skipped "whether it is open or closed", dropping the
+  fleet-author and retired-closure conditions — evidence:
+  `docs/ADVISORY-LIFECYCLE.md` — reason: fixed in this diff (reworded from
+  `issueExistsByTag`).
+- **violation** — Changing what a shared helper finds changes every caller: the
+  stale-request purge and the allowed-actions list had no test under the new
+  result — evidence: `worker/deno/lib/workflow_definitions.ts` — reason: fixed
+  in this diff:
+  - Purge: new test in `worker/deno/tests/purge_stale_workflow_issues_test.ts`,
+    red on base.
+  - Allowed actions: covered by the existing test "a partial spec's third-party
+    action is included alongside the missing specs' (Issue #4448)". A
+    cargo-audit-specific test cannot discriminate, because its references are
+    shared with the other Rust specs.
+- **clean** — The reviewer checked these and found them compliant:
+  - Edited expectations still go red without their code.
+  - New tests drive `auditRepoWorkflows`, `issueBodyPartial` and
+    `purgeStaleWorkflowIssuesForRepo` and assert outcomes.
+  - Nothing exists only for a test to read; there is no host state.
   - Australian English.
-  - Fail loud: a missing `cve_id` is refused and tested as a refusal.
-  - The CVE allow-list runs before the marker.
-  - Refusal tests change only the probed value from an accepted record.
-  - New tests go red on base, and positive controls are present.
-  - The review-enforced rules hold: no dummy or "how" tests, and "Check where
-    you insert".
-  - The docs no longer say "GHSA only".
-  - The persisted marker shape is unchanged.
+  - Review-enforced rule checked: "Check where you insert".
+- **clean** — Re-review of the cargo comment fix (`bacea90ee0`):
+  - The new comment is accurate against the cargo "Audit dependencies" script.
+  - Both new assertions go red with the earlier `workflow_definitions.ts`.
+  - Australian English; `deno fmt --check` and `deno lint` pass.
+  - The reviewer noted that `findMissingGroups` matches comments as well as
+    code. That matcher is unchanged on this branch, so it is not a breach by
+    this diff; it is recorded under the known limits.
 
 ## Test Plan
 
-- `worker/deno/tests/npm_audit_track_5717_test.ts` has four new tests:
-  - "an npm advisory's CVE id is recorded as an alias": `CVE-2021-44906` appears
-    in the marker's aliases, the `- Advisory aliases:` line and the `- CVE id:`
-    line.
-  - "an existing GHSA-only npm issue is updated in place when the CVE id
-    appears": the issue keeps its number, there is still one issue and no
-    comment, and a third run changes nothing.
-  - "a deferred npm advisory whose record does not answer is unknown and fails
-    the run":
-    - The run exits 1.
-    - The output holds the full warning "…its aliases and fix are unknown" and
-      the full error "the fix or aliases of an advisory could not be
-      determined…".
-    - The state is `unknown`, and the body has `- CVE id: unknown (…)`.
-    - Positive control: with the record served, the run exits 0 and the state is
-      `deferred`.
-  - "an unsafe or missing cve_id makes the advisory unreadable and unknown": an
-    unsafe string (`CVE-2021-1" --> x`), a numeric value and a missing key each
-    fail the run. The valid record is the positive control.
-- Edited existing expectations in the same file:
-  - The fixture's advisory record now carries `cve_id: null`, as the real API
-    always does.
-  - The no-fix dedup test's full body gains the `- CVE id: none assigned …`
-    line, so the `First seen` index moves from 8 to 9. Line 9 must match
-    `^- First seen: (\d{4}-\d{2}-\d{2})$` in full, so the label is still checked
-    and the date check is stricter than the old
-    `startsWith("- First seen: 20")`. The captured date is then used to compare
-    the marker exactly and to expect `- First seen: <date>` in the full body.
-    Every other line it asserted is kept. Red-checked: changing the label to
-    `- Xirst seen:` in `advisoryTrackingIssues` makes this test fail.
-  - The three lookup-failure cases (404, no `first_patched_version`, another id)
-    expect the reworded note "…so the advisory's aliases and fix cannot be
-    verified". Their exit-code, state and unchanged-issue assertions are kept.
-  - The promotion test also asserts `recheck=""` and "every scheduled run of
-    this workflow" after promotion.
-  - No assertion was removed without a replacement.
-- From `worker/deno` I ran `deno test --allow-all` on the final change over five
-  test files. All passed: 197 passed, 0 failed.
-  - `tests/npm_audit_track_5717_test.ts`
-  - `tests/npm_audit_template_5717_test.ts`
-  - `tests/cargo_audit_template_5717_test.ts`
-  - `tests/workflow_definitions_test.ts`
-  - `tests/advisory_lifecycle_test.ts`
-- I also ran four other tests that render the npm-audit template: 183 passed, 0
-  failed.
-  - `tests/audit_template_ready_for_review_5717_test.ts`
-  - `tests/purge_stale_workflow_issues_test.ts`
-  - `tests/setup_workflow_sync_test.ts`
-  - `tests/workflow_auditor_test.ts`
-- `./quality.sh < /dev/null` on `beb975839`: **PASSED (with skipped checks)**.
-  Config integration and checkov were skipped on this host.
+- New tests, all in `worker/deno/tests/workflow_auditor_test.ts` unless noted:
+  - "the current cargo-audit template is PRESENT for a Rust repo" and "the
+    current npm-audit template is PRESENT for a Node repo". These pin the
+    pattern against marker drift and are green on base by design.
+  - "an older npm audit workflow is PARTIAL, missing only tracking", covering
+    the `npm audit` and `audit-ci` alternatives.
+  - "the tracking marker named only in a YAML comment stays PARTIAL".
+  - "the current cargo template and an older npm audit workflow: only
+    cargo-audit is PRESENT" and "the current npm template alone leaves
+    cargo-audit MISSING, not partial". Both were observed red on the first
+    commit's shared pattern. The first now also asserts that the npm-audit
+    partial's `foundIn` is `npm-audit.yml`.
+  - "the current cargo template alone leaves npm-audit MISSING, not partial". It
+    and the `foundIn` assertion were observed red at `56af318b58`, before the
+    cargo comment was reworded, and pass after.
+  - `worker/deno/tests/setup_workflow_sync_test.ts`: "issueBodyPartial -
+    cargo-audit partial body lists audit detected, tracking missing and the
+    track job".
+  - `worker/deno/tests/purge_stale_workflow_issues_test.ts`: "purge - a
+    cargo-audit request stays open for an older cargo audit workflow and closes
+    for the current template". Observed red with base `workflow_definitions.ts`
+    restored.
+- Edited existing tests:
+  - "workflow_auditor - … `cargo audit` CLI satisfies the audit capability …"
+    (#1578) and "regression #1579 - `cargo audit` in security.yml satisfies the
+    cargo-audit audit capability":
+    - The obsolete behaviour is "present". Criterion 1's migration requires an
+      older workflow to be offered the template, so these are now partial.
+    - The #1578 behaviour remains: the CLI satisfies the audit group. It is
+      asserted by `missingGroups` equalling exactly the tracking group, which
+      fails if the alternatives split into AND groups.
+  - "workflow_auditor - all workflows present for Rust repo": its CLI-only
+    fixture is replaced by the current template. The
+    `present 6 / partial 0 /
+    missing 0` assertions are unchanged. The CLI
+    alternative stays covered by the #1578 test.
+  - `worker/deno/tests/workflow_definitions_test.ts` "alternative-implementation
+    specs use a single OR group": expects 2 groups for `cargo-audit`. The loop
+    checking that the alternatives are in group 0 is kept.
+- Results:
+  - Twelve touched or related suites passed on head `bacea90ee0` (392 passed, 0
+    failed):
+    - the auditor and its two local-path suites;
+    - alternative-groups, definitions, workflow sync, purge, sync-actions and
+      audit-conformance;
+    - the cargo and npm template suites and the npm track suite.
+  - `timeout 1500 ./quality.sh < /dev/null` on `4734dc24e5`: exit 0, PASSED with
+    skipped checks. Config integration and Checkov were skipped because their
+    tooling is not installed here. It was not re-run on `bacea90ee0`. That
+    commit was checked with `deno fmt --check` and `deno lint` on its two files.
+    The worker re-runs the quality gate on this head.
+  - `deno task pr-summary-check --base main --labels top-priority,failed-once`:
+    0 blocked, 0 not checked.
 
-Not done: no fleet repo was demonstrated, and no remediation deadline was
-introduced, because the owner has not agreed one. The Cargo track path has no
-new test because its output is unchanged apart from the reworded final error.
+Not done:
 
-🤖 Generated with [Claude Code](https://claude.com/claude-code)
+- No Deno fleet template.
+- No nested-lockfile inventory.
+- No exposure, privacy or internal marking in the fleet bodies.
+- No active-exploitation escalation in the fleet templates.
+- No remediation deadline, because no canonical policy is agreed.
+- No fleet-repository demonstration.
+
+Not checked: whether any fleet repository already has a closed cargo-audit or
+npm-audit partial issue that would suppress the new offer.

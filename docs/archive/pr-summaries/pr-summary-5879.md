@@ -1,224 +1,124 @@
-# PR Summary — Issue #5879: per-run write/read GitHub token pair, refreshed and routed per repository
+# PR Summary — Issue #5879
 
 ## Summary
 
-Before this change the coding agent got one `GH_TOKEN` at spawn
-(`withRunScopedGhToken`, Issue #1423). It was scoped to the run's write
-allowlist, but it carried the installation's full permission set and was never
-refreshed, so it went stale after an hour while the same agent kept running.
+Five more agent phases now get the discussion write ceiling:
 
-Now, on a run with a claimed issue and a configured GitHub App (`GITHUB_APP_ID`,
-`GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY_PATH`), and following the
-owner direction of 10 December 2026:
+- the security scan (`security_scan`);
+- the clarity assessment (`clarification`);
+- summarisation (`summarise`);
+- the health and Fable probes (`health`);
+- the duplicated-knowledge scan (`duplicated_knowledge`).
 
-- **Mint a pair before launch** (`worker/deno/lib/agent_run_credential.ts`,
-  `provisionAgentGhCredential`, wired in `worker/deno/lib/claude_runner.ts`).
-  Just before the agent launches, the worker mints two fresh installation
-  tokens, bypassing the shared token cache: a **write token** for exactly the
-  claimed issue's repository, capped at `AGENT_ISSUE_ROLE_PERMISSIONS`
-  intersected with the installation's own permissions, and a **read token**
-  covering every repository in the installation with
-  `AGENT_READ_ROLE_PERMISSIONS` (`contents`, `metadata`, `issues`: read) and no
-  repository list — no write permission anywhere.
-- **Verify GitHub's answer** (`verifyRunToken`): the write token reaches exactly
-  the claimed repository, the read token reports no repository list (it was not
-  narrowed), neither carries a permission outside or above its ceiling, and
-  both expire in the future. If minting or verification fails, the agent is not
-  launched. The refusal opens with `AGENT_GH_TOKEN_MINT_FAILED_MARKER`
-  (`worker/deno/lib/failure_diagnosis.ts`), matched — now with the
-  orchestrator's optional `Claude execution failed: ` and
-  `<role> call failed after N attempt(s): ` prefixes, the form production
-  classifies — before the free-text rules and classified `internal_error`, so a
-  quoted "rate limit" or "timed out" in GitHub's error text cannot pick the
-  category. `classifyRunFailure` (`worker/deno/lib/run_outcome_classifier.ts`)
-  checks the same marker before its message rules, so the run is a
-  `worker-crash` class (transient: no `failed-once`, no escalating cooldown),
-  not GitHub's secondary-limit class. The refusal gets the bounded in-process
-  retry (`shouldRetryInfrastructureFailure`, once per phase), and is never
-  `token_scope`: no 30-day per-host workflow-scope refusal and no workflow-scope
-  fleet park. A cause that persists (the App not installed on the repository)
-  fails again after the retry and is released transient for the next claim.
-- **Per-run token files.** The pair sits in two 0600 files in a 0700 per-run
-  directory (`gh-token`, the write token; `gh-read-token`, the read token). The
-  `gh` guard shim (`worker/deno/lib/gh_guard_shim.ts`) reads the write file on
-  every call and exports it as `GH_TOKEN` and `GITHUB_TOKEN`, so the agent's
-  original environment cannot shadow a refreshed token. A missing or empty file
-  makes the shim refuse (`[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE]`) rather than
-  fall back.
-- **Per-path git routing.** The staged git config now sets
-  `credential.https://github.com.useHttpPath true`
-  (`worker/deno/lib/gh_credential_stage.ts`), so git asks its `!gh auth
-  git-credential` helper per repository path. The shim wrapper answers that
-  query itself: the write token for exactly the run's claimed repository, the
-  read token for every other path, re-reading both files on every call. An
-  issue that clones its family of repositories reads them all; a push to any
-  other repository carries only read permissions, so GitHub refuses it with
-  403 — there is no broader fallback.
-- **Refresh while the agent runs.** 15 minutes before expiry, with bounded
-  retries at 30 s, 60 s and 120 s. Every later pair (refresh or replacement) is
-  verified the same way as the first, so each token is identical or narrower
-  than the first of its kind; a wider one is never written and is revoked.
-  After the retries fail, the worker logs
-  `[SECURITY] [AGENT_GH_TOKEN_REFRESH_FAILED]` and removes the files when the
-  current pair expires.
-- **Revoked-token check.** Every 5 minutes a read-only
-  `GET /installation/repositories` checks the held tokens. A 401 on either logs
-  `[SECURITY] [AGENT_GH_TOKEN_REVOKED]` and mints replacements through the same
-  bounded, verified series; if that fails the files are removed at once. A
-  check that cannot answer logs `[SECURITY] [AGENT_GH_TOKEN_CHECK_FAILED]`. The
-  check is a read, so no write is ever repeated.
-- **Revoke on exit.** When the agent exits or is cancelled, every token the run
-  issued is revoked (`DELETE /installation/token`) and the directory removed.
-- **Other runs are unchanged.** A run with no claimed issue keeps the #1423
-  overlay; a host with no GitHub App keeps its ambient credential.
-- `worker/deno/lib/github_app_auth.ts` now owns the GitHub API headers and the
-  real-fetch timeout rule (`GITHUB_API_HEADERS`, `githubApiRequest`) for both
-  modules, reports the token's `repositories`, and refuses a malformed
-  `repositories` field.
+None of them pushes, edits a workflow or opens a pull request. Until now their
+per-run write token carried the issue-role ceiling, with `contents`,
+`pull_requests` and `workflows` write.
 
-Not delivered: the App private key and the staged `hosts.yml` stay readable to
-the agent's uid (needs uid separation in the container); an agent call that gets
-a 401 is not retried; runs with no claimed issue keep the broader token; no live
-checks against disposable GitHub repositories and no containment-harness run
-across runtimes; #5861 is not touched.
-
-Part of #5879.
+They now get `issues: write`, with `contents`, `pull_requests`, `metadata`,
+`actions`, `checks` and `statuses` read and no `workflows`. A token GitHub
+grants wider than that is refused before launch and revoked, as for the other
+discussion phases. Part of #5879.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner asked for a single-repository, role-capped token minted just before
-  launch, with refresh transparent to a long-running agent. The shim already
-  sits on every agent `gh` call and on git's credential path, so reading a
-  worker-written file there refreshes both without restarting the agent — no
-  proxy and no new runtime switch.
-- A fresh mint per run, outside `ensureValidToken`'s shared cache, means
-  revoking one run's tokens cannot revoke a token another run or the worker
-  holds.
+- The owner asked for "the minimum permissions required by the trusted role" and
+  "`workflows: write` only where the role permits workflow edits". The last
+  increment capped `question`, `planning` and `grill_me`. Its summary listed the
+  security scan and clarification as phases that still got `workflows: write`.
+- The security scan's prompt is read-only ("No `git add`, `git commit`, or
+  `git push`", `prompts/security_scan/prompt.md:68`). It runs with Write, Edit,
+  MultiEdit and NotebookEdit disabled (`SECURITY_SCAN_DISALLOWED_TOOLS`,
+  `worker/deno/lib/security_scanner.ts:176`). It files findings with
+  `gh issue create`, which `issues: write` covers.
+- The clarity assessment (`worker/deno/lib/clarity_assessment.ts:459`) returns
+  output that the worker parses (`parseClarityAssessmentOutput`). It needs no
+  push.
+- `summarise` runs with `SUMMARISE_DISALLOWED_TOOLS` (Bash, Write and Edit
+  disabled, `worker/deno/lib/claude_runner.ts:5252`). It is text in, text out.
+- `health` is the health check and the Fable probe. The only prompt for both is
+  "Respond with exactly: OK" (`claude_runner.ts:4930`, `:5091`). Bash stays
+  enabled there, so only the token ceiling stops a push.
+- `duplicated_knowledge` runs twice:
+  - The batch review has Bash, Write and Edit disabled and returns a JSON array
+    (`worker/deno/lib/duplicate_scan_review.ts:47`).
+  - The filing run (`duplicated_knowledge_template.ts:362`) has Write and Edit
+    disabled. Its prompt is read-only and "files **issues**, never a PR"
+    (`prompts/duplicated_knowledge/prompt.md:111`), using only `gh issue` and
+    `gh label` calls, which `issues: write` covers.
 
 ### Essential Design Decisions
 
-- **Target repository** comes from the worker's claimed-issue guard
-  (`claimedIssueGuard()?.repo`), never from agent output or a git remote. It is
-  the `owner/repo` slug, not the immutable repository ID the issue prefers,
-  because the installation-token API's `repositories` field takes names; the
-  response is verified against that name.
-- **Never wider than the first token:** the first token is checked against the
-  role ceiling; every later one against the first token's granted permissions
-  (`RunCredential`'s `#firstGranted`), so an installation that gains a
-  permission mid-run cannot widen the agent's token.
-- **Mint-failure classification** follows the `PRE_PUSH_LOOKUP_FAILED_MARKER`
-  precedent: an anchored `startsWith` rule, deliberately not in
-  `WORKER_GATE_MARKERS`, because a failed mint is a worker-side fault
-  (`internal_error`, infrastructure, retried once in-process), not an agent
-  outcome. It is deliberately not `token_scope`: that category's consumers (no
-  in-process retry, the 30-day per-host refusal memory, the fleet park comment)
-  are built for a missing `workflow` scope. The `token_scope` diagnosis texts
-  are unchanged from the base.
-- **No 401 retry inside the agent's call:** retrying a failed `gh` write could
-  repeat its side effect, so revocation is found by the read-only check and the
-  agent's own next call uses the replacement.
+- The rule still has one owner: `DISCUSSION_PHASES` and
+  `agentWriteCeilingForPhase` in `worker/deno/lib/agent_run_credential.ts`. The
+  same ceiling is used for the mint request and to verify every token, first and
+  refreshed.
+- It stays a short list of no-push phases, not a list of workflow-editing
+  phases. An unknown or missing phase keeps the issue-role ceiling, so an
+  authorised workflow push in a phase nobody has classified is never refused.
+  Only phases confirmed from code and prompt to never push were added. The doc
+  comments now say the list is closed. Other no-push idle-task phases, such as
+  `dead_code`, `orphan_deps` and `doc_coverage`, still get the issue-role
+  ceiling.
+- Bash stays enabled for the security scan, so the push restriction rests on the
+  token ceiling (GitHub refuses the push), not on disabling tools.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@307326938780 — since
+- Intent revalidation: unverified — reviewed main@5f4ed62114d6 — since
   2026-12-09T07:07:21Z (issue opened) — NOT verified: `hosts.yml` is named
   without a directory and is not a file at the root of main, so it was not
-  checked. **Classification: actionable.** The worker's check was unverified, so
-  I ran
-  `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-09T07:07:21Z&path=<file>"`
-  for `worker/deno/lib/github_app_auth.ts`, `INTENT.md`, `docs/THREAT-MODEL.md`,
-  `docs/CONTAINMENT.md`, `SECURITY.md`, `worker/deno/lib/claude_runner.ts`,
-  `worker/deno/lib/gh_guard_shim.ts` and
-  `worker/deno/lib/gh_credential_stage.ts` (which stages `hosts.yml`): 0 commits
-  each.
-- The security-fix gate could not run the cited tests at the base: with the base
-  `github_app_auth.ts` and `failure_diagnosis.ts` restored, the new
-  `agent_run_credential.ts` and `worker_gate_markers_3735_test.ts` named exports
-  those files lack, so each test file failed to link before any test reported.
-  Both now read those exports through a namespace import. Re-run the gate's way
-  (`deno test --no-check -A --filter <name>` in a clone with the base versions
-  of the changed non-test files), five of the six cited tests are `FAILED` at
-  the base and `ok` at the head. `a refreshed token wider than
-  the first …`
-  passes at both, because the first-token ceiling is only in the new file, which
-  has no base version.
-- The previous attempt stopped at the worker's pre-push gate
-  (`deno task test:unit` exit 1, output truncated in the release comment). On
-  this head the full `deno task test:unit` passed (parallel pass 12m20s, serial
-  pass 4m00s), and the four new or extended credential/shim test files passed on
-  three consecutive reruns, so the failure did not reproduce.
-- The `spec-reviewer` and `standards-reviewer` agents failed with
-  `You've reached your Fable limit` (HTTP 429). The same briefs ran as
-  general-purpose sub-agents on Opus, given only the diff and the issue body or
-  `CODING-STANDARDS.md`.
-- This attempt changed only the mint-refusal classification (pre-PR verifier
-  finding: `token_scope` sent a transient mint failure down the workflow-scope
-  path). The reviewer verdicts below predate it and were not re-run before the
-  finish deadline; no criterion's status was changed. The two `partial` criteria
-  stay partial: uid separation of the App key and `hosts.yml`, and a
-  containment-harness run across Docker, Podman and Apple, are not in this diff.
-- `gh auth git-credential` passes the guard: `gh_guard_decision.ts` allows
-  `auth` subcommands other than login, logout, switch, refresh, setup-git and
-  the token-disclosing forms; the shim test exercises it through the real guard.
+  checked. Classification: **actionable**.
+  - The worker's check was unverified. The `gh api` commit listing could not be
+    run because the GitHub API rate limit was exhausted.
+  - The main commits visible locally include this issue's own increments (#5910,
+    #5913, #5918, #5920). None contradicts this change.
+- Earlier increments, already merged, delivered:
+  - the two-token pair with refresh, probe, revocation and continued retry;
+  - the shim's per-call token file and git credential routing;
+  - the discussion ceiling for `question`, `planning` and `grill_me`.
+
+  This PR does not change any of them.
 
 ## Evidence
 
-Backend, tests and documentation only — no UI files.
+Backend only: no UI file changes.
 
 ```mermaid
-sequenceDiagram
-    participant W as Worker (trusted)
-    participant G as GitHub API
-    participant F as 0600 token file
-    participant S as gh shim
-    participant A as Agent (same process throughout)
-    W->>G: GET installation permissions (App JWT)
-    W->>G: POST access_tokens {repositories:[target], permissions: capped}
-    G-->>W: token, expires_at, permissions, repositories
-    W->>W: verifyRunToken (one repo, ≤ ceiling, future expiry) else refuse launch
-    W->>F: write token
-    W->>A: spawn (GH_TOKEN, VIBE_AGENT_GH_TOKEN_FILE)
-    A->>S: gh … / git push (credential helper → gh)
-    S->>F: read current token on every call (missing → refuse)
-    loop every 5 min
-        W->>G: GET /installation/repositories (held token)
-        G-->>W: 401 → mint replacement, verify ≤ first token
-    end
-    Note over W: expires_at − 15 min
-    W->>G: mint again, verify ≤ first token, rewrite F (retries 30/60/120 s)
-    A-->>W: exit
-    W->>G: DELETE /installation/token for every issued token
-    W->>F: remove directory
+flowchart LR
+    P["runner phase"] --> F{"in DISCUSSION_PHASES?"}
+    F -- "question / planning / grill_me /<br/>clarification / security_scan /<br/>summarise / health / duplicated_knowledge" --> D["discussion ceiling<br/>issues: write, rest read,<br/>no workflows"]
+    F -- "any other or none" --> I["issue-role ceiling<br/>incl. workflows: write"]
+    D --> M["mint request + verification"]
+    I --> M
 ```
 
-**Security-fix evidence:**
-
-- Regression test:
-  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - the shim hands gh the token file's current value on every call, so a rotated token reaches an unrestarted caller (Issue #5879)`.
-  Against the base branch's non-test files it is red (the base shim never reads
-  a token file, and `agent_run_credential.ts` does not exist there); at the head
-  it is green.
-- Also new and red on the unfixed code:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::a refreshed token wider than the first, though inside the role ceiling, is never written and is revoked`
-  (observed failing with the first-token ceiling removed, passing with it), and
-  `worker/deno/tests/worker_gate_markers_3735_test.ts::AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is internal_error, not the rate limit or timeout its quoted cause names (Issue #5879)`
-  (observed failing against the unmodified `failure_diagnosis.ts`).
-- **The original trigger is closed, with no trivial bypass through the agent's
-  `gh` and git.** On a claimed-issue run with a configured App, the credential
-  those paths use is the per-run file, which only ever holds a token
-  `verifyRunToken` accepted — one repository, at most the role ceiling, and
-  after the first token at most that token's permissions. The shim exports it
-  over any `GH_TOKEN` the agent sets, refuses when the file is gone, and no path
-  falls back to a broader token.
-- **Residual, stated in `docs/THREAT-MODEL.md` R11 (still Open):** a same-uid
-  process can read the App key or `hosts.yml` from the filesystem, or call the
-  real `gh` by absolute path with the stale environment token.
-
-Issue numbers cited as provenance: #5879: Isolate each LLM run with a
-single-repository GitHub App token and automatic renewal; #1423: the existing
-allowlist-scoped token overlay cited in comments the diff edits.
+- Regression tests:
+  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a no-push runner phase (security_scan, clarification, summarise, health, duplicated_knowledge) gets the discussion ceiling: no workflows or push permission (Issue #5879)`
+  - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`
+  - Each phase group was observed failing against the unchanged
+    `agent_run_credential.ts`:
+    - For `security_scan` and `clarification` (`36 passed | 2 failed`), the
+      `security_scan` mint asked for `contents: write`, `pull_requests: write`
+      and `workflows: write`.
+    - For `summarise`, `health` and `duplicated_knowledge`
+      (`38 passed |
+      2 failed`), the `summarise` mint asked for the same
+      three write permissions, and a token with push permission was
+      `provisioned` where `failed` was expected.
+  - Both pass at the head (`38 passed | 0 failed`, after the two pairs of tests
+    were merged into one test per file).
+- **Original trigger closed.** A write token for any of the five phases now
+  carries no `workflows` and no write on `contents` or `pull_requests`. GitHub
+  therefore refuses a push, a workflow edit or a pull request from that run.
+  - No trivial bypass: the mint request and the check of every token use the
+    same ceiling, and a token GitHub grants wider is refused before launch and
+    revoked.
+  - The phase comes from trusted worker code (the literal at each runner call
+    site), never from agent output.
+- Issues cited as provenance: #5879 (Isolate each LLM run with a
+  single-repository GitHub App token and automatic renewal).
 
 ## Acceptance Criteria
 
@@ -226,160 +126,116 @@ allowlist-scoped token overlay cited in comments the diff edits.
 
 - **partial** — Actual launch boundary, using synthetic credentials: agent
   cannot read broad credentials or App key; its write token targets exactly the
-  issue's repository and its read token carries only read permissions (no write
-  permission on any repository), role permissions are capped, and a push to any
-  other repository carries no write permission so GitHub refuses it — evidence:
-  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a claimed-issue run with a configured App spawns the agent with the write/read token pair, and revokes both on exit (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none`
-  — reviewer: partial — reason: the pair, the caps and the no-write read token
-  are tested at the real launch and over the wire against the fake GitHub, and
-  the credential helper answers the read token for every path but the issue's;
-  the App key and staged `hosts.yml` stay readable to the agent's uid (needs
-  uid separation), the git path is exercised through `git credential fill`
-  with `useHttpPath` (not a real fetch or push), and no live other-repository
-  rejection was run against GitHub.
-- **partial** — Fake clock + controlled token endpoint: one uninterrupted
+  issue's repository, its read token carries only read permissions (no write
+  permission on any repository), and role permissions are capped — evidence:
+  `worker/deno/tests/credential_isolation_5849_test.ts`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts`,
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts` — reviewer:
+  partial — reason: the agent runs as the worker's uid, so it can still read the
+  staged `hosts.yml` and the App private key file from disk, and the boundary
+  was checked only on the agent's environment, never inside a real container.
+- **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
-  two token expirations/rotations, each call using the current pair and the
-  routed helper — evidence:
-  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - one uninterrupted agent runs gh and git across two token rotations: gh and the run's own repository use the current write token, every other path the current read token (Issue #5879, owner direction 10 December 2026)`,
-  `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - git's credential helper is answered by the wrapper itself: the write token for exactly the run's repository, the read token for every other path, re-read per call (Issue #5879, owner direction 10 December 2026)`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token pair across two expirations, same repository and role`,
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts::a token the probe finds revoked is replaced through refresh: the file holds the new token, the warning names the repository without token text, and stop revokes only the replacement`
-  — reviewer: partial — reason: the rotation, per-path routing, revoked-token
-  replacement, transient failure, permanent failure, wider token, concurrent
-  runs and cancellation run through the production mint path against the fake
-  GitHub and the real shim handoff in one uninterrupted agent across two
-  rotations; the credential helper's answer is what git consumes, but no test
-  drives a real git transport (fetch/push) or gh API call through the fake
-  endpoint enforcing expiry, repository and permissions, so a renewed
-  credential that could not perform a real operation would still pass.
-  Transient failure, permanent failure, wider token, concurrent runs and
-  cancellation are covered in the same files; the reviewer noted no 401 retry
-  on an agent's own call.
+  two token expirations/rotations; exercise expiry, transient failure, revoked
+  token, concurrent runs, cancellation/cleanup, and fail-closed permanent
+  failure — evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops`
+  — reviewer: met
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs — evidence:
   `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer:
-  partial — reason: the docs record the measured enforcement and residual risks
-  with R11 and R9 still open, but no containment-harness run across Docker,
-  Podman or Apple was added.
+  partial — reason: the docs state the eight-phase ceiling, but no supported
+  runtime or provider was exercised. No docker or podman is installed on this
+  host, so the real-container test in `container_containment_test.ts` was
+  skipped.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
   acceptance step — evidence: `worker/deno/lib/agent_run_credential.ts` —
   reviewer: met
-- **unrequested** — `getInstallationToken` refuses a malformed `repositories`
-  field for every caller — reviewer: unrequested — reason: the run token's scope
-  check needs a trustworthy `repositories` list; dropping malformed entries
-  would have let a mis-scoped token pass.
-- **unrequested** — `GITHUB_API_HEADERS`, `githubApiRequest` and the
-  `VIBE_AGENT_GH_TOKEN_FILE` registry entry — reviewer: unrequested — reason:
-  plumbing; the helpers give the headers and timeout rule one owner, and the
-  variable must be registered like every other worker env var.
-- **unrequested** — the 5-minute revoked-token check and its two log markers —
-  reviewer: unrequested — reason: it is how the "revoked token" case in the
-  second criterion is handled without retrying a write.
-- **unrequested** — the THREAT-MODEL R1 cell and SECURITY.md operator row were
-  reworded — reviewer: unrequested — reason: they said a per-run token was
-  future work, which is no longer true for claimed-issue runs with an App.
-- **unrequested** — `docs/archive/handover/issue-5879.md` and
-  `docs/audits/lib-sweep-coverage/top-up-5879.json` — reviewer: unrequested —
-  reason: the worker's handover note from the interrupted run, and the lib-sweep
-  coverage ledger entry the coverage test requires for a new lib module.
-
-Implementation bullets (Spec reviewer verdicts, for the record): trusted target
-and pre-launch mint — partial (slug, not repository ID; claimed-issue runs
-only); agent obtains only its own tokens — partial (App key and `hosts.yml`
-readable; the pair itself is the agent's own by design); refresh never wider,
-bounded retry — met after this diff's first-token ceilings (no 401 retry on
-the agent's own call); fail closed — met; read-everywhere write-one routing —
-met through the staged `useHttpPath` and the shim's per-path answer, with the
-other-repository push refused by the read token's permissions; #5861
-coordination — missing.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — a refusal quoting GitHub's error text did not open with a
-  worker-written marker the classifier checks first — evidence:
-  `worker/deno/lib/claude_runner.ts:1771` — reason: fixed in this diff.
-  `AGENT_GH_TOKEN_MINT_FAILED_MARKER` in `worker/deno/lib/failure_diagnosis.ts`
-  is matched with `startsWith` before the free-text rules; covered by
-  `worker/deno/tests/worker_gate_markers_3735_test.ts` and the spawn test's
-  `detectFailureCategory` assertion on the real refusal.
-- **violation** — DRY: `GITHUB_HEADERS` and `githubRequest` copied rules
-  `github_app_auth.ts` owns — evidence:
-  `worker/deno/lib/agent_run_credential.ts:95` — reason: fixed in this diff.
-  Both modules now use `GITHUB_API_HEADERS` and `githubApiRequest` from
-  `worker/deno/lib/github_app_auth.ts`, and `GITHUB_API_TIMEOUT_MS` is private
-  again.
-- **violation** — an interface with a single implementation — evidence:
-  `worker/deno/lib/agent_run_credential.ts:146` — reason: fixed in this diff.
-  The class is exported as `RunCredential`.
-- **clean** — Review-enforced rules checked: DRY, avoiding over-engineering,
-  "Check where you insert", dummy and "how" tests. Also clean: Australian
-  English, secret redaction on every warn and reason, fail-closed parsing, no
-  persisted shape changed, docs updated, temp dirs per test, no real sleeps,
-  bash 3.2-safe shim builtins, refusal tests reach their step, no existing test
-  expectation edited.
+- **violation** — DRY (a test copied in tests): each test file had two new tests
+  that differed only in their phase lists — evidence:
+  `worker/deno/tests/agent_run_credential_5879_test.ts:1365`,
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts:523` — reason:
+  fixed in this diff; each file now has one test that loops over all five
+  phases.
+- **violation** — Prose about the PR's own change: the module and
+  `agentWriteCeilingForPhase` comments described the discussion ceiling by
+  property ("a runner phase that never pushes"), but the set is a closed list —
+  evidence: `worker/deno/lib/agent_run_credential.ts:10`, `:148` — reason: fixed
+  in this diff; they now say "listed in `DISCUSSION_PHASES`", and the list is
+  closed.
+- **violation** — A Code Change Owes a Docs Change: an existing test name said
+  "every discussion phase (question, planning, grill_me)" — evidence:
+  `worker/deno/tests/agent_run_credential_5879_test.ts:1204` — reason: fixed in
+  this diff; it now says "the discussion roles (question, planning, grill_me)".
+  Only the name was changed; no assertion was edited.
+- **violation** — A Code Change Owes a Docs Change: the
+  `AGENT_ISSUE_ROLE_PERMISSIONS` doc comment still said "every role except the
+  discussion roles" — evidence: `worker/deno/lib/agent_run_credential.ts:80` —
+  reason: fixed in this diff.
+- **clean** — Checked and found compliant:
+  - Australian English.
+  - `SECURITY.md`, `docs/THREAT-MODEL.md` (R11) and `docs/CONTAINMENT.md` list
+    the same eight phases as `DISCUSSION_PHASES`.
+  - Each new comment's claim about a phase was checked against the runner and
+    its prompt.
+  - Refusal tests have an allowed control, and failure-reason tests assert the
+    cause.
+  - No dummy tests.
+  - Named tests exist.
+  - Provenance numbers.
+  - Fail loud.
 
 ## Test Plan
 
-- `worker/deno/tests/agent_run_credential_5879_test.ts` (22 tests, fake clock,
-  fake GitHub endpoint, synthetic `ghs_test_*` tokens): two rotations, transient
-  and permanent failure, removal at expiry, a wider token refused at start and
-  at refresh, a refreshed token wider than the first (new), concurrent
-  credentials, `capRolePermissions` and `verifyRunToken` refusals, the
-  production minter's request, revocation, and every
-  `provisionAgentGhCredential` outcome.
-- `worker/deno/tests/agent_run_credential_probe_5879_test.ts`: revoked token
-  replaced, valid and unknown checks, a revoked token whose refresh fails is
-  removed at once, a stale probe answer is ignored, `probeInstallationToken`'s
-  mapping, and the production probe default.
-- `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`: the real
-  `runClaudeWithTimeout` with `support/agent_stub.ts` — the agent sees the
-  single-repository token, which is revoked with the file gone after exit; a 422
-  mint refuses the launch, the agent never ran, and `detectFailureCategory` of
-  the real refusal is `internal_error`.
-- `worker/deno/tests/worker_gate_markers_3735_test.ts`: two new tests — the
-  marker-prefixed refusal (a quoted secondary rate limit and timeout, a 503, a
-  422 "not accessible to the installation") is `internal_error` (not a
-  registered gate) while the same quoted cause without the marker is `timeout`;
-  and each refusal driven through `classifyCodingFailure`, `planCodingFailure`
-  and `shouldRetryInfrastructureFailure` is the `worker-crash` class, transient,
-  never `token-scope` (so the release path records no workflow-scope refusal),
-  and gets the one in-process retry, with a control that a real `token_scope` is
-  still not retried.
-- `worker/deno/tests/gh_guard_shim_test.ts`: new tests for rotation, the
-  missing/empty file refusal, a no-file control, `gh auth git-credential`
-  through the real guard, and one long-running process across two rotations.
-  `worker/deno/tests/github_app_installation_permissions_4572_test.ts`: three
-  new `repositories` parsing tests. No existing expectation was edited in either
-  file.
-- The `token_scope` category and diagnosis text are unchanged from the base; its
-  existing tests (`worker/deno/tests/token_scope_refusal_bound_2689_test.ts`,
-  `worker/deno/tests/token_scope_release_2689_test.ts`,
-  `worker/deno/tests/workflow_scope_1475_test.ts`,
-  `worker/deno/tests/workflow_scope_push_refusal_1952_test.ts`,
-  `worker/deno/tests/completion_phase_workflow_refusal_1952_test.ts`,
-  `worker/deno/tests/declared_handoff_phase_3088_test.ts`) pass unchanged.
-- Targeted runs on the head: the credential, probe, spawn, shim, 4572, 1423,
-  env-registry and lib-sweep files — 136 passed, 0 failed before the review
-  fixes; after them, the files above plus every `github_app_auth` importer — 235
-  passed, 0 failed; the `token_scope` and marker files — 107 passed, 0 failed.
-- After the mint-refusal reclassification: every test file importing
-  `failure_diagnosis`, `run_outcome_classifier`, `coding_failure_ladder` or
-  `infra_retry` (65 files, including the spawn and marker tests) — 1157 passed,
-  0 failed; `deno lint`, `deno fmt` and `deno check` clean on the changed files.
-- `./quality.sh < /dev/null` on the final head (re-run this attempt):
-  `Result:
-  PASSED (with skipped checks)`, exit 0; deno tests, lint, type
-  check, fmt, semgrep and gitleaks passed. `deno task test:unit` (the pre-push
-  gate's command) also passed in full on this head. Skipped for missing local
-  tooling: config integration (no `.config.json`) and checkov (no checkov
-  binary; the CI checkov job stays authoritative).
+- Added (one test per file; no existing assertion was edited):
+  - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::a no-push runner phase (security_scan, clarification, summarise, health, duplicated_knowledge) gets the discussion ceiling: no workflows or push permission (Issue #5879)`.
+    It goes through the real `runClaudeWithTimeout` against a fake GitHub token
+    endpoint. It asserts the exact discussion permission set for all five
+    phases. An `execute` control keeps `workflows` and `contents` write.
+  - `worker/deno/tests/agent_run_credential_5879_test.ts::provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)`.
+    For each phase:
+    - A `contents: write` token and a `workflows: write` token are each refused
+      with `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and the cause text, with no
+      token in the reason, and are revoked.
+    - A control token with exactly the discussion permissions is provisioned.
+- One existing test was renamed: "…for every discussion phase (question,
+  planning, grill_me)…" became "…for the discussion roles (question, planning,
+  grill_me)…". Its body was not changed.
+- Red against the unchanged lib, then green at the head, as stated under
+  Evidence. At the head,
+  `deno task test:unit tests/agent_run_credential_5879_test.ts tests/agent_run_credential_spawn_5879_test.ts < /dev/null`
+  passed (38 passed, 0 failed). `threat_model_docs_test.ts` and
+  `containment_docs_test.ts` passed.
+- The new tests pass the phase literals straight to `runClaudeWithTimeout`. The
+  runner call sites are unchanged, and only `summarise` has its caller's phase
+  literal pinned by another test (`tests/claude_runner_test.ts:859`).
+- `./quality.sh < /dev/null` passed on 2c7142e85. Config integration and checkov
+  were skipped by the gate because their tools are not installed here. For this
+  head, `deno fmt`, `deno lint`, `deno check` and the tests above were re-run on
+  the changed files, and all passed. The worker re-runs the full gate.
 
-Not done or not checked: uid separation of the App key and `hosts.yml`; a 401
-retry on an agent's own call; the repository-ID target; live checks against
-disposable GitHub repositories; a containment-harness run across runtimes and
-providers; #5861 coordination; runs with no claimed issue.
+Not done or not checked:
+
+- The staged `hosts.yml` remains readable by the agent's uid. Closing that needs
+  the coding agent to run under a separate account, which this increment does
+  not attempt.
+- `workflows: write` is still granted to every phase outside the eight
+  `DISCUSSION_PHASES`, including no-push idle-task phases such as `dead_code`,
+  `orphan_deps` and `doc_coverage`.
+- The default-branch protection check at launch is not implemented. The setup
+  sync's ruleset deliberately skips direct-push repositories.
+- No 403 from GitHub itself for a push to another repository.
+- No container was started on any runtime. No docker or podman is installed
+  here, so the real-container containment test was skipped.
+- Repository-ID targeting.
+- A 401 retry on the agent's own call.
+- #5861 coordination.
+- CI on the head was not observed.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)

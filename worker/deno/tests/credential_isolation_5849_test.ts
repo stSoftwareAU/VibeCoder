@@ -36,8 +36,11 @@
  * NOT CLAIMED
  *   - No container is started by the deterministic tests, and no real secret
  *     is read; every credential is synthetic.
- *   - #5879's scoped-token launch and refresh path is not on main, so it is
- *     not verified here.
+ *   - #5879's per-run tokens are exercised through production provisioning
+ *     (`provisionAgentGhCredential`) against a fake GitHub with a throwaway
+ *     App key: the environment provisioning hands the agent, the mint
+ *     requests and the token-file modes. That test does not remove the staged `hosts.yml` or
+ *     the App key from the agent's uid (R11), and starts no container.
  *
  * OPTIONAL LIVE TEST: SHARED-FOLDER MOUNTS (not enforced in CI)
  *   - The credential sub-directories reach an Apple container as read-only
@@ -80,6 +83,22 @@ import {
   asUntrustedUser,
   canRunAsUntrustedUser,
 } from "../lib/untrusted_command_env.ts";
+import {
+  AGENT_GH_TOKEN_FILE_ENV,
+  AGENT_ISSUE_ROLE_PERMISSIONS,
+  AGENT_READ_ROLE_PERMISSIONS,
+  provisionAgentGhCredential,
+} from "../lib/agent_run_credential.ts";
+import {
+  APP_ID,
+  FakeClock,
+  FakeGitHub,
+  INSTALLATION_ID,
+  keyFile,
+  OWNER,
+  TOKENS_URL,
+  withStubbedFetch,
+} from "./support/agent_run_credential_fixtures.ts";
 
 const SELECTED = "synthetic-5849-selected-provider-token";
 const UNSELECTED = "synthetic-5849-unselected-provider-token";
@@ -631,6 +650,169 @@ Deno.test({
           `(files: ${ghFiles.join(", ")}) but R11 does not record ` +
           `\`${LIVE_MOUNT_MARKER}\` (${runtime})`,
       );
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it",
+  permissions: { run: true, read: true, write: true, env: true, net: false },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const fixture = await buildFixture();
+    try {
+      const keyPath = await keyFile(fixture.root);
+      const clock = new FakeClock(Date.UTC(2026, 11, 11, 0, 0, 0));
+      const gh = new FakeGitHub(() => clock.now());
+      // The production order: the provider builds the sanitised child
+      // environment first, and provisioning overlays the run's tokens onto it.
+      // The broad credential is planted as GH_TOKEN and GITHUB_TOKEN so a
+      // provisioning that left either in place fails here.
+      const sanitised = {
+        ...buildClaudeChildEnv({
+          PATH: "/usr/bin:/bin",
+          HOME: fixture.home,
+          GH_CONFIG_DIR: `${fixture.state}/gh-config`,
+          CLAUDE_CODE_OAUTH_TOKEN: SELECTED,
+          CLAUDE_CODE_OAUTH_TOKEN_2: UNSELECTED,
+          GITHUB_APP_ID: APP_ID,
+          GITHUB_APP_INSTALLATION_ID: INSTALLATION_ID,
+          GITHUB_APP_PRIVATE_KEY: APP_KEY,
+          GITHUB_APP_PRIVATE_KEY_PATH: keyPath,
+        }),
+        GH_TOKEN: BROAD_GH,
+        GITHUB_TOKEN: BROAD_GH,
+      };
+
+      await withStubbedFetch(gh.fetch, async () => {
+        const outcome = await provisionAgentGhCredential({
+          baseEnv: sanitised,
+          repository: `${OWNER}/target`,
+          phase: undefined,
+          appConfig: {
+            appId: APP_ID,
+            installationId: INSTALLATION_ID,
+            privateKeyPath: keyPath,
+          },
+          warn: () => {},
+          deps: {
+            clock,
+            probe: () => Promise.resolve({ kind: "valid" }),
+          },
+        });
+        if (outcome.kind !== "provisioned") {
+          throw new Error(`expected provisioned, got ${outcome.kind}`);
+        }
+        try {
+          assertEquals(gh.minted.length, 2);
+          const [writeToken, readToken] = gh.minted as [string, string];
+
+          // What GitHub was asked for: the write token for exactly the claimed
+          // repository with no permission outside or above the issue-role
+          // ceiling (the installation also holds administration: write), and
+          // the read token with no repository list and only read permissions.
+          const mints = gh.requests.filter((r) =>
+            r.method === "POST" && r.url === TOKENS_URL
+          );
+          assertEquals(mints.length, 2);
+          const rank = { read: 1, write: 2 } as Record<string, number>;
+          const writeBody = mints[0]!.body as {
+            repositories?: string[];
+            permissions: Record<string, string>;
+          };
+          assertEquals(writeBody.repositories, ["target"]);
+          assertEquals(writeBody.permissions.administration, undefined);
+          assert(Object.keys(writeBody.permissions).length > 0);
+          for (const [name, level] of Object.entries(writeBody.permissions)) {
+            const ceiling = AGENT_ISSUE_ROLE_PERMISSIONS[name];
+            assert(ceiling !== undefined, `write token asked for ${name}`);
+            assert(
+              rank[level]! <= rank[ceiling]!,
+              `write token asked for ${name}: ${level} above ${ceiling}`,
+            );
+          }
+          const readBody = mints[1]!.body as {
+            repositories?: string[];
+            permissions: Record<string, string>;
+          };
+          assertEquals(readBody.repositories, undefined);
+          assert(Object.keys(readBody.permissions).length > 0);
+          for (const [name, level] of Object.entries(readBody.permissions)) {
+            assertEquals(level, "read", `read token asked for ${name}`);
+            assert(
+              name in AGENT_READ_ROLE_PERMISSIONS,
+              `read token asked for ${name}`,
+            );
+          }
+
+          // The environment provisioning hands the agent, spawned for real. The
+          // runner adds only non-credential variables after this (cache dirs,
+          // the spawn tag and the shim PATH). GH_CONFIG_DIR still names the
+          // staged hosts.yml: R11 records that the file stays readable.
+          const { code, stdout } = await run(["env"], outcome.env);
+          assertEquals(code, 0);
+          const lines = stdout.split("\n").filter((line) => line.length > 0);
+          const seen = new Map<string, string>();
+          for (const line of lines) {
+            const at = line.indexOf("=");
+            if (at > 0) seen.set(line.slice(0, at), line.slice(at + 1));
+          }
+          assertEquals(seen.get("GH_TOKEN"), writeToken);
+          assertEquals(seen.get("GITHUB_TOKEN"), writeToken);
+          assertEquals(seen.get(AGENT_GH_TOKEN_FILE_ENV), outcome.tokenFile);
+          assertEquals(seen.get("CLAUDE_CODE_OAUTH_TOKEN"), SELECTED);
+          // The App ID and installation ID are public identifiers; the
+          // signing key and its path are what must not reach the agent.
+          for (
+            const name of [
+              "GITHUB_APP_PRIVATE_KEY",
+              "GITHUB_APP_PRIVATE_KEY_PATH",
+            ]
+          ) {
+            assert(!seen.has(name), `${name} must not reach the agent child`);
+          }
+          for (
+            const secret of [BROAD_GH, APP_KEY, keyPath, UNSELECTED, readToken]
+          ) {
+            assertEquals(
+              lines.filter((line) => line.includes(secret)),
+              [],
+              `no environment line may contain ${secret}`,
+            );
+          }
+
+          // The files the shim reads: each holds its own token, owner-only,
+          // in an owner-only directory.
+          assertEquals(
+            (await Deno.readTextFile(outcome.tokenFile)).trim(),
+            writeToken,
+          );
+          assertEquals(
+            (await Deno.readTextFile(outcome.readTokenFile)).trim(),
+            readToken,
+          );
+          assertEquals(
+            (await Deno.stat(outcome.tokenFile)).mode! & 0o777,
+            0o600,
+          );
+          assertEquals(
+            (await Deno.stat(outcome.readTokenFile)).mode! & 0o777,
+            0o600,
+          );
+          const credDir = outcome.tokenFile.slice(
+            0,
+            outcome.tokenFile.lastIndexOf("/"),
+          );
+          assertEquals((await Deno.stat(credDir)).mode! & 0o777, 0o700);
+        } finally {
+          await outcome.stop();
+        }
+        // Both run tokens are revoked once the run stops.
+        assertEquals([...gh.revoked].sort(), [...gh.minted].sort());
+      });
+    } finally {
+      await Deno.remove(fixture.root, { recursive: true });
     }
   },
 });

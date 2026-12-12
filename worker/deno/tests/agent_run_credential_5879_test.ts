@@ -30,6 +30,8 @@ import {
   startRunCredential,
   verifyRunToken,
 } from "../lib/agent_run_credential.ts";
+// Read through the namespace so the file still links against a lib that lacks the export.
+import * as runCredentialModule from "../lib/agent_run_credential.ts";
 import type { FetchFn } from "../lib/github_app_auth.ts";
 import {
   APP_ID,
@@ -52,6 +54,7 @@ import {
   TOKENS_URL,
   withStubbedFetch,
   withTempDir,
+  yieldToEventLoop,
 } from "./support/agent_run_credential_fixtures.ts";
 
 const REPO = "acme/widgets";
@@ -111,17 +114,29 @@ Deno.test("one uninterrupted credential rotates the token pair across two expira
     assertEquals(cred.currentReadToken(), "ghs_test_2");
 
     // Pair 1 expires at T+60; the refresh is due 15 minutes earlier, at T+45.
+    // Each file is its own atomic write, so the pair is awaited together.
     clock.advance(45 * MINUTE);
+    // The write file is written first, so wait for the read file, memory and the next timer.
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
-      "file holds ghs_test_3",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_4\n" &&
+        cred.currentToken() === "ghs_test_3" &&
+        cred.currentReadToken() === "ghs_test_4" &&
+        clock.pendingDelays().includes(45 * MINUTE),
+      "both files and memory hold the new pair, with the next refresh scheduled",
     );
 
     // Pair 2 expires at T+105; the refresh is due at T+90.
     clock.advance(45 * MINUTE);
+    // The write file is written first, so wait for the read file and memory too.
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_5\n",
-      "file holds ghs_test_5",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_5\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_6\n" &&
+        cred.currentToken() === "ghs_test_5" &&
+        cred.currentReadToken() === "ghs_test_6",
+      "both files and memory hold ghs_test_5 and ghs_test_6",
     );
     assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_6\n");
     assertEquals(cred.currentToken(), "ghs_test_5");
@@ -194,9 +209,15 @@ Deno.test("transient refresh failure is retried after the first delay and then s
     assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_2\n");
 
     clock.advance(30_000);
+    // Both files are written by the same attempt, but each write is its own
+    // atomic rename: wait for the pair and the in-memory read token, so the
+    // assertion never races the second write.
     await settle(
-      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
-      "file holds ghs_test_3 after the retry",
+      async () =>
+        (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n" &&
+        (await readOrUndefined(cred.readTokenFile)) === "ghs_test_4\n" &&
+        cred.currentReadToken() === "ghs_test_4",
+      "both files and the in-memory read token hold the retried pair",
     );
     assertEquals(await Deno.readTextFile(cred.readTokenFile), "ghs_test_4\n");
     assertEquals(gh.minted, [
@@ -276,6 +297,273 @@ Deno.test("permanent refresh failure warns redacted, keeps the old pair to its e
 
     await cred.stop();
     assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
+  });
+});
+
+/**
+ * Drive one refresh series that fails on every attempt, firing each of the
+ * three default waits (30s, 60s, 120s) in turn. The last attempt runs after
+ * this returns, so the caller settles on the warning.
+ */
+async function driveFailingSeries(clock: FakeClock): Promise<void> {
+  for (const delay of [30_000, 60_000, 120_000]) {
+    await settle(
+      () => clock.pendingDelays().includes(delay),
+      `retry wait of ${delay}ms`,
+    );
+    clock.advance(delay);
+  }
+}
+
+Deno.test("a refresh outage that outlasts the bounded series is retried 5 minutes after each failed series, and a pair verified after the files were removed at expiry is written again", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    const clock = new FakeClock(START);
+    const gh = new FakeGitHub(() => clock.now());
+    const warnings: string[] = [];
+
+    const cred = await startRunCredential({ dir, repository: REPO }, {
+      ...pairMinters(gh, keyPath),
+      revoke: (token) => revokeInstallationToken(token, gh.fetch),
+      clock,
+      warn: (message) => warnings.push(message),
+    });
+    const file = cred.tokenFile;
+    const readFile = cred.readTokenFile;
+
+    // GitHub refuses every token request from T+45 through the T+60 expiry.
+    gh.failingPosts = { status: 500, remaining: Number.POSITIVE_INFINITY };
+    clock.advance(45 * MINUTE);
+    await driveFailingSeries(clock);
+    await settle(() => warnings.length === 1, "first series warned");
+    assertStringIncludes(warnings[0]!, "after 4 attempts");
+    assertStringIncludes(
+      warnings[0]!,
+      "The worker tries again in 5 minutes and rewrites the files as soon as a verified pair arrives.",
+    );
+    // The series ended at T+48.5; the held pair stays until its T+60 expiry.
+    assertEquals(await Deno.readTextFile(file), "ghs_test_1\n");
+    assert(clock.pendingDelays().includes(5 * MINUTE));
+
+    // The continued retry at T+53.5 fails too; its series ends at T+57.
+    clock.advance(5 * MINUTE);
+    await driveFailingSeries(clock);
+    await settle(() => warnings.length === 2, "second series warned");
+
+    // The files are removed at the T+60 expiry, and nothing is held.
+    clock.advance(3 * MINUTE);
+    await settle(
+      async () =>
+        (await readOrUndefined(file)) === undefined &&
+        (await readOrUndefined(readFile)) === undefined,
+      "token files removed at expiry",
+    );
+    assertEquals(cred.currentToken(), undefined);
+    assertEquals(cred.currentReadToken(), undefined);
+    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
+
+    // GitHub recovers. The next continued retry is due 5 minutes after T+57.
+    gh.failingPosts = undefined;
+    await settle(
+      () => clock.pendingDelays().includes(2 * MINUTE),
+      "next continued retry due in 2 minutes",
+    );
+    clock.advance(2 * MINUTE);
+    // The write file is written first, so wait for both files of the pair.
+    await settle(
+      async () =>
+        (await readOrUndefined(file)) === "ghs_test_3\n" &&
+        (await readOrUndefined(readFile)) === "ghs_test_4\n",
+      "files hold ghs_test_3 and ghs_test_4",
+    );
+    assertEquals(cred.currentToken(), "ghs_test_3");
+    assertEquals(cred.currentReadToken(), "ghs_test_4");
+    assertEquals(gh.minted, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+    assert(warnings.every((warning) => !warning.includes("ghs_test_")));
+
+    await cred.stop();
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+  });
+});
+
+Deno.test("an outage that ends before expiry is ridden out by the continued retry: the pair is rewritten and not removed at T+60, and the warning says the worker tries again", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    const clock = new FakeClock(START);
+    const gh = new FakeGitHub(() => clock.now());
+    const warnings: string[] = [];
+
+    const cred = await startRunCredential({ dir, repository: REPO }, {
+      ...pairMinters(gh, keyPath),
+      revoke: (token) => revokeInstallationToken(token, gh.fetch),
+      clock,
+      warn: (message) => warnings.push(message),
+    });
+    const file = cred.tokenFile;
+    const readFile = cred.readTokenFile;
+
+    gh.failingPosts = { status: 500, remaining: Number.POSITIVE_INFINITY };
+    clock.advance(45 * MINUTE);
+    await driveFailingSeries(clock);
+    await settle(() => warnings.length === 1, "first series warned");
+    assertStringIncludes(warnings[0]!, "The worker tries again in 5 minutes");
+
+    // GitHub recovers before the T+60 expiry, so the T+53.5 retry succeeds.
+    gh.failingPosts = undefined;
+    clock.advance(5 * MINUTE);
+    // The write file is written first, so wait for both files of the pair.
+    await settle(
+      async () =>
+        (await readOrUndefined(file)) === "ghs_test_3\n" &&
+        (await readOrUndefined(readFile)) === "ghs_test_4\n",
+      "files hold ghs_test_3 and ghs_test_4",
+    );
+
+    // Past the first pair's T+60 expiry: the new pair is neither removed nor
+    // replaced. The in-memory check is synchronous, so it sees a removal too.
+    clock.advance(10 * MINUTE);
+    await yieldToEventLoop();
+    assertEquals(cred.currentToken(), "ghs_test_3");
+    assertEquals(cred.currentReadToken(), "ghs_test_4");
+    assertEquals(await Deno.readTextFile(file), "ghs_test_3\n");
+    assertEquals(await Deno.readTextFile(readFile), "ghs_test_4\n");
+    assertEquals(warnings.length, 1);
+
+    await cred.stop();
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+  });
+});
+
+Deno.test("an expiry removal that fires while a continued retry is writing the new pair leaves the new pair's files in place", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    const clock = new FakeClock(START);
+    const gh = new FakeGitHub(() => clock.now());
+    const warnings: string[] = [];
+    const readFile = `${dir}/${AGENT_GH_READ_TOKEN_FILE_NAME}`;
+
+    // The write is the production one: a 0600 temporary file, then a rename.
+    // Once armed, the read token file's write blocks until the test releases it.
+    let armed = false;
+    let releaseRead: () => void = () => undefined;
+    const readHeld = new Promise<void>((resolve) => {
+      releaseRead = resolve;
+    });
+    const writeTokenFile = async (
+      path: string,
+      token: string,
+    ): Promise<void> => {
+      if (armed && path === readFile) await readHeld;
+      await runCredentialModule.writeTokenFileAtomic(path, token);
+    };
+
+    const cred = await startRunCredential({
+      dir,
+      repository: REPO,
+      retryDelaysMs: [],
+      continuedRetryIntervalMs: 14 * MINUTE,
+    }, {
+      ...pairMinters(gh, keyPath),
+      revoke: (token) => revokeInstallationToken(token, gh.fetch),
+      clock,
+      warn: (message) => warnings.push(message),
+      writeTokenFile,
+    });
+    assertEquals(cred.currentToken(), "ghs_test_1");
+    assertEquals(cred.currentReadToken(), "ghs_test_2");
+
+    // The one-attempt series fails at T+45: the removal is due at T+60 and the
+    // continued retry at T+59.
+    gh.failingPosts = { status: 500, remaining: Number.POSITIVE_INFINITY };
+    clock.advance(45 * MINUTE);
+    await settle(() => warnings.length === 1, "first series warned");
+    assert(clock.pendingDelays().includes(15 * MINUTE));
+    assert(clock.pendingDelays().includes(14 * MINUTE));
+
+    // GitHub recovers. At T+59 the continued retry mints the new pair and
+    // writes the write file; the read file's write is held back.
+    gh.failingPosts = undefined;
+    armed = true;
+    clock.advance(14 * MINUTE);
+    await settle(
+      async () => (await readOrUndefined(cred.tokenFile)) === "ghs_test_3\n",
+      "the write file holds ghs_test_3, with the read file's write held back",
+    );
+
+    // T+60: the held pair's removal fires while the new pair is mid-write. Yield
+    // once so a removal that is not serialised can run while the write is held.
+    clock.advance(MINUTE);
+    await yieldToEventLoop();
+    releaseRead();
+    await settle(
+      () => cred.currentReadToken() === "ghs_test_4",
+      "the continued retry sets the new pair in memory",
+    );
+    await yieldToEventLoop();
+
+    assertEquals(await readOrUndefined(cred.tokenFile), "ghs_test_3\n");
+    if (Deno.build.os !== "windows") {
+      assertEquals((await Deno.stat(cred.tokenFile)).mode! & 0o777, 0o600);
+    }
+    assertEquals(await readOrUndefined(cred.readTokenFile), "ghs_test_4\n");
+    assertEquals(cred.currentToken(), "ghs_test_3");
+    assertEquals(cred.currentReadToken(), "ghs_test_4");
+    assert(warnings.every((warning) => !warning.includes("ghs_test_")));
+
+    await cred.stop();
+    assertEquals(gh.revoked, [
+      "ghs_test_1",
+      "ghs_test_2",
+      "ghs_test_3",
+      "ghs_test_4",
+    ]);
+  });
+});
+
+Deno.test("stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending", async () => {
+  await withTempDir(async (dir) => {
+    const keyPath = await keyFile(dir);
+    const clock = new FakeClock(START);
+    const gh = new FakeGitHub(() => clock.now());
+    const warnings: string[] = [];
+
+    const cred = await startRunCredential({ dir, repository: REPO }, {
+      ...pairMinters(gh, keyPath),
+      revoke: (token) => revokeInstallationToken(token, gh.fetch),
+      clock,
+      warn: (message) => warnings.push(message),
+    });
+
+    gh.failingPosts = { status: 500, remaining: Number.POSITIVE_INFINITY };
+    clock.advance(45 * MINUTE);
+    await driveFailingSeries(clock);
+    await settle(() => warnings.length === 1, "first series warned");
+    assert(clock.pendingDelays().includes(5 * MINUTE));
+
+    await cred.stop();
+    assertEquals(clock.pendingCount(), 0);
+    // GitHub is healthy again, so a retry that was still scheduled would mint.
+    gh.failingPosts = undefined;
+    clock.advance(HOUR);
+    await yieldToEventLoop();
+    assertEquals(gh.minted, ["ghs_test_1", "ghs_test_2"]);
+    assertEquals(gh.revoked, ["ghs_test_1", "ghs_test_2"]);
+    assertEquals(clock.pendingCount(), 0);
   });
 });
 
@@ -770,6 +1058,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
   const unconfigured = await provisionAgentGhCredential({
     baseEnv: {},
     repository: REPO,
+    phase: undefined,
     appConfig: {},
     warn: (m) => warnings.push(m),
     makeDir,
@@ -785,6 +1074,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
     const outcome = await provisionAgentGhCredential({
       baseEnv: {},
       repository,
+      phase: undefined,
       appConfig: app,
       warn: (m) => warnings.push(m),
       makeDir,
@@ -809,6 +1099,7 @@ Deno.test("provisionAgentGhCredential fails closed on a 422 mint: marker, names 
         provisionAgentGhCredential({
           baseEnv: {},
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -846,6 +1137,7 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN and the token file, ov
         provisionAgentGhCredential({
           baseEnv: { PATH: "/usr/bin", GITHUB_TOKEN: "ambient-unscoped" },
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -890,6 +1182,7 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
         provisionAgentGhCredential({
           baseEnv: { PATH: "/usr/bin" },
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -906,4 +1199,275 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
     assertEquals("GITHUB_TOKEN" in outcome.env, false);
     await withStubbedFetch(gh.fetch, () => outcome.stop());
   });
+});
+
+Deno.test("provisionAgentGhCredential asks for the discussion ceiling for the discussion roles (question, planning, grill_me) and the issue-role ceiling otherwise (Issue #5879)", async () => {
+  const discussion = {
+    contents: "read",
+    pull_requests: "read",
+    issues: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const issueRole = {
+    contents: "write",
+    pull_requests: "write",
+    issues: "write",
+    workflows: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const cases: Array<[string | undefined, Record<string, string>]> = [
+    ["question", discussion],
+    ["planning", discussion],
+    ["grill_me", discussion],
+    ["execute", issueRole],
+    [undefined, issueRole],
+  ];
+  for (const [phase, expected] of cases) {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const credDir = `${dir}/run-a`;
+      await Deno.mkdir(credDir);
+      const clock = new FakeClock(START);
+      const gh = new FakeGitHub(() => clock.now());
+
+      const outcome = await withStubbedFetch(
+        gh.fetch,
+        () =>
+          provisionAgentGhCredential({
+            baseEnv: {},
+            repository: REPO,
+            phase,
+            appConfig: {
+              appId: APP_ID,
+              installationId: INSTALLATION_ID,
+              privateKeyPath: keyPath,
+            },
+            warn: () => undefined,
+            makeDir: () => Promise.resolve(credDir),
+            deps: { clock },
+          }),
+      );
+
+      assertEquals(outcome.kind, "provisioned", `phase ${phase}`);
+      assert(outcome.kind === "provisioned");
+      const mint = gh.requests.find((r) =>
+        r.method === "POST" && r.url === TOKENS_URL
+      );
+      assert(mint !== undefined, `phase ${phase}: a mint request was made`);
+      assertEquals(
+        (mint.body as { permissions: Record<string, string> }).permissions,
+        expected,
+        `phase ${phase}: requested permissions`,
+      );
+      await withStubbedFetch(gh.fetch, () => outcome.stop());
+    });
+  }
+});
+
+Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
+  const discussion = {
+    contents: "read",
+    pull_requests: "read",
+    issues: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const launch = async (
+    granted: Record<string, string>,
+    phase: string,
+  ) => {
+    const revoked: string[] = [];
+    const outcome = await withTempDir(async (dir) => {
+      const credDir = `${dir}/run-a`;
+      await Deno.mkdir(credDir);
+      const clock = new FakeClock(START);
+      const outcome = await provisionAgentGhCredential({
+        baseEnv: {},
+        repository: REPO,
+        phase,
+        appConfig: {
+          appId: APP_ID,
+          installationId: INSTALLATION_ID,
+          privateKeyPath: "/unused/app-key.pem",
+        },
+        warn: () => undefined,
+        makeDir: () => Promise.resolve(credDir),
+        deps: {
+          clock,
+          mintWrite: () =>
+            Promise.resolve({
+              token: "ghs_wide_write",
+              expiresAt: new Date(START + HOUR),
+              permissions: granted,
+              repositories: [REPO],
+            }),
+          mintRead: () =>
+            Promise.resolve({
+              token: "ghs_read_ok",
+              expiresAt: new Date(START + HOUR),
+              permissions: READ_PERMISSIONS,
+            }),
+          revoke: (token: string) => {
+            revoked.push(token);
+            return Promise.resolve();
+          },
+        },
+      });
+      if (outcome.kind === "provisioned") await outcome.stop();
+      return outcome;
+    });
+    return { outcome, revoked };
+  };
+
+  const push = await launch({ ...discussion, contents: "write" }, "question");
+  assertEquals(push.outcome.kind, "failed");
+  assert(push.outcome.kind === "failed");
+  assert(
+    push.outcome.reason.startsWith("[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]"),
+  );
+  assertStringIncludes(
+    push.outcome.reason,
+    "contents: write, above its ceiling of read",
+  );
+  assert(!push.outcome.reason.includes("ghs_wide_write"));
+  assert(push.revoked.includes("ghs_wide_write"));
+
+  const workflow = await launch(
+    { ...discussion, workflows: "write" },
+    "question",
+  );
+  assertEquals(workflow.outcome.kind, "failed");
+  assert(workflow.outcome.kind === "failed");
+  assertStringIncludes(workflow.outcome.reason, "workflows");
+  assertStringIncludes(workflow.outcome.reason, "does not include");
+  assert(!workflow.outcome.reason.includes("ghs_wide_write"));
+  assert(workflow.revoked.includes("ghs_wide_write"));
+
+  const allowed = await launch(discussion, "question");
+  assertEquals(allowed.outcome.kind, "provisioned");
+
+  const execute = await launch({ ...discussion, contents: "write" }, "execute");
+  assertEquals(
+    execute.outcome.kind,
+    "provisioned",
+    "the same wide token is allowed for a non-discussion phase",
+  );
+});
+
+Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
+  const discussion = {
+    contents: "read",
+    pull_requests: "read",
+    issues: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const launch = async (
+    granted: Record<string, string>,
+    phase: string,
+  ) => {
+    const revoked: string[] = [];
+    const outcome = await withTempDir(async (dir) => {
+      const credDir = `${dir}/run-a`;
+      await Deno.mkdir(credDir);
+      const clock = new FakeClock(START);
+      const outcome = await provisionAgentGhCredential({
+        baseEnv: {},
+        repository: REPO,
+        phase,
+        appConfig: {
+          appId: APP_ID,
+          installationId: INSTALLATION_ID,
+          privateKeyPath: "/unused/app-key.pem",
+        },
+        warn: () => undefined,
+        makeDir: () => Promise.resolve(credDir),
+        deps: {
+          clock,
+          mintWrite: () =>
+            Promise.resolve({
+              token: "ghs_wide_write",
+              expiresAt: new Date(START + HOUR),
+              permissions: granted,
+              repositories: [REPO],
+            }),
+          mintRead: () =>
+            Promise.resolve({
+              token: "ghs_read_ok",
+              expiresAt: new Date(START + HOUR),
+              permissions: READ_PERMISSIONS,
+            }),
+          revoke: (token: string) => {
+            revoked.push(token);
+            return Promise.resolve();
+          },
+        },
+      });
+      if (outcome.kind === "provisioned") await outcome.stop();
+      return outcome;
+    });
+    return { outcome, revoked };
+  };
+
+  for (
+    const phase of [
+      "security_scan",
+      "clarification",
+      "summarise",
+      "health",
+      "duplicated_knowledge",
+    ]
+  ) {
+    const push = await launch({ ...discussion, contents: "write" }, phase);
+    assertEquals(push.outcome.kind, "failed", `phase ${phase}: push`);
+    assert(push.outcome.kind === "failed");
+    assert(
+      push.outcome.reason.startsWith("[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]"),
+      `phase ${phase}: push refusal reason`,
+    );
+    assertStringIncludes(
+      push.outcome.reason,
+      "contents: write, above its ceiling of read",
+    );
+    assert(!push.outcome.reason.includes("ghs_wide_write"));
+    assert(push.revoked.includes("ghs_wide_write"), `phase ${phase}: revoked`);
+
+    const workflow = await launch(
+      { ...discussion, workflows: "write" },
+      phase,
+    );
+    assertEquals(workflow.outcome.kind, "failed", `phase ${phase}: workflow`);
+    assert(workflow.outcome.kind === "failed");
+    assert(
+      workflow.outcome.reason.startsWith(
+        "[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]",
+      ),
+      `phase ${phase}: workflow refusal reason`,
+    );
+    assertStringIncludes(workflow.outcome.reason, "workflows");
+    assertStringIncludes(workflow.outcome.reason, "does not include");
+    assert(!workflow.outcome.reason.includes("ghs_wide_write"));
+    assert(
+      workflow.revoked.includes("ghs_wide_write"),
+      `phase ${phase}: revoked`,
+    );
+
+    // Control: a token with exactly the discussion permissions is provisioned.
+    const allowed = await launch(discussion, phase);
+    assertEquals(
+      allowed.outcome.kind,
+      "provisioned",
+      `phase ${phase}: discussion-ceiling token`,
+    );
+  }
 });

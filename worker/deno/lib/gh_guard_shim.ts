@@ -110,6 +110,7 @@ import {
 import { posixSingleQuote as shellQuote } from "./shell_quote.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { type ClaimedIssue, claimedIssueGuard } from "./claimed_issue_guard.ts";
+import { agentRunTargetRepository } from "./agent_run_target.ts";
 
 /**
  * `gh` target variables the wrapper always clears (Issue #3866).
@@ -436,11 +437,14 @@ unset RUN_GH_TOKEN
   // as `key=value` lines including `path=owner/repo`; the wrapper answers it
   // itself, so the guard never sees the query and the real gh never answers
   // with the write token for another repository. The write token answers
-  // exactly the run's target repository; every other path gets the
-  // installation-wide read token. Both files are re-read per call, so a
-  // rotation reaches an unrestarted caller. Only when the pair is provisioned.
+  // exactly the run's target repository (matched case-insensitively, as GitHub's
+  // repository names are); every other path gets the installation-wide read
+  // token. Both files are re-read per call, so a rotation reaches an
+  // unrestarted caller. Only when the pair is provisioned.
   const readTokenPath = shellQuote(opts.readTokenFile ?? "");
-  const targetRepository = shellQuote(opts.targetRepository ?? "");
+  const targetRepository = shellQuote(
+    (opts.targetRepository ?? "").toLowerCase(),
+  );
   const gitCredentialBlock = opts.tokenFile === undefined ||
       opts.readTokenFile === undefined || opts.targetRepository === undefined
     ? ""
@@ -460,6 +464,14 @@ git_credential_answer() {
     esac
   done
   path="\${path%.git}"
+  # ASCII lower-casing with builtins only: no PATH lookup for tr, and bash 3.2
+  # has no \${var,,}.
+  local up=ABCDEFGHIJKLMNOPQRSTUVWXYZ lo=abcdefghijklmnopqrstuvwxyz i=0 c l
+  while [ "$i" -lt 26 ]; do
+    c="\${up:$i:1}"; l="\${lo:$i:1}"
+    path="\${path//$c/$l}"
+    i=$((i + 1))
+  done
   local token_file=${readTokenPath}
   if [ "$path" = ${targetRepository} ]; then token_file=${tokenPath}; fi
   if [ -r "$token_file" ]; then IFS= read -r token < "$token_file" || true; fi
@@ -804,7 +816,7 @@ export async function installGhGuardShim(
  *   empty. Absent, the caller's token variables are left alone.
  * @param readTokenFile - Absolute path of the run's read-token file (Issue
  *   #5879). With `tokenFile` set, the wrapper answers git's credential helper
- *   per path: the write token for the claimed issue's repository, the read
+ *   per path: the write token for the run's target repository, the read
  *   token for every other repository.
  * @returns The install outcome — the caller must refuse to spawn the agent on
  *   a `blocked` verdict (Issue #3869).
@@ -818,6 +830,9 @@ export function prepareGhGuardShim(
 ): Promise<GhGuardShimOutcome> {
   noteAgentAllowlistSnapshot();
   const claimedIssue = claimedIssueGuard();
+  // Issue #5879 — the run's single target repository (the claim, or the one
+  // repository an idle-task scan seeded), for git-credential routing.
+  const targetRepository = agentRunTargetRepository();
   return installGhGuardShim({
     baseEnv,
     active: isWriteRepoAllowlistActive(),
@@ -828,6 +843,6 @@ export function prepareGhGuardShim(
     ...(env ? { env } : {}),
     ...(tokenFile !== undefined ? { tokenFile } : {}),
     ...(readTokenFile !== undefined ? { readTokenFile } : {}),
-    ...(claimedIssue?.repo ? { targetRepository: claimedIssue.repo } : {}),
+    ...(targetRepository ? { targetRepository } : {}),
   });
 }

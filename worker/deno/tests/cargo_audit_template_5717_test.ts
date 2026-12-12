@@ -6,9 +6,17 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";
+import {
+  DEFAULT_REVIEW_INTERVAL_HOURS,
+  recheckFor,
+} from "../lib/advisory_lifecycle.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import type { Issue } from "./support/fake_gh_issues.ts";
-import { TrackHarness, withHarness } from "./support/track_harness.ts";
+import {
+  FAKE_DATE,
+  TrackHarness,
+  withHarness,
+} from "./support/track_harness.ts";
 import { parseCargoLockInventory } from "../lib/cargo_lock_inventory.ts";
 
 const FIXTURES = new URL("./fixtures/cargo_audit/", import.meta.url);
@@ -767,11 +775,15 @@ class TrackEnv extends TrackHarness {
       dirs: ["index"],
       tools: {
         curl: FAKE_CURL,
+        date: FAKE_DATE,
         cargo:
           `#!/usr/bin/env bash\ncat "$(dirname "$(dirname "$0")")/audit.json"\nexit "$(cat "$(dirname "$(dirname "$0")")/audit.exit")"\n`,
       },
     });
-    return new TrackEnv(tmp, trackScript());
+    const env = new TrackEnv(tmp, trackScript());
+    // Pin the scan day so repeated runs never straddle midnight UTC.
+    await env.scanDay("2026-12-01");
+    return env;
   }
 
   /** Publishes a crate's versions in the sparse index; none removes the crate. */
@@ -851,6 +863,55 @@ Deno.test({
       assertStringIncludes(issue.body, "- Affected resolved versions: 1.6.0");
       assertStringIncludes(issue.body, "- Fix suitability: deferred");
       assertEquals(issue.comments, []);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a cargo tracking issue records the advisory's severity and source URL",
+  fn: () =>
+    withTrack(async (env) => {
+      const r = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
+      const id = JSON.parse(VULNERABLE).vulnerabilities.list[0].advisory.id;
+      assertStringIncludes(
+        issue.body,
+        "\n- Severity (cargo audit CVSS vector): CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H\n",
+      );
+      assertStringIncludes(
+        issue.body,
+        `\n- Advisory: https://rustsec.org/advisories/${id}.html\n`,
+      );
+      // A missing or unexpected CVSS value is never written as a severity.
+      for (const cvss of ["<b>critical</b>", null]) {
+        const audit = JSON.parse(NO_FIX);
+        audit.vulnerabilities.list[0].advisory.cvss = cvss;
+        const odd = await env.run({ json: JSON.stringify(audit), exit: 1 });
+        assertEquals(odd.code, 0, odd.stderr);
+        const [again] = await env.issues() as [Issue];
+        assertEquals(again.number, issue.number);
+        assertStringIncludes(
+          again.body,
+          "\n- Severity (cargo audit CVSS vector): none given by the advisory\n",
+        );
+      }
+    }),
+});
+
+Deno.test({
+  name: "Issue #5717: a cargo advisory without a RustSec id links its OSV page",
+  fn: () =>
+    withTrack(async (env) => {
+      const audit = JSON.parse(NO_FIX);
+      audit.vulnerabilities.list[0].advisory.id = "GHSA-43w2-9j62-hq99";
+      const r = await env.run({ json: JSON.stringify(audit), exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
+      assertStringIncludes(
+        issue.body,
+        "\n- Advisory: https://osv.dev/vulnerability/GHSA-43w2-9j62-hq99\n",
+      );
     }),
 });
 
@@ -1004,14 +1065,53 @@ Deno.test({
 });
 
 Deno.test({
+  name: "Issue #5717: a deferred cargo issue's review date matches recheckFor",
+  fn: () =>
+    withTrack(async (env) => {
+      await env.scanDay("2026-12-01");
+      const r = await env.run({ json: NO_FIX, exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const [issue] = await env.issues() as [Issue];
+      const owner = recheckFor(
+        {
+          kind: "no-suitable-fix",
+          reason: "no-patch",
+          candidate: null,
+          candidatePublishedAt: null,
+          eligibleAt: null,
+        },
+        new Date("2026-12-01T00:00:00Z"),
+        DEFAULT_REVIEW_INTERVAL_HOURS,
+      )!.replace(".000Z", "Z");
+      assertEquals(owner, "2026-12-08T00:00:00Z");
+      assertStringIncludes(
+        issue.body.split("\n")[0]!,
+        ` first-seen="2026-12-01" recheck="${owner}" -->`,
+      );
+      assertStringIncludes(issue.body, `\n- Next review: ${owner} (`);
+    }),
+});
+
+Deno.test({
   name:
     "Issue #5717: unsupported raw patched ranges cannot promote a deferred issue",
   fn: () =>
     withTrack(async (env) => {
+      await env.scanDay("2026-12-01");
       const initial = await env.run({ json: NO_FIX, exit: 1 });
       assertEquals(initial.code, 0, initial.stderr);
       const deferred = await env.issues();
       assertStringIncludes(deferred[0]!.body, 'state="deferred"');
+      const deferredMarker = deferred[0]!.body.split("\n")[0]!;
+      assertStringIncludes(
+        deferredMarker,
+        ' first-seen="2026-12-01" recheck="2026-12-08T00:00:00Z" -->',
+      );
+      const reviewDate = "2026-12-08T00:00:00Z";
+      assertStringIncludes(
+        deferred[0]!.body,
+        `\n- Next review: ${reviewDate} (every scheduled run still rechecks the fix`,
+      );
       await env.publish(SMALLVEC_INDEX, PUBLISHED);
       for (const range of ["!=1.6.1", "=1.6. 1", "> =1.6.1"]) {
         const r = await env.run({ json: withPatched([range]), exit: 1 });
@@ -1028,6 +1128,46 @@ Deno.test({
       assertEquals(promoted.length, 1);
       assertEquals(promoted[0]!.number, deferred[0]!.number);
       assertStringIncludes(promoted[0]!.body, 'state="actionable"');
+      assertEquals(
+        promoted[0]!.body.split("\n")[0]!.endsWith(' recheck="" -->'),
+        true,
+      );
+      assertStringIncludes(
+        promoted[0]!.body,
+        "- Next review: every scheduled run of this workflow",
+      );
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #5717: a promoted cargo issue records and keeps its fix availability date",
+  fn: () =>
+    withTrack(async (env) => {
+      const line = (body: string) =>
+        body.split("\n").find((l) => l.startsWith("- Fix availability date: "));
+      await env.scanDay("2026-12-01");
+      assertEquals((await env.run({ json: NO_FIX, exit: 1 })).code, 0);
+      const [deferred] = await env.issues();
+      assertEquals(
+        line(deferred!.body),
+        "- Fix availability date: none (no suitable fixed version is verified yet)",
+      );
+      await env.publish(SMALLVEC_INDEX, PUBLISHED);
+      await env.scanDay("2026-12-02");
+      const r = await env.run({ json: withPatched([">=1.6.1"]), exit: 1 });
+      assertEquals(r.code, 0, r.stderr);
+      const promoted = await env.issues();
+      assertEquals(promoted.length, 1);
+      assertEquals(promoted[0]!.number, deferred!.number);
+      assertEquals(
+        line(promoted[0]!.body),
+        "- Fix availability date: 2026-12-02 (the first scan that found a suitable fix)",
+      );
+      await env.scanDay("2026-12-09");
+      const again = await env.run({ json: withPatched([">=1.6.1"]), exit: 1 });
+      assertEquals(again.code, 0, again.stderr);
+      assertEquals(await env.issues(), promoted);
     }),
 });
 
