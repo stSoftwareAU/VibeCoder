@@ -65,6 +65,10 @@ Two parts are not complete, so this is Part of #5863:
   - A re-indented or moved line, one whose trimmed text matches a removed line,
     is not "added".
   - Only what the diff's hunks show is scanned.
+  - An upload is judged only by what earlier steps of the same steps list
+    wrote, as check 27 does per job. A later step's write, or one in another
+    job (its own workspace), does not make an upload of the same file name an
+    environment-data upload.
   - A git-quoted path under `.github/`, or one that looks like a test file,
     blocks as unscannable.
 - **Start-up scan scope.** Fleet review applies it only to new test files, as
@@ -77,6 +81,8 @@ Two parts are not complete, so this is Part of #5863:
   In a JS/TS setup file a function body that is only declared (a declaration,
   a method, a function or arrow assigned to a name, or the callback of `test`
   / `it` / `bench`) is not scanned unless load-time code calls it by name.
+  A function expression or async arrow is called by the name it is assigned
+  to (`const readTz = function () {...}; readTz();` runs at load).
   Callbacks passed to other calls (`.then`, `forEach`, `beforeAll`,
   `describe`), functions called on the spot, `module.exports` / default-export
   functions and runner entry points named `setup`, `teardown` or `globalSetup`
@@ -206,9 +212,11 @@ The change is backend, prompt and docs only; there is no UI.
   `$GITHUB_ENV`, an env dump or a file a prior step wrote secrets into —
   evidence: `worker/deno/tests/secret_exfiltration_scanner_test.ts`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::an upload of GITHUB_ENV fires; a build directory is silent`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::an inline environment dump followed by its upload fires; a harmless file is silent`
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::an inline environment dump followed by its upload fires; a harmless file is silent`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::an added upload is not judged by a same-named file another job wrote`
   — reviewer: partial — reason: the earlier head missed an inline
-  `- run: env > f` producer in fleet review; fixed and covered
+  `- run: env > f` producer in fleet review, and later judged an upload by
+  writes made after it or in another job; both fixed and covered
 - **met** — Fleet PR review: any change under `.github/workflows/**` or
   `.github/actions/**` that adds a secret read, an outbound network call to a
   non-package host, or an artifact upload of environment data — evidence:
@@ -218,9 +226,11 @@ The change is backend, prompt and docs only; there is no UI.
 - **met** — Fleet PR review: a new test file with start-up code that reads the
   environment or makes network calls — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a new Go test file reading the environment in init fires`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::a new JS setup file with only an uncalled helper is silent; a load-time read fires`
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::a new JS setup file with only an uncalled helper is silent; a load-time read fires`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::a new JS setup file's assigned function expression fires only when called at load`
   — reviewer: partial — reason: the earlier head blocked an uncalled JS helper
-  in a new setup file; fixed and covered
+  in a new setup file, and a later head lost the binding of an assigned
+  function expression called at load; both fixed and covered
 - **met** — Add the test-file start-up pattern to `supply_chain_detection`
   (alongside `SCD-INSTALL-SCRIPT`) — evidence:
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::SCD-TEST-STARTUP is a high-severity catalogue row in the prompt and the design doc (Issue #5863)`
@@ -324,14 +334,16 @@ The change is backend, prompt and docs only; there is no UI.
     and JS start-up forms fire, including a Python class body and JS code that
     runs at load (a helper called at load, an immediate function, a `.then`,
     `beforeAll` or `forEach` callback, a default export, a runner `setup`).
-    Test-body, fixture, def, uncalled-helper, deferred test callback,
-    assignment, comment and string look-alikes stay silent. Hostile inputs,
-    including the JS deferral analysis.
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts` (31 tests): each
+    A function expression or async arrow called by the name it is assigned to
+    fires too. Test-body, fixture, def, uncalled-helper, deferred test
+    callback, assignment, comment and string look-alikes stay silent. Hostile
+    inputs, including the JS deferral analysis, which must give no finding.
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts` (34 tests): each
     fleet-review rule fires and stays silent as it should, including moved
     lines, nested expressions, shell wrappers, the upload context and the cap.
-    Also an inline environment dump followed by its upload, and a new JS setup
-    file with an uncalled helper.
+    Also an inline environment dump followed by its upload, an upload that a
+    later step's or another job's write must not judge, and a new JS setup
+    file with an uncalled helper or an assigned function expression.
     Also the gate→post wiring
     (`the gate's ready entry carries the scan and post.ts blocks on a clean reply`).
   - `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` (6 tests):
@@ -366,5 +378,9 @@ The change is backend, prompt and docs only; there is no UI.
   `SCD-INSTALL-SCRIPT`). The scanner is its tested definition, not a native
   pre-filer.
 - CI on the head was not observed.
+- The third review round's fixes (assigned function expressions, upload write
+  order, the hostile-input assertion) were run against the changed scanner
+  tests under a Bun harness, not Deno, so `deno fmt`, `deno lint` and the full
+  gate on them are verified in CI only.
 
 Part of #5863
