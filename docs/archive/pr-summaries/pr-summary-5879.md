@@ -37,14 +37,20 @@ evidence. No production file changes. Part of #5879.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@3332037ed622 — since
+- Intent revalidation: unverified — reviewed main@8eaa704edb84 — since
   2026-12-09T07:07:21Z (issue opened) — NOT verified: `hosts.yml` is named
   without a directory and is not a file at the root of main, so it was not
-  checked. Classification: **actionable**. The worker's check was unverified.
-  I listed commits since the issue opened with `gh api` for `INTENT.md` (none),
+  checked. Classification: **actionable**. The worker's check was unverified,
+  so I listed the commits since the issue opened with `gh api` for
+  `INTENT.md` (none), `worker/deno/lib/agent_run_credential.ts`,
   `worker/deno/lib/github_app_auth.ts` and
   `worker/deno/lib/gh_credential_stage.ts`. The only hits are this issue's own
-  merged increments (#5885, #5933), which nothing here contradicts.
+  merged increments (#5885, #5910, #5920, #5923, #5932, #5933), and nothing
+  here contradicts them. The branch has main@8eaa704edb84 merged in.
+- The reviewer comment on this issue about renewal giving up about 11 minutes
+  before expiry is already fixed on main: after a failed bounded series,
+  `RunCredential` keeps retrying every `DEFAULT_CONTINUED_RETRY_MS` (5 minutes)
+  in `worker/deno/lib/agent_run_credential.ts`.
 - #5861 ("Replace bot PATs with GitHub Apps, starting with org-level
   ACTIONS_PUSH") is still open.
 
@@ -192,22 +198,15 @@ sequenceDiagram
   from `worker/deno` at 8e5619ba4: 4 passed, 0 failed.
 - `deno task test:unit tests/threat_model_docs_test.ts tests/agent_write_ceiling_5879_docs_test.ts`
   after the docs edit: 15 passed, 0 failed.
-- `./quality.sh < /dev/null` at 013a68603 did not finish. It was run twice,
-  bounded at 900 s and then 1500 s on a shared host (load average about 6 on
-  7 cores), and both runs were stopped by the bound. Every stage that reported
-  passed: the guard and hygiene checks, completeness checks, source targets,
-  mermaid, markdownlint, semgrep, gitleaks and the release-tag ruleset. Config
-  integration and checkov were skipped because their tools are not installed.
-  The Deno fmt, lint, type-check and test stages had not reported when the
-  bound stopped it. Run by hand from `worker/deno`: `deno fmt --check` (4140
-  files) and `deno lint` (4102 files) were clean, and `deno check` passed on
-  both changed test files.
-  <!-- vibe-quality-gate-skipped reason="the full gate ran twice, bounded at 900 s and 1500 s, without its Deno test stage finishing; the targeted tests, fmt, lint and type check passed" -->
+- `./quality.sh < /dev/null` (bounded at 2700 s) on the merged head
+  b63093e7e8: exit 0, `Result: PASSED (with skipped checks)`. The Deno tests
+  stage passed in 1488.8 s, and lint, type check and fmt passed. Config
+  integration and checkov were skipped because their tools are not installed
+  on this host.
 
 ## Merge verification
 
-- Pending: the full `./quality.sh` test stage, run by the worker before the
-  pull request is raised, and CI on the head.
+- Pending: CI on the head.
 
 Not done or not checked: the `partial` and `missing` entries above. CI on the
 head was not observed.
