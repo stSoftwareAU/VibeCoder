@@ -1058,6 +1058,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
   const unconfigured = await provisionAgentGhCredential({
     baseEnv: {},
     repository: REPO,
+    phase: undefined,
     appConfig: {},
     warn: (m) => warnings.push(m),
     makeDir,
@@ -1073,6 +1074,7 @@ Deno.test("provisionAgentGhCredential is unconfigured without an App and no-targ
     const outcome = await provisionAgentGhCredential({
       baseEnv: {},
       repository,
+      phase: undefined,
       appConfig: app,
       warn: (m) => warnings.push(m),
       makeDir,
@@ -1097,6 +1099,7 @@ Deno.test("provisionAgentGhCredential fails closed on a 422 mint: marker, names 
         provisionAgentGhCredential({
           baseEnv: {},
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -1134,6 +1137,7 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN and the token file, ov
         provisionAgentGhCredential({
           baseEnv: { PATH: "/usr/bin", GITHUB_TOKEN: "ambient-unscoped" },
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -1178,6 +1182,7 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
         provisionAgentGhCredential({
           baseEnv: { PATH: "/usr/bin" },
           repository: REPO,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,
@@ -1194,4 +1199,275 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
     assertEquals("GITHUB_TOKEN" in outcome.env, false);
     await withStubbedFetch(gh.fetch, () => outcome.stop());
   });
+});
+
+Deno.test("provisionAgentGhCredential asks for the discussion ceiling for the discussion roles (question, planning, grill_me) and the issue-role ceiling otherwise (Issue #5879)", async () => {
+  const discussion = {
+    contents: "read",
+    pull_requests: "read",
+    issues: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const issueRole = {
+    contents: "write",
+    pull_requests: "write",
+    issues: "write",
+    workflows: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const cases: Array<[string | undefined, Record<string, string>]> = [
+    ["question", discussion],
+    ["planning", discussion],
+    ["grill_me", discussion],
+    ["execute", issueRole],
+    [undefined, issueRole],
+  ];
+  for (const [phase, expected] of cases) {
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const credDir = `${dir}/run-a`;
+      await Deno.mkdir(credDir);
+      const clock = new FakeClock(START);
+      const gh = new FakeGitHub(() => clock.now());
+
+      const outcome = await withStubbedFetch(
+        gh.fetch,
+        () =>
+          provisionAgentGhCredential({
+            baseEnv: {},
+            repository: REPO,
+            phase,
+            appConfig: {
+              appId: APP_ID,
+              installationId: INSTALLATION_ID,
+              privateKeyPath: keyPath,
+            },
+            warn: () => undefined,
+            makeDir: () => Promise.resolve(credDir),
+            deps: { clock },
+          }),
+      );
+
+      assertEquals(outcome.kind, "provisioned", `phase ${phase}`);
+      assert(outcome.kind === "provisioned");
+      const mint = gh.requests.find((r) =>
+        r.method === "POST" && r.url === TOKENS_URL
+      );
+      assert(mint !== undefined, `phase ${phase}: a mint request was made`);
+      assertEquals(
+        (mint.body as { permissions: Record<string, string> }).permissions,
+        expected,
+        `phase ${phase}: requested permissions`,
+      );
+      await withStubbedFetch(gh.fetch, () => outcome.stop());
+    });
+  }
+});
+
+Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
+  const discussion = {
+    contents: "read",
+    pull_requests: "read",
+    issues: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const launch = async (
+    granted: Record<string, string>,
+    phase: string,
+  ) => {
+    const revoked: string[] = [];
+    const outcome = await withTempDir(async (dir) => {
+      const credDir = `${dir}/run-a`;
+      await Deno.mkdir(credDir);
+      const clock = new FakeClock(START);
+      const outcome = await provisionAgentGhCredential({
+        baseEnv: {},
+        repository: REPO,
+        phase,
+        appConfig: {
+          appId: APP_ID,
+          installationId: INSTALLATION_ID,
+          privateKeyPath: "/unused/app-key.pem",
+        },
+        warn: () => undefined,
+        makeDir: () => Promise.resolve(credDir),
+        deps: {
+          clock,
+          mintWrite: () =>
+            Promise.resolve({
+              token: "ghs_wide_write",
+              expiresAt: new Date(START + HOUR),
+              permissions: granted,
+              repositories: [REPO],
+            }),
+          mintRead: () =>
+            Promise.resolve({
+              token: "ghs_read_ok",
+              expiresAt: new Date(START + HOUR),
+              permissions: READ_PERMISSIONS,
+            }),
+          revoke: (token: string) => {
+            revoked.push(token);
+            return Promise.resolve();
+          },
+        },
+      });
+      if (outcome.kind === "provisioned") await outcome.stop();
+      return outcome;
+    });
+    return { outcome, revoked };
+  };
+
+  const push = await launch({ ...discussion, contents: "write" }, "question");
+  assertEquals(push.outcome.kind, "failed");
+  assert(push.outcome.kind === "failed");
+  assert(
+    push.outcome.reason.startsWith("[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]"),
+  );
+  assertStringIncludes(
+    push.outcome.reason,
+    "contents: write, above its ceiling of read",
+  );
+  assert(!push.outcome.reason.includes("ghs_wide_write"));
+  assert(push.revoked.includes("ghs_wide_write"));
+
+  const workflow = await launch(
+    { ...discussion, workflows: "write" },
+    "question",
+  );
+  assertEquals(workflow.outcome.kind, "failed");
+  assert(workflow.outcome.kind === "failed");
+  assertStringIncludes(workflow.outcome.reason, "workflows");
+  assertStringIncludes(workflow.outcome.reason, "does not include");
+  assert(!workflow.outcome.reason.includes("ghs_wide_write"));
+  assert(workflow.revoked.includes("ghs_wide_write"));
+
+  const allowed = await launch(discussion, "question");
+  assertEquals(allowed.outcome.kind, "provisioned");
+
+  const execute = await launch({ ...discussion, contents: "write" }, "execute");
+  assertEquals(
+    execute.outcome.kind,
+    "provisioned",
+    "the same wide token is allowed for a non-discussion phase",
+  );
+});
+
+Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (security_scan, clarification, summarise, health, duplicated_knowledge) when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
+  const discussion = {
+    contents: "read",
+    pull_requests: "read",
+    issues: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const launch = async (
+    granted: Record<string, string>,
+    phase: string,
+  ) => {
+    const revoked: string[] = [];
+    const outcome = await withTempDir(async (dir) => {
+      const credDir = `${dir}/run-a`;
+      await Deno.mkdir(credDir);
+      const clock = new FakeClock(START);
+      const outcome = await provisionAgentGhCredential({
+        baseEnv: {},
+        repository: REPO,
+        phase,
+        appConfig: {
+          appId: APP_ID,
+          installationId: INSTALLATION_ID,
+          privateKeyPath: "/unused/app-key.pem",
+        },
+        warn: () => undefined,
+        makeDir: () => Promise.resolve(credDir),
+        deps: {
+          clock,
+          mintWrite: () =>
+            Promise.resolve({
+              token: "ghs_wide_write",
+              expiresAt: new Date(START + HOUR),
+              permissions: granted,
+              repositories: [REPO],
+            }),
+          mintRead: () =>
+            Promise.resolve({
+              token: "ghs_read_ok",
+              expiresAt: new Date(START + HOUR),
+              permissions: READ_PERMISSIONS,
+            }),
+          revoke: (token: string) => {
+            revoked.push(token);
+            return Promise.resolve();
+          },
+        },
+      });
+      if (outcome.kind === "provisioned") await outcome.stop();
+      return outcome;
+    });
+    return { outcome, revoked };
+  };
+
+  for (
+    const phase of [
+      "security_scan",
+      "clarification",
+      "summarise",
+      "health",
+      "duplicated_knowledge",
+    ]
+  ) {
+    const push = await launch({ ...discussion, contents: "write" }, phase);
+    assertEquals(push.outcome.kind, "failed", `phase ${phase}: push`);
+    assert(push.outcome.kind === "failed");
+    assert(
+      push.outcome.reason.startsWith("[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]"),
+      `phase ${phase}: push refusal reason`,
+    );
+    assertStringIncludes(
+      push.outcome.reason,
+      "contents: write, above its ceiling of read",
+    );
+    assert(!push.outcome.reason.includes("ghs_wide_write"));
+    assert(push.revoked.includes("ghs_wide_write"), `phase ${phase}: revoked`);
+
+    const workflow = await launch(
+      { ...discussion, workflows: "write" },
+      phase,
+    );
+    assertEquals(workflow.outcome.kind, "failed", `phase ${phase}: workflow`);
+    assert(workflow.outcome.kind === "failed");
+    assert(
+      workflow.outcome.reason.startsWith(
+        "[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]",
+      ),
+      `phase ${phase}: workflow refusal reason`,
+    );
+    assertStringIncludes(workflow.outcome.reason, "workflows");
+    assertStringIncludes(workflow.outcome.reason, "does not include");
+    assert(!workflow.outcome.reason.includes("ghs_wide_write"));
+    assert(
+      workflow.revoked.includes("ghs_wide_write"),
+      `phase ${phase}: revoked`,
+    );
+
+    // Control: a token with exactly the discussion permissions is provisioned.
+    const allowed = await launch(discussion, phase);
+    assertEquals(
+      allowed.outcome.kind,
+      "provisioned",
+      `phase ${phase}: discussion-ceiling token`,
+    );
+  }
 });

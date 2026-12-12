@@ -1778,8 +1778,9 @@ async function runClaudeWithTimeoutBody(
     // prompt injection with the argv check as its only backstop. A run with a
     // single target repository (the claimed issue's, or the one repository an
     // idle-task scan seeded its write allowlist with) and a configured GitHub
-    // App gets its own single-repository, permission-capped token, refreshed in
-    // place (Issue #5879), and launching fails closed if that token cannot be
+    // App gets its own single-repository token, capped to the permissions of
+    // the run's role (the cap follows the phase) and refreshed in place
+    // (Issue #5879), and launching fails closed if that token cannot be
     // minted. Every other run keeps the allowlist-scoped overlay onto the
     // SANITISED environment, never rebuilt from the worker's own.
     const appEnv: EnvLookup = options.env ?? processEnvLookup;
@@ -1787,6 +1788,7 @@ async function runClaudeWithTimeoutBody(
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
       repository: agentRunTargetRepository(),
+      phase,
       appConfig: {
         appId: appEnv("GITHUB_APP_ID"),
         installationId: appEnv("GITHUB_APP_INSTALLATION_ID"),

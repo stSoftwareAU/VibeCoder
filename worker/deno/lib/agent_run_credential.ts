@@ -5,7 +5,11 @@
  * organisation-wide App (owner direction, 10 December 2026):
  *
  * - a **write token** scoped to the single repository the run works on, capped
- *   to the issue-role permissions (`AGENT_ISSUE_ROLE_PERMISSIONS`); and
+ *   to the ceiling for the run's role, chosen by the runner phase
+ *   (`agentWriteCeilingForPhase`): `AGENT_ISSUE_ROLE_PERMISSIONS`, or
+ *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a runner phase listed in
+ *   `DISCUSSION_PHASES` (each confirmed never to push, edit workflows or open
+ *   a pull request); and
  * - a **read token** covering every repository in the installation, carrying
  *   only `contents: read`, `metadata: read` and `issues: read`
  *   (`AGENT_READ_ROLE_PERMISSIONS`), so an issue that needs its family of
@@ -74,7 +78,8 @@ export const AGENT_GH_READ_TOKEN_FILE_NAME = "gh-read-token";
 
 /**
  * The ceiling on the permissions an agent run's write token may carry
- * (Issue #5879).
+ * (Issue #5879) for every runner phase not in {@link DISCUSSION_PHASES} (see
+ * {@link agentWriteCeilingForPhase}).
  *
  * A token is capped to the installation's own level for each name here, and
  * never above the level given here. Names outside this map (administration,
@@ -92,6 +97,66 @@ export const AGENT_ISSUE_ROLE_PERMISSIONS: Readonly<
   checks: "read",
   statuses: "read",
 };
+
+/**
+ * The write-token ceiling for a runner phase that never pushes (Issue #5879),
+ * one in {@link DISCUSSION_PHASES}. It may still comment, file sub-issues and
+ * edit the issue body (a security scan files its findings as issues), but
+ * cannot push, edit workflows or open a pull request.
+ */
+export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
+  Record<string, "read" | "write">
+> = {
+  contents: "read",
+  pull_requests: "read",
+  issues: "write",
+  metadata: "read",
+  actions: "read",
+  checks: "read",
+  statuses: "read",
+};
+
+/**
+ * Runner phases that never push, edit workflows or open a pull request
+ * (Issue #5879), so they take the discussion ceiling:
+ *
+ * - the discussion roles (`question`, `planning`, `grill_me`), whose prompts
+ *   forbid branches, commits and pull requests;
+ * - the clarity assessment (`clarification`), whose output the worker parses;
+ * - the security scan (`security_scan`), whose prompt is read-only and which
+ *   runs with Write and Edit disabled;
+ * - summarisation (`summarise`), which is text-in/text-out with Bash, Write and
+ *   Edit disabled;
+ * - the health and Fable probes (`health`), whose only prompt is "Respond with
+ *   exactly: OK";
+ * - the duplicated-knowledge scan (`duplicated_knowledge`), whose batch review
+ *   returns a JSON array with Bash, Write and Edit disabled, and whose filing
+ *   run's prompt is read-only and files issues, never a pull request.
+ */
+const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
+  "question",
+  "planning",
+  "grill_me",
+  "clarification",
+  "security_scan",
+  "summarise",
+  "health",
+  "duplicated_knowledge",
+]);
+
+/**
+ * The write-token ceiling for a run's phase (Issue #5879): the discussion
+ * ceiling for a phase listed in {@link DISCUSSION_PHASES}, otherwise the
+ * issue-role ceiling, which is the only one carrying `workflows: write`. The
+ * list is closed: a no-push phase not on it still gets the issue-role ceiling.
+ */
+export function agentWriteCeilingForPhase(
+  phase: string | undefined,
+): Readonly<Record<string, string>> {
+  return phase !== undefined && DISCUSSION_PHASES.has(phase)
+    ? AGENT_DISCUSSION_ROLE_PERMISSIONS
+    : AGENT_ISSUE_ROLE_PERMISSIONS;
+}
 
 /**
  * The ceiling on the permissions an agent run's read token may carry
@@ -1066,11 +1131,15 @@ function mintFailedReason(repository: string, err: unknown): string {
  * carries `GH_TOKEN` (the write token) and the token-file variable;
  * `GITHUB_TOKEN` is overwritten only when `baseEnv` already has it, so no
  * unscoped value is left beside the scoped one. `stop()` stops the credential
- * and removes its directory.
+ * and removes its directory. The write token's ceiling follows the run's role
+ * (`input.phase`, via {@link agentWriteCeilingForPhase}), for both the mint and
+ * the verification of what GitHub granted.
  */
 export async function provisionAgentGhCredential(input: {
   baseEnv: Record<string, string>;
   repository: string | undefined;
+  /** The runner phase; it selects the write-token ceiling via agentWriteCeilingForPhase. */
+  phase: string | undefined;
   appConfig: {
     appId?: string;
     installationId?: string;
@@ -1102,16 +1171,18 @@ export async function provisionAgentGhCredential(input: {
     installationId: appConfig.installationId,
     privateKeyPath: appConfig.privateKeyPath,
   };
+  const ceiling = agentWriteCeilingForPhase(input.phase);
   const mintWrite = input.deps?.mintWrite ?? productionRunTokenMinter({
     ...common,
     repository,
+    ceiling,
   });
   const mintRead = input.deps?.mintRead ?? productionRunReadTokenMinter(common);
   const revoke = input.deps?.revoke ?? revokeInstallationToken;
 
   let credential: RunCredential;
   try {
-    credential = await startRunCredential({ dir, repository }, {
+    credential = await startRunCredential({ dir, repository, ceiling }, {
       mintWrite,
       mintRead,
       revoke,
