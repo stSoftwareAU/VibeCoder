@@ -671,6 +671,7 @@ Deno.test("a refreshed token wider than the first, though inside the role ceilin
           expiresAt: new Date(clock.now() + HOUR),
           permissions: grants[n],
           repositories: [REPO],
+          repositoryIds: [4242],
         });
       },
       mintRead: () => {
@@ -779,6 +780,7 @@ Deno.test("verifyRunToken accepts a token scoped to exactly the requested reposi
     expiresAt: new Date(START + HOUR),
     permissions: { contents: "read" },
     repositories: ["ACME/Widgets"],
+    repositoryIds: [4242],
   };
   const verify = (repository: string) =>
     verifyRunToken(minted, {
@@ -858,6 +860,7 @@ Deno.test("verifyRunToken refuses an expired token without echoing the token", (
     expiresAt: new Date(START),
     permissions: { contents: "read" },
     repositories: [REPO],
+    repositoryIds: [4242],
   };
   const error = (() => {
     try {
@@ -905,6 +908,7 @@ Deno.test("verifyRunToken refuses a permission granted above its ceiling level",
     expiresAt: new Date(START + HOUR),
     permissions: { contents: "admin" },
     repositories: [REPO],
+    repositoryIds: [4242],
   };
   assertThrows(
     () =>
@@ -1308,6 +1312,7 @@ Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when Git
               expiresAt: new Date(START + HOUR),
               permissions: granted,
               repositories: [REPO],
+              repositoryIds: [4242],
             }),
           mintRead: () =>
             Promise.resolve({
@@ -1400,6 +1405,7 @@ Deno.test("provisionAgentGhCredential refuses a no-push runner-phase launch (sec
               expiresAt: new Date(START + HOUR),
               permissions: granted,
               repositories: [REPO],
+              repositoryIds: [4242],
             }),
           mintRead: () =>
             Promise.resolve({

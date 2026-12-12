@@ -2382,6 +2382,7 @@ Deno.test({
             expiresAt: new Date(clock.now() + 60 * 60_000),
             permissions: { ...AGENT_ISSUE_ROLE_PERMISSIONS },
             repositories: ["stSoftwareAU/VibeCoder"],
+            repositoryIds: [4242],
           });
         },
         mintRead: () => {
