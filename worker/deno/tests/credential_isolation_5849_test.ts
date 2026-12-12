@@ -689,6 +689,7 @@ Deno.test({
         const outcome = await provisionAgentGhCredential({
           baseEnv: sanitised,
           repository: `${OWNER}/target`,
+          phase: undefined,
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,

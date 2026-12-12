@@ -437,3 +437,85 @@ Deno.test({
     }, "agent-run-spawn-test-");
   },
 });
+
+/** The write mint's body, as the fake GitHub recorded it. */
+type MintBody = {
+  repositories?: string[];
+  permissions?: Record<string, string>;
+};
+
+/** Run a claimed-issue stub agent in `phase`; return the first (write) mint body. */
+async function writeMintBodyForPhase(
+  dir: string,
+  phase: string,
+): Promise<MintBody | undefined> {
+  const keyPath = await keyFile(dir);
+  const gh = new FakeGitHub(() => Date.now());
+  let body: MintBody | undefined;
+  await withStubbedFetch(
+    gh.fetch,
+    () =>
+      withAgentStub(MARKER_STUB, (stub) =>
+        withClaimedIssueGuardContext(
+          createClaimedIssueGuardContext(),
+          async () => {
+            seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+            const result = await runClaudeWithTimeout({
+              clock: fakeClock(),
+              prompt: "test",
+              timeoutSeconds: 30,
+              killAfterSeconds: 2,
+              agentBinaryPath: stub.path,
+              env: appEnv(keyPath),
+              phase,
+            });
+            assert(
+              result.ok,
+              `expected ok for ${phase}, got ${!result.ok && result.error}`,
+            );
+            body = gh.requests.find((r) =>
+              r.method === "POST" && r.url === TOKENS_URL
+            )?.body as MintBody | undefined;
+          },
+        )),
+  );
+  return body;
+}
+
+Deno.test({
+  name:
+    "the write mint follows the run's role: a question run gets no workflows or push permission, an execute run keeps workflows: write (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The agent stub is a bash script, which cannot run on Windows.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const question = await writeMintBodyForPhase(dir, "question");
+      assertEquals(question?.repositories, ["target"]);
+      assertEquals(question?.permissions, {
+        contents: "read",
+        pull_requests: "read",
+        issues: "write",
+        metadata: "read",
+        actions: "read",
+        checks: "read",
+        statuses: "read",
+      });
+
+      const execute = await writeMintBodyForPhase(dir, "execute");
+      assertEquals(execute?.repositories, ["target"]);
+      assertEquals(execute?.permissions?.workflows, "write");
+      assertEquals(execute?.permissions?.contents, "write");
+      assertEquals(execute?.permissions, {
+        contents: "write",
+        pull_requests: "write",
+        issues: "write",
+        workflows: "write",
+        metadata: "read",
+        actions: "read",
+        checks: "read",
+        statuses: "read",
+      });
+    }, "agent-run-spawn-test-");
+  },
+});
