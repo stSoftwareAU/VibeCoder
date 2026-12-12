@@ -3,8 +3,8 @@
  * discussion write ceiling: SECURITY.md (section 6), docs/CONTAINMENT.md (the
  * agent's GitHub credential) and the R11 row of docs/THREAT-MODEL.md (residual
  * risks). Each restatement must name the phases `DISCUSSION_PHASES` holds: a
- * listed phase that is missing, and a listed identifier that keeps the
- * issue-role ceiling, both fail.
+ * phase missing from a list fails, and so does an underscore-joined identifier
+ * in a list that keeps the issue-role ceiling.
  */
 
 import { assert, assertEquals } from "@std/assert";
@@ -84,7 +84,7 @@ async function restatedPhases(
   return text;
 }
 
-Deno.test("SECURITY.md names exactly the discussion phases (Issue #5879)", async () => {
+Deno.test("SECURITY.md names every discussion phase and no multi-word identifier that keeps the issue-role ceiling (Issue #5879)", async () => {
   const text = await restatedPhases(
     "SECURITY.md",
     "6. Egress Containment — Per-Run Write-Repo Allowlist",
@@ -95,7 +95,7 @@ Deno.test("SECURITY.md names exactly the discussion phases (Issue #5879)", async
   assertEquals(unlistedPhases(text), []);
 });
 
-Deno.test("docs/CONTAINMENT.md names exactly the discussion phases (Issue #5879)", async () => {
+Deno.test("docs/CONTAINMENT.md names every discussion phase and no multi-word identifier that keeps the issue-role ceiling (Issue #5879)", async () => {
   const text = await restatedPhases(
     "docs/CONTAINMENT.md",
     "The agent's GitHub credential",
@@ -106,7 +106,7 @@ Deno.test("docs/CONTAINMENT.md names exactly the discussion phases (Issue #5879)
   assertEquals(unlistedPhases(text), []);
 });
 
-Deno.test("docs/THREAT-MODEL.md R11 names exactly the discussion phases (Issue #5879)", async () => {
+Deno.test("docs/THREAT-MODEL.md R11 names every discussion phase and no multi-word identifier that keeps the issue-role ceiling (Issue #5879)", async () => {
   const text = await restatedPhases(
     "docs/THREAT-MODEL.md",
     "Residual risks",
