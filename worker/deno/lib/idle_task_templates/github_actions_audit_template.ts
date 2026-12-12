@@ -1387,8 +1387,7 @@ export function createGitHubActionsAuditTemplate(
             const message =
               `github-actions-audit: ${what} could not be read (${failure.reason}); ` +
               `the check is reported as skipped, never as passed`;
-            if (notPermitted) logger.warn(message, context);
-            else logger.error(message, context);
+            logger.warn(message, context);
           }
         }
         const deploySecretFindings: DeploySecretEnvironmentFinding[] =

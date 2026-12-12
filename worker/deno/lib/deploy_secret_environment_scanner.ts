@@ -102,7 +102,7 @@ export interface DeploySecretEnvironmentItem {
     | "job-without-environment"
     | "environment-not-default-branch-only"
     | "push-without-branch-filter";
-  /** Job name for "job-without-environment"; undefined for the push item. */
+  /** The job's name; set for both job kinds, undefined only for the push item. */
   job?: string;
   /** Best-effort 1-based line (job key line, or the `push` trigger line); 1 when unknown. */
   line: number;
@@ -306,6 +306,18 @@ function declaredEnvironment(
   return undefined;
 }
 
+/**
+ * The declared environment name only when it is a literal that can be looked
+ * up: non-empty and free of `${{` expressions.
+ */
+function literalEnvironment(
+  jobValue: Record<string, unknown>,
+): string | undefined {
+  const environment = declaredEnvironment(jobValue);
+  if (environment === undefined || environment === "") return undefined;
+  return environment.includes("${{") ? undefined : environment;
+}
+
 function isDeployEnvironment(name: string | undefined): boolean {
   return name !== undefined &&
     name.trim().toLowerCase() === DEPLOY_ENVIRONMENT_NAME;
@@ -352,11 +364,8 @@ export function deployJobEnvironmentNames(
     for (const jobValue of Object.values(jobs)) {
       if (!isRecord(jobValue) || !isDeployJob(jobValue)) continue;
       if (jobSecretNames(file.parsed, jobValue).length === 0) continue;
-      const environment = declaredEnvironment(jobValue);
-      if (
-        environment === undefined || environment === "" ||
-        environment.includes("${{")
-      ) continue;
+      const environment = literalEnvironment(jobValue);
+      if (environment === undefined) continue;
       names.add(environment);
     }
   }
@@ -447,18 +456,16 @@ export function scanDeploySecretEnvironments(
       if (!isRecord(jobValue) || !isDeployJob(jobValue)) continue;
       const secrets = jobSecretNames(parsed, jobValue);
       if (secrets.length === 0) continue;
-      const environment = declaredEnvironment(jobValue);
+      const declared = declaredEnvironment(jobValue);
+      const environment = literalEnvironment(jobValue);
       const line = jobKeyLine(rawLines, jobName);
-      if (
-        environment === undefined || environment === "" ||
-        environment.includes("${{")
-      ) {
+      if (environment === undefined) {
         items.push({
           kind: "job-without-environment",
           job: jobName,
           line,
           secrets,
-          ...(environment ? { environment } : {}),
+          ...(declared ? { environment: declared } : {}),
         });
         continue;
       }

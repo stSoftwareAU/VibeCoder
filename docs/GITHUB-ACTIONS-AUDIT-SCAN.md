@@ -929,9 +929,13 @@ workflow file**:
 An Environment limited to the default branch makes GitHub refuse its secrets to
 a workflow running on any other branch (the HashiCorp `probe-*` branch attack,
 December 2026). The fleet creates `production` this way through
-repository-settings hardening, which shares the default-branch-only rule with
-this audit through `deploy_environment_policy.ts` (`environmentBranchStatus`).
-For each deploy job that names a literal `environment:`, the audit reads that
+repository-settings hardening. `deploy_environment_policy.ts` holds the
+predicates the rule is built from (`customPoliciesOnly`,
+`isDefaultBranchPolicy`) and the Environment read (`readEnvironmentPolicy`):
+the audit judges with `environmentBranchStatus`, and hardening plans its writes
+from the same predicates.
+For each deploy job that reads a non-`GITHUB_TOKEN` secret and names a literal
+`environment:`, the audit reads that
 Environment (`repos/<repo>/environments/<name>` and, when custom policies are
 on, its `deployment-branch-policies`). The job is compliant only when the policy
 is "selected branches" (custom, not protected branches) and every rule is a
@@ -945,8 +949,7 @@ default branch cannot be read, that job is not judged: the run summary lists a
 skipped check `deploy environment '<name>' branch policy` with the reason, and
 it is logged, never reported as compliant. The push-without-branches rule is
 unchanged. The pre-filer runs after the broad-artefact-upload pre-filer and
-adds its
-id to the known-open list so the LLM does not double-file. It shares the native
+adds its id to the known-open list so the LLM does not double-file. It shares the native
 pre-filer block's `try`/`catch`: a scanner failure never aborts the audit, but
 it is **logged at `ERROR`** (`native pre-filer block failed`), not swallowed, and
 it ends the block, so the pre-filers after it in that run do not execute.
