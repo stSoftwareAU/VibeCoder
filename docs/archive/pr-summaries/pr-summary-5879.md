@@ -66,7 +66,7 @@ flowchart LR
 ```
 
 - Regression test:
-  `worker/deno/tests/agent_run_credential_repo_id_5879_test.ts::a refresh whose write token reaches a different repository ID under the same name is refused and revoked, and the first token stays in use (Issue #5879)`.
+  `worker/deno/tests/agent_run_credential_repo_id_5879_test.ts::"a refresh whose write token reaches a different repository ID under the same name is refused and revoked, and the first token stays in use (Issue #5879)"`.
 - Red on the unfixed library: the new file ran 1 passed and 3 failed. The
   refresh with a different ID was accepted (`Values are not equal`). A write
   token with no ID was not refused (`Expected function to throw`).
