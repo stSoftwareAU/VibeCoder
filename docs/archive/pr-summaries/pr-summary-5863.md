@@ -181,14 +181,12 @@ The change is backend, prompt and docs only; there is no UI.
   evidence: `worker/deno/tests/secret_exfiltration_scanner_test.ts`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::an upload of GITHUB_ENV fires; a build directory is silent`
   — reviewer: met
-- **partial** — Fleet PR review: any change under `.github/workflows/**` or
+- **met** — Fleet PR review: any change under `.github/workflows/**` or
   `.github/actions/**` that adds a secret read, an outbound network call to a
   non-package host, or an artifact upload of environment data — evidence:
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::an interpreter network call to an unknown host fires; a package host is silent`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::the gate's ready entry carries the scan and post.ts blocks on a clean reply`
-  — reviewer: partial — reason: secret reads and env uploads are covered, and
-  the moved-line false positive the reviewer found is fixed; network calls are
-  recognised only through the listed command words, so an interpreter call
-  (`python -c`, `node -e`, `github-script` fetch) is not yet caught
+  — reviewer: met
 - **met** — Fleet PR review: a new test file with start-up code that reads the
   environment or makes network calls — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a new Go test file reading the environment in init fires`
@@ -201,11 +199,12 @@ The change is backend, prompt and docs only; there is no UI.
   the bad form, silent on the good form), following the existing prompt test
   pattern — evidence: `worker/deno/tests/secret_exfiltration_scanner_test.ts`,
   `worker/deno/tests/test_startup_code_scanner_test.ts`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::removing a deployment job's environment fires; keeping it is silent`,
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` — reviewer:
-  partial — reason: the docs-drift test now pins each rule, but moving an
-  Environment secret, removing `environment:` and adding a non-default-branch
-  deploy trigger still have no fire/silent detector
+  partial — reason: removing `environment:` now has a fire/silent fixture, but
+  moving an Environment secret into repository or organisation scope and a
+  deployment trigger on a non-default branch still have no detector, and the
+  reviewer found no fire/silent fixture for check-27 encoded output
 - **met** — `CODING-STANDARDS.md` carries the agent rules and the relevant
   prompts link to it rather than restating them — evidence:
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::coding guidelines Non-negotiables and issue Workflow Files link to the standard (Issue #5863)`
