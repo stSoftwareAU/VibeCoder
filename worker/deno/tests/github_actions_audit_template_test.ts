@@ -179,6 +179,8 @@ function makeGhStub(scenario: {
   afterSnapshot?: number[];
   knownOpen?: Array<{ number: number; body: string }>;
   issueCreateNumbers?: number[];
+  /** Exact `gh api` endpoint answers (a string body, or an Error to throw). */
+  apiResponses?: Record<string, string | Error>;
 }): {
   gh: (args: string[]) => Promise<string>;
   calls: string[][];
@@ -209,6 +211,12 @@ function makeGhStub(scenario: {
     // tests inject scanRepoSettingsFn / scanActionAdvisoriesFn instead.
     if (args[0] === "api" && typeof args[1] === "string") {
       const endpoint = args[1];
+      const canned = scenario.apiResponses?.[endpoint];
+      if (canned !== undefined) {
+        return canned instanceof Error
+          ? Promise.reject(canned)
+          : Promise.resolve(canned);
+      }
       if (endpoint.startsWith("/advisories?")) return Promise.resolve("[]");
       if (endpoint.endsWith("/actions/permissions/workflow")) {
         return Promise.resolve(JSON.stringify({
@@ -1982,14 +1990,27 @@ Deno.test(
   },
 );
 
+const PRODUCTION_ENDPOINT = "repos/org/repo/environments/production";
+const PRODUCTION_POLICIES_ENDPOINT =
+  `${PRODUCTION_ENDPOINT}/deployment-branch-policies?per_page=100`;
+
+/** `production` limited to `main` through one custom branch rule. */
+const DEFAULT_ONLY_RESPONSES: Record<string, string> = {
+  [PRODUCTION_ENDPOINT]:
+    '{"name":"production","deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true},"protection_rules":[]}',
+  [PRODUCTION_POLICIES_ENDPOINT]:
+    '{"total_count":1,"branch_policies":[{"id":7,"node_id":"x","name":"main","type":"branch"}]}',
+};
+
 Deno.test(
-  "runTask - deploy-secret-environment pre-filer files nothing when the job names environment: production",
+  "runTask - deploy-secret-environment pre-filer files nothing when the job names a default-branch-only environment: production",
   async () => {
     const { gh, creates } = makeGhStub({
       beforeSnapshot: [],
       afterSnapshot: [],
       knownOpen: [],
       issueCreateNumbers: [],
+      apiResponses: DEFAULT_ONLY_RESPONSES,
     });
     const t = makeAuditTemplate({
       ghCommandFn: gh,
@@ -2010,6 +2031,87 @@ Deno.test(
 
     assert(result.ok);
     assert(!creates.some((c) => c.body.includes("BP-DEPLOY-SECRET-ENV")));
+  },
+);
+
+Deno.test(
+  "runTask - deploy-secret-environment pre-filer files a job naming production when production is open to all branches (Issue #5860)",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [961],
+      knownOpen: [],
+      issueCreateNumbers: [961],
+      apiResponses: {
+        [PRODUCTION_ENDPOINT]:
+          '{"name":"production","deployment_branch_policy":null,"protection_rules":[]}',
+      },
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([releaseWorkflow(true)]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    const deployCreates = creates.filter((c) =>
+      c.body.includes("BP-DEPLOY-SECRET-ENV-release")
+    );
+    assertEquals(deployCreates.length, 1);
+    assertStringIncludes(
+      deployCreates[0]!.body,
+      "allows more than the default branch",
+    );
+  },
+);
+
+Deno.test(
+  "runTask - deploy-secret-environment pre-filer judges nothing when the environment read fails, and names the skipped check (Issue #5860)",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [],
+      knownOpen: [],
+      issueCreateNumbers: [],
+      apiResponses: {
+        [PRODUCTION_ENDPOINT]: new Error("gh: Server Error (HTTP 500)"),
+      },
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([releaseWorkflow(true)]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assert(!creates.some((c) => c.body.includes("BP-DEPLOY-SECRET-ENV")));
+    assertStringIncludes(
+      result.summary,
+      "deploy environment 'production' branch policy",
+    );
+    assertStringIncludes(result.summary, "HTTP 500");
   },
 );
 

@@ -16,11 +16,14 @@ import { assert, assertEquals } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
 import {
   DEPLOY_ENVIRONMENT_NAME,
+  deployJobEnvironmentNames,
   deployJobSecretNames,
   isDeployJob,
   jobSecretNames,
   scanDeploySecretEnvironments,
+  type ScanDeploySecretEnvironmentsOptions,
 } from "../lib/deploy_secret_environment_scanner.ts";
+import type { EnvironmentBranchStatus } from "../lib/deploy_environment_policy.ts";
 import type { WorkflowFile } from "../lib/workflow_scan_common.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 
@@ -36,6 +39,27 @@ function wf(
     parsed = null;
   }
   return { path, rawText, parsed, kind };
+}
+
+/** `production` is default-branch-only unless a test says otherwise. */
+const PRODUCTION_OK: ReadonlyMap<string, EnvironmentBranchStatus> = new Map([
+  ["production", "default-branch-only"],
+]);
+
+function statuses(
+  ...entries: Array<[string, EnvironmentBranchStatus]>
+): ReadonlyMap<string, EnvironmentBranchStatus> {
+  return new Map(entries);
+}
+
+function scan(
+  files: readonly WorkflowFile[],
+  opts: Partial<ScanDeploySecretEnvironmentsOptions> = {},
+) {
+  return scanDeploySecretEnvironments(files, {
+    environmentStatuses: PRODUCTION_OK,
+    ...opts,
+  });
 }
 
 const RELEASE = ".github/workflows/release.yml";
@@ -66,7 +90,7 @@ ${extra}    runs-on: ubuntu-latest
 }
 
 Deno.test("scan - fires on a repo-level deploy secret without an environment", () => {
-  const findings = scanDeploySecretEnvironments([publishWorkflow()]);
+  const findings = scan([publishWorkflow()]);
   assertEquals(findings.length, 1);
   const f = findings[0]!;
   assertEquals(f.findingId, "BP-DEPLOY-SECRET-ENV-release");
@@ -96,13 +120,13 @@ Deno.test("scan - fires on a repo-level deploy secret without an environment", (
 
 Deno.test("scan - silent on the Environment forms", () => {
   assertEquals(
-    scanDeploySecretEnvironments([
+    scan([
       publishWorkflow({ jobExtra: "    environment: production" }),
     ]),
     [],
   );
   assertEquals(
-    scanDeploySecretEnvironments([
+    scan([
       publishWorkflow({
         jobExtra: "    environment:\n      name: Production",
       }),
@@ -111,35 +135,185 @@ Deno.test("scan - silent on the Environment forms", () => {
   );
 });
 
-Deno.test("scan - another environment name or an expression is flagged", () => {
-  const staging = scanDeploySecretEnvironments([
-    publishWorkflow({ jobExtra: "    environment: staging" }),
-  ]);
-  assertEquals(staging.length, 1);
-  assertEquals(staging[0]!.items[0]!.environment, "staging");
-  assertEquals(staging[0]!.items[0]!.secrets, ["NPM_TOKEN"]);
-  assert(
-    staging[0]!.evidence.includes("names `staging`, not `production`"),
-  );
-
-  const expr = scanDeploySecretEnvironments([
+Deno.test("scan - an expression environment is flagged as unresolvable", () => {
+  const expr = scan([
     publishWorkflow({
       jobExtra: "    environment: ${{ inputs.target }}",
     }),
   ]);
   assertEquals(expr.length, 1);
+  assertEquals(expr[0]!.items[0]!.kind, "job-without-environment");
   assertEquals(expr[0]!.items[0]!.environment, "${{ inputs.target }}");
+  assert(
+    expr[0]!.evidence.includes(
+      "names `${{ inputs.target }}`, which cannot be resolved statically",
+    ),
+  );
+});
+
+Deno.test("scan - production that is not default-branch-only is flagged", () => {
+  const findings = scan(
+    [publishWorkflow({ jobExtra: "    environment: production" })],
+    {
+      environmentStatuses: statuses(["production", "not-default-branch-only"]),
+    },
+  );
+  assertEquals(findings.length, 1);
+  const item = findings[0]!.items[0]!;
+  assertEquals(item.kind, "environment-not-default-branch-only");
+  assertEquals(item.environment, "production");
+  assertEquals(item.environmentStatus, "not-default-branch-only");
+  assertEquals(item.job, "publish");
+  assert(
+    findings[0]!.evidence.includes(
+      "names `production`, whose deployment-branch policy allows more than the default branch",
+    ),
+  );
+  assert(
+    findings[0]!.suggestedFix.includes("Deployment branches and tags"),
+  );
+  assert(
+    findings[0]!.suggestedFix.includes(
+      "# best-practice-ignore: BP-DEPLOY-SECRET-ENV-release",
+    ),
+  );
+});
+
+Deno.test("scan - a missing Environment is flagged as not existing", () => {
+  const findings = scan(
+    [publishWorkflow({ jobExtra: "    environment: production" })],
+    { environmentStatuses: statuses(["production", "missing"]) },
+  );
+  assertEquals(findings.length, 1);
+  assertEquals(
+    findings[0]!.items[0]!.environmentStatus,
+    "missing",
+  );
+  assert(
+    findings[0]!.evidence.includes(
+      "names `production`, which does not exist in the repository",
+    ),
+  );
+});
+
+Deno.test("scan - any Environment name is accepted when default-branch-only", () => {
+  const files = [publishWorkflow({ jobExtra: "    environment: release" })];
+  assertEquals(
+    scan(files, {
+      environmentStatuses: statuses(["release", "default-branch-only"]),
+    }),
+    [],
+  );
+  // Positive control: the same fixture is flagged when the policy is wider.
+  const flagged = scan(files, {
+    environmentStatuses: statuses(["release", "not-default-branch-only"]),
+  });
+  assertEquals(flagged.length, 1);
+  assertEquals(flagged[0]!.items[0]!.environment, "release");
+});
+
+Deno.test("scan - lookup is case-insensitive on the environment name", () => {
+  assertEquals(
+    scan(
+      [publishWorkflow({
+        jobExtra: "    environment:\n      name: Production",
+      })],
+    ),
+    [],
+  );
+});
+
+Deno.test("scan - an unknown policy read raises no item", () => {
+  assertEquals(
+    scan(
+      [publishWorkflow({ jobExtra: "    environment: production" })],
+      { environmentStatuses: statuses(["production", "unknown"]) },
+    ),
+    [],
+  );
+});
+
+Deno.test("scan - an environment absent from the map fails closed as not read", () => {
+  const findings = scan(
+    [publishWorkflow({ jobExtra: "    environment: release" })],
+    { environmentStatuses: new Map() },
+  );
+  assertEquals(findings.length, 1);
+  assertEquals(
+    findings[0]!.items[0]!.kind,
+    "environment-not-default-branch-only",
+  );
+  assertEquals(findings[0]!.items[0]!.environmentStatus, "not-read");
+  assert(
+    findings[0]!.evidence.includes(
+      "names `release`, whose deployment-branch policy was not read",
+    ),
+  );
+});
+
+Deno.test("deployJobEnvironmentNames - literal names of secret-reading deploy jobs only", () => {
+  const multi = wf(
+    ".github/workflows/multi.yml",
+    `name: Multi
+on:
+  push:
+    branches: [main]
+jobs:
+  zeta:
+    environment: release
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+        env:
+          T: \${{ secrets.NPM_TOKEN }}
+  alpha:
+    environment:
+      name: " Staging "
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+        env:
+          T: \${{ secrets.NPM_TOKEN }}
+  dynamic:
+    environment: \${{ inputs.target }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+        env:
+          T: \${{ secrets.NPM_TOKEN }}
+  scanning-secrets:
+    environment: scanning-secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          L: \${{ secrets.GITLEAKS_LICENSE }}
+  nosecret:
+    environment: nosecret
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+  noenv:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+        env:
+          T: \${{ secrets.NPM_TOKEN }}
+`,
+  );
+  assert(multi.parsed !== null);
+  assertEquals(deployJobEnvironmentNames([multi]), ["Staging", "release"]);
 });
 
 Deno.test("scan - GITHUB_TOKEN-only deploy and non-deploy secrets are silent", () => {
   assertEquals(
-    scanDeploySecretEnvironments([
+    scan([
       publishWorkflow({ env: "GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}" }),
     ]),
     [],
   );
   assertEquals(
-    scanDeploySecretEnvironments([
+    scan([
       wf(
         ".github/workflows/ci.yml",
         `on: pull_request
@@ -158,7 +332,7 @@ jobs:
 });
 
 Deno.test("scan - toJSON(secrets) in a deploy job is flagged", () => {
-  const findings = scanDeploySecretEnvironments([
+  const findings = scan([
     publishWorkflow({
       env: "ALL: ${{ toJSON( secrets ) }}",
     }),
@@ -189,7 +363,7 @@ jobs:
           K: \${{ secrets.API_KEY }}
 `,
     );
-    const findings = scanDeploySecretEnvironments([file]);
+    const findings = scan([file]);
     assertEquals(findings.length, 1, on);
     assertEquals(findings[0]!.findingId, "BP-DEPLOY-SECRET-ENV-ci");
     assertEquals(findings[0]!.items.length, 1, on);
@@ -215,13 +389,13 @@ jobs:
 `,
     );
   assertEquals(
-    scanDeploySecretEnvironments([
+    scan([
       body("on:\n  push:\n    branches: [main]", "API_KEY"),
     ]),
     [],
   );
   assertEquals(
-    scanDeploySecretEnvironments([body("on: push", "GITHUB_TOKEN")]),
+    scan([body("on: push", "GITHUB_TOKEN")]),
     [],
   );
 });
@@ -245,7 +419,7 @@ jobs:
           CARGO_REGISTRY_TOKEN: \${{ secrets.CARGO_TOKEN }}
 `,
   );
-  const findings = scanDeploySecretEnvironments([file]);
+  const findings = scan([file]);
   assertEquals(findings.length, 1);
   assertEquals(findings[0]!.items[0]!.secrets, ["CARGO_TOKEN"]);
 });
@@ -325,7 +499,7 @@ jobs:
           context: .
 `,
   );
-  assertEquals(scanDeploySecretEnvironments([build]), []);
+  assertEquals(scan([build]), []);
   assertEquals(deployJobSecretNames([build]), {
     deploys: false,
     secretNames: [],
@@ -354,7 +528,7 @@ jobs:
       T: \${{ secrets.T }}
 `,
   );
-  const findings = scanDeploySecretEnvironments([file]);
+  const findings = scan([file]);
   assertEquals(findings.length, 1);
   assertEquals(findings[0]!.items.map((i) => i.kind), [
     "push-without-branch-filter",
@@ -382,7 +556,7 @@ jobs:
           NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
 `,
     );
-    assertEquals(scanDeploySecretEnvironments([file]), []);
+    assertEquals(scan([file]), []);
   } finally {
     _clearSuppressionAllowlist();
     _clearSuppressionCommitAuthors();
@@ -392,13 +566,13 @@ jobs:
 Deno.test("scan - knownOpenFindingIds and suppressedIds drop the finding", () => {
   const files = [publishWorkflow()];
   assertEquals(
-    scanDeploySecretEnvironments(files, {
+    scan(files, {
       knownOpenFindingIds: ["BP-DEPLOY-SECRET-ENV-release"],
     }),
     [],
   );
   assertEquals(
-    scanDeploySecretEnvironments(files, {
+    scan(files, {
       suppressedIds: ["BP-DEPLOY-SECRET-ENV-release-publish"],
     }),
     [],
@@ -407,7 +581,7 @@ Deno.test("scan - knownOpenFindingIds and suppressedIds drop the finding", () =>
 
 Deno.test("scan - malformed input never throws", () => {
   assertEquals(
-    scanDeploySecretEnvironments([
+    scan([
       { path: "a.yml", rawText: "", parsed: null, kind: "workflow" },
       { path: "b.yml", rawText: "", parsed: "x", kind: "workflow" },
       { path: "c.yml", rawText: "", parsed: { jobs: 3 }, kind: "workflow" },
@@ -489,7 +663,7 @@ jobs:
 `,
   );
   assert(gitleaks.parsed !== null);
-  assertEquals(scanDeploySecretEnvironments([gitleaks]), []);
+  assertEquals(scan([gitleaks]), []);
   assertEquals(deployJobSecretNames([gitleaks]), {
     deploys: false,
     secretNames: [],
@@ -497,7 +671,9 @@ jobs:
 
   // A publish job under another Environment is still flagged and counted.
   const staging = publishWorkflow({ jobExtra: "    environment: staging" });
-  const findings = scanDeploySecretEnvironments([gitleaks, staging]);
+  const findings = scan([gitleaks, staging], {
+    environmentStatuses: statuses(["staging", "not-default-branch-only"]),
+  });
   assertEquals(findings.length, 1);
   assertEquals(findings[0]!.items[0]!.environment, "staging");
   assertEquals(deployJobSecretNames([gitleaks, staging]), {
@@ -514,5 +690,5 @@ Deno.test("scan - every workflow template starts compliant", () => {
     );
   assert(files.length > 0);
   assert(files.every((f) => f.parsed !== null));
-  assertEquals(scanDeploySecretEnvironments(files), []);
+  assertEquals(scan(files), []);
 });

@@ -1166,9 +1166,10 @@ finding.
     Flag a workflow when either holds:
     - a `deploy`-category job (per the Definitions) reads a
       non-`GITHUB_TOKEN` secret (`${{ secrets.NAME }}` at job or step
-      level) without `environment: production` — the fleet's
-      default-branch-only Environment, created by repository-settings
-      hardening; or
+      level) without `environment:` naming an Environment whose
+      deployment-branch policy allows only the default branch (the fleet
+      creates `production` this way through repository-settings
+      hardening); or
     - the workflow triggers on `push` with no `branches:` filter and reads
       a non-`GITHUB_TOKEN` secret anywhere.
 
@@ -1181,12 +1182,16 @@ finding.
     **The decidable core is pre-filed natively.** The
     `deploy_secret_environment_scanner.ts` pre-filer already files both
     shapes deterministically before this run, with their ids in the
-    known-open list, so do not re-file them. Spend this check only on
-    variants the native single-file scan cannot see.
+    known-open list, so do not re-file them. The pre-filer reads each named
+    Environment's deployment-branch policy from the GitHub API, so any
+    Environment name that is default-branch-only passes. Spend this check
+    only on variants the native single-file scan cannot see.
 
-    **Suggested fix.** Add `environment: production` to the deploy job,
-    move the secret into that Environment and delete the repository-level
-    copy, and add a `branches:` filter (the default branch) to `on: push`.
+    **Suggested fix.** Add `environment:` to the deploy job, naming an
+    Environment (such as `production`) whose deployment branches are
+    restricted to the default branch only, move the secret into that
+    Environment and delete the repository-level copy, and add a `branches:`
+    filter (the default branch) to `on: push`.
 
     **Stable id.** `BP-DEPLOY-SECRET-ENV-<workflow-basename>`, matching the
     native pre-filer so the two never double-file. One finding per workflow

@@ -2324,9 +2324,10 @@ reshape (Issue #2221) — the decidable core of v9 prompt check #30; the
 deploy-secret-environment scan (`deploy_secret_environment_scanner.ts`,
 Issue #5860) that files a `severity:high`
 `BP-DEPLOY-SECRET-ENV-<workflow-basename>` finding per workflow file whose
-deploy job reads a non-`GITHUB_TOKEN` secret without `environment: production`
-or that runs on an unfiltered `push` while reading one — prompt check #42 — and
-a native
+deploy job reads a non-`GITHUB_TOKEN` secret without an `environment:` whose
+deployment-branch policy (read from the GitHub API) allows only the default
+branch, or that runs on an unfiltered `push` while reading one —
+prompt check #42 — and a native
 milestone-branch-filter scan (`milestone_branch_filter_scanner.ts`,)
 that files a `BP-MILESTONE-FILTER-<workflow-basename>` finding at
 `severity:medium` for each CI quality (test/lint/scan) workflow whose

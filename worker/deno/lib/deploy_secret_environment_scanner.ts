@@ -9,12 +9,19 @@
  * Environment whose deployment-branch policy allows only the default branch
  * makes GitHub refuse the Environment's secrets to any other branch.
  *
- * Two statically-decidable checks, both reported in one finding per workflow
- * file:
+ * Three checks, reported in one finding per workflow file:
  *
  *   - `job-without-environment` — a deploy job (one that publishes or
- *     releases) reads a non-`GITHUB_TOKEN` secret but does not declare the
- *     `production` Environment, so the secret must live at repository level.
+ *     releases) reads a non-`GITHUB_TOKEN` secret but declares no
+ *     `environment:` (or one built from an expression, which cannot be
+ *     resolved statically), so the secret must live at repository level.
+ *   - `environment-not-default-branch-only` — the deploy job names an
+ *     Environment, but that Environment's deployment-branch policy (read by the
+ *     caller through `deploy_environment_policy.ts` and passed in as
+ *     `environmentStatuses`) is not default-branch-only: it does not exist,
+ *     allows more than the default branch, or was not read. Any Environment
+ *     name is accepted when its policy is default-branch-only; the name alone
+ *     proves nothing.
  *   - `push-without-branch-filter` — the workflow triggers on `push` without
  *     a `branches:` filter and reads a non-`GITHUB_TOKEN` secret anywhere, so
  *     every pushed branch runs with that secret in scope.
@@ -32,6 +39,7 @@
  */
 
 import { extractTriggerEvents } from "./artifact_upload_scanner.ts";
+import type { EnvironmentBranchStatus } from "./deploy_environment_policy.ts";
 import { selectLiveSteps, type WorkflowFile } from "./workflow_scan_common.ts";
 
 /** The fleet's default-branch-only deployment Environment (Issue #5860). */
@@ -90,7 +98,10 @@ const BUILD_PUSH_ACTION = "docker/build-push-action";
 
 /** One reported problem inside a workflow file. */
 export interface DeploySecretEnvironmentItem {
-  kind: "job-without-environment" | "push-without-branch-filter";
+  kind:
+    | "job-without-environment"
+    | "environment-not-default-branch-only"
+    | "push-without-branch-filter";
   /** Job name for "job-without-environment"; undefined for the push item. */
   job?: string;
   /** Best-effort 1-based line (job key line, or the `push` trigger line); 1 when unknown. */
@@ -99,6 +110,8 @@ export interface DeploySecretEnvironmentItem {
   secrets: string[];
   /** For a job: the environment name it declares, if any. */
   environment?: string;
+  /** For "environment-not-default-branch-only": why the Environment fails. */
+  environmentStatus?: "missing" | "not-default-branch-only" | "not-read";
 }
 
 /** A deploy-secret-environment finding for one workflow file. */
@@ -119,6 +132,13 @@ export interface DeploySecretEnvironmentFinding {
 
 /** Options for {@link scanDeploySecretEnvironments}. */
 export interface ScanDeploySecretEnvironmentsOptions {
+  /**
+   * The deployment-branch policy of each Environment the deploy jobs name,
+   * keyed by lower-cased name (GitHub Environment names are case-insensitive).
+   * `"unknown"` (the read failed) raises no item: the caller records the
+   * skipped check. A name absent from the map fails closed as "not read".
+   */
+  environmentStatuses: ReadonlyMap<string, EnvironmentBranchStatus>;
   /** Stable ids suppressed by prior triage. */
   suppressedIds?: Iterable<string>;
   /** Stable ids already open as findings. */
@@ -316,6 +336,33 @@ export function deployJobSecretNames(
   return { deploys, secretNames: [...names].sort() };
 }
 
+/**
+ * The distinct literal Environment names (as written, trimmed) that deploy
+ * jobs reading a non-GITHUB_TOKEN secret declare, sorted. Expressions and
+ * empty names are excluded: only a literal name can be looked up.
+ */
+export function deployJobEnvironmentNames(
+  files: readonly WorkflowFile[],
+): string[] {
+  const names = new Set<string>();
+  for (const file of files) {
+    if (file.kind !== "workflow" || !isRecord(file.parsed)) continue;
+    const jobs = file.parsed["jobs"];
+    if (!isRecord(jobs)) continue;
+    for (const jobValue of Object.values(jobs)) {
+      if (!isRecord(jobValue) || !isDeployJob(jobValue)) continue;
+      if (jobSecretNames(file.parsed, jobValue).length === 0) continue;
+      const environment = declaredEnvironment(jobValue);
+      if (
+        environment === undefined || environment === "" ||
+        environment.includes("${{")
+      ) continue;
+      names.add(environment);
+    }
+  }
+  return [...names].sort();
+}
+
 /** Best-effort 1-based line of a job's key under `jobs:`; 1 when unknown. */
 function jobKeyLine(lines: readonly string[], job: string): number {
   let inJobs = false;
@@ -378,7 +425,7 @@ function pushLacksBranchFilter(parsed: Record<string, unknown>): boolean {
  */
 export function scanDeploySecretEnvironments(
   files: readonly WorkflowFile[],
-  opts: ScanDeploySecretEnvironmentsOptions = {},
+  opts: ScanDeploySecretEnvironmentsOptions,
 ): DeploySecretEnvironmentFinding[] {
   const suppressed = new Set(opts.suppressedIds ?? []);
   const knownOpen = new Set(opts.knownOpenFindingIds ?? []);
@@ -401,15 +448,29 @@ export function scanDeploySecretEnvironments(
       const secrets = jobSecretNames(parsed, jobValue);
       if (secrets.length === 0) continue;
       const environment = declaredEnvironment(jobValue);
-      if (isDeployEnvironment(environment)) continue;
+      const line = jobKeyLine(rawLines, jobName);
+      if (
+        environment === undefined || environment === "" ||
+        environment.includes("${{")
+      ) {
+        items.push({
+          kind: "job-without-environment",
+          job: jobName,
+          line,
+          secrets,
+          ...(environment ? { environment } : {}),
+        });
+        continue;
+      }
+      const status = opts.environmentStatuses.get(environment.toLowerCase());
+      if (status === "default-branch-only" || status === "unknown") continue;
       items.push({
-        kind: "job-without-environment",
+        kind: "environment-not-default-branch-only",
         job: jobName,
-        line: jobKeyLine(rawLines, jobName),
+        line,
         secrets,
-        ...(environment !== undefined && environment !== ""
-          ? { environment }
-          : {}),
+        environment,
+        environmentStatus: status ?? "not-read",
       });
     }
 
@@ -449,9 +510,19 @@ function describeItem(item: DeploySecretEnvironmentItem): string {
     return "the `push` trigger has no `branches:` filter while the workflow " +
       `reads ${names}`;
   }
-  const env = item.environment !== undefined
-    ? `names \`${item.environment}\`, not \`${DEPLOY_ENVIRONMENT_NAME}\``
-    : "declares no `environment:`";
+  let env: string;
+  if (item.kind === "environment-not-default-branch-only") {
+    const name = `names \`${item.environment}\``;
+    env = item.environmentStatus === "missing"
+      ? `${name}, which does not exist in the repository`
+      : item.environmentStatus === "not-default-branch-only"
+      ? `${name}, whose deployment-branch policy allows more than the default branch`
+      : `${name}, whose deployment-branch policy was not read`;
+  } else {
+    env = item.environment !== undefined
+      ? `names \`${item.environment}\`, which cannot be resolved statically`
+      : "declares no `environment:`";
+  }
   return `deploy job \`${item.job}\` reads ${names} and ${env}`;
 }
 
@@ -468,6 +539,9 @@ function buildFinding(
     .map((i) => `- line ${i.line}: ${describeItem(i)}`)
     .join("\n");
   const hasJob = items.some((i) => i.kind === "job-without-environment");
+  const hasPolicy = items.some((i) =>
+    i.kind === "environment-not-default-branch-only"
+  );
   const hasPush = items.some((i) => i.kind === "push-without-branch-filter");
 
   const fixParts: string[] = [];
@@ -482,6 +556,14 @@ function buildFinding(
         "only the default branch, then run " +
         `\`gh secret set ${example} --env ${DEPLOY_ENVIRONMENT_NAME}\` and ` +
         `delete the repository-level copy with \`gh secret delete ${example}\`.`,
+    );
+  }
+  if (hasPolicy) {
+    fixParts.push(
+      "Restrict each named Environment to the default branch under Settings " +
+        "→ Environments → Deployment branches and tags: choose *Selected " +
+        "branches and tags*, add one rule naming the default branch, and add " +
+        "no tag rules. Create the Environment first if it does not exist.",
     );
   }
   if (hasPush) {

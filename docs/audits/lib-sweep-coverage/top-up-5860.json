@@ -6,7 +6,8 @@
   "definition": "Native audit pre-filer for deploy secrets not locked to the default-branch Environment: deploy_secret_environment_scanner.ts (#5860)",
   "status": "claimed",
   "paths": [
-    "worker/deno/lib/deploy_secret_environment_scanner.ts"
+    "worker/deno/lib/deploy_secret_environment_scanner.ts",
+    "worker/deno/lib/deploy_environment_policy.ts"
   ],
   "sweptAt": "a8114daa6c8674df533a507b467dd89e30bbb475"
 }

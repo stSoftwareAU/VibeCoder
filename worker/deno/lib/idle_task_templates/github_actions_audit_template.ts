@@ -69,10 +69,12 @@
  *     from #2834).
  *   - **Native deploy-secret-environment pre-filer (Issue #5860).** Each
  *     workflow whose `deploy` job reads a non-`GITHUB_TOKEN` secret without
- *     `environment: production`, or that triggers on `push` with no
- *     `branches:` filter while reading such a secret, becomes a single
+ *     an `environment:` whose deployment-branch policy (read from the named
+ *     Environment) allows only the default branch, or that triggers on `push`
+ *     with no `branches:` filter while reading such a secret, becomes a single
  *     `severity:high` issue via `deploy_secret_environment_scanner.ts`
- *     (the HashiCorp `probe-*` branch attack, December 2026).
+ *     (the HashiCorp `probe-*` branch attack, December 2026). An Environment
+ *     whose policy cannot be read is named as a skipped check, never judged.
  *   - **Native milestone-branch-filter pre-filer (Issue #3360).** Each CI
  *     quality workflow (test/lint/scan) whose `pull_request` branch filter
  *     misses milestone feature branches (`milestone/<slug>`, Issue #1300)
@@ -200,6 +202,11 @@ import {
   scanArtifactUploads,
 } from "../artifact_upload_scanner.ts";
 import {
+  type EnvironmentBranchStatus,
+  readEnvironmentBranchStatuses,
+} from "../deploy_environment_policy.ts";
+import {
+  deployJobEnvironmentNames,
   type DeploySecretEnvironmentFinding,
   scanDeploySecretEnvironments,
 } from "../deploy_secret_environment_scanner.ts";
@@ -1331,15 +1338,63 @@ export function createGitHubActionsAuditTemplate(
 
         // 5g2. Native deploy-secret-environment pre-filer (Issue #5860).
         //      Flag every workflow whose deploy job reads a
-        //      non-`GITHUB_TOKEN` secret without `environment: production`
-        //      (the default-branch-only Environment), or that runs on
-        //      `push` with no `branches:` filter while reading such a
-        //      secret. One `severity:high` issue per workflow file; its id
-        //      is added to the known-open list so the LLM does not
+        //      non-`GITHUB_TOKEN` secret without an `environment:` whose
+        //      deployment-branch policy allows only the default branch
+        //      (the policy of each named Environment is read here), or
+        //      that runs on `push` with no `branches:` filter while
+        //      reading such a secret. An Environment whose policy cannot
+        //      be read is recorded as a skipped check and not judged.
+        //      One `severity:high` issue per workflow file; its id is
+        //      added to the known-open list so the LLM does not
         //      double-file.
+        const environmentStatuses = new Map<string, EnvironmentBranchStatus>();
+        const deployEnvironmentNames = deployJobEnvironmentNames(files);
+        if (deployEnvironmentNames.length > 0) {
+          const branchResult = await getDefaultBranchFn(opts.repo);
+          const policyFailures: Array<
+            { environment: string; reason: string }
+          > = [];
+          if (branchResult.ok) {
+            const read = await readEnvironmentBranchStatuses(
+              opts.repo,
+              deployEnvironmentNames,
+              branchResult.value,
+              ghCommandFn,
+            );
+            for (const [key, status] of read.statuses) {
+              environmentStatuses.set(key, status);
+            }
+            policyFailures.push(...read.failures);
+          } else {
+            for (const name of deployEnvironmentNames) {
+              environmentStatuses.set(name.toLowerCase(), "unknown");
+              policyFailures.push({
+                environment: name,
+                reason: branchResult.error.message,
+              });
+            }
+          }
+          for (const failure of policyFailures) {
+            const what =
+              `deploy environment '${failure.environment}' branch policy`;
+            const notPermitted = isNotPermittedLookup(failure.reason);
+            skippedChecks.push({
+              check: what,
+              reason: failure.reason,
+              notPermitted,
+            });
+            const context = { repo: opts.repo, template: NAME, runId };
+            const message =
+              `github-actions-audit: ${what} could not be read (${failure.reason}); ` +
+              `the check is reported as skipped, never as passed`;
+            if (notPermitted) logger.warn(message, context);
+            else logger.error(message, context);
+          }
+        }
         const deploySecretFindings: DeploySecretEnvironmentFinding[] =
           scanDeploySecretEnvironments(files, {
             knownOpenFindingIds: seenIds,
+            environmentStatuses,
           });
         for (const finding of deploySecretFindings) {
           if (seenIds.has(finding.findingId)) continue;
