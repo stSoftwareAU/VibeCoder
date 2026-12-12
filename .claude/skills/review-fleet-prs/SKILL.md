@@ -69,13 +69,16 @@ escalation.
    result as `secretExposureScan`, and `post.ts` adds its findings whatever
    the reply says. Under `.github/workflows/` or `.github/actions/` it blocks
    an added secret read in a `${{ }}` expression or `secrets: inherit` (other
-   than `GITHUB_TOKEN`); an added `curl`, `wget`, `nc`, `ncat`, `netcat`,
-   `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod` or `irm` command to a host
-   outside the package hosts of `egress_allowlist.ts`, or with no literal
-   host; and an
-   `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows a
-   step writing secrets or an environment dump into. It also blocks a new
-   test start-up file matching the patterns in
+   than `GITHUB_TOKEN`); an added network command (`curl`, `wget`, `nc`,
+   `iwr` and the like) or interpreter network API to a host outside the
+   package hosts of `egress_allowlist.ts`, or to an unreadable host (no
+   literal host fails closed); an added code line naming an `http(s)://` URL
+   to a non-package host; in a deployment workflow under `.github/workflows/`,
+   an added `push` trigger on a branch other than `main` or `master`; an
+   added `gh secret set` or `gh api` write to repository or organisation
+   secret scope; and an `actions/upload-artifact` of `$GITHUB_ENV` or of a
+   file the diff shows a step writing secrets or an environment dump into. It
+   also blocks a new test start-up file matching the patterns in
    `test_startup_code_scanner.ts`.
 4. **Test changes are judged for meaningful protection; the test-change policy
    applies to every repo, with no opt-in.** The test is never removed,

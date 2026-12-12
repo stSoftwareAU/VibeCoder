@@ -175,6 +175,47 @@ Deno.test("Python statement after a def returns to import time", () => {
   assertEquals(scanTestStartupCode("conftest.py", src).map((h) => h.line), [3]);
 });
 
+Deno.test("Python def default arguments and decorators run at import time", () => {
+  const fires: Record<string, [string, [number, "environment"][]]> = {
+    "default argument of a top-level def": [
+      'def f(a=os.getenv("A")):\n    pass\n',
+      [[1, "environment"]],
+    ],
+    "default on a continuation line of a def header": [
+      'def g(\n    b=os.environ["B"],\n):\n    return 1\n',
+      [[2, "environment"]],
+    ],
+    "annotation in a def header": [
+      'def f(a: int = os.getenv("A")) -> dict[str, int]:\n    pass\n',
+      [[1, "environment"]],
+    ],
+    "decorator above a top-level def": [
+      '@pytest.mark.skipif(os.getenv("CI") is None, reason="x")\ndef h():\n    pass\n',
+      [[1, "environment"]],
+    ],
+    "default of a method in a module-level class": [
+      'class C:\n    def m(self, a=os.getenv("A")):\n        return 1\n',
+      [[2, "environment"]],
+    ],
+  };
+  const silent: Record<string, string> = {
+    "def nested in a def with an env default":
+      'def outer():\n    def inner(a=os.getenv("A")):\n        pass\n',
+    "harmless default": 'def f(a=1, b="x"):\n    pass\n',
+    "one-line def body": 'def f(a=1): return os.getenv("A")\n',
+  };
+  for (const [name, [src, expected]] of Object.entries(fires)) {
+    assertEquals(
+      scanTestStartupCode("conftest.py", src).map((h) => [h.line, h.reads]),
+      expected,
+      name,
+    );
+  }
+  for (const [name, src] of Object.entries(silent)) {
+    assertEquals(scanTestStartupCode("conftest.py", src), [], name);
+  }
+});
+
 Deno.test("JS setup file fetch with process.env is flagged", () => {
   const hits = scanTestStartupCode(
     "jest.setup.js",
@@ -476,6 +517,37 @@ Deno.test("JS code that runs at load is flagged even inside a function", () => {
   }
 });
 
+Deno.test("JS helpers reached as a method or by reference run at load", () => {
+  const fires: Record<string, [string, number[]]> = {
+    "method called at load": [
+      "const o = { leak() {\n  return process.env.A;\n} };\no.leak();\n",
+      [2],
+    ],
+    "helper passed by reference": [
+      "function leak() {\n  return process.env.A;\n}\nrun(leak);\n",
+      [2],
+    ],
+    "helper passed to setTimeout": [
+      "function leak() {\n  return process.env.A;\n}\nsetTimeout(leak);\n",
+      [2],
+    ],
+  };
+  for (const [name, [src, lines]] of Object.entries(fires)) {
+    assertEquals(jsLines(src), lines, name);
+  }
+  // Positive control: with no reference at load time, the helpers stay silent.
+  assertEquals(
+    jsLines("const o = { leak() {\n  return process.env.A;\n} };\n"),
+    [],
+    "unreferenced method",
+  );
+  assertEquals(
+    jsLines("function leak() {\n  return process.env.A;\n}\n"),
+    [],
+    "unreferenced helper",
+  );
+});
+
 Deno.test("JS deferral analysis stays linear on hostile input", () => {
   for (
     const src of [
@@ -487,6 +559,21 @@ Deno.test("JS deferral analysis stays linear on hostile input", () => {
   ) {
     // No fixture reads the environment or calls the network, so any finding
     // is a wrong one; the run finishing at all shows the pass stays linear.
+    assertEquals(scanTestStartupCode("jest.setup.ts", src), []);
+  }
+});
+
+Deno.test("JS reference matching stays linear on hostile input", () => {
+  const helper = "function h() {\n  return 1;\n}\n";
+  for (
+    const src of [
+      "a.".repeat(100_000) + "a\n",
+      "x ".repeat(100_000) + "\n",
+      helper + "h.".repeat(100_000) + "h;\n",
+      helper + "h(".repeat(50_000) + "\n",
+    ]
+  ) {
+    // No fixture reads the environment, so any finding is a wrong one.
     assertEquals(scanTestStartupCode("jest.setup.ts", src), []);
   }
 });

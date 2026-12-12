@@ -281,12 +281,16 @@ The rules below stop the scan from filing noise.
     `conftest.py`, `test_*.py` or `*_test.py`, including the bodies of
     top-level `if` / `try` / `with` / `for` blocks and the body of a
     `class` (it runs when the class statement runs), but not the body of
-    a `def` (including a `def` inside a class) until it is called.
+    a `def` (including a `def` inside a class) until it is called. A
+    `def` header (default arguments, annotations, decorators) runs at
+    import, so it is judged like module-level code unless the `def` is
+    nested in another `def`.
   - **JS/TS** — the code of a test setup file that runs when it loads,
     which is everything except the body of a function that is only
     declared (a function declaration, a method, a function or arrow
-    assigned to a name, or the callback of `test` / `it`) and is never
-    called at load time. A callback passed to another call (`.then`,
+    assigned to a name, or the callback of `test` / `it`) and that
+    nothing at load time names (a call, a method call, or a reference
+    such as `run(fn)`). A callback passed to another call (`.then`,
     `forEach`, `beforeAll`), a function called on the spot, a default or
     `module.exports` function and a runner `setup` / `teardown` /
     `globalSetup` function do run at load. A test setup file is (`setupTests`,

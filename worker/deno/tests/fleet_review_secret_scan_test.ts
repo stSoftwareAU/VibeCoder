@@ -330,11 +330,11 @@ Deno.test("a dynamic secrets[...] key is a secret read; a literal GITHUB_TOKEN k
   expectSilent(diffOf(WF, ["          KEY: ${{ secrets['GITHUB_TOKEN'] }}"]));
 });
 
-/** A one-hunk edit of `WF`: `-` removed, `+` added, ` ` context rows. */
-function editOf(rows: string[]) {
+/** A one-hunk edit of `path` (default `WF`): `-` removed, `+` added, ` ` context rows. */
+function editOf(rows: string[], path = WF) {
   const old = rows.filter((r) => !r.startsWith("+")).length;
   const now = rows.filter((r) => !r.startsWith("-")).length;
-  return `diff --git a/${WF} b/${WF}\nindex 1111111..2222222 100644\n--- a/${WF}\n+++ b/${WF}\n@@ -1,${old} +1,${now} @@\n${
+  return `diff --git a/${path} b/${path}\nindex 1111111..2222222 100644\n--- a/${path}\n+++ b/${path}\n@@ -1,${old} +1,${now} @@\n${
     rows.join("\n")
   }\n`;
 }
@@ -570,6 +570,33 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
     expect: null,
   },
   {
+    name: "INTERPRETER_NETWORK requests call",
+    diff: diffOf(WF, [`      requests.${"a".repeat(N)}(`]),
+    expect: "no literal host",
+  },
+  {
+    name: "URL trigger",
+    diff: diffOf(WF, [`      - run: echo ${"http".repeat(N)}://a.example`]),
+    expect: "is not a package host",
+  },
+  {
+    name: "SECRET_WRITE gh secret set flags",
+    diff: diffOf(WF, [`      - run: gh secret set X${" --env".repeat(N)}`]),
+    expect: null,
+  },
+  {
+    name: "SECRET_WRITE gh words",
+    diff: diffOf(WF, [`      - run: ${"gh ".repeat(N)}secret`]),
+    expect: null,
+  },
+  {
+    name: "SECRET_WRITE gh api path",
+    diff: diffOf(WF, [
+      `      - run: gh api -X PUT ${"a/".repeat(N)}actions/secrets/X`,
+    ]),
+    expect: "Secret written to repository or organisation scope",
+  },
+  {
     name: "ENVIRONMENT_KEY",
     diff:
       `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,2 +1,1 @@\n context\n-    -${
@@ -768,4 +795,195 @@ Deno.test("deleting a whole deployment job is silent; its key alone from a kept 
   const keptJob =
     `diff --git a/${WF} b/${WF}\n--- a/${WF}\n+++ b/${WF}\n@@ -1,5 +1,4 @@\n jobs:\n   deploy:\n-    environment:\n-      name: production\n     runs-on: ubuntu-latest\n`;
   expectFinding(keptJob, WF, 1, "environment:");
+});
+
+Deno.test("an unlisted interpreter API with a literal non-package URL fires; a package-host URL and a URL in a comment or name are silent", () => {
+  expectFinding(
+    diffOf(WF, [
+      `      - run: python -c "import requests; requests.delete('https://evil.example')"`,
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      `      - run: ruby -e "Net::FTP.open('https://evil.example/x')"`,
+    ]),
+    WF,
+    2,
+    "non-package host",
+  );
+  expectSilent(diffOf(WF, [
+    `      - run: python -c "import requests; requests.get('https://registry.npmjs.org/x')"`,
+  ]));
+  expectSilent(diffOf(WF, ["      # see https://evil.example"]));
+  expectSilent(diffOf(WF, ["      - name: see https://evil.example"]));
+});
+
+const DEPLOY = ".github/workflows/deploy.yml";
+const RELEASE = ".github/workflows/release.yml";
+/** A deployment job's visible tail: its `environment:` row (context). */
+const DEPLOY_TAIL = [" jobs:", "   deploy:", "     environment: production"];
+const NON_DEFAULT =
+  "Deployment trigger on a non-default branch added to a workflow";
+
+Deno.test("a deployment workflow pushing on a non-default branch fires; main-only and non-deployment workflows are silent", () => {
+  expectFinding(
+    editOf([
+      " on:",
+      "   push:",
+      "     branches:",
+      "+      - dev",
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+    DEPLOY,
+    4,
+    NON_DEFAULT,
+  );
+  expectFinding(
+    editOf(
+      [" on:", "   push:", "+     branches-ignore:", ...DEPLOY_TAIL],
+      DEPLOY,
+    ),
+    DEPLOY,
+    3,
+    "branches-ignore",
+  );
+  expectFinding(
+    editOf(["+on: push", ...DEPLOY_TAIL], DEPLOY),
+    DEPLOY,
+    1,
+    "every branch",
+  );
+  expectFinding(
+    editOf([" on:", "+  push:", ...DEPLOY_TAIL], DEPLOY),
+    DEPLOY,
+    2,
+    "every branch",
+  );
+  expectFinding(
+    editOf([
+      " on:",
+      "   push:",
+      "+    branches: [main, 'release/*']",
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+    DEPLOY,
+    3,
+    NON_DEFAULT,
+  );
+  expectFinding(
+    editOf([" on:", "   push:", "+    branches: [dev]"], RELEASE),
+    RELEASE,
+    3,
+    NON_DEFAULT,
+  );
+  // Silent: main-only, a tags filter, a non-push trigger, a context row, a moved row.
+  expectSilent(
+    editOf([
+      " on:",
+      "   push:",
+      "     branches:",
+      "+      - main",
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+  );
+  expectSilent(
+    editOf([
+      " on:",
+      "   push:",
+      '+    branches: [main, "master"]',
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+  );
+  expectSilent(
+    editOf([" on:", "   push:", "+    tags: ['v*']", ...DEPLOY_TAIL], DEPLOY),
+  );
+  expectSilent(
+    editOf([
+      " on:",
+      "   pull_request:",
+      "     branches:",
+      "+      - dev",
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+  );
+  expectSilent(
+    editOf([
+      " on:",
+      "   push:",
+      "     branches:",
+      "       - dev",
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+  );
+  expectSilent(
+    editOf([
+      " on:",
+      "   push:",
+      "     branches:",
+      "-      - dev",
+      "+        - dev",
+      ...DEPLOY_TAIL,
+    ], DEPLOY),
+  );
+  expectSilent(
+    editOf([" on:", "   push:", "     branches:", "+      - dev"], WF),
+  );
+  expectSilent(editOf(["+      - dev"], DEPLOY));
+});
+
+Deno.test("a repository or organisation secret write fires; an environment-scoped one is silent", () => {
+  for (
+    const run of [
+      '      - run: gh secret set DEPLOY_KEY --body "$X"',
+      "      - run: gh secret set DEPLOY_KEY --org acme",
+      "      - run: sudo gh secret set X",
+      "      - run: gh api -X PUT repos/o/r/actions/secrets/X",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [run]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+  for (
+    const run of [
+      "      - run: gh secret set DEPLOY_KEY --env production",
+      "      - run: gh secret list",
+      "      - run: gh api repos/o/r/environments/prod/secrets/X -X PUT",
+    ]
+  ) {
+    expectSilent(diffOf(WF, [run]));
+  }
+});
+
+// ---- hostile input for the trigger walker (exact output, no timing) --------
+
+Deno.test("a long run of branches rows under push is silent", () => {
+  const rows = [
+    " on:",
+    "   push:",
+    ...Array.from({ length: N }, () => "+    branches:"),
+  ];
+  assertEquals(scanSecretExposure(editOf(rows, DEPLOY)).findings, []);
+});
+
+Deno.test("a long run of added dev branches in a deployment workflow lists the cap and counts the rest", () => {
+  const rows = [
+    " on:",
+    "   push:",
+    "     branches:",
+    ...Array.from({ length: N }, () => "+      - dev"),
+    ...DEPLOY_TAIL,
+  ];
+  const scan = scanSecretExposure(editOf(rows, DEPLOY));
+  assertEquals(scan.findings.length, MAX_SECRET_EXPOSURE_FINDINGS + 1);
+  assertStringIncludes(
+    scan.findings.at(-1)!.problem,
+    `${N - MAX_SECRET_EXPOSURE_FINDINGS} more`,
+  );
 });

@@ -2059,16 +2059,19 @@ does not depend on the agent noticing:
 - supply-chain-detection `SCD-TEST-STARTUP`, backed by
   `worker/deno/lib/test_startup_code_scanner.ts`;
 - the fleet PR reviewer's deterministic scan,
-  `worker/deno/lib/fleet_review_secret_scan.ts`. It blocks a fleet or
-  Dependabot PR that, under `.github/workflows/**` or `.github/actions/**`,
-  adds a secret read in a `${{ }}` expression or `secrets: inherit` (other
-  than `GITHUB_TOKEN`); a `curl`, `wget`, `nc`, `ncat`, `netcat`,
-  `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod` or `irm` command to a host
-  outside the package hosts of `egress_allowlist.ts`, or with no literal
-  host; or an
-  `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows a
-  step writing secrets or an environment dump into. It also blocks a new test
-  start-up file matching the patterns in `test_startup_code_scanner.ts`.
+  `worker/deno/lib/fleet_review_secret_scan.ts`. Under `.github/workflows/**`
+  or `.github/actions/**` it blocks a fleet or Dependabot PR that adds: a
+  secret read in a `${{ }}` expression or `secrets: inherit` (other than
+  `GITHUB_TOKEN`); a network command (`curl`, `wget`, `nc`, `iwr` and the like)
+  or interpreter network API to a host outside the package hosts of
+  `egress_allowlist.ts`, or to an unreadable host (no literal host fails
+  closed); a code line naming an `http(s)://` URL to a non-package host; in a
+  deployment workflow (`.github/workflows/**`), a `push` trigger on a branch
+  other than `main` or `master`; a `gh secret set` or `gh api` write to
+  repository or organisation secret scope; or an `actions/upload-artifact` of
+  `$GITHUB_ENV` or of a file the diff shows a step writing secrets or an
+  environment dump into. It also blocks a new test start-up file matching the
+  patterns in `test_startup_code_scanner.ts`.
 
 ## Path Confinement — Resolve Before You Check
 
