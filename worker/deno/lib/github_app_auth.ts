@@ -246,6 +246,8 @@ export async function generateAppJWT(
  *   reports the token reaches (Issue #5879). It is present only when the
  *   response carries a `repositories` array, so callers that must confirm a
  *   single-repository scope check it and refuse when it is absent.
+ *   `repositoryIds` holds the immutable repository IDs, present only when every
+ *   entry reports one (Issue #5879).
  * @throws Error when the repository or permission scope is present but empty,
  *   or holds a malformed slug
  */
@@ -261,6 +263,7 @@ export async function getInstallationToken(
     expiresAt: Date;
     permissions?: Record<string, string>;
     repositories?: string[];
+    repositoryIds?: number[];
   }
 > {
   if (!installationId || installationId.trim() === "") {
@@ -337,26 +340,50 @@ export async function getInstallationToken(
   // only when GitHub sent the array, so existing callers see the same shape.
   // A malformed entry is refused rather than dropped: a shorter list could pass
   // a single-repository check that the full response would fail.
+  // Issue #5879: each reached repository's immutable `id` is read alongside its
+  // name, so a run can be pinned to the repository it first reached rather than
+  // to whatever later holds the same name. The IDs are returned only when every
+  // entry carries a valid one, so a partial list never passes for a full one.
   let reachedRepositories: string[] | undefined;
+  let reachedRepositoryIds: number[] | undefined;
   if (data.repositories !== undefined) {
     if (!Array.isArray(data.repositories)) {
       throw new Error(
         "GitHub API response has a non-array repositories field in installation token exchange",
       );
     }
-    reachedRepositories = data.repositories.map(
-      (repo: unknown, index: number): string => {
-        const fullName = repo !== null && typeof repo === "object"
-          ? (repo as { full_name?: unknown }).full_name
-          : undefined;
-        if (typeof fullName !== "string") {
-          throw new Error(
-            `GitHub API response has no string repositories[${index}].full_name in installation token exchange`,
-          );
-        }
-        return fullName;
-      },
-    );
+    const reached: Array<{ fullName: string; id: number | undefined }> = data
+      .repositories.map(
+        (
+          repo: unknown,
+          index: number,
+        ): { fullName: string; id: number | undefined } => {
+          const fullName = repo !== null && typeof repo === "object"
+            ? (repo as { full_name?: unknown }).full_name
+            : undefined;
+          if (typeof fullName !== "string") {
+            throw new Error(
+              `GitHub API response has no string repositories[${index}].full_name in installation token exchange`,
+            );
+          }
+          const id = repo !== null && typeof repo === "object"
+            ? (repo as { id?: unknown }).id
+            : undefined;
+          if (
+            id !== undefined &&
+            (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0)
+          ) {
+            throw new Error(
+              `GitHub API response has a non-integer repositories[${index}].id in installation token exchange`,
+            );
+          }
+          return { fullName, id: id as number | undefined };
+        },
+      );
+    reachedRepositories = reached.map((entry) => entry.fullName);
+    if (reached.every((entry) => entry.id !== undefined)) {
+      reachedRepositoryIds = reached.map((entry) => entry.id as number);
+    }
   }
 
   return {
@@ -368,6 +395,9 @@ export async function getInstallationToken(
     ...(reachedRepositories === undefined
       ? {}
       : { repositories: reachedRepositories }),
+    ...(reachedRepositoryIds === undefined
+      ? {}
+      : { repositoryIds: reachedRepositoryIds }),
   };
 }
 
