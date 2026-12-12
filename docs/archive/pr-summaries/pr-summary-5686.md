@@ -95,11 +95,10 @@ Regression test:
   on the head: 138 passed, 0 failed.
 - `deno fmt --check`, `deno lint` and `deno check` on the two changed source
   files: clean.
-- `./quality.sh`: passed, including deno tests, lint, type check and fmt.
-  Config integration and checkov were skipped because their tools are not
-  installed on this host. A first run was cut off by its 900 s bound with no
-  failure reported. A second run with a 1500 s bound passed in about 20
-  minutes.
+- `./quality.sh`: passed, including deno tests, lint, type check and fmt. Config
+  integration and checkov were skipped because their tools are not installed on
+  this host. A first run was cut off by its 900 s bound with no failure
+  reported. A second run with a 1500 s bound passed in about 20 minutes.
 
 Not done or not checked:
 
