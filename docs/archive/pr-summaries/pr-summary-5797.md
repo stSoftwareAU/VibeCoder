@@ -7,9 +7,9 @@ where the space went never reached GitHub: the ephemeral cargo root figure and
 its age, other lanes' cargo holds, and the launcher's largest host directories.
 A `host_disk` outcome now gets a 700-character detail bound
 (`OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH`), and its outcome block cap grows by the
-same allowance. The wider bound covers the park reason only. The diagnostics
-and last-output appendix that `formatDetailedFailureMessage` adds after a blank
-line is dropped from the host-disk detail. Every other outcome is unchanged.
+same allowance. The wider bound covers the park reason only. The diagnostics and
+last-output appendix that `formatDetailedFailureMessage` adds after a blank line
+is dropped from the host-disk detail. Every other outcome is unchanged.
 
 PR #5845 (`27d74fa65e`) already landed the admission, measurement and reclaim
 scope. The growth seen after it deployed is still unattributed, and no park-free
@@ -45,8 +45,8 @@ cycle has been observed on the affected host. Part of #5797.
   bounding it. In production the message comes from `releaseInterruptedRun`
   (`worker/deno/lib/phases/run_wip_preservation.ts`): the park reason, a blank
   line, then `### Diagnostics` and a `<details>` block with the agent's last
-  output. Without the cut, 700 characters would copy that markup and output
-  into the record, often cut mid-tag.
+  output. Without the cut, 700 characters would copy that markup and output into
+  the record, often cut mid-tag.
 - The wider bound is keyed on the `host_disk` failure category, not on the
   message text. A quoted "host disk below its floor" in another outcome
   therefore cannot widen its record.
@@ -142,8 +142,9 @@ flowchart LR
   `renderHeartbeatBody`, `renderSupersededReleaseBody`, the detail bound or
   `**Detail:**` gave 378 passed, 1 failed. The failure is
   `run_core_production_deps_test.ts::recheckAgentAuth - an auth failure clears
-  the active provider cache`. It fails the same way without this change,
-  because this container's image does not install the `codex` provider.
+  the active provider cache`.
+  It fails the same way without this change, because this container's image does
+  not install the `codex` provider.
 - `deno fmt`, `deno lint` and `deno check` pass on the changed files.
   `timeout 1500 ./quality.sh < /dev/null` passed on `97710279`, before the
   blank-line cut. The worker re-runs it on the head.
