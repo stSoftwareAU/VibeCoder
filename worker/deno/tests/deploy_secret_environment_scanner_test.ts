@@ -286,10 +286,50 @@ Deno.test("isDeployJob - docker/build-push-action depends on with.push", () => {
   assertEquals(isDeployJob(job(false)), false);
   assertEquals(isDeployJob(job("false")), false);
   assertEquals(isDeployJob(job(true)), true);
+  assertEquals(isDeployJob(job("true")), true);
   assertEquals(
-    isDeployJob({ steps: [{ uses: "docker/build-push-action@v6" }] }),
+    isDeployJob(job("${{ github.event_name != 'pull_request' }}")),
     true,
   );
+  // The action's own default for an omitted push is false: a build only.
+  assertEquals(
+    isDeployJob({ steps: [{ uses: "docker/build-push-action@v6" }] }),
+    false,
+  );
+});
+
+Deno.test("isDeployJob - docker/build-push-action outputs that publish are a deploy", () => {
+  const job = (outputs: string) => ({
+    steps: [{ uses: "docker/build-push-action@v6", with: { outputs } }],
+  });
+  assertEquals(isDeployJob(job("type=registry")), true);
+  assertEquals(isDeployJob(job("type=image,name=x,push=true")), true);
+  assertEquals(isDeployJob(job("type=docker")), false);
+  assertEquals(isDeployJob(job("type=local,dest=out")), false);
+});
+
+Deno.test("scan - a pull_request image build that reads a registry secret and omits push is not a deploy", () => {
+  const build = wf(
+    ".github/workflows/build.yml",
+    `name: Build
+on: pull_request
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          password: \${{ secrets.REGISTRY_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+`,
+  );
+  assertEquals(scanDeploySecretEnvironments([build]), []);
+  assertEquals(deployJobSecretNames([build]), {
+    deploys: false,
+    secretNames: [],
+  });
 });
 
 Deno.test("isDeployJob - hostile input returns quickly with no deploy", () => {

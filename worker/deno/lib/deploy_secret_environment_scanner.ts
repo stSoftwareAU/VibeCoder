@@ -227,15 +227,30 @@ function stepIsDeploy(step: unknown): boolean {
     const at = uses.indexOf("@");
     const name = (at >= 0 ? uses.slice(0, at) : uses).trim().toLowerCase();
     if (DEPLOY_ACTIONS.has(name)) return true;
-    if (name === BUILD_PUSH_ACTION) {
-      const withBlock = step["with"];
-      const push = isRecord(withBlock) ? withBlock["push"] : undefined;
-      const off = push === false ||
-        (typeof push === "string" && push.trim().toLowerCase() === "false");
-      return !off;
-    }
+    if (name === BUILD_PUSH_ACTION) return buildPushPublishes(step["with"]);
   }
   return false;
+}
+
+/** An `outputs` entry that sends the image to a registry. */
+const PUBLISHING_OUTPUT = /\btype=registry\b|\bpush=true\b/i;
+
+/**
+ * Does a docker/build-push-action step publish? Its `push` input defaults to
+ * `false` (the action's own action.yml), so an omitted `push` only builds. An
+ * expression is counted as publishing, since it may be true. An `outputs`
+ * entry that sends the image to a registry publishes whatever `push` says.
+ */
+function buildPushPublishes(withBlock: unknown): boolean {
+  if (!isRecord(withBlock)) return false;
+  const push = withBlock["push"];
+  if (push === true) return true;
+  if (typeof push === "string") {
+    const value = push.trim().toLowerCase();
+    if (value !== "" && value !== "false") return true;
+  }
+  const outputs = withBlock["outputs"];
+  return typeof outputs === "string" && PUBLISHING_OUTPUT.test(outputs);
 }
 
 /**
