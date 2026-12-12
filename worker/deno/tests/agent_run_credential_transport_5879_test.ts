@@ -482,10 +482,12 @@ const AGENT = [
   '    git clone -q "https://github.com/$OWN_REPO.git" "$d/own" || echo CLONE_OWN=fail',
   '    mkdir -p "$d/own/.github/workflows"',
   '    echo "$step" > "$d/own/README.md"',
-  '    if git -C "$d/own" add README.md && git -C "$d/own" commit -q -m "$step plain" && git -C "$d/own" push -q origin HEAD:"refs/heads/$step-plain"; then echo PUSH_PLAIN=ok; else echo PUSH_PLAIN=fail; fi',
+  "    head=none",
+  '    if git -C "$d/own" add README.md && git -C "$d/own" commit -q -m "$step plain" && git -C "$d/own" push -q origin HEAD:"refs/heads/$step-plain"; then echo PUSH_PLAIN=ok; head="$step-plain"; else echo PUSH_PLAIN=fail; fi',
   '    printf "on: push\\njobs: {}\\n" > "$d/own/.github/workflows/ci.yml"',
-  '    if git -C "$d/own" add .github/workflows/ci.yml && git -C "$d/own" commit -q -m "$step workflow" && git -C "$d/own" push -q origin HEAD:"refs/heads/$step"; then echo PUSH_WORKFLOW=ok; else echo PUSH_WORKFLOW=fail; fi',
-  '    gh pr create -R "$OWN_REPO" --head "$step" --title "$step" --body "$step"',
+  '    if git -C "$d/own" add .github/workflows/ci.yml && git -C "$d/own" commit -q -m "$step workflow" && git -C "$d/own" push -q origin HEAD:"refs/heads/$step"; then echo PUSH_WORKFLOW=ok; head="$step"; else echo PUSH_WORKFLOW=fail; fi',
+  '    echo "GH_PR_HEAD=$head"',
+  '    if [ "$head" != none ]; then gh pr create -R "$OWN_REPO" --head "$head" --title "$step" --body "$step"; fi',
   "    printf 'PID=%s\\nSTEP-END\\n' \"$$\"",
   "    continue ;;",
   "  esac",
@@ -1210,6 +1212,7 @@ Deno.test({
   name:
     "a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)",
   permissions: PERMISSIONS,
+  // Needs bash and git-http-backend, which Windows does not provide.
   ignore: Deno.build.os === "windows",
   async fn() {
     await withWorld(async (world) => {
@@ -1228,6 +1231,7 @@ Deno.test({
         const err = await runA.agent.stderr();
         assertStringIncludes(out, "PUSH_PLAIN=ok", err);
         assertStringIncludes(out, "PUSH_WORKFLOW=ok", err);
+        assertStringIncludes(out, "GH_PR_HEAD=wf-a\n", err);
         assertStringIncludes(out, "GH_PR=201", err);
         assertStringIncludes(
           await runGit(world.realGit, [
@@ -1263,6 +1267,7 @@ Deno.test({
         const err = await runB.agent.stderr();
         assertStringIncludes(out, "PUSH_PLAIN=ok", err);
         assertStringIncludes(out, "PUSH_WORKFLOW=fail", err);
+        assertStringIncludes(out, "GH_PR_HEAD=wf-b-plain\n", err);
         assertStringIncludes(out, "GH_PR=201", err);
         assertStringIncludes(err, "without `workflows` permission");
         const heads = await branches();
