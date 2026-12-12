@@ -22,6 +22,7 @@ import {
 } from "../lib/claimed_issue_guard.ts";
 import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { runIdleTaskClaude } from "../lib/idle_task_claude_budget.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
 import {
   createWriteRepoAllowlistContext,
@@ -482,6 +483,53 @@ async function writeMintBodyForPhase(
   return body;
 }
 
+/**
+ * Run a stub agent through the idle-task entry point `runIdleTaskClaude` in
+ * `phase`, in the idle-task context: only the write allowlist seeded with the
+ * one target repository, inside an empty claimed-issue guard context. Returns
+ * the first (write) mint body.
+ */
+async function idleTaskWriteMintBodyForPhase(
+  dir: string,
+  phase: string,
+): Promise<MintBody | undefined> {
+  const keyPath = await keyFile(dir);
+  const gh = new FakeGitHub(() => Date.now());
+  let body: MintBody | undefined;
+  await withStubbedFetch(
+    gh.fetch,
+    () =>
+      withAgentStub(MARKER_STUB, (stub) =>
+        withWriteRepoAllowlistContext(
+          createWriteRepoAllowlistContext(),
+          () =>
+            withClaimedIssueGuardContext(
+              createClaimedIssueGuardContext(),
+              async () => {
+                seedWriteRepoAllowlist(RUN_REPOSITORY);
+                const result = await runIdleTaskClaude({
+                  clock: fakeClock(),
+                  prompt: "test",
+                  timeoutSeconds: 30,
+                  killAfterSeconds: 2,
+                  agentBinaryPath: stub.path,
+                  env: appEnv(keyPath),
+                  phase,
+                });
+                assert(
+                  result.ok,
+                  `expected ok for ${phase}, got ${!result.ok && result.error}`,
+                );
+                body = gh.requests.find((r) =>
+                  r.method === "POST" && r.url === TOKENS_URL
+                )?.body as MintBody | undefined;
+              },
+            ),
+        )),
+  );
+  return body;
+}
+
 Deno.test({
   name:
     "the write mint follows the run's role: a question run gets no workflows or push permission, an execute run keeps workflows: write (Issue #5879)",
@@ -556,6 +604,55 @@ Deno.test({
 
       // Control: the same temp dir still mints the issue ceiling for execute.
       const execute = await writeMintBodyForPhase(dir, "execute");
+      assertEquals(execute?.repositories, ["target"]);
+      assertEquals(execute?.permissions?.workflows, "write");
+      assertEquals(execute?.permissions?.contents, "write");
+    }, "agent-run-spawn-test-");
+  },
+});
+
+Deno.test({
+  name:
+    "an idle-task scan run gets the discussion ceiling through runIdleTaskClaude: no workflows or push permission (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The agent stub is a bash script, which cannot run on Windows.
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withTempDir(async (dir) => {
+      const scanPhases = [
+        "best_practices",
+        "dead_code",
+        "deprecated_api",
+        "doc_coverage",
+        "documentation_audit",
+        "format_drift",
+        "orphan_deps",
+        "private_repo_reference_audit",
+        "retro",
+        "test_audit",
+        "github_actions_audit",
+        "supply_chain_readiness",
+      ];
+      for (const phase of scanPhases) {
+        const body = await idleTaskWriteMintBodyForPhase(dir, phase);
+        assertEquals(body?.repositories, ["target"], `phase ${phase}`);
+        assertEquals(
+          body?.permissions,
+          {
+            contents: "read",
+            pull_requests: "read",
+            issues: "write",
+            metadata: "read",
+            actions: "read",
+            checks: "read",
+            statuses: "read",
+          },
+          `phase ${phase}: requested permissions`,
+        );
+      }
+
+      // Control: the same path still mints the issue ceiling for execute.
+      const execute = await idleTaskWriteMintBodyForPhase(dir, "execute");
       assertEquals(execute?.repositories, ["target"]);
       assertEquals(execute?.permissions?.workflows, "write");
       assertEquals(execute?.permissions?.contents, "write");

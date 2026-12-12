@@ -131,7 +131,13 @@ export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
  *   exactly: OK";
  * - the duplicated-knowledge scan (`duplicated_knowledge`), whose batch review
  *   returns a JSON array with Bash, Write and Edit disabled, and whose filing
- *   run's prompt is read-only and files issues, never a pull request.
+ *   run's prompt is read-only and files issues, never a pull request;
+ * - the idle-task scans (`best_practices`, `dead_code`, `deprecated_api`,
+ *   `doc_coverage`, `documentation_audit`, `format_drift`, `orphan_deps`,
+ *   `private_repo_reference_audit`, `retro`, `test_audit`,
+ *   `github_actions_audit`, `supply_chain_readiness`), whose prompts are
+ *   read-only and file findings as issues, never a pull request, and which run
+ *   with Write and Edit disabled.
  */
 const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
   "question",
@@ -142,6 +148,18 @@ const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
   "summarise",
   "health",
   "duplicated_knowledge",
+  "best_practices",
+  "dead_code",
+  "deprecated_api",
+  "doc_coverage",
+  "documentation_audit",
+  "format_drift",
+  "orphan_deps",
+  "private_repo_reference_audit",
+  "retro",
+  "test_audit",
+  "github_actions_audit",
+  "supply_chain_readiness",
 ]);
 
 /**
