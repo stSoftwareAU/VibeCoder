@@ -30,7 +30,7 @@ import {
 
 const THEME3 = "Theme 3 — Rule of Two (capability concentration)";
 
-Deno.test("the Rule of Two section and R11 record that GitHub's pull_request rule, not the worker, keeps the agent's write token off the default branch, and name the branches it leaves uncovered (Issue #5879)", async () => {
+Deno.test("the Rule of Two section and R11 record that GitHub, not the worker, keeps the agent write token off the default branch, and name the gaps (Issue #5879)", async () => {
   const doc = await readRepoDoc("docs/AGENT-ACCOUNTABILITY.md");
   const body = section(doc, THEME3);
 
@@ -84,7 +84,7 @@ Deno.test("the Rule of Two section and R11 record that GitHub's pull_request rul
   ]);
 });
 
-Deno.test("the facts the default-branch record cites hold: VibeCoder's committed ruleset requires a pull request with no bypass actors, and no agent token ceiling grants administration (Issue #5879)", async () => {
+Deno.test("the cited facts hold: the VibeCoder ruleset requires a pull request with no bypass actors, and no agent token ceiling grants administration (Issue #5879)", async () => {
   const rulesetUrl = new URL(
     "../../../infra/rulesets/main.json",
     import.meta.url,

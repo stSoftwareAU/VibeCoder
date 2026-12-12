@@ -92,7 +92,7 @@ flowchart LR
 ```
 
 - **Docs-drift test (security-fix regression test).**
-  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the Rule of Two section and R11 record that GitHub's pull_request rule, not the worker, keeps the agent's write token off the default branch, and name the branches it leaves uncovered (Issue #5879)`.
+  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::"the Rule of Two section and R11 record that GitHub, not the worker, keeps the agent write token off the default branch, and name the gaps (Issue #5879)"`.
   - It pins the record inside the "Theme 3 — Rule of Two (capability
     concentration)" section of `docs/AGENT-ACCOUNTABILITY.md`. A negative
     control checks the record appears nowhere else in that file.
@@ -103,7 +103,7 @@ flowchart LR
     agent's write token"`.
     Green at the head.
 - **Live-source test.**
-  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the facts the default-branch record cites hold: VibeCoder's committed ruleset requires a pull request with no bypass actors, and no agent token ceiling grants administration (Issue #5879)`.
+  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::"the cited facts hold: the VibeCoder ruleset requires a pull request with no bypass actors, and no agent token ceiling grants administration (Issue #5879)"`.
   - It parses `infra/rulesets/main.json`: a `pull_request` rule is present and
     `bypass_actors` is empty.
   - It imports `AGENT_ISSUE_ROLE_PERMISSIONS`,
@@ -182,7 +182,7 @@ flowchart LR
   met
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
-  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the Rule of Two section and R11 record that GitHub's pull_request rule, not the worker, keeps the agent's write token off the default branch, and name the branches it leaves uncovered (Issue #5879)`
+  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::"the Rule of Two section and R11 record that GitHub, not the worker, keeps the agent write token off the default branch, and name the gaps (Issue #5879)"`
   and `worker/deno/lib/repo_settings_harden.ts` (`planDefaultBranchPullRequest`,
   Issue #2680) — reviewer: partial — reason: external: the protection is
   GitHub's `pull_request` rule, which the existing `repo-settings-harden`
