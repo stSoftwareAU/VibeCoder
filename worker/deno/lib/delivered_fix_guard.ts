@@ -125,7 +125,7 @@ export interface DeliveredFixFinding {
   fixPath: string;
   /** The offending line, trimmed, capped at 160 chars (append "…" when cut). */
   evidence: string;
-  /** The obsolete value, normalised (digits only), for the two value kinds. */
+  /** The obsolete value, normalised (digits, with a decimal point when its fraction is non-zero), for the two value kinds. */
   value?: string;
   /** "<12-char sha> <subject>" of the delivered commits touching fixPath, newest first, at most 3. */
   fixCommits: string[];
@@ -168,8 +168,9 @@ const MIN_VALUE_DIGITS = 3;
 const MIN_DELIVERED_LINE_CHARS = 8;
 const MIN_STEM_CHARS = 3;
 /**
- * A value this distinctive (five or more digits, four of them significant once
- * trailing zeros go) is reported wherever it is re-added, except in a
+ * A value this distinctive (five or more digits, counting a decimal fraction's
+ * digits, and four of them significant once trailing zeros go) is reported
+ * wherever it is re-added, except in a
  * recorded-data file, where it needs a contract match (Issue #5851). A shorter
  * or rounder value, such as an HTTP status or a port, is common enough to recur
  * by coincidence, so it is reported only with a contract match.
@@ -177,16 +178,34 @@ const MIN_STEM_CHARS = 3;
 const MIN_DISTINCTIVE_DIGITS = 5;
 const MIN_DISTINCTIVE_SIGNIFICANT = 4;
 const MIN_IDENTIFIER_CHARS = 4;
+/**
+ * One number literal as one capture group: three or more integer digits (with
+ * `_` or `,` separators, or a bare run) and an optional decimal fraction. The
+ * lookahead refuses a following word character or a further `.digit`, so a
+ * dotted run such as `192.168.1.1` or `331.67.1.1` yields no value (Issue #5880).
+ */
+const NUMBER_LITERAL_SOURCE =
+  /((?:\d{1,3}(?:[_,]\d{3})+|\d{3,})(?:\.\d+)?)(?![\w]|\.\d)/.source;
 // Require a value bound to an identifier, not merely a name elsewhere on
 // the line (e.g. a function call or an unrelated URL interpolation).
-const BOUND_VALUE =
-  /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=\s*(?!=|>)|:\s*[A-Za-z_$][\w$]*\s*=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
-const ASSERTED_VALUE =
-  /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+const BOUND_VALUE = new RegExp(
+  /(?<![\w$])([A-Za-z_$][\w$]*)\s*(?:=\s*(?!=|>)|:\s*[A-Za-z_$][\w$]*\s*=(?!=|>)|:{1}(?!:)|===?|!==?|<=?|>=?)\s*/
+    .source +
+    NUMBER_LITERAL_SOURCE,
+  "g",
+);
+const ASSERTED_VALUE = new RegExp(
+  /\bassertEquals\s*\(\s*(?:[A-Za-z_$][\w$]*\.)*([A-Za-z_$][\w$]*)\s*,\s*/
+    .source +
+    NUMBER_LITERAL_SOURCE,
+  "g",
+);
 // A JSON key bound to the value, as in `"NAME": 30840`. A key that is not an
 // identifier, such as `"6. volume"`, never matches.
-const QUOTED_KEY_VALUE =
-  /"([A-Za-z_$][\w$]*)"\s*:\s*"?(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+const QUOTED_KEY_VALUE = new RegExp(
+  /"([A-Za-z_$][\w$]*)"\s*:\s*"?/.source + NUMBER_LITERAL_SOURCE,
+  "g",
+);
 const COMMON_WORDS: ReadonlySet<string> = new Set([
   "async",
   "await",
@@ -238,8 +257,11 @@ const COMMON_WORDS: ReadonlySet<string> = new Set([
  */
 const COMMENT_LINE =
   /^(?:\/\/|\/\*|\*(?:\/|$|\s(?!\s*\d[\d_,.]*\s*(?:[;,)\]}+\-*\/%]|$)))|#(?:\s|$|!\s*\/)|--(?:\s|$)|<!--)/;
-/** Normalised values keep their digits; `_` and `,` are separators only. */
-const NUMERIC_LITERAL = /(?<![\w.#])(\d{1,3}(?:[_,]\d{3})+|\d{3,})(?![\w])/g;
+/** Number literals in a line (group 1), read whole with any decimal fraction; normalise each with normaliseNumber (Issue #5880). */
+const NUMERIC_LITERAL = new RegExp(
+  String.raw`(?<![\w.#])` + NUMBER_LITERAL_SOURCE,
+  "g",
+);
 const EXCLUDED_EXTENSIONS: readonly string[] = [
   ".md",
   ".markdown",
@@ -492,20 +514,35 @@ function parseContextWindows(patch: string): ContextWindow[] {
   return windows;
 }
 
-/** The normalised numeric literals in a text, each with at least three digits. */
+/**
+ * One value per literal: `_` and `,` are separators, and a fraction drops its trailing zeros (`340.10` is `340.1`, `331.0` is `331`).
+ */
+function normaliseNumber(literal: string): string {
+  const bare = literal.replace(/[_,]/g, "");
+  const dot = bare.indexOf(".");
+  if (dot < 0) return bare;
+  const fraction = bare.slice(dot + 1).replace(/0+$/, "");
+  return fraction === ""
+    ? bare.slice(0, dot)
+    : `${bare.slice(0, dot)}.${fraction}`;
+}
+
+/** The normalised numeric literals in a text, each with at least three integer digits. */
 function numericValues(text: string): Set<string> {
   const values = new Set<string>();
   for (const match of text.matchAll(NUMERIC_LITERAL)) {
-    const value = (match[1] ?? "").replace(/[_,]/g, "");
-    if (value.length >= MIN_VALUE_DIGITS) values.add(value);
+    const value = normaliseNumber(match[1] ?? "");
+    const integer = value.split(".")[0] ?? "";
+    if (integer.length >= MIN_VALUE_DIGITS) values.add(value);
   }
   return values;
 }
 
 /** True when a value is distinctive enough to report without a contract match. */
 function isDistinctiveValue(value: string): boolean {
-  return value.length >= MIN_DISTINCTIVE_DIGITS &&
-    value.replace(/0+$/, "").length >= MIN_DISTINCTIVE_SIGNIFICANT;
+  const digits = value.replace(".", "");
+  return digits.length >= MIN_DISTINCTIVE_DIGITS &&
+    digits.replace(/0+$/, "").length >= MIN_DISTINCTIVE_SIGNIFICANT;
 }
 
 /**
@@ -532,7 +569,7 @@ function identifiersOf(
       const valueAt = match.index! + match[0].length - match[2]!.length;
       if (
         valueAt >= valueFrom &&
-        match[2]!.replace(/[_,]/g, "") === value &&
+        normaliseNumber(match[2]!) === value &&
         name.length >= MIN_IDENTIFIER_CHARS &&
         !COMMON_WORDS.has(name.toLowerCase())
       ) {
