@@ -112,7 +112,11 @@ sequenceDiagram
     delegation" section of `docs/AGENT-ACCOUNTABILITY.md`.
   - It derives the linked module path from the live module.
   - A second test in the file checks that the `SECURITY.md` section the bullet
-    cites ("GitHub App Auth Fallback") still states the fallback.
+    cites ("GitHub App Auth Fallback") still states the fallback:
+    `worker/deno/tests/agent_credential_pat_coordination_5879_docs_test.ts::"the PAT fallback the identity section cites is the SECURITY.md section that states it (Issue #5879)"`.
+    It is red against the base branch's `docs/AGENT-ACCOUNTABILITY.md`
+    (`0 passed | 1 failed`, `AssertionError`) and green at the head
+    (`1 passed | 0 failed`).
 - **Red/green.**
   - The docs-drift test goes red against the base branch's
     `docs/AGENT-ACCOUNTABILITY.md`: `0 passed | 2 failed`, first error
