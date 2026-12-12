@@ -5,8 +5,6 @@
  * risks). Each restatement must name the phases `DISCUSSION_PHASES` holds: a
  * listed phase that is missing, and a listed identifier that keeps the
  * issue-role ceiling, both fail.
- *
- * Australian English spelling used throughout (behaviour, recognised, etc.).
  */
 
 import { assert, assertEquals } from "@std/assert";
@@ -15,17 +13,14 @@ import {
   agentWriteCeilingForPhase,
   DISCUSSION_PHASES,
 } from "../lib/agent_run_credential.ts";
-import {
-  excerpt,
-  flat,
-  readRepoDoc,
-  section,
-} from "./support/markdown_docs.ts";
+import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
 /** Whether `text` names `phase`: `_` also matches `-` (grill-me), never inside a longer identifier. */
 function namesPhase(text: string, phase: string): boolean {
-  const words = phase.split("_").join("[_-]");
-  return new RegExp(`(?<![A-Za-z0-9_])${words}(?![A-Za-z0-9_])`).test(text);
+  const tokens = text.split(/[^A-Za-z0-9_-]+/).map((token) =>
+    token.replaceAll("-", "_")
+  );
+  return tokens.includes(phase);
 }
 
 /** The phases in `DISCUSSION_PHASES` that `text` does not name. */
@@ -33,7 +28,10 @@ function missingPhases(text: string): string[] {
   return [...DISCUSSION_PHASES].filter((phase) => !namesPhase(text, phase));
 }
 
-/** The underscore-joined identifiers in `text` that would not get the discussion ceiling. */
+/**
+ * The underscore-joined identifiers in `text` that would not get the discussion ceiling.
+ * It inspects underscore-joined identifiers only, so a single-word phase (for example `retro`) dropped from the code but still listed in a document is not reported.
+ */
 function unlistedPhases(text: string): string[] {
   const tokens = text.match(/[a-z]+(?:_[a-z]+)+/g) ?? [];
   return [...new Set(tokens)].filter((token) =>
@@ -41,22 +39,26 @@ function unlistedPhases(text: string): string[] {
   );
 }
 
-/** The one place `anchor` occurs in `text`; its spaces match any whitespace, as prose wraps. */
+/** The one place `anchor` occurs in the flattened `text`; its span. */
 function anchorSpan(
   text: string,
   anchor: string,
 ): { start: number; end: number } {
-  const pattern = anchor.split(/\s+/)
-    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("\\s+");
-  const matches = [...text.matchAll(new RegExp(pattern, "g"))];
-  const only = matches[0];
-  if (matches.length !== 1 || only?.index === undefined) {
+  const starts: number[] = [];
+  for (
+    let at = text.indexOf(anchor);
+    at !== -1;
+    at = text.indexOf(anchor, at + 1)
+  ) {
+    starts.push(at);
+  }
+  const only = starts[0];
+  if (starts.length !== 1 || only === undefined) {
     throw new Error(
-      `anchor "${anchor}" found ${matches.length} times in the section; expected exactly one`,
+      `anchor "${anchor}" found ${starts.length} times in the section; expected exactly one`,
     );
   }
-  return { start: only.index, end: only.index + only[0].length };
+  return { start: only, end: only + anchor.length };
 }
 
 /** The phase list between two anchors of a document's section, flattened to one line. */
@@ -66,13 +68,13 @@ async function restatedPhases(
   from: string,
   to: string,
 ): Promise<string> {
-  const body = section(await readRepoDoc(doc), title);
-  const start = anchorSpan(body, from);
-  const end = anchorSpan(body, to);
+  const flatBody = flat(section(await readRepoDoc(doc), title));
+  const start = anchorSpan(flatBody, from);
+  const end = anchorSpan(flatBody, to);
   if (end.start <= start.start) {
     throw new Error(`"${to}" does not follow "${from}" in ${doc}`);
   }
-  const text = flat(excerpt(body, start.start, end.end));
+  const text = flatBody.slice(start.start, end.end);
   // Positive control: a mis-cut excerpt must not pass with no phases in it.
   assert(
     namesPhase(text, "security_scan") &&
