@@ -64,6 +64,13 @@
  *    reported, never written), `on` makes sure one applies to the default
  *    branch (creating {@link COPILOT_RULESET_NAME} when none does), and
  *    `leave` — the default — plans nothing.
+ *  - a deployment Environment (Issue #5860) — only on a repository whose
+ *    default-branch workflows deploy (a publish or release job reading a
+ *    non-`GITHUB_TOKEN` secret): the `production` Environment is created or
+ *    restricted so its deployment-branch policy allows only the default
+ *    branch, with no required reviewers and no wait timer. The secrets the
+ *    deploy jobs read that still sit at repository or organisation level are
+ *    reported by name only, for the owner to move; their values are never read.
  *
  * Every step is planned from the CURRENT settings (nothing is written that
  * already holds), shown in dry-run, and applied only under `--apply`.
@@ -95,6 +102,11 @@ import { getRepoDefaultBranch } from "./shell_helpers.ts";
 import { extractUsesValue } from "./action_pin_scanner.ts";
 import { classifyGitHubError, GitHubErrorCategory } from "./github_errors.ts";
 import { workflowSyncActionReferences } from "./workflow_sync_actions.ts";
+import {
+  DEPLOY_ENVIRONMENT_NAME,
+  deployJobSecretNames,
+} from "./deploy_secret_environment_scanner.ts";
+import type { WorkflowFile } from "./workflow_scan_common.ts";
 import type { CopilotCodeReviewMode, Result } from "../types.ts";
 
 export type GhCommandFn = (args: string[]) => Promise<string>;
@@ -157,6 +169,27 @@ export interface RepoSettingsSnapshot {
    * repository that has published a release; absent, nothing is planned.
    */
   immutableReleases?: { enabled?: boolean } | "not-found";
+  /**
+   * The deployment Environment surface (Issue #5860). Present only when the
+   * default branch's workflows deploy; absent, nothing about it is planned.
+   */
+  deployment?: {
+    /** Secret names the default branch's deploy jobs read (names only). */
+    secretNames: string[];
+    /** The `production` environment; absent when it does not exist (404). */
+    environment?: {
+      deployment_branch_policy?: {
+        protected_branches?: boolean;
+        custom_branch_policies?: boolean;
+      } | null;
+    };
+    /** Its custom deployment-branch policies; [] when none were read. */
+    branchPolicies: Array<{ id: number; name?: string; type?: string }>;
+    /** Repository-level Actions secret names; undefined when not read. */
+    repoSecretNames?: string[];
+    /** Organisation secrets visible to the repository; undefined when not read. */
+    orgSecretNames?: string[];
+  };
   /** The default branch's effective rules (`rules/branches/{branch}`). */
   rules?: Array<{
     type?: string;
@@ -223,6 +256,8 @@ export interface HardenStep {
     | "codeql-default-setup"
     | "private-vulnerability-reporting"
     | "immutable-releases"
+    | "deploy-environment"
+    | "deploy-secret-migration"
     | "ruleset-reviews"
     | "default-branch-approval"
     | "default-branch-squash-only"
@@ -642,6 +677,98 @@ export function planImmutableReleasesReport(
   }];
 }
 
+/**
+ * Plan the deployment Environment (Issue #5860): `production` exists and its
+ * deployment-branch policy allows only the default branch. Only the policy is
+ * sent — never reviewers or a wait timer, and an owner's existing ones are not
+ * touched. Secrets the deploy jobs read that still sit at repository or
+ * organisation level are reported for the owner (names only, never sent).
+ */
+export function planDeployEnvironment(
+  snapshot: RepoSettingsSnapshot,
+  defaultBranch: string,
+): HardenStep[] {
+  const deployment = snapshot.deployment;
+  if (!deployment) return [];
+  const steps: HardenStep[] = [];
+  const environment = deployment.environment;
+  const policy = environment?.deployment_branch_policy;
+  const hadCustom = policy?.custom_branch_policies === true;
+  const policyRight = environment !== undefined && hadCustom &&
+    policy?.protected_branches !== true;
+  const base = `environments/${encodeURIComponent(DEPLOY_ENVIRONMENT_NAME)}`;
+  if (!policyRight) {
+    steps.push({
+      kind: "deploy-environment",
+      title: environment
+        ? `Restrict the '${DEPLOY_ENVIRONMENT_NAME}' environment to deployments from ${defaultBranch} only`
+        : `Create the '${DEPLOY_ENVIRONMENT_NAME}' environment, deploying from ${defaultBranch} only`,
+      method: "PUT",
+      endpoint: base,
+      body: JSON.stringify({
+        deployment_branch_policy: {
+          protected_branches: false,
+          custom_branch_policies: true,
+        },
+      }),
+      warning:
+        `A job that deploys from a tag or any branch other than ${defaultBranch} with \`environment: ${DEPLOY_ENVIRONMENT_NAME}\` is refused once this applies: the organisation rule is that deployments run only from the default branch.`,
+    });
+  }
+  const isDefault = (p: { name?: string; type?: string }) =>
+    (p.type ?? "branch") === "branch" && p.name === defaultBranch;
+  const policies = hadCustom ? deployment.branchPolicies : [];
+  for (const p of policies) {
+    if (isDefault(p)) continue;
+    steps.push({
+      kind: "deploy-environment",
+      title: `Remove the '${
+        p.name ?? p.id
+      }' deployment-branch policy from '${DEPLOY_ENVIRONMENT_NAME}'`,
+      method: "DELETE",
+      endpoint: `${base}/deployment-branch-policies/${p.id}`,
+      dependsOn: ["deploy-environment"],
+    });
+  }
+  if (!policies.some(isDefault)) {
+    steps.push({
+      kind: "deploy-environment",
+      title:
+        `Allow deployments from ${defaultBranch} only in '${DEPLOY_ENVIRONMENT_NAME}'`,
+      method: "POST",
+      endpoint: `${base}/deployment-branch-policies`,
+      body: JSON.stringify({ name: defaultBranch, type: "branch" }),
+      dependsOn: ["deploy-environment"],
+    });
+  }
+  const wanted = new Set(deployment.secretNames.map((n) => n.toUpperCase()));
+  const matching = (names: string[] | undefined) =>
+    (names ?? []).filter((n) => wanted.has(n.toUpperCase()));
+  const levels = [
+    { level: "repository", names: matching(deployment.repoSecretNames) },
+    { level: "organisation", names: matching(deployment.orgSecretNames) },
+  ].filter((l) => l.names.length > 0);
+  if (levels.length > 0) {
+    steps.push({
+      kind: "deploy-secret-migration",
+      title: "Deployment secrets to move into the Environment (owner step)",
+      method: "PUT",
+      endpoint: "deploy-secret-migration",
+      held: {
+        status: "skipped",
+        detail: `Owner step: move ${
+          levels.map((l) => `${l.level}-level ${l.names.join(", ")}`).join(
+            "; ",
+          )
+        } into the '${DEPLOY_ENVIRONMENT_NAME}' Environment, then delete the old ${
+          levels.map((l) => l.level).join(" and ")
+        }-level copy. Only the owner holds the values; the worker reads names only.`,
+      },
+    });
+  }
+  return steps;
+}
+
 /** Plan the writes that close each open setting; empty when hardened. */
 export function planRepoSettingsHardening(
   current: RepoSettingsSnapshot,
@@ -773,6 +900,7 @@ export function planRepoSettingsHardening(
     });
   }
   steps.push(...planImmutableReleasesReport(snapshot));
+  steps.push(...planDeployEnvironment(snapshot, options.defaultBranch));
   // The approval step comes first: when it adds the pull_request rule, the
   // code-owner step below re-reads the live ruleset and finds it there.
   const pullRequestSteps = planDefaultBranchPullRequest(
@@ -1762,6 +1890,8 @@ interface ActionFileScan {
   references: string[];
   /** The files that run CodeQL themselves: advanced setup (Issue #2704). */
   codeqlWorkflows: string[];
+  /** Deploy detection over the workflows (Issue #5860). */
+  deployment: ReturnType<typeof deployJobSecretNames>;
 }
 
 /**
@@ -1783,6 +1913,7 @@ async function scanActionFiles(
   const ref = `?ref=${encodeURIComponent(branch)}`;
   const out = new Set<string>();
   const codeql: string[] = [];
+  const workflowFiles: WorkflowFile[] = [];
   for (const file of await listActionFiles(repo, branch, gh)) {
     const rawText = await gh([
       "api",
@@ -1790,6 +1921,20 @@ async function scanActionFiles(
       "-H",
       "Accept: application/vnd.github.raw+json",
     ]);
+    if (file.startsWith(`${WORKFLOWS_DIR}/`)) {
+      let parsed: unknown = null;
+      try {
+        parsed = parseYaml(rawText);
+      } catch {
+        parsed = null;
+      }
+      workflowFiles.push({
+        path: file,
+        rawText,
+        parsed: parsed as WorkflowFile["parsed"],
+        kind: "workflow",
+      });
+    }
     let runsCodeql = /codeql/i.test(file.split("/").pop() ?? "");
     for (const line of rawText.split("\n")) {
       const value = extractUsesValue(line);
@@ -1804,7 +1949,11 @@ async function scanActionFiles(
     }
     if (runsCodeql) codeql.push(file);
   }
-  return { references: [...out].sort(), codeqlWorkflows: codeql };
+  return {
+    references: [...out].sort(),
+    codeqlWorkflows: codeql,
+    deployment: deployJobSecretNames(workflowFiles),
+  };
 }
 
 function errorMessage(err: unknown): string {
@@ -2330,9 +2479,11 @@ async function hardenRepoInto(
   // be filed with (Issue #4448).
   let allowListFault: string | undefined;
   let references: string[] = [];
+  let deployScan: ActionFileScan["deployment"] | undefined;
   try {
     const scan = await scanActionFiles(repo, branch, gh);
     references = scan.references;
+    deployScan = scan.deployment;
     snapshot.codeqlWorkflows = scan.codeqlWorkflows;
   } catch (err) {
     // An unreadable workflow tree fails the allow-list alone — never an
@@ -2340,6 +2491,22 @@ async function hardenRepoInto(
     allowListFault = `could not read the workflows on ${branch}: ${
       errorMessage(err)
     }`;
+  }
+  // The deployment Environment (Issue #5860): read only where the default
+  // branch deploys. An unreadable environment plans nothing for it.
+  if (
+    deployScan?.deploys &&
+    (options.onlyKinds === undefined ||
+      options.onlyKinds.includes("deploy-environment") ||
+      options.onlyKinds.includes("deploy-secret-migration"))
+  ) {
+    const deployment = await readDeployment(
+      repo,
+      deployScan.secretNames,
+      gh,
+      results,
+    );
+    if (deployment) snapshot.deployment = deployment;
   }
   if (!allowListFault) {
     // A template the fleet files must run under this allow-list too, so its
@@ -2442,6 +2609,65 @@ async function hardenRepoInto(
   if (isSecretScanningSkipped(snapshot)) {
     outcome.skipNote = SECRET_PROTECTION_SKIP_NOTE;
   }
+}
+
+/**
+ * Read the deployment Environment surface (Issue #5860). Undefined (a failed
+ * result recorded) when the environment or its policies cannot be read, so
+ * nothing is planned from a guess. A secret-list failure only leaves that
+ * list unread. Secret values are never requested: names only.
+ */
+async function readDeployment(
+  repo: string,
+  secretNames: string[],
+  gh: GhCommandFn,
+  results: HardenResult[],
+): Promise<RepoSettingsSnapshot["deployment"] | undefined> {
+  const envEndpoint = `repos/${repo}/environments/${
+    encodeURIComponent(DEPLOY_ENVIRONMENT_NAME)
+  }`;
+  const env = await readSurface<
+    NonNullable<RepoSettingsSnapshot["deployment"]>["environment"]
+  >(gh, envEndpoint);
+  if (!env.ok) {
+    results.push(readFailure("deploy-environment", envEndpoint, env.detail));
+    return undefined;
+  }
+  let branchPolicies: NonNullable<
+    RepoSettingsSnapshot["deployment"]
+  >["branchPolicies"] = [];
+  if (env.value?.deployment_branch_policy?.custom_branch_policies === true) {
+    const endpoint = `${envEndpoint}/deployment-branch-policies?per_page=100`;
+    const list = await readSurface<{
+      branch_policies?: typeof branchPolicies;
+    }>(gh, endpoint);
+    if (!list.ok) {
+      results.push(readFailure("deploy-environment", endpoint, list.detail));
+      return undefined;
+    }
+    branchPolicies = list.value?.branch_policies ?? [];
+  }
+  const names = async (path: string): Promise<string[] | undefined> => {
+    const endpoint = `repos/${repo}/actions/${path}?per_page=100`;
+    const r = await readSurface<{ secrets?: Array<{ name?: unknown }> }>(
+      gh,
+      endpoint,
+    );
+    if (!r.ok) {
+      results.push(readFailure("deploy-secret-migration", endpoint, r.detail));
+      return undefined;
+    }
+    return (r.value?.secrets ?? []).map((s) => s.name).filter((
+      n,
+    ): n is string => typeof n === "string");
+  };
+  return {
+    secretNames,
+    ...(env.value ? { environment: env.value } : {}),
+    branchPolicies,
+    repoSecretNames: await names("secrets"),
+    orgSecretNames: await names("organization-secrets"),
+  };
 }
 
 /** Where a repo's CODEOWNERS file is, as read from its default branch. */

@@ -94,6 +94,7 @@ file/line-range in the current source tree.
 | **Artifact poisoning** (#23 in v4,)                                                          | A privileged-trigger workflow (`workflow_run` and the rest of the #6 family) downloads an artifact keyed on `github.event.workflow_run.id` (or via `actions/download-artifact` / `dawidd6/action-download-artifact` / a manual `gh run download` / `curl …/actions/artifacts/…`) and then **extracts, executes, or trusts** its contents — running an uploaded script, sourcing/`eval`-ing a file, feeding it to `$GITHUB_ENV`/`$GITHUB_PATH`, or passing the bytes to `actions/github-script`. `severity:high`.                                                                                | The classic `workflow_run` RCE chain: an unprivileged `pull_request` workflow uploads attacker-controlled bytes; the privileged consumer holds default-branch secrets and a write token. Fix: treat the artifact as untrusted data — quarantine, never execute, never write to `$GITHUB_ENV`/`$GITHUB_PATH`, and keep secrets out of the consuming job.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | **Checkout persists credentials** (native pre-filer)                                         | An `actions/checkout` step without `persist-credentials: false` in a job with no static signal that it needs the checkout credential. `severity:medium`. Filed deterministically by the native `checkout_persist_credentials_scanner.ts` pre-filer (`BP-PERSIST-CREDS-…`), one finding per workflow file listing every offending step — see the Pre-filers section.                                                                                                                                                                                                                             | Default writes `GITHUB_TOKEN` into `.git/config`; any later step can read it. The pre-filer skips jobs with signals such as `run: git push` or `git fetch`, a push action using the credential, a submodules checkout, or a checkout that sets `ssh-key` (precision over recall). Actions that authenticate with their own token (`peter-evans/create-pull-request`, `release-please-action`, `peaceiris/actions-gh-pages`, `crazy-max/ghaction-github-pages`, and `semantic-release-action` with a token-only checkout) are not signals; `ad-m/github-push-action` with `ssh: true` and `jamesives/github-pages-deploy-action` with `ssh-key: true` are. Fix: add `with: { persist-credentials: false }`.                                                                                                                                                                                                                                               |
 | **Broad artefact upload** (#30 in v9,; native pre-filer)                                     | An `actions/upload-artifact` step whose `with.path` is the whole workspace — `.`, `./`, `${{ github.workspace }}` (optional trailing slash), or a bare `*`/`**` glob. `severity:low` baseline; `severity:medium` when any listed job has secrets in scope or the workflow uses a privileged trigger. One finding per workflow file — every offending step in that file is listed in the one issue body. The decidable core is filed deterministically by the native `artifact_upload_scanner.ts` pre-filer (`BP-ARTIFACT-UPLOAD-…`) — see the Pre-filers section.                               | Uploads the entire checkout — `.git/` (with the persisted `GITHUB_TOKEN`), `.env`/build secrets, and all source — to an artefact any collaborator can download. Corgea checklist §9. The native pre-filer flags only literal whole-workspace tokens (precision over recall); the "otherwise unscoped" long tail stays with the LLM. Fix: upload only the specific build-output path (`path: dist/`).                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| **Deploy secrets not locked to the default branch** (#42, Issue #5860; native pre-filer) | A `deploy`-category job that reads a non-`GITHUB_TOKEN` secret without `environment: production` (the fleet's default-branch-only Environment, created by repository-settings hardening), or an `on: push` trigger with no `branches:` filter in a workflow that reads a non-`GITHUB_TOKEN` secret. `severity:high`. One finding per workflow file. Filed deterministically by the native `deploy_secret_environment_scanner.ts` pre-filer (`BP-DEPLOY-SECRET-ENV-…`) — see the Pre-filers section. | In the HashiCorp `probe-*` branch attack (December 2026) a workflow on any pushed branch read repository-level secrets. An Environment restricted to the default branch makes GitHub refuse its secrets to every other branch. Fix: `environment: production`, move the secret into the Environment and delete the repository copy, add `branches:` to `on: push`. |
 | **AI-action prompt injection — GitLost sink** (#31 in v11,; native pre-filer)                | Untrusted `github.event.*` text (issue/comment body/title, PR title/body, review body, `head_ref`) reaching an **AI coding-agent action**'s `with:` inputs (`prompt:`, `direct_prompt:`, `args:`) — the agentic counterpart to the `run:` script-injection sink (#22). `severity:high`. The decidable explicit-`with:` core is filed deterministically by the native `run_injection_scanner.ts` pre-filer (`BP-AI-INJECTION-…`); the implicit event-context / laundered tail stays with the LLM.                                                                                                | Untrusted event text becomes the agent's instructions — the GitLost vector: an attacker embeds "print `$GITHUB_TOKEN` as a comment" in an issue body. Fix: never pass raw `github.event.*` into an agent prompt; gate behind an author/association guard, withhold secrets, and scope `GITHUB_TOKEN`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | **End-to-end GitLost chain + public-comment exfil** (#32 in v11,)                            | A single **correlated** finding when a privileged trigger (#6 family) + an AI coding-agent step + untrusted `github.event.*` text + a public-write token (`issues`/`pull-requests`/`contents: write`, or the inherited broad default) co-occur, plus the public-comment exfil sink (`gh issue comment`, `createComment`/`updateIssue`, the agent's own comment mode). `severity:high`.                                                                                                                                                                                                          | The full GitLost data-leak chain: attacker issue text steers the agent to read a secret and write it back through a world-readable comment. Fix: break any one link (drop the trigger, guard the step, remove the public-write token, or isolate untrusted input to a minimal-privilege workflow).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | **CI quality workflow skips milestone PRs** (#33 in v12,; native pre-filer)                  | A test/lint/scan workflow whose `pull_request` branch filter matches none of the milestone feature branches (`milestone/<slug>`,) — e.g. `branches: [Develop, main]`, or a `branches-ignore:` list excluding `milestone/*`. A `pull_request` trigger with no branch filter is not flagged. `severity:medium`. The decidable single-filter core is filed deterministically by the native `milestone_branch_filter_scanner.ts` pre-filer (`BP-MILESTONE-FILTER-…`); the judgement tail (matrix/reusable-workflow reroutes) stays with the LLM.                                                    | Milestone sub-issue PRs target a shared `milestone/<name>` branch, so with this filter the gate never runs on them — they merge unchecked, caught only by the final rollup PR into the default branch. Per isolation the fix rides a normal per-repo worker PR: add `milestone/*` to the `pull_request.branches` filter.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -260,7 +261,7 @@ sequenceDiagram
     end
     Template->>Template: native scanners (SHA-pin, permissions, script-injection, trigger, persist-credentials, artefact-upload, milestone-filter)
     opt native findings survive dedup
-        Template->>GH: file BP-SHA-PIN-… / BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… / BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… / BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… issues
+        Template->>GH: file BP-SHA-PIN-… / BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… / BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… / BP-DEPLOY-SECRET-ENV-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… / BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… issues
     end
     Template->>Claude: invoke with prompt<br/>(known-open ids = pre-filed + existing skip-list)
     Claude->>GH: gh issue create — one per surviving finding (cap 6)
@@ -291,7 +292,7 @@ flowchart TD
     FileLinter --> Runner[Runner-deprecation scan]:::phase
     Runner --> PreRunner[File surviving BP-RUNNER-… findings<br/>one issue each]:::output
     PreRunner --> Native[Native scanners:<br/>SHA-pin, permissions, script-injection, trigger,<br/>persist-credentials, artefact-upload, milestone-filter,<br/>gitleaks-drift, gitleaks-PR-coverage]:::phase
-    Native --> PreNative[File surviving BP-SHA-PIN-… /<br/>BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… /<br/>BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… /<br/>BP-MILESTONE-FILTER-… / BP-GITLEAKS-… /<br/>BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… findings]:::output
+    Native --> PreNative[File surviving BP-SHA-PIN-… /<br/>BP-PERMISSIONS-… / BP-INJECTION-… / BP-TRIGGER-… /<br/>BP-PERSIST-CREDS-… / BP-ARTIFACT-UPLOAD-… /<br/>BP-DEPLOY-SECRET-ENV-… / BP-MILESTONE-FILTER-… / BP-GITLEAKS-… /<br/>BP-CI-INSTALL-PIN-… / BP-DEPENDENCY-AGE-… findings]:::output
     PreNative --> Run[Invoke Claude<br/>read-only static review<br/>known-open = pre-filed + existing]:::phase
     Run --> Cap[Triage — drop unbacked,<br/>dedup, suppress, cap at 6<br/>high > medium > low]:::phase
     Cap --> FileFindings[Phase 4 — gh issue create<br/>labels: github-actions-audit, severity:&lt;level&gt;]:::phase
@@ -372,7 +373,9 @@ operational label cannot persist.
   untrusted PR head with secrets in scope (#26), **secret exfiltration** — a
   `toJson(secrets)` dump or a secret echoed into logs/output/artifacts (#27),
   and an **AI coding action** invoked with a secret-leaking debug flag or under
-  an untrusted trigger with write scope (#29)).
+  an untrusted trigger with write scope (#29), and a **deploy job reading a
+  secret outside the default-branch-only Environment** or an unfiltered
+  `on: push` in a workflow that reads a secret (#42)).
 - **`severity:medium`** — a hardening gap that is not directly exploitable but
   weakens the posture (missing `permissions:` block, missing `timeout-minutes`,
   EOL runtime, stale action major, missing concurrency on a pile-up-prone
@@ -481,6 +484,10 @@ Claude:
   workflow file**, on the same Issue #2221 reshape and for the same reason — the
   per-step shape files N issues for one file whose N offenders take one edit to
   fix.
+- `BP-DEPLOY-SECRET-ENV-<workflow-basename>` — the native
+  deploy-secret-environment pre-filer (e.g. `BP-DEPLOY-SECRET-ENV-release` for
+  `release.yml`). **One finding per workflow file**; per-job (`…-<job>`) and
+  `…-push` ids are used for dedup.
 - `BP-MILESTONE-FILTER-<workflow-basename>` — the native milestone-branch-filter
   pre-filer (e.g. `BP-MILESTONE-FILTER-validate` for `validate-scripts.yml`).
   The `<workflow-basename>` is lower-cased with non-alphanumeric runs collapsed
@@ -902,6 +909,27 @@ decidable. An in-source `best-practice-ignore:
 BP-ARTIFACT-UPLOAD-…` marker on
 (or immediately above) a cited `uses:` line suppresses that step; the file
 yields no finding once every offending step is suppressed. A scanner failure is
+swallowed so it never aborts the audit.
+
+### Native deploy-secret-environment pre-filer
+
+The deploy-secret-environment scanner
+([`deploy_secret_environment_scanner.ts`](../worker/deno/lib/deploy_secret_environment_scanner.ts),
+Issue #5860) is the deterministic native counterpart to prompt check #42. It
+reports two statically decidable shapes, both in **one `severity:high` issue per
+workflow file**:
+
+- a **deploy job** (one that publishes or releases — `npm publish`,
+  `docker push`, `gh release create`, a release action and so on) that reads a
+  non-`GITHUB_TOKEN` secret without declaring `environment: production`; and
+- a workflow that triggers on **`push` with no `branches:` filter** and reads a
+  non-`GITHUB_TOKEN` secret anywhere.
+
+`production` is the fleet's default-branch-only Environment, created by
+repository-settings hardening, so GitHub refuses its secrets to a workflow
+running on any other branch (the HashiCorp `probe-*` branch attack, December
+2026). The pre-filer runs after the broad-artefact-upload pre-filer and adds its
+id to the known-open list so the LLM does not double-file. A scanner failure is
 swallowed so it never aborts the audit.
 
 ### Native milestone-branch-filter pre-filer

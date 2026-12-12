@@ -157,7 +157,7 @@ Deno.test("Hard Constraints - only the read-only cost-signal calls are added, no
     assertStringIncludes(hc, forbidden, `${forbidden} not named as forbidden`);
   }
   // The long-run note counts the whole catalogue.
-  assertStringIncludes(hc, "41 checks");
+  assertStringIncludes(hc, "42 checks");
 });
 
 Deno.test("stable-id recipe list names the cost-group prefix", async () => {

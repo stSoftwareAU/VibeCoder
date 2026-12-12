@@ -2319,7 +2319,12 @@ finding per **workflow file** whose `actions/upload-artifact` steps upload the
 whole workspace (`.`, `./`, `${{ github.workspace }}`, `*`, `**`) at
 `severity:low` baseline (`severity:medium` when any listed job has secrets in
 scope or the workflow uses a privileged trigger), on the same one-issue-per-file
-reshape (Issue #2221) — the decidable core of v9 prompt check #30; the
+reshape (Issue #2221) — the decidable core of v9 prompt check #30; a
+native deploy-secret-environment scan (`deploy_secret_environment_scanner.ts`,
+Issue #5860) that files a `severity:high`
+`BP-DEPLOY-SECRET-ENV-<workflow-basename>` finding per workflow file whose
+deploy job reads a non-`GITHUB_TOKEN` secret without `environment: production`
+or that runs on an unfiltered `push` while reading one — prompt check #42; the
 "otherwise unscoped" long tail stays with the LLM — and a native
 milestone-branch-filter scan (`milestone_branch_filter_scanner.ts`,)
 that files a `BP-MILESTONE-FILTER-<workflow-basename>` finding at
@@ -2359,7 +2364,9 @@ native checkout-persist-credentials pre-filer files
 `BP-PERSIST-CREDS-<workflow-basename>` ids; the native
 broad-artefact-upload pre-filer files
 `BP-ARTIFACT-UPLOAD-<workflow-basename>` ids — both one per file since
-Issue #2221, with their per-step ids still honoured for dedup, in-source
+Issue #2221; the native deploy-secret-environment pre-filer files
+`BP-DEPLOY-SECRET-ENV-<workflow-basename>` ids (Issue #5860), one
+`severity:high` issue per file, with their per-step ids still honoured for dedup, in-source
 suppression, and the per-step pre-PR changed-workflow gate, so the reshape
 neither re-files a repository mid-flight nor lets a newly added offender
 hide behind a pre-existing one; the native

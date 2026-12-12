@@ -453,12 +453,12 @@ every template and runs `WORKFLOW_FILE_CHECKS`
 (`worker/deno/lib/workflow_file_checks.ts`) over the result, on both
 `Develop` and `main`. That table is the single ordered list of the audit
 checks a **template** can be held to — every check decidable from the
-workflow file alone, without a repository around it: eleven native pre-filers
+workflow file alone, without a repository around it: twelve native pre-filers
 (`action_pin_scanner`, `workflow_permissions_scanner`,
 `workflow_trigger_scanner`, `checkout_persist_credentials_scanner`,
 `milestone_branch_filter_scanner`, `ci_install_pin_scanner`,
 `dependency_age_workflow_scanner`, `run_injection_scanner`,
-`artifact_upload_scanner`,
+`artifact_upload_scanner`, `deploy_secret_environment_scanner`,
 `gitleaks_drift_scanner`, `semgrep_token_drift_scanner`) plus the two
 workflow-hygiene rules `quality.sh` applies to this repository's own
 workflows — multi-line `run:` opens with
