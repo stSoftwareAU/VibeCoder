@@ -1,219 +1,156 @@
 ## Summary
 
-Persist measured cargo headroom across worker restarts and share admission
-reservations with other workers and the babysitter. Preserve maintenance holds
-through nested repair and verification, measure before release, and revalidate
-cache activity before removal. Correct stale measurement wording. Part of #5797.
+A host-disk park's release record now keeps the growth attribution the guard
+writes. Until now the release comment cut every `no_pr` detail at 200
+characters. That cut fell just after the free-space figure, so the text naming
+where the space went never reached GitHub: the ephemeral cargo root figure and
+its age, other lanes' cargo holds, and the launcher's largest host directories.
+A `host_disk` outcome now gets a 700-character detail bound
+(`OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH`), and its outcome block cap grows by the
+same allowance. The wider bound covers the park reason only. The diagnostics and
+last-output appendix that `formatDetailedFailureMessage` adds after a blank line
+is dropped from the host-disk detail. Every other outcome is unchanged.
 
-- [x] Recover the branch comparison and retain the valid checkpointed work.
-- [x] Complete shared admission, durable measurements and safe reclaim.
-- [x] Exercise incident sequences, concurrency, repair, launcher and WIP paths.
-- [ ] Establish affected-host deployment revisions and complete growth attribution.
-- [ ] Observe a subsequent affected-host Rust-heavy cycle using the delivered fix.
+PR #5845 (`27d74fa65e`) already landed the admission, measurement and reclaim
+scope. The growth seen after it deployed is still unattributed, and no park-free
+cycle has been observed on the affected host. Part of #5797.
+
+- [x] Revalidate the issue against `main` and confirm PR #5845's scope is
+      present.
+- [x] Keep the host-disk attribution whole in the release record (this diff).
+- [ ] Attribute the host growth and observe a park-free Rust-heavy cycle on the
+      affected host.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The existing cargo budget remains the admission owner. Its floor is preserved;
-  measured target-cache requirements and outstanding holds increase the space a
-  new build needs. A local deferral avoids another expensive start.
-- Reuse the existing host reservation ledger, file lock, atomic writer and cache
-  reclaim paths. No additional disk monitor or destructive host cleanup is added.
+- The attribution criterion could not be met because the record dropped the
+  attribution. The comment on #5797 itself ends
+  `ephemeral cargo root refresh
+  in progress (last me…`. This change makes the
+  next park on any host record its own attribution, so the cause can be read
+  from GitHub. It does not need log access.
+- No admission or reclaim behaviour changes. The growth after deployment is
+  unattributed, so changing the guard would be a speculative fix, and a new
+  guard would be the parallel guard the issue rules out.
 
 ### Essential Design Decisions
 
-- `cargoBuildHeadroomBytes` owns the requirement: at least 25 GiB, raised by the
-  repository's largest retained target-cache measurement. Shared clones and lane
-  worktrees use the final repository path segment; disposable discrimination
-  checkouts inherit their source repository. Babysitter repairs use the largest
-  persisted reading because their temporary clone names do not identify a repo.
-- Measurements live in `cargo-build-footprints-v1.json` in the mounted host log
-  directory. Locked atomic updates retain the largest reading without an age
-  expiry; a smaller healthy build does not erase a larger observed requirement.
-  Admission reports its age. This measures retained cache bytes, not a transient
-  build peak or total host growth. Existing babysitter ledger records remain readable.
-- Each invocation releases its own hold. Production admissions share
-  `host-disk-reservations/admission.lock`; a busy transaction defers locally.
-  Worker holds remain fully reserved after unexplained free-space drops and
-  cannot excuse a below-floor dip. Normal completion removes their
-  records; crash records expire after 24 hours. A conservative full hold may defer
-  work even after some of its allowance has been consumed.
-- Cache removal retains ownership, path, tag and protected-path checks. Host
-  reclaim refreshes process activity and age after sizing; ephemeral reclaim
-  rechecks write times and live holds. Measurement and process-table errors remain
-  visible. Completed removals are still reported when a later recheck fails.
+- `outcomeDetailMaxLength` in `worker/deno/lib/heartbeat_storage.ts` owns the
+  bound. Both sinks call it: the release pointer (`releaseReasonLine`) and the
+  `no_pr` outcome block. The block cap grows by exactly the extra detail
+  allowance, so a long preserved-WIP line cannot push the detail out.
+- `boundNoPrDetail` cuts a host-disk message at its first blank line before
+  bounding it. In production the message comes from `releaseInterruptedRun`
+  (`worker/deno/lib/phases/run_wip_preservation.ts`): the park reason, a blank
+  line, then `### Diagnostics` and a `<details>` block with the agent's last
+  output. Without the cut, 700 characters would copy that markup and output into
+  the record, often cut mid-tag.
+- The wider bound is keyed on the `host_disk` failure category, not on the
+  message text. A quoted "host disk below its floor" in another outcome
+  therefore cannot widen its record.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@1213bdc36810 — since 2026-12-05T05:57:09Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue.
-  Classification: actionable. `INTENT.md` is absent locally and returned HTTP 404
-  on main. GitHub comparison recovered merge base `e8a1675ab4a5`; current main was
-  merged without dropping the checkpointed changes. PR #5801/#5804 review findings
-  informed the remaining lifecycle and prune-race work.
-- Single-host evidence: the mounted redacted operator archive identifies GRQ-25,
-  2026-12-05 01:05–04:02 UTC, including the five reported parks totalling 11,937
-  seconds. No fleet-wide conclusion is claimed. Raw private records are not copied
-  into this public repository.
-- Run `vibe-mx9rpsv6-4898b6` contains the 77.6→38.9 GiB sequence at
-  02:12:54–02:38:24 UTC; `vibe-mx9u5yhp-b56c35` contains 84.5→42.4 GiB at
-  03:31:34–04:01:35 UTC. The latter records a completed 7.2 GiB ephemeral-root
-  sample at 04:01:53 UTC. That sample does not establish the cause of the host drop.
-- Those archive records lack worker revision metadata and matching launcher,
-  babysitter, rootfs, work-volume and image-store snapshots. Runtime messages show
-  the #3178 floor protection and #5105 telemetry paths, but do not prove complete
-  release deployment; #5744 launcher parity on GRQ-25 remains unverified. This
-  branch has not been deployed or observed completing a GRQ-25 Rust-heavy cycle.
-  A read-only SSH probe failed: `ssh: Could not resolve hostname grq-25:
-  Temporary failure in name resolution`.
+- Intent revalidation: clear — reviewed main@a3b4dd95e26f — since
+  2026-12-05T05:57:09Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: partially superseded. PR #5845
+  (`27d74fa65e`, merged 2026-12-11) delivered the admission, measurement,
+  reclaim and wording scope. Attribution and host-side verification remain.
+- Release comments since that merge show host `d7b87461…` running the fix, then
+  parking. At 10:20Z it deferred a Rust claim with the #5797 "headroom held by 1
+  other admitted cargo build" wording. At about 10:58Z it parked VibeCoder#5879
+  at 20.0 GB free, against a 46.0 GB floor. Other parks on 460.4 GB hosts
+  included non-cargo VibeCoder issues (#5879, #5896).
+- A second host family parks too. On 2026-12-12 at 11:56Z host
+  `vibe-coder-80454` (`9410c94e…`) parked VibeCoder#5863, a Deno issue, at 34.1
+  GB free of 460.4 GB against a 46.0 GB floor. Its record is cut at the same
+  `…refresh in progress (last me…`. That wording comes from #5105 and predates
+  #5845, so the record does not show which code that host ran.
+- `FailureCategory` spells the host-disk class `host_disk`. `host-disk` is only
+  its display name.
 
 ## Evidence
 
-Backend/CLI change; no visual surface changed.
+Backend only; no UI file is touched.
 
 ```mermaid
-flowchart TD
-    M[Target-cache measurement] --> P[Locked durable high water]
-    P --> C[Shared cargo requirement]
-    C --> A[Worker admission and claim scan]
-    C --> B[Babysitter admission]
-    C --> R[Launcher reclaim target]
-    A --> L[Shared reservation transaction]
-    B --> L
-    L -->|sufficient space| H[Invocation owns its hold]
-    L -->|short or busy| D[Defer locally]
-    H --> V[Build, nested repair and verification]
-    V --> M
-    M --> E[Release only this invocation's hold]
+flowchart LR
+    G["host-disk guard: floor verdict + attribution"] --> M["park message (inFlightParkReason)"]
+    M --> F["formatDetailedFailureMessage adds diagnostics + last output"]
+    F --> C["boundNoPrDetail: host_disk keeps text before first blank line"]
+    C --> B["outcomeDetailMaxLength: host_disk → 700, else 200"]
+    B --> P["release pointer line"]
+    B --> O["no_pr outcome block (cap + same allowance)"]
 ```
 
-- `worker/deno/tests/heavy_build_gate_concurrent_holds_5797_test.ts` replays both
-  incident pressure sequences and healthy-host controls; checks both maintenance
-  start orders, simultaneous admissions, shared-clone deferral and prune races.
-  These are deterministic admission scenarios, not an attribution of the incidents.
-- `worker/deno/tests/cargo_footprint_restart_5797_test.ts` uses fresh module instances
-  and the real filesystem ledger to check restart persistence, independent worker
-  state, worker/babysitter ordering, cache survival, owner-only release, busy
-  transactions, malformed state and maintenance measurement completion/failure.
-- `worker/deno/tests/merge_fast_checks_cargo_hold_5797_test.ts` drives successful
-  nested agent repair followed by suspended verification and competing admission.
-  `worker/deno/tests/security_fix_discrimination_cargo_hold_5797_test.ts` checks
-  that a disposable production discrimination checkout inherits its source's
-  larger requirement.
-- Provenance checked: #5797: Prevent recurrent mid-cycle host-disk parks by
-  admitting Rust work with measured build headroom.
-- #5744: Rust build caches are only reclaimed after a host hits the disk floor,
-  and agent-worktree targets are out of reach: sweep idle cargo caches every launch.
-- #5105: Agent-owned ephemeral cargo target dirs cannot be released mid-cycle
-  (EACCES), and container-rootfs growth is unmeasured, so a Rust-heavy cycle hits
-  the host disk floor.
-- #3178: Disk gate stops claims but not builds: a below-floor host ran a 23 GB
-  milestone-sync cargo build into the ephemeral root and the host ran out mid-run
-  (GRQ-23).
+- Provenance: #5797 (this issue), #5105, #4360 and #5845 are cited as before.
+  The diff adds no new issue number.
 
 ## Reproduction
 
-- **symptom** — repeated mid-cycle host-disk parks despite starting above the
-  claiming floor, with an in-progress root refresh showing an old zero.
-- **status** — `partial` — reason: admission and reclaim gaps are reproduced;
-  the full affected-host growth cause and a deployed recovery cycle are not.
-- **regression test** — `worker/deno/tests/host_cache_reclaim_test.ts::reclaim revalidates a cache that becomes active during size measurement`.
-- Both new host-cache revalidation cases failed against unfixed `origin/main`
-  production code in a disposable archive: the protected cache was removed.
-  They pass with the fix. Restart deferral also failed against the unfixed
-  checkpoint and passes with persistence; that is not claimed as a main-branch red.
-  The worker-hold accounting regressions also failed against main's accounting
-  function: it credited 15 GB of unexplained loss and allowed worker reservations
-  to explain a below-floor dip. Both pass after the shared-owner change.
+- **symptom** — host-disk park release comments end mid-attribution
+  (`…ephemeral cargo root refresh in progress (last me…`), so the growth cannot
+  be attributed from the record; the parks themselves continue on 460.4 GB
+  hosts.
+- **status** — `partial` — reason: the record truncation was observed red
+  against the unfixed code and green after the fix; the unattributed host growth
+  itself happens on fleet hosts this container cannot reach and was not
+  reproduced.
+- **regression test** —
+  `worker/deno/tests/heartbeat_outcome_render_test.ts::outcome render - host-disk park: the no_pr clause keeps the growth attribution and the park note (Issue #5797)`
 
 ## Acceptance Criteria
 
-- **missing** — Establish whether the affected launcher actually ran the released
-  fixes and attribute rootfs/cache/work-volume/store growth; don't invent an
-  attribution. — reason: the available single-host archive establishes the
-  pressure sequences and a later root sample, but lacks deployed revision and
-  time-aligned footprint evidence for those components.
+- **missing** — Establish whether the affected launcher actually ran the
+  released fixes and attribute rootfs/cache/work-volume/store growth; don't
+  invent an attribution. — reason: external: the fleet operator must read the
+  first host-disk park record written after this merges, which now carries the
+  attribution whole. They must also take read-only rootfs, work-volume and
+  image-store sizes on host `d7b87461…`, and record the launcher checkout's
+  `git rev-parse HEAD`. That the host ran the fix is already shown above.
 - **missing** — Verify launcher parity and a subsequent real affected-host
-  Rust-heavy cycle completing without a host-disk park. If the actual cause is
-  already covered by a landed change, prove the deployed version and successful
-  recovery rather than layering another implementation. — reason: local launcher
-  parity passes; GRQ-25 parity, deployment of this branch and its subsequent
-  Rust-heavy completion have not been observed.
+  Rust-heavy cycle completing without a host-disk park. — reason: external: the
+  affected host must complete a Rust-heavy cycle without a park. First run
+  `cd worker/deno && deno test -A tests/launcher_parity_test.ts < /dev/null` on
+  that host's launcher checkout, and confirm it contains `27d74fa65e`.
 
 ## Test Plan
 
-- Targeted admission, reclaim, measurement, maintenance, nested-repair, launcher,
-  ledger and WIP regressions: 377 passed, zero failed. The additional routine-age
-  revalidation was then exercised in `worker/deno/tests/host_cache_reclaim_test.ts`:
-  103 passed. The prior summary's compiler-repair push failure passes in
-  `worker/deno/tests/milestone_sync_gate_repair_test.ts`.
-- Changed tests retain their behavioural assertions. The runner's measurement
-  test now uses a deterministic 30 GiB cache instead of accepting either host
-  measurement or failure. The shared-clone test checks the new age/unmeasured
-  wording. Hold-release assertions await the now-async measurement lifecycle.
-  Host-reclaim command fixtures supply a temporary HOME for log-directory
-  resolution; existing refusal and successful-removal checks remain.
-- Coverage through existing entry points includes
-  `worker/deno/tests/heavy_build_gate_3178_test.ts`,
-  `worker/deno/tests/milestone_presync_merge_only_4326_test.ts`,
-  `worker/deno/tests/host_disk_root_age_5797_test.ts`,
-  `worker/deno/tests/babysitter_host_disk_admission_5105_test.ts`,
-  `worker/deno/tests/host_disk_reservations_5105_test.ts`,
-  `worker/deno/tests/host_disk_reservations_wiring_5105_test.ts`,
-  `worker/deno/tests/cargo_claim_deferral_4540_test.ts`,
-  `worker/deno/tests/execute_phase_host_disk_park_5077_test.ts`,
-  `worker/deno/tests/wip_checkpoint_test.ts` and
-  `worker/deno/tests/launcher_parity_test.ts`.
-- Admission call sites retain the protective floor, babysitter dip handling,
-  provisional holds, refusal release, own-cache credit and WIP handling.
-  Completion measures before releasing the invocation's hold. Healthy admission
-  clears live holds on completion; retained measurement high waters intentionally
-  outlive healthy runs. No user-data deletion path is added.
-- New persistence validates record fields and uses existing locking/atomic-write
-  helpers; ledger deletion is confined to the invocation's own recorded file.
-  No dependency change was authored. The new module is registered in the required
-  sweep coverage inventory. No twinned policy implementation was added: launcher
-  reclaim and babysitter now consume the shared requirement owner.
-- `accountHostDiskReservations` owns reservation consumption for worker and
-  babysitter admission. Worker holds keep their full allowance; existing
-  babysitter credit behaviour is retained. Its new negative and allowed controls
-  ran with the restart/babysitter regressions: 56 passed, zero failed.
-- Targeted Deno type checks and lint passed. `timeout 1200 ./quality.sh < /dev/null`
-  exited 124 during the repository-wide TypeScript check. Its full Deno test suite
-  passed (878.6 seconds), as did lint, completeness, Markdown, Mermaid, Semgrep,
-  gitleaks and the deterministic guard checks. Config integration and Checkov
-  were skipped. The overall full gate did not complete; it is not recorded green.
-- `deno fmt --check` passed across 4,066 files. The standalone repository-wide
-  `timeout 420 deno task check` was interrupted at the worker's wind-down notice
-  before returning a verdict; it is not a pass. Targeted checks of changed modules
-  passed earlier. Resume with `cd worker/deno && timeout 600 deno task check < /dev/null`,
-  then rerun `timeout 1200 ./quality.sh < /dev/null` from the repository root in a
-  run whose budget covers it.
-- `deno task pr-summary-check` passed with the saved issue body, base `main`
-  and labels `bug,top-priority`: zero blocked and zero unchecked
-  gates; the issue's plain Acceptance heading makes the two-axis review gates
-  not applicable. The executor instruction prohibited delegation.
-- A further full-gate invocation is skipped for budget.
+- Added five tests to `worker/deno/tests/heartbeat_outcome_render_test.ts`. They
+  build the park message with the real producers (`judgeHostDiskForBuild`,
+  `inFlightParkReason`) and the monitor's detail format.
+  - The `no_pr` clause keeps the attribution tail and the park note when a long
+    preserved-WIP line is present.
+  - The release pointer line keeps the same text.
+  - Control: the same message under the `timeout` category is still cut at 200
+    characters.
+  - Boundary: a host-disk message longer than 700 characters is still bounded.
+  - Production shape: the message is built the way `releaseInterruptedRun`
+    builds it (`formatDetailedFailureMessage` with elapsed time and a
+    last-output snippet). Both the `no_pr` clause and the release pointer keep
+    the attribution and park note, and carry no `### Diagnostics`, `details`,
+    `summary` or snippet text.
+- Red before the fix: the first two tests failed (`17 passed | 2 failed`). The
+  clause ended at `…(last me…`. The production-shape test failed against the
+  700-character bound without the blank-line cut (`20 passed | 1 failed`,
+  `no_pr clause leaked ### Diagnostics`). Green at the head:
+  `21 passed | 0 failed`.
+- No existing assertion was edited or removed.
+- The 19 test files that use `releaseReasonLine`, `renderRunOutcomeClause`,
+  `renderHeartbeatBody`, `renderSupersededReleaseBody`, the detail bound or
+  `**Detail:**` gave 378 passed, 1 failed. The failure is
+  `run_core_production_deps_test.ts::recheckAgentAuth - an auth failure clears
+  the active provider cache`.
+  It fails the same way without this change, because this container's image does
+  not install the `codex` provider.
+- `deno fmt`, `deno lint` and `deno check` pass on the changed files.
+  `timeout 1500 ./quality.sh < /dev/null` passed on `97710279`, before the
+  blank-line cut. The worker re-runs it on the head.
 
-<!-- vibe-quality-gate-skipped required="1080s" remaining="467s" -->
+Not done: the growth is not attributed, and no park-free Rust-heavy cycle was
+observed on the affected host. Remaining risk: 460.4 GB hosts keep parking until
+the source, which the new records will name, is addressed.
 
-**Full quality gate skipped — not enough run budget.** The full gate is skipped: it needs 1080s (gate assumed 15m plus 180s to fix, commit and push) and only 467s of run budget remain. The targeted checks (formatter, linter, type check and the tests covering the change) were run instead; the worker runs the full gate again before the PR is raised.
-
-## Merge verification
-
-Repository-wide TypeScript checking, CI, routine code review and a completed
-full quality invocation remain pending. Actual affected-host recovery is an
-outstanding acceptance requirement, beyond merge verification.
-
-A normal `git push` timed out after 180 seconds with no output. `git ls-remote`
-confirmed the feature branch at `e0013313`, which contains the source changes.
-The final validation-record commit remains local. After completing type checking,
-resume publication with `git push origin
-issue-5797-prevent-recurrent-mid-cycle-host-disk-parks-by-adm-redo-2`; no hook was
-bypassed.
-
-Not completed: repository-wide type checking, the full gate and publication of
-the final validation record; affected-host deployment/recovery and complete
-incident attribution.
-Remaining risk: retained target-cache measurements can understate transient peaks
-or unrelated host growth; high-water reservations can conservatively defer work.
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
