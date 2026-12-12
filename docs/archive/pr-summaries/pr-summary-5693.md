@@ -24,9 +24,15 @@ validated. This PR closes both and records which delivery paths were checked.
   - A compare answer that is unreadable or malformed refuses the merge, naming
     the cause.
 
-`docs/MERGE.md` lists the paths checked and the residual GitHub limitations. One
-gap remains: native auto-merge on a non-strict default branch whose protection
-the fleet did not write. Part of #5693.
+`docs/MERGE.md` lists the paths checked and the residual GitHub limitations. Two
+gaps remain, so criteria 2 and 4 are partial:
+
+- The merge API takes no expected base, so the final recheck narrows the race to
+  one API round trip but cannot close it.
+- Native auto-merge on a non-strict default branch whose protection the fleet
+  did not write can land a head behind the base.
+
+Part of #5693.
 
 ## Spec
 
@@ -121,8 +127,8 @@ Issue numbers cited:
   - stale review after repair…" calls `directMergePr` again after the
     `default_branch_unapproved` deferral and merges, and "freshness - concurrent
     merges…" defers the second PR once the first advances the base.
-- **met** — On material head/base changes invalidate stale relevant evidence and
-  revalidate through existing required checks or native merge queue/strict
+- **partial** — On material head/base changes invalidate stale relevant evidence
+  and revalidate through existing required checks or native merge queue/strict
   up-to-date protection where supported. Ensure no race permits unvalidated
   content delivery; distinguish merge result tree from merge commit SHA and
   support existing squash/merge policies. Never bypass branch protection. —
@@ -130,7 +136,16 @@ Issue numbers cited:
   `worker/deno/lib/default_branch_approval.ts`,
   `worker/deno/tests/merge_result_freshness_5693_test.ts::freshness - target
   advancing after green CI defers behind_target with no merge`
-  — reviewer: met
+  — reviewer: partial — reason: two races stay open, as `docs/MERGE.md`
+  (Residual GitHub limitations) says. On the direct path the merge API takes no
+  expected base, so the final recheck narrows the window to one API round trip
+  but cannot close it. On a default branch whose required checks are not strict
+  and that the fleet did not protect, native auto-merge can land a head behind
+  the base. external: the repository owner must enable "require branches to be
+  up to date" or a merge queue on that branch. The reviewer noted that code
+  could narrow both but not close them: an atomic `force:false` ref update on
+  unprotected bases, or routing non-strict bases away from `--auto`. Neither is
+  in this diff.
 - **met** — Deterministic fixture tests for target advancing after green CI,
   concurrent merges, stale review/check after repair, rollup with integration
   check, and unchanged result reusing valid evidence. Any uncovered path fixed
@@ -145,12 +160,16 @@ Issue numbers cited:
   — evidence: `docs/MERGE.md` (Paths checked, Residual GitHub limitations),
   `worker/deno/tests/merge_result_freshness_5693_test.ts::carry-over - a clean
   base sync keeps the approval (no new human review)`
-  — reviewer: partial — reason: external: on a default branch whose required
-  checks are not strict and that the fleet did not protect, GitHub's native
-  auto-merge can land a head behind the base. The worker does not change
-  protection it did not write, so the repository owner must enable "require
-  branches to be up to date" or a merge queue on that branch. The fleet's own
-  default-branch ruleset is already strict (`buildDefaultBranchRulesetBody`).
+  — reviewer: partial — reason: the cheap-sync parts are met (no CI rerun on an
+  unchanged result, approval carried over a clean base sync, no force-push,
+  paths and limitations reported). Full combined-result validation is not
+  guaranteed in one case. external: on a default branch whose required checks
+  are not strict and that the fleet did not protect, GitHub's native auto-merge
+  can land a head or milestone rollup behind the base. The worker does not
+  change protection it did not write, so the repository owner must enable
+  "require branches to be up to date" or a merge queue on that branch. The
+  fleet's own default-branch ruleset is already strict
+  (`buildDefaultBranchRulesetBody`).
 
 ## Standards Review
 
