@@ -67,6 +67,12 @@
  *     baseline, `severity:medium` when the job has secrets or runs under a
  *     privileged trigger. The decidable core of v9 prompt check #30 (gap
  *     from #2834).
+ *   - **Native deploy-secret-environment pre-filer (Issue #5860).** Each
+ *     workflow whose `deploy` job reads a non-`GITHUB_TOKEN` secret without
+ *     `environment: production`, or that triggers on `push` with no
+ *     `branches:` filter while reading such a secret, becomes a single
+ *     `severity:high` issue via `deploy_secret_environment_scanner.ts`
+ *     (the HashiCorp `probe-*` branch attack, December 2026).
  *   - **Native milestone-branch-filter pre-filer (Issue #3360).** Each CI
  *     quality workflow (test/lint/scan) whose `pull_request` branch filter
  *     misses milestone feature branches (`milestone/<slug>`, Issue #1300)
@@ -193,6 +199,10 @@ import {
   type ArtifactUploadFinding,
   scanArtifactUploads,
 } from "../artifact_upload_scanner.ts";
+import {
+  type DeploySecretEnvironmentFinding,
+  scanDeploySecretEnvironments,
+} from "../deploy_secret_environment_scanner.ts";
 import {
   type MilestoneBranchFilterFinding,
   scanMilestoneBranchFilters,
@@ -1298,6 +1308,40 @@ export function createGitHubActionsAuditTemplate(
           { knownOpenFindingIds: seenIds },
         );
         for (const finding of artifactFindings) {
+          if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
+        // 5g2. Native deploy-secret-environment pre-filer (Issue #5860).
+        //      Flag every workflow whose deploy job reads a
+        //      non-`GITHUB_TOKEN` secret without `environment: production`
+        //      (the default-branch-only Environment), or that runs on
+        //      `push` with no `branches:` filter while reading such a
+        //      secret. One `severity:high` issue per workflow file; its id
+        //      is added to the known-open list so the LLM does not
+        //      double-file.
+        const deploySecretFindings: DeploySecretEnvironmentFinding[] =
+          scanDeploySecretEnvironments(files, {
+            knownOpenFindingIds: seenIds,
+          });
+        for (const finding of deploySecretFindings) {
           if (seenIds.has(finding.findingId)) continue;
           const filed = await fileWorkflowFinding({
             repo: opts.repo,

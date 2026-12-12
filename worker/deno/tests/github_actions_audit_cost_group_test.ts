@@ -45,9 +45,15 @@ async function section(heading: string): Promise<string> {
   assert(start >= 0, `section '${heading}' not found`);
   const level = heading.match(/^#+/)![0];
   const rest = text.slice(start + heading.length);
-  const nextRe = new RegExp(`\\n#{1,${level.length}} `);
-  const m = rest.match(nextRe);
-  return flatten(heading + (m ? rest.slice(0, m.index) : rest));
+  let end = rest.length;
+  for (const m of rest.matchAll(/\n(#+) /g)) {
+    const hashes = m[1] ?? "";
+    if (hashes.length > 0 && hashes.length <= level.length) {
+      end = m.index;
+      break;
+    }
+  }
+  return flatten(heading + rest.slice(0, end));
 }
 
 const COST_CHECKS = [37, 38, 39, 40, 41];
@@ -157,7 +163,7 @@ Deno.test("Hard Constraints - only the read-only cost-signal calls are added, no
     assertStringIncludes(hc, forbidden, `${forbidden} not named as forbidden`);
   }
   // The long-run note counts the whole catalogue.
-  assertStringIncludes(hc, "41 checks");
+  assertStringIncludes(hc, "42 checks");
 });
 
 Deno.test("stable-id recipe list names the cost-group prefix", async () => {
