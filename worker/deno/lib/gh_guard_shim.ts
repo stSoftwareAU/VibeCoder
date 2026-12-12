@@ -189,6 +189,11 @@ export interface GhGuardShimOptions {
   readTokenFile?: string;
   /** The `owner/repo` the run's write token reaches (Issue #5879). */
   targetRepository?: string;
+  /**
+   * The run's "token rejected" marker file (Issue #5879). Passed through to
+   * {@link renderGhShimScript}; absent, git's `erase` touches nothing.
+   */
+  rejectedMarkerFile?: string;
   /** Override the guard module path (test seam). */
   guardModulePath?: string;
   /** Override the `deno` binary path (test seam). */
@@ -336,6 +341,13 @@ export function renderGhShimScript(opts: {
   /** The `owner/repo` the run's write token reaches (Issue #5879). */
   targetRepository?: string;
   /**
+   * Absolute path of the run's "token rejected" marker (Issue #5879). With the
+   * token pair provisioned, git's `erase` (sent when GitHub refuses the
+   * credential the helper supplied) touches it, so the worker checks the held
+   * tokens at once instead of at the next probe. Absent, `erase` does nothing.
+   */
+  rejectedMarkerFile?: string;
+  /**
    * The `DENO_DIR` the guard child runs with (Issue #1448). Pinned in the
    * wrapper so the agent's environment cannot point the child at a cache it
    * prepared; see `guard_deno_dir.ts` for why it is the read-only seed.
@@ -445,6 +457,17 @@ unset RUN_GH_TOKEN
   const targetRepository = shellQuote(
     (opts.targetRepository ?? "").toLowerCase(),
   );
+  // Issue #5879 — git sends `erase` when GitHub refuses the credential the
+  // helper supplied; with a marker path, the wrapper touches it (a builtin, no
+  // PATH lookup) so the worker probes the held tokens at once. The braces send
+  // a failed redirect's own error to /dev/null too (a missing directory after
+  // stop()); a marker that cannot be written leaves the worker's 5-minute
+  // check to find the refused token. The call itself is not retried.
+  const eraseAction = opts.rejectedMarkerFile === undefined
+    ? "exit 0"
+    : `{ : > ${
+      shellQuote(opts.rejectedMarkerFile)
+    }; } 2>/dev/null || true; exit 0`;
   const gitCredentialBlock = opts.tokenFile === undefined ||
       opts.readTokenFile === undefined || opts.targetRepository === undefined
     ? ""
@@ -452,7 +475,8 @@ unset RUN_GH_TOKEN
 git_credential_answer() {
   case "$1" in
     get) ;;
-    store | erase) exit 0 ;;
+    store) exit 0 ;;
+    erase) ${eraseAction} ;;
     *) exit 1 ;;
   esac
   local path="" username="x-access-token" line token=""
@@ -738,6 +762,9 @@ export async function installGhGuardShim(
         ...(opts.targetRepository !== undefined
           ? { targetRepository: opts.targetRepository }
           : {}),
+        ...(opts.rejectedMarkerFile !== undefined
+          ? { rejectedMarkerFile: opts.rejectedMarkerFile }
+          : {}),
         verdictDir: dir,
         denoDir: denoDir.path,
         // Issue #1604 — refusals reach the same journal as every other
@@ -818,6 +845,8 @@ export async function installGhGuardShim(
  *   #5879). With `tokenFile` set, the wrapper answers git's credential helper
  *   per path: the write token for the run's target repository, the read
  *   token for every other repository.
+ * @param rejectedMarkerFile - Absolute path of the run's "token rejected"
+ *   marker (Issue #5879), touched by git's credential `erase`.
  * @returns The install outcome — the caller must refuse to spawn the agent on
  *   a `blocked` verdict (Issue #3869).
  */
@@ -827,6 +856,7 @@ export function prepareGhGuardShim(
   env?: EnvLookup,
   tokenFile?: string,
   readTokenFile?: string,
+  rejectedMarkerFile?: string,
 ): Promise<GhGuardShimOutcome> {
   noteAgentAllowlistSnapshot();
   const claimedIssue = claimedIssueGuard();
@@ -843,6 +873,7 @@ export function prepareGhGuardShim(
     ...(env ? { env } : {}),
     ...(tokenFile !== undefined ? { tokenFile } : {}),
     ...(readTokenFile !== undefined ? { readTokenFile } : {}),
+    ...(rejectedMarkerFile !== undefined ? { rejectedMarkerFile } : {}),
     ...(targetRepository ? { targetRepository } : {}),
   });
 }

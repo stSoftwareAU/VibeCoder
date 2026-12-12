@@ -1689,6 +1689,7 @@ async function runClaudeWithTimeoutBody(
     | {
       readonly tokenFile: string;
       readonly readTokenFile: string;
+      readonly rejectedMarkerFile: string;
       stop(): Promise<void>;
     }
     | undefined;
@@ -1847,6 +1848,7 @@ async function runClaudeWithTimeoutBody(
       options.env,
       agentGhCredential?.tokenFile,
       agentGhCredential?.readTokenFile,
+      agentGhCredential?.rejectedMarkerFile,
     );
     if (shimOutcome.status === "blocked") {
       return {
