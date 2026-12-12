@@ -77,7 +77,7 @@ export const AGENT_GH_READ_TOKEN_FILE_NAME = "gh-read-token";
 
 /**
  * The ceiling on the permissions an agent run's write token may carry
- * (Issue #5879) for every role except the discussion roles (see
+ * (Issue #5879) for every runner phase not in {@link DISCUSSION_PHASES} (see
  * {@link agentWriteCeilingForPhase}).
  *
  * A token is capped to the installation's own level for each name here, and
@@ -121,7 +121,7 @@ export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
  *
  * - the discussion roles (`question`, `planning`, `grill_me`), whose prompts
  *   forbid branches, commits and pull requests;
- * - the clarity assessment (`clarification`), whose verdict the worker posts;
+ * - the clarity assessment (`clarification`), whose output the worker parses;
  * - the security scan (`security_scan`), whose prompt is read-only and which
  *   runs with Write and Edit disabled.
  */

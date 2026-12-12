@@ -223,7 +223,7 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   permissions capped at the role ceiling and intersected with what the
   installation holds. The ceiling follows the run's role: a question,
   planning or grill-me run, a clarification run (the clarity assessment,
-  whose verdict the worker posts) or a security_scan run (read-only prompt,
+  whose output the worker parses) or a security_scan run (read-only prompt,
   Write and Edit disabled) gets `issues: write`, read on contents, pull
   requests, metadata, actions, checks and statuses, and no `workflows` (no
   push, no workflow edits, no pull request), and every other run gets the
