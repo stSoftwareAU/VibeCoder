@@ -28,11 +28,13 @@ import {
   findCodeownersOnDefaultBranch,
   findFileOnDefaultBranch,
   hardenRepo,
+  type HardenResult,
   isSecretScanningSkipped,
   keepsCodeOwnerReview,
   MILESTONE_REF_PATTERN,
   needsPaidSecretProtection,
   outcomeSkipNotes,
+  planDeployEnvironment,
   planRepoSettingsHardening,
   PRIVATE_VULNERABILITY_REPORTING_SKIP_NOTE,
   type RepoSettingsSnapshot,
@@ -3236,4 +3238,617 @@ Deno.test("hardenRepo - immutable releases already on is reported without writes
     assert(found[0]?.detail?.includes("gh release upload --clobber"));
     assertEquals(writes, []);
   }
+});
+
+// =============================================================================
+// Issue #5860 — a default-branch-only deployment Environment
+// =============================================================================
+
+type Deployment = NonNullable<RepoSettingsSnapshot["deployment"]>;
+
+function deployPlan(
+  deployment: Partial<Deployment> | undefined,
+  defaultBranch = "main",
+) {
+  return planDeployEnvironment(
+    deployment
+      ? { deployment: { secretNames: [], branchPolicies: [], ...deployment } }
+      : {},
+    defaultBranch,
+  );
+}
+
+const DEPLOY_PUT_BODY =
+  '{"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}';
+const ENV_BASE = "environments/production";
+
+Deno.test("planDeployEnvironment - a repository that does not deploy plans nothing (Issue #5860)", () => {
+  assertEquals(deployPlan(undefined), []);
+});
+
+Deno.test("planDeployEnvironment - an absent environment is created with only the branch policy, then the default branch is allowed (Issue #5860)", () => {
+  const plan = deployPlan({});
+  assertEquals(plan.map((s) => [s.kind, s.method, s.endpoint, s.body]), [
+    ["deploy-environment", "PUT", ENV_BASE, DEPLOY_PUT_BODY],
+    [
+      "deploy-environment",
+      "POST",
+      `${ENV_BASE}/deployment-branch-policies`,
+      '{"name":"main","type":"branch"}',
+    ],
+  ]);
+  assertEquals(plan[0]?.dependsOn, undefined);
+  assertEquals(plan[1]?.dependsOn, ["deploy-environment"]);
+  assert(plan[0]?.title.includes("Create"));
+  assert(plan[0]?.warning?.includes("default branch"));
+});
+
+Deno.test("planDeployEnvironment - an environment open to all branches is restricted and gains the default-branch policy (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: { deployment_branch_policy: null },
+  });
+  assertEquals(plan.map((s) => [s.method, s.endpoint]), [
+    ["PUT", ENV_BASE],
+    ["POST", `${ENV_BASE}/deployment-branch-policies`],
+  ]);
+  assert(plan[0]?.title.includes("Restrict"));
+});
+
+Deno.test("planDeployEnvironment - protected-branches-only is replaced by custom policies (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: true,
+        custom_branch_policies: false,
+      },
+    },
+  });
+  assertEquals(plan.map((s) => s.method), ["PUT", "POST"]);
+  assertEquals(plan[0]?.body, DEPLOY_PUT_BODY);
+});
+
+Deno.test("planDeployEnvironment - custom policies keep the default branch and delete every other (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [
+      { id: 1, name: "main", type: "branch" },
+      { id: 2, name: "release/*", type: "branch" },
+      { id: 3, name: "v*", type: "tag" },
+    ],
+  });
+  assertEquals(plan.map((s) => [s.method, s.endpoint]), [
+    ["DELETE", `${ENV_BASE}/deployment-branch-policies/2`],
+    ["DELETE", `${ENV_BASE}/deployment-branch-policies/3`],
+  ]);
+  assertEquals(plan.map((s) => s.dependsOn), [
+    ["deploy-environment"],
+    ["deploy-environment"],
+  ]);
+});
+
+Deno.test("planDeployEnvironment - an environment that already allows only the default branch plans nothing (Issue #5860)", () => {
+  assertEquals(
+    deployPlan({
+      environment: {
+        deployment_branch_policy: {
+          protected_branches: false,
+          custom_branch_policies: true,
+        },
+      },
+      branchPolicies: [{ id: 1, name: "main" }],
+    }),
+    [],
+  );
+});
+
+Deno.test("planDeployEnvironment - the policy name is the repository's default branch, not a constant (Issue #5860)", () => {
+  const plan = deployPlan({}, "Develop");
+  assertEquals(plan[1]?.body, '{"name":"Develop","type":"branch"}');
+  assert(plan[0]?.title.includes("Develop"));
+});
+
+Deno.test("planDeployEnvironment - secrets at repository or organisation level are reported by name, case-insensitively, as one held owner step (Issue #5860)", () => {
+  const plan = deployPlan({
+    secretNames: ["NPM_TOKEN", "SIGNING_KEY"],
+    repoSecretNames: ["npm_token", "OTHER"],
+    orgSecretNames: ["SIGNING_KEY"],
+  });
+  const report = plan.filter((s) => s.kind === "deploy-secret-migration");
+  assertEquals(report.length, 1);
+  assertEquals(report[0]?.held?.status, "skipped");
+  const detail = report[0]?.held?.detail ?? "";
+  assert(detail.startsWith("Owner step:"), detail);
+  assert(detail.includes("NPM_TOKEN") || detail.includes("npm_token"), detail);
+  assert(detail.includes("SIGNING_KEY"), detail);
+  assert(!detail.includes("OTHER"), detail);
+});
+
+Deno.test("planDeployEnvironment - no matching or unread secret lists plan no owner step (Issue #5860)", () => {
+  const none = (d: Partial<Deployment>) =>
+    deployPlan({ secretNames: ["NPM_TOKEN"], ...d }).filter((s) =>
+      s.kind === "deploy-secret-migration"
+    );
+  assertEquals(none({ repoSecretNames: ["OTHER"], orgSecretNames: [] }), []);
+  assertEquals(none({}), []);
+});
+
+Deno.test("applyRepoSettingsPlan - the owner step is reported and never sent, even under apply (Issue #5860)", async () => {
+  const plan = deployPlan({
+    secretNames: ["NPM_TOKEN"],
+    repoSecretNames: ["NPM_TOKEN"],
+  }).filter((s) => s.kind === "deploy-secret-migration");
+  const { gh, writes, reads } = makeGh({});
+  const results = await applyRepoSettingsPlan("o/r", plan, {
+    apply: true,
+    ghCommandFn: gh,
+  });
+  assertEquals(results.map((r) => r.status), ["skipped"]);
+  assertEquals(writes, []);
+  assertEquals(reads, []);
+});
+
+Deno.test("applyRepoSettingsPlan - a refused environment PUT leaves no environment and skips the policy step (Issue #5860)", async () => {
+  const fake = environmentFake(
+    "o/r",
+    {},
+    undefined,
+    { failEnvironmentPut: true },
+  );
+  const results = await applyRepoSettingsPlan("o/r", deployPlan({}), {
+    apply: true,
+    ghCommandFn: fake.gh,
+  });
+  assertEquals(deploySteps(results), ["PUT failed", "POST skipped"]);
+  assert(results[1]?.detail?.includes("not attempted"));
+  assertEquals(fake.environment(), undefined);
+});
+
+const DEPLOY_WORKFLOW = `name: Release
+on:
+  push:
+    branches: [main]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - run: npm publish
+        env:
+          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}
+`;
+
+/** A deployment-branch policy as GitHub stores it. */
+type BranchPolicy = { id: number; name: string; type: string };
+
+/** The `production` environment as the fake GitHub holds it. */
+interface EnvironmentState {
+  policy: {
+    protected_branches: boolean;
+    custom_branch_policies: boolean;
+  } | null;
+  waitTimer: number;
+  reviewers: Array<{ type: string; id: number }>;
+  preventSelfReview: boolean;
+  canAdminsBypass: boolean;
+  policies: BranchPolicy[];
+}
+
+/**
+ * A stateful fake of GitHub's deployment Environment API (Issue #5860
+ * review), modelling the rules the hardening depends on: a PUT replaces the
+ * branch policy and resets any protection its body omits; turning custom
+ * policies off drops them; a custom policy can be added only while custom
+ * policies are on. Every other endpoint is answered from `routes`. Tests
+ * assert what the environment then allows, never the requests sent.
+ */
+function environmentFake(
+  repo: string,
+  routes: Record<string, unknown>,
+  initial: Partial<EnvironmentState> | undefined,
+  opts: {
+    failEnvironmentPut?: boolean;
+    failPolicyPost?: boolean;
+    protectedBranches?: string[];
+  } = {},
+) {
+  const base = `repos/${repo}/environments/production`;
+  let state: EnvironmentState | undefined;
+  if (initial) {
+    state = {
+      policy: null,
+      waitTimer: 0,
+      reviewers: [],
+      preventSelfReview: false,
+      canAdminsBypass: true,
+      policies: [],
+      ...initial,
+    };
+  }
+  let nextId = 100;
+  const rest = makeGh(routes);
+  const refuse = (why: string) => Promise.reject(new Error(why));
+  const read = (env: EnvironmentState) => {
+    const rules: Array<Record<string, unknown>> = [];
+    if (env.waitTimer > 0) {
+      rules.push({ type: "wait_timer", wait_timer: env.waitTimer });
+    }
+    if (env.reviewers.length > 0) {
+      rules.push({
+        type: "required_reviewers",
+        prevent_self_review: env.preventSelfReview,
+        reviewers: env.reviewers.map(({ type, id }) => ({
+          type,
+          reviewer: { id },
+        })),
+      });
+    }
+    return {
+      deployment_branch_policy: env.policy,
+      can_admins_bypass: env.canAdminsBypass,
+      protection_rules: rules,
+    };
+  };
+  const gh = async (args: string[]): Promise<string> => {
+    const m = args.indexOf("--method");
+    const method = m >= 0 ? args[m + 1] ?? "" : "GET";
+    const endpoint = m >= 0 ? args[m + 2] ?? "" : args[1] ?? "";
+    if (!endpoint.startsWith(base)) return rest.gh(args);
+    const i = args.indexOf("--input");
+    const body = i >= 0
+      ? JSON.parse(await Deno.readTextFile(args[i + 1] ?? ""))
+      : {};
+    const policies = `${base}/deployment-branch-policies`;
+    if (endpoint === base && method === "GET") {
+      if (!state) throw NOT_FOUND();
+      return JSON.stringify(read(state));
+    }
+    if (endpoint === base && method === "PUT") {
+      if (opts.failEnvironmentPut) return refuse("HTTP 422: refused");
+      const policy = body.deployment_branch_policy ?? null;
+      if (policy?.protected_branches && policy?.custom_branch_policies) {
+        return refuse("HTTP 422: both branch policy modes");
+      }
+      state = {
+        policy,
+        waitTimer: body.wait_timer ?? 0,
+        reviewers: body.reviewers ?? [],
+        preventSelfReview: body.prevent_self_review ?? false,
+        canAdminsBypass: body.can_admins_bypass ?? true,
+        policies: policy?.custom_branch_policies ? state?.policies ?? [] : [],
+      };
+      return "{}";
+    }
+    if (!state?.policy?.custom_branch_policies) throw NOT_FOUND();
+    if (endpoint === `${policies}?per_page=100` && method === "GET") {
+      return JSON.stringify({ branch_policies: state.policies });
+    }
+    if (endpoint === policies && method === "POST") {
+      if (opts.failPolicyPost) return refuse("HTTP 422: refused");
+      state.policies.push({ id: nextId++, name: body.name, type: body.type });
+      return "{}";
+    }
+    if (endpoint.startsWith(`${policies}/`) && method === "DELETE") {
+      const id = Number(endpoint.slice(policies.length + 1));
+      state.policies = state.policies.filter((p) => p.id !== id);
+      return "{}";
+    }
+    throw NOT_FOUND();
+  };
+  /** Whether a job naming the environment may deploy from `branch`. */
+  const canDeploy = (branch: string): boolean => {
+    if (!state || state.policy === null) return true;
+    if (state.policy.protected_branches) {
+      return (opts.protectedBranches ?? []).includes(branch);
+    }
+    const named = (p: BranchPolicy) => p.type === "branch" && p.name === branch;
+    return state.policies.some(named);
+  };
+  return { gh, canDeploy, environment: () => state };
+}
+
+/** A deploying repository's routes; its deploy secret is repository-level. */
+function deployingRoutes(repo: string): Record<string, unknown> {
+  return {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      secrets: [{ name: "NPM_TOKEN" }],
+    },
+  };
+}
+
+/** The deploy-environment results of a run, as `method status`. */
+function deploySteps(results: readonly HardenResult[]): string[] {
+  return results.filter((r) => r.step.kind === "deploy-environment")
+    .map((r) => `${r.step.method} ${r.status}`);
+}
+
+Deno.test("hardenRepo - a deploying repository gets the production environment planned, then written under apply (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      secrets: [{ name: "NPM_TOKEN" }],
+    },
+  };
+  const dry = makeGh(routes);
+  const planned = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: dry.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(
+    planned.results.filter((r) => r.step.kind === "deploy-environment")
+      .map((r) => [r.step.method, r.status]),
+    [["PUT", "planned"], ["POST", "planned"]],
+  );
+  const owner = planned.results.find((r) =>
+    r.step.kind === "deploy-secret-migration"
+  );
+  assertEquals(owner?.status, "skipped");
+  assert(owner?.detail?.includes("NPM_TOKEN"));
+  assertEquals(dry.writes, []);
+
+  const live = environmentFake(repo, routes, undefined);
+  const applied = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: live.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(applied.results), ["PUT applied", "POST applied"]);
+  assertEquals(live.canDeploy("main"), true);
+  assertEquals(live.canDeploy("release/1"), false);
+});
+
+Deno.test("hardenRepo - an existing environment open to all branches keeps its protection and then deploys from the default branch only (Issue #5860 review)", async () => {
+  const repo = uniqueRepo();
+  const fake = environmentFake(
+    repo,
+    deployingRoutes(repo),
+    {
+      policy: null,
+      waitTimer: 30,
+      reviewers: [{ type: "User", id: 7 }],
+      preventSelfReview: true,
+      canAdminsBypass: false,
+    },
+  );
+  assertEquals(fake.canDeploy("feature/x"), true);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: fake.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(report.results), ["PUT applied", "POST applied"]);
+  assertEquals(fake.canDeploy("main"), true);
+  assertEquals(fake.canDeploy("feature/x"), false);
+  const env = fake.environment();
+  assertEquals(env?.waitTimer, 30);
+  assertEquals(env?.reviewers, [{ type: "User", id: 7 }]);
+  assertEquals(env?.preventSelfReview, true);
+  assertEquals(env?.canAdminsBypass, false);
+});
+
+/**
+ * Harden a deploying repository whose existing environment has `before` as
+ * its branch policy, with GitHub refusing the default-branch policy, and
+ * assert the environment is put back: the default branch still deploys.
+ */
+async function assertRestoredAfterRefusedPolicy(
+  before: EnvironmentState["policy"],
+): Promise<void> {
+  const repo = uniqueRepo();
+  const fake = environmentFake(
+    repo,
+    deployingRoutes(repo),
+    { policy: before, waitTimer: 30, canAdminsBypass: false },
+    { failPolicyPost: true, protectedBranches: ["main"] },
+  );
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: fake.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(report.results), ["PUT applied", "POST failed"]);
+  const failed = report.results.find((r) => r.status === "failed");
+  assert(failed?.detail?.includes("restored"), failed?.detail);
+  assertEquals(fake.environment()?.policy, before);
+  assertEquals(fake.canDeploy("main"), true);
+  assertEquals(fake.environment()?.waitTimer, 30);
+  assertEquals(fake.environment()?.canAdminsBypass, false);
+}
+
+Deno.test("hardenRepo - a refused default-branch policy restores an environment open to all branches, so the default branch still deploys (Issue #5860 review)", async () => {
+  await assertRestoredAfterRefusedPolicy(null);
+});
+
+Deno.test("hardenRepo - a refused default-branch policy restores an environment limited to protected branches, so the default branch still deploys (Issue #5860 review)", async () => {
+  await assertRestoredAfterRefusedPolicy({
+    protected_branches: true,
+    custom_branch_policies: false,
+  });
+});
+
+Deno.test("hardenRepo - a repository that does not deploy reads no environment (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/ci.yml":
+        "on: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: deno test\n",
+    }),
+  };
+  const { gh, reads } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(reads.filter((r) => r.includes("environments/")), []);
+  assertEquals(
+    report.results.filter((r) => r.step.kind.startsWith("deploy-")),
+    [],
+  );
+});
+
+Deno.test("hardenRepo - an environment read failing with a non-404 error is a failed result and nothing is written (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/environments/production`]: SERVER_ERROR(),
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "deploy-environment"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assertEquals(writes, []);
+});
+
+Deno.test("planDeployEnvironment - an existing environment's wait timer, reviewers, self-review and admin-bypass are re-sent unchanged (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: null,
+      protection_rules: [
+        { type: "wait_timer", wait_timer: 30 },
+        {
+          type: "required_reviewers",
+          prevent_self_review: true,
+          reviewers: [
+            { type: "User", reviewer: { id: 7 } },
+            { type: "Team", reviewer: { id: 9 } },
+          ],
+        },
+        { type: "branch_policy" },
+      ],
+      can_admins_bypass: false,
+    },
+  });
+  assertEquals(JSON.parse(plan[0]?.body ?? "null"), {
+    deployment_branch_policy: {
+      protected_branches: false,
+      custom_branch_policies: true,
+    },
+    wait_timer: 30,
+    prevent_self_review: true,
+    reviewers: [{ type: "User", id: 7 }, { type: "Team", id: 9 }],
+    can_admins_bypass: false,
+  });
+});
+
+Deno.test("planDeployEnvironment - the default-branch policy is added before stray policies are deleted (Issue #5860)", () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [{ id: 2, name: "release/*", type: "branch" }],
+  });
+  assertEquals(plan.map((s) => [s.method, s.endpoint]), [
+    ["POST", `${ENV_BASE}/deployment-branch-policies`],
+    ["DELETE", `${ENV_BASE}/deployment-branch-policies/2`],
+  ]);
+  assertEquals(plan.map((s) => s.dependsOn), [
+    ["deploy-environment"],
+    ["deploy-environment"],
+  ]);
+});
+
+Deno.test("applyRepoSettingsPlan - a failed default-branch POST keeps the stray policy, so the environment is never left with none (Issue #5860)", async () => {
+  const plan = deployPlan({
+    environment: {
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+    },
+    branchPolicies: [{ id: 2, name: "release/*", type: "branch" }],
+  });
+  const fake = environmentFake(
+    "o/r",
+    {},
+    {
+      policy: { protected_branches: false, custom_branch_policies: true },
+      policies: [{ id: 2, name: "release/*", type: "branch" }],
+    },
+    { failPolicyPost: true },
+  );
+  const results = await applyRepoSettingsPlan("o/r", plan, {
+    apply: true,
+    ghCommandFn: fake.gh,
+  });
+  assertEquals(deploySteps(results), ["POST failed", "DELETE skipped"]);
+  assert(results[1]?.detail?.includes("not attempted"));
+  const names = fake.environment()?.policies.map((p) => p.name);
+  assertEquals(names, ["release/*"]);
+});
+
+Deno.test("hardenRepo - a workflow that cannot be parsed is a failed deploy-environment result naming it (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const path = ".github/workflows/broken.yml";
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, { [path]: "on: [push\njobs: {" }),
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "deploy-environment"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes(path));
+  assert(found[0]?.detail?.includes("could not parse"));
+  assertEquals(writes, []);
+});
+
+Deno.test("hardenRepo - a secret list with more secrets than were read is a failed result, and the names read still count (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      total_count: 150,
+      secrets: [{ name: "NPM_TOKEN" }, { name: "OTHER" }],
+    },
+  };
+  const { gh } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const failed = report.results.filter((r) =>
+    r.step.kind === "deploy-secret-migration" && r.status === "failed"
+  );
+  assertEquals(failed.length, 1);
+  assert(failed[0]?.detail?.includes("150 secrets, only the first 2"));
+  const owner = report.results.find((r) =>
+    r.step.kind === "deploy-secret-migration" && r.status === "skipped"
+  );
+  assert(owner?.detail?.includes("NPM_TOKEN"));
 });

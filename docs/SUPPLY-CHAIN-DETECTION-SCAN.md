@@ -28,7 +28,8 @@ The supply-chain work splits cleanly along one axis:
   are pre-incident posture gaps.
 - **Detection** (this scan). Whether the committed dependency set shows
   an *active* compromise signal *right now* — an install script that
-  harvests secrets, a dependency-confusion exposure, a typosquatted
+  harvests secrets, test start-up code that reads the environment or calls
+  out, a dependency-confusion exposure, a typosquatted
   name, a mutable pin that lets an attacker's next publish land without
   review.
 
@@ -36,7 +37,9 @@ The split is finalised, so detection is broken out without double-owning
 a check. Detection **cross-links** the readiness posture gaps rather
 than re-filing them: whether install scripts are *blocked by config* is
 readiness (`SCR-IGNORE-SCRIPTS`); whether a committed install script's
-*content* exfiltrates secrets is detection (`SCD-INSTALL-SCRIPT`).
+*content* exfiltrates secrets is detection (`SCD-INSTALL-SCRIPT`). Test
+start-up code that reads the environment or calls out is likewise
+detection (`SCD-TEST-STARTUP`).
 
 ## Core design decision — new template #6, not an extension of `security-scan`
 
@@ -102,6 +105,7 @@ to epic, and are never filed here.
 | ID prefix | Owner | Scope (ecosystems) | Severity | What it detects |
 | --------- | ----- | ------------------ | -------- | --------------- |
 | `SCD-INSTALL-SCRIPT` | this template | Node, Python, Rust | high | A committed install/lifecycle hook whose content shows exfiltration: outbound network call to a non-package host, credential/environment harvesting, or obfuscated execution. |
+| `SCD-TEST-STARTUP` | this template | Node, Python, Go | high | Test start-up code — code that runs automatically when a test binary or package loads (Go `init()` in a `_test.go` file, Python `conftest.py` / test-module import-time statements, JS/TS test setup files) — that makes one of the recognised environment reads or network calls listed below. |
 | `SCD-DEP-CONFUSION` | this template | Node, Python | high / medium | An internal/scoped package name declared without a registry pin binding it to the private registry, so a public package of the same name could shadow it. |
 | `SCD-TYPOSQUAT` | this template | Node, Python, Rust | low / medium | A direct dependency whose name is a small edit-distance variant of a well-known popular package. |
 | `SCD-FLOATING-PIN` | this template | all manifest-based | medium | A direct dependency declared with a mutable resolution (`*`/`latest`/wildcard major/git branch/tarball URL) that lets an attacker's next publish land without review. |
@@ -113,6 +117,30 @@ to epic, and are never filed here.
 | `SCD-QUARANTINE-WINDOW` | **cross-link only** | n/a | n/a | Owned by `security-scan` (#1) via the dependency-update quarantine audit. |
 | `SCD-ACTIONS-PIN` | **cross-link only** | n/a | n/a | Owned by `github-actions-audit` (#4). |
 | `SCD-POSTURE` | **cross-link only** | n/a | n/a | Readiness/posture gaps owned by `supply-chain-readiness` (#5). |
+
+`SCD-TEST-STARTUP` rule: it fires on one of the recognised environment-read
+forms (Go `os.Getenv` / `os.LookupEnv` / `os.Environ` and
+`/proc/self/environ`; Python `os.environ` / `os.getenv` and a bare
+`getenv(` / `environ[` / `environ.get(`; JS/TS `process.env`,
+`const { env } = process`, `Deno.env.get`, `Bun.env`) or recognised
+network-call forms (`http.Post`, `net.Dial`, `requests.post`, `urlopen(`,
+`socket.`, `fetch(`, `axios`, `curl` / `wget` via `exec` / `subprocess`, and
+the rest listed in the scanner) in start-up code, with a cited line. The list
+is the definition, not "any environment access". Comments and
+string-literal contents do not count; JS `${...}` and Python f-string
+`{...}` interpolations do, and a Python line is judged per `;`-separated
+statement. Start-up code is a Go `func init()` body in a
+`_test.go` file; Python module-level statements (including top-level
+`if` / `try` / `with` / `for` bodies and `class` bodies, which run at
+import, but not `def` bodies, even inside a class) in
+`conftest.py`, `test_*.py` or `*_test.py`; and the code of a JS/TS test
+setup file that runs when it loads (everything except function bodies that
+are only declared and never called there; a callback passed to another call,
+a function called on the spot, a default or `module.exports` function and a
+runner `setup` / `teardown` function do run). It is silent for the same calls inside test functions or
+fixtures, for `init()` in non-test files, and for a pure environment
+assignment such as `process.env.TZ = "UTC"`. The deterministic definition
+is [`worker/deno/lib/test_startup_code_scanner.ts`](../worker/deno/lib/test_startup_code_scanner.ts).
 
 The full per-check evidence rules and the
 "sensible-and-proportionate" discipline (is the signal exhibitable by

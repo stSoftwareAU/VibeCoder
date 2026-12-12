@@ -214,7 +214,7 @@ no quoted row is not filed.
 6. **Honour the dedup lists.** Drop any candidate whose stable id matches
    the suppressed list or the known-open list. If both are `(none)` this
    is a no-op.
-7. **Working across a long run.** A whole-repo sweep of 41 checks over
+7. **Working across a long run.** A whole-repo sweep of 42 checks over
    every workflow yields more evidence than one context window holds, and
    that window is **compacted** rather than exhausted — you keep going
    after older detail has been summarised away. So **never wrap up the
@@ -262,7 +262,7 @@ Only 6 findings are ever filed (Phase 3), so an unbounded sweep whose
 surplus is then discarded is wasted work. Run the catalogue in band
 order and stop generating new candidates once the cap is reachable:
 
-1. **`severity:high` checks first** — 10, 22, 26, 27, 29a, 31, 32, plus
+1. **`severity:high` checks first** — 10, 22, 26, 27, 29a, 31, 32, 42, plus
    the high bands of 23, 24, 25, 35 and 36.
 2. **Then the `severity:medium` checks** — 1, 2, 3, 4, 5, 6, 7, 9, 11,
    12, 13, 14, 15, 16, 17, 28, 33, 34, 35, 36, plus the medium bands of
@@ -710,15 +710,48 @@ Cite the workflow path and line range for each.
     - dumps `toJson(secrets)` into a `run:` echo or step output (serialises
       **all** secrets to a world-/collaborator-readable log);
     - runs `echo "${{ secrets.MY_SECRET }}"` without masking (partial or
-      reformatted secret values escape GitHub's auto-masking); or
+      reformatted secret values escape GitHub's auto-masking);
+    - passes a secret through an encoding or obfuscation that defeats
+      GitHub's log masking — `base64`, `xxd`/`od`/hex dumps, `rev`, `fold`
+      (one character per line), or string slicing of a secret
+      (`${TOKEN:0:4}`) — every such form is `severity:high`; or
     - uploads an artefact containing the runner environment file
-      (`$GITHUB_ENV`) or an `env` dump with secrets expanded.
+      (`$GITHUB_ENV`), an `env` dump with secrets expanded, or a file a
+      prior step of the same job wrote secrets into
+      (`echo "${{ secrets.X }}" > creds.txt` then `path: creds.txt`).
 
-    **Stable id.** Generic `BP-<12 hex>`. **Severity.** `severity:high`
-    (a leaked secret requires immediate rotation). **Suggested fix** —
-    remove the dump/echo; for debugging, mask additional secret shapes
-    with `echo "::add-mask::$DERIVED_TOKEN"` before they reach the log,
-    and never upload secret-bearing files.
+    **The forms the native scanner recognises are pre-filed.** Before this
+    run the `secret_exfiltration_scanner.ts` pre-filer files, under the id
+    `BP-SECRET-EXFIL-<workflow-basename>` (one per workflow file, with the id
+    in the known-open list):
+    - one command or pipeline that references a secret
+      (`${{ secrets.X }}`, `toJSON(secrets)`, or an env var bound to a
+      secret at workflow, job or step level) and applies `base64`, `basenc`,
+      `xxd`, `od`, `hexdump`, `rev`, `fold` or `cut -c`;
+    - bash slicing of an env var bound to a secret (`${VAR:N}`,
+      `${VAR:N:M}`, `${VAR: -N}`);
+    - `toJSON(secrets)` anywhere in a step; and
+    - an `actions/upload-artifact` step whose `path` includes `$GITHUB_ENV`
+      or a file an earlier step of the same job wrote a secret,
+      `toJSON(secrets)`/`toJSON(env)` or an environment dump (`env`,
+      `printenv`, `export -p`, `declare -x`, bare `set`,
+      `Get-ChildItem env:`) into via `>`, `>>` or `tee`.
+
+    Do **not** re-file a workflow that already has an open
+    `BP-SECRET-EXFIL-<workflow-basename>` finding for the same step. Any
+    encoded, serialised or env-bearing upload form the scanner does **not**
+    recognise — for example `openssl base64`, encoding inside a called
+    script, or `python -c` encoding — is still a `severity:high` check-27
+    finding under the generic id, as are the other forms above (a plain
+    unmasked `echo` of a secret, secrets written to `$GITHUB_OUTPUT`, `set -x`
+    traces, secret-bearing files uploaded by other means).
+
+    **Stable id.** `BP-SECRET-EXFIL-<workflow-basename>` for the natively
+    pre-filed forms; generic `BP-<12 hex>` for every other form. **Severity.**
+    `severity:high` (a leaked secret requires immediate rotation).
+    **Suggested fix** — remove the dump/echo; for debugging, mask additional
+    secret shapes with `echo "::add-mask::$DERIVED_TOKEN"` before they reach
+    the log, and never upload secret-bearing files.
 
 ### Action cache poisoning (SITF T-C007)
 
@@ -1160,6 +1193,39 @@ finding.
     shape. **Stable id** `BP-CI-COST-41-<12 hex>` from `(check, sorted
     workflow paths)`.
 
+### Deployment secrets locked to the default branch
+
+42. **Deploy secrets not locked to the default branch.** `severity:high`.
+    Flag a workflow when either holds:
+    - a `deploy`-category job (per the Definitions) reads a
+      non-`GITHUB_TOKEN` secret (`${{ secrets.NAME }}` at job or step
+      level) without `environment: production` — the fleet's
+      default-branch-only Environment, created by repository-settings
+      hardening; or
+    - the workflow triggers on `push` with no `branches:` filter and reads
+      a non-`GITHUB_TOKEN` secret anywhere.
+
+    **Why.** In the HashiCorp `probe-*` branch attack (December 2026) a
+    workflow on any pushed branch read repository-level secrets, so anyone
+    able to push a branch could exfiltrate every deployment credential. An
+    Environment limited to the default branch makes GitHub refuse its
+    secrets to every other branch.
+
+    **The decidable core is pre-filed natively.** The
+    `deploy_secret_environment_scanner.ts` pre-filer already files both
+    shapes deterministically before this run, with their ids in the
+    known-open list, so do not re-file them. Spend this check only on
+    variants the native single-file scan cannot see.
+
+    **Suggested fix.** Add `environment: production` to the deploy job,
+    move the secret into that Environment and delete the repository-level
+    copy, and add a `branches:` filter (the default branch) to `on: push`.
+
+    **Stable id.** `BP-DEPLOY-SECRET-ENV-<workflow-basename>`, matching the
+    native pre-filer so the two never double-file. One finding per workflow
+    file: list every offending job and the unfiltered `push` trigger in the
+    one issue body.
+
 <examples>
 
 These are worked verdicts on the boundaries the catalogue leans on
@@ -1339,7 +1405,10 @@ Apply these rules in order to every candidate from Phase 2:
   a same-repo guard; PWN-request chain (26); secret exfiltration (27);
   AI coding-action debug flag leaking secrets (29 high band);
   untrusted `github.event.*` reaching an AI agent prompt (31); the
-  end-to-end GitLost agentic-injection + public-exfil chain (32).
+  end-to-end GitLost agentic-injection + public-exfil chain (32);
+  a deploy job reading a secret outside the default-branch-only
+  Environment, or an unfiltered `on: push` in a workflow reading a secret
+  (42).
 - **`severity:medium`** — a hardening gap not directly exploitable:
   missing `permissions:`/`timeout-minutes`, EOL runtime, stale action
   major, missing concurrency, a privileged trigger without a
@@ -1387,12 +1456,16 @@ bucket:
 - `BP-DUP-XFILE-<12 hex>` (check 20)
 - `BP-OBSOLETE-REF-<12 hex>` (check 21)
 - `BP-ARTIFACT-UPLOAD-<workflow-basename>` (check 30 — one per file)
+- `BP-SECRET-EXFIL-<workflow-basename>` (check 27 — encoded secrets,
+  `toJSON(secrets)`, env-bearing artefact uploads; one per file)
 - `BP-AI-INJECTION-<workflow-basename>-<job>-<step-index>` (check 31,
   explicit-`with:` core — matches the `run_injection_scanner.ts`
   pre-filer)
 - `BP-DEPRECATED-RUNTIME-<owner>-<action>` (check 34)
 - `BP-CONTAINER-PIN-<image-slug>` (check 35)
 - `BP-CONTAINER-STALE-<image-slug>` (check 36)
+- `BP-DEPLOY-SECRET-ENV-<workflow-basename>` (check 42 — one per file,
+  matches the `deploy_secret_environment_scanner.ts` pre-filer)
 - `BP-CI-COST-<check>-<12 hex>` (checks 37–41) — the hex from
   `(check, sorted workflow paths)`
 

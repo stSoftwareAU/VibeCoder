@@ -121,6 +121,10 @@ import {
   scanDummyTests,
 } from "../../../../worker/deno/lib/dummy_test_scan.ts";
 import {
+  scanSecretExposure,
+  type SecretExposureScan,
+} from "../../../../worker/deno/lib/fleet_review_secret_scan.ts";
+import {
   CAPABILITY_BUNDLE_PATH,
   capabilityContextFromChange,
   type CapabilityFixtureJudgement,
@@ -224,6 +228,14 @@ export interface ReadyPr {
    * already merged into `reviewChecklists` and `checklistState`.
    */
   dummyTestScan?: DummyTestScan;
+  /**
+   * Deterministic secret-exposure scan of this diff (Issue #5863): a secret
+   * read, non-package network call or environment-data artifact upload added
+   * under `.github/workflows/` or `.github/actions/`, and a new test file with
+   * start-up code that reads the environment or the network. `post.ts` adds
+   * its findings whatever the reply says.
+   */
+  secretExposureScan?: SecretExposureScan;
 }
 
 // A PR whose dependency audit is still red after CI-fix replied at its head
@@ -1581,6 +1593,7 @@ export async function pass(
     );
     const capabilityJudgement = judgeCapabilityFixtures(diffLoad.diff);
     const dummyTestScan = scanDummyTests(diffLoad.diff);
+    const secretExposureScan = scanSecretExposure(diffLoad.diff);
     if (capabilityReview.retry) {
       skipped["capability-unreadable"] =
         (skipped["capability-unreadable"] ?? 0) + 1;
@@ -1643,6 +1656,7 @@ export async function pass(
       checklistState: mergedChecks.state,
       capabilityJudgement,
       dummyTestScan,
+      secretExposureScan,
     });
   }
   // A single --repo run sees only part of the fleet, so it leaves the

@@ -5,7 +5,11 @@
  * organisation-wide App (owner direction, 10 December 2026):
  *
  * - a **write token** scoped to the single repository the run works on, capped
- *   to the issue-role permissions (`AGENT_ISSUE_ROLE_PERMISSIONS`); and
+ *   to the ceiling for the run's role, chosen by the runner phase
+ *   (`agentWriteCeilingForPhase`): `AGENT_ISSUE_ROLE_PERMISSIONS`, or
+ *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a runner phase listed in
+ *   `DISCUSSION_PHASES` (each confirmed never to push, edit workflows or open
+ *   a pull request); and
  * - a **read token** covering every repository in the installation, carrying
  *   only `contents: read`, `metadata: read` and `issues: read`
  *   (`AGENT_READ_ROLE_PERMISSIONS`), so an issue that needs its family of
@@ -31,8 +35,9 @@
  * push.
  *
  * Fail closed. A token that is wider than requested (a repository the write
- * token did not ask for, a read token that was narrowed to a repository list,
- * or a permission above its ceiling) is never written, and it is revoked.
+ * token did not ask for, or one whose immutable ID is not the run's first, a
+ * read token that was narrowed to a repository list, or a permission above its
+ * ceiling) is never written, and it is revoked.
  * When refresh keeps failing, the still-valid tokens stay until they expire
  * and their files are then removed. The worker does not give up there: it
  * starts another refresh series 5 minutes after each failed one, and a
@@ -74,7 +79,8 @@ export const AGENT_GH_READ_TOKEN_FILE_NAME = "gh-read-token";
 
 /**
  * The ceiling on the permissions an agent run's write token may carry
- * (Issue #5879).
+ * (Issue #5879) for every runner phase not in {@link DISCUSSION_PHASES} (see
+ * {@link agentWriteCeilingForPhase}).
  *
  * A token is capped to the installation's own level for each name here, and
  * never above the level given here. Names outside this map (administration,
@@ -92,6 +98,84 @@ export const AGENT_ISSUE_ROLE_PERMISSIONS: Readonly<
   checks: "read",
   statuses: "read",
 };
+
+/**
+ * The write-token ceiling for a runner phase that never pushes (Issue #5879),
+ * one in {@link DISCUSSION_PHASES}. It may still comment, file sub-issues and
+ * edit the issue body (a security scan files its findings as issues), but
+ * cannot push, edit workflows or open a pull request.
+ */
+export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
+  Record<string, "read" | "write">
+> = {
+  contents: "read",
+  pull_requests: "read",
+  issues: "write",
+  metadata: "read",
+  actions: "read",
+  checks: "read",
+  statuses: "read",
+};
+
+/**
+ * Runner phases that never push, edit workflows or open a pull request
+ * (Issue #5879), so they take the discussion ceiling:
+ *
+ * - the discussion roles (`question`, `planning`, `grill_me`), whose prompts
+ *   forbid branches, commits and pull requests;
+ * - the clarity assessment (`clarification`), whose output the worker parses;
+ * - the security scan (`security_scan`), whose prompt is read-only and which
+ *   runs with Write and Edit disabled;
+ * - summarisation (`summarise`), which is text-in/text-out with Bash, Write and
+ *   Edit disabled;
+ * - the health and Fable probes (`health`), whose only prompt is "Respond with
+ *   exactly: OK";
+ * - the duplicated-knowledge scan (`duplicated_knowledge`), whose batch review
+ *   returns a JSON array with Bash, Write and Edit disabled, and whose filing
+ *   run's prompt is read-only and files issues, never a pull request;
+ * - the idle-task scans (`best_practices`, `dead_code`, `deprecated_api`,
+ *   `doc_coverage`, `documentation_audit`, `format_drift`, `orphan_deps`,
+ *   `private_repo_reference_audit`, `retro`, `test_audit`,
+ *   `github_actions_audit`, `supply_chain_readiness`), whose prompts are
+ *   read-only and file findings as issues, never a pull request, and which run
+ *   with Write and Edit disabled.
+ */
+export const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
+  "question",
+  "planning",
+  "grill_me",
+  "clarification",
+  "security_scan",
+  "summarise",
+  "health",
+  "duplicated_knowledge",
+  "best_practices",
+  "dead_code",
+  "deprecated_api",
+  "doc_coverage",
+  "documentation_audit",
+  "format_drift",
+  "orphan_deps",
+  "private_repo_reference_audit",
+  "retro",
+  "test_audit",
+  "github_actions_audit",
+  "supply_chain_readiness",
+]);
+
+/**
+ * The write-token ceiling for a run's phase (Issue #5879): the discussion
+ * ceiling for a phase listed in {@link DISCUSSION_PHASES}, otherwise the
+ * issue-role ceiling, which is the only one carrying `workflows: write`. The
+ * list is closed: a no-push phase not on it still gets the issue-role ceiling.
+ */
+export function agentWriteCeilingForPhase(
+  phase: string | undefined,
+): Readonly<Record<string, string>> {
+  return phase !== undefined && DISCUSSION_PHASES.has(phase)
+    ? AGENT_DISCUSSION_ROLE_PERMISSIONS
+    : AGENT_ISSUE_ROLE_PERMISSIONS;
+}
 
 /**
  * The ceiling on the permissions an agent run's read token may carry
@@ -112,6 +196,8 @@ export interface MintedRunToken {
   expiresAt: Date;
   permissions?: Record<string, string>;
   repositories?: string[];
+  /** The immutable IDs GitHub reports for the repositories above (Issue #5879). */
+  repositoryIds?: number[];
 }
 
 /** Permission levels in ascending order of reach (Issue #5879). */
@@ -250,8 +336,10 @@ export function capRolePermissions(
  * reported repositories do not match the scope the mint asked for: exactly the
  * requested repository for the write token, and no repository list at all for
  * the installation-wide read token (GitHub reports none for a token minted
- * without `repositories`, so any list means the token was narrowed). The error
- * never contains the token.
+ * without `repositories`, so any list means the token was narrowed). The
+ * write token must also report the immutable ID of its one repository, and
+ * that ID must be `repositoryId` when the run already has one (Issue #5879).
+ * The error never contains the token.
  */
 export function verifyRunToken(
   minted: MintedRunToken,
@@ -260,6 +348,8 @@ export function verifyRunToken(
     ceiling: Readonly<Record<string, string>>;
     scope: "repository" | "installation";
     nowMs: number;
+    /** The pinned ID of the run's first accepted write token (Issue #5879). */
+    repositoryId?: number;
   },
 ): void {
   if (!(minted.expiresAt.getTime() > opts.nowMs)) {
@@ -312,6 +402,21 @@ export function verifyRunToken(
       `The agent token reaches ${described}, not exactly ${opts.repository}; refusing it`,
     );
   }
+  // Issue #5879: a name can be re-created or renamed onto another repository,
+  // so the immutable ID GitHub reports is what pins the repository.
+  const reachedIds = minted.repositoryIds;
+  if (reachedIds === undefined || reachedIds.length !== 1) {
+    throw new Error(
+      `GitHub did not report the immutable ID of the repository the agent token reaches; cannot confirm it is ${opts.repository}`,
+    );
+  }
+  if (opts.repositoryId !== undefined && reachedIds[0] !== opts.repositoryId) {
+    throw new Error(
+      `The agent token reaches ${opts.repository} with repository ID ${
+        reachedIds[0]
+      }, not the ID ${opts.repositoryId} this run was first issued for; refusing it`,
+    );
+  }
 }
 
 /** Write the token atomically: a 0600 temporary file, then a rename. */
@@ -357,6 +462,8 @@ export class RunCredential {
   readonly #issued: string[] = [];
   /** Write-token permissions of the first accepted token: the ceiling for every later one. */
   #firstGranted: Readonly<Record<string, string>> | undefined;
+  /** Immutable repository ID of the first accepted write token (Issue #5879). */
+  #repositoryId: number | undefined;
   /** Read-token permissions of the first accepted read token, likewise. */
   #firstGrantedRead: Readonly<Record<string, string>> | undefined;
   #current:
@@ -499,6 +606,7 @@ export class RunCredential {
         ceiling: this.#firstGranted ?? this.#ceiling,
         scope: "repository",
         nowMs: this.#clock.now(),
+        repositoryId: this.#repositoryId,
       });
       verifyRunToken(readMinted, {
         repository: this.#repository,
@@ -539,6 +647,9 @@ export class RunCredential {
         read: { token: read.token, expiresAt: read.expiresAt },
       };
       this.#firstGranted ??= { ...write.permissions };
+      // A refresh must reach the same repository, not a repository later created
+      // or renamed into the same name, so the first token's ID is kept.
+      this.#repositoryId ??= write.repositoryIds?.[0];
       this.#firstGrantedRead ??= { ...read.permissions };
       this.#issued.push(write.token, read.token);
       this.#clearRemoval();
@@ -926,6 +1037,9 @@ export function productionRunTokenMinter(cfg: {
       expiresAt: minted.expiresAt,
       permissions: minted.permissions,
       repositories: minted.repositories,
+      ...(minted.repositoryIds === undefined
+        ? {}
+        : { repositoryIds: minted.repositoryIds }),
     };
   };
 }
@@ -959,6 +1073,9 @@ export function productionRunReadTokenMinter(cfg: {
       expiresAt: minted.expiresAt,
       permissions: minted.permissions,
       repositories: minted.repositories,
+      ...(minted.repositoryIds === undefined
+        ? {}
+        : { repositoryIds: minted.repositoryIds }),
     };
   };
 }
@@ -1066,11 +1183,15 @@ function mintFailedReason(repository: string, err: unknown): string {
  * carries `GH_TOKEN` (the write token) and the token-file variable;
  * `GITHUB_TOKEN` is overwritten only when `baseEnv` already has it, so no
  * unscoped value is left beside the scoped one. `stop()` stops the credential
- * and removes its directory.
+ * and removes its directory. The write token's ceiling follows the run's role
+ * (`input.phase`, via {@link agentWriteCeilingForPhase}), for both the mint and
+ * the verification of what GitHub granted.
  */
 export async function provisionAgentGhCredential(input: {
   baseEnv: Record<string, string>;
   repository: string | undefined;
+  /** The runner phase; it selects the write-token ceiling via agentWriteCeilingForPhase. */
+  phase: string | undefined;
   appConfig: {
     appId?: string;
     installationId?: string;
@@ -1102,16 +1223,18 @@ export async function provisionAgentGhCredential(input: {
     installationId: appConfig.installationId,
     privateKeyPath: appConfig.privateKeyPath,
   };
+  const ceiling = agentWriteCeilingForPhase(input.phase);
   const mintWrite = input.deps?.mintWrite ?? productionRunTokenMinter({
     ...common,
     repository,
+    ceiling,
   });
   const mintRead = input.deps?.mintRead ?? productionRunReadTokenMinter(common);
   const revoke = input.deps?.revoke ?? revokeInstallationToken;
 
   let credential: RunCredential;
   try {
-    credential = await startRunCredential({ dir, repository }, {
+    credential = await startRunCredential({ dir, repository, ceiling }, {
       mintWrite,
       mintRead,
       revoke,

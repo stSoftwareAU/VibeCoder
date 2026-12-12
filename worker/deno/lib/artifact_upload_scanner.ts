@@ -57,6 +57,7 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
+import { unquote } from "./secret_exposure_text.ts";
 import {
   selectLiveSteps,
   type WorkflowFile,
@@ -145,12 +146,12 @@ export interface ScanArtifactUploadsOptions {
 const MEDIUM_EMOJI = "🟠";
 const LOW_EMOJI = "🟢";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 /** Slugify a path fragment into `[a-z0-9-]` for the stable id. */
-function slugify(value: string): string {
+export function slugify(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
@@ -158,20 +159,10 @@ function slugify(value: string): string {
 }
 
 /** Strip directory and extension from a workflow path → bare basename. */
-function workflowBasename(path: string): string {
+export function workflowBasename(path: string): string {
   const base = path.slice(path.lastIndexOf("/") + 1);
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(0, dot) : base;
-}
-
-/** Strip surrounding single/double quotes from a trimmed scalar. */
-function unquote(value: string): string {
-  const v = value.trim();
-  const q = v[0];
-  if ((q === '"' || q === "'") && v.endsWith(q) && v.length >= 2) {
-    return v.slice(1, -1);
-  }
-  return v;
 }
 
 /**
@@ -207,13 +198,13 @@ export function isBroadArtifactPath(value: unknown): boolean {
 }
 
 /** Is this step a `uses: actions/upload-artifact` step (any ref)? */
-function isUploadArtifactStep(step: Record<string, unknown>): boolean {
+export function isUploadArtifactStep(step: Record<string, unknown>): boolean {
   const uses = step["uses"];
   return typeof uses === "string" && UPLOAD_ARTIFACT_USES.test(uses.trim());
 }
 
 /** Extract the `with.path` value of an upload step (may be undefined). */
-function uploadPathValue(step: Record<string, unknown>): unknown {
+export function uploadPathValue(step: Record<string, unknown>): unknown {
   const withBlock = step["with"];
   if (!isRecord(withBlock)) return undefined;
   return withBlock["path"];

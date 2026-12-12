@@ -500,6 +500,17 @@ const CARGO_AUDIT_RESULT_JQ =
 const REVIEW_INTERVAL_SECONDS = DEFAULT_REVIEW_INTERVAL_HOURS * 3600;
 
 /**
+ * The ecosystem's own tracking-marker reader, exactly as it is rendered in the
+ * template's jq (for example `vibe-advisory-track key=\"(?<key>npm:`). The
+ * `track` job reads only its own ecosystem's markers, so this is also the
+ * detection pattern that tells an older audit workflow from the current one.
+ */
+function advisoryTrackingReader(ecosystem: string): string {
+  const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
+  return `vibe-advisory-track key=\\"(?<key>${escapedEcosystem}:`;
+}
+
+/**
  * The single owner of tracking-issue reconciliation for the fleet audit
  * templates (Issue #5717). It runs in a step that has already set `issue()`,
  * `today` and a JSON array `$groups`, one element per advisory and dependency:
@@ -516,7 +527,6 @@ function advisoryTrackingIssues(
   ecosystem: string,
   promoteComment: string,
 ): string {
-  const escapedEcosystem = ecosystem.replaceAll(".", "\\\\.");
   return `          issues="$(issue list --state open --limit 1000 --json number,body,author)"
           if [ "$(printf '%s' "$issues" | jq 'length')" -ge 1000 ]; then
             echo "::error::too many open issues to find the tracking issues; no tracking issue was changed" >&2
@@ -531,7 +541,9 @@ function advisoryTrackingIssues(
                 or .author.login == "github-actions")
               | . as $i
               | ($i.body | split("\\n")[0] | rtrimstr("\\r")
-                | capture("^<!-- vibe-advisory-track key=\\"(?<key>${escapedEcosystem}:[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
+                | capture("^<!-- ${
+    advisoryTrackingReader(ecosystem)
+  }[^\\"]{0,200})\\" aliases=\\"(?<aliases>[^\\"]{0,200})\\" state=\\"(?<state>[^\\"]{0,200})\\" first-seen=\\"(?<first>[^\\"]{0,200})\\" recheck=\\"[^\\"]{0,200}\\" -->$")) as $m
               | {number: $i.number, body: $i.body, key: $m.key,
                   aliases: ($m.aliases | split(",")), state: $m.state,
                   first: $m.first,
@@ -608,18 +620,25 @@ function advisoryTrackingIssues(
           fi`;
 }
 
+// An older audit workflow without the template's tracking job is PARTIAL, so
+// workflow sync offers the current template (Issue #5717). The pattern is the
+// ecosystem's own marker reader in the rendered jq (advisoryTrackingReader),
+// not the explanatory YAML comment, so one ecosystem's template never
+// satisfies the other spec's tracking group.
+const ADVISORY_TRACKING_CAPABILITY =
+  "Deduplicated advisory tracking issues (the template's `track` job)";
+
 const cargoAudit: WorkflowSpec = {
   id: "cargo-audit",
   name: "Cargo Security Audit",
   appliesTo: ["Rust"],
   rootProjectMarkers: ["Cargo.toml"],
   triggers: ["pull_request", "schedule"],
-  detectionPatternGroups: [[
-    "cargo audit",
-    "cargo-audit",
-    "rustsec/audit-check",
-  ]],
-  capabilities: ["Cargo security audit"],
+  detectionPatternGroups: [
+    ["cargo audit", "cargo-audit", "rustsec/audit-check"],
+    [advisoryTrackingReader("crates.io")],
+  ],
+  capabilities: ["Cargo security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "cargo-audit.yml",
   category: "security",
   template: `name: Cargo Audit
@@ -658,17 +677,16 @@ ${CHECKOUT_NO_CREDENTIALS}
           toolchain: stable
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
-      # not already have, at every severity: a new advisory, package version,
-      # install location, production or development scope, dependency path, or
-      # package npm reports as exposed through a vulnerable dependency.
+      # not already have, at every severity: a new advisory, crate version,
+      # crate source, or dependency edge on a path to a vulnerable crate.
       # Exposure unchanged from the base, or reduced, passes as existing
       # exposure, and a failed or unreadable scan fails (Issue #5717).
-      # A scheduled run runs plain npm audit at high severity, as before.
-      # Exposure is keyed per finding by GHSA id, package, the version the
-      # lockfile records, the install location npm reports, the scope (prod or
-      # dev, from the lockfile) and each dependent that resolves to that
-      # location, so promoting a vulnerable package from development to
-      # production, or adding a dependent of an installed one, is new exposure.
+      # A scheduled run, or a repository with no committed Cargo.lock, runs
+      # plain cargo audit and reports every finding.
+      # Exposure is keyed per finding by advisory id, crate, the version and
+      # source the lockfile records, and each dependency edge on a path to the
+      # crate, so adding a new path to an already-vulnerable crate is new
+      # exposure.
       - name: Audit dependencies
         env:
           EVENT_NAME: \${{ github.event_name }}
@@ -1288,8 +1306,11 @@ const npmAudit: WorkflowSpec = {
   appliesTo: ["Node", "React/Web"],
   rootProjectMarkers: ["package.json"],
   triggers: ["pull_request", "schedule"],
-  detectionPatternGroups: [["npm audit", "npm-audit", "audit-ci"]],
-  capabilities: ["NPM security audit"],
+  detectionPatternGroups: [
+    ["npm audit", "npm-audit", "audit-ci"],
+    [advisoryTrackingReader("npm")],
+  ],
+  capabilities: ["NPM security audit", ADVISORY_TRACKING_CAPABILITY],
   suggestedFilename: "npm-audit.yml",
   category: "security",
   template: `name: NPM Audit

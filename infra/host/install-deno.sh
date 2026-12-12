@@ -16,10 +16,10 @@
 #   https://github.com/denoland/deno/releases/download/v<version>/deno-<arch>-unknown-linux-gnu.zip.sha256sum
 set -euo pipefail
 
-DENO_VERSION="2.9.8"
+DENO_VERSION="2.9.9"
 # SHA-256 of deno-<arch>-unknown-linux-gnu.zip, from the release's .sha256sum files.
-DENO_SHA256_X86_64="e890975bc2549807bbcc0b584ffafda72cc7c93349dd99c80483dd784f6c4609"
-DENO_SHA256_AARCH64="d49596c20b9788cf8f5d8ddf644103d4bde56ed239753f0bdb92ba9361d51905"
+DENO_SHA256_X86_64="96d071a7efe3104f3aab665ea4cfd7be8268a9b0e1ecdb4648b0108da91dd909"
+DENO_SHA256_AARCH64="038787cef2029b4c8260abfea17bbfd7b7af2d62e023d4d629d0006848c36df1"
 
 # Overridable for a mirror; the checksum check is what authenticates the bytes.
 DENO_RELEASE_BASE_URL="${DENO_RELEASE_BASE_URL:-https://github.com/denoland/deno/releases/download}"
