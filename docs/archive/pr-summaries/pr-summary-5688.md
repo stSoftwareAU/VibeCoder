@@ -13,9 +13,16 @@ line 1 is now read with that missing context in mind. Closes #5688.
 
 ### Intent and Rationale
 
-- A `*/` that closes no `/*` in view proves the hunk began inside a comment (a
-  stray closer is not valid code). In that case the text up to it is masked as
-  comment, so the result matches the same prose with its `/**` in view.
+- A `*/` that closes no `/*` in view is taken as proof that the hunk began
+  inside a comment only when every line up to it reads as a `* …` comment line
+  (or the closer is bare). In that case the text up to it is masked as comment,
+  so the result matches the same prose with its `/**` in view.
+- A stray closer alone is not proof. `maskSource` leaves a `*/` in code it
+  misreads: a regex literal after a keyword (`return /^\s*/.test(s);`) or a
+  nested Rust block comment. When any line up to the closer is code, the hunk is
+  masked as code and every verdict up to the closer's line becomes a `comment`
+  note. A real empty test there is never dropped silently; the reviewer judges
+  it, and a `missing` verdict blocks.
 - When the hunk opens on a `* …` line and no closer is in view, the scan cannot
   tell comment from code. A verdict there becomes a `comment` checklist note
   instead of a finding. This is the uncertainty path the issue asks for: the
@@ -26,10 +33,11 @@ line 1 is now read with that missing context in mind. Closes #5688.
 - The comment reading applies only to hunks that lack the start of the file
   (`!isNew` and a first line after line 1). New files and hunks from line 1 are
   masked as before.
-- The "unplaceable" region runs from the hunk's first line to the first raw
-  `*/`, or to the end of the hunk when there is none. Code after that closer is
-  still judged as before. `add` and `note` route any verdict on a line in that
-  region to a `comment` note.
+- The "unplaceable" region runs from the hunk's first line to the stray closer's
+  line (uncorroborated closer), or to the first raw `*/`, or the end of the hunk
+  when there is none (a `* …` first line with no stray closer). Code after that
+  closer is still judged as before. `add` and `note` route any verdict on a line
+  in that region to a `comment` note.
 - `DummyTestNote.kind` gains `comment`, with its own checklist text and a
   preamble clause. The `unseen` text ("asserts nothing the diff shows") would be
   false for a line that may not be a test at all.
@@ -62,7 +70,9 @@ flowchart TD
     H[hunk text] --> S{file start in view?}
     S -- yes --> C[mask as code]
     S -- no --> X{stray */ in view?}
-    X -- yes --> M[mask up to it as comment]
+    X -- yes --> K{every line up to it ' * ...'?}
+    K -- yes --> M[mask up to it as comment]
+    K -- no --> V[mask as code; verdicts up to the closer become 'comment' notes]
     X -- no --> P{first line ' * ...'?}
     P -- no --> C
     P -- yes --> U[mask as code; verdicts up to first */ become 'comment' notes]
@@ -70,8 +80,7 @@ flowchart TD
 
 ## Test Plan
 
-- Added `worker/deno/tests/dummy_test_scan_comment_5688_test.ts` with seven
-  cases:
+- Added `worker/deno/tests/dummy_test_scan_comment_5688_test.ts` with ten cases:
   - (a) The PR #5687 hunk shape gives no finding and no note.
   - (b) Control: the same prose as a complete comment gives nothing.
   - (c) A hunk that opens on comment prose with no closer gives one `comment`
@@ -84,19 +93,35 @@ flowchart TD
     note for the prose and a finding for the test.
   - (g) A Rust hunk that starts inside a comment refuses only the real
     `#[test] fn empty() {}`.
+  - (h) An empty `Deno.test` followed by `return /^\s*/.test(s);` in an edited
+    hunk gives a `comment` note for the test (the pre-PR verifier's
+    counter-example).
+  - (i) A Rust `#[test] fn empty() {}` followed by a nested block comment gives
+    a `comment` note for the test.
+  - (j) Code after an uncorroborated stray closer is still judged: the empty
+    test after it is refused, the asserting test accepted.
 - Red against the unfixed code, observed: (a) reported
   `repo_settings_harden_test.ts:7 no-assertion`, (c) reported
   `:11 no-assertion`, and (f) reported `:8` as well as `:10`
   (`3 failed | 4 passed`). (b), (d), (e) and (g) are guards and pass on base.
+- (h) and (i) were red against the previous head (59b02f387), observed: both
+  failed with no finding and no note, the silent drop the verifier reported
+  (`2 failed | 8 passed`). On base they give a `no-assertion` finding; at the
+  head they give a `comment` note. (j) is a guard and passes on both.
 - After the fix, `deno test -A` passed on the new file,
   `tests/dummy_test_scan_5016_test.ts`,
   `tests/dummy_test_scan_growth_5236_test.ts` and
-  `tests/dummy_test_scan_wiring_5016_test.ts` (85 passed, 0 failed). No existing
+  `tests/dummy_test_scan_wiring_5016_test.ts` (88 passed, 0 failed). No existing
   test was edited.
-- `./quality.sh < /dev/null` was run on the committed fix (fd01f8db9);
-  afterwards only a one-line `SIMPLE-ON-PURPOSE` comment was added (fmt, lint
-  and the new test re-run and passed). Result: PASSED (config integration and
-  checkov skipped by the gate itself).
+- `./quality.sh < /dev/null` was run on the committed fix (fd01f8db9) and PASSED
+  (config integration and checkov skipped by the gate itself). After the
+  verifier's finding, the corroboration check was added; `deno fmt`,
+  `deno lint`, `deno check` and the four dummy-test-scan test files were re-run
+  and passed. The worker re-runs the full gate.
+- Callers: `gate.ts` and `pre_pr_verifier.ts` both pass the scan's notes to
+  `dummyTestNotesReview`, which renders a `comment` note as a checklist item
+  with no change to either caller. In the verifier's counter-examples they now
+  receive a note where the previous head returned nothing.
 - Docs updated to match: the `CODING-STANDARDS.md` dummy-test scan bullets,
   `docs/review-checklists.md` "Dummy-test scan checks", and
   `.claude/skills/review-fleet-prs/SKILL.md`, which lists what the scan puts in

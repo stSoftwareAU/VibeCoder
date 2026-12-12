@@ -296,12 +296,16 @@ function strayCloser(masked: string): number {
  * A hunk's text masked as {@link maskSource} does, for a hunk that may begin
  * inside a block comment opened above it (Issue #5688). With the file's first
  * line in view the text is masked as it stands. A block-comment closer that
- * closes no opener in view shows the hunk began inside a comment, so the text
- * up to it is masked as comment. A hunk whose first non-blank line reads as a
- * comment line (` * …`) with no such closer cannot be placed: it is masked
- * as code, and `unsure` is the last line index the comment could reach, so
- * the scan's verdicts up to it become notes. `unsure` is -1 when the reading
- * is certain.
+ * closes no opener in view, where every line up to it reads as a comment line
+ * (` * …`, or a bare closer), shows the hunk began inside a comment, so the
+ * text up to it is masked as comment. A stray closer on any other line is not
+ * proof: {@link maskSource} leaves one in code it misreads (a regex literal
+ * after a keyword, a nested Rust comment), so the text is masked as code and
+ * `unsure` reaches the closer's line. A hunk whose first non-blank line reads
+ * as a comment line with no stray closer cannot be placed either: it is masked
+ * as code, and `unsure` reaches the first raw closer, or the end. `unsure` is
+ * the last line index the comment could reach, so the scan's verdicts up to it
+ * become notes; it is -1 when the reading is certain.
  */
 function maskHunk(
   text: string,
@@ -310,15 +314,21 @@ function maskHunk(
 ): { masked: string; unsure: number } {
   const asCode = maskSource(text, lang);
   if (fromStart) return { masked: asCode, unsure: -1 };
-  if (strayCloser(asCode) >= 0) {
-    return { masked: maskSource("/*" + text, lang).slice(2), unsure: -1 };
+  const lineOf = (at: number) => text.slice(0, at).split("\n").length - 1;
+  const stray = strayCloser(asCode);
+  if (stray >= 0) {
+    const prose = text.slice(0, stray).split("\n")
+      .every((l) => l.trim() === "" || l.trim().startsWith("*"));
+    if (prose) {
+      return { masked: maskSource("/*" + text, lang).slice(2), unsure: -1 };
+    }
+    return { masked: asCode, unsure: lineOf(stray) };
   }
   // SIMPLE-ON-PURPOSE: only a " * " first line marks an unplaceable comment — upgrade when a starless comment opened above a hunk yields a false finding
   const first = text.split("\n").find((l) => l.trim() !== "") ?? "";
   if (!/^\s*\*/.test(first)) return { masked: asCode, unsure: -1 };
   const close = text.indexOf("*/");
-  const end = close < 0 ? text.length : close;
-  return { masked: asCode, unsure: text.slice(0, end).split("\n").length - 1 };
+  return { masked: asCode, unsure: lineOf(close < 0 ? text.length : close) };
 }
 
 /**

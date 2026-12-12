@@ -126,3 +126,40 @@ Deno.test("a Rust hunk that begins inside a block comment reads the prose as com
   assertEquals(found(scan), ["src/lib.rs:14 no-assertion"]);
   assertEquals(noted(scan), []);
 });
+
+Deno.test("a stray closer from a regex after `return` keeps the empty test before it as a note, never dropped (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -30,1 +30,5 @@", [
+    " const x = 1;",
+    '+Deno.test("empty", () => {});',
+    "+function blank(s: string) {",
+    "+  return /^\\s*/.test(s);",
+    "+}",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), [`${TS_PATH}:31 comment`]);
+});
+
+Deno.test("a stray closer from a nested Rust comment keeps the empty test before it as a note, never dropped (Issue #5688)", () => {
+  const diff = edited("src/lib.rs", "@@ -10,1 +10,4 @@", [
+    " use crate::add;",
+    "+#[test]",
+    "+fn empty() {}",
+    "+/* outer /* inner */ still comment */",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), ["src/lib.rs:12 comment"]);
+});
+
+Deno.test("code after a stray closer that is not proof of a comment is still judged (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -40,1 +40,4 @@", [
+    " const x = 1;",
+    "+const blank = (s: string) => { return /^\\s*/.test(s); };",
+    '+Deno.test("empty", () => {});',
+    '+Deno.test("adds", () => { assertEquals(add(1, 2), 3); });',
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:42 no-assertion`]);
+  assertEquals(noted(scan), []);
+});

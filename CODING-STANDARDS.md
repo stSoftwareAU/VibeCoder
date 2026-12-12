@@ -637,10 +637,11 @@ Deno/TypeScript (`Deno.test`, and `it` / `test` in test files):
   (not another registration's, nor an unused one), with the helper's own
   assertions counted.
 - a hunk of an edited file that begins inside a block comment opened above it is
-  read as comment up to the `*/` that closes it (Issue #5688), so comment prose
-  is never judged as a test; a hunk that opens on a ` * …` comment line with
-  no closer in view cannot be placed, and what the scan would report there is a
-  checklist item instead of a finding.
+  read as comment up to the `*/` that closes it when every line up to that
+  closer reads as a ` * …` comment line (Issue #5688), so comment prose is never
+  judged as a test. A hunk that opens on a ` * …` line with no closer in view,
+  or whose stray `*/` follows a line of code, cannot be placed: what the scan
+  would report up to that closer is a checklist item instead of a finding.
 
 The scan sees only the diff. Everything else in this section is the
 reviewer's to judge.
