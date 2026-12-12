@@ -636,6 +636,11 @@ Deno/TypeScript (`Deno.test`, and `it` / `test` in test files):
   of that helper, on only the callback arguments that registration invokes
   (not another registration's, nor an unused one), with the helper's own
   assertions counted.
+- a hunk of an edited file that begins inside a block comment opened above it is
+  read as comment up to the `*/` that closes it (Issue #5688), so comment prose
+  is never judged as a test; a hunk that opens on a ` * …` comment line with
+  no closer in view cannot be placed, and what the scan would report there is a
+  checklist item instead of a finding.
 
 The scan sees only the diff. Everything else in this section is the
 reviewer's to judge.

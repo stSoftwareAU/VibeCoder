@@ -1,0 +1,128 @@
+/** Tests for hunks that begin inside a block comment in the dummy-test scan (Issue #5688). */
+
+import { assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  dummyTestNotesReview,
+  scanDummyTests,
+} from "../lib/dummy_test_scan.ts";
+
+const TS_PATH = "worker/deno/tests/repo_settings_harden_test.ts";
+
+/**
+ * An edited file's diff: the `diff --git`, `---` and `+++` lines, the hunk
+ * header, then each line as given, already prefixed by `+`, ` ` or `-`.
+ */
+function edited(path: string, header: string, lines: string[]): string {
+  return [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    header,
+    ...lines,
+  ].join("\n");
+}
+
+/** Each finding as `file:line rule`, so a test pins exactly what the scan reports. */
+function found(scan: ReturnType<typeof scanDummyTests>): string[] {
+  return scan.findings.map((f) => `${f.file}:${f.line} ${f.rule}`);
+}
+
+/** Each note as `file:line kind`, so a test pins exactly what the scan reports. */
+function noted(scan: ReturnType<typeof scanDummyTests>): string[] {
+  return scan.notes.map((n) => `${n.file}:${n.line} ${n.kind}`);
+}
+
+Deno.test("the PR #5687 shape: prose from a hunk that begins inside a comment is not a test (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -4,8 +4,10 @@", [
+    " * surfaces, plans and runs the tests.",
+    " * in the same way, and reports each one.",
+    " * the tests it reads in each hunk.",
+    "-  * reviewers, as before.",
+    "-  * the old wording of the rule.",
+    "+ * itself, whose own ruleset requires it (Issue #5676): the fleet reviewer",
+    "+ * and the verifier apply the same rules to every diff.",
+    "+ *",
+    "+ * Checked before any finding is raised.",
+    " *",
+    " * Uses Australian English throughout (behaviour, colour, organisation, etc.).",
+    " */",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), []);
+});
+
+Deno.test("control: the same prose as a complete comment, with its opening in view, is neither a finding nor a note (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -2,0 +3,6 @@", [
+    "+/**",
+    "+ * surfaces, plans and runs the tests.",
+    "+ * itself, whose own ruleset requires it (Issue #5676): the fleet reviewer",
+    "+ *",
+    "+ * Uses Australian English throughout (behaviour, colour, organisation, etc.).",
+    "+ */",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), []);
+});
+
+Deno.test("a hunk starting in comment prose with no closer is a comment note, not a finding (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -10,2 +10,3 @@", [
+    " * surfaces, plans and runs the tests.",
+    "+ * itself, whose own ruleset requires it (Issue #5676): the fleet reviewer",
+    " * and the verifier apply the same rules.",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), []);
+  assertEquals(noted(scan), [`${TS_PATH}:11 comment`]);
+  const item = dummyTestNotesReview(scan).state.expected[0]!.item;
+  assertStringIncludes(item, "block comment");
+});
+
+Deno.test("a stray closer then real code: only the code's empty test is refused (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -20,3 +20,5 @@", [
+    " * prose it (x) mentions a test.",
+    " * and it (y) names another.",
+    " */",
+    '+Deno.test("empty", () => {});',
+    '+Deno.test("adds", () => { assertEquals(add(1, 2), 3); });',
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:23 no-assertion`]);
+  assertEquals(noted(scan), []);
+});
+
+Deno.test("an edited hunk that starts in code still refuses a dummy test on its line (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -5,1 +5,2 @@", [
+    ' import { add } from "../lib/add.ts";',
+    '+Deno.test("empty", () => {});',
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:6 no-assertion`]);
+  assertEquals(noted(scan), []);
+});
+
+Deno.test("an unplaceable comment region is a note and the code after its closer is still judged (Issue #5688)", () => {
+  const diff = edited(TS_PATH, "@@ -7,0 +8,3 @@", [
+    "+ * prose that requires it (Issue #1)",
+    "+/** doc */",
+    '+Deno.test("empty", () => {});',
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), [`${TS_PATH}:10 no-assertion`]);
+  assertEquals(noted(scan), [`${TS_PATH}:8 comment`]);
+});
+
+Deno.test("a Rust hunk that begins inside a block comment reads the prose as comment (Issue #5688)", () => {
+  const diff = edited("src/lib.rs", "@@ -10,3 +10,6 @@", [
+    " * #[test] fn x() {}",
+    " * the note explains the fixture.",
+    " */",
+    "+#[test]",
+    "+fn empty() {}",
+    "+",
+  ]);
+  const scan = scanDummyTests(diff);
+  assertEquals(found(scan), ["src/lib.rs:14 no-assertion"]);
+  assertEquals(noted(scan), []);
+});
