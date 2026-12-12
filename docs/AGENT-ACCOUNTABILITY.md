@@ -818,22 +818,26 @@ prod?"* — and the answer must be no.
   branch without your review"*). A trusted human merges the PR; the
   worker has no auto-merge path on the default branch.
   - Default-branch protection for the agent's write token (Issue #5879):
-    the per-run write token carries `contents: write`, so GitHub, not the
-    worker, keeps it off the default branch. Where the default branch has
-    a `pull_request` rule, GitHub refuses a direct push and the change
-    lands only through a pull request (from GitHub's documentation of the
-    rule; not verified live). `repo-settings-harden` adds that rule, with
-    one approving review, to a PR-only default branch (GHA-PERM-004,
-    Issue #2680), the Actions audit reports a default branch without one,
-    and VibeCoder's committed `infra/rulesets/main.json` carries one with
-    no bypass actors. No agent role ceiling in
+    the issue-role write token carries `contents: write`, so GitHub, not
+    the worker, keeps it off the default branch. Where the default branch
+    has a `pull_request` rule, GitHub refuses a direct push and the
+    change lands only through a pull request (from GitHub's documentation
+    of the rule; not verified live). `repo-settings-harden` adds that
+    rule, with one approving review, to a PR-only default branch
+    (GHA-PERM-004, Issue #2680), the Actions audit reports a default
+    branch without one, and VibeCoder's committed
+    `infra/rulesets/main.json` carries a `pull_request` rule with no
+    bypass actors. No agent role ceiling in
     [`agent_run_credential.ts`](../worker/deno/lib/agent_run_credential.ts)
     grants `administration`. Not covered: `repo-settings-harden` is an
     operator command that needs an admin token and skips a branch that
     takes direct pushes or has opted out, and the worker does not check
     the branch's rules before launch, so on such a branch, or in a
     repository it has not been run on, the write token can push to the
-    default branch directly.
+    default branch directly; neither `repo-settings-harden` nor the audit
+    checks a ruleset's bypass actors, so where one lets the GitHub App
+    bypass the rule, the write token can push to the default branch
+    directly too.
 - **Operational labels are human-only.** Every workflow-changing label
   (`planning`, `work-on`, `top-priority`, `low-priority`,
   `needs-revision`, `best-model`, `question`) must be applied by a

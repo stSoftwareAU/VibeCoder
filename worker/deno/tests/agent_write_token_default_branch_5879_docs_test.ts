@@ -1,8 +1,9 @@
 /**
  * Issue #5879 — docs/AGENT-ACCOUNTABILITY.md (Rule of Two section) and the R11
- * row of docs/THREAT-MODEL.md promise that GitHub's `pull_request` rule, not
- * the worker, keeps the coding agent's per-run write token off the default
- * branch, and name the branches that rule leaves uncovered.
+ * row of docs/THREAT-MODEL.md (under its Residual risks section) promise that
+ * GitHub's `pull_request` rule, not the worker, keeps the coding agent's
+ * per-run write token off the default branch, and name the branches that rule
+ * leaves uncovered.
  *
  * Only prose holds that promise: the worker does not check the branch's rules
  * before launch. The pins below fail if the text is dropped or reworded; the
@@ -11,13 +12,14 @@
  * ceiling gains `administration` or loses `contents: write`).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals } from "@std/assert";
 import {
   assertPins,
+  excerpt,
   flat,
-  flatWholeFile,
   readRepoDoc,
   section,
+  splitSection,
   withoutSection,
 } from "./support/markdown_docs.ts";
 import {
@@ -34,6 +36,7 @@ Deno.test("the Rule of Two section and R11 record that GitHub's pull_request rul
 
   assertPins(body, [
     "Default-branch protection for the agent's write token",
+    "the issue-role write token carries `contents: write`",
     "GitHub, not the worker, keeps it off the default branch",
     "not verified live",
     "GHA-PERM-004",
@@ -41,6 +44,7 @@ Deno.test("the Rule of Two section and R11 record that GitHub's pull_request rul
     "grants `administration`",
     "does not check the branch's rules before launch",
     "can push to the default branch directly",
+    "nor the audit checks a ruleset's bypass actors",
   ]);
 
   // Negative control: the record lives only in the Rule of Two section.
@@ -53,26 +57,31 @@ Deno.test("the Rule of Two section and R11 record that GitHub's pull_request rul
 
   // R11: the risk text is the second cell of the single R11 table row.
   const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
-  const rows = threatModel.split("\n").filter((line) =>
+  const residual = section(threatModel, "Residual risks");
+  const rows = residual.split("\n").filter((line) =>
     line.startsWith("| **R11** |")
   );
   assertEquals(rows.length, 1, "expected exactly one R11 row");
-  const cells = (rows[0] ?? "").split(" | ");
+  const row = rows[0] ?? "";
+  const rowStart = residual.indexOf(row);
+  const cells = splitSection(
+    excerpt(residual, rowStart, rowStart + row.length),
+    " | ",
+  );
   assert(cells.length >= 3, "the R11 row does not have id, risk and status");
-  const risk = flatWholeFile(cells[1] ?? "");
-  for (
-    const phrase of [
-      "Default-branch writes",
-      "GitHub, not the worker, decides whether it can push to the default branch",
-      "not verified live",
-      "GHA-PERM-004",
-      "`infra/rulesets/main.json`",
-      "does not check the branch's rules before launch",
-      "can push to the default branch directly",
-    ]
-  ) {
-    assertStringIncludes(risk, phrase, `R11 risk cell is missing "${phrase}"`);
-  }
+  const risk = cells[1];
+  assert(risk !== undefined, "the R11 row has no risk cell");
+  assertPins(risk, [
+    "Default-branch writes",
+    "the issue-role write token carries `contents: write`",
+    "GitHub, not the worker, decides whether it can push to the default branch",
+    "not verified live",
+    "GHA-PERM-004",
+    "`infra/rulesets/main.json`",
+    "does not check the branch's rules before launch",
+    "can push to the default branch directly",
+    "nor the audit checks a ruleset's bypass actors",
+  ]);
 });
 
 Deno.test("the facts the default-branch record cites hold: VibeCoder's committed ruleset requires a pull request with no bypass actors, and no agent token ceiling grants administration (Issue #5879)", async () => {
