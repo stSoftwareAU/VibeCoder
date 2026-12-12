@@ -35,6 +35,15 @@ interface FakePr {
   sha: string;
   /** Base advances that had already happened when CI was read for this head. */
   gatedAtAdvance: number;
+  /** The head GitHub holds now; defaults to `sha` (a repair push moves it). */
+  current?: string;
+}
+
+interface FakeFile {
+  filename: string;
+  status?: string;
+  sha: string;
+  previous_filename?: string | null;
 }
 
 interface FakeRepo {
@@ -46,6 +55,16 @@ interface FakeRepo {
   calls: string[][];
   /** Overrides the compare answer (to model unreadable evidence). */
   compareOverride?: () => Promise<string>;
+  /** PR change (files against the base tip) per commit, for carry-over. */
+  commitFiles: Record<string, FakeFile[]>;
+  /** Base commit each PR commit branched from or last merged. */
+  commitMergeBase: Record<string, string>;
+  /** Base history, oldest first: files each base commit touched. */
+  baseHistory: { id: string; files: string[] }[];
+  /** Compare reads that were not the behind_by freshness read. */
+  carryOverCalls: string[];
+  /** Makes carry-over compare reads throw. */
+  carryOverError?: string;
   /** Makes the merge call throw. */
   mergeError?: string;
   gh: (args: string[]) => Promise<string>;
@@ -56,6 +75,10 @@ function createRepo(prs: FakePr[]): FakeRepo {
     prs,
     baseAdvances: 0,
     compareCalls: [],
+    commitFiles: {},
+    commitMergeBase: {},
+    baseHistory: [],
+    carryOverCalls: [],
     mergeCalls: [],
     calls: [],
     gh: (args) => {
@@ -66,6 +89,44 @@ function createRepo(prs: FakePr[]): FakeRepo {
         return Promise.resolve(pr?.base ?? "");
       }
       if (joined.includes("default_branch")) return Promise.resolve("main");
+      if (
+        args[0] === "api" && args[1]?.includes("/compare/") &&
+        args[3]?.includes("merge_base_commit")
+      ) {
+        repo.carryOverCalls.push(args[1]);
+        if (repo.carryOverError) {
+          return Promise.reject(new Error(repo.carryOverError));
+        }
+        const [left, right] = args[1].split("/compare/")[1]!.split("...");
+        const baseIds = repo.baseHistory.map((c) => c.id);
+        if (baseIds.includes(left!)) {
+          // Base commits taken in between: (left, right].
+          const from = baseIds.indexOf(left!);
+          const to = baseIds.indexOf(right!);
+          const files = repo.baseHistory.slice(from + 1, to + 1)
+            .flatMap((c) => c.files).map((filename) => ({
+              filename,
+              status: "modified",
+              sha: "x",
+              previous_filename: null,
+            }));
+          return Promise.resolve(
+            JSON.stringify({ mb: left, files, n: files.length }),
+          );
+        }
+        const files = repo.commitFiles[right!];
+        const mb = repo.commitMergeBase[right!];
+        if (!files || !mb) return Promise.reject(new Error("HTTP 404"));
+        const shaped = files.map((f) => ({
+          filename: f.filename,
+          status: f.status ?? "modified",
+          sha: f.sha,
+          previous_filename: f.previous_filename ?? null,
+        }));
+        return Promise.resolve(
+          JSON.stringify({ mb, files: shaped, n: shaped.length }),
+        );
+      }
       if (args[0] === "api" && args[1]?.includes("/compare/")) {
         repo.compareCalls.push(args[1]);
         if (repo.compareOverride) return repo.compareOverride();
@@ -77,6 +138,12 @@ function createRepo(prs: FakePr[]): FakeRepo {
       if (args[0] === "pr" && args[1] === "merge") {
         repo.mergeCalls.push(args);
         if (repo.mergeError) return Promise.reject(new Error(repo.mergeError));
+        // GitHub refuses a pinned merge when the head is no longer the pin.
+        const pr = repo.prs.find((p) => String(p.number) === args[2]);
+        const pin = args[args.indexOf("--match-head-commit") + 1];
+        if (pr && pin !== (pr.current ?? pr.sha)) {
+          return Promise.reject(new Error(HEAD_MOVED));
+        }
         // A merged PR becomes the new base tip.
         repo.baseAdvances++;
         return Promise.resolve("Merged");
@@ -212,19 +279,23 @@ Deno.test("freshness - a missing base name refuses the merge", async () => {
   assertEquals(repo.mergeCalls.length, 0);
 });
 
-Deno.test("freshness - stale check after repair: a moved head defers head_moved, merge pinned to the gated SHA", async () => {
+Deno.test("freshness - stale check after repair: a head that moved after the gate read defers head_moved with no merge", async () => {
   const repo = createRepo([plainPr(1, "a")]);
-  repo.mergeError = HEAD_MOVED;
+  // A repair push lands after the gate read the old head.
+  const baseGate = gateFor(repo);
+  const gate: PreMergeGateFn = async (...a) => {
+    const out = await baseGate(...a);
+    repo.prs[0]!.current = sha("9");
+    return out;
+  };
 
-  const result = await directMergePr(REPO, 1, repo.gh, gateFor(repo));
+  const result = await directMergePr(REPO, 1, repo.gh, gate);
 
   assertEquals(result, {
     ok: true,
     value: { merged: false, blocked: "head_moved" },
   });
   assertEquals(repo.mergeCalls.length, 1);
-  const argv = repo.mergeCalls[0] ?? [];
-  assertEquals(argv[argv.indexOf("--match-head-commit") + 1], sha("a"));
 });
 
 Deno.test("freshness - unchanged result merges with the policy's method", async () => {
@@ -310,6 +381,12 @@ Deno.test("freshness - stale review after repair: an approval of the old head no
     sha: newSha,
     gatedAtAdvance: 0,
   }]);
+  // The repair push changed one of the PR's files.
+  repo.baseHistory = [{ id: "b0", files: [] }];
+  repo.commitMergeBase[oldSha] = "b0";
+  repo.commitMergeBase[newSha] = "b0";
+  repo.commitFiles[oldSha] = [{ filename: "src/a.ts", sha: "blob1" }];
+  repo.commitFiles[newSha] = [{ filename: "src/a.ts", sha: "blob2" }];
   let reviews: PrReview[] = [
     {
       author: "human",
@@ -346,8 +423,6 @@ Deno.test("freshness - stale review after repair: an approval of the old head no
   const landed = await directMergePr(REPO, 4, repo.gh, gateFor(repo), options);
   assertEquals(landed, { ok: true, value: { merged: true } });
   assertEquals(repo.mergeCalls.length, 1);
-  const argv = repo.mergeCalls[0] ?? [];
-  assertEquals(argv[argv.indexOf("--match-head-commit") + 1], newSha);
 });
 
 /**
@@ -368,6 +443,10 @@ function createRollupGateRepo(state: {
     const joined = args.join(" ");
     if (args[0] === "pr" && args[1] === "merge") {
       mergeCalls.push(args);
+      // GitHub refuses a merge pinned to anything but the current head.
+      if (args[args.indexOf("--match-head-commit") + 1] !== state.headSha) {
+        return Promise.reject(new Error(HEAD_MOVED));
+      }
       return Promise.resolve("Merged");
     }
     if (joined.includes("default_branch")) return Promise.resolve("main");
@@ -500,6 +579,160 @@ Deno.test("freshness - rollup integration check on the combined head gates the r
   );
   assertEquals(merged, { ok: true, value: { merged: true } });
   assertEquals(passing.mergeCalls.length, 1);
-  const argv = passing.mergeCalls[0] ?? [];
-  assertEquals(argv[argv.indexOf("--match-head-commit") + 1], combined);
+});
+
+// ---------------------------------------------------------------------------
+// Approval carry-over across a base-sync push (Issue #5693)
+// ---------------------------------------------------------------------------
+
+const X = sha("1");
+const H = sha("2");
+
+/** A default-branch PR approved at X and now at head H, with a model. */
+function carryOverRepo(model: {
+  xFiles: FakeFile[];
+  hFiles: FakeFile[];
+  xBase?: string;
+  hBase?: string;
+  baseTouched?: string[];
+}) {
+  const repo = createRepo([{
+    number: 6,
+    base: "main",
+    head: "issue-6-thing",
+    sha: H,
+    gatedAtAdvance: 0,
+  }]);
+  repo.baseHistory = [
+    { id: "b0", files: [] },
+    { id: "b1", files: model.baseTouched ?? ["docs/other.md"] },
+  ];
+  repo.commitMergeBase[X] = model.xBase ?? "b0";
+  repo.commitMergeBase[H] = model.hBase ?? "b1";
+  repo.commitFiles[X] = model.xFiles;
+  repo.commitFiles[H] = model.hFiles;
+  return repo;
+}
+
+const approvedAt = (oid: string): PrReview[] => [{
+  author: "human",
+  state: "APPROVED",
+  submittedAt: "2026-12-12T10:00:00Z",
+  commitOid: oid,
+}];
+
+const carryOptions = (reviews: PrReview[]) => ({
+  approvedDefaultBranch: {
+    fleetAuthors: ["fleet-bot"],
+    fetchReviewsFn: () => Promise.resolve(reviews),
+  },
+  isBaseMergeQueuedFn: () => Promise.resolve(false),
+});
+
+const PR_FILES: FakeFile[] = [
+  { filename: "src/a.ts", sha: "blobA" },
+  { filename: "src/b.ts", sha: "blobB", status: "added" },
+];
+
+Deno.test("carry-over - a clean base sync keeps the approval (no new human review)", async () => {
+  const repo = carryOverRepo({ xFiles: PR_FILES, hFiles: PR_FILES });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, { ok: true, value: { merged: true } });
+  assertEquals(repo.mergeCalls.length, 1);
+});
+
+Deno.test("carry-over - a repair push that changed a PR file needs a fresh approval", async () => {
+  const repo = carryOverRepo({
+    xFiles: PR_FILES,
+    hFiles: [PR_FILES[0]!, { filename: "src/b.ts", sha: "blobB2" }],
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, {
+    ok: true,
+    value: { merged: false, blocked: "default_branch_unapproved" },
+  });
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - same blobs but the base movement touched a PR file needs a fresh approval", async () => {
+  const repo = carryOverRepo({
+    xFiles: PR_FILES,
+    hFiles: PR_FILES,
+    baseTouched: ["src/a.ts"],
+  });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, {
+    ok: true,
+    value: { merged: false, blocked: "default_branch_unapproved" },
+  });
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - an unreadable compare refuses the merge, naming the cause", async () => {
+  const repo = carryOverRepo({ xFiles: PR_FILES, hFiles: PR_FILES });
+  repo.carryOverError = "HTTP 502: Bad Gateway";
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result.ok, false);
+  if (!result.ok) {
+    assertStringIncludes(result.error.message, "HTTP 502: Bad Gateway");
+    assertStringIncludes(result.error.message, "5693");
+  }
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - a file list at GitHub's 300-file cap cannot be proven and is not covered", async () => {
+  const many: FakeFile[] = Array.from(
+    { length: 300 },
+    (_, i) => ({ filename: `f${i}.ts`, sha: `s${i}` }),
+  );
+  const repo = carryOverRepo({ xFiles: many, hFiles: many });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(X)),
+  );
+  assertEquals(result, {
+    ok: true,
+    value: { merged: false, blocked: "default_branch_unapproved" },
+  });
+  assertEquals(repo.mergeCalls.length, 0);
+});
+
+Deno.test("carry-over - an approval at the head itself needs no compare reads", async () => {
+  const repo = carryOverRepo({ xFiles: PR_FILES, hFiles: PR_FILES });
+  const result = await directMergePr(
+    REPO,
+    6,
+    repo.gh,
+    gateFor(repo),
+    carryOptions(approvedAt(H)),
+  );
+  assertEquals(result, { ok: true, value: { merged: true } });
+  assertEquals(repo.carryOverCalls.length, 0);
 });

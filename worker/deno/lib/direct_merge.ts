@@ -33,9 +33,10 @@ import {
   milestoneFixMergeMethod,
 } from "./milestone_fix_pr.ts";
 import {
+  approvalCoversHead,
   type ApprovedDefaultBranchPolicy,
   fetchPrReviews,
-  hasNonFleetApproval,
+  latestApprovedCommits,
   type PrReview,
 } from "./default_branch_approval.ts";
 
@@ -1071,9 +1072,10 @@ export async function enforcePreMergeRequirements(
  * {@link ApprovedDefaultBranchPolicy} — only `enableAutoMerge` does, and only
  * for a base with no required checks, where native auto-merge is unusable — a
  * default-branch PR carrying an approving review from outside the fleet
- * proceeds to the same gate as any other PR; that approval must name the head
- * commit the gate validated, so one given before a later push does not count
- * (Issue #5693). Without that approval it is a
+ * proceeds to the same gate as any other PR; that approval must cover the head
+ * commit the gate validated — given at it, or at an earlier commit whose PR
+ * change is unchanged and untouched by the base commits taken in since — so
+ * one given before a repair push does not count (Issue #5693). Without that approval it is a
  * typed deferral (`blocked: "default_branch_unapproved"`), so the PR is held
  * and the hold is logged rather than retried as a failure forever.
  *
@@ -1164,7 +1166,7 @@ export async function directMergePr(
       };
     }
 
-    if (!hasNonFleetApproval(reviews, policy.fleetAuthors)) {
+    if (latestApprovedCommits(reviews, policy.fleetAuthors).length === 0) {
       // A deliberate hold, not a fault — leave the PR open and say why.
       return {
         ok: true,
@@ -1240,16 +1242,44 @@ export async function directMergePr(
     };
   }
 
-  // The approval must name the gated head commit, so an approval given before
-  // a later push no longer counts (Issue #5693).
-  if (
-    guard.value && policy &&
-    !hasNonFleetApproval(reviews, policy.fleetAuthors, headSha)
-  ) {
+  // The freshness recheck below needs the base; refuse before anything relies
+  // on it (Issue #5693).
+  const freshnessBase = gate.value.baseRefName ?? "";
+  if (!freshnessBase) {
     return {
-      ok: true,
-      value: { merged: false, blocked: "default_branch_unapproved" },
+      ok: false,
+      error: new Error(
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the base branch, so the head's freshness cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+      ),
     };
+  }
+
+  // The approval must cover the gated head: given at that commit, or at an
+  // earlier one whose PR change is unchanged and untouched by the base commits
+  // taken in since (Issue #5693).
+  if (guard.value && policy) {
+    const covered = await approvalCoversHead(
+      repo,
+      freshnessBase,
+      reviews,
+      policy.fleetAuthors,
+      headSha,
+      ghCommandFn,
+    );
+    if (!covered.ok) {
+      return {
+        ok: false,
+        error: new Error(
+          `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm the approval still covers head ${headSha} (${covered.error.message}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+        ),
+      };
+    }
+    if (!covered.value) {
+      return {
+        ok: true,
+        value: { merged: false, blocked: "default_branch_unapproved" },
+      };
+    }
   }
 
   // A milestone-fix head whose same-repository evidence the gate could not read
@@ -1313,15 +1343,6 @@ export async function directMergePr(
   // result has the same tree as the head CI validated (the commit SHA differs,
   // the tree does not). The merge API has no expected-base parameter, so this
   // narrows the window to one round trip rather than closing it.
-  const freshnessBase = gate.value.baseRefName ?? "";
-  if (!freshnessBase) {
-    return {
-      ok: false,
-      error: new Error(
-        `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the base branch, so the head's freshness cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
-      ),
-    };
-  }
   const freshness = await readCompareBehindBy(
     repo,
     freshnessBase,

@@ -526,6 +526,19 @@ asks for the review explicitly:
 - **No such approval** — a typed deferral (`default_branch_unapproved`), so the
   PR is *held* and the hold is logged. It is not retried as a failure and it is
   not escalated to a human.
+- **The approval must cover the gated head** (Issue #5693). After the gate
+  passes, the approval has to be on that exact commit. Failing that, it may be
+  on an earlier commit whose PR change is provably unchanged: the compare
+  against the base gives the same changed files with the same blob SHAs, and
+  the base commits taken in since then touch none of those files. Otherwise the
+  PR is held as `default_branch_unapproved` until it is approved again. A
+  repair push that changes a PR file needs a fresh approval. A clean base-sync
+  merge push does not. A compare that cannot be read refuses the merge with the
+  cause (fail closed). A file list at GitHub's 300-file compare cap cannot
+  prove carry-over, so it counts as not covered.
+- **Then the freshness recheck** ([Issue #5693](#merge-result-freshness-issue-5693)).
+  Just before the merge call the base comparison is read again. A moved base
+  defers the PR as `behind_target`. An unreadable answer refuses the merge.
 - **A sibling fleet account's approval does not count.** The fleet cannot
   review itself into a merge; only a login outside `service_accounts` /
   `fleet_pr_authors` / the host login satisfies the guard.
@@ -555,8 +568,14 @@ flowchart TD
     D -- no --> E["Held: default_branch_unapproved<br/>(logged, re-read next scan)"]
     D -- unreadable --> F[Refused — fail closed]
     D -- yes --> G[Pre-merge gate:<br/>green · current · settled head]
-    G -- passes --> H["gh pr merge --squash<br/>(--merge for a milestone sync)<br/>--match-head-commit"]
     G -- blocks --> E
+    G -- passes --> V{"Approval covers the<br/>gated head commit?"}
+    V -- no --> E
+    V -- compare unreadable --> F
+    V -- yes --> W{"Base unchanged since<br/>the gate? (recheck)"}
+    W -- behind --> X["Deferred: behind_target"]
+    W -- unreadable --> F
+    W -- current --> H["gh pr merge --squash<br/>(--merge for a milestone sync)<br/>--match-head-commit"]
 ```
 
 ### Zero checks is not "passed"
@@ -690,13 +709,19 @@ re-runs the required checks on the new head.
 
 Paths checked:
 
-- Direct merge (`directMergePr`): CI re-read at merge time, behind check, head
-  pin, and the final base recheck.
+- Direct merge (`directMergePr`): the pre-merge gate reads CI and the behind
+  count, the head is pinned with `--match-head-commit`, and only the base
+  comparison is re-read just before the merge.
 - Approved default branch (Issue #1082): on a default branch with no required
-  checks, the approval must be on the gated head commit. An approval given
-  before a repair or branch-update push no longer counts, so the PR is held as
-  `default_branch_unapproved` until it is approved at the new head. This has a
-  cost: a branch-update merge push needs a fresh approval too.
+  checks, the approval must cover the gated head commit. It does when it was
+  given on that exact commit, or on an earlier commit whose PR change is
+  provably unchanged. That means the three-dot compare against the base gives
+  the same changed files with the same blob SHAs, and the base commits taken in
+  since then touch none of those files. Otherwise the PR is held as
+  `default_branch_unapproved` until it is approved again. An unreadable compare
+  refuses the merge, and a file list at GitHub's 300-file compare cap counts as
+  not covered. A clean base-sync push carries the approval over. A repair push
+  that changes a PR file does not.
 - GitHub auto-merge (`enableAutoMerge` in `pr_auto_merge.ts`): GitHub merges
   once the required checks pass. Freshness against a moved base is GitHub's own
   job, and it holds only where the branch rule requires branches to be up to
@@ -708,10 +733,16 @@ Paths checked:
   default-branch ruleset the fleet writes itself is strict unless it uses a
   merge queue (`buildDefaultBranchRulesetBody` in
   `worker/deno/lib/repo_rulesets.ts`, pinned by
-  `worker/deno/tests/repo_rulesets_test.ts`). A non-strict base arises only
-  where a ruleset or protection the fleet did not write governs the branch,
-  since the fleet defers to such rules (`planDefaultBranchRuleset` in
-  `worker/deno/lib/default_branch_ruleset.ts`).
+  `worker/deno/tests/repo_rulesets_test.ts`). A non-strict default branch
+  arises only where a ruleset or protection the fleet did not write governs the
+  branch, since the fleet defers to such rules (`planDefaultBranchRuleset` in
+  `worker/deno/lib/default_branch_ruleset.ts`). Milestone children land on a
+  non-strict base by design: the fleet writes the `milestone/**` rulesets with
+  `strict_required_status_checks_policy: false` itself
+  (`buildMilestoneRulesetBody` in `worker/deno/lib/repo_rulesets.ts`,
+  Issue #2623). A child armed with native `--auto` can therefore land behind
+  its milestone branch. The combined result is validated when the rollup PR
+  goes to the default branch.
 - Milestone rollup into the default branch: the rollup PR is held to the
   default branch's protection or merge queue. Under the approved-default-branch
   policy for a base with no required checks, it takes the direct path above,
@@ -737,8 +768,9 @@ Residual GitHub limitations:
   recheck narrows the window to one API round trip but cannot close it. Only
   strict up-to-date protection or a merge queue closes it on GitHub's side.
 - On a base whose required checks are not strict, native auto-merge can land a
-  head that is behind the base. The worker does not change branch protection
-  it did not write.
+  head that is behind the base. The worker does not change default-branch
+  protection it did not write, and the milestone rulesets are non-strict by
+  design (Issue #2623).
 
 #### The milestone base is behind the default branch
 

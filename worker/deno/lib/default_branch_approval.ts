@@ -18,6 +18,7 @@
  */
 
 import { runGhCommand } from "./github.ts";
+import type { Result } from "../types.ts";
 
 /** Injectable gh command runner. */
 type GhCommandFn = (args: string[]) => Promise<string>;
@@ -119,24 +120,20 @@ export async function fetchPrReviews(
 }
 
 /**
- * Whether the reviews carry an approval from outside the fleet.
+ * The commits the latest non-fleet approvals were given on.
  *
  * Only the **latest** review per reviewer counts — decided by `submittedAt`,
  * not by array order — so an approval later withdrawn (`CHANGES_REQUESTED`,
- * `DISMISSED`) does not authorise a merge. `COMMENTED` reviews are ignored
- * entirely: GitHub does not let them clear or replace a verdict either.
- *
- * When `headSha` is given, the latest approving review must also have been
- * given on that exact commit (compared trimmed and case-insensitively), so an
- * approval given before a later push no longer authorises the merge. A review
- * with no recorded commit does not count then (fail closed; Issue #5693).
- * Omitting `headSha` keeps the commit-blind behaviour.
+ * `DISMISSED`) contributes nothing. `COMMENTED` reviews are ignored entirely:
+ * GitHub does not let them clear or replace a verdict either. For each
+ * reviewer whose latest verdict is `APPROVED` the result holds that review's
+ * commit oid, trimmed and lower-cased (`""` when the review recorded none).
+ * This is the one place the "who counts" rule lives (Issue #5693).
  */
-export function hasNonFleetApproval(
+export function latestApprovedCommits(
   reviews: readonly PrReview[],
   fleetAuthors: readonly string[],
-  headSha?: string,
-): boolean {
+): string[] {
   const fleet = new Set(
     fleetAuthors
       .map((a) => a.trim().toLowerCase())
@@ -167,9 +164,195 @@ export function hasNonFleetApproval(
     }
   }
 
-  const head = headSha?.trim().toLowerCase();
-  return [...latestByReviewer.values()].some((v) =>
-    v.state === "APPROVED" &&
-    (head === undefined || (v.oid !== "" && v.oid === head))
+  return [...latestByReviewer.values()]
+    .filter((v) => v.state === "APPROVED")
+    .map((v) => v.oid);
+}
+
+/**
+ * Whether a non-fleet approval was given on exactly `headSha` (compared
+ * trimmed and case-insensitively). A review with no recorded commit does not
+ * count (fail closed; Issue #5693).
+ */
+export function hasNonFleetApproval(
+  reviews: readonly PrReview[],
+  fleetAuthors: readonly string[],
+  headSha: string,
+): boolean {
+  const head = headSha.trim().toLowerCase();
+  return head !== "" &&
+    latestApprovedCommits(reviews, fleetAuthors).includes(head);
+}
+
+/** One file of a compare response, reduced to what proves it unchanged. */
+interface CompareFile {
+  filename: string;
+  status: string;
+  sha: string;
+  previous: string;
+}
+
+/** A compare reading: the merge base and the changed files. */
+interface CompareReading {
+  mergeBase: string;
+  files: CompareFile[];
+}
+
+/** GitHub's compare endpoint lists at most this many files. */
+const COMPARE_FILE_CAP = 300;
+
+/**
+ * SIMPLE-ON-PURPOSE: at most this many distinct earlier approved commits are
+ * examined, so the carry-over costs a bounded number of API calls. Upgrade
+ * when: a PR is seen with approvals from more than three reviewers at three
+ * different earlier commits, each of which would have carried over.
+ */
+const MAX_CARRY_OVER_COMMITS = 3;
+
+const COMPARE_JQ =
+  '{mb: .merge_base_commit.sha, files: [.files[]? | {filename, status, sha, previous_filename}], n: (.files | if type == "array" then length else null end)}';
+
+/**
+ * Read `compare/<left>...<right>`. Returns `null` when the answer cannot prove
+ * anything (malformed, no merge base, or at the compare file cap); a thrown gh
+ * call propagates so the caller can refuse the merge.
+ */
+async function readCompare(
+  repo: string,
+  left: string,
+  right: string,
+  ghCommandFn: GhCommandFn,
+): Promise<CompareReading | null> {
+  const raw = await ghCommandFn([
+    "api",
+    `repos/${repo}/compare/${left}...${right}`,
+    "--jq",
+    COMPARE_JQ,
+  ]);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw.trim());
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const obj = parsed as Record<string, unknown>;
+  if (typeof obj.mb !== "string" || obj.mb.trim() === "") return null;
+  if (typeof obj.n !== "number" || obj.n >= COMPARE_FILE_CAP) return null;
+  if (!Array.isArray(obj.files) || obj.files.length !== obj.n) return null;
+  const files: CompareFile[] = [];
+  for (const f of obj.files) {
+    if (typeof f !== "object" || f === null) return null;
+    const e = f as Record<string, unknown>;
+    if (
+      typeof e.filename !== "string" || typeof e.status !== "string" ||
+      typeof e.sha !== "string"
+    ) return null;
+    files.push({
+      filename: e.filename,
+      status: e.status,
+      sha: e.sha,
+      previous: typeof e.previous_filename === "string"
+        ? e.previous_filename
+        : "",
+    });
+  }
+  return { mergeBase: obj.mb.trim().toLowerCase(), files };
+}
+
+function fileKeys(files: readonly CompareFile[]): string[] {
+  return files
+    .map((f) => [f.filename, f.status, f.sha, f.previous].join("\0"))
+    .sort();
+}
+
+/**
+ * Whether the PR's own change at `approvedSha` is provably the change at
+ * `headSha` and the base commits taken in since touch none of its files.
+ */
+async function changeCarriesOver(
+  repo: string,
+  baseRefName: string,
+  approvedSha: string,
+  headSha: string,
+  ghCommandFn: GhCommandFn,
+): Promise<boolean> {
+  const approved = await readCompare(
+    repo,
+    baseRefName,
+    approvedSha,
+    ghCommandFn,
   );
+  if (!approved) return false;
+  const head = await readCompare(repo, baseRefName, headSha, ghCommandFn);
+  if (!head) return false;
+
+  const a = fileKeys(approved.files);
+  const h = fileKeys(head.files);
+  if (a.length !== h.length || a.some((k, i) => k !== h[i])) return false;
+
+  // The same blobs are not enough: a merge can keep the PR's blob while the
+  // base edited the same file, so the base movement must miss the PR's files.
+  if (approved.mergeBase === head.mergeBase) return true;
+  const movement = await readCompare(
+    repo,
+    approved.mergeBase,
+    head.mergeBase,
+    ghCommandFn,
+  );
+  if (!movement || movement.mergeBase !== approved.mergeBase) return false;
+  const prPaths = new Set<string>();
+  for (const f of head.files) {
+    prPaths.add(f.filename);
+    if (f.previous) prPaths.add(f.previous);
+  }
+  return !movement.files.some((f) =>
+    prPaths.has(f.filename) || (f.previous !== "" && prPaths.has(f.previous))
+  );
+}
+
+/**
+ * Whether a non-fleet approval still covers `headSha` (Issue #5693).
+ *
+ * Covered when an approval was given at the head itself, or at an earlier
+ * commit whose PR change is provably the same as the head's and untouched by
+ * the base commits the head took in since — a clean base-sync push then needs
+ * no fresh human approval. Anything unprovable (file list at the compare cap,
+ * missing fields) is "not covered"; a failing gh call is an error, so the
+ * merge is refused rather than assumed.
+ */
+export async function approvalCoversHead(
+  repo: string,
+  baseRefName: string,
+  reviews: readonly PrReview[],
+  fleetAuthors: readonly string[],
+  headSha: string,
+  ghCommandFn: GhCommandFn,
+): Promise<Result<boolean>> {
+  if (hasNonFleetApproval(reviews, fleetAuthors, headSha)) {
+    return { ok: true, value: true };
+  }
+  const head = headSha.trim().toLowerCase();
+  const stale = [
+    ...new Set(latestApprovedCommits(reviews, fleetAuthors)),
+  ].filter((oid) => oid !== "" && oid !== head).slice(
+    0,
+    MAX_CARRY_OVER_COMMITS,
+  );
+  for (const oid of stale) {
+    try {
+      if (await changeCarriesOver(repo, baseRefName, oid, head, ghCommandFn)) {
+        return { ok: true, value: true };
+      }
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        error: new Error(
+          `compare for approved commit ${oid} failed: ${message}`,
+        ),
+      };
+    }
+  }
+  return { ok: true, value: false };
 }

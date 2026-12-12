@@ -16,6 +16,7 @@ import { directMergePr, type PreMergeGateFn } from "../lib/direct_merge.ts";
 import {
   fetchPrReviews,
   hasNonFleetApproval,
+  latestApprovedCommits,
   type PrReview,
 } from "../lib/default_branch_approval.ts";
 import { renderPreprReviewRequest } from "../lib/prepr_review_record.ts";
@@ -70,26 +71,38 @@ function merged(calls: string[][]): boolean {
 // ---------------------------------------------------------------------------
 
 Deno.test("an approval from outside the fleet counts as review", () => {
-  const reviews: PrReview[] = [{ author: "nleck", state: "APPROVED" }];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), true);
+  const reviews: PrReview[] = [{
+    author: "nleck",
+    state: "APPROVED",
+    commitOid: HEAD_SHA,
+  }];
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), true);
 });
 
 Deno.test("a sibling fleet account's approval is not review", () => {
-  const reviews: PrReview[] = [{ author: "stservice", state: "APPROVED" }];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  const reviews: PrReview[] = [{
+    author: "stservice",
+    state: "APPROVED",
+    commitOid: HEAD_SHA,
+  }];
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("fleet logins are matched case-insensitively", () => {
-  const reviews: PrReview[] = [{ author: "VIBECODERST", state: "APPROVED" }];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  const reviews: PrReview[] = [{
+    author: "VIBECODERST",
+    state: "APPROVED",
+    commitOid: HEAD_SHA,
+  }];
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("a withdrawn approval no longer counts", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED" },
+    { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
     { author: "nleck", state: "CHANGES_REQUESTED" },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("the latest verdict is decided by timestamp, not array order", () => {
@@ -102,45 +115,55 @@ Deno.test("the latest verdict is decided by timestamp, not array order", () => {
       state: "CHANGES_REQUESTED",
       submittedAt: "2026-09-05T02:00:00Z",
     },
-    { author: "nleck", state: "APPROVED", submittedAt: "2026-09-05T00:37:00Z" },
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-09-05T00:37:00Z",
+      commitOid: HEAD_SHA,
+    },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("an approval submitted after a withdrawal counts again", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED", submittedAt: "2026-09-05T02:00:00Z" },
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-09-05T02:00:00Z",
+      commitOid: HEAD_SHA,
+    },
     {
       author: "nleck",
       state: "CHANGES_REQUESTED",
       submittedAt: "2026-09-05T00:37:00Z",
     },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), true);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), true);
 });
 
 Deno.test("an undated review never displaces a dated verdict", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED" },
+    { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
     {
       author: "nleck",
       state: "CHANGES_REQUESTED",
       submittedAt: "2026-09-05T00:37:00Z",
     },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("a later comment does not clear an approval", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED" },
+    { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
     { author: "nleck", state: "COMMENTED" },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), true);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), true);
 });
 
 Deno.test("no reviews at all is not an approval", () => {
-  assertEquals(hasNonFleetApproval([], FLEET), false);
+  assertEquals(hasNonFleetApproval([], FLEET, HEAD_SHA), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -531,8 +554,6 @@ Deno.test("with a head SHA, only an approval given at that head counts (Issue #5
   assertEquals(hasNonFleetApproval([at("abc123")], FLEET, "abc123"), true);
   assertEquals(hasNonFleetApproval([at("abc123")], FLEET, "def456"), false);
   assertEquals(hasNonFleetApproval([at()], FLEET, "abc123"), false);
-  // Without a head SHA the commit is not consulted.
-  assertEquals(hasNonFleetApproval([at()], FLEET), true);
   // Case and surrounding whitespace do not matter.
   assertEquals(hasNonFleetApproval([at("ABC123")], FLEET, " abc123 "), true);
   // The latest approval is at the head; an older one at another commit is moot.
@@ -559,4 +580,29 @@ Deno.test("with a head SHA, only an approval given at that head counts (Issue #5
     ),
     false,
   );
+});
+
+Deno.test("latestApprovedCommits lists each non-fleet reviewer's latest approved commit (Issue #5693)", () => {
+  const reviews: PrReview[] = [
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T09:00:00Z",
+      commitOid: "OLD111",
+    },
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T10:00:00Z",
+      commitOid: " ABC123 ",
+    },
+    { author: "other", state: "APPROVED" },
+    {
+      author: "withdrawn",
+      state: "CHANGES_REQUESTED",
+      commitOid: "zzz",
+    },
+    { author: "stservice", state: "APPROVED", commitOid: "fleet" },
+  ];
+  assertEquals(latestApprovedCommits(reviews, FLEET), ["abc123", ""]);
 });
