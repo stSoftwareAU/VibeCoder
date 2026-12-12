@@ -1361,3 +1361,105 @@ Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when Git
     "the same wide token is allowed for a non-discussion phase",
   );
 });
+
+Deno.test("provisionAgentGhCredential refuses a security-scan or clarification launch when GitHub grants push or workflow permission, and revokes the token (Issue #5879)", async () => {
+  const discussion = {
+    contents: "read",
+    pull_requests: "read",
+    issues: "write",
+    metadata: "read",
+    actions: "read",
+    checks: "read",
+    statuses: "read",
+  };
+  const launch = async (
+    granted: Record<string, string>,
+    phase: string,
+  ) => {
+    const revoked: string[] = [];
+    const outcome = await withTempDir(async (dir) => {
+      const credDir = `${dir}/run-a`;
+      await Deno.mkdir(credDir);
+      const clock = new FakeClock(START);
+      const outcome = await provisionAgentGhCredential({
+        baseEnv: {},
+        repository: REPO,
+        phase,
+        appConfig: {
+          appId: APP_ID,
+          installationId: INSTALLATION_ID,
+          privateKeyPath: "/unused/app-key.pem",
+        },
+        warn: () => undefined,
+        makeDir: () => Promise.resolve(credDir),
+        deps: {
+          clock,
+          mintWrite: () =>
+            Promise.resolve({
+              token: "ghs_wide_write",
+              expiresAt: new Date(START + HOUR),
+              permissions: granted,
+              repositories: [REPO],
+            }),
+          mintRead: () =>
+            Promise.resolve({
+              token: "ghs_read_ok",
+              expiresAt: new Date(START + HOUR),
+              permissions: READ_PERMISSIONS,
+            }),
+          revoke: (token: string) => {
+            revoked.push(token);
+            return Promise.resolve();
+          },
+        },
+      });
+      if (outcome.kind === "provisioned") await outcome.stop();
+      return outcome;
+    });
+    return { outcome, revoked };
+  };
+
+  for (const phase of ["security_scan", "clarification"]) {
+    const push = await launch({ ...discussion, contents: "write" }, phase);
+    assertEquals(push.outcome.kind, "failed", `phase ${phase}: push`);
+    assert(push.outcome.kind === "failed");
+    assert(
+      push.outcome.reason.startsWith("[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]"),
+      `phase ${phase}: push refusal reason`,
+    );
+    assertStringIncludes(
+      push.outcome.reason,
+      "contents: write, above its ceiling of read",
+    );
+    assert(!push.outcome.reason.includes("ghs_wide_write"));
+    assert(push.revoked.includes("ghs_wide_write"), `phase ${phase}: revoked`);
+
+    const workflow = await launch(
+      { ...discussion, workflows: "write" },
+      phase,
+    );
+    assertEquals(workflow.outcome.kind, "failed", `phase ${phase}: workflow`);
+    assert(workflow.outcome.kind === "failed");
+    assert(
+      workflow.outcome.reason.startsWith(
+        "[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]",
+      ),
+      `phase ${phase}: workflow refusal reason`,
+    );
+    assertStringIncludes(workflow.outcome.reason, "workflows");
+    assertStringIncludes(workflow.outcome.reason, "does not include");
+    assert(!workflow.outcome.reason.includes("ghs_wide_write"));
+    assert(
+      workflow.revoked.includes("ghs_wide_write"),
+      `phase ${phase}: revoked`,
+    );
+
+    // Control: a token with exactly the discussion permissions is provisioned.
+    const allowed = await launch(discussion, phase);
+    assertEquals(
+      allowed.outcome.kind,
+      "provisioned",
+      `phase ${phase}: discussion-ceiling token`,
+    );
+  }
+});

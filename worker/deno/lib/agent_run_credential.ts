@@ -7,8 +7,8 @@
  * - a **write token** scoped to the single repository the run works on, capped
  *   to the ceiling for the run's role, chosen by the runner phase
  *   (`agentWriteCeilingForPhase`): `AGENT_ISSUE_ROLE_PERMISSIONS`, or
- *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a role whose prompt forbids
- *   branches, commits and pull requests; and
+ *   `AGENT_DISCUSSION_ROLE_PERMISSIONS` for a runner phase that never pushes,
+ *   edits workflows or opens a pull request (see `DISCUSSION_PHASES`); and
  * - a **read token** covering every repository in the installation, carrying
  *   only `contents: read`, `metadata: read` and `issues: read`
  *   (`AGENT_READ_ROLE_PERMISSIONS`), so an issue that needs its family of
@@ -98,10 +98,10 @@ export const AGENT_ISSUE_ROLE_PERMISSIONS: Readonly<
 };
 
 /**
- * The write-token ceiling for a discussion role (Issue #5879): a run whose
- * prompt forbids branches, commits and pull requests. It may still comment,
- * file sub-issues and edit the issue body, but cannot push, edit workflows
- * or open a pull request.
+ * The write-token ceiling for a runner phase that never pushes (Issue #5879),
+ * one in {@link DISCUSSION_PHASES}. It may still comment, file sub-issues and
+ * edit the issue body (a security scan files its findings as issues), but
+ * cannot push, edit workflows or open a pull request.
  */
 export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
   Record<string, "read" | "write">
@@ -115,17 +115,29 @@ export const AGENT_DISCUSSION_ROLE_PERMISSIONS: Readonly<
   statuses: "read",
 };
 
-/** Runner phases whose prompts forbid branches, commits and pull requests. */
+/**
+ * Runner phases that never push, edit workflows or open a pull request
+ * (Issue #5879), so they take the discussion ceiling:
+ *
+ * - the discussion roles (`question`, `planning`, `grill_me`), whose prompts
+ *   forbid branches, commits and pull requests;
+ * - the clarity assessment (`clarification`), whose verdict the worker posts;
+ * - the security scan (`security_scan`), whose prompt is read-only and which
+ *   runs with Write and Edit disabled.
+ */
 const DISCUSSION_PHASES: ReadonlySet<string> = new Set([
   "question",
   "planning",
   "grill_me",
+  "clarification",
+  "security_scan",
 ]);
 
 /**
- * The write-token ceiling for a run's role (Issue #5879): the discussion
- * ceiling for a phase in {@link DISCUSSION_PHASES}, otherwise the issue-role
- * ceiling, which is the only one carrying `workflows: write`.
+ * The write-token ceiling for a run's phase (Issue #5879): the discussion
+ * ceiling for a phase in {@link DISCUSSION_PHASES} (a runner phase that never
+ * pushes), otherwise the issue-role ceiling, which is the only one carrying
+ * `workflows: write`.
  */
 export function agentWriteCeilingForPhase(
   phase: string | undefined,
