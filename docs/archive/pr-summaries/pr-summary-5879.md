@@ -184,11 +184,11 @@ flowchart LR
   `runIdleTaskClaude` with independent literal expectations and an `execute`
   control; the docs test narrows with `section()` before `flat()` and has a
   positive control; one owner (`agentWriteCeilingForPhase`); SECURITY.md,
-  CONTAINMENT and THREAT-MODEL R11 list the same phases; the CONTAINMENT and
-  R11 additions say the same thing as the per-runtime test measures (launch
-  plan only, no container started); the per-runtime test walks the live
-  runtime and provider registries with positive controls and also catches a
-  bare `--env NAME`; Australian English spelling.
+  CONTAINMENT and THREAT-MODEL R11 list the same phases; the CONTAINMENT and R11
+  additions say the same thing as the per-runtime test measures (launch plan
+  only, no container started); the per-runtime test walks the live runtime and
+  provider registries with positive controls and also catches a bare
+  `--env NAME`; Australian English spelling.
 
 ## Test Plan
 
