@@ -233,7 +233,7 @@ function uploadFindings(
           row.line,
           `Artifact upload of environment data: ${reason} (\`${
             snippet(row.text)
-          }\`).`,
+          }\`). This is ${RULE_REF}.`,
           "Upload only build outputs; never `GITHUB_ENV` or a file that holds secret or environment data.",
         );
       }
@@ -243,7 +243,6 @@ function uploadFindings(
 }
 
 function scanWorkflowHunk(
-  file: string,
   hunks: Hunk[],
   add: (line: number, problem: string, fix: string) => void,
 ) {
@@ -325,7 +324,7 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       }
       continue;
     }
-    if (WORKFLOW_PATH.test(file)) scanWorkflowHunk(file, fileHunks, add);
+    if (WORKFLOW_PATH.test(file)) scanWorkflowHunk(fileHunks, add);
     if (fileHunks[0]!.isNew && isTestStartupFile(file)) {
       const rows = fileHunks.flatMap((h) => h.lines.filter((l) => l.added));
       const content = rows.map((r) => r.text).join("\n");
