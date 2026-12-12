@@ -62,6 +62,10 @@ Two parts are not complete, so this is Part of #5863:
   - Package hosts are the `registry` and `github` hosts of
     `BUILTIN_EGRESS_RULES`, matched exactly.
   - A network command with no literal host fails closed.
+  - An interpreter API named in a metadata value (`name:`, `description:`,
+    `id:`, `uses:`, `if:`, `title:`, `author:`), such as
+    `- name: Check urllib installation`, is not a network call. Any other
+    line, including an object key inside a `script:` body, is still judged.
   - A re-indented or moved line, one whose trimmed text matches a removed line,
     is not "added".
   - Only what the diff's hunks show is scanned.
@@ -221,6 +225,7 @@ The change is backend, prompt and docs only; there is no UI.
   `.github/actions/**` that adds a secret read, an outbound network call to a
   non-package host, or an artifact upload of environment data — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::an interpreter network call to an unknown host fires; a package host is silent`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::a name, description or uses value naming an interpreter API is not a network call`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::the gate's ready entry carries the scan and post.ts blocks on a clean reply`
   — reviewer: met
 - **met** — Fleet PR review: a new test file with start-up code that reads the
@@ -338,12 +343,13 @@ The change is backend, prompt and docs only; there is no UI.
     fires too. Test-body, fixture, def, uncalled-helper, deferred test
     callback, assignment, comment and string look-alikes stay silent. Hostile
     inputs, including the JS deferral analysis, which must give no finding.
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts` (34 tests): each
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts` (35 tests): each
     fleet-review rule fires and stays silent as it should, including moved
     lines, nested expressions, shell wrappers, the upload context and the cap.
     Also an inline environment dump followed by its upload, an upload that a
     later step's or another job's write must not judge, and a new JS setup
-    file with an uncalled helper or an assigned function expression.
+    file with an uncalled helper or an assigned function expression, and a
+    `name:` or `uses:` value that names an interpreter API.
     Also the gate→post wiring
     (`the gate's ready entry carries the scan and post.ts blocks on a clean reply`).
   - `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` (6 tests):
@@ -378,8 +384,9 @@ The change is backend, prompt and docs only; there is no UI.
   `SCD-INSTALL-SCRIPT`). The scanner is its tested definition, not a native
   pre-filer.
 - CI on the head was not observed.
-- The third review round's fixes (assigned function expressions, upload write
-  order, the hostile-input assertion) were run against the changed scanner
+- The third and fourth review rounds' fixes (assigned function expressions,
+  upload write order, the hostile-input assertion, metadata values naming an
+  interpreter API) were run against the changed scanner
   tests under a Bun harness, not Deno, so `deno fmt`, `deno lint` and the full
   gate on them are verified in CI only.
 
