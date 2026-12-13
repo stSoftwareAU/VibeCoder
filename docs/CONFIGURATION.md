@@ -5571,7 +5571,8 @@ gates do (see that bullet):
      `test:unit` remain ineligible. These refusals apply to the repair modes too
      and are code verdicts, not download outages. It runs the tests the
      dependency scan selects (not the whole suite, except as noted below): each
-     changed `_test.ts` file under the directory, wherever it lives; for each
+     changed `_test.ts` file under the directory, wherever it lives (the scope
+     rule below can leave one out); for each
      changed `.ts` source outside `tests/`, its same-named
      `tests/<name>_test.ts` and its co-located `<name>_test.ts` beside it, when
      tracked; and the tracked `_test.ts` files reached by the reference and
@@ -5620,13 +5621,32 @@ gates do (see that bullet):
      lock file), so it runs that directory's whole `deno task test:unit` suite
      with no file list, the same unit tests as CI's shards. Otherwise the files are
      passed to `deno task test:unit` from the directory (for example
-     `deno task test:unit tests/foo_test.ts`). The task runs only the unit tests
+     `deno task test:unit tests/foo_test.ts`). When that task is a plain
+     `deno test` that names paths (for example
+     `deno test --allow-read tests/unit/`), a selected file outside those paths
+     is left out, because CI runs it under another task (Issue #5897). Any
+     shell operator, glob, quoting, a command other than `deno test`, a bare
+     `--lock` word, or a named path that is not tracked keeps the whole
+     selection. The task runs only the unit tests
      among the files it is given, so the integration suites (the ones CI's unit
      shards exclude, including a changed one) are not run here. A deleted or
      renamed-away file still selects the tests that name or import it. A failing
      test refuses the push. The block names the command as
      `deno task test:unit (N files)` and lists the failed tests ahead of Deno's
      output, so the cut failure comment and log still name them (Issue #5113).
+     Before the check runs, the gate runs the warm-up steps CI's pull-request
+     job runs before `deno task test:unit` in the same directory (Issue
+     #5897). A warm-up step is one earlier in the same job of a `pull_request`
+     workflow, whose working directory is the same as the `deno task
+     test:unit` step's, and whose whole run line is `deno task <name>`. The
+     gate runs them in order at the head, before the check, and again in the
+     fork checkout, before the re-run, without CI's env (such as `DENO_DIR`,
+     which is not copied). A failing warm-up is a
+     `PrePushGateInfrastructureError` and the tests are not checked. A workflow
+     that cannot be parsed but names `test:unit` gives a
+     `[PRE_PUSH_WARNING] deno test` line, and its warm-ups are not read. A
+     `cd x && deno task test:unit` line, or the `deno task --cwd` form, is not
+     matched, so its warm-ups are not run.
      There are two exceptions that keep a red base or a download
      outage from blocking an unrelated fix. A failure with no failed test in its
      output and a module-fetch error (a JSR manifest, an npm package or an import

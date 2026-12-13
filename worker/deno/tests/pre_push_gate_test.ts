@@ -6423,7 +6423,8 @@ Deno.test("runPrePushGate: a failing warm-up in the fork checkout is an infrastr
       stdin,
       () => ({ code: 1, stderr: FOO_FAILURE }),
       {
-        warm: (cwd) => atHead(cwd) ? { code: 0 } : { code: 1, stderr: "boom cause" },
+        warm: (cwd) =>
+          atHead(cwd) ? { code: 0 } : { code: 1, stderr: "boom cause" },
       },
     );
     assert(!result.ok);
