@@ -3383,10 +3383,24 @@ Deno.test("planDeployEnvironment - a deploy job reading the whole secrets contex
   assert(detail.includes("repository-level A, B"), detail);
   assert(detail.includes("organisation-level C"), detail);
   assert(detail.includes("reads the whole secrets context"), detail);
-  // Listing every secret must not tell the owner to delete a copy that a
-  // non-deploy job or another repository still reads.
+  // Listing every secret must not tell the owner to move a secret that is
+  // not a deployment credential, nor to leave a shared deployment credential
+  // at broad scope, where the Environment's policy cannot restrict it.
   assert(detail.includes("move only those the deploy jobs use"), detail);
-  assert(detail.includes("Keep the old copy of any secret"), detail);
+  assert(
+    detail.includes("Keep a secret that is not a deployment credential"),
+    detail,
+  );
+  assert(
+    detail.includes("cannot restrict a broad-scope copy that remains"),
+    detail,
+  );
+  assert(
+    detail.includes("give the other consumers their own suitably scoped"),
+    detail,
+  );
+  assert(detail.includes("Report the migration as incomplete"), detail);
+  assert(!detail.includes("Keep the old copy of any secret"), detail);
   // Moving a secret before the job names the Environment would leave the
   // deploy reading an empty value.
   assert(

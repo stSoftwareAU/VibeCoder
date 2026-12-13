@@ -843,7 +843,7 @@ export function planDeployEnvironment(
           readsAll
             ? " A deploy job reads the whole secrets context (toJSON(secrets) or secrets[...]), so every repository- and organisation-level secret is listed: move only those the deploy jobs use."
             : ""
-        } First make sure each deploy job that reads them declares \`environment: ${DEPLOY_ENVIRONMENT_NAME}\`: an Environment secret is invisible to a job that names no Environment. Keep the old copy of any secret a non-deploy job or another repository still reads. Only the owner holds the values; the worker reads names only.`,
+        } First make sure each deploy job that reads them declares \`environment: ${DEPLOY_ENVIRONMENT_NAME}\`: an Environment secret is invisible to a job that names no Environment. Keep a secret that is not a deployment credential where it is. A deployment credential that a non-deploy job or another repository also reads is not migrated until its repository- or organisation-level copy is deleted, because the Environment's default-branch-only policy cannot restrict a broad-scope copy that remains: move every deployment consumer to the Environment, or give the other consumers their own suitably scoped credential, then delete the broad-scope copy. Report the migration as incomplete until it is gone. Only the owner holds the values; the worker reads names only.`,
       },
     });
   }
