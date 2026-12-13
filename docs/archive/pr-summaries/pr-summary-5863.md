@@ -33,7 +33,10 @@ Part of #5863
 - The scan fails closed on what it cannot see. A list item naming a non-default
   branch, whose parent key is outside the diff context in a deployment workflow,
   is flagged. A URL row with no visible block-scalar owner is read as shell. A
-  direct REST call naming a secrets path is flagged whatever its method.
+  direct REST call naming a secrets path is read by the method it sends: a `gh`,
+  `curl` or `wget` call is a read when it sends GET or HEAD (their default with
+  no body), and any other row is flagged unless every method it names is GET or
+  HEAD.
 - Repository and organisation secret scope covers Actions, Dependabot and
   Codespaces secrets under `repos/<owner>/<repo>/` or `orgs/<org>/`.
   `user/codespaces/secrets` and `environments/<env>/secrets` are not judged, so
@@ -284,8 +287,8 @@ flowchart LR
     beside it still fires`:
     a `secrets/public-key` call (any method) and a call whose every named method
     is GET or HEAD are silent; PUT and POST calls, and a row pairing a read with
-    a write, fire. A direct REST call naming no method still fires (fail
-    closed).
+    a write, fire. A row that is not a `gh`, `curl` or `wget` call and names no
+    method still fires (fail closed).
   - `a URL-valued literal secret body reaches neither finding on its row nor the
     posted review`:
     a `gh secret set` row is no longer quoted by any finding, including the
@@ -295,6 +298,15 @@ flowchart LR
     `redactSecrets`.
   - With the head's tests and the previous production files:
     `FAILED | 95 passed | 3 failed`; at the head: `ok | 98 passed | 0 failed`.
+- Third review round (PR #5936), in
+  `worker/deno/tests/fleet_review_secret_scan_test.ts`:
+  - `a gh, curl or wget call naming no method is read by the method it sends`:
+    `gh api` and `curl`/`wget` calls that list secrets with their default GET
+    are silent, as the `gh api` check already was; a call with a body, field or
+    upload (`-d`, `-F`, `-T`, `--json`, `--post-data`, `--body-file`) and a
+    command other than `gh`, `curl` or `wget` still fire.
+  - With the head's test file and the previous production file:
+    `FAILED | 98 passed | 1 failed`; at the head: `ok | 99 passed | 0 failed`.
 - `every spelling of a gh api secret write gets the same verdict` now asserts
   each spelling's finding line and problem text through `expectFinding`, not
   only that some finding exists.

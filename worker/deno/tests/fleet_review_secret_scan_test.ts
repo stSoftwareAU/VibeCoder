@@ -1392,6 +1392,40 @@ Deno.test("a direct REST read of the secrets endpoint is silent, and a real writ
   }
 });
 
+Deno.test("a gh, curl or wget call naming no method is read by the method it sends: a default GET is silent, a body or upload still fires (PR #5936 review)", () => {
+  for (
+    const run of [
+      "      - run: gh api https://api.github.com/repos/o/r/actions/secrets",
+      "      - run: gh api https://api.github.com/repos/o/r/actions/secrets/X",
+      "      - run: curl https://api.github.com/repos/o/r/actions/secrets",
+      "      - run: curl -sSL https://api.github.com/orgs/o/dependabot/secrets/X",
+      "      - run: curl -I https://api.github.com/repos/o/r/actions/secrets",
+      "      - run: wget -qO- https://api.github.com/repos/o/r/actions/secrets",
+    ]
+  ) {
+    expectSilent(diffOf(WF, [run]));
+  }
+  for (
+    const run of [
+      "      - run: gh api https://api.github.com/repos/o/r/actions/secrets/X -f encrypted_value=v",
+      "      - run: curl https://api.github.com/repos/o/r/actions/secrets/X -d @b.json",
+      "      - run: curl -sSd @b.json https://api.github.com/repos/o/r/actions/secrets/X",
+      "      - run: curl -T b.json https://api.github.com/repos/o/r/actions/secrets/X",
+      "      - run: curl --json @b.json https://api.github.com/orgs/o/actions/secrets/X",
+      "      - run: wget --method=PUT --body-file=b.json https://api.github.com/repos/o/r/actions/secrets/X",
+      "      - run: wget --post-data=v https://api.github.com/repos/o/r/actions/secrets/X",
+      "      - run: http PUT https://api.github.com/repos/o/r/actions/secrets/X",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [run]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+});
+
 Deno.test("a URL-valued literal secret body reaches neither finding on its row nor the posted review (PR #5936 review)", async () => {
   // Checked by its secret part, which is what must not leak.
   const secret = "s3cr3t-hook-value-9x7";

@@ -73,7 +73,10 @@
  *     `-b/--body`, `-f/--env-file`, `-r/--repos`, `-v/--visibility`), so a
  *     value that looks like a flag (`--body -eprod`) is not read as one. A code
  *     row that names such a URL on any host (`curl -X PUT https://…/actions/
- *     secrets/X`) is the same write, whatever its method;
+ *     secrets/X`) is the same write. A `gh`, `curl` or `wget` command naming
+ *     it is read by the method it sends (`gh` as above; `curl` and `wget` send
+ *     GET unless a method, a body or an upload is given), and any other row
+ *     is a write unless every method it names is GET or HEAD (fail closed);
  *   - an `actions/upload-artifact` step whose `path:` carries `GITHUB_ENV` or
  *     a file a step wrote secret or environment data into. The step and the
  *     written files are assembled from every new-side line the hunks show
@@ -718,9 +721,106 @@ function secretScopeWriteOn(
   return null;
 }
 
+/** Whether a word names a repository or organisation secrets URL. */
+function namesSecretsUrl(word: string): boolean {
+  const starts = Array.from(word.matchAll(URL_SCHEME), (m) => m.index!);
+  return starts.some((start, i) =>
+    urlSecretsPath(word.slice(start, starts[i + 1] ?? word.length), false)
+  );
+}
+
+/** `curl` flags that send a body or an upload, so curl sends POST or PUT. */
+const CURL_BODY_FLAGS =
+  /^--(?:data(?:-[a-z]+)?|form(?:-string)?|json|upload-file)(?:=|$)/;
+/** `wget` flags that send a body, so wget sends POST. */
+const WGET_BODY_FLAGS = /^--(?:post|body)-(?:data|file)(?:=|$)/;
+
+/**
+ * The method a `curl` command sends: its last `-X`/`--request`, else PUT or
+ * POST when it sends a body or an upload (`-d`, `-F`, `-T`, `--data…`,
+ * `--form…`, `--json`, `--upload-file`), else HEAD for `-I`/`--head`, else
+ * GET. A short-flag group is read letter by letter.
+ */
+function curlMethod(args: readonly string[]): string {
+  let method = "";
+  let body = false;
+  let head = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--request") method = (args[++i] ?? "").toUpperCase();
+    else if (a.startsWith("--request=")) {
+      method = a.slice("--request=".length).toUpperCase();
+    } else if (a === "--head") head = true;
+    else if (CURL_BODY_FLAGS.test(a)) body = true;
+    else if (/^-[A-Za-z]/.test(a)) {
+      for (let j = 1; j < a.length; j++) {
+        const c = a[j]!;
+        if (c === "X") {
+          method = (a.slice(j + 1) || (args[++i] ?? "")).toUpperCase();
+          break;
+        }
+        if (c === "d" || c === "F" || c === "T") body = true;
+        if (c === "I") head = true;
+      }
+    }
+  }
+  if (method !== "") return method;
+  return body ? "POST" : head ? "HEAD" : "GET";
+}
+
+/** The method a `wget` command sends: `--method`, else POST with a body, else GET. */
+function wgetMethod(args: readonly string[]): string {
+  let method = "";
+  let body = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--method") method = (args[++i] ?? "").toUpperCase();
+    else if (a.startsWith("--method=")) {
+      method = a.slice("--method=".length).toUpperCase();
+    } else if (WGET_BODY_FLAGS.test(a)) body = true;
+  }
+  return method !== "" ? method : body ? "POST" : "GET";
+}
+
+/**
+ * Whether the shell commands of a row that name a repository or organisation
+ * secrets URL only read it ("read"), any of them may write it ("write"), or
+ * none names one (null, and the row is read by its explicit methods). A `gh`
+ * command is a write only as `apiSecretWrite` reads it, so the direct-REST
+ * check agrees with the `gh api` check; `curl` and `wget` are read by the
+ * method they send; any other command naming the URL is a write (fail closed).
+ */
+function shellSecretRequest(
+  text: string,
+  keylessIsShell: boolean,
+): "read" | "write" | null {
+  const body = shellBodyOf(text, keylessIsShell);
+  if (body === null) return null;
+  let named = false;
+  for (const { name, args } of shellCommandsIn(body)) {
+    if (!args.some(namesSecretsUrl)) continue;
+    named = true;
+    if (name === "gh") {
+      const canon = canonicaliseGhArgs(args);
+      if (canon[0] === "api" && apiSecretWrite(canon)) return "write";
+      if (canon[0] !== "api") return "write";
+    } else if (name === "curl") {
+      if (!READ_METHODS.has(curlMethod(args))) return "write";
+    } else if (name === "wget") {
+      if (!READ_METHODS.has(wgetMethod(args))) return "write";
+    } else {
+      return "write";
+    }
+  }
+  return named ? "read" : null;
+}
+
 /**
  * The reason a code row calls the repository or organisation secrets endpoint
- * directly (`curl`, `requests.put`, …), or null. Any host counts. A row whose
+ * directly (`curl`, `requests.put`, …), or null. Any host counts. When the
+ * row's shell commands name the URL, each is read by the method it sends
+ * (`shellSecretRequest`): `gh` as `apiSecretWrite` reads it, `curl` and `wget`
+ * GET unless a method, a body or an upload is given. Otherwise a row whose
  * explicit methods (`-X`/`--request`, a `method` key) are all GET or HEAD is a
  * read; a row with no explicit method counts (fail closed). Each URL in a row
  * is read from its scheme to the next scheme, its path is percent-decoded and
@@ -729,8 +829,16 @@ function secretScopeWriteOn(
  * `user/codespaces/secrets`, `environments/<env>/secrets/` and the
  * `secrets/public-key` endpoint do not match.
  */
-function restSecretWriteOn(text: string): string | null {
+function restSecretWriteOn(
+  text: string,
+  keylessIsShell = true,
+): string | null {
   if (!isCodeRow(text)) return null;
+  const shell = shellSecretRequest(text, keylessIsShell);
+  if (shell === "read") return null;
+  if (shell === "write") {
+    return "a direct REST call to the repository or organisation secrets endpoint";
+  }
   const methods = Array.from(
     text.matchAll(EXPLICIT_METHOD),
     (m) => (m[1] as string).toUpperCase(),
@@ -768,7 +876,7 @@ function setsSecretOn(text: string, keylessIsShell: boolean): boolean {
     }
   }
   return secretScopeWriteOn(text, keylessIsShell) !== null ||
-    restSecretWriteOn(text) !== null;
+    restSecretWriteOn(text, keylessIsShell) !== null;
 }
 
 /** ` (`row`)` quoting an added row in a finding, or nothing on a secret-setting row. */
@@ -1270,7 +1378,7 @@ function scanWorkflowHunk(
       if (!row.fresh) continue;
       const why =
         secretScopeWriteOn(row.text, keylessShell.get(row.line) ?? true) ??
-          restSecretWriteOn(row.text);
+          restSecretWriteOn(row.text, keylessShell.get(row.line) ?? true);
       if (why !== null) {
         add(
           row.line,
