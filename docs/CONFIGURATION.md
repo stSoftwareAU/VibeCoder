@@ -5638,7 +5638,12 @@ gates do (see that bullet):
      job runs before `deno task test:unit` in the same directory (Issue
      #5897). A warm-up step is one earlier in the same job of a `pull_request`
      workflow, whose working directory is the same as the `deno task
-     test:unit` step's, and whose whole run line is `deno task <name>`. The
+     test:unit` step's, and whose whole run line is `deno task <name>`. A job
+     or warm-up step with an `if:` condition counts only when the condition
+     plainly holds for a pull request (`true`, `always()`, `success()`,
+     `!cancelled()`, or a single `github.event_name` test that admits
+     `pull_request`); any other condition leaves it out, so the gate never runs
+     a task CI may skip for a pull request. The
      gate runs them in order at the head, before the check, and again in the
      fork checkout, before the re-run, without CI's env (such as `DENO_DIR`,
      which is not copied). A failing warm-up is a

@@ -27,6 +27,7 @@ import {
 import {
   PreFlightGateError,
   type PreFlightRunner,
+  runPreFlightGate,
 } from "../lib/pre_flight_gate.ts";
 import { defaultPrePushGit } from "../lib/pre_push_gate.ts";
 
@@ -664,49 +665,94 @@ Deno.test("worktreeBaseline: the checkout the run used is removed after the run"
   }
 });
 
-/** A runner that records each command, its cwd and whether it got an env. */
-function recordingWarmupRunner(
-  seen: Array<{ command: string; cwd: string; hasEnv: boolean }>,
-  failOn?: { command: string; stderr: string },
-): PreFlightRunner {
-  return (command, options) => {
-    seen.push({
-      command,
-      cwd: options.cwd ?? "",
-      hasEnv: options.env !== undefined,
-    });
-    const failed = failOn !== undefined && failOn.command === command;
-    return Promise.resolve({
-      started: true,
-      code: failed ? 1 : 0,
-      stdout: "",
-      stderr: failed ? failOn.stderr : "",
-    });
+/** The fetch failure a unit run gives in a checkout whose module cache is cold. */
+const COLD_CACHE =
+  "error: Import 'https://jsr.io/@std/assert/meta.json' failed.\n    0: error sending request for url (https://jsr.io/@std/assert/meta.json)\n";
+
+/**
+ * A stateful stand-in for CI's warm-up tasks (Issue #5897), keyed by checkout.
+ * `deno task warm` fills a checkout's cache; `deno task warm2` completes it,
+ * and fails in a checkout `warm` has not filled; `deno task test:unit …` fails
+ * with {@link COLD_CACHE} until both have run there. `failWarm` makes
+ * `deno task warm` fail with that stderr instead. Every call gets no env, as
+ * CI's step env is not copied.
+ */
+function cacheFake(failWarm?: string) {
+  const filled = new Map<string, Set<string>>();
+  const stage = (cwd: string) => filled.get(cwd) ?? new Set<string>();
+  const envs: Array<Record<string, string> | undefined> = [];
+  const runner: PreFlightRunner = (command, options) => {
+    const cwd = options.cwd ?? "";
+    envs.push(options.env);
+    const done = stage(cwd);
+    const answer = (code: number, stderr = "") =>
+      Promise.resolve({ started: true, code, stdout: "", stderr });
+    if (command === "deno task warm") {
+      if (failWarm !== undefined) return answer(1, failWarm);
+      filled.set(cwd, done.add("warm"));
+      return answer(0);
+    }
+    if (command === "deno task warm2") {
+      if (!done.has("warm")) return answer(1, "error: warm2 needs warm first");
+      filled.set(cwd, done.add("warm2"));
+      return answer(0);
+    }
+    if (command.startsWith("deno task test:unit")) {
+      return done.has("warm") && done.has("warm2")
+        ? answer(0)
+        : answer(1, COLD_CACHE);
+    }
+    return answer(0);
   };
+  const unitRun = (cwd: string) =>
+    runPreFlightGate([command(["./a_test.ts"])!], { cwd, runner });
+  return { runner, envs, unitRun };
 }
 
-Deno.test("runUnitTestWarmups: runs each task in order in the given directory, with no env, and passes", async () => {
-  const seen: Array<{ command: string; cwd: string; hasEnv: boolean }> = [];
-  const result = await runUnitTestWarmups(["warm", "warm2"], {
-    cwd: "/some/checkout",
-    runner: recordingWarmupRunner(seen),
-  });
+Deno.test("runUnitTestWarmups: the tasks run in order in the given checkout and leave its unit run passing; without them it fails cold", async () => {
+  const warm = cacheFake();
+  assertEquals(
+    await runUnitTestWarmups(["warm", "warm2"], {
+      cwd: "/some/checkout",
+      runner: warm.runner,
+    }),
+    null,
+  );
+  assert((await warm.unitRun("/some/checkout")).ok, "warm checkout passes");
+  // Another checkout was not warmed, so its unit run fails cold.
+  const other = await warm.unitRun("/other/checkout");
+  assert(!other.ok);
+  assertStringIncludes(other.error.output, "meta.json");
+  // CI's step env is never passed.
+  assertEquals(warm.envs.every((env) => env === undefined), true);
 
-  assertEquals(result, null);
-  assertEquals(seen, [
-    { command: "deno task warm", cwd: "/some/checkout", hasEnv: false },
-    { command: "deno task warm2", cwd: "/some/checkout", hasEnv: false },
-  ]);
+  // Cold control: no warm-ups, so the same unit run fails.
+  const cold = cacheFake();
+  assertEquals(
+    await runUnitTestWarmups([], {
+      cwd: "/some/checkout",
+      runner: cold.runner,
+    }),
+    null,
+  );
+  assert(!(await cold.unitRun("/some/checkout")).ok, "a cold run fails");
+
+  // Order matters: warm2 before warm fails, so the list is run as given.
+  const reversed = cacheFake();
+  assertStringIncludes(
+    (await runUnitTestWarmups(["warm2", "warm"], {
+      cwd: "/some/checkout",
+      runner: reversed.runner,
+    })) ?? "",
+    "deno task warm2, the warm-up step CI runs before the unit tests, failed",
+  );
 });
 
 Deno.test("runUnitTestWarmups: a failing task names it, quotes its cause line, and stops the list", async () => {
-  const seen: Array<{ command: string; cwd: string; hasEnv: boolean }> = [];
+  const fake = cacheFake("error: boom\nmore detail");
   const result = await runUnitTestWarmups(["warm", "warm2"], {
     cwd: "/some/checkout",
-    runner: recordingWarmupRunner(seen, {
-      command: "deno task warm",
-      stderr: "error: boom\nmore detail",
-    }),
+    runner: fake.runner,
   });
 
   assertStringIncludes(
@@ -715,7 +761,8 @@ Deno.test("runUnitTestWarmups: a failing task names it, quotes its cause line, a
   );
   assertStringIncludes(result ?? "", "error: boom");
   assertStringIncludes(result ?? "", "this is not a pass");
-  assertEquals(seen.map((call) => call.command), ["deno task warm"]);
+  // The checkout stays cold: nothing after the failure prepared it.
+  assert(!(await fake.unitRun("/some/checkout")).ok);
 });
 
 Deno.test("runUnitTestWarmups: a task that cannot be started is infrastructure with its cause", async () => {
@@ -741,56 +788,41 @@ Deno.test("runUnitTestWarmups: a task that cannot be started is infrastructure w
 });
 
 Deno.test("runUnitTestWarmups: an invalid task name runs nothing and is not a pass", async () => {
-  const seen: Array<{ command: string; cwd: string; hasEnv: boolean }> = [];
+  const fake = cacheFake();
   const result = await runUnitTestWarmups(["warm; rm"], {
     cwd: "/some/checkout",
-    runner: recordingWarmupRunner(seen),
+    runner: fake.runner,
   });
 
   assertStringIncludes(result ?? "", "warm; rm");
   assertStringIncludes(result ?? "", "cannot be run");
   assertStringIncludes(result ?? "", "this is not a pass");
-  assertEquals(seen, []);
+  assertEquals(fake.envs, []);
 });
 
-Deno.test("runUnitTestWarmups: an empty list runs nothing and passes", async () => {
-  const seen: Array<{ command: string; cwd: string; hasEnv: boolean }> = [];
-  const result = await runUnitTestWarmups([], {
-    cwd: "/some/checkout",
-    runner: recordingWarmupRunner(seen),
-  });
-
-  assertEquals(result, null);
-  assertEquals(seen, []);
-});
-
-Deno.test("worktreeBaseline: warm-ups run in the fork checkout's root, before the test command (Issue #5897)", async () => {
+Deno.test("worktreeBaseline: warm-ups prepare the fork checkout's root, so its re-run passes there; without them it fails cold (Issue #5897)", async () => {
   const { repo, fork } = await makeForkRepo();
   try {
-    const seen: Array<{ command: string; cwd: string; marker: string }> = [];
-    const result = await worktreeBaseline({
-      cwd: repo,
-      root: "worker/deno",
-      forkSha: fork,
-      git: defaultPrePushGit,
-      warmups: ["warm"],
-      runner: async (command, options) => {
-        const cwd = options.cwd ?? "";
-        const marker = (await Deno.readTextFile(`${cwd}/marker.txt`)).trim();
-        seen.push({ command, cwd, marker });
-        return { started: true, code: 0, stdout: "", stderr: "" };
-      },
-    }).runAtBase(command, ["./a_test.ts"]);
+    const run = (warmups: string[]) => {
+      const fake = cacheFake();
+      return worktreeBaseline({
+        cwd: repo,
+        root: "worker/deno",
+        forkSha: fork,
+        git: defaultPrePushGit,
+        warmups,
+        runner: fake.runner,
+      }).runAtBase(command, ["./a_test.ts"]);
+    };
 
-    assertEquals(result, { ranFiles: ["./a_test.ts"], error: null });
-    assertEquals(seen.map((call) => call.command), [
-      "deno task warm",
-      "deno task test:unit 'a_test.ts'",
-    ]);
-    // Both ran in the fork's checkout of the nested root, not the head's.
-    assertEquals(seen[0]!.cwd, seen[1]!.cwd);
-    assertEquals(seen[0]!.marker, "fork-nested");
-    assertEquals(seen[1]!.marker, "fork-nested");
+    assertEquals(await run(["warm", "warm2"]), {
+      ranFiles: ["./a_test.ts"],
+      error: null,
+    });
+    // Cold control: the same re-run without the warm-ups fails at the fork.
+    const cold = await run([]);
+    assert(cold !== null && "ranFiles" in cold, "the base ran");
+    assertStringIncludes(cold.error?.output ?? "", "meta.json");
     assert(await onlyMainWorktree(repo));
     assertEquals(await leftoverCheckouts(repo), []);
   } finally {
@@ -798,20 +830,16 @@ Deno.test("worktreeBaseline: warm-ups run in the fork checkout's root, before th
   }
 });
 
-Deno.test("worktreeBaseline: a failing warm-up at the fork is infrastructure, runs no test, and leaves nothing behind", async () => {
+Deno.test("worktreeBaseline: a failing warm-up at the fork is infrastructure and leaves nothing behind", async () => {
   const { repo, fork } = await makeForkRepo();
   try {
-    const seen: Array<{ command: string; cwd: string; hasEnv: boolean }> = [];
     const result = await worktreeBaseline({
       cwd: repo,
       root: ".",
       forkSha: fork,
       git: defaultPrePushGit,
       warmups: ["warm"],
-      runner: recordingWarmupRunner(seen, {
-        command: "deno task warm",
-        stderr: "error: boom",
-      }),
+      runner: cacheFake("error: boom").runner,
     }).runAtBase(command, ["./a_test.ts"]);
 
     assert(
@@ -823,7 +851,6 @@ Deno.test("worktreeBaseline: a failing warm-up at the fork is infrastructure, ru
       result.infrastructure,
     );
     assertStringIncludes(result.infrastructure, "error: boom");
-    assertEquals(seen.map((call) => call.command), ["deno task warm"]);
     assert(await onlyMainWorktree(repo));
     assertEquals(await leftoverCheckouts(repo), []);
   } finally {
@@ -831,21 +858,19 @@ Deno.test("worktreeBaseline: a failing warm-up at the fork is infrastructure, ru
   }
 });
 
-Deno.test("worktreeBaseline: warm-ups are not run when the fork holds none of the files (Issue #5897)", async () => {
+Deno.test("worktreeBaseline: a fork that holds none of the files runs nothing, so a failing warm-up cannot fail it (Issue #5897)", async () => {
   const { repo, fork } = await makeForkRepo();
   try {
-    const seen: Array<{ command: string; cwd: string; hasEnv: boolean }> = [];
     const result = await worktreeBaseline({
       cwd: repo,
       root: "worker/deno",
       forkSha: fork,
       git: defaultPrePushGit,
       warmups: ["warm"],
-      runner: recordingWarmupRunner(seen),
+      runner: cacheFake("error: boom").runner,
     }).runAtBase(command, ["./gone_test.ts"]);
 
     assertEquals(result, { ranFiles: [], error: null });
-    assertEquals(seen, []);
     assert(await onlyMainWorktree(repo));
   } finally {
     await Deno.remove(repo, { recursive: true });

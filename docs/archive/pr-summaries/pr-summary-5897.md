@@ -44,6 +44,12 @@ Closes #5897.
   lines) is exactly `deno task <name>`. `cd x && deno task test:unit` and
   `deno task --cwd` are not matched, so for those the gate behaves as it did
   before this change.
+- **A conditional job or step is used only when its `if:` plainly holds for a
+  pull request** (absent, `true`, `always()`, `success()`, `!cancelled()`, or a
+  single `github.event_name ==`/`!=` test that admits `pull_request`). Any other
+  condition, including one the scanner cannot evaluate, leaves it out, so the
+  gate never runs a task such as a push-only `deno task publish` that CI skips
+  for a pull request (PR #5940 review).
 - **Env is never copied** (the issue asks for this): a cache directory pointed
   into the checkout would leave files in the repair's tree.
 - **The warm-up names at the fork come from the head's workflows.** A fork whose
@@ -102,7 +108,7 @@ Issue numbers cited as provenance in the diff: #5897 (this issue: "Pre-push
 
 ## Test Plan
 
-- `worker/deno/tests/ci_deno_warmup_5897_test.ts` (new, 16 tests): a warm-up
+- `worker/deno/tests/ci_deno_warmup_5897_test.ts` (new, 20 tests): a warm-up
   before `deno task test:unit` is found. A job-default directory keys the
   result, including the `./worker/deno/` spelling. A warm-up is ignored when it
   is in another directory, comes after the test step, sits in another job,
@@ -120,13 +126,19 @@ Issue numbers cited as provenance in the diff: #5897 (this issue: "Pre-push
   flag whose value is untracked, `--lock` with a separate value, a glob, `&&`,
   `..`, and a missing path. A known valued flag (`--reporter dot`), `--lock=…`,
   `--` script args and `.` are handled.
-- `worker/deno/tests/deno_test_baseline_test.ts` (9 new tests):
-  - `runUnitTestWarmups` runs tasks in order in the given cwd with no env. On a
-    failure it quotes the cause line and stops. Not-started is reported, an
-    invalid name runs nothing, and an empty list passes.
-  - `worktreeBaseline` runs warm-ups in the fork root before the test command. A
-    failing warm-up at the fork returns `{ infrastructure }`, runs no test and
-    leaves no worktree. With no files at the fork, nothing runs.
+- `worker/deno/tests/deno_test_baseline_test.ts` (8 new tests):
+  - These use a stateful fake (PR #5940 review): `deno task warm` and
+    `deno task warm2` fill a checkout's cache in order, and the unit task fails
+    with a cold-cache fetch error in any checkout they have not filled.
+  - `runUnitTestWarmups` leaves the given checkout's unit run passing, while
+    another checkout, and the same run with no warm-ups (the cold control), fail
+    cold; the reversed order fails. On a failure it quotes the cause line and
+    the checkout stays cold. Not-started is reported, and an invalid name runs
+    nothing.
+  - `worktreeBaseline` with the warm-ups gives a passing re-run at the fork;
+    without them the same re-run fails cold. A failing warm-up at the fork
+    returns `{ infrastructure }` and leaves no worktree. With no files at the
+    fork, nothing runs.
   - `judgeDenoTestFailure` maps a baseline's `{ infrastructure }` to an
     infrastructure outcome.
   - The existing nested-root test gained one narrowing assertion
@@ -134,21 +146,30 @@ Issue numbers cited as provenance in the diff: #5897 (this issue: "Pre-push
     were removed.
 - `worker/deno/tests/pre_push_gate_test.ts` (9 new `(Issue #5897)` tests, listed
   in file order):
-  - `deno task warm` runs at the head before `UNIT_CMD`, with
-    `<clone>/worker/deno` as cwd and with no `DENO_DIR` from the step's env.
-  - It runs again in the fork checkout before the re-run, and the base-only
-    warning still stands.
+  - With the same stateful cold-cache fake (PR #5940 review), a unit run that
+    needs a warm cache passes at the head when CI's warm-up is repeated, with no
+    `DENO_DIR` from the step's env.
+  - Without a workflow, or with a push-only one, the same run is refused as a
+    cold-cache `PrePushGateInfrastructureError` (the cold control).
+  - The fork checkout is warmed too, so a failure the base shares is classed as
+    the base's; with a warm-up that leaves the fork cold, it is not.
   - A failing warm-up at the head is a `PrePushGateInfrastructureError` naming
-    the cause, and the unit command never runs.
+    the cause.
   - A failing warm-up only at the fork is infrastructure `at the fork`.
-  - Without a workflow, no warm-up runs (the control case).
-  - A push-only workflow runs no warm-up.
   - The planner with `denoUnitTestScopes` drops the out-of-scope test. Without
     it, both tests run. An out-of-scope-only push plans no check.
   - `loadUnitTestTaskScopes` returns a scope for a plain `deno test` task and
     none for `deno run`.
   - End to end, a `deno test --allow-read tests/unit/` task runs only
     `deno task test:unit 'tests/unit/a_test.ts'`.
+
+  - `ci_deno_warmup_5897_test.ts` (PR #5940 review): in a push and pull_request
+    workflow, a warm-up step that is push-only, `false` or carries an unreadable
+    condition is left out, as is a job with such a condition; a condition that
+    holds for a pull request keeps the step, as an unconditional one is kept;
+    `runsOnPullRequest` is tested directly.
+  - With the warm-up calls removed from production, the reworked tests fail:
+    `deno_test_baseline_test.ts` 2 failed, the `5897` gate tests 4 failed.
 
   `makeUnitTestRepo` gained an optional base-files parameter. Optional
   `warm`/`calls` hooks were added to `gateWithUnitRunner`. Neither change

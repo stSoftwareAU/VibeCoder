@@ -6318,65 +6318,106 @@ jobs:
       - run: deno task test:unit
 `;
 
-Deno.test("runPrePushGate: CI's warm-up task runs at the head before the unit tests, without CI's env (Issue #5897)", async () => {
+/**
+ * The fetch failure a unit run gives in a checkout whose module cache is cold
+ * and whose test task has no network: the failure CI's warm-up prevents.
+ */
+const COLD_CACHE =
+  "error: JSR package manifest for '@std/assert' failed to load. Import 'https://jsr.io/@std/assert/meta.json' failed.\n    at file:///x/tests/foo_test.ts:1:8\n";
+
+/**
+ * A stateful stand-in for CI's warm-up (Issue #5897). `deno task warm` fills
+ * the cache of the checkout it runs in (`fills` decides whether it does, so a
+ * warm-up that leaves a checkout cold can be modelled); the unit task in a
+ * checkout whose cache is cold fails with {@link COLD_CACHE}, and in a warm
+ * one gives `warmAnswer`.
+ */
+function coldCache(
+  warmAnswer: (cwd: string | undefined) => { code: number; stderr?: string } =
+    () => ({ code: 0 }),
+  fills: (cwd: string | undefined) => boolean = () => true,
+) {
+  const warmed = new Set<string | undefined>();
+  return {
+    warm: (cwd: string | undefined) => {
+      if (fills(cwd)) warmed.add(cwd);
+      return { code: 0 };
+    },
+    unit: (cwd: string | undefined) =>
+      warmed.has(cwd) ? warmAnswer(cwd) : { code: 1, stderr: COLD_CACHE },
+  };
+}
+
+Deno.test("runPrePushGate: with CI's warm-up repeated, a unit run that needs a warm cache passes at the head, without CI's env (Issue #5897)", async () => {
   const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
     [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
   });
   try {
+    const cache = coldCache();
     const calls: RunnerCall[] = [];
-    const { result } = await gateWithUnitRunner(
+    const { result, warnings } = await gateWithUnitRunner(
       clone,
       stdin,
-      () => ({ code: 0 }),
-      { calls },
+      cache.unit,
+      { warm: cache.warm, calls },
     );
     assert(result.ok, result.ok ? "" : result.error.message);
-    const warm = calls.filter((c) => c.command === "deno task warm");
-    assertEquals(warm.length, 1);
-    assertEquals(warm[0]!.cwd, `${clone}/worker/deno`);
-    // CI's DENO_DIR is not copied into the gate's run.
-    assertEquals(warm[0]!.env, undefined);
-    const order = calls.map((c) => c.command);
-    assert(order.indexOf("deno task warm") < order.indexOf(UNIT_CMD));
     assert(result.value.checksRun.includes(UNIT_CMD));
+    assertEquals(warnings, []);
+    // CI's DENO_DIR is not copied into the gate's run.
+    assertEquals(
+      calls.filter((c) => c.command === "deno task warm").map((c) => c.env),
+      [undefined],
+    );
   } finally {
     await Deno.remove(root, { recursive: true });
   }
 });
 
-Deno.test("runPrePushGate: CI's warm-up task runs again in the fork checkout before the re-run (Issue #5897)", async () => {
+Deno.test("runPrePushGate: without a pull_request workflow naming the warm-up, the same cold unit run is refused (control, Issue #5897)", async () => {
+  for (
+    const baseFiles of [
+      {},
+      { [CI_WORKFLOW_PATH]: ciWarmWorkflow("push") },
+    ] as Record<string, string>[]
+  ) {
+    const { root, clone, stdin } = await makeUnitTestRepo(
+      editFoo,
+      undefined,
+      baseFiles,
+    );
+    try {
+      const cache = coldCache();
+      const { result } = await gateWithUnitRunner(clone, stdin, cache.unit, {
+        warm: cache.warm,
+      });
+      assert(!result.ok, "a cold cache is not a pass");
+      assertInstanceOf(result.error, PrePushGateInfrastructureError);
+      assertStringIncludes(result.error.message, "JSR package manifest");
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  }
+});
+
+Deno.test("runPrePushGate: the fork checkout is warmed too, so a failure the base shares is classed as the base's (Issue #5897)", async () => {
   const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
     [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
   });
   try {
-    // Red at the head and red at the fork (foo = 1) alike.
-    const calls: RunnerCall[] = [];
+    // Red at the head and red at the fork (foo = 1) alike, once warm.
+    const cache = coldCache(() => ({ code: 1, stderr: FOO_FAILURE }));
     const { result, warnings } = await gateWithUnitRunner(
       clone,
       stdin,
-      () => ({ code: 1, stderr: FOO_FAILURE }),
-      { calls },
+      cache.unit,
+      { warm: cache.warm },
     );
     assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(result.value.checksRun.includes(UNIT_CMD), false);
     assertEquals(warnings.length, 1);
     assertStringIncludes(warnings[0]!, "[PRE_PUSH_WARNING] deno test");
-    const headDir = `${clone}/worker/deno`;
-    const warmCwds = calls
-      .filter((c) => c.command === "deno task warm")
-      .map((c) => c.cwd);
-    assertEquals(warmCwds.length, 2);
-    assertEquals(warmCwds[0], headDir);
-    // The fork checkout is a throwaway worktree, not the head directory.
-    assert(warmCwds[1] !== headDir);
-    assert(warmCwds[1]!.endsWith("/worker/deno"));
-    // The fork's warm-up runs before the fork's own test command.
-    const forkWarm = calls.findIndex((c) =>
-      c.command === "deno task warm" && c.cwd !== headDir
-    );
-    const forkUnit = calls.findIndex((c) =>
-      c.command === UNIT_CMD && c.cwd !== headDir
-    );
-    assert(forkWarm > 0 && forkUnit > forkWarm);
+    assertStringIncludes(warnings[0]!, "foo works => ./tests/foo_test.ts");
     // The throwaway worktree is gone.
     assertEquals(
       (await git(clone, "worktree", "list")).split("\n").length,
@@ -6387,17 +6428,42 @@ Deno.test("runPrePushGate: CI's warm-up task runs again in the fork checkout bef
   }
 });
 
-Deno.test("runPrePushGate: a failing warm-up at the head is an infrastructure failure, and the unit tests do not run (Issue #5897)", async () => {
+Deno.test("runPrePushGate: a fork checkout left cold cannot class the failure as the base's (control, Issue #5897)", async () => {
   const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
     [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
   });
   try {
-    const calls: RunnerCall[] = [];
+    // The warm-up fills the head's cache only; the fork stays cold.
+    const cache = coldCache(
+      () => ({ code: 1, stderr: FOO_FAILURE }),
+      (cwd) => atHead(cwd),
+    );
+    const { result, warnings } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      cache.unit,
+      { warm: cache.warm },
+    );
+    assert(!result.ok, "a cold fork is not a base failure");
+    assertEquals(
+      warnings.filter((w) => w.includes("foo works")),
+      [],
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: a failing warm-up at the head is an infrastructure failure, not a pass (Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
+    [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
+  });
+  try {
     const { result } = await gateWithUnitRunner(
       clone,
       stdin,
       () => ({ code: 0 }),
-      { calls, warm: () => ({ code: 1, stderr: "boom cause" }) },
+      { warm: () => ({ code: 1, stderr: "boom cause" }) },
     );
     assert(!result.ok);
     assertInstanceOf(result.error, PrePushGateInfrastructureError);
@@ -6406,7 +6472,6 @@ Deno.test("runPrePushGate: a failing warm-up at the head is an infrastructure fa
       "deno task warm, the warm-up step CI runs before the unit tests, failed",
     );
     assertStringIncludes(result.error.message, "boom cause");
-    assertEquals(calls.some((c) => c.command === UNIT_CMD), false);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -6432,43 +6497,6 @@ Deno.test("runPrePushGate: a failing warm-up in the fork checkout is an infrastr
     assertStringIncludes(result.error.message, "at the fork");
     assertStringIncludes(result.error.message, "deno task warm");
     assertStringIncludes(result.error.message, "boom cause");
-  } finally {
-    await Deno.remove(root, { recursive: true });
-  }
-});
-
-Deno.test("runPrePushGate: no warm-up runs without a pull_request workflow that names it (control, Issue #5897)", async () => {
-  const { root, clone, stdin } = await makeUnitTestRepo(editFoo);
-  try {
-    const calls: RunnerCall[] = [];
-    const { result } = await gateWithUnitRunner(
-      clone,
-      stdin,
-      () => ({ code: 0 }),
-      { calls },
-    );
-    assert(result.ok, result.ok ? "" : result.error.message);
-    assertEquals(calls.some((c) => c.command === "deno task warm"), false);
-    assert(result.value.checksRun.includes(UNIT_CMD));
-  } finally {
-    await Deno.remove(root, { recursive: true });
-  }
-});
-
-Deno.test("runPrePushGate: a workflow triggered only on push runs no warm-up (Issue #5897)", async () => {
-  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
-    [CI_WORKFLOW_PATH]: ciWarmWorkflow("push"),
-  });
-  try {
-    const calls: RunnerCall[] = [];
-    const { result } = await gateWithUnitRunner(
-      clone,
-      stdin,
-      () => ({ code: 0 }),
-      { calls },
-    );
-    assert(result.ok, result.ok ? "" : result.error.message);
-    assertEquals(calls.some((c) => c.command === "deno task warm"), false);
   } finally {
     await Deno.remove(root, { recursive: true });
   }

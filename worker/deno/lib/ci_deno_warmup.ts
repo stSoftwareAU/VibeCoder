@@ -16,6 +16,13 @@
  * Step `env` is deliberately not copied. A cache directory pointed into the
  * checkout would leave files in the repair's tree.
  *
+ * A job or warm-up step with an `if:` condition is used only when the
+ * condition plainly holds for a pull_request run: absent, `true`, `always()`,
+ * `success()`, `!cancelled()`, or a single `github.event_name ==`/`!=`
+ * comparison that admits `pull_request`. Any other condition, including one
+ * this module cannot evaluate, leaves the job or step out, so the gate never
+ * runs a task CI may skip for a pull request.
+ *
  * Limitation: a `cd x && deno task test:unit` line and the
  * `deno task --cwd` form are not matched.
  *
@@ -81,6 +88,41 @@ function runWorkingDirectory(container: Mapping): unknown {
   return isMapping(run) ? run["working-directory"] : undefined;
 }
 
+/** `${{ … }}` around a whole condition, which GitHub reads the same as the bare expression. */
+const EXPRESSION_WRAP = /^\$\{\{([\s\S]*)\}\}$/;
+
+/** Conditions that hold on every run in which the steps before them passed. */
+const ALWAYS_RUNS: ReadonlySet<string> = new Set([
+  "true",
+  "always()",
+  "success()",
+  "!cancelled()",
+]);
+
+/** `github.event_name == 'x'` or `!= 'x'`, single or double quoted. */
+const EVENT_NAME_TEST =
+  /^github\.event_name\s*(==|!=)\s*(?:'([^']*)'|"([^"]*)")$/;
+
+/**
+ * Whether a job or step `if:` condition plainly runs for a pull_request
+ * event. An absent condition runs; `false` and an event test that excludes
+ * `pull_request` do not; any condition this cannot evaluate does not either,
+ * so a step CI may skip is never run by the gate.
+ */
+export function runsOnPullRequest(condition: unknown): boolean {
+  if (condition === undefined || condition === null) return true;
+  if (typeof condition === "boolean") return condition;
+  if (typeof condition !== "string") return false;
+  let text = condition.trim();
+  const wrapped = EXPRESSION_WRAP.exec(text);
+  if (wrapped) text = (wrapped[1] as string).trim();
+  if (ALWAYS_RUNS.has(text)) return true;
+  const test = EVENT_NAME_TEST.exec(text);
+  if (test === null) return false;
+  const named = test[2] ?? test[3];
+  return (named === "pull_request") === (test[1] === "==");
+}
+
 /**
  * Walks one job's steps in order. A warm-up step is recorded as a candidate;
  * a unit-test step takes the earlier candidates in its own directory.
@@ -99,6 +141,7 @@ function scanJob(
     if (!isMapping(step)) continue;
     const run = step.run;
     if (typeof run !== "string") continue;
+    const stepRuns = runsOnPullRequest(step.if);
 
     const stepRaw = step["working-directory"];
     const stepDir = stepRaw === undefined || stepRaw === null
@@ -113,7 +156,7 @@ function scanJob(
     const [only] = lines;
     if (lines.length === 1 && only !== undefined) {
       const name = WARM_UP_LINE.exec(only)?.[1];
-      if (name !== undefined && name !== "test:unit") {
+      if (name !== undefined && name !== "test:unit" && stepRuns) {
         earlier.push({ dir: stepDir, name });
       }
     }
@@ -153,7 +196,9 @@ export function scanWorkflowForUnitTestWarmups(
   const jobs = doc.jobs;
   if (isMapping(jobs)) {
     for (const job of Object.values(jobs)) {
-      if (isMapping(job) && Array.isArray(job.steps)) {
+      if (
+        isMapping(job) && Array.isArray(job.steps) && runsOnPullRequest(job.if)
+      ) {
         scanJob(doc, job, job.steps, warmups);
       }
     }

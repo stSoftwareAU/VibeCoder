@@ -8,6 +8,7 @@
 import { assertEquals } from "@std/assert";
 import {
   mergeUnitTestWarmupScans,
+  runsOnPullRequest,
   scanWorkflowForUnitTestWarmups,
 } from "../lib/ci_deno_warmup.ts";
 
@@ -257,4 +258,95 @@ jobs:
     warmups: { ".": [] },
     notChecked: [],
   });
+});
+
+/** A push and pull_request workflow whose warm-up step and job carry the given `if:` lines. */
+const conditionalWorkflow = (stepIf: string, jobIf = "") =>
+  `on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+${jobIf === "" ? "" : `    if: ${jobIf}\n`}    steps:
+      - run: deno task publish
+${stepIf === "" ? "" : `        if: ${stepIf}\n`}      - run: deno task warm
+      - run: deno task test:unit
+`;
+
+Deno.test("a push-only, disabled or unreadable step condition keeps that step out of the warm-ups (PR #5940 review)", () => {
+  for (
+    const stepIf of [
+      "github.event_name == 'push'",
+      "${{ github.event_name == 'push' }}",
+      "github.event_name != 'pull_request'",
+      "false",
+      "${{ false }}",
+      "startsWith(github.ref, 'refs/tags/')",
+    ]
+  ) {
+    assertEquals(
+      scanWorkflowForUnitTestWarmups(FILE, conditionalWorkflow(stepIf)),
+      { warmups: { ".": ["warm"] }, notChecked: [] },
+      stepIf,
+    );
+  }
+});
+
+Deno.test("a step condition that holds for a pull request keeps the step, as an unconditional one is kept (PR #5940 review)", () => {
+  for (
+    const stepIf of [
+      "",
+      "true",
+      "always()",
+      "${{ success() }}",
+      "github.event_name == 'pull_request'",
+      'github.event_name != "push"',
+    ]
+  ) {
+    assertEquals(
+      scanWorkflowForUnitTestWarmups(FILE, conditionalWorkflow(stepIf)),
+      { warmups: { ".": ["publish", "warm"] }, notChecked: [] },
+      stepIf,
+    );
+  }
+});
+
+Deno.test("a disabled, push-only or unreadable job condition keeps the whole job out (PR #5940 review)", () => {
+  for (
+    const jobIf of [
+      "false",
+      "github.event_name == 'push'",
+      "github.repository == 'o/r'",
+    ]
+  ) {
+    assertEquals(
+      scanWorkflowForUnitTestWarmups(FILE, conditionalWorkflow("", jobIf)),
+      { warmups: {}, notChecked: [] },
+      jobIf,
+    );
+  }
+  assertEquals(
+    scanWorkflowForUnitTestWarmups(
+      FILE,
+      conditionalWorkflow("", "github.event_name == 'pull_request'"),
+    ),
+    { warmups: { ".": ["publish", "warm"] }, notChecked: [] },
+  );
+});
+
+Deno.test("runsOnPullRequest reads booleans, wrapped expressions and event-name tests only", () => {
+  assertEquals(runsOnPullRequest(undefined), true);
+  assertEquals(runsOnPullRequest(true), true);
+  assertEquals(runsOnPullRequest(false), false);
+  assertEquals(runsOnPullRequest("${{ !cancelled() }}"), true);
+  assertEquals(runsOnPullRequest("github.event_name == 'pull_request'"), true);
+  assertEquals(runsOnPullRequest("github.event_name == 'push'"), false);
+  assertEquals(runsOnPullRequest("github.event_name != 'push'"), true);
+  assertEquals(runsOnPullRequest("github.event_name != 'pull_request'"), false);
+  assertEquals(
+    runsOnPullRequest(
+      "github.event_name == 'pull_request' || github.event_name == 'push'",
+    ),
+    false,
+  );
+  assertEquals(runsOnPullRequest(1), false);
 });
