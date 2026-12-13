@@ -725,18 +725,32 @@ Paths checked:
 - GitHub auto-merge (`enableAutoMerge` in `pr_auto_merge.ts`): GitHub merges
   once the required checks pass. Freshness against a moved base is GitHub's own
   job, and it holds only where the branch rule requires branches to be up to
-  date (strict) or a merge queue is used. A base with no required checks is
-  routed through the gated direct merge (Issue #4375). A merge-queue base is
-  left to the queue (Issue #4424). Existing tests pin this routing:
-  `worker/deno/tests/pr_auto_merge_test.ts` (the Issue #4375 unprotected-base
-  tests) and `worker/deno/tests/pr_auto_merge_merge_queue_test.ts`. The
-  default-branch ruleset the fleet writes itself is strict unless it uses a
-  merge queue (`buildDefaultBranchRulesetBody` in
+  date (strict) or a merge queue is used, so those bases keep native
+  auto-merge or the queue. A base with no required checks is routed through the
+  gated direct merge (Issue #4375). So is a base whose required checks are not
+  strict (`strict_required_status_checks_policy` false), provided it has no
+  merge queue and is not a `milestone/**` branch (Issue #5693). `isBaseStrict`
+  reads strictness from `repos/<repo>/rules/branches/<base>`, and an
+  unreadable answer counts as not strict, which takes the gated merge. On that
+  route `directMergePr` is passed `baseEnforcesRequiredChecks: true`: GitHub
+  still enforces the required checks on this non-admin merge, so a
+  default-branch PR needs no outside approval (the Issue #2416 guard's
+  branch-protection condition holds). The gate, the `--match-head-commit` pin
+  and the final base recheck (`behind_target`) all apply. A GitHub policy
+  refusal on that route holds the PR (deferred, retried next scan) instead of
+  arming `--auto`. A merge-queue base is left to the queue (Issue #4424).
+  Tests pin this routing: `worker/deno/tests/pr_auto_merge_test.ts` (the
+  Issue #4375 unprotected-base tests),
+  `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` (the
+  non-strict routing) and `worker/deno/tests/pr_auto_merge_merge_queue_test.ts`.
+  The default-branch ruleset the fleet writes itself is strict unless it uses
+  a merge queue (`buildDefaultBranchRulesetBody` in
   `worker/deno/lib/repo_rulesets.ts`, pinned by
   `worker/deno/tests/repo_rulesets_test.ts`). A non-strict default branch
   arises only where a ruleset or protection the fleet did not write governs the
   branch, since the fleet defers to such rules (`planDefaultBranchRuleset` in
-  `worker/deno/lib/default_branch_ruleset.ts`). Milestone children land on a
+  `worker/deno/lib/default_branch_ruleset.ts`), and it now takes the gated
+  direct merge. Milestone children stay on native `--auto` against a
   non-strict base by design: the fleet writes the `milestone/**` rulesets with
   `strict_required_status_checks_policy: false` itself
   (`buildMilestoneRulesetBody` in `worker/deno/lib/repo_rulesets.ts`,
@@ -744,13 +758,11 @@ Paths checked:
   its milestone branch. The combined result is validated when the rollup PR
   goes to the default branch.
 - Milestone rollup into the default branch: the rollup PR is held to the
-  default branch's protection or merge queue. Under the approved-default-branch
-  policy for a base with no required checks, it takes the direct path above,
-  including the final recheck. So the combined milestone result is validated
-  before it reaches the default branch on the direct path, and on a native
-  auto-merge base whose required checks are strict or use a merge queue. It
-  does not hold on a non-strict native auto-merge base (see the residual
-  limitations below).
+  default branch's protection or merge queue. The combined milestone result is
+  validated before it reaches the default branch on every path: native
+  auto-merge on a strict or merge-queue base, or the gated direct merge with
+  its final recheck for a base with no required checks or with non-strict
+  required checks. The only exception is the one-round-trip race below.
 - Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these
   take the direct path, so the same recheck applies whichever method lands
   them. A same-repository sync head lands with `--merge`. A milestone-fix head
@@ -764,13 +776,18 @@ Paths checked:
 
 Residual GitHub limitations:
 
-- GitHub's merge API takes an expected head SHA but no expected base. The final
-  recheck narrows the window to one API round trip but cannot close it. Only
-  strict up-to-date protection or a merge queue closes it on GitHub's side.
-- On a base whose required checks are not strict, native auto-merge can land a
-  head that is behind the base. The worker does not change default-branch
-  protection it did not write, and the milestone rulesets are non-strict by
-  design (Issue #2623).
+- GitHub's merge API takes an expected head SHA but no expected base. On the
+  gated direct-merge path (bases with no required checks or non-strict ones)
+  the final recheck narrows the window to one API round trip but cannot close
+  it. Only strict up-to-date protection or a merge queue closes it on GitHub's
+  side.
+- On `milestone/**` bases native auto-merge can still land a child behind its
+  milestone branch. That is by design (Issue #2623), and the rollup into the
+  default branch is where the combined result is validated.
+- The rules endpoint does not show legacy branch protection or organisation
+  rulesets the token cannot list. Such a base reads as unprotected and takes
+  the gated direct merge (Issue #1763 covers GitHub's policy refusal on an
+  unprotected-looking base).
 
 #### The milestone base is behind the default branch
 

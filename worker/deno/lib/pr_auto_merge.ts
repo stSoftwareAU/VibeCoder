@@ -55,6 +55,7 @@ import { redactSecrets } from "./secret_redaction.ts";
 import { logAt } from "./log_sink.ts";
 import { type QueueRemoval, readQueueRemoval } from "./merge_queue_removal.ts";
 import { resolveBaseMergeQueued } from "./merge_queue_runtime.ts";
+import { isValidBranchName, isValidRepoSlug } from "./repo_rulesets.ts";
 
 /** Auto-merge enablement result codes. */
 export enum AutoMergeResult {
@@ -238,6 +239,17 @@ export interface EnableAutoMergeOptions {
    * safe direction: the gated merge, never a blind `--auto`).
    */
   isBaseProtectedFn?: (
+    repo: string,
+    baseRefName: string,
+    ghCommandFn: (args: string[]) => Promise<string>,
+  ) => Promise<boolean | null>;
+  /**
+   * Whether the base's required status checks are strict, so a PR must be up
+   * to date with the base to merge (Issue #5693). Defaults to
+   * {@link isBaseStrict}; injectable for tests. `null` (unknown) is treated as
+   * not strict — the safe direction, the gated direct merge.
+   */
+  isBaseStrictFn?: (
     repo: string,
     baseRefName: string,
     ghCommandFn: (args: string[]) => Promise<string>,
@@ -742,6 +754,33 @@ export async function isBaseProtected(
     ]);
     const types = raw.trim().split(",").filter((t) => t.length > 0);
     return types.includes("required_status_checks");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether a branch's required status checks are strict (Issue #5693): a
+ * non-strict policy lets native auto-merge land a head behind the base. `null`
+ * when the input is outside the allowlist or the lookup fails.
+ */
+export async function isBaseStrict(
+  repo: string,
+  baseRefName: string,
+  ghCommandFn: (args: string[]) => Promise<string>,
+): Promise<boolean | null> {
+  if (!isValidRepoSlug(repo) || !isValidBranchName(baseRefName)) return null;
+  try {
+    const raw = await ghCommandFn([
+      "api",
+      `repos/${repo}/rules/branches/${encodeURIComponent(baseRefName)}`,
+      "--jq",
+      '[.[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy == true] | any',
+    ]);
+    const answer = raw.trim();
+    if (answer === "true") return true;
+    if (answer === "false") return false;
+    return null;
   } catch {
     return null;
   }
@@ -1413,7 +1452,35 @@ export async function enableAutoMerge(
       ghCommandFn,
       options.isBaseProtectedFn,
     );
-    if (protectedBase !== true) {
+    // Issue #5693: required checks that are not strict, with no merge queue,
+    // let native `--auto` land a head behind the base — content no check ran
+    // on. Such a base takes the gated direct merge, whose final recheck defers
+    // a behind head. Read lazily: a milestone base stays on `--auto` (its
+    // rulesets are non-strict by design, Issue #2623; the combined result is
+    // validated at rollup), and an unprotected base needs no strictness.
+    let nonStrictBase = false;
+    if (protectedBase === true && !isMilestoneBranch(baseRefName)) {
+      const queued = await resolveBaseMergeQueued(
+        repo,
+        baseRefName,
+        ghCommandFn,
+        options.isBaseMergeQueuedFn
+          ? { isBaseMergeQueuedFn: options.isBaseMergeQueuedFn }
+          : {},
+      );
+      if (queued !== true) {
+        const strict = await (options.isBaseStrictFn ?? isBaseStrict)(
+          repo,
+          baseRefName,
+          ghCommandFn,
+        );
+        nonStrictBase = strict !== true;
+      }
+    }
+    if (protectedBase !== true || nonStrictBase) {
+      const baseDescription = nonStrictBase
+        ? `'${baseRefName}' (required checks not strict, Issue #5693)`
+        : `unprotected '${baseRefName}'`;
       // Issue #2460: arming over a behind base is safe *because* the milestone
       // ruleset's strict up-to-date policy holds the merge until the branch is
       // level. A base with no required checks — or one whose protection could
@@ -1451,6 +1518,7 @@ export async function enableAutoMerge(
           ...(landThroughGate
             ? { decideMilestoneBaseFn: allowWaitingMilestoneRoute }
             : {}),
+          ...(nonStrictBase ? { baseEnforcesRequiredChecks: true } : {}),
         },
       );
       if (!merge.ok) {
@@ -1460,6 +1528,17 @@ export async function enableAutoMerge(
         // and take the path a protected base takes: arm GitHub auto-merge,
         // which honours whatever rules exist, instead of a refused direct
         // merge per cycle for as long as the PR stays open.
+        if (nonStrictBase && isBasePolicyRefusal(merge.error.message)) {
+          // Issue #5693: the base is already known protected, so the #1763
+          // fall-through to `--auto` would arm exactly the route this case
+          // avoids. Hold the PR; the direct merge is retried next scan.
+          return {
+            result: AutoMergeResult.Deferred,
+            directMergeDeferred: true,
+            message:
+              `PR #${prNumber} not armed on ${baseDescription}: GitHub refused the direct merge (${merge.error.message}), and native auto-merge on a base whose required checks are not strict can land a head behind the base, so the direct merge is retried next scan (Issue #5693)`,
+          };
+        }
         if (isBasePolicyRefusal(merge.error.message)) {
           baseProtectionMemo.set(memoKey, true);
           log(invisiblePolicyWarning(repo, baseRefName, merge.error.message));
@@ -1467,7 +1546,7 @@ export async function enableAutoMerge(
           return {
             result: AutoMergeResult.Failed,
             message:
-              `Gated direct merge of PR #${prNumber} onto unprotected '${baseRefName}' failed: ${merge.error.message}`,
+              `Gated direct merge of PR #${prNumber} onto ${baseDescription} failed: ${merge.error.message}`,
           };
         }
       } else if (merge.value.merged) {
@@ -1484,7 +1563,7 @@ export async function enableAutoMerge(
         return {
           result: AutoMergeResult.MergedDirectly,
           message:
-            `PR #${prNumber} merged directly onto unprotected '${baseRefName}' after the pre-merge gate (Issue #4375)`,
+            `PR #${prNumber} merged directly onto ${baseDescription} after the pre-merge gate (Issue #4375)`,
         };
       } else if (merge.value.blocked === "default_branch_unapproved") {
         return {
@@ -1506,10 +1585,9 @@ export async function enableAutoMerge(
         return {
           result: AutoMergeResult.Deferred,
           directMergeDeferred: true,
-          message:
-            `PR #${prNumber} not merged onto unprotected '${baseRefName}': ${
-              merge.value.blocked ?? "gate deferred"
-            } (Issue #4375)`,
+          message: `PR #${prNumber} not merged onto ${baseDescription}: ${
+            merge.value.blocked ?? "gate deferred"
+          } (Issue #4375)`,
         };
       }
     }

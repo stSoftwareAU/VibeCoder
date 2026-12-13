@@ -249,6 +249,15 @@ export interface DirectMergeOptions extends PreMergeGateOptions {
    */
   approvedDefaultBranch?: ApprovedDefaultBranchPolicy;
   /**
+   * Set only by `enableAutoMerge` after reading the base's effective rules:
+   * they require status checks (not strict, no merge queue), which GitHub
+   * enforces on this non-admin merge, so a default-branch target meets the
+   * Issue #2416 guard's "branch protection" condition without an outside
+   * approval. The gate, `--match-head-commit` and the final base recheck still
+   * apply (Issue #5693).
+   */
+  baseEnforcesRequiredChecks?: boolean;
+  /**
    * Whether the PR's base requires a merge queue (Issue #4424). Defaults to
    * {@link resolveBaseMergeQueued} through the passed gh runner. `null` is
    * "not queued", so a failed lookup proceeds as before.
@@ -1079,7 +1088,10 @@ export async function enforcePreMergeRequirements(
  * one given before a repair push does not count (Issue #5693). Without that
  * approval it is a typed deferral (`blocked: "default_branch_unapproved"`), so
  * the PR is held and the hold is logged rather than retried as a failure
- * forever.
+ * forever. When `enableAutoMerge` sets `baseEnforcesRequiredChecks` (required
+ * checks that are not strict, Issue #5693), GitHub's own required checks stand
+ * in for that approval: no reviews are read and the gate, the SHA pin and the
+ * final freshness recheck apply as usual.
  *
  * Merge queue (Issue #4424): a default branch whose effective rules include a
  * merge queue is landed by that queue, never by a direct merge. Such a PR is
@@ -1136,9 +1148,11 @@ export async function directMergePr(
       ),
     };
   }
-  const policy = options.approvedDefaultBranch;
+  // Issue #5693: a base enforcing required checks stands in for the approval.
+  const enforced = guard.value && options.baseEnforcesRequiredChecks === true;
+  const policy = enforced ? undefined : options.approvedDefaultBranch;
   let reviews: PrReview[] = [];
-  if (guard.value) {
+  if (guard.value && !enforced) {
     if (!policy) {
       return {
         ok: false,

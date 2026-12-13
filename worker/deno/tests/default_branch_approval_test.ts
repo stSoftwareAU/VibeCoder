@@ -435,6 +435,7 @@ Deno.test("a protected base still goes through native auto-merge, never the dire
       throw new Error(`Unexpected gh command: ${joined}`);
     },
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     log: () => {},
     directMergeFn: () => {
       directCalls++;
@@ -506,6 +507,7 @@ Deno.test("enableAutoMerge arms a protected PR while a fleet pre-PR review recor
       throw new Error(`Unexpected gh command: ${joined}`);
     },
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     log: () => {},
   });
 
