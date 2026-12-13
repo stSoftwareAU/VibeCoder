@@ -2066,21 +2066,31 @@ does not depend on the agent noticing:
   - a network command (`curl`, `wget`, `nc`, `iwr` and the like) or
     interpreter network API to a host outside the package hosts of
     `egress_allowlist.ts` (loopback aside), or to an unreadable host (no
-    literal host fails closed);
+    literal host fails closed). A host is read from a URL of the `http(s)`,
+    `ws(s)`, `ftp(s)`, `sftp`, `ssh`, `telnet` or `git` scheme, or from a
+    quoted string literal whose whole content is a host name or IPv4 address
+    with an optional port (for example `'evil.example'` or
+    `"203.0.113.9:443"`). A quoted literal whose last label is a common file
+    extension (`.json`, `.md`, `.sh` and the like) is read as a file name, not
+    a host;
   - a shell or script row (`run:`, `script:`, or a line of a block scalar
-    whose owner is `run`/`script` or not visible in the hunk) naming an
-    `http(s)://` URL to a host outside the package hosts (loopback aside, as
-    above), unless every command on the row is `echo` or `printf`. A line of
+    whose owner is `run`/`script` or not visible in the hunk) naming such a
+    URL or host literal to a host outside the package hosts (loopback aside,
+    as above), unless every command on the row is `echo` or `printf`. Value
+    rows (`name:`, an `env:` or `with:` value) are still not judged. A line of
     a block scalar under another key (`body: |`, an `env:` variable) is not
     shell;
   - in a deployment workflow (file name matches deploy, release or publish, or
     its hunks show an `environment:` key), a `push` trigger on a branch other
-    than `main` or `master` (block, inline, one-row flow-mapping or
-    multi-line flow-sequence form, `on` quoted or not), a `push` with
-    `branches-ignore` or with no `branches`/`tags` filter, a `push` list item
-    under `on:` (`- push`), or an added list item naming another branch whose
-    parent key is outside the diff context (fail closed). A branch moved
-    between keys (for example from `pull_request` to `push`) counts as added;
+    than the repository's default branch, which the gate reads from the pull
+    request's repository (exact, case-sensitive match; when GitHub returns no
+    default branch, every named branch counts, which fails closed) (block,
+    inline, one-row flow-mapping or multi-line flow-sequence form, `on` quoted
+    or not), a `push` with `branches-ignore` or with no `branches`/`tags`
+    filter, a `push` list item under `on:` (`- push`), or an added list item
+    naming another branch whose parent key is outside the diff context (fail
+    closed). A branch moved between keys (for example from `pull_request` to
+    `push`) counts as added;
   - a repository or organisation secret write: `gh secret set` without `--env`
     or with `--org` (`--user` is not judged); a `gh api` write (effective
     method PUT or POST, read as `gh` reads it) to an Actions, Dependabot or

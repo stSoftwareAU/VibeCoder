@@ -13,14 +13,18 @@
  *     than a literal `GITHUB_TOKEN` key; a `secrets[...]` key that is not a
  *     quoted literal is a read chosen at run time and counts; so do
  *     `toJSON(secrets)` and a `secrets: inherit` line;
- *   - an outbound network call whose URL hosts are not all package hosts (a
+ *   - an outbound network call whose hosts are not all package hosts (a
  *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
  *     runner and is allowed), or whose host cannot be read (fail closed). A
- *     network command word (below) or an interpreter network API
+ *     host is the authority of a URL under `http(s)://`, `ws(s)://`,
+ *     `ftp(s)://`, `sftp://`, `ssh://`, `telnet://` or `git://`, or a quoted
+ *     host-name or IPv4 literal (`hostLiteralsIn`; a literal whose last label
+ *     is a file extension, such as `"deno.json"`, is a file name). A network
+ *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
- *     with no YAML key, or whose key is `run` or `script`) that names an
- *     `http(s)://` URL, whatever it calls, unless every command on it is `echo`
- *     or `printf`. Comments and value rows (`name:`, `uses:`, `url:` under
+ *     with no YAML key, or whose key is `run` or `script`) that names such a
+ *     host, whatever it calls, unless every command on it is `echo` or
+ *     `printf`. Comments and value rows (`name:`, `uses:`, `url:` under
  *     `environment:`, `env:` values …) are not shell code. A key-less row is
  *     shell only when the nearest block-scalar opener above it in the hunk
  *     (`key: |` or `key: >` at a shallower indent) is `run` or `script`; a row
@@ -38,7 +42,7 @@
  *   - in a deployment workflow under `.github/workflows/` only (one whose file
  *     name matches deploy, release or publish, or whose hunks show an
  *     `environment:` row; rows outside the hunks are not seen), an added
- *     `push` trigger that names a branch other than `main` or `master` (inline,
+ *     `push` trigger that names a branch other than the default branch (inline,
  *     as items under `branches:`, as rows of a multi-line flow sequence under
  *     `branches:` (`[`, `main,`, `dev,`, `]`), or as a one-row flow mapping
  *     such as `push: { branches: [dev] }`; quotes stripped), that carries
@@ -57,7 +61,11 @@
  *     row counts as moved only when a removed row with the same trimmed text
  *     had the same key path (the chain of ancestor keys visible in its hunk),
  *     so `dev` moved from `pull_request.branches` to `push.branches` is new.
- *     The default branch is `main` or `master`;
+ *     A branch is the default only when it equals the repository's default
+ *     branch (`defaultBranch`, read by the gate) exactly, case-sensitive as
+ *     GitHub's branch filters are; when GitHub returned no default-branch ref
+ *     (`null`) no branch is the default, so every named branch is reported
+ *     (fail closed);
  *   - a repository or organisation secret write: `gh secret set` without
  *     `--env`/`-e`, or with `--org`/`-o` (`--user`/`-u` is user scope, not
  *     judged), or a `gh api` write to a secrets path. The `gh` words are read
@@ -156,11 +164,108 @@ const WORKFLOW_PATH = /^\.github\/(?:workflows|actions)\//;
 const SECRET_DOT = /\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)/gi;
 const SECRET_BRACKET = /\bsecrets\s*\[/gi;
 const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
-const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
+const URL_AUTHORITY =
+  /(?:https?|wss?|ftps?|sftp|ssh|telnet|git):\/\/([^\s/"'`\\)<>?#]*)/gi;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 const URL_SCHEME = /https?:\/\//gi;
 const URL_PATH_END = /[?#)]/;
+/** A quoted literal over this many characters is not read as a host. */
+const MAX_HOST_LITERAL = 253;
+const PORT_SUFFIX = /^\d{1,5}$/;
+const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/;
+const HOST_TLD = /^[a-z]{2,63}$/;
+// A host under a TLD equal to one of these (e.g. `.sh`, `.md`, `.py`) is read as a file name: a known trade-off measured against fleet workflows, where every quoted dotted literal but one was a file name.
+const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "json",
+  "jsonc",
+  "lock",
+  "toml",
+  "yml",
+  "yaml",
+  "md",
+  "mdx",
+  "txt",
+  "html",
+  "htm",
+  "css",
+  "scss",
+  "js",
+  "mjs",
+  "cjs",
+  "ts",
+  "mts",
+  "cts",
+  "tsx",
+  "jsx",
+  "sh",
+  "bash",
+  "zsh",
+  "py",
+  "rb",
+  "rs",
+  "go",
+  "java",
+  "kt",
+  "swift",
+  "c",
+  "h",
+  "cpp",
+  "hpp",
+  "cs",
+  "php",
+  "pl",
+  "lua",
+  "sql",
+  "xml",
+  "csv",
+  "tsv",
+  "log",
+  "sarif",
+  "cfg",
+  "ini",
+  "conf",
+  "env",
+  "pem",
+  "crt",
+  "key",
+  "pub",
+  "sig",
+  "asc",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "svg",
+  "ico",
+  "webp",
+  "pdf",
+  "zip",
+  "gz",
+  "tgz",
+  "zst",
+  "xz",
+  "bz",
+  "tar",
+  "wasm",
+  "map",
+  "out",
+  "bin",
+  "exe",
+  "dll",
+  "so",
+  "deb",
+  "rpm",
+  "whl",
+  "jar",
+  "sum",
+  "mod",
+  "patch",
+  "diff",
+  "gradle",
+  "properties",
+]);
 /**
  * A canonical path of the repository or organisation secret endpoints: Actions,
  * Dependabot and Codespaces secrets under `repos/<owner>/<repo>/` or
@@ -246,8 +351,6 @@ const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
 const PATH_KEY = /^(\s*)path:([^\n]*)/;
 const ITEM_MARK = /^\s*-(?:\s+|$)/;
-/** The default branches; a deployment workflow may push to these only. */
-const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]); // allow-hardcoded-branch
 const DEPLOY_NAME = /deploy|release|publish/i;
 const SECRET_WRITE_METHODS: ReadonlySet<string> = new Set(["PUT", "POST"]);
 /** HTTP methods that only read; a direct REST call naming only these writes nothing. */
@@ -487,9 +590,10 @@ function secretReadOn(text: string): string | null {
 }
 
 /**
- * Hosts a logical line names; null entries are hosts that cannot be read. A
- * bracketed IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and
- * shaped hosts pass, so any other bracketed host stays unreadable.
+ * Hosts a logical line names in a URL (any scheme `URL_AUTHORITY` reads); null
+ * entries are hosts that cannot be read. A bracketed IPv6 host (`[::1]:80`) is
+ * read up to its `]`; only loopback and shaped hosts pass, so any other
+ * bracketed host stays unreadable. Quoted literals are read by `hostLiteralsIn`.
  */
 function hostsIn(text: string): (string | null)[] {
   const out: (string | null)[] = [];
@@ -504,6 +608,46 @@ function hostsIn(text: string): (string | null)[] {
       ? authority
       : authority.slice(0, colon)).toLowerCase();
     out.push(HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null);
+  }
+  return out;
+}
+
+/**
+ * The host a quoted literal (already lowercased) names, without its port, or
+ * null when it is not a host: an IPv4 address, or a host name of two or more
+ * labels whose last label is not a file extension.
+ */
+function hostOfLiteral(literal: string): string | null {
+  let host = literal;
+  const colon = host.lastIndexOf(":");
+  if (colon >= 0 && PORT_SUFFIX.test(host.slice(colon + 1))) {
+    host = host.slice(0, colon);
+  }
+  if (IPV4_LITERAL.test(host)) return host;
+  const labels = host.split(".");
+  if (labels.length < 2 || !labels.every((l) => HOST_LABEL.test(l))) {
+    return null;
+  }
+  const tld = labels[labels.length - 1]!;
+  return HOST_TLD.test(tld) && !FILE_EXTENSIONS.has(tld) ? host : null;
+}
+
+/**
+ * The hosts a row names as quoted literals (`"…"`, `'…'` or backtick). Each
+ * quote opens a literal that runs to the next quote of the same kind, so a
+ * host quoted inside another literal (`"… ('evil.example') …"`) is read too.
+ * An unclosed quote, or a literal over MAX_HOST_LITERAL characters, is skipped.
+ * One index walk; each literal's span is visited once per quote kind.
+ */
+function hostLiteralsIn(text: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const quote = text.charAt(i);
+    if (quote !== '"' && quote !== "'" && quote !== "`") continue;
+    const close = text.indexOf(quote, i + 1);
+    if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
+    const host = hostOfLiteral(text.slice(i + 1, close).toLowerCase());
+    if (host !== null) out.push(host);
   }
   return out;
 }
@@ -958,27 +1102,47 @@ function flowMapOf(value: string, bare = false): FlowPair[] | null {
   return pairs;
 }
 
+/** The first branch a filter names that is not the default branch, if any. */
+const otherBranch = (names: string[], defaultBranch: string | null) =>
+  names.find((b) => b !== defaultBranch);
+
+/**
+ * Why a branch a filter names is not the default branch, for a finding: it
+ * names the default, or says the default branch could not be read (`null`).
+ */
+function notDefaultBranch(
+  branch: string,
+  defaultBranch: string | null,
+): string {
+  const named = `names \`${inlineSafe(branch, 60)}\``;
+  return defaultBranch === null
+    ? `${named}, and the repository's default branch could not be read`
+    : `${named}, which is not the default branch \`${
+      inlineSafe(defaultBranch, 60)
+    }\``;
+}
+
 /**
  * The reason a one-row `push: { … }` mapping is not a default-branch push, or
  * null. `branches-ignore` fires. A `branches` filter fires when it names a
- * branch other than `main` or `master`, and is silent otherwise. With no
- * `branches` filter, a `tags` filter is silent and neither filter fires.
+ * branch other than the default branch (`defaultBranch`, an exact match; with
+ * no default branch read, every named branch fires), and is silent otherwise.
+ * With no `branches` filter, a `tags` filter is silent and neither filter fires.
  */
-function flowPushReason(pairs: FlowPair[]): string | null {
+function flowPushReason(
+  pairs: FlowPair[],
+  defaultBranch: string | null,
+): string | null {
   const pair = (key: string) => pairs.find((p) => p.key === key);
   if (pair("branches-ignore") !== undefined) {
     return "`branches-ignore` runs on every branch except the listed ones";
   }
   const branches = pair("branches");
   if (branches !== undefined) {
-    const named = inlineValues(branches.value).find((b) =>
-      !DEFAULT_BRANCHES.has(b)
-    );
+    const named = otherBranch(inlineValues(branches.value), defaultBranch);
     return named === undefined
       ? null
-      : `a \`branches\` filter names \`${
-        inlineSafe(named, 60)
-      }\`, which is not \`main\` or \`master\``;
+      : `a \`branches\` filter ${notDefaultBranch(named, defaultBranch)}`;
   }
   return pair("tags") === undefined ? NO_FILTER : null;
 }
@@ -1033,15 +1197,17 @@ function removedKeyedRows(hunks: OldRow[][]): Set<string> {
 }
 
 /**
- * Deployment triggers on a branch other than `main` or `master` (see the
- * module doc). One linear walk over a hunk's new-side rows through
- * `keyWalker`. Only added rows that are not moved (same key path and text as a
- * removed row) are reported.
+ * Deployment triggers on a branch other than the default branch (see the
+ * module doc). `defaultBranch` is the repository's default branch name, or null
+ * when none was read, when every named branch is reported. One linear walk over
+ * a hunk's new-side rows through `keyWalker`. Only added rows that are not moved
+ * (same key path and text as a removed row) are reported.
  */
 function deployTriggersIn(
   rows: Row[],
   moved: (row: Row, path: readonly string[]) => boolean,
   add: (line: number, problem: string, fix: string) => void,
+  defaultBranch: string | null,
 ) {
   const walker = keyWalker();
   const keys = walker.keys;
@@ -1095,13 +1261,11 @@ function deployTriggersIn(
     // key-less rows that are not list items.
     const flowRow = r.key === null && !r.item;
     if (inTrigger && nearest === "branches" && (isEntry || flowRow)) {
-      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      const named = otherBranch(inlineValues(r.rest), defaultBranch);
       if (named !== undefined) {
         report(
           row,
-          `a \`branches\` filter names \`${
-            inlineSafe(named, 60)
-          }\`, which is not \`main\` or \`master\``,
+          `a \`branches\` filter ${notDefaultBranch(named, defaultBranch)}`,
         );
       }
     }
@@ -1119,7 +1283,9 @@ function deployTriggersIn(
       const push = flowMapOf(r.rest, true)?.find((p) => p.key === "push");
       if (push !== undefined) {
         const inner = flowMapOf(push.value);
-        const why = inner === null ? NO_FILTER : flowPushReason(inner);
+        const why = inner === null
+          ? NO_FILTER
+          : flowPushReason(inner, defaultBranch);
         if (why !== null) report(row, why);
       }
     }
@@ -1130,13 +1296,13 @@ function deployTriggersIn(
       (n === 0 ||
         (n === 1 && (nearest === "branches" || nearest === "branches-ignore")))
     ) {
-      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      const named = otherBranch(inlineValues(r.rest), defaultBranch);
       if (named !== undefined) {
         report(
           row,
-          `a list item names \`${
-            inlineSafe(named, 60)
-          }\`, which is not \`main\` or \`master\`, and the list's parent key is outside the diff context, so a push branch cannot be ruled out`,
+          `a list item ${
+            notDefaultBranch(named, defaultBranch)
+          }, and the list's parent key is outside the diff context, so a push branch cannot be ruled out`,
         );
       }
     }
@@ -1158,7 +1324,7 @@ function deployTriggersIn(
       if (pairs === null) {
         pending = { row, indent: r.indent, children: null, filtered: false };
       } else {
-        const why = flowPushReason(pairs);
+        const why = flowPushReason(pairs, defaultBranch);
         if (why !== null) report(row, why);
       }
     }
@@ -1309,6 +1475,7 @@ function scanWorkflowHunk(
   hunks: Hunk[],
   oldHunks: OldRow[][],
   add: (line: number, problem: string, fix: string) => void,
+  defaultBranch: string | null,
 ) {
   const removed = removedTexts(oldHunks);
   const all = hunks.flatMap(newSideRows);
@@ -1340,9 +1507,9 @@ function scanWorkflowHunk(
     const logical = logicalRows(added, moved);
     for (const row of logical) {
       if (!row.fresh) continue;
-      const hosts = hostsIn(row.text);
-      // A URL counts only on shell or script code, and not on a row whose
-      // every command is `echo` or `printf` (it prints the URL, it calls none).
+      const hosts = [...hostsIn(row.text), ...hostLiteralsIn(row.text)];
+      // A host counts only on shell or script code, and not on a row whose
+      // every command is `echo` or `printf` (it prints the host, it calls none).
       const keyless = keylessShell.get(row.line) ?? true;
       const shell = shellBodyOf(row.text, keyless);
       const named = hosts.length > 0 && isCodeRow(row.text) &&
@@ -1389,7 +1556,7 @@ function scanWorkflowHunk(
         );
       }
     }
-    if (deployment) deployTriggersIn(rows, movedAt, add);
+    if (deployment) deployTriggersIn(rows, movedAt, add, defaultBranch);
     uploadFindings(rows, before, add);
   }
   const envAdded = all.some((r) =>
@@ -1404,8 +1571,16 @@ function scanWorkflowHunk(
   }
 }
 
-/** Scan a unified diff for secret exposure in workflows and new test start-up code. */
-export function scanSecretExposure(diff: string): SecretExposureScan {
+/**
+ * Scan a unified diff for secret exposure in workflows and new test start-up
+ * code. `defaultBranch` is the repository's default branch name, or null when
+ * GitHub returned none; the deployment-trigger rule compares each pushed branch
+ * with it exactly, and with null every named branch is reported (fail closed).
+ */
+export function scanSecretExposure(
+  diff: string,
+  defaultBranch: string | null,
+): SecretExposureScan {
   const hunks = parseHunks(diff);
   const collected: SecretExposureFinding[] = [];
   const seen = new Set<string>();
@@ -1435,7 +1610,13 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       continue;
     }
     if (WORKFLOW_PATH.test(file)) {
-      scanWorkflowHunk(file, fileHunks, oldSide.get(file) ?? [], add);
+      scanWorkflowHunk(
+        file,
+        fileHunks,
+        oldSide.get(file) ?? [],
+        add,
+        defaultBranch,
+      );
     }
     if (fileHunks[0]!.isNew && isTestStartupFile(file)) {
       const rows = fileHunks.flatMap((h) => h.lines.filter((l) => l.added));
