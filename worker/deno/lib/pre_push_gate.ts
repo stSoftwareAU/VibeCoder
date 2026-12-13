@@ -35,8 +35,16 @@
  *    a file; a push that adds, deletes or renames a file under a root also runs
  *    that root's directory-listing tests ({@link loadDirectoryListingTests}),
  *    via the repo's own `test:unit` task so integration suites like
- *    CI's shards are excluded. A change under `prompts/`, or to a root's
- *    `deno.json`, `deno.jsonc` or `deno.lock`, has readers a name scan cannot
+ *    CI's shards are excluded. Before that check, the gate runs the
+ *    warm-up steps CI's pull-request job runs before `deno task test:unit`
+ *    in that root (steps whose whole run line is `deno task <name>`), at the
+ *    head and again in the fork checkout before the re-run, without CI's env
+ *    (Issue #5897); a failing warm-up is a
+ *    {@link PrePushGateInfrastructureError}, since the tests were not checked.
+ *    When the root's `test:unit` task is a plain `deno test` naming paths, a
+ *    selected file outside them is left out (Issue #5897). A change under
+ *    `prompts/`, or to a root's `deno.json`, `deno.jsonc` or `deno.lock`, has
+ *    readers a name scan cannot
  *    find, so it runs that root's whole `test:unit` suite
  *    ({@link needsFullUnitSuite}), as does a root whose config maps an import
  *    alias to a local path ({@link unfollowableImportRoots}). A
@@ -126,9 +134,16 @@ import { parse as parseYaml } from "jsr:@std/yaml@^1.0.12/parse";
 import {
   denoTestFailureSummary,
   judgeDenoTestCheck,
+  runUnitTestWarmups,
   unitTestCommand,
   worktreeBaseline,
 } from "./deno_test_baseline.ts";
+import { inUnitTaskScope, unitTestTaskScope } from "./deno_unit_task_scope.ts";
+import {
+  mergeUnitTestWarmupScans,
+  scanWorkflowForUnitTestWarmups,
+  type UnitTestWarmupScan,
+} from "./ci_deno_warmup.ts";
 // Types only: a value import would put the workflow scanner, and its bare
 // `@std/yaml/parse` specifier, into the hook's runtime graph; the hook
 // receives the scan precomputed into its spec instead (see the module
@@ -1241,14 +1256,16 @@ function quoteArguments(args: string[]): Result<string, string> {
  * ({@link loadReferencedUnitTests}) whose text names a changed file, plus a
  * root's directory-listing tests ({@link loadDirectoryListingTests}) when the
  * push adds or deletes a file under it. Only files
- * `tracked` still holds count, so a deleted test is not run. Deduplicated and
- * sorted.
+ * `tracked` still holds count, so a deleted test is not run. When `scope` is
+ * given (the paths the root's `test:unit` task names, Issue #5897), a file
+ * outside it is left out. Deduplicated and sorted.
  */
 function plannedUnitTestFiles(
   rel: string[],
   tracked: string[],
   root: string,
   referenced: readonly string[],
+  scope?: readonly string[],
 ): string[] {
   const trackedSet = new Set(tracked);
   const isTracked = (file: string) =>
@@ -1273,6 +1290,7 @@ function plannedUnitTestFiles(
   // The unit runner refuses a list with no unit suite in it, and CI's unit
   // shards do not run the integration suites, so a changed one is left out.
   return [...testFiles].filter((f) => !INTEGRATION_TEST_FILES.includes(f))
+    .filter((f) => scope === undefined || inUnitTaskScope(f, scope))
     .sort();
 }
 
@@ -1288,7 +1306,10 @@ function plannedUnitTestFiles(
  * sources and the `denoReferencedTests` (those naming a changed file, and the
  * directory-listing tests of a root that gained or lost a file) beside them, via the repo's own
  * `test:unit` task, so
- * integration suites like CI's shards are not run here.
+ * integration suites like CI's shards are not run here. A root with a
+ * `denoUnitTestScopes` entry (see {@link loadUnitTestTaskScopes}) keeps only
+ * the selected files inside the paths its `test:unit` task names for `deno
+ * test`; a root with no entry keeps the whole selection (Issue #5897).
  *
  * `ciCargo` (Issue #4630) is the CI cargo scan. Each of its checks is planned,
  * after the cargo fmt check, when the push changes a Rust-relevant file in or
@@ -1334,6 +1355,13 @@ export function planChangedFileChecks(
      * they run beside the changed tests.
      */
     denoReferencedTests?: Record<string, string[]>;
+    /**
+     * Per deno root, the paths the root's `test:unit` task names for `deno
+     * test` (see {@link loadUnitTestTaskScopes}, Issue #5897). A selected file
+     * outside them is left out of that root's `deno test` check. A root with no
+     * entry keeps the whole selection.
+     */
+    denoUnitTestScopes?: Record<string, readonly string[]>;
     /**
      * Deno roots whose whole `test:unit` suite runs, with no file list (see
      * {@link needsFullUnitSuite} and {@link unfollowableImportRoots}); it covers
@@ -1411,6 +1439,7 @@ export function planChangedFileChecks(
         tracked,
         root,
         opts.denoReferencedTests?.[root] ?? [],
+        opts.denoUnitTestScopes?.[root],
       );
       if (unitTestFiles.length > 0) {
         const quoted = quoteAll(unitTestFiles);
@@ -1840,6 +1869,81 @@ export async function loadDenoUnitTestRoots(
     if (definesUnitTestTask(config.text, config.path)) roots.push(root);
   }
   return roots;
+}
+
+/**
+ * Per deno root, the paths its `test:unit` task names for `deno test`, for
+ * {@link planChangedFileChecks} (Issue #5897). The root's tracked files, made
+ * root-relative, are what the task's paths must match (see
+ * {@link unitTestTaskScope}). The config is read and refused the way
+ * {@link loadDenoUnitTestRoots} refuses it. A root whose task names no scope
+ * the gate can trust has no entry, so its whole selection is kept.
+ */
+export async function loadUnitTestTaskScopes(
+  repoRoot: string,
+  tracked: readonly string[],
+  roots: readonly string[],
+): Promise<Record<string, string[]>> {
+  const scopes: Record<string, string[]> = {};
+  for (const root of roots) {
+    const config = await readDenoConfigText(repoRoot, root, true);
+    if (config === null) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(stripJsonc(config.text));
+    } catch {
+      throw new Error(
+        `cannot parse ${config.path}; unit tests were not checked`,
+      );
+    }
+    if (parsed === null) continue;
+    if (typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(
+        `cannot parse ${config.path}; unit tests were not checked`,
+      );
+    }
+    const tasks = (parsed as { tasks?: unknown }).tasks;
+    if (typeof tasks !== "object" || tasks === null || Array.isArray(tasks)) {
+      continue;
+    }
+    if (!Object.hasOwn(tasks, "test:unit")) continue;
+    const prefix = root === "." ? "" : `${root}/`;
+    const rootTracked = tracked
+      .filter((path) => path.startsWith(prefix))
+      .map((path) => path.slice(prefix.length));
+    const scope = unitTestTaskScope(
+      (tasks as Record<string, unknown>)["test:unit"],
+      rootTracked,
+    );
+    if (scope !== null) scopes[root] = scope;
+  }
+  return scopes;
+}
+
+/**
+ * The warm-up steps CI's pull-request workflows run before `deno task
+ * test:unit` (Issue #5897), merged over every tracked workflow file under
+ * `.github/workflows/`. A workflow that cannot be read is skipped, as
+ * {@link repoCiRunsCspell} skips it; one that cannot be parsed but names
+ * `test:unit` is listed in `notChecked`.
+ */
+export async function loadCiUnitTestWarmups(
+  repoRoot: string,
+  tracked: readonly string[],
+): Promise<UnitTestWarmupScan> {
+  const scans: UnitTestWarmupScan[] = [];
+  for (const path of tracked) {
+    if (!path.startsWith(".github/workflows/")) continue;
+    if (!/\.ya?ml$/.test(path)) continue;
+    let text: string;
+    try {
+      text = await readRepoFile(repoRoot, path);
+    } catch {
+      continue;
+    }
+    scans.push(scanWorkflowForUnitTestWarmups(path, text));
+  }
+  return mergeUnitTestWarmupScans(scans);
 }
 
 /**
@@ -3086,6 +3190,14 @@ async function failsOnBaseToo(args: {
  * an `Err`, when every failure of the run is accounted for (see
  * `deno_test_baseline.ts`).
  *
+ * Before a `deno test` run, the check first runs the warm-up steps CI's
+ * pull-request job runs before `deno task test:unit` in that root (steps whose
+ * whole run line is `deno task <name>`), without CI's env. It runs them at the
+ * head, and again in the fork checkout before the re-run. A failing warm-up is
+ * a {@link PrePushGateInfrastructureError}, since the tests were not checked
+ * (Issue #5897). When the root's `test:unit` task is a plain `deno test` naming
+ * paths, a selected file outside them is left out (Issue #5897).
+ *
  * The CI cargo checks are read from the repo's pull-request workflows by
  * `findCiCargo`, which is opt-in with no default: a caller that does not pass it
  * gets no CI cargo check, planned or run. The agent's own pre-push hook passes
@@ -3322,8 +3434,14 @@ export async function runPrePushGate(opts: {
   if (!shellcheck.ok) return shellcheck;
 
   let denoUnitTestRoots: string[];
+  let denoUnitTestScopes: Record<string, string[]>;
   try {
     denoUnitTestRoots = await loadDenoUnitTestRoots(opts.cwd, tracked);
+    denoUnitTestScopes = await loadUnitTestTaskScopes(
+      opts.cwd,
+      tracked,
+      denoUnitTestRoots,
+    );
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }
@@ -3363,6 +3481,7 @@ export async function runPrePushGate(opts: {
     cspellInCi,
     denoScopes: await loadDenoScopes(opts.cwd, tracked),
     denoUnitTestRoots,
+    denoUnitTestScopes,
     denoFullUnitRoots: denoUnitTestRoots.filter((root) =>
       needsFullUnitSuite(touched.value, root) || unfollowable.includes(root)
     ),
@@ -3382,6 +3501,17 @@ export async function runPrePushGate(opts: {
       c.label === "markdownlint" || c.label.startsWith("deno fmt (")
     )
     : plan.value;
+  // CI's warm-up steps for each root's unit tests (Issue #5897), read only when
+  // a `deno test` check is planned.
+  let ciWarmups: UnitTestWarmupScan = { warmups: {}, notChecked: [] };
+  if (checks.some((c) => c.denoTestRoot !== undefined)) {
+    ciWarmups = await loadCiUnitTestWarmups(opts.cwd, tracked);
+    for (const file of ciWarmups.notChecked) {
+      console.warn(
+        `[PRE_PUSH_WARNING] deno test: ${file} could not be parsed, so CI's warm-up steps there were not read`,
+      );
+    }
+  }
   const cargoChecks = checks.filter((c) => c.cargo !== undefined);
   const compareRef = opts.compareRef ?? opts.baseRef;
   let probed = false;
@@ -3393,6 +3523,17 @@ export async function runPrePushGate(opts: {
       const summariseFailure = check.denoTestRoot !== undefined
         ? denoTestFailureSummary
         : undefined;
+      if (check.denoTestRoot !== undefined) {
+        const warmupFailure = await runUnitTestWarmups(
+          ciWarmups.warmups[check.denoTestRoot] ?? [],
+          {
+            cwd: check.cwd,
+            runner: opts.runner,
+            timeoutSeconds: opts.timeoutSeconds,
+          },
+        );
+        if (warmupFailure !== null) return infrastructureFail(warmupFailure);
+      }
       const result = await runPreFlightGate([check.command], {
         cwd: check.cwd,
         runner: opts.runner,
@@ -3435,6 +3576,7 @@ export async function runPrePushGate(opts: {
                 git,
                 runner: opts.runner,
                 timeoutSeconds: opts.timeoutSeconds,
+                warmups: ciWarmups.warmups[root] ?? [],
               }).runAtBase(command, files);
             },
           },
