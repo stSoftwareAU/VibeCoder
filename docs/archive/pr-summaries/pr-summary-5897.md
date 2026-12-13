@@ -165,7 +165,9 @@ Issue numbers cited as provenance in the diff: #5897 (this issue: "Pre-push
   - The first `./quality.sh` run failed in two stages only, both on the
     unclaimed-modules ledger test. Every other stage passed, including all
     39,197 other deno tests, lint, type check, fmt, semgrep and gitleaks.
-  - The final `./quality.sh` result is recorded below.
+  - After the ledger fix, `./quality.sh` was run again on the head and passed
+    (`Result: PASSED (with skipped checks)`; the config integration and
+    checkov stages were skipped, as on the first run).
 
 What was not done: the failure was not reproduced against the private
 repository, which this run cannot reach.
