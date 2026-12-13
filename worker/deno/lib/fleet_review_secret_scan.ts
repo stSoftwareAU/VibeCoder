@@ -16,14 +16,18 @@
  *   - an outbound network call whose hosts are not all package hosts (a
  *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
  *     runner and is allowed), or whose host cannot be read (fail closed). A
- *     host is the authority of a URL under `http(s)://`, `ws(s)://`,
- *     `ftp(s)://`, `sftp://`, `ssh://`, `telnet://` or `git://`, or a quoted
- *     host-name or IPv4 literal that is an argument of a function call
- *     (`hostLiteralsIn`: a quoted literal counts only inside a call's
- *     parentheses, so `FTP('evil.example')` is read but `dotnet test
- *     "MyApp.Tests"` is not; a literal whose last label is a file extension,
- *     such as `"deno.json"`, is a file name). A quoted literal only adds a
- *     finding and never clears one: a network command whose URL cannot be
+ *     host is the authority of a URL under any scheme except `file://`, or a
+ *     quoted host-name, bare IPv6 or IPv4 literal that is an argument of a
+ *     function call (`hostLiteralsIn`: a quoted literal counts only inside a
+ *     call's parentheses, so `FTP('evil.example')` is read but `dotnet test
+ *     "MyApp.Tests"` is not; a literal whose last label is a file extension of
+ *     three or more letters, such as `"deno.json"`, is a file name, while a
+ *     two-letter last label is read as a host, so `"x.sh"` fires; the first
+ *     literal of `require(`, `import(`, `__import__(` or
+ *     `importlib.import_module(` is a module specifier and is not read; a
+ *     host-shaped dotted argument such as `getInput('node.version')` fires,
+ *     since the scan cannot tell a config key from a host: fail closed). A
+ *     quoted literal only adds a finding and never clears one: a network command whose URL cannot be
  *     read still fails closed. A network
  *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
@@ -169,11 +173,17 @@ const WORKFLOW_PATH = /^\.github\/(?:workflows|actions)\//;
 const SECRET_DOT = /\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)/gi;
 const SECRET_BRACKET = /\bsecrets\s*\[/gi;
 const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
-const URL_AUTHORITY =
-  /(?:https?|wss?|ftps?|sftp|ssh|telnet|git):\/\/([^\s/"'`\\)<>?#]*)/gi;
+/**
+ * A URL's scheme (group 1) and authority (group 2) under any scheme; `hostsIn`
+ * skips `file://`. The scheme is at most 32 characters, so each start position
+ * costs a bounded walk and the scan stays linear. A scheme run that is longer
+ * than that is read from its last 32 characters, which fails closed.
+ */
+const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
-const URL_SCHEME = /https?:\/\//gi;
+/** The start of a URL under any scheme (see `URL_AUTHORITY`); `urlSecretsPath` skips `file://`. */
+const URL_SCHEME = /[a-z][a-z0-9+.-]{0,31}:\/\//gi;
 const URL_PATH_END = /[?#)]/;
 /** A quoted literal over this many characters is not read as a host. */
 const MAX_HOST_LITERAL = 253;
@@ -181,7 +191,9 @@ const PORT_SUFFIX = /^\d{1,5}$/;
 const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/;
 const HOST_TLD = /^[a-z]{2,63}$/;
-// SIMPLE-ON-PURPOSE: a quoted call argument whose last label is one of these is a file name, so a host under a TLD such as .sh, .md or .py is missed — upgrade when a fleet workflow calls such a host
+/** A bare IPv6 address as a quoted literal writes it: hex digits and colons. */
+const IPV6_BARE = /^[0-9a-f:]+$/;
+// A literal whose last label is one of these (three or more letters) is a file name; any two-letter last label is read as a host.
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "json",
   "jsonc",
@@ -189,38 +201,24 @@ const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "toml",
   "yml",
   "yaml",
-  "md",
   "mdx",
   "txt",
   "html",
   "htm",
   "css",
   "scss",
-  "js",
   "mjs",
   "cjs",
-  "ts",
   "mts",
   "cts",
   "tsx",
   "jsx",
-  "sh",
   "bash",
   "zsh",
-  "py",
-  "rb",
-  "rs",
-  "go",
   "java",
-  "kt",
-  "swift",
-  "c",
-  "h",
   "cpp",
   "hpp",
-  "cs",
   "php",
-  "pl",
   "lua",
   "sql",
   "xml",
@@ -234,8 +232,6 @@ const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "env",
   "pem",
   "crt",
-  "key",
-  "pub",
   "sig",
   "asc",
   "png",
@@ -246,20 +242,14 @@ const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "ico",
   "webp",
   "pdf",
-  "zip",
-  "gz",
   "tgz",
   "zst",
-  "xz",
-  "bz",
   "tar",
   "wasm",
-  "map",
   "out",
   "bin",
   "exe",
   "dll",
-  "so",
   "deb",
   "rpm",
   "whl",
@@ -595,7 +585,7 @@ function secretReadOn(text: string): string | null {
 }
 
 /**
- * Hosts a logical line names in a URL (any scheme `URL_AUTHORITY` reads); null
+ * Hosts a logical line names in a URL (any scheme but `file://`); null
  * entries are hosts that cannot be read. A bracketed IPv6 host (`[::1]:80`) is
  * read up to its `]`; only loopback and shaped hosts pass, so any other
  * bracketed host stays unreadable. Quoted literals are read by `hostLiteralsIn`.
@@ -603,7 +593,8 @@ function secretReadOn(text: string): string | null {
 function hostsIn(text: string): (string | null)[] {
   const out: (string | null)[] = [];
   for (const m of text.matchAll(URL_AUTHORITY)) {
-    let authority = m[1] as string;
+    if ((m[1] as string).toLowerCase() === "file") continue;
+    let authority = m[2] as string;
     authority = authority.slice(authority.lastIndexOf("@") + 1);
     const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
     const colon = authority.indexOf(":");
@@ -619,15 +610,21 @@ function hostsIn(text: string): (string | null)[] {
 
 /**
  * The host a quoted literal (already lowercased) names, without its port, or
- * null when it is not a host: an IPv4 address, or a host name of two or more
- * labels whose last label is not a file extension.
+ * null when it is not a host: an IPv4 address, a bare IPv6 address (hex digits
+ * and at least two colons, returned in brackets as a URL writes it, so `::1`
+ * is `[::1]`, loopback), or a host name of two or more labels whose last label
+ * is not a file extension. One trailing dot (the absolute form) is dropped.
  */
 function hostOfLiteral(literal: string): string | null {
+  if (IPV6_BARE.test(literal) && literal.split(":").length > 2) {
+    return `[${literal}]`;
+  }
   let host = literal;
   const colon = host.lastIndexOf(":");
   if (colon >= 0 && PORT_SUFFIX.test(host.slice(colon + 1))) {
     host = host.slice(0, colon);
   }
+  if (host.endsWith(".")) host = host.slice(0, -1);
   if (IPV4_LITERAL.test(host)) return host;
   const labels = host.split(".");
   if (labels.length < 2 || !labels.every((l) => HOST_LABEL.test(l))) {
@@ -664,17 +661,44 @@ function insideCallAt(text: string): boolean[] {
   return out;
 }
 
+/** Calls whose first literal argument is a module specifier, not a host. */
+const MODULE_CALLS: ReadonlySet<string> = new Set([
+  "require",
+  "import",
+  "__import__",
+  "importlib.import_module",
+]);
+/** A character of a dotted call name (`importlib.import_module`). */
+const DOTTED_NAME_CHAR = /[A-Za-z0-9_.]/;
+
+/**
+ * Whether the quote at `quote` opens the first argument of a module-loading
+ * call (`require('x')`, `import('x')`, `__import__('x')`,
+ * `importlib.import_module('x')`): a module specifier names a package, not a
+ * host. It reads back over blanks to the `(`, then over the dotted call name,
+ * so each opening parenthesis is walked once and the scan stays linear.
+ */
+function moduleSpecifierAt(text: string, quote: number): boolean {
+  let open = quote - 1;
+  while (open >= 0 && text.charAt(open) === " ") open--;
+  if (text.charAt(open) !== "(") return false;
+  let start = open;
+  while (start > 0 && DOTTED_NAME_CHAR.test(text.charAt(start - 1))) start--;
+  return MODULE_CALLS.has(text.slice(start, open));
+}
+
 /**
  * The hosts a row names as quoted literals (`"…"`, `'…'` or backtick) that are
  * arguments of a function call: the opening quote lies inside a call's
  * parentheses, so `FTP('evil.example')` and a tuple inside a call count, while
- * `$(…)`, a bare `( … )` group and `dotnet test "MyApp.Tests"` do not. Each
- * quote opens a literal that runs to the next quote of the same kind, so a
- * host quoted inside another literal (`"… ('evil.example') …"`) is read too.
- * An unclosed quote, or a literal over MAX_HOST_LITERAL characters, is skipped.
- * One pre-pass for the calls, then one index walk; each literal's span is
- * visited once per quote kind. A literal never clears a finding (see
- * `scanWorkflowHunk`).
+ * `$(…)`, a bare `( … )` group and `dotnet test "MyApp.Tests"` do not. The
+ * first literal of `require(`, `import(`, `__import__(` or
+ * `importlib.import_module(` is a module specifier, not read. Each quote opens
+ * a literal that runs to the next quote of the same kind, so a host quoted
+ * inside another literal (`"… ('evil.example') …"`) is read too. An unclosed
+ * quote, or a literal over MAX_HOST_LITERAL characters, is skipped. One
+ * pre-pass for the calls, then one index walk; each literal's span is visited
+ * once per quote kind. A literal never clears a finding (see `scanWorkflowHunk`).
  */
 function hostLiteralsIn(text: string): string[] {
   const inCall = insideCallAt(text);
@@ -682,7 +706,7 @@ function hostLiteralsIn(text: string): string[] {
   for (let i = 0; i < text.length; i++) {
     const quote = text.charAt(i);
     if (quote !== '"' && quote !== "'" && quote !== "`") continue;
-    if (!inCall[i]) continue;
+    if (!inCall[i] || moduleSpecifierAt(text, i)) continue;
     const close = text.indexOf(quote, i + 1);
     if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
     const host = hostOfLiteral(text.slice(i + 1, close).toLowerCase());
@@ -820,6 +844,8 @@ function interpreterNetworkOn(text: string): boolean {
  * decoded, repeated slashes collapsed). `child` also requires a secret name.
  */
 function urlSecretsPath(url: string, child: boolean): boolean {
+  const scheme = url.slice(0, url.indexOf("://")).toLowerCase();
+  if (scheme === "file") return false;
   const afterScheme = url.slice(url.indexOf("://") + 3);
   const slash = afterScheme.indexOf("/");
   if (slash < 0) return false;

@@ -2066,36 +2066,41 @@ does not depend on the agent noticing:
   - a network command (`curl`, `wget`, `nc`, `iwr` and the like) or
     interpreter network API to a host outside the package hosts of
     `egress_allowlist.ts` (loopback aside), or to an unreadable host. A host is
-    read from a URL of the `http(s)`, `ws(s)`, `ftp(s)`, `sftp`, `ssh`,
-    `telnet` or `git` scheme, or from a quoted string literal that is an
-    argument of a function call (it sits inside the call's parentheses, for
-    example `FTP('evil.example')` or `connect(443, "203.0.113.9")`; a `$(…)`
-    command substitution or a bare argument such as `grep "foo.bar"` is not a
-    call). The quoted literal's whole content must be a host name or IPv4
-    address with an optional port. A quoted literal whose last label is a common
-    file extension (`.json`, `.md`, `.sh` and the like) is read as a file name,
-    not a host. A quoted literal can add a finding but never clears one: a
-    network command or interpreter network API whose target cannot be read still
-    fails closed, even when a package host or loopback literal also appears on
-    the row;
+    read from a URL under any scheme except `file://`, or from a quoted string
+    literal that is an argument of a function call (it sits inside the call's
+    parentheses, for example `FTP('evil.example')` or
+    `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
+    argument such as `grep "foo.bar"` is not a call). The quoted literal's whole
+    content must be a host name, a bare IPv6 address or an IPv4 address, with an
+    optional port and one optional trailing dot. A literal whose last label is a
+    file extension of three or more letters (`.json`, `.yaml`, `.html` and the
+    like) is read as a file name, not a host. A two-letter last label (`.sh`,
+    `.md`, `.pl`) is read as a host, so it fires. The first literal of
+    `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
+    module specifier and is not read. A host-shaped dotted call argument that is
+    not a host, such as a config key (`core.getInput('node.version')`), fires
+    too, because the scan cannot tell the two apart (fail closed). A quoted
+    literal can add a finding but never clears one: a network command or
+    interpreter network API whose target cannot be read still fails closed, even
+    when a package host or loopback literal also appears on the row;
   - a shell or script row (`run:`, `script:`, or a line of a block scalar
     whose owner is `run`/`script` or not visible in the hunk) that names a URL
-    of the schemes listed above, or a call-argument host literal, to a host
-    outside the package hosts (loopback aside, as above), unless every command
-    on the row is `echo` or `printf`. Value rows (`name:`, an `env:` or `with:`
-    value) are not judged. A line of a block scalar under another key
+    under any scheme except `file://`, or a call-argument host literal, to a
+    host outside the package hosts (loopback aside, as above), unless every
+    command on the row is `echo` or `printf`. Value rows (`name:`, an `env:` or
+    `with:` value) are not judged. A line of a block scalar under another key
     (`body: |`, an `env:` variable) is not shell;
   - in a deployment workflow (file name matches deploy, release or publish, or
     its hunks show an `environment:` key), a `push` trigger on a branch other
-    than the repository's default branch, which the gate reads from the pull
-    request's repository (exact, case-sensitive match; when GitHub returns no
-    default branch, every named branch counts, which fails closed) (block,
-    inline, one-row flow-mapping or multi-line flow-sequence form, `on` quoted
-    or not), a `push` with `branches-ignore` or with no `branches`/`tags`
-    filter, a `push` list item under `on:` (`- push`), or an added list item
-    naming another branch whose parent key is outside the diff context (fail
-    closed). A branch moved between keys (for example from `pull_request` to
-    `push`) counts as added;
+    than the repository's default branch (block, inline, one-row flow-mapping
+    or multi-line flow-sequence form, `on` quoted or not), a `push` with
+    `branches-ignore` or with no `branches`/`tags` filter, a `push` list item
+    under `on:` (`- push`), or an added list item naming another branch whose
+    parent key is outside the diff context (fail closed). The gate scans only
+    pull requests into the repository's default branch, and passes that name;
+    the scan compares it exactly (case-sensitive), and called with no default
+    branch it flags every named branch. A branch moved between keys (for
+    example from `pull_request` to `push`) counts as added;
   - a repository or organisation secret write: `gh secret set` without `--env`
     or with `--org` (`--user` is not judged); a `gh api` write (effective
     method PUT or POST, read as `gh` reads it) to an Actions, Dependabot or
