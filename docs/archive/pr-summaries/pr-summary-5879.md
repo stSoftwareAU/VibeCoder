@@ -131,7 +131,10 @@ sequenceDiagram
   as the worker's uid, so the staged `hosts.yml` and the App private key are
   still readable from disk (R11). The reviewer rated the whole bullet partial;
   this part is missing. Closing it needs the agent to run under the separate
-  `agent` account, which this increment does not do.
+  `agent` account, which this increment does not do. Re-checked in the
+  completion pass: the host has an `agent` account (uid 1001), but the worker
+  still launches the coding agent as its own uid, and moving it is a change to
+  every runtime's launch path that could not be built and tested in that pass.
 - **met** — "its write token targets exactly the issue's repository, its read
   token carries only read permissions (no write permission on any repository),
   and role permissions are capped" — evidence:
@@ -189,7 +192,9 @@ sequenceDiagram
   reviewer: met — reason: external: the test checks launch plans through a
   fixture, but no container runtime (docker or podman) is installed on this
   host, so no container was started and per-run token provisioning was not run
-  on any runtime. A host with each runtime must run one agent launch.
+  on any runtime. A host with each runtime must run one agent launch. Re-checked
+  in the completion pass: `which docker podman container` found none of the
+  three on this host.
 - **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
   measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
   R11, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer: met
@@ -210,7 +215,10 @@ sequenceDiagram
   — reviewer: partial — reason: external: GitHub's `pull_request` rule is
   applied through `repo-settings-harden --apply` with an admin token, and the
   worker does not check the branch's rules at launch. The transport fixture lets
-  the write token push straight to `main`.
+  the write token push straight to `main`. Read live in the completion pass:
+  `gh api repos/stSoftwareAU/VibeCoder/rules/branches/main` lists a
+  `pull_request` rule for VibeCoder's `main`; other target repositories were not
+  checked, and no direct push was attempted.
 - **unrequested** — three subprocess-timing suites
   (`claude_runner_guest_memory_floor_grace_5634`,
   `execute_phase_guest_memory_floor_4815` and `standalone_turn_limit_3701`)
