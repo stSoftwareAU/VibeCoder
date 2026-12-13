@@ -3368,6 +3368,47 @@ Deno.test("planDeployEnvironment - secrets at repository or organisation level a
   assert(!detail.includes("OTHER"), detail);
 });
 
+Deno.test("planDeployEnvironment - a deploy job reading the whole secrets context lists every repository and organisation secret for the owner (Issue #5860)", () => {
+  const plan = deployPlan({
+    secretNames: [],
+    readsAllSecrets: true,
+    repoSecretNames: ["A", "B"],
+    orgSecretNames: ["C"],
+  });
+  const report = plan.filter((s) => s.kind === "deploy-secret-migration");
+  assertEquals(report.length, 1);
+  assertEquals(report[0]?.held?.status, "skipped");
+  const detail = report[0]?.held?.detail ?? "";
+  assert(detail.startsWith("Owner step:"), detail);
+  assert(detail.includes("repository-level A, B"), detail);
+  assert(detail.includes("organisation-level C"), detail);
+  assert(detail.includes("reads the whole secrets context"), detail);
+  // Listing every secret must not tell the owner to move a secret that is
+  // not a deployment credential, nor to leave a shared deployment credential
+  // at broad scope, where the Environment's policy cannot restrict it.
+  assert(detail.includes("move only those the deploy jobs use"), detail);
+  assert(
+    detail.includes("Keep a secret that is not a deployment credential"),
+    detail,
+  );
+  assert(
+    detail.includes("cannot restrict a broad-scope copy that remains"),
+    detail,
+  );
+  assert(
+    detail.includes("give the other consumers their own suitably scoped"),
+    detail,
+  );
+  assert(detail.includes("Report the migration as incomplete"), detail);
+  assert(!detail.includes("Keep the old copy of any secret"), detail);
+  // Moving a secret before the job names the Environment would leave the
+  // deploy reading an empty value.
+  assert(
+    detail.includes("declares `environment: production`"),
+    detail,
+  );
+});
+
 Deno.test("planDeployEnvironment - no matching or unread secret lists plan no owner step (Issue #5860)", () => {
   const none = (d: Partial<Deployment>) =>
     deployPlan({ secretNames: ["NPM_TOKEN"], ...d }).filter((s) =>
@@ -3524,7 +3565,10 @@ function environmentFake(
     }
     if (!state?.policy?.custom_branch_policies) throw NOT_FOUND();
     if (endpoint === `${policies}?per_page=100` && method === "GET") {
-      return JSON.stringify({ branch_policies: state.policies });
+      return JSON.stringify({
+        total_count: state.policies.length,
+        branch_policies: state.policies,
+      });
     }
     if (endpoint === policies && method === "POST") {
       if (opts.failPolicyPost) return refuse("HTTP 422: refused");
@@ -3607,6 +3651,43 @@ Deno.test("hardenRepo - a deploying repository gets the production environment p
   assertEquals(deploySteps(applied.results), ["PUT applied", "POST applied"]);
   assertEquals(live.canDeploy("main"), true);
   assertEquals(live.canDeploy("release/1"), false);
+});
+
+Deno.test("hardenRepo - a Deno Deploy repository gets the production environment planned and its organisation secret listed (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const fake = makeGh({
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/deploy.yml": `on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: deno deploy --prod
+        env:
+          DENO_DEPLOY_TOKEN: \${{ secrets.DENO_DEPLOY_TOKEN }}
+`,
+    }),
+    [`repos/${repo}/actions/organization-secrets?per_page=100`]: {
+      total_count: 2,
+      secrets: [{ name: "DENO_DEPLOY_TOKEN" }, { name: "CODECOV_TOKEN" }],
+    },
+  });
+  const report = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: fake.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(report.results), ["PUT planned", "POST planned"]);
+  const owner = report.results.find((r) =>
+    r.step.kind === "deploy-secret-migration"
+  );
+  assertEquals(owner?.status, "skipped");
+  assert(owner?.detail?.includes("organisation-level DENO_DEPLOY_TOKEN"));
+  assert(!owner?.detail?.includes("CODECOV_TOKEN"));
+  assertEquals(fake.writes, []);
 });
 
 Deno.test("hardenRepo - an existing environment open to all branches keeps its protection and then deploys from the default branch only (Issue #5860 review)", async () => {
@@ -3802,6 +3883,44 @@ Deno.test("applyRepoSettingsPlan - a failed default-branch POST keeps the stray 
   assertEquals(names, ["release/*"]);
 });
 
+Deno.test("hardenRepo - a truncated deployment-branch policy list fails the environment step and writes nothing (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": DEPLOY_WORKFLOW,
+    }),
+    [`repos/${repo}/environments/production`]: {
+      name: "production",
+      deployment_branch_policy: {
+        protected_branches: false,
+        custom_branch_policies: true,
+      },
+      protection_rules: [],
+    },
+    [`repos/${repo}/environments/production/deployment-branch-policies?per_page=100`]:
+      {
+        total_count: 101,
+        branch_policies: Array.from(
+          { length: 100 },
+          (_, i) => ({ id: i + 1, name: `release/${i}`, type: "branch" }),
+        ),
+      },
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const found = report.results.filter((r) =>
+    r.step.kind === "deploy-environment"
+  );
+  assertEquals(found.map((r) => r.status), ["failed"]);
+  assert(found[0]?.detail?.includes("101"));
+  assertEquals(writes, []);
+});
+
 Deno.test("hardenRepo - a workflow that cannot be parsed is a failed deploy-environment result naming it (Issue #5860)", async () => {
   const repo = uniqueRepo();
   const path = ".github/workflows/broken.yml";
@@ -3851,4 +3970,34 @@ Deno.test("hardenRepo - a secret list with more secrets than were read is a fail
     r.step.kind === "deploy-secret-migration" && r.status === "skipped"
   );
   assert(owner?.detail?.includes("NPM_TOKEN"));
+});
+
+Deno.test("hardenRepo - a deploy job reading the whole secrets context reports every repository secret for the owner (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const workflow = DEPLOY_WORKFLOW.replace(
+    "NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}",
+    "ALL_SECRETS: ${{ toJSON(secrets) }}",
+  );
+  assert(!workflow.includes("secrets.NPM_TOKEN"), workflow);
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/release.yml": workflow,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: {
+      secrets: [{ name: "PUBLISH_KEY" }],
+    },
+  };
+  const { gh, writes } = makeGh(routes);
+  const report = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  const owner = report.results.filter((r) =>
+    r.step.kind === "deploy-secret-migration"
+  );
+  assertEquals(owner.map((r) => r.status), ["skipped"]);
+  assert(owner[0]?.detail?.includes("PUBLISH_KEY"), owner[0]?.detail);
+  assertEquals(writes, []);
 });

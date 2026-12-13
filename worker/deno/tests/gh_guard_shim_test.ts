@@ -2607,3 +2607,195 @@ Deno.test({
     }
   },
 });
+
+// Issue #5879 — a failed gh call touches the run's rejected-token marker, so
+// the worker probes at once; gh's own exit status is kept unchanged.
+
+/** Stderr a fake real gh prints for a refused token (gh 2.x, exit 1). */
+const REFUSED_STDERR = "gh: Bad credentials (HTTP 401)";
+
+/** An allowed read through the shim on the run's own repository. */
+const ISSUE_VIEW_ARGS = ["issue", "view", "1", "-R", "stSoftwareAU/VibeCoder"];
+
+/**
+ * Create a fake real gh that prints `stdout` and `stderr` (each only when
+ * non-empty) and exits with `status`. It stands in for gh 2.x's exits, which
+ * are 1 for a refused token and other codes for other failures.
+ */
+async function makeExitingStubGh(
+  status: number,
+  stdout: string,
+  stderr: string,
+): Promise<string> {
+  const dir = await Deno.makeTempDir({ prefix: "gh_guard_exit_stub_" });
+  const lines = ["#!/bin/bash"];
+  if (stdout !== "") lines.push(`printf '%s\\n' '${stdout}'`);
+  if (stderr !== "") lines.push(`printf '%s\\n' '${stderr}' >&2`);
+  lines.push(`exit ${status}`, "");
+  await Deno.writeTextFile(`${dir}/gh`, lines.join("\n"));
+  await Deno.chmod(`${dir}/gh`, 0o755);
+  return dir;
+}
+
+/**
+ * Install a shim whose real gh is the fake in `realDir`, with the run's token
+ * pair under `tokenDir` and the rejected marker at `rejectedMarkerFile` when
+ * one is given.
+ */
+async function installOverFakeGh(
+  realDir: string,
+  tokenDir: string,
+  rejectedMarkerFile?: string,
+): Promise<GhGuardShim> {
+  const tokenFile = `${tokenDir}/gh-token`;
+  const readTokenFile = `${tokenDir}/gh-read-token`;
+  await writeTokenFile(tokenFile, "ghs_write_1\n");
+  await writeTokenFile(readTokenFile, "ghs_read_1\n");
+  return expectInstalled(
+    await installGhGuardShim({
+      baseEnv: callerEnv(realDir),
+      active: true,
+      allowedRepos: ["stSoftwareAU/VibeCoder"],
+      tokenFile,
+      readTokenFile,
+      targetRepository: "stSoftwareAU/VibeCoder",
+      ...(rejectedMarkerFile !== undefined ? { rejectedMarkerFile } : {}),
+    }),
+  );
+}
+
+/** The sorted names of the entries directly inside `dir`. */
+async function entryNames(dir: string): Promise<string[]> {
+  const names: string[] = [];
+  for await (const entry of Deno.readDir(dir)) names.push(entry.name);
+  return names.sort();
+}
+
+Deno.test({
+  name:
+    "gh-guard-shim - a gh call through the shim that fails (exit 1, as on HTTP 401) touches the rejected marker and keeps gh's exit status (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const realDir = await makeExitingStubGh(1, "", REFUSED_STDERR);
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_401_" });
+    const marker = `${tokenDir}/gh-token-rejected`;
+    const shim = await installOverFakeGh(realDir, tokenDir, marker);
+    try {
+      const result = await runShim(shim.shimPath, shim.env, ISSUE_VIEW_ARGS);
+      assertEquals(result.code, 1, result.stderr);
+      assertEquals(result.stdout, "");
+      assertEquals(result.stderr, `${REFUSED_STDERR}\n`);
+      assertEquals(await pathExists(marker), true, "the marker must appear");
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(realDir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - a gh call through the shim that succeeds passes its output through and leaves the rejected marker alone (Issue #5879 control)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const realDir = await makeExitingStubGh(0, "stub-gh-ok", "");
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_ok_" });
+    const marker = `${tokenDir}/gh-token-rejected`;
+    const shim = await installOverFakeGh(realDir, tokenDir, marker);
+    try {
+      const result = await runShim(shim.shimPath, shim.env, ISSUE_VIEW_ARGS);
+      assertEquals(result.code, 0, result.stderr);
+      assertEquals(result.stdout, "stub-gh-ok\n");
+      assertEquals(result.stderr, "");
+      assertEquals(await pathExists(marker), false, "no marker on success");
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(realDir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - a gh call through the shim that fails with another status (exit 4) keeps that status and touches the rejected marker (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const realDir = await makeExitingStubGh(4, "", "gh: some other failure");
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_exit4_" });
+    const marker = `${tokenDir}/gh-token-rejected`;
+    const shim = await installOverFakeGh(realDir, tokenDir, marker);
+    try {
+      const result = await runShim(shim.shimPath, shim.env, ISSUE_VIEW_ARGS);
+      assertEquals(result.code, 4, result.stderr);
+      assertEquals(result.stderr, "gh: some other failure\n");
+      assertEquals(await pathExists(marker), true, "the marker must appear");
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(realDir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - a shim built without a rejected marker runs a failing gh with its status and creates no marker (Issue #5879 control)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const realDir = await makeExitingStubGh(1, "", REFUSED_STDERR);
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_no_marker_" });
+    const shim = await installOverFakeGh(realDir, tokenDir);
+    try {
+      const result = await runShim(shim.shimPath, shim.env, ISSUE_VIEW_ARGS);
+      assertEquals(result.code, 1, result.stderr);
+      assertEquals(result.stderr, `${REFUSED_STDERR}\n`);
+      assertEquals(
+        await entryNames(tokenDir),
+        ["gh-read-token", "gh-token"],
+        "no marker may appear in the run's directory",
+      );
+      assertEquals(await entryNames(realDir), ["gh"]);
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(realDir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "gh-guard-shim - a rejected marker whose directory is gone (after stop) leaves gh's exit status and adds no shim stderr (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const realDir = await makeExitingStubGh(1, "", REFUSED_STDERR);
+    const tokenDir = await Deno.makeTempDir({ prefix: "gh_guard_gone_" });
+    const goneDir = `${tokenDir}/gone`;
+    await Deno.mkdir(goneDir);
+    const marker = `${goneDir}/gh-token-rejected`;
+    const shim = await installOverFakeGh(realDir, tokenDir, marker);
+    try {
+      await Deno.remove(goneDir, { recursive: true });
+      const result = await runShim(shim.shimPath, shim.env, ISSUE_VIEW_ARGS);
+      assertEquals(result.code, 1, result.stderr);
+      assertEquals(result.stdout, "");
+      assertEquals(
+        result.stderr,
+        `${REFUSED_STDERR}\n`,
+        "only gh's own stderr may appear",
+      );
+      assertEquals(await pathExists(marker), false);
+    } finally {
+      await shim.cleanup();
+      await Deno.remove(realDir, { recursive: true });
+      await Deno.remove(tokenDir, { recursive: true });
+    }
+  },
+});

@@ -23,7 +23,7 @@
  * bypasses entirely — so the one class of body most likely to carry a leaked
  * credential, model output, was the one class never scanned. An allowed
  * command therefore comes back with its argv rewritten: the verdict marker and
- * the arguments the shim must `exec` are written to stdout as NUL-terminated
+ * the arguments the shim must run are written to stdout as NUL-terminated
  * fields (see {@link encodeGuardStdout}), because a redacted body may contain
  * newlines and must survive byte-for-byte. Reading `--body-file` contents is
  * why the guard child now runs with `--allow-read`.

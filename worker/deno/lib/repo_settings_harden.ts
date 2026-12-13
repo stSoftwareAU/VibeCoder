@@ -106,6 +106,13 @@ import {
   DEPLOY_ENVIRONMENT_NAME,
   deployJobSecretNames,
 } from "./deploy_secret_environment_scanner.ts";
+import {
+  type BranchPolicyRead,
+  customPoliciesOnly,
+  type EnvironmentRead,
+  isDefaultBranchPolicy,
+  readEnvironmentPolicy,
+} from "./deploy_environment_policy.ts";
 import type { WorkflowFile } from "./workflow_scan_common.ts";
 import type { CopilotCodeReviewMode, Result } from "../types.ts";
 
@@ -176,23 +183,16 @@ export interface RepoSettingsSnapshot {
   deployment?: {
     /** Secret names the default branch's deploy jobs read (names only). */
     secretNames: string[];
+    /**
+     * A deploy job reads the whole secrets context (`toJSON(secrets)` or
+     * `secrets[...]`), so it can read any secret: every repository- and
+     * organisation-level secret is then listed for the owner.
+     */
+    readsAllSecrets?: boolean;
     /** The `production` environment; absent when it does not exist (404). */
-    environment?: {
-      deployment_branch_policy?: {
-        protected_branches?: boolean;
-        custom_branch_policies?: boolean;
-      } | null;
-      /** The owner's protection rules, re-sent unchanged on the PUT. */
-      protection_rules?: Array<{
-        type?: string;
-        wait_timer?: number;
-        prevent_self_review?: boolean;
-        reviewers?: Array<{ type?: string; reviewer?: { id?: number } }>;
-      }>;
-      can_admins_bypass?: boolean;
-    };
+    environment?: EnvironmentRead;
     /** Its custom deployment-branch policies; [] when none were read. */
-    branchPolicies: Array<{ id: number; name?: string; type?: string }>;
+    branchPolicies: BranchPolicyRead[];
     /** Repository-level Actions secret names; undefined when not read. */
     repoSecretNames?: string[];
     /** Organisation secrets visible to the repository; undefined when not read. */
@@ -734,8 +734,10 @@ function carriedProtection(
  * an existing environment's reviewers, wait timer, self-review prevention and
  * admin-bypass setting are re-sent unchanged. The default-branch policy is
  * added before any stray policy is deleted, so the default branch is never
- * without access mid-run. Secrets the deploy jobs read that still sit at repository or
- * organisation level are reported for the owner (names only, never sent).
+ * without access mid-run. Secrets the deploy jobs read that still sit at
+ * repository or organisation level are reported for the owner (names only,
+ * never sent). When a deploy job reads the whole secrets context it can read
+ * any of them, so every repository- and organisation-level secret is listed.
  */
 export function planDeployEnvironment(
   snapshot: RepoSettingsSnapshot,
@@ -747,8 +749,7 @@ export function planDeployEnvironment(
   const environment = deployment.environment;
   const policy = environment?.deployment_branch_policy;
   const hadCustom = policy?.custom_branch_policies === true;
-  const policyRight = environment !== undefined && hadCustom &&
-    policy?.protected_branches !== true;
+  const policyRight = environment !== undefined && customPoliciesOnly(policy);
   const base = `environments/${encodeURIComponent(DEPLOY_ENVIRONMENT_NAME)}`;
   // An existing environment that deploys today (all branches, or protected
   // branches) is put back as it was if the default-branch policy cannot be
@@ -789,8 +790,8 @@ export function planDeployEnvironment(
         `A job that deploys from a tag or any branch other than ${defaultBranch} with \`environment: ${DEPLOY_ENVIRONMENT_NAME}\` is refused once this applies: the organisation rule is that deployments run only from the default branch.`,
     });
   }
-  const isDefault = (p: { name?: string; type?: string }) =>
-    (p.type ?? "branch") === "branch" && p.name === defaultBranch;
+  const isDefault = (p: BranchPolicyRead) =>
+    isDefaultBranchPolicy(p, defaultBranch);
   const policies = hadCustom ? deployment.branchPolicies : [];
   if (!policies.some(isDefault)) {
     steps.push({
@@ -816,9 +817,10 @@ export function planDeployEnvironment(
       dependsOn: ["deploy-environment"],
     });
   }
+  const readsAll = deployment.readsAllSecrets === true;
   const wanted = new Set(deployment.secretNames.map((n) => n.toUpperCase()));
   const matching = (names: string[] | undefined) =>
-    (names ?? []).filter((n) => wanted.has(n.toUpperCase()));
+    (names ?? []).filter((n) => readsAll || wanted.has(n.toUpperCase()));
   const levels = [
     { level: "repository", names: matching(deployment.repoSecretNames) },
     { level: "organisation", names: matching(deployment.orgSecretNames) },
@@ -837,7 +839,11 @@ export function planDeployEnvironment(
           )
         } into the '${DEPLOY_ENVIRONMENT_NAME}' Environment, then delete the old ${
           levels.map((l) => l.level).join(" and ")
-        }-level copy. Only the owner holds the values; the worker reads names only.`,
+        }-level copy.${
+          readsAll
+            ? " A deploy job reads the whole secrets context (toJSON(secrets) or secrets[...]), so every repository- and organisation-level secret is listed: move only those the deploy jobs use."
+            : ""
+        } First make sure each deploy job that reads them declares \`environment: ${DEPLOY_ENVIRONMENT_NAME}\`: an Environment secret is invisible to a job that names no Environment. Keep a secret that is not a deployment credential where it is. A deployment credential that a non-deploy job or another repository also reads is not migrated until its repository- or organisation-level copy is deleted, because the Environment's default-branch-only policy cannot restrict a broad-scope copy that remains: move every deployment consumer to the Environment, or give the other consumers their own suitably scoped credential, then delete the broad-scope copy. Report the migration as incomplete until it is gone. Only the owner holds the values; the worker reads names only.`,
       },
     });
   }
@@ -2622,7 +2628,7 @@ async function hardenRepoInto(
   if (deployScan?.deploys && deployKindsWanted) {
     const deployment = await readDeployment(
       repo,
-      deployScan.secretNames,
+      deployScan,
       gh,
       results,
     );
@@ -2739,33 +2745,14 @@ async function hardenRepoInto(
  */
 async function readDeployment(
   repo: string,
-  secretNames: string[],
+  scan: { secretNames: string[]; readsAllSecrets: boolean },
   gh: GhCommandFn,
   results: HardenResult[],
 ): Promise<RepoSettingsSnapshot["deployment"] | undefined> {
-  const envEndpoint = `repos/${repo}/environments/${
-    encodeURIComponent(DEPLOY_ENVIRONMENT_NAME)
-  }`;
-  const env = await readSurface<
-    NonNullable<RepoSettingsSnapshot["deployment"]>["environment"]
-  >(gh, envEndpoint);
-  if (!env.ok) {
-    results.push(readFailure("deploy-environment", envEndpoint, env.detail));
+  const read = await readEnvironmentPolicy(repo, DEPLOY_ENVIRONMENT_NAME, gh);
+  if (!read.ok) {
+    results.push(readFailure("deploy-environment", read.endpoint, read.detail));
     return undefined;
-  }
-  let branchPolicies: NonNullable<
-    RepoSettingsSnapshot["deployment"]
-  >["branchPolicies"] = [];
-  if (env.value?.deployment_branch_policy?.custom_branch_policies === true) {
-    const endpoint = `${envEndpoint}/deployment-branch-policies?per_page=100`;
-    const list = await readSurface<{
-      branch_policies?: typeof branchPolicies;
-    }>(gh, endpoint);
-    if (!list.ok) {
-      results.push(readFailure("deploy-environment", endpoint, list.detail));
-      return undefined;
-    }
-    branchPolicies = list.value?.branch_policies ?? [];
   }
   const names = async (path: string): Promise<string[] | undefined> => {
     const endpoint = `repos/${repo}/actions/${path}?per_page=100`;
@@ -2793,9 +2780,10 @@ async function readDeployment(
     return read;
   };
   return {
-    secretNames,
-    ...(env.value ? { environment: env.value } : {}),
-    branchPolicies,
+    secretNames: scan.secretNames,
+    ...(scan.readsAllSecrets ? { readsAllSecrets: true } : {}),
+    ...(read.environment ? { environment: read.environment } : {}),
+    branchPolicies: read.branchPolicies,
     repoSecretNames: await names("secrets"),
     orgSecretNames: await names("organization-secrets"),
   };

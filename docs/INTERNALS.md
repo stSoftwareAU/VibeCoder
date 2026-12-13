@@ -5224,6 +5224,17 @@ the merged tree must pass the repository's own Issue #974 type check — reused,
 fallback and all, rather than reimplemented — and then its `check:manifests`
 task and its unit suite. Those last two run inside one 15-minute budget that
 starts once the type check has passed, so a sync cannot block the event loop.
+Before a Deno project's `deno task test:unit`, the gate runs the `deno task`
+warm-up steps the repository's pull-request CI runs before that suite, in the
+same directory, inside the same budget (Issue #5785, using the Issue #5897
+workflow scan in
+[ci_deno_warmup.ts](../worker/deno/lib/ci_deno_warmup.ts)). A suite that has no
+network fails every test on a cold dependency cache, and a base merge that
+raises a dependency's version leaves the cache cold, so without the warm-up the
+gate refused every resolution and repair rounds could change nothing. A failing
+warm-up refuses the resolution, naming the warm-up, since the suite was not
+checked; a warm-up that cannot reach its module host leaves the suite to CI, as
+below.
 The type check has its own limit, set by toolchain: 300 s for a Deno project
 (`MERGE_GATE_TIMEOUT_MS`) and 900 s for a Cargo project
 (`CARGO_MERGE_GATE_TIMEOUT_MS`, Issue #4787). Both gates are ecosystem-aware

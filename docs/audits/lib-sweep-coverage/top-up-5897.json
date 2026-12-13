@@ -1,0 +1,13 @@
+{
+  "issue": 5897,
+  "chunk": "top-up-5897",
+  "title": "top-up: pre-push deno test CI warm-up and unit-task scope",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5897",
+  "definition": "modules added for the pre-push gate's deno test check to run CI's warm-up steps and keep the unit task's scope: ci_deno_warmup.ts, deno_unit_task_scope.ts (#5897)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/ci_deno_warmup.ts",
+    "worker/deno/lib/deno_unit_task_scope.ts"
+  ],
+  "sweptAt": "7f21595e9847007bec2477aa2c5dd6bf2d3a90c7"
+}
