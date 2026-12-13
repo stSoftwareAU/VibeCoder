@@ -101,13 +101,13 @@ export const MAX_DUMMY_TEST_NOTES = 10;
 
 type Lang = "rust" | "ts";
 
-interface NewLine {
+export interface NewLine {
   text: string;
   line: number;
   added: boolean;
 }
 
-interface Hunk {
+export interface Hunk {
   file: string;
   /** The file is new, so every line of it is in view. */
   isNew: boolean;
@@ -131,7 +131,7 @@ function langOf(file: string): Lang | null {
  * header, so an added line that itself starts with `+++` is never misread as
  * a file header.
  */
-function parseHunks(diff: string): Hunk[] {
+export function parseHunks(diff: string): Hunk[] {
   const hunks: Hunk[] = [];
   const rows = diff.split("\n");
   let file = "";
@@ -2018,14 +2018,20 @@ export function dummyTestNotesReview(scan: DummyTestScan): CapabilityReview {
 }
 
 /**
- * Add the scan's blocking findings to a review. A finding the review already
+ * Add a scan's blocking findings to a review (the dummy-test scan, and the
+ * fleet secret-exposure scan of Issue #5863, which shares this dedupe). A finding the review already
  * holds at the same file and line is not repeated.
  */
 export function applyDummyTestScan<
   T extends {
     findings: { file: string; line: number; problem: string; fix?: string }[];
   },
->(review: T, scan: DummyTestScan): T {
+>(
+  review: T,
+  scan: {
+    findings: { file: string; line: number; problem: string; fix?: string }[];
+  },
+): T {
   const findings = [...review.findings];
   for (const f of scan.findings) {
     if (findings.some((g) => g.file === f.file && g.line === f.line)) continue;

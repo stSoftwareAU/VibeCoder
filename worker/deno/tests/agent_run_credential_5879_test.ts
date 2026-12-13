@@ -1127,7 +1127,7 @@ Deno.test("provisionAgentGhCredential fails closed on a 422 mint: marker, names 
   });
 });
 
-Deno.test("provisionAgentGhCredential provisions GH_TOKEN and the token file, overwrites GITHUB_TOKEN only when present, and stop removes the directory", async () => {
+Deno.test("provisionAgentGhCredential provisions GH_TOKEN, the token files and the rejected-token marker path, overwrites GITHUB_TOKEN only when present, and stop removes the directory", async () => {
   await withTempDir(async (dir) => {
     const keyPath = await keyFile(dir);
     const credDir = `${dir}/run-a`;
@@ -1159,6 +1159,8 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN and the token file, ov
     const readTokenFile = `${credDir}/${AGENT_GH_READ_TOKEN_FILE_NAME}`;
     assertEquals(outcome.tokenFile, tokenFile);
     assertEquals(outcome.readTokenFile, readTokenFile);
+    // The shim touches this marker when git erases a refused credential.
+    assertEquals(outcome.rejectedMarkerFile, `${credDir}/gh-token-rejected`);
     assertEquals(await Deno.readTextFile(tokenFile), "ghs_test_1\n");
     assertEquals(await Deno.readTextFile(readTokenFile), "ghs_test_2\n");
     assertEquals(outcome.env.GH_TOKEN, "ghs_test_1");

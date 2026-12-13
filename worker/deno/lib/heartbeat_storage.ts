@@ -334,13 +334,10 @@ export function describeAttemptOutcome(
  */
 export function releaseReasonLine(outcome: RunOutcome | undefined): string {
   const terse = describeAttemptOutcome(outcome);
-  const detail = outcome?.kind === "no_pr_expected"
-    ? outcome.summary
+  const bounded = outcome?.kind === "no_pr_expected"
+    ? boundOutcomeText(outcome.summary, OUTCOME_DETAIL_MAX_LENGTH)
     : outcome?.kind === "no_pr"
-    ? outcome.message
-    : undefined;
-  const bounded = detail
-    ? boundOutcomeText(detail, OUTCOME_DETAIL_MAX_LENGTH)
+    ? boundNoPrDetail(outcome)
     : "";
   return bounded ? `${terse} — ${bounded}` : terse;
 }
@@ -546,17 +543,54 @@ export function formatDuration(seconds: number): string {
  *
  * Raised from 600 for the preserved-branch line (Issue #770): the branch name
  * and its handover link must fit whole beside the diagnosis, because half a
- * ref or half a URL is worse than none.
+ * ref or half a URL is worse than none. A host-disk `no_pr` block may exceed
+ * it by the wider host-disk detail allowance (Issue #5797).
  */
 export const OUTCOME_BLOCK_MAX_LENGTH = 900;
 /** Longest raw-message excerpt inside the outcome block. */
 export const OUTCOME_DETAIL_MAX_LENGTH = 200;
+/**
+ * Longest host-disk park detail. It carries the growth attribution after the
+ * free-space figure, so it gets a wider bound (Issue #5797).
+ */
+export const OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH = 700;
 /**
  * Longest preserved-branch line (Issue #770). Wider than a detail excerpt
  * because it carries a branch name and a handover link, and truncating it
  * would point a reader at half a ref.
  */
 export const OUTCOME_WIP_MAX_LENGTH = 400;
+
+/**
+ * The detail bound for a `no_pr` outcome's message (Issue #5797): a host-disk
+ * park gets the wider bound, every other outcome the standard one.
+ */
+export function outcomeDetailMaxLength(
+  outcome: RunOutcome | undefined,
+): number {
+  return outcome?.kind === "no_pr" && outcome.category === "host_disk"
+    ? OUTCOME_HOST_DISK_DETAIL_MAX_LENGTH
+    : OUTCOME_DETAIL_MAX_LENGTH;
+}
+
+/**
+ * The bounded `no_pr` detail both release sinks render (Issue #5797).
+ *
+ * A host-disk park's message is `formatDetailedFailureMessage` output: the
+ * park reason, then a blank line and the diagnostics and last-output
+ * appendix. The wider bound is for the park reason and its growth
+ * attribution only, so a host-disk detail is cut at that first blank line
+ * before it is bounded. Every other outcome keeps the standard bound over
+ * its whole message.
+ */
+function boundNoPrDetail(
+  outcome: Extract<RunOutcome, { kind: "no_pr" }>,
+): string {
+  const text = outcome.category === "host_disk"
+    ? outcome.message.split(/\n[ \t]*\n/, 1)[0] ?? ""
+    : outcome.message;
+  return boundOutcomeText(text, outcomeDetailMaxLength(outcome));
+}
 
 /**
  * The `**Work in progress:**` line for a preserved branch (Issue #770).
@@ -601,7 +635,8 @@ function boundOutcomeText(text: string, maxLength: number): string {
  * Render the run outcome clause of a released body (Issue #4326, part of
  * #4291). Returns the text that follows `finished HH:MM UTC.` for a PR or
  * a deliberate no-PR, or the multi-line block for a failure. Kept bounded
- * by {@link OUTCOME_BLOCK_MAX_LENGTH}.
+ * by {@link OUTCOME_BLOCK_MAX_LENGTH}, widened for a host-disk `no_pr` block
+ * by its wider detail allowance (Issue #5797).
  *
  * The failure class and one-line diagnosis come from failure_diagnosis.ts
  * (`getFailureCategoryDisplay`, `getFailureDiagnosisOneliner`) so the
@@ -726,10 +761,8 @@ function renderOutcomeKindClause(outcome: RunOutcome): string {
         outcome.extensions,
       );
       const phase = boundOutcomeText(outcome.phase, 60);
-      const detail = boundOutcomeText(
-        outcome.message,
-        OUTCOME_DETAIL_MAX_LENGTH,
-      );
+      const detailMax = outcomeDetailMaxLength(outcome);
+      const detail = boundNoPrDetail(outcome);
       // Where the work is (Issue #770), on its own line and BEFORE the raw
       // detail: a reader must be able to find the preserved branch even when
       // the message tail is trimmed to keep the block bounded.
@@ -747,9 +780,13 @@ function renderOutcomeKindClause(outcome: RunOutcome): string {
           formatDuration(outcome.elapsedSeconds)
         }. ${oneliner}` + wip +
         (detail ? `\n**Detail:** ${detail}` : "");
-      return block.length <= OUTCOME_BLOCK_MAX_LENGTH
+      // The block cap grows by the same allowance as the detail (Issue #5797),
+      // so a host-disk block with a long preserved-WIP line keeps its detail.
+      const blockMax = OUTCOME_BLOCK_MAX_LENGTH + detailMax -
+        OUTCOME_DETAIL_MAX_LENGTH;
+      return block.length <= blockMax
         ? block
-        : `${block.substring(0, OUTCOME_BLOCK_MAX_LENGTH - 1)}…`;
+        : `${block.substring(0, blockMax - 1)}…`;
     }
   }
 }

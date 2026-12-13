@@ -379,6 +379,8 @@ function ghMock(merges: string[][]) {
     }
     if (joined.includes("--jq .baseRefName")) return Promise.resolve(MILESTONE);
     if (joined.includes(".default_branch")) return Promise.resolve("main");
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.includes("baseRefName,headRefName")) {
       return Promise.resolve(JSON.stringify({
         baseRefName: MILESTONE,

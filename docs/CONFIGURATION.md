@@ -6234,8 +6234,10 @@ once per cycle, to the worker's own gated merge path (`directMergePr`, with the
 non-fleet-approval policy), and its answer decides what happens:
 
 - **awaiting approval** — the PR targets the default branch and has no
-  approving review from outside the fleet (`default_branch_unapproved`). That
-  is healthy: it is waiting on a human. No comment, no label, never closed.
+  approving review from outside the fleet that covers the current head commit
+  (`default_branch_unapproved`). The review covers it when it was given on that
+  commit, or carried over from an earlier commit whose PR change is unchanged
+  (Issue #5693). That is healthy: it is waiting on a human. No comment, no label, never closed.
 - **mergeable** — any other green PR goes through the pre-merge gate and is
   merged.
 - **merge refused** for any other reason (behind its base, head too recent, a

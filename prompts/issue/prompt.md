@@ -775,6 +775,10 @@ rules below, whether the issue handed you the YAML or you wrote it yourself. A
 workflow file provisions CI for a repository the fleet audits, so anything
 wrong with it is filed straight back as an issue against that repository.
 
+Never add a secret exposure, a widened secret scope or test start-up code that
+reads the environment or makes network calls — see
+[the standard](https://github.com/stSoftwareAU/VibeCoder/blob/main/CODING-STANDARDS.md#never-expose-a-secret-widen-its-scope-or-add-test-start-up-code).
+
 ### When the issue carries a workflow-sync template
 
 An issue whose body carries a `<!-- vibe-coder:workflow-sync:… -->` tag supplies

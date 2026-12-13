@@ -64,6 +64,46 @@ escalation.
    `dummyTestScan`; `post.ts` adds its findings whatever the reply says, and
    what it cannot judge alone is already a checklist item in
    `reviewChecklists`.
+   The gate's deterministic secret-exposure scan
+   (`worker/deno/lib/fleet_review_secret_scan.ts`, Issue #5863) records its
+   result as `secretExposureScan`, and `post.ts` adds its findings whatever
+   the reply says. Under `.github/workflows/` or `.github/actions/` it blocks:
+   - an added secret read in a `${{ }}` expression or `secrets: inherit`
+     (other than `GITHUB_TOKEN`);
+   - an added network command (`curl`, `wget`, `nc`, `iwr` and the like) or
+     interpreter network API to a host outside the package hosts of
+     `egress_allowlist.ts` (loopback aside), or to an unreadable host (no
+     literal host fails closed);
+   - an added shell or script row (`run:`, `script:`, or a line of a block
+     scalar whose owner is `run`/`script` or not visible in the hunk) naming
+     an `http(s)://` URL to a host outside the package hosts (loopback aside,
+     as above), unless every command on the row is `echo` or `printf`
+     (`echo https://evil.example | sh` is blocked). A line of a block scalar
+     under another key (`body: |`, an `env:` variable) is not shell;
+   - in a deployment workflow (file name matches deploy, release or publish,
+     or its hunks show an `environment:` key), an added `push` trigger on a
+     branch other than `main` or `master` (block, inline, one-row
+     flow-mapping or multi-line flow-sequence form, `on` quoted or not), a
+     `push` with `branches-ignore` or with no `branches`/`tags` filter, a
+     `push` list item under `on:` (`- push`), or an added list item naming
+     another branch whose parent key is outside the diff context (fail
+     closed). A branch moved between keys (for example from `pull_request` to
+     `push`) counts as added;
+   - an added repository or organisation secret write: `gh secret set`
+     without `--env` or with `--org` (`--user` is not judged); a `gh api`
+     write (effective method PUT or POST, read as `gh` reads it) to an
+     Actions, Dependabot or Codespaces secrets path under
+     `repos/<owner>/<repo>/` or `orgs/<org>/`; or a direct REST call naming
+     such a path (any host; a `gh`, `curl` or `wget` call is read by the
+     method it sends, so a default GET is a read; any other row counts unless
+     every method it names is GET or HEAD, so it fails closed). User-scope
+     and environment secret
+     paths, and the `secrets/public-key` endpoint, are not judged;
+   - an `actions/upload-artifact` of `$GITHUB_ENV` or of a file the diff shows
+     a step writing secrets or an environment dump into.
+
+   It also blocks a new test start-up file matching the patterns in
+   `test_startup_code_scanner.ts`.
 4. **Test changes are judged for meaningful protection; the test-change policy
    applies to every repo, with no opt-in.** The test is never removed,
    skipped, weakened or loosened just to make the quality gate pass, and the
@@ -430,6 +470,9 @@ fields as follows:
   verdict) lets `post.ts` add a blocking finding itself for a file that could
   not be applied or an item the reply left without a verdict, and `post.ts`
   refuses an entry without it.
+  The entry's `secretExposureScan` (Issue #5863) travels the same way: it
+  adds no checklist item, and `post.ts` blocks on its findings whatever the
+  reply says.
 - `{{CLOSURE_ENTRIES}}` — the entry's `closureEntries` value, verbatim, or
   the empty string when it is empty. The gate reads the PR body and uses
   `renderClosureEntriesSection(metClosureItems(body))`: criteria marked `met`

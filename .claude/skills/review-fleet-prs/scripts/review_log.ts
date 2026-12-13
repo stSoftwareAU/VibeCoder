@@ -39,6 +39,7 @@ import {
   MAX_UNRELATED_ISSUES,
   parseReviewReply,
 } from "../../../../worker/deno/lib/pre_pr_verifier.ts";
+import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
 import { runFooter, type RunInfo } from "./review_cost.ts";
 // Type only: test_change_policy.ts imports this module's values, so a value
 // import back would be a cycle.
@@ -354,8 +355,9 @@ export function reviewBody(
     for (const f of review.findings) {
       // Line 0: a finding about a whole check, not a line (Issue #3142).
       const at = f.line > 0 ? `${f.file}:${f.line}` : f.file;
-      lines.push(`**\`${at}\`**: ${f.problem}`);
-      if (f.fix) lines.push("", `**Fix:** ${f.fix}`);
+      // Redacted at the outbound sink: a finding can quote a diff row.
+      lines.push(`**\`${at}\`**: ${redactSecrets(f.problem)}`);
+      if (f.fix) lines.push("", `**Fix:** ${redactSecrets(f.fix)}`);
       lines.push("");
     }
     const notes = testNotes(review, removedTests);

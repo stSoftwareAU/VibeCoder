@@ -14,7 +14,9 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { directMergePr, type PreMergeGateFn } from "../lib/direct_merge.ts";
 import {
+  fetchPrReviews,
   hasNonFleetApproval,
+  latestApprovedCommits,
   type PrReview,
 } from "../lib/default_branch_approval.ts";
 import { renderPreprReviewRequest } from "../lib/prepr_review_record.ts";
@@ -31,7 +33,10 @@ const FLEET = ["VibeCoderST", "stservice"];
 
 /** Gate that always allows — the PRs in these fixtures are green. */
 const allowingGate: PreMergeGateFn = () =>
-  Promise.resolve({ ok: true, value: { allowed: true, headSha: HEAD_SHA } });
+  Promise.resolve({
+    ok: true,
+    value: { allowed: true, headSha: HEAD_SHA, baseRefName: DEFAULT_BRANCH },
+  });
 
 /**
  * `gh` stub for a PR whose base IS the repository default branch. Records
@@ -49,6 +54,8 @@ function ghForDefaultBranchPr(
       return Promise.resolve(base);
     }
     if (joined.includes("/comments")) return Promise.resolve("[]");
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.startsWith("api repos/")) return Promise.resolve(DEFAULT_BRANCH);
     if (joined.includes("pr merge")) return Promise.resolve("merged");
     throw new Error(`Unexpected gh command: ${joined}`);
@@ -64,26 +71,38 @@ function merged(calls: string[][]): boolean {
 // ---------------------------------------------------------------------------
 
 Deno.test("an approval from outside the fleet counts as review", () => {
-  const reviews: PrReview[] = [{ author: "nleck", state: "APPROVED" }];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), true);
+  const reviews: PrReview[] = [{
+    author: "nleck",
+    state: "APPROVED",
+    commitOid: HEAD_SHA,
+  }];
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), true);
 });
 
 Deno.test("a sibling fleet account's approval is not review", () => {
-  const reviews: PrReview[] = [{ author: "stservice", state: "APPROVED" }];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  const reviews: PrReview[] = [{
+    author: "stservice",
+    state: "APPROVED",
+    commitOid: HEAD_SHA,
+  }];
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("fleet logins are matched case-insensitively", () => {
-  const reviews: PrReview[] = [{ author: "VIBECODERST", state: "APPROVED" }];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  const reviews: PrReview[] = [{
+    author: "VIBECODERST",
+    state: "APPROVED",
+    commitOid: HEAD_SHA,
+  }];
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("a withdrawn approval no longer counts", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED" },
+    { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
     { author: "nleck", state: "CHANGES_REQUESTED" },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("the latest verdict is decided by timestamp, not array order", () => {
@@ -96,45 +115,55 @@ Deno.test("the latest verdict is decided by timestamp, not array order", () => {
       state: "CHANGES_REQUESTED",
       submittedAt: "2026-09-05T02:00:00Z",
     },
-    { author: "nleck", state: "APPROVED", submittedAt: "2026-09-05T00:37:00Z" },
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-09-05T00:37:00Z",
+      commitOid: HEAD_SHA,
+    },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("an approval submitted after a withdrawal counts again", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED", submittedAt: "2026-09-05T02:00:00Z" },
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-09-05T02:00:00Z",
+      commitOid: HEAD_SHA,
+    },
     {
       author: "nleck",
       state: "CHANGES_REQUESTED",
       submittedAt: "2026-09-05T00:37:00Z",
     },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), true);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), true);
 });
 
 Deno.test("an undated review never displaces a dated verdict", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED" },
+    { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
     {
       author: "nleck",
       state: "CHANGES_REQUESTED",
       submittedAt: "2026-09-05T00:37:00Z",
     },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), false);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), false);
 });
 
 Deno.test("a later comment does not clear an approval", () => {
   const reviews: PrReview[] = [
-    { author: "nleck", state: "APPROVED" },
+    { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
     { author: "nleck", state: "COMMENTED" },
   ];
-  assertEquals(hasNonFleetApproval(reviews, FLEET), true);
+  assertEquals(hasNonFleetApproval(reviews, FLEET, HEAD_SHA), true);
 });
 
 Deno.test("no reviews at all is not an approval", () => {
-  assertEquals(hasNonFleetApproval([], FLEET), false);
+  assertEquals(hasNonFleetApproval([], FLEET, HEAD_SHA), false);
 });
 
 // ---------------------------------------------------------------------------
@@ -152,7 +181,9 @@ Deno.test("approved default-branch PR merges (the Ockham#116 shape)", async () =
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -234,7 +265,9 @@ Deno.test("an approved default-branch PR whose CI is red is still refused", asyn
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -262,7 +295,9 @@ Deno.test("an approved default-branch PR whose head just moved is still refused"
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -440,7 +475,9 @@ Deno.test("an approved default-branch PR merges whatever its pre-PR review recor
       approvedDefaultBranch: {
         fleetAuthors: FLEET,
         fetchReviewsFn: () =>
-          Promise.resolve([{ author: "nleck", state: "APPROVED" }]),
+          Promise.resolve([
+            { author: "nleck", state: "APPROVED", commitOid: HEAD_SHA },
+          ]),
       },
     },
   );
@@ -474,4 +511,98 @@ Deno.test("enableAutoMerge arms a protected PR while a fleet pre-PR review recor
 
   assertEquals(outcome.result, AutoMergeResult.Enabled, outcome.message);
   assert(issued.some((call) => call.includes("--auto")));
+});
+
+// ---------------------------------------------------------------------------
+// Approval bound to the head commit (Issue #5693)
+// ---------------------------------------------------------------------------
+
+Deno.test("fetchPrReviews reads the reviewed commit from the real gh shape (Issue #5693)", async () => {
+  const oid = "44d78960e315101d3d921d961fa14b4f1fc7e1f1";
+  const reviews = await fetchPrReviews(
+    REPO,
+    7,
+    () =>
+      Promise.resolve(JSON.stringify([
+        {
+          author: { login: "stsoftware-pr-reviewer" },
+          commit: { oid },
+          state: "APPROVED",
+          submittedAt: "2026-12-12T10:03:20Z",
+        },
+        { author: { login: "nleck" }, state: "APPROVED" },
+      ])),
+  );
+  assertEquals(reviews, [
+    {
+      author: "stsoftware-pr-reviewer",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T10:03:20Z",
+      commitOid: oid,
+    },
+    { author: "nleck", state: "APPROVED" },
+  ]);
+});
+
+Deno.test("with a head SHA, only an approval given at that head counts (Issue #5693)", () => {
+  const at = (commitOid?: string, submittedAt = "2026-12-12T10:00:00Z") => ({
+    author: "nleck",
+    state: "APPROVED",
+    submittedAt,
+    ...(commitOid === undefined ? {} : { commitOid }),
+  });
+  assertEquals(hasNonFleetApproval([at("abc123")], FLEET, "abc123"), true);
+  assertEquals(hasNonFleetApproval([at("abc123")], FLEET, "def456"), false);
+  assertEquals(hasNonFleetApproval([at()], FLEET, "abc123"), false);
+  // Case and surrounding whitespace do not matter.
+  assertEquals(hasNonFleetApproval([at("ABC123")], FLEET, " abc123 "), true);
+  // The latest approval is at the head; an older one at another commit is moot.
+  assertEquals(
+    hasNonFleetApproval(
+      [
+        at("old111", "2026-12-12T09:00:00Z"),
+        at("abc123", "2026-12-12T10:00:00Z"),
+      ],
+      FLEET,
+      "abc123",
+    ),
+    true,
+  );
+  // The latest verdict is the stale one: the earlier head approval is superseded.
+  assertEquals(
+    hasNonFleetApproval(
+      [
+        at("abc123", "2026-12-12T09:00:00Z"),
+        at("old111", "2026-12-12T10:00:00Z"),
+      ],
+      FLEET,
+      "abc123",
+    ),
+    false,
+  );
+});
+
+Deno.test("latestApprovedCommits lists each non-fleet reviewer's latest approved commit (Issue #5693)", () => {
+  const reviews: PrReview[] = [
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T09:00:00Z",
+      commitOid: "OLD111",
+    },
+    {
+      author: "nleck",
+      state: "APPROVED",
+      submittedAt: "2026-12-12T10:00:00Z",
+      commitOid: " ABC123 ",
+    },
+    { author: "other", state: "APPROVED" },
+    {
+      author: "withdrawn",
+      state: "CHANGES_REQUESTED",
+      commitOid: "zzz",
+    },
+    { author: "stservice", state: "APPROVED", commitOid: "fleet" },
+  ];
+  assertEquals(latestApprovedCommits(reviews, FLEET), ["abc123", ""]);
 });

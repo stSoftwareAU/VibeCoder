@@ -1491,7 +1491,7 @@ export async function enableAutoMerge(
           result: AutoMergeResult.Deferred,
           directMergeDeferred: true,
           message:
-            `PR #${prNumber} held on default branch '${baseRefName}': no approving review from outside the fleet, and the base has no required checks to enforce one (Issue #1082)`,
+            `PR #${prNumber} held on default branch '${baseRefName}': no approving review from outside the fleet on its current head commit, and the base has no required checks to enforce one (Issue #1082, #5693)`,
         };
       } else if (merge.value.blocked === "merge_queue") {
         // Issue #4424: the base is behind a merge queue, which lands its PRs.

@@ -126,6 +126,8 @@ function createDirectMergeMock(
         },
       }));
     }
+    // Issue #5693: the head is level with the base tip.
+    if (joined.includes("/compare/")) return Promise.resolve("0");
     if (joined.includes("pr merge")) {
       return mergeOutcome === null
         ? Promise.resolve("Merged")

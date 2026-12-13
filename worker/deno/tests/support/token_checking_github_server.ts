@@ -6,9 +6,9 @@
  * script in a child process granted `--allow-net=127.0.0.1` and
  * `--allow-run=<git-http-backend>` only. It serves git smart HTTP for the bare
  * repositories under `<project-root>` through the real `git http-backend`, and
- * two REST routes: `/repos/<owner>/<repo>/issues/<n>` (read) with its
- * `/comments` (write, `POST`), and `/installation/repositories` (the token
- * probe).
+ * three REST routes: `/repos/<owner>/<repo>/issues/<n>` (read) with its
+ * `/comments` (write, `POST`), `POST /repos/<owner>/<repo>/pulls` (write), and
+ * `/installation/repositories` (the token probe).
  *
  * It decides nothing about tokens itself. The parent holds the fake clock and
  * the record of what was minted and revoked, so for every request this child
@@ -17,7 +17,11 @@
  * - stdout, first line: `{"port":<n>}` once listening;
  * - stdout, per request: `{"id":<n>,"kind":"git"|"api","access":"read"|"write",
  *   "repo":"<owner/repo>"|"*","token":<string|null>}`;
- * - stdin, per request: `{"id":<n>,"status":200|401|403}`.
+ * - stdin, per request: `{"id":<n>,"status":200|401|403,"workflows":<boolean>}`
+ *   (`workflows` optional, absent meaning false): whether the token carries the
+ *   `workflows: write` permission. A granted git request runs the CGI with
+ *   `FIXTURE_WORKFLOWS=write` or `none` accordingly, which a bare repository's
+ *   `pre-receive` hook reads to refuse a push touching `.github/workflows/`.
  *
  * A 401 carries `WWW-Authenticate: Basic realm="fixture"`, so git asks its
  * credential helper. A granted git request runs the CGI; a granted API write
@@ -38,7 +42,11 @@ if (projectRoot === undefined || httpBackend === undefined) {
 }
 
 const encoder = new TextEncoder();
-const pending = new Map<number, (status: number) => void>();
+interface Answer {
+  status: number;
+  workflows: boolean;
+}
+const pending = new Map<number, (answer: Answer) => void>();
 let nextId = 1;
 
 /** Write one JSON line to the parent. */
@@ -56,9 +64,9 @@ function ask(question: {
   access: "read" | "write";
   repo: string;
   token: string | undefined;
-}): Promise<number> {
+}): Promise<Answer> {
   const id = nextId++;
-  return new Promise<number>((resolve, reject) => {
+  return new Promise<Answer>((resolve, reject) => {
     pending.set(id, resolve);
     tell({ id, ...question, token: question.token ?? null }).catch(reject);
   });
@@ -121,6 +129,7 @@ async function cgi(
   req: Request,
   url: URL,
   body: Uint8Array,
+  workflows: boolean,
 ): Promise<Response> {
   const env: Record<string, string> = {
     PATH: "/usr/local/bin:/usr/bin:/bin",
@@ -134,6 +143,7 @@ async function cgi(
     CONTENT_LENGTH: String(body.byteLength),
     REMOTE_USER: "x-access-token",
     REMOTE_ADDR: "127.0.0.1",
+    FIXTURE_WORKFLOWS: workflows ? "write" : "none",
   };
   const optional: Record<string, string | null> = {
     CONTENT_TYPE: req.headers.get("content-type"),
@@ -169,16 +179,22 @@ async function handle(req: Request): Promise<Response> {
         url.pathname.endsWith("/git-receive-pack")
       ? "write"
       : "read";
-    const status = await ask({ kind: "git", access, repo: git[1]!, token });
-    return status === 200 ? await cgi(req, url, body) : refusal(status);
+    const { status, workflows } = await ask({
+      kind: "git",
+      access,
+      repo: git[1]!,
+      token,
+    });
+    return status === 200
+      ? await cgi(req, url, body, workflows)
+      : refusal(status);
   }
-  const api = /^\/repos\/([^/]+\/[^/]+)\/issues\/\d+(\/comments)?$/.exec(
-    url.pathname,
-  );
+  const api = /^\/repos\/([^/]+\/[^/]+)\/(?:issues\/\d+(?:\/comments)?|pulls)$/
+    .exec(url.pathname);
   if (api !== null || url.pathname === "/installation/repositories") {
     const access = req.method === "POST" ? "write" : "read";
     const repo = api?.[1] ?? "*";
-    const status = await ask({ kind: "api", access, repo, token });
+    const { status } = await ask({ kind: "api", access, repo, token });
     if (status !== 200) return refusal(status);
     return Response.json({ ok: true }, {
       status: access === "write" ? 201 : 200,
@@ -206,8 +222,15 @@ for await (
   while (newline !== -1) {
     const line = buffered.slice(0, newline);
     buffered = buffered.slice(newline + 1);
-    const answer = JSON.parse(line) as { id: number; status: number };
-    pending.get(answer.id)?.(answer.status);
+    const answer = JSON.parse(line) as {
+      id: number;
+      status: number;
+      workflows?: boolean;
+    };
+    pending.get(answer.id)?.({
+      status: answer.status,
+      workflows: answer.workflows ?? false,
+    });
     pending.delete(answer.id);
     newline = buffered.indexOf("\n");
   }

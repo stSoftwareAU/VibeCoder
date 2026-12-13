@@ -1,0 +1,1468 @@
+/**
+ * Deterministic secret-exposure scan for fleet and Dependabot PR review
+ * (Issue #5863).
+ *
+ * Reads a unified diff and reports the blocking findings named by
+ * `CODING-STANDARDS.md` "Never expose a secret, widen its scope or add test
+ * start-up code":
+ *
+ * - under `.github/workflows/` or `.github/actions/` (any depth), on ADDED
+ *   lines:
+ *   - a secret read: a `secrets.NAME` or `secrets[...]` reference inside a
+ *     `${{ }}` expression (each span runs from `${{` to the next `}}`), other
+ *     than a literal `GITHUB_TOKEN` key; a `secrets[...]` key that is not a
+ *     quoted literal is a read chosen at run time and counts; so do
+ *     `toJSON(secrets)` and a `secrets: inherit` line;
+ *   - an outbound network call whose URL hosts are not all package hosts (a
+ *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
+ *     runner and is allowed), or whose host cannot be read (fail closed). A
+ *     network command word (below) or an interpreter network API
+ *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
+ *     with no YAML key, or whose key is `run` or `script`) that names an
+ *     `http(s)://` URL, whatever it calls, unless every command on it is `echo`
+ *     or `printf`. Comments and value rows (`name:`, `uses:`, `url:` under
+ *     `environment:`, `env:` values …) are not shell code. A key-less row is
+ *     shell only when the nearest block-scalar opener above it in the hunk
+ *     (`key: |` or `key: >` at a shallower indent) is `run` or `script`; a row
+ *     under any other opener (`body: |`, an `env:` variable) is not, and with
+ *     no opener visible (the hunk starts mid-block) it is, so the scan fails
+ *     closed. The command words are
+ *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
+ *     `nc`, `ncat` and `netcat`, recognised only as the command word of a
+ *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
+ *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
+ *     `do`, `else`, `command`, `nohup`, `env`, and the shells `bash`, `sh`,
+ *     `zsh`, `pwsh` and `powershell` (each optionally followed by its `-c` /
+ *     `-Command` flag). Leading and trailing quotes are stripped from each
+ *     word, so `bash -c "curl https://evil.example"` is read as a `curl`;
+ *   - in a deployment workflow under `.github/workflows/` only (one whose file
+ *     name matches deploy, release or publish, or whose hunks show an
+ *     `environment:` row; rows outside the hunks are not seen), an added
+ *     `push` trigger that names a branch other than `main` or `master` (inline,
+ *     as items under `branches:`, as rows of a multi-line flow sequence under
+ *     `branches:` (`[`, `main,`, `dev,`, `]`), or as a one-row flow mapping
+ *     such as `push: { branches: [dev] }`; quotes stripped), that carries
+ *     `branches-ignore:`, or that shows neither `branches:` nor `tags:` (a
+ *     `push` whose children run past the hunk is flagged, fail closed). `on:`
+ *     may be quoted (`"on":`, `'on':`), may be a block list (`- push`, a push
+ *     on every branch) or a one-row flow mapping (`on: { push: { … } }`, whose
+ *     `push` value is judged as above; `{ push: null }` and `{ push }` have no
+ *     filter). A `push` whose `on:` parent is not in the hunk is taken as the
+ *     trigger, since `push` is a trigger key only under `on:`; with no visible
+ *     parent only a bare `push:` or a flow mapping is judged, so `with: push:
+ *     true` is not. An added scalar list item naming another branch, with no
+ *     ancestor key visible above it in the hunk (or only `branches` /
+ *     `branches-ignore` with no parent above), is flagged because its parent
+ *     key is outside the diff context and a push branch cannot be ruled out. A
+ *     row counts as moved only when a removed row with the same trimmed text
+ *     had the same key path (the chain of ancestor keys visible in its hunk),
+ *     so `dev` moved from `pull_request.branches` to `push.branches` is new.
+ *     The default branch is `main` or `master`;
+ *   - a repository or organisation secret write: `gh secret set` without
+ *     `--env`/`-e`, or with `--org`/`-o` (`--user`/`-u` is user scope, not
+ *     judged), or a `gh api` write to a secrets path. The `gh` words are read
+ *     through `canonicaliseGhArgs`, so the endpoint (percent-escapes decoded,
+ *     repeated slashes collapsed), the effective method (the last `-X`, else
+ *     POST when fields or a body are given, else GET) and the spellings
+ *     `-iXPUT` and `-X=PUT` are read as gh reads them; a PUT or POST is a
+ *     write and a GET is a read. A secrets path is `(actions|dependabot|
+ *     codespaces)/secrets/<name>` under `repos/<owner>/<repo>/` or
+ *     `orgs/<org>/`; `user/codespaces/secrets` (user scope) and
+ *     `environments/<env>/secrets/` are not one. `gh secret set` skips the
+ *     value of its value flags other than `--env` and `--org` (`-a/--app`,
+ *     `-b/--body`, `-f/--env-file`, `-r/--repos`, `-v/--visibility`), so a
+ *     value that looks like a flag (`--body -eprod`) is not read as one. A code
+ *     row that names such a URL on any host (`curl -X PUT https://…/actions/
+ *     secrets/X`) is the same write. A `gh`, `curl` or `wget` command naming
+ *     it is read by the method it sends (`gh` as above; `curl` and `wget` send
+ *     GET unless a method, a body or an upload is given), and any other row
+ *     is a write unless every method it names is GET or HEAD (fail closed);
+ *   - an `actions/upload-artifact` step whose `path:` carries `GITHUB_ENV` or
+ *     a file a step wrote secret or environment data into. The step and the
+ *     written files are assembled from every new-side line the hunks show
+ *     (added and context); the step is flagged when its `uses:` or `path:`
+ *     rows are added, or when a written file it uploads comes from an added
+ *     line. An inline `- run: env > f` row is read as its shell command, the
+ *     same as a `run: |` block line. Lines outside the hunks are not seen, so
+ *     a step or a write the diff does not show is not judged;
+ * - a NEW test start-up file (`isTestStartupFile`) whose start-up code reads
+ *   the environment or makes network calls. An edited test file is not
+ *   judged by this rule: the rule is about new test files.
+ *
+ * "Added" means added: an added line whose trimmed text equals a removed
+ * line's trimmed text in the same file (re-indented or moved) is not a new
+ * secret read or network call. A changed line is still judged. A file whose
+ * path git quoted cannot be read; under `.github/` or when it looks like a
+ * test file it is a blocking finding (fail closed).
+ *
+ * The fleet reviewer (`gate.ts` computes it, `post.ts` applies it through
+ * `applyDummyTestScan`) treats every finding as blocking whatever the model
+ * said. Package hosts are the `registry` and `github` hosts of
+ * `BUILTIN_EGRESS_RULES` (exact match); loopback hosts are allowed as well.
+ * No regular expression in this module
+ * has two quantifiers that can match the same characters with only optional
+ * tokens between them; `${{ }}` spans and quote trimming use index loops.
+ *
+ * Australian English throughout.
+ *
+ * @module
+ */
+
+import { parseHunks } from "./dummy_test_scan.ts";
+import type { Hunk } from "./dummy_test_scan.ts";
+import { BUILTIN_EGRESS_RULES } from "./egress_allowlist.ts";
+import {
+  canonicaliseGhArgs,
+  canonicaliseGhEndpoint,
+} from "./gh_argv_canonical.ts";
+import { normaliseGhArgs } from "./gh_flag_parser.ts";
+import { inlineSafe } from "./review_checklists.ts";
+import { redactSecrets } from "./secret_redaction.ts";
+import {
+  envDataUploadReason,
+  secretWrittenFiles,
+  TOJSON_SECRETS,
+  unquote,
+} from "./secret_exposure_text.ts";
+import {
+  isTestStartupFile,
+  scanTestStartupCode,
+} from "./test_startup_code_scanner.ts";
+
+export interface SecretExposureFinding {
+  file: string;
+  line: number;
+  problem: string;
+  fix: string;
+}
+
+export interface SecretExposureScan {
+  findings: SecretExposureFinding[];
+}
+
+/** Bound, so a huge diff cannot produce an unreadable review. */
+export const MAX_SECRET_EXPOSURE_FINDINGS = 25;
+
+const RULE_REF =
+  'a blocking finding under CODING-STANDARDS.md "Never expose a secret, widen its scope or add test start-up code"';
+
+const PACKAGE_HOSTS: ReadonlySet<string> = new Set(
+  BUILTIN_EGRESS_RULES
+    .filter((r) => r.purpose === "registry" || r.purpose === "github")
+    .map((r) => r.host.toLowerCase()),
+);
+
+const WORKFLOW_PATH = /^\.github\/(?:workflows|actions)\//;
+const SECRET_DOT = /\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)/gi;
+const SECRET_BRACKET = /\bsecrets\s*\[/gi;
+const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
+const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
+/** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
+const URL_TOKEN_SPLIT = /[\s"'`]+/;
+const URL_SCHEME = /https?:\/\//gi;
+const URL_PATH_END = /[?#)]/;
+/**
+ * A canonical path of the repository or organisation secret endpoints: Actions,
+ * Dependabot and Codespaces secrets under `repos/<owner>/<repo>/` or
+ * `orgs/<org>/`. Group 1 is the `/` before a secret name, or empty at the end.
+ * `user/codespaces/secrets` and `environments/<env>/secrets` do not match.
+ */
+const SECRETS_PATH =
+  /^(?:repos\/[^/]+\/[^/]+|orgs\/[^/]+)\/(?:actions|dependabot|codespaces)\/secrets(\/|$)/i;
+const HOST_SHAPE = /^[a-z0-9][a-z0-9.-]*$/;
+/** Loopback never leaves the runner, so a call to it is not outbound. */
+const LOOPBACK_HOST = /^(?:localhost|127\.\d{1,3}\.\d{1,3}\.\d{1,3}|\[::1\])$/;
+const YAML_PREFIX = /^\s*(?:-\s+)?/;
+const YAML_RUN_PREFIX = /^\s*(?:-\s+)?run:[ \t]*/;
+const YAML_KEY = /^([A-Za-z_][A-Za-z0-9_-]*):(?:\s|$)/;
+/** The trigger walk's key: YAML_KEY with an optional matching quote (`"on":`). */
+const TRIGGER_KEY = /^(["']?)([A-Za-z_][A-Za-z0-9_-]*)\1:(?:\s|$)/;
+const SEGMENT_SPLIT = /[;&|(`]|\$\(/;
+const WORD_SPLIT = /\s+/;
+const BLOCK_SCALAR = /^[|>][-+]?$/;
+const LIST_DASH = /^-\s+/;
+const LIST_ITEM = /^\s*-(?:\s|$)/;
+const NO_VARS: ReadonlySet<string> = new Set();
+const QUOTED_PATH_RISK = /\.github\/|test|spec|conftest|setup/i;
+const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
+  "curl",
+  "wget",
+  "invoke-webrequest",
+  "iwr",
+  "invoke-restmethod",
+  "irm",
+  "nc",
+  "ncat",
+  "netcat",
+]);
+/** Shell commands that only print: a URL named on a row of these is not a call. */
+const ECHO_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
+/**
+ * Interpreter network APIs (Python, Node, `actions/github-script`, Ruby,
+ * PowerShell .NET, bash `/dev/tcp`): a call made from `python -c`, `node -e`
+ * or a `script:` body never starts with a network command word.
+ */
+const INTERPRETER_NETWORK =
+  /\bfetch\s*\(|\burllib\b|\brequests\.[A-Za-z_]+\s*\(|\bhttpx?\.|\bhttps?\.(?:get|request)\s*\(|\bXMLHttpRequest\b|\baxios\b|\bNet::HTTP\b|\bsocket\.(?:socket|create_connection)\b|\bnet\.connect\b|\bWebClient\b|\/dev\/(?:tcp|udp)\//;
+/**
+ * Workflow and action keys whose values are labels or references, never code:
+ * an interpreter API named there (`name: Check urllib`) is not a call.
+ */
+const METADATA_KEYS: ReadonlySet<string> = new Set([
+  "name",
+  "description",
+  "id",
+  "uses",
+  "if",
+  "title",
+  "author",
+]);
+/** A deployment job's `environment:` key (a list item or a plain key). */
+const ENVIRONMENT_KEY = /^(?:-\s+)?environment\s*:/;
+const COMMAND_PREFIXES: ReadonlySet<string> = new Set([
+  "sudo",
+  "xargs",
+  "exec",
+  "time",
+  "if",
+  "!",
+  "then",
+  "do",
+  "else",
+  "command",
+  "nohup",
+  "env",
+]);
+const SHELLS: ReadonlySet<string> = new Set([
+  "bash",
+  "sh",
+  "zsh",
+  "pwsh",
+  "powershell",
+]);
+const SHELL_COMMAND_FLAGS: ReadonlySet<string> = new Set(["-c", "-command"]);
+/** An inline shell variable assignment (`NAME=value`), which is not a command. */
+const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
+const PATH_KEY = /^(\s*)path:([^\n]*)/;
+const ITEM_MARK = /^\s*-(?:\s+|$)/;
+/** The default branches; a deployment workflow may push to these only. */
+const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]); // allow-hardcoded-branch
+const DEPLOY_NAME = /deploy|release|publish/i;
+const SECRET_WRITE_METHODS: ReadonlySet<string> = new Set(["PUT", "POST"]);
+/** HTTP methods that only read; a direct REST call naming only these writes nothing. */
+const READ_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD"]);
+/**
+ * An explicit HTTP method on a code row: `-X`/`--request`/`--method`, or a
+ * `method` key or argument (`fetch(url, { method: "GET" })`,
+ * `requests.request(method="GET", …)`). Group 1 is the method.
+ */
+const EXPLICIT_METHOD =
+  /(?:(?:^|\s)(?:-X\s*|--(?:request|method)[=\s]+)|\bmethod['"]?\s*[:=]\s*)['"]?([A-Za-z]+)\b/g;
+/**
+ * The secrets endpoint's public encryption key. It holds no secret and accepts
+ * only GET (secret names cannot contain `-`), so neither a `gh api` call nor a
+ * direct REST call naming it writes a secret.
+ */
+const SECRETS_PUBLIC_KEY = /\/secrets\/public-key\/?$/i;
+/**
+ * `gh secret set` flags that take a value, other than `-e/--env` and
+ * `-o/--org` (which the scope check reads): the next word is their value.
+ */
+const SECRET_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "-a",
+  "--app",
+  "-b",
+  "--body",
+  "-f",
+  "--env-file",
+  "-r",
+  "--repos",
+  "-v",
+  "--visibility",
+]);
+const NON_DEFAULT_BRANCH =
+  "Deployment trigger on a non-default branch added to a workflow";
+const NO_FILTER =
+  "a `push` trigger with no `branches` or `tags` filter runs on every branch";
+const DEPLOY_FIX =
+  "Keep deployment workflows on `push` to the default branch only.";
+const SCOPE_FIX =
+  "Write the secret into a default-branch-only Environment (`gh secret set NAME --env <environment>`), or ask the owner to set it out of band.";
+
+interface Row {
+  text: string;
+  line: number;
+  added: boolean;
+}
+
+interface LogicalRow extends Row {
+  /** At least one of the joined added lines is not a moved line. */
+  fresh: boolean;
+}
+
+const indentOf = (text: string) => text.length - text.trimStart().length;
+
+/** Every new-side row of a hunk (added and context). */
+function newSideRows(hunk: Hunk): Row[] {
+  return hunk.lines.map((l) => ({
+    text: l.text,
+    line: l.line,
+    added: l.added,
+  }));
+}
+
+/**
+ * Shell text of new-side rows for the shared shell helpers. An inline
+ * `- run: env > f` row carries its command after the YAML key, so the key is
+ * dropped (and a wholly quoted scalar unquoted); other rows are kept as is.
+ */
+function shellTextOf(rows: Row[]): string {
+  return rows.map((r) => {
+    const m = YAML_RUN_PREFIX.exec(r.text);
+    return m ? unquote(r.text.slice(m[0].length)) : r.text;
+  }).join("\n");
+}
+
+/**
+ * An added row quoted in a finding. Findings are posted in a GitHub review, so
+ * the row is redacted before it is flattened and truncated.
+ */
+function snippet(text: string): string {
+  return inlineSafe(redactSecrets(text), 160);
+}
+
+const isQuote = (c: string | undefined) => c === '"' || c === "'";
+
+/** The word without its leading and trailing quote runs (no regex). */
+function trimQuotes(word: string): string {
+  let start = 0;
+  let end = word.length;
+  while (start < end && isQuote(word[start])) start++;
+  while (end > start && isQuote(word[end - 1])) end--;
+  return word.slice(start, end);
+}
+
+/** An old-side row of a hunk: a context row or a removed one. */
+interface OldRow {
+  text: string;
+  removed: boolean;
+}
+
+/**
+ * The old-side rows of every hunk, by file. `parseHunks` keeps only new-side
+ * lines, so this walks the hunks itself, counting old and new rows so a
+ * removed line that starts `--` is not read as a file header.
+ */
+function oldSideHunksByFile(diff: string): Map<string, OldRow[][]> {
+  const out = new Map<string, OldRow[][]>();
+  const rows = diff.split("\n");
+  let file = "";
+  let i = 0;
+  const count = (token: string | undefined) => {
+    const comma = token === undefined ? -1 : token.indexOf(",");
+    return comma < 0 ? 1 : Number(token!.slice(comma + 1));
+  };
+  while (i < rows.length) {
+    const row = rows[i]!;
+    i++;
+    if (row.startsWith("+++ ")) {
+      const path = row.slice(4).trim();
+      file = path === "/dev/null"
+        ? ""
+        : path.startsWith("b/")
+        ? path.slice(2)
+        : path;
+      continue;
+    }
+    if (!row.startsWith("@@ -")) continue;
+    const tokens = row.slice(3).split(" ");
+    let oldLeft = count(tokens[0]);
+    let newLeft = count(tokens[1]);
+    const hunk: OldRow[] = [];
+    while (i < rows.length && (oldLeft > 0 || newLeft > 0)) {
+      const r = rows[i]!;
+      const mark = r[0];
+      if (mark === "\\") {
+        i++;
+        continue;
+      }
+      if (mark === "+") {
+        newLeft--;
+      } else if (mark === "-") {
+        oldLeft--;
+        hunk.push({ text: r.slice(1), removed: true });
+      } else if (mark === " " || r === "") {
+        oldLeft--;
+        newLeft--;
+        hunk.push({ text: r.slice(1), removed: false });
+      } else {
+        break;
+      }
+      i++;
+    }
+    out.set(file, [...(out.get(file) ?? []), hunk]);
+  }
+  return out;
+}
+
+/** The trimmed text of every removed line in a file's old-side hunks. */
+function removedTexts(hunks: OldRow[][]): Set<string> {
+  return new Set(
+    hunks.flatMap((h) => h.filter((r) => r.removed).map((r) => r.text.trim())),
+  );
+}
+
+/**
+ * Whether a removed `environment:` key belonged to a job that survives: the
+ * nearest shallower row above it (its job) is kept, or is not in the hunk
+ * (fail closed). A job deleted whole, its own key row removed, loses nothing.
+ */
+function environmentRemovedFromKeptJob(hunks: OldRow[][]): boolean {
+  return hunks.some((hunk) =>
+    hunk.some((row, i) => {
+      if (!row.removed || !ENVIRONMENT_KEY.test(row.text.trim())) return false;
+      const indent = indentOf(row.text);
+      for (let j = i - 1; j >= 0; j--) {
+        const above = hunk[j]!;
+        const text = above.text.trim();
+        if (text === "" || text.startsWith("#")) continue;
+        if (indentOf(above.text) < indent) return !above.removed;
+      }
+      return true;
+    })
+  );
+}
+
+/** The inner text of every `${{ … }}` span on a line, to the next `}}`. */
+function expressionsIn(text: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  while (from < text.length) {
+    const open = text.indexOf("${{", from);
+    if (open < 0) break;
+    const close = text.indexOf("}}", open + 3);
+    const end = close < 0 ? text.length : close;
+    out.push(text.slice(open + 3, end));
+    from = close < 0 ? text.length : close + 2;
+  }
+  return out;
+}
+
+/** The secret a `secrets[` at `at` reads: a quoted literal key, or null when dynamic. */
+function bracketKey(expr: string, at: number): string | null {
+  const rest = expr.slice(at).trimStart();
+  const quote = rest[0];
+  if (!isQuote(quote)) return null;
+  const close = rest.indexOf(quote as string, 1);
+  return rest.slice(1, close < 0 ? rest.length : close);
+}
+
+/** Secret reads on one line: the offending expression text, or null. */
+function secretReadOn(text: string): string | null {
+  if (text.trimStart().startsWith("#")) return null;
+  if (SECRETS_INHERIT.test(text)) {
+    return "`secrets: inherit` passes every secret";
+  }
+  for (const expr of expressionsIn(text)) {
+    if (TOJSON_SECRETS.test(expr)) {
+      return "`toJSON(secrets)` serialises every secret";
+    }
+    for (const s of expr.matchAll(SECRET_DOT)) {
+      if ((s[1] as string).toUpperCase() !== "GITHUB_TOKEN") {
+        return `reads the stored secret \`${inlineSafe(s[1] as string, 60)}\``;
+      }
+    }
+    for (const s of expr.matchAll(SECRET_BRACKET)) {
+      const key = bracketKey(expr, (s.index as number) + s[0].length);
+      if (key === null) {
+        return "reads a stored secret whose name is chosen at run time (`secrets[...]`)";
+      }
+      if (key.toUpperCase() !== "GITHUB_TOKEN") {
+        return `reads the stored secret \`${inlineSafe(key, 60)}\``;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Hosts a logical line names; null entries are hosts that cannot be read. A
+ * bracketed IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and
+ * shaped hosts pass, so any other bracketed host stays unreadable.
+ */
+function hostsIn(text: string): (string | null)[] {
+  const out: (string | null)[] = [];
+  for (const m of text.matchAll(URL_AUTHORITY)) {
+    let authority = m[1] as string;
+    authority = authority.slice(authority.lastIndexOf("@") + 1);
+    const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
+    const colon = authority.indexOf(":");
+    const host = (close >= 0
+      ? authority.slice(0, close + 1)
+      : colon < 0
+      ? authority
+      : authority.slice(0, colon)).toLowerCase();
+    out.push(HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null);
+  }
+  return out;
+}
+
+/** A host a network call may name: a package host, or loopback (not outbound). */
+const allowedHost = (host: string) =>
+  PACKAGE_HOSTS.has(host) || LOOPBACK_HOST.test(host);
+
+/** A shell command: its lowercased command word and the words after it. */
+interface ShellCommand {
+  name: string;
+  args: string[];
+}
+
+/**
+ * The command of each shell segment of a shell text: the first word that is
+ * not a prefix, a shell, a shell's `-c` flag or an inline variable assignment
+ * (`NAME=value`, before the command or after `env`), quotes stripped. The network
+ * and `gh secret` checks both read commands through this one walk.
+ */
+function shellCommandsIn(body: string): ShellCommand[] {
+  const out: ShellCommand[] = [];
+  for (const segment of body.split(SEGMENT_SPLIT)) {
+    const words = segment.split(WORD_SPLIT).filter((w) => w !== "").map(
+      trimQuotes,
+    );
+    let afterShell = false;
+    let shellName = "";
+    for (let i = 0; i < words.length; i++) {
+      const word = words[i]!;
+      const lower = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+      if (afterShell && SHELL_COMMAND_FLAGS.has(lower)) {
+        afterShell = false;
+        continue;
+      }
+      afterShell = SHELLS.has(lower);
+      if (afterShell) shellName = lower;
+      if (
+        afterShell || COMMAND_PREFIXES.has(lower) || SHELL_ASSIGNMENT.test(word)
+      ) continue;
+      out.push({ name: lower, args: words.slice(i + 1) });
+      break;
+    }
+    // A shell with no command after it (`| sh`) runs whatever it is fed.
+    if (afterShell) out.push({ name: shellName, args: [] });
+  }
+  return out;
+}
+
+/**
+ * The shell text of a logical row: the value of its `run:` or `script:` key, or
+ * the row itself for a line of a block (a row with no YAML key) when
+ * `keylessIsShell` (the block's owner is `run`, `script` or not visible). Null
+ * for a comment, a row under any other key, or a key-less row of another
+ * key's block.
+ */
+function shellBodyOf(text: string, keylessIsShell = true): string | null {
+  if (text.trimStart().startsWith("#")) return null;
+  let body = text.slice((YAML_PREFIX.exec(text) as RegExpExecArray)[0].length);
+  const key = YAML_KEY.exec(body);
+  if (key) {
+    if (key[1] !== "run" && key[1] !== "script") return null;
+    body = body.slice(key[0].length);
+  } else if (!keylessIsShell) {
+    return null;
+  }
+  return body;
+}
+
+/**
+ * For each row of a hunk (by line), whether a key-less row there counts as
+ * shell: the nearest block-scalar opener above it (a `key: |` or `key: >` row
+ * at a shallower indent, among the hunk's new-side rows) is `run` or `script`.
+ * With no opener visible (the hunk starts mid-block) it counts, fail closed.
+ */
+function keylessShellRows(rows: Row[]): Map<number, boolean> {
+  const out = new Map<number, boolean>();
+  const openers: { indent: number; shell: boolean }[] = [];
+  for (const row of rows) {
+    if (row.text.trim() === "") continue;
+    const indent = indentOf(row.text);
+    while (
+      openers.length > 0 && openers[openers.length - 1]!.indent >= indent
+    ) {
+      openers.pop();
+    }
+    out.set(row.line, openers[openers.length - 1]?.shell ?? true);
+    const body = row.text.slice(
+      (YAML_PREFIX.exec(row.text) as RegExpExecArray)[0].length,
+    );
+    const key = YAML_KEY.exec(body);
+    if (
+      key &&
+      BLOCK_SCALAR.test(body.slice(key[0].length).split(" #")[0]!.trim())
+    ) {
+      openers.push({
+        indent,
+        shell: key[1] === "run" || key[1] === "script",
+      });
+    }
+  }
+  return out;
+}
+
+/** Whether a line runs a network command (not a `uses:`/`with:` value). */
+function networkCommandOn(text: string, keylessIsShell = true): boolean {
+  const body = shellBodyOf(text, keylessIsShell);
+  return body !== null &&
+    shellCommandsIn(body).some((c) => NETWORK_COMMANDS.has(c.name));
+}
+
+/**
+ * Whether a line is code: not a comment (`#` or `//` start) and not a metadata
+ * value (`name:`, `uses:` and the like).
+ */
+function isCodeRow(text: string): boolean {
+  const trimmed = text.trimStart();
+  if (trimmed.startsWith("#") || trimmed.startsWith("//")) return false;
+  const key = YAML_KEY.exec(text.replace(YAML_PREFIX, ""));
+  return !(key && METADATA_KEYS.has(key[1] as string));
+}
+
+/** Whether a line calls an interpreter's network API (code only). */
+function interpreterNetworkOn(text: string): boolean {
+  return isCodeRow(text) && INTERPRETER_NETWORK.test(text);
+}
+
+/**
+ * Whether a URL's path (any host) is a repository or organisation secrets
+ * path, after the endpoint canonicalisation `gh api` applies (percent-escapes
+ * decoded, repeated slashes collapsed). `child` also requires a secret name.
+ */
+function urlSecretsPath(url: string, child: boolean): boolean {
+  const afterScheme = url.slice(url.indexOf("://") + 3);
+  const slash = afterScheme.indexOf("/");
+  if (slash < 0) return false;
+  const path = afterScheme.slice(slash);
+  const end = path.search(URL_PATH_END);
+  const canon = canonicaliseGhEndpoint(end < 0 ? path : path.slice(0, end));
+  if (SECRETS_PUBLIC_KEY.test(canon)) return false;
+  const m = SECRETS_PATH.exec(canon);
+  return m !== null && (!child || m[1] === "/");
+}
+
+/**
+ * Whether a canonical `gh api` argument vector (`canonicaliseGhArgs`) writes a
+ * secret: its endpoint is a repository or organisation secrets path with a
+ * secret name, and its effective method is PUT or POST (gh's default for a
+ * request with fields or a body). A GET is a read. An endpoint that is an
+ * absolute URL on another host is read by its path.
+ */
+function apiSecretWrite(canon: string[]): boolean {
+  const endpoint = canon[1];
+  if (endpoint === undefined || endpoint.startsWith("-")) return false;
+  const methodAt = canon.indexOf("-X");
+  const method = methodAt < 0 ? "" : (canon[methodAt + 1] ?? "").toUpperCase();
+  if (!SECRET_WRITE_METHODS.has(method)) return false;
+  return endpoint.includes("://")
+    ? urlSecretsPath(endpoint, true)
+    : SECRETS_PATH.exec(endpoint)?.[1] === "/" &&
+      !SECRETS_PUBLIC_KEY.test(endpoint);
+}
+
+/**
+ * The reason a `gh` command writes a secret into repository or organisation
+ * scope, or null. The words go through `normaliseGhArgs` first, so shorthand
+ * groups and attached values read as gh reads them. `gh secret set` without
+ * `--env`/`-e`, or with `--org`/`-o`, does, unless it is user scope (`--user`
+ * or `-u`); so does a `gh api` write (effective method PUT or POST, as
+ * `canonicaliseGhArgs` reads it) to an Actions, Dependabot or Codespaces
+ * secrets path under `repos/<owner>/<repo>/` or `orgs/<org>/`; `user/…` and
+ * `environments/<env>/secrets/` paths do not match. Leading flags before `api`
+ * or `secret` are read too, as the conformance spellings require.
+ */
+function secretScopeWriteOn(
+  text: string,
+  keylessIsShell = true,
+): string | null {
+  const body = shellBodyOf(text, keylessIsShell);
+  if (body === null) return null;
+  for (const { name, args } of shellCommandsIn(body)) {
+    if (name !== "gh") continue;
+    const words = normaliseGhArgs(args);
+    const set = words.findIndex((w, i) =>
+      w === "secret" && words[i + 1] === "set"
+    );
+    if (set >= 0) {
+      let env = false;
+      let org = false;
+      let user = false;
+      for (let i = set + 2; i < words.length; i++) {
+        const w = words[i]!;
+        if (SECRET_VALUE_FLAGS.has(w)) {
+          i++;
+          continue;
+        }
+        if (w === "--user" || w === "-u") user = true;
+        if (
+          w === "--env" || w.startsWith("--env=") ||
+          (w.startsWith("-e") && !w.startsWith("--"))
+        ) env = true;
+        if (
+          w === "--org" || w.startsWith("--org=") ||
+          (w.startsWith("-o") && !w.startsWith("--"))
+        ) org = true;
+      }
+      if (!user && !env) return "`gh secret set` without `--env`";
+      if (!user && org) return "`gh secret set` with `--org`";
+    }
+    const canon = canonicaliseGhArgs(args);
+    if (canon[0] === "api" && apiSecretWrite(canon)) {
+      return "a `gh api` write to the repository or organisation secrets endpoint";
+    }
+  }
+  return null;
+}
+
+/** Whether a word names a repository or organisation secrets URL. */
+function namesSecretsUrl(word: string): boolean {
+  const starts = Array.from(word.matchAll(URL_SCHEME), (m) => m.index!);
+  return starts.some((start, i) =>
+    urlSecretsPath(word.slice(start, starts[i + 1] ?? word.length), false)
+  );
+}
+
+/** `curl` flags that send a body or an upload, so curl sends POST or PUT. */
+const CURL_BODY_FLAGS =
+  /^--(?:data(?:-[a-z]+)?|form(?:-string)?|json|upload-file)(?:=|$)/;
+/** `wget` flags that send a body, so wget sends POST. */
+const WGET_BODY_FLAGS = /^--(?:post|body)-(?:data|file)(?:=|$)/;
+
+/**
+ * The method a `curl` command sends: its last `-X`/`--request`, else PUT or
+ * POST when it sends a body or an upload (`-d`, `-F`, `-T`, `--data…`,
+ * `--form…`, `--json`, `--upload-file`), else HEAD for `-I`/`--head`, else
+ * GET. A short-flag group is read letter by letter.
+ */
+function curlMethod(args: readonly string[]): string {
+  let method = "";
+  let body = false;
+  let head = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--request") method = (args[++i] ?? "").toUpperCase();
+    else if (a.startsWith("--request=")) {
+      method = a.slice("--request=".length).toUpperCase();
+    } else if (a === "--head") head = true;
+    else if (CURL_BODY_FLAGS.test(a)) body = true;
+    else if (/^-[A-Za-z]/.test(a)) {
+      for (let j = 1; j < a.length; j++) {
+        const c = a[j]!;
+        if (c === "X") {
+          method = (a.slice(j + 1) || (args[++i] ?? "")).toUpperCase();
+          break;
+        }
+        if (c === "d" || c === "F" || c === "T") body = true;
+        if (c === "I") head = true;
+      }
+    }
+  }
+  if (method !== "") return method;
+  return body ? "POST" : head ? "HEAD" : "GET";
+}
+
+/** The method a `wget` command sends: `--method`, else POST with a body, else GET. */
+function wgetMethod(args: readonly string[]): string {
+  let method = "";
+  let body = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "--method") method = (args[++i] ?? "").toUpperCase();
+    else if (a.startsWith("--method=")) {
+      method = a.slice("--method=".length).toUpperCase();
+    } else if (WGET_BODY_FLAGS.test(a)) body = true;
+  }
+  return method !== "" ? method : body ? "POST" : "GET";
+}
+
+/**
+ * Whether the shell commands of a row that name a repository or organisation
+ * secrets URL only read it ("read"), any of them may write it ("write"), or
+ * none names one (null, and the row is read by its explicit methods). A `gh`
+ * command is a write only as `apiSecretWrite` reads it, so the direct-REST
+ * check agrees with the `gh api` check; `curl` and `wget` are read by the
+ * method they send; any other command naming the URL is a write (fail closed).
+ */
+function shellSecretRequest(
+  text: string,
+  keylessIsShell: boolean,
+): "read" | "write" | null {
+  const body = shellBodyOf(text, keylessIsShell);
+  if (body === null) return null;
+  let named = false;
+  for (const { name, args } of shellCommandsIn(body)) {
+    if (!args.some(namesSecretsUrl)) continue;
+    named = true;
+    if (name === "gh") {
+      const canon = canonicaliseGhArgs(args);
+      if (canon[0] === "api" && apiSecretWrite(canon)) return "write";
+      if (canon[0] !== "api") return "write";
+    } else if (name === "curl") {
+      if (!READ_METHODS.has(curlMethod(args))) return "write";
+    } else if (name === "wget") {
+      if (!READ_METHODS.has(wgetMethod(args))) return "write";
+    } else {
+      return "write";
+    }
+  }
+  return named ? "read" : null;
+}
+
+/**
+ * The reason a code row calls the repository or organisation secrets endpoint
+ * directly (`curl`, `requests.put`, …), or null. Any host counts. When the
+ * row's shell commands name the URL, each is read by the method it sends
+ * (`shellSecretRequest`): `gh` as `apiSecretWrite` reads it, `curl` and `wget`
+ * GET unless a method, a body or an upload is given. Otherwise a row whose
+ * explicit methods (`-X`/`--request`, a `method` key) are all GET or HEAD is a
+ * read; a row with no explicit method counts (fail closed). Each URL in a row
+ * is read from its scheme to the next scheme, its path is percent-decoded and
+ * slash-collapsed as for `gh api`, and it must be an Actions, Dependabot or
+ * Codespaces secrets path under `repos/<owner>/<repo>/` or `orgs/<org>/`, so
+ * `user/codespaces/secrets`, `environments/<env>/secrets/` and the
+ * `secrets/public-key` endpoint do not match.
+ */
+function restSecretWriteOn(
+  text: string,
+  keylessIsShell = true,
+): string | null {
+  if (!isCodeRow(text)) return null;
+  const shell = shellSecretRequest(text, keylessIsShell);
+  if (shell === "read") return null;
+  if (shell === "write") {
+    return "a direct REST call to the repository or organisation secrets endpoint";
+  }
+  const methods = Array.from(
+    text.matchAll(EXPLICIT_METHOD),
+    (m) => (m[1] as string).toUpperCase(),
+  );
+  if (methods.length > 0 && methods.every((m) => READ_METHODS.has(m))) {
+    return null;
+  }
+  for (const token of text.split(URL_TOKEN_SPLIT)) {
+    const starts = Array.from(token.matchAll(URL_SCHEME), (m) => m.index!);
+    for (let i = 0; i < starts.length; i++) {
+      // Each candidate runs to the next scheme, so the walk stays linear.
+      const url = token.slice(starts[i]!, starts[i + 1] ?? token.length);
+      if (urlSecretsPath(url, false)) {
+        return "a direct REST call to the repository or organisation secrets endpoint";
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether a row sets a secret in any scope (`gh secret set`, or a secret write
+ * as `secretScopeWriteOn`/`restSecretWriteOn` read it). Its text can carry the
+ * secret's literal value, which no signature redacts, so no finding quotes it.
+ */
+function setsSecretOn(text: string, keylessIsShell: boolean): boolean {
+  const body = shellBodyOf(text, keylessIsShell);
+  if (body !== null) {
+    for (const { name, args } of shellCommandsIn(body)) {
+      if (name !== "gh") continue;
+      const words = normaliseGhArgs(args);
+      if (words.some((w, i) => w === "secret" && words[i + 1] === "set")) {
+        return true;
+      }
+    }
+  }
+  return secretScopeWriteOn(text, keylessIsShell) !== null ||
+    restSecretWriteOn(text, keylessIsShell) !== null;
+}
+
+/** ` (`row`)` quoting an added row in a finding, or nothing on a secret-setting row. */
+function quoteRow(text: string, keylessIsShell: boolean): string {
+  return setsSecretOn(text, keylessIsShell) ? "" : ` (\`${snippet(text)}\`)`;
+}
+
+/**
+ * A row for the trigger walk: the column of its content (after any `- `), its
+ * key if it has one, and the text after that key.
+ */
+interface TriggerRow {
+  indent: number;
+  item: boolean;
+  key: string | null;
+  rest: string;
+}
+
+function triggerRowOf(text: string): TriggerRow {
+  const dash = ITEM_MARK.exec(text);
+  const indent = dash ? dash[0].length : indentOf(text);
+  const content = text.slice(indent);
+  const key = TRIGGER_KEY.exec(content);
+  return {
+    indent,
+    item: dash !== null,
+    key: key ? (key[2] as string) : null,
+    rest: (key ? content.slice(key[0].length) : content).trim(),
+  };
+}
+
+/** The scalars of a YAML inline value (`a`, `[a, 'b']`), quotes stripped. */
+function inlineValues(value: string): string[] {
+  let v = value.split(" #")[0]!.trim();
+  if (v.startsWith("[")) v = v.slice(1);
+  if (v.endsWith("]")) v = v.slice(0, -1);
+  return v.split(",").map((s) => trimQuotes(s.trim())).filter((s) => s !== "");
+}
+
+/** One `key: value` entry of a YAML flow mapping, the key unquoted. */
+interface FlowPair {
+  key: string;
+  value: string;
+}
+
+/**
+ * The entries of a flow mapping that opens and closes on one row (`{ a: [b,
+ * c] }`), or null for any other value (a block value, or a mapping that runs
+ * on). A comma inside `[ ]` or `{ }` does not split entries. With `bare`, an
+ * entry with no colon (`{ push }`) is a key with an empty value. One index
+ * walk.
+ */
+function flowMapOf(value: string, bare = false): FlowPair[] | null {
+  const v = value.split(" #")[0]!.trim();
+  if (!v.startsWith("{") || !v.endsWith("}")) return null;
+  const body = v.slice(1, -1);
+  const pairs: FlowPair[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i <= body.length; i++) {
+    const c = body.charAt(i);
+    if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+    if (i === body.length || (c === "," && depth === 0)) {
+      const entry = body.slice(from, i);
+      from = i + 1;
+      const colon = entry.indexOf(":");
+      if (colon >= 0) {
+        pairs.push({
+          key: trimQuotes(entry.slice(0, colon).trim()),
+          value: entry.slice(colon + 1),
+        });
+      } else if (bare && entry.trim() !== "") {
+        // `{ push }`: a key with no value (YAML null).
+        pairs.push({ key: trimQuotes(entry.trim()), value: "" });
+      }
+    }
+  }
+  return pairs;
+}
+
+/**
+ * The reason a one-row `push: { … }` mapping is not a default-branch push, or
+ * null. `branches-ignore` fires. A `branches` filter fires when it names a
+ * branch other than `main` or `master`, and is silent otherwise. With no
+ * `branches` filter, a `tags` filter is silent and neither filter fires.
+ */
+function flowPushReason(pairs: FlowPair[]): string | null {
+  const pair = (key: string) => pairs.find((p) => p.key === key);
+  if (pair("branches-ignore") !== undefined) {
+    return "`branches-ignore` runs on every branch except the listed ones";
+  }
+  const branches = pair("branches");
+  if (branches !== undefined) {
+    const named = inlineValues(branches.value).find((b) =>
+      !DEFAULT_BRANCHES.has(b)
+    );
+    return named === undefined
+      ? null
+      : `a \`branches\` filter names \`${
+        inlineSafe(named, 60)
+      }\`, which is not \`main\` or \`master\``;
+  }
+  return pair("tags") === undefined ? NO_FILTER : null;
+}
+
+/**
+ * The ancestry walk shared by both sides of a hunk: `frames` holds the
+ * ancestors of the current row and `keys` their keys (the live array), so a
+ * row's key path is the keys of the rows above it in the hunk. Feed each
+ * non-blank, non-comment row to `enter`.
+ */
+function keyWalker() {
+  const frames: { indent: number; key: string | null }[] = [];
+  const keys: string[] = [];
+  return {
+    keys,
+    enter(r: TriggerRow) {
+      while (
+        frames.length > 0 && frames[frames.length - 1]!.indent >= r.indent
+      ) {
+        if (frames.pop()!.key !== null) keys.pop();
+      }
+      frames.push({ indent: r.indent, key: r.key });
+      if (r.key !== null) keys.push(r.key);
+    },
+  };
+}
+
+const isBlankOrComment = (text: string) =>
+  text.trim() === "" || text.trimStart().startsWith("#");
+
+/** A row's identity for a move: its key path and its trimmed text. */
+const movedKey = (path: readonly string[], text: string) =>
+  `${path.join("/")}\0${text.trim()}`;
+
+/**
+ * The key path and trimmed text of every removed row in a file's old-side
+ * hunks, walked with the same ancestry walk as the new side. A row moved to
+ * another key (`dev` from `pull_request.branches` to `push.branches`) is not
+ * the same row.
+ */
+function removedKeyedRows(hunks: OldRow[][]): Set<string> {
+  const out = new Set<string>();
+  for (const hunk of hunks) {
+    const walker = keyWalker();
+    for (const row of hunk) {
+      if (isBlankOrComment(row.text)) continue;
+      walker.enter(triggerRowOf(row.text));
+      if (row.removed) out.add(movedKey(walker.keys, row.text));
+    }
+  }
+  return out;
+}
+
+/**
+ * Deployment triggers on a branch other than `main` or `master` (see the
+ * module doc). One linear walk over a hunk's new-side rows through
+ * `keyWalker`. Only added rows that are not moved (same key path and text as a
+ * removed row) are reported.
+ */
+function deployTriggersIn(
+  rows: Row[],
+  moved: (row: Row, path: readonly string[]) => boolean,
+  add: (line: number, problem: string, fix: string) => void,
+) {
+  const walker = keyWalker();
+  const keys = walker.keys;
+  let pending: {
+    row: Row;
+    indent: number;
+    children: number | null;
+    filtered: boolean;
+  } | null = null;
+  const report = (row: Row, why: string) => {
+    add(
+      row.line,
+      `${NON_DEFAULT_BRANCH}: ${why} (\`${
+        snippet(row.text)
+      }\`). This is ${RULE_REF}.`,
+      DEPLOY_FIX,
+    );
+  };
+  const finishPush = () => {
+    if (pending !== null && !pending.filtered) {
+      report(pending.row, NO_FILTER);
+    }
+    pending = null;
+  };
+  for (const row of rows) {
+    if (isBlankOrComment(row.text)) continue;
+    const r = triggerRowOf(row.text);
+    if (pending !== null) {
+      if (r.indent <= pending.indent) {
+        finishPush();
+      } else {
+        pending.children ??= r.indent;
+        if (
+          r.indent === pending.children &&
+          (r.key === "branches" || r.key === "tags")
+        ) {
+          pending.filtered = true;
+        }
+      }
+    }
+    walker.enter(r);
+    if (!row.added || moved(row, keys)) continue;
+    const n = keys.length;
+    const nearest = keys[n - 1];
+    // `push` is a trigger key only under `on:`; a hunk may start below `on:`,
+    // so a `push` with no visible parent is taken as the trigger.
+    const inTrigger = n >= 2 && keys[n - 2] === "push" &&
+      (n === 2 || keys[n - 3] === "on");
+    const isEntry = r.key !== null ? r.key === nearest : r.item;
+    // A multi-line flow sequence (`[`, `main,`, `dev,`, `]`) names branches on
+    // key-less rows that are not list items.
+    const flowRow = r.key === null && !r.item;
+    if (inTrigger && nearest === "branches" && (isEntry || flowRow)) {
+      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      if (named !== undefined) {
+        report(
+          row,
+          `a \`branches\` filter names \`${
+            inlineSafe(named, 60)
+          }\`, which is not \`main\` or \`master\``,
+        );
+      }
+    }
+    if (inTrigger && nearest === "branches-ignore" && isEntry) {
+      report(
+        row,
+        "`branches-ignore` runs on every branch except the listed ones",
+      );
+    }
+    if (n === 1 && r.key === "on" && inlineValues(r.rest).includes("push")) {
+      report(row, NO_FILTER);
+    }
+    // `on: { push: { branches: [dev] } }`: judge the `push` pair's value.
+    if (n === 1 && r.key === "on") {
+      const push = flowMapOf(r.rest, true)?.find((p) => p.key === "push");
+      if (push !== undefined) {
+        const inner = flowMapOf(push.value);
+        const why = inner === null ? NO_FILTER : flowPushReason(inner);
+        if (why !== null) report(row, why);
+      }
+    }
+    // A scalar list item whose parent key is outside the hunk (or only
+    // `branches` / `branches-ignore` shows): a push branch cannot be ruled out.
+    if (
+      r.key === null && r.item &&
+      (n === 0 ||
+        (n === 1 && (nearest === "branches" || nearest === "branches-ignore")))
+    ) {
+      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      if (named !== undefined) {
+        report(
+          row,
+          `a list item names \`${
+            inlineSafe(named, 60)
+          }\`, which is not \`main\` or \`master\`, and the list's parent key is outside the diff context, so a push branch cannot be ruled out`,
+        );
+      }
+    }
+    // `on:` as a block list (`- push`) names the push trigger with no filter.
+    if (
+      n === 1 && keys[0] === "on" && r.key === null && r.item &&
+      inlineValues(r.rest).includes("push")
+    ) {
+      report(row, NO_FILTER);
+    }
+    // With no visible parent only a bare `push:` or a flow mapping is a trigger
+    // (`with: push: true` is an action input); under `on:` every value is.
+    const flowOrBare = r.rest === "" || r.rest.startsWith("{");
+    if (
+      r.key === "push" &&
+      ((n === 1 && flowOrBare) || (n === 2 && keys[0] === "on"))
+    ) {
+      const pairs = flowMapOf(r.rest);
+      if (pairs === null) {
+        pending = { row, indent: r.indent, children: null, filtered: false };
+      } else {
+        const why = flowPushReason(pairs);
+        if (why !== null) report(row, why);
+      }
+    }
+  }
+  finishPush();
+}
+
+/** Logical rows: added rows joined across a trailing `\` continuation. */
+function logicalRows(
+  rows: Row[],
+  moved: (row: Row) => boolean,
+): LogicalRow[] {
+  const out: LogicalRow[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    let text = rows[i]!.text;
+    const start = rows[i]!;
+    let fresh = !moved(start);
+    let last = start.line;
+    while (
+      text.trimEnd().endsWith("\\") && i + 1 < rows.length &&
+      rows[i + 1]!.line === last + 1
+    ) {
+      i++;
+      last = rows[i]!.line;
+      fresh ||= !moved(rows[i]!);
+      text = `${text.trimEnd().slice(0, -1)} ${rows[i]!.text}`;
+    }
+    out.push({ text, line: start.line, added: true, fresh });
+  }
+  return out;
+}
+
+/** Files that earlier steps wrote secret or environment data into. */
+interface WrittenBefore {
+  /** By any new-side row of those steps. */
+  all: ReadonlySet<string>;
+  /** By the added rows of those steps alone. */
+  added: ReadonlySet<string>;
+}
+
+const NOTHING_WRITTEN: WrittenBefore = { all: new Set(), added: new Set() };
+
+/**
+ * For each `upload-artifact` row (by line), the files that the EARLIER steps
+ * of the same steps list wrote secret or environment data into, as the native
+ * audit tracks them per job. A later step's write, or one in another job (its
+ * own workspace), does not count. A step is a list item and the deeper rows
+ * under it; a shallower key (`steps:`, a job name) ends the list. One pass.
+ */
+function writtenBeforeUploads(rows: Row[]): Map<number, WrittenBefore> {
+  type List = { indent: number; all: Set<string>; added: Set<string> };
+  const lists: List[] = [];
+  const out = new Map<number, WrittenBefore>();
+  let step: Row[] = [];
+  let stepList: List | null = null;
+  const closeStep = () => {
+    if (stepList !== null) {
+      const writes = (only: Row[]) =>
+        secretWrittenFiles(shellTextOf(only), NO_VARS);
+      for (const f of writes(step)) stepList.all.add(f);
+      for (const f of writes(step.filter((r) => r.added))) {
+        stepList.added.add(f);
+      }
+    }
+    step = [];
+    stepList = null;
+  };
+  for (const row of rows) {
+    const blank = row.text.trim() === "";
+    const indent = indentOf(row.text);
+    if (stepList !== null && (blank || indent > stepList.indent)) {
+      step.push(row);
+    } else if (!blank) {
+      closeStep();
+      const item = LIST_ITEM.test(row.text);
+      while (lists.length > 0) {
+        const top = lists[lists.length - 1]!;
+        if (top.indent < indent || (item && top.indent === indent)) break;
+        lists.pop();
+      }
+      if (item) {
+        if (lists[lists.length - 1]?.indent !== indent) {
+          lists.push({ indent, all: new Set(), added: new Set() });
+        }
+        stepList = lists[lists.length - 1]!;
+        step = [row];
+      }
+    }
+    if (UPLOAD_ARTIFACT.test(row.text)) {
+      out.set(
+        row.line,
+        stepList === null
+          ? NOTHING_WRITTEN
+          : { all: new Set(stepList.all), added: new Set(stepList.added) },
+      );
+    }
+  }
+  return out;
+}
+
+function uploadFindings(
+  rows: Row[],
+  before: ReadonlyMap<number, WrittenBefore>,
+  add: (line: number, problem: string, fix: string) => void,
+) {
+  for (let i = 0; i < rows.length; i++) {
+    const uses = rows[i]!;
+    if (!UPLOAD_ARTIFACT.test(uses.text)) continue;
+    const earlier = before.get(uses.line) ?? NOTHING_WRITTEN;
+    const keyIndent = indentOf(
+      uses.text.replace(YAML_PREFIX, (p) => " ".repeat(p.length)),
+    );
+    for (let j = i; j < rows.length; j++) {
+      const row = rows[j]!;
+      if (row.text.trim() === "") continue;
+      if (j > i && indentOf(row.text) < keyIndent) break;
+      const m = PATH_KEY.exec(row.text);
+      if (!m) continue;
+      const pathIndent = (m[1] as string).length;
+      const value = (m[2] as string).trim();
+      let pathText = BLOCK_SCALAR.test(value) ? "" : value;
+      let stepAdded = uses.added || row.added;
+      for (let k = j + 1; k < rows.length; k++) {
+        const next = rows[k]!;
+        if (next.text.trim() === "" || indentOf(next.text) <= pathIndent) break;
+        stepAdded ||= next.added;
+        pathText += `\n${next.text.trim().replace(LIST_DASH, "")}`;
+      }
+      const reason = envDataUploadReason(pathText, earlier.all);
+      const fresh = stepAdded ||
+        envDataUploadReason(pathText, earlier.added) !== null;
+      if (reason !== null && fresh) {
+        add(
+          row.line,
+          `Artifact upload of environment data: ${reason} (\`${
+            snippet(row.text)
+          }\`). This is ${RULE_REF}.`,
+          "Upload only build outputs; never `GITHUB_ENV` or a file that holds secret or environment data.",
+        );
+      }
+      break;
+    }
+  }
+}
+
+function scanWorkflowHunk(
+  file: string,
+  hunks: Hunk[],
+  oldHunks: OldRow[][],
+  add: (line: number, problem: string, fix: string) => void,
+) {
+  const removed = removedTexts(oldHunks);
+  const all = hunks.flatMap(newSideRows);
+  const before = writtenBeforeUploads(all);
+  const moved = (row: Row) => removed.has(row.text.trim());
+  const removedRows = removedKeyedRows(oldHunks);
+  const movedAt = (row: Row, path: readonly string[]) =>
+    removedRows.has(movedKey(path, row.text));
+  const deployment = file.startsWith(".github/workflows/") &&
+    (DEPLOY_NAME.test(file.slice(file.lastIndexOf("/") + 1)) ||
+      all.some((r) => ENVIRONMENT_KEY.test(r.text.trim())));
+  for (const hunk of hunks) {
+    const rows = newSideRows(hunk);
+    const keylessShell = keylessShellRows(rows);
+    const added = rows.filter((r) => r.added);
+    for (const row of added) {
+      if (moved(row)) continue;
+      const read = secretReadOn(row.text);
+      if (read !== null) {
+        add(
+          row.line,
+          `Secret read added to a workflow: ${read}${
+            quoteRow(row.text, keylessShell.get(row.line) ?? true)
+          }. This is ${RULE_REF}.`,
+          "Remove the secret read; use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
+        );
+      }
+    }
+    const logical = logicalRows(added, moved);
+    for (const row of logical) {
+      if (!row.fresh) continue;
+      const hosts = hostsIn(row.text);
+      // A URL counts only on shell or script code, and not on a row whose
+      // every command is `echo` or `printf` (it prints the URL, it calls none).
+      const keyless = keylessShell.get(row.line) ?? true;
+      const shell = shellBodyOf(row.text, keyless);
+      const named = hosts.length > 0 && isCodeRow(row.text) &&
+        shell !== null &&
+        shellCommandsIn(shell).some((c) => !ECHO_COMMANDS.has(c.name));
+      if (
+        !named && !networkCommandOn(row.text, keyless) &&
+        !interpreterNetworkOn(row.text)
+      ) continue;
+      const bad = hosts.length === 0
+        ? "no literal host could be read"
+        : hosts.some((h) => h === null)
+        ? "a host could not be read"
+        : hosts.find((h) => !allowedHost(h as string)) !== undefined
+        ? `the host \`${
+          inlineSafe(
+            hosts.find((h) => !allowedHost(h as string)) as string,
+            80,
+          )
+        }\` is not a package host`
+        : null;
+      if (bad !== null) {
+        add(
+          row.line,
+          `Outbound network call to a non-package host added to a workflow: ${bad}${
+            quoteRow(row.text, keyless)
+          }. This is ${RULE_REF}.`,
+          "Remove the network call, or fetch only from a package registry host in the egress allowlist.",
+        );
+      }
+    }
+    for (const row of logical) {
+      if (!row.fresh) continue;
+      const why =
+        secretScopeWriteOn(row.text, keylessShell.get(row.line) ?? true) ??
+          restSecretWriteOn(row.text, keylessShell.get(row.line) ?? true);
+      if (why !== null) {
+        add(
+          row.line,
+          // The row is not quoted: a literal `--body` value or an inline
+          // token assignment on it is a credential no signature redacts.
+          `Secret written to repository or organisation scope in a workflow: ${why}. This is ${RULE_REF}.`,
+          SCOPE_FIX,
+        );
+      }
+    }
+    if (deployment) deployTriggersIn(rows, movedAt, add);
+    uploadFindings(rows, before, add);
+  }
+  const envAdded = all.some((r) =>
+    r.added && ENVIRONMENT_KEY.test(r.text.trim())
+  );
+  if (environmentRemovedFromKeptJob(oldHunks) && !envAdded) {
+    add(
+      all[0]?.line ?? 1,
+      `A deployment job's \`environment:\` was removed from a workflow, so its secrets are no longer held behind the Environment's branch and reviewer protection. This is ${RULE_REF}.`,
+      "Keep the `environment:` key on the deployment job; ask the owner to change Environment protection out of band.",
+    );
+  }
+}
+
+/** Scan a unified diff for secret exposure in workflows and new test start-up code. */
+export function scanSecretExposure(diff: string): SecretExposureScan {
+  const hunks = parseHunks(diff);
+  const collected: SecretExposureFinding[] = [];
+  const seen = new Set<string>();
+  const oldSide = oldSideHunksByFile(diff);
+  const byFile = new Map<string, Hunk[]>();
+  for (const h of hunks) {
+    byFile.set(h.file, [...(byFile.get(h.file) ?? []), h]);
+  }
+  for (const [file, fileHunks] of byFile) {
+    const add = (line: number, problem: string, fix: string) => {
+      const key = `${file}:${line}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      collected.push({ file, line, problem, fix });
+    };
+    if (file.startsWith('"')) {
+      if (QUOTED_PATH_RISK.test(file)) {
+        collected.push({
+          file,
+          line: 1,
+          problem:
+            `This file's path is quoted by git, so it could not be scanned for secret exposure (fail closed). This is ${RULE_REF}.`,
+          fix:
+            "Rename the file to a plain ASCII path, or have the reviewer read it by hand.",
+        });
+      }
+      continue;
+    }
+    if (WORKFLOW_PATH.test(file)) {
+      scanWorkflowHunk(file, fileHunks, oldSide.get(file) ?? [], add);
+    }
+    if (fileHunks[0]!.isNew && isTestStartupFile(file)) {
+      const rows = fileHunks.flatMap((h) => h.lines.filter((l) => l.added));
+      const content = rows.map((r) => r.text).join("\n");
+      for (const hit of scanTestStartupCode(file, content)) {
+        const row = rows[hit.line - 1];
+        add(
+          row?.line ?? hit.line,
+          `New test file start-up code reads the ${hit.reads} (${hit.trigger}): \`${
+            snippet(hit.text)
+          }\`. This is ${RULE_REF}.`,
+          "Remove the environment read or network call from start-up code; a test that needs either must run it inside the test body and say why.",
+        );
+      }
+    }
+  }
+  const findings = collected.slice(0, MAX_SECRET_EXPOSURE_FINDINGS);
+  const more = collected.slice(MAX_SECRET_EXPOSURE_FINDINGS);
+  if (more.length > 0) {
+    const first = more[0]!;
+    findings.push({
+      file: first.file,
+      line: first.line,
+      problem:
+        `${more.length} more secret-exposure findings were not listed (the scan lists at most ${MAX_SECRET_EXPOSURE_FINDINGS}). Each is ${RULE_REF}.`,
+      fix: "Fix the listed findings, then re-run the review to see the rest.",
+    });
+  }
+  return { findings };
+}

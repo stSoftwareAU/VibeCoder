@@ -17,7 +17,10 @@ import {
   rollupToCombinedStatusResponse,
 } from "./check_runs_batch.ts";
 import { fetchPRBranchStateBatch } from "./pr_branch_state.ts";
-import { decideMilestoneBaseMerge } from "./milestone_children_gate.ts";
+import {
+  decideMilestoneBaseMerge,
+  readCompareBehindBy,
+} from "./milestone_children_gate.ts";
 import {
   forkSyncDowngradeWarning,
   isMergeCommitNotAllowed,
@@ -30,9 +33,10 @@ import {
   milestoneFixMergeMethod,
 } from "./milestone_fix_pr.ts";
 import {
+  approvalCoversHead,
   type ApprovedDefaultBranchPolicy,
   fetchPrReviews,
-  hasNonFleetApproval,
+  latestApprovedCommits,
   type PrReview,
 } from "./default_branch_approval.ts";
 
@@ -87,9 +91,10 @@ export type MergeBlockedReason =
   | "head_too_recent"
   /**
    * The PR targets an unprotected default branch and carries no approving
-   * review from outside the fleet (Issue #1082), so the human review the
-   * blast-radius guard (Issue #2416) demands is absent. A deliberate hold,
-   * not a fault: the PR is left open and re-evaluated next scan.
+   * review from outside the fleet that covers the gated head commit (approved
+   * on it, or carried over from an earlier commit whose PR change is
+   * unchanged) (Issues #1082, #5693), so the human review the blast-radius
+   * guard (Issue #2416) demands is absent. A deliberate hold, not a fault: the PR is left open and re-evaluated next scan.
    */
   | "default_branch_unapproved"
   | "milestone_rollup_merged"
@@ -237,7 +242,9 @@ export async function fetchHeadRecency(
 export interface DirectMergeOptions extends PreMergeGateOptions {
   /**
    * Permit a default-branch target when the PR carries an approving review
-   * from outside the fleet. Absent (the default) keeps the Issue #2416
+   * from outside the fleet that covers the gated head commit (approved on it,
+   * or carried over from an earlier commit whose PR change is unchanged;
+   * Issue #5693). Absent (the default) keeps the Issue #2416
    * refusal exactly as it was for every other call site.
    */
   approvedDefaultBranch?: ApprovedDefaultBranchPolicy;
@@ -1066,9 +1073,13 @@ export async function enforcePreMergeRequirements(
  * {@link ApprovedDefaultBranchPolicy} — only `enableAutoMerge` does, and only
  * for a base with no required checks, where native auto-merge is unusable — a
  * default-branch PR carrying an approving review from outside the fleet
- * proceeds to the same gate as any other PR. Without that approval it is a
- * typed deferral (`blocked: "default_branch_unapproved"`), so the PR is held
- * and the hold is logged rather than retried as a failure forever.
+ * proceeds to the same gate as any other PR; that approval must cover the head
+ * commit the gate validated — given at it, or at an earlier commit whose PR
+ * change is unchanged and untouched by the base commits taken in since — so
+ * one given before a repair push does not count (Issue #5693). Without that
+ * approval it is a typed deferral (`blocked: "default_branch_unapproved"`), so
+ * the PR is held and the hold is logged rather than retried as a failure
+ * forever.
  *
  * Merge queue (Issue #4424): a default branch whose effective rules include a
  * merge queue is landed by that queue, never by a direct merge. Such a PR is
@@ -1095,6 +1106,13 @@ export async function enforcePreMergeRequirements(
  * no head SHA is refused outright, since an unpinnable merge cannot be tied to
  * the verdict that allowed it.
  *
+ * Merge-result freshness (Issue #5693): `--match-head-commit` pins only the
+ * head, so just before the merge the gated head SHA is compared with the base
+ * once more. A head that no longer contains the base tip is a `behind_target`
+ * deferral, and an unreadable comparison refuses the merge (fail closed).
+ * GitHub's merge API takes no expected base, so this narrows the window to one
+ * round trip rather than closing it.
+ *
  * @param repo - Repository in "owner/repo" format
  * @param prNumber - Pull request number
  * @param ghCommandFn - Injectable gh command runner (defaults to runGhCommand)
@@ -1118,8 +1136,9 @@ export async function directMergePr(
       ),
     };
   }
+  const policy = options.approvedDefaultBranch;
+  let reviews: PrReview[] = [];
   if (guard.value) {
-    const policy = options.approvedDefaultBranch;
     if (!policy) {
       return {
         ok: false,
@@ -1133,7 +1152,6 @@ export async function directMergePr(
     // There is no protection on this base, so the review has to be real —
     // an approval from a login outside the fleet. Fail closed: an unreadable
     // review list is a refusal, never an implied approval.
-    let reviews: PrReview[];
     try {
       reviews = await (policy.fetchReviewsFn ?? fetchPrReviews)(
         repo,
@@ -1150,7 +1168,7 @@ export async function directMergePr(
       };
     }
 
-    if (!hasNonFleetApproval(reviews, policy.fleetAuthors)) {
+    if (latestApprovedCommits(reviews, policy.fleetAuthors).length === 0) {
       // A deliberate hold, not a fault — leave the PR open and say why.
       return {
         ok: true,
@@ -1226,6 +1244,46 @@ export async function directMergePr(
     };
   }
 
+  // The freshness recheck below needs the base; refuse before anything relies
+  // on it (Issue #5693).
+  const freshnessBase = gate.value.baseRefName ?? "";
+  if (!freshnessBase) {
+    return {
+      ok: false,
+      error: new Error(
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the base branch, so the head's freshness cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+      ),
+    };
+  }
+
+  // The approval must cover the gated head: given at that commit, or at an
+  // earlier one whose PR change is unchanged and untouched by the base commits
+  // taken in since (Issue #5693).
+  if (guard.value && policy) {
+    const covered = await approvalCoversHead(
+      repo,
+      freshnessBase,
+      reviews,
+      policy.fleetAuthors,
+      headSha,
+      ghCommandFn,
+    );
+    if (!covered.ok) {
+      return {
+        ok: false,
+        error: new Error(
+          `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm the approval still covers head ${headSha} (${covered.error.message}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+        ),
+      };
+    }
+    if (!covered.value) {
+      return {
+        ok: true,
+        value: { merged: false, blocked: "default_branch_unapproved" },
+      };
+    }
+  }
+
   // A milestone-fix head whose same-repository evidence the gate could not read
   // is refused, not squashed as if it were a fork (Issue #3596).
   if (
@@ -1280,6 +1338,29 @@ export async function directMergePr(
       };
     }
     mergeMethod = method.value;
+  }
+
+  // Final freshness recheck (Issue #5693). When the head is level with the base
+  // tip the base is an ancestor of the head, so the squash or merge-commit
+  // result has the same tree as the head CI validated (the commit SHA differs,
+  // the tree does not). The merge API has no expected-base parameter, so this
+  // narrows the window to one round trip rather than closing it.
+  const freshness = await readCompareBehindBy(
+    repo,
+    freshnessBase,
+    headSha,
+    ghCommandFn,
+  );
+  if (!freshness.ok) {
+    return {
+      ok: false,
+      error: new Error(
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm head ${headSha} still contains the tip of ${freshnessBase} (${freshness.detail}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+      ),
+    };
+  }
+  if (freshness.behindBy > 0) {
+    return { ok: true, value: { merged: false, blocked: "behind_target" } };
   }
 
   try {
