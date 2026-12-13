@@ -156,10 +156,10 @@ routes all fail closed or are surfaced:
   — evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploying repository gets the production environment planned, then written under apply (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a truncated deployment-branch policy list fails the environment step and writes nothing (Issue #5860)`
-  — reviewer: partial — reason: delivered by #5928 for a repository whose
-  deploy job reads a secret other than `GITHUB_TOKEN`. This PR moves the
-  predicates and the read into `deploy_environment_policy.ts`. Not delivered: a
-  deploy that uses OIDC or `GITHUB_TOKEN` alone is not detected as a deploy
+  — reviewer: partial — reason: delivered by #5928 for a repository whose deploy
+  job reads a secret other than `GITHUB_TOKEN`. This PR moves the predicates and
+  the read into `deploy_environment_policy.ts`. Not delivered: a deploy that
+  uses OIDC or `GITHUB_TOKEN` alone is not detected as a deploy
   (`deployJobSecretNames` sets `deploys` only after finding such a secret, and
   `hardenRepo` plans the Environment only when it is set), so that repository
   gets no Environment. It holds no secret to lock, and is left to #5862.
@@ -188,16 +188,16 @@ routes all fail closed or are surfaced:
   `worker/deno/tests/repo_settings_harden_test.ts::applyRepoSettingsPlan - the owner step is reported and never sent, even under apply (Issue #5860)`,
   and the fleet survey under Undiscoverable Facts — reviewer: met — reason: the
   names-only list works per repository, and now reaches the fleet's one
-  deploying repository (GRQ-www). The text covers a deployment credential that
-  a non-deploy job or another repository also reads: it says the broad-scope
-  copy must be deleted once every deployment consumer has moved or been given
-  its own credential, and the migration reported as incomplete until then, so
-  nothing is deleted blindly. Across the 16 fleet repositories there is no
-  repository- or organisation-level deployment secret to move: GRQ-www's
-  `DENO_DEPLOY_TOKEN` exists nowhere yet. So "met" rests on there being nothing
-  to move today, not on a move that happened. The owner-step text now also says
-  to make the deploy job declare `environment: production` before moving a
-  secret, so the deploy never reads an empty value.
+  deploying repository (GRQ-www). The text covers a deployment credential that a
+  non-deploy job or another repository also reads: it says the broad-scope copy
+  must be deleted once every deployment consumer has moved or been given its own
+  credential, and the migration reported as incomplete until then, so nothing is
+  deleted blindly. Across the 16 fleet repositories there is no repository- or
+  organisation-level deployment secret to move: GRQ-www's `DENO_DEPLOY_TOKEN`
+  exists nowhere yet. So "met" rests on there being nothing to move today, not
+  on a move that happened. The owner-step text now also says to make the deploy
+  job declare `environment: production` before moving a secret, so the deploy
+  never reads an empty value.
 - **partial** — Every fleet repository that deploys has a default-branch-only
   Environment, and its deployment secrets live only there — evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - a Deno Deploy job is a deploy: flagged without an environment, its secret listed (Issue #5860)`,
@@ -330,9 +330,9 @@ routes all fail closed or are surfaced:
   - The hardening fake now sends `total_count`. No assertion was removed.
   - Added the two whole-secrets-context tests: the `planDeployEnvironment` one
     (repository A, B and organisation C all listed, with the move-only-what-
-    deploys caution and the shared-deployment-credential instruction) and the `hardenRepo` one (a deploy
-    job reading only `toJSON(secrets)` reports the repository secret). Both were
-    red before the fix: no owner step was planned.
+    deploys caution and the shared-deployment-credential instruction) and the
+    `hardenRepo` one (a deploy job reading only `toJSON(secrets)` reports the
+    repository secret). Both were red before the fix: no owner step was planned.
 - `deployJobSecretNames` equalities now include `readsAllSecrets`. A
   `secrets[inputs.name]` case was added, which asserts `true`.
 - After the `origin/main` merge (`bc4c1b18b6`), targeted runs of the four test
