@@ -26,6 +26,7 @@ import {
   loadDirectoryListingTests,
   loadMarkdownlintGlobExclusions,
   loadReferencedUnitTests,
+  loadUnitTestTaskScopes,
   needsFullUnitSuite,
   parsePrePushRefs,
   planChangedFileChecks,
@@ -5859,6 +5860,7 @@ const FOO_FAILURE =
 async function makeUnitTestRepo(
   edit: (clone: string) => Promise<void>,
   denoJson: Record<string, unknown> = { tasks: { "test:unit": "x" } },
+  baseFiles: Record<string, string> = {},
 ): Promise<{ root: string; clone: string; stdin: string }> {
   const { root, clone } = await makeRepoWithDocCommit();
   await git(clone, "rm", "-q", "deno.json");
@@ -5877,6 +5879,12 @@ async function makeUnitTestRepo(
     `${clone}/worker/deno/tests/foo_test.ts`,
     "export {};\n",
   );
+  // Extra files the base commit holds (for example a CI workflow), by path.
+  for (const [path, text] of Object.entries(baseFiles)) {
+    const full = `${clone}/${path}`;
+    await Deno.mkdir(full.slice(0, full.lastIndexOf("/")), { recursive: true });
+    await Deno.writeTextFile(full, text);
+  }
   await git(clone, "add", "-A");
   await git(clone, "commit", "-qm", "unit-test base");
   await git(clone, "push", "-q", "origin", "HEAD:main");
@@ -5904,7 +5912,18 @@ const editFoo = (clone: string) =>
 const atHead = (cwd: string | undefined) =>
   !Deno.readTextFileSync(`${cwd}/lib/foo.ts`).includes("= 1");
 
-/** Run the gate; `unit` answers the deno test command in the checkout it is given. */
+/** One command the gate ran through the injected runner, with its checkout and env. */
+interface RunnerCall {
+  command: string;
+  cwd: string | undefined;
+  env: Record<string, string> | undefined;
+}
+
+/**
+ * Run the gate; `unit` answers the deno test command in the checkout it is given.
+ * `warm` answers CI's `deno task warm` warm-up step (Issue #5897), and `calls`
+ * records every command the runner is asked to run, in order.
+ */
 async function gateWithUnitRunner(
   clone: string,
   stdin: string,
@@ -5913,8 +5932,13 @@ async function gateWithUnitRunner(
     stdout?: string;
     stderr?: string;
   },
-  extra: { baselineBranch?: string } = {},
+  extra: {
+    baselineBranch?: string;
+    warm?: (cwd: string | undefined) => { code: number; stderr?: string };
+    calls?: RunnerCall[];
+  } = {},
 ) {
+  const { warm, calls, ...options } = extra;
   const warnings: string[] = [];
   const realWarn = console.warn;
   console.warn = (...args: unknown[]) => warnings.push(args.join(" "));
@@ -5923,9 +5947,23 @@ async function gateWithUnitRunner(
       cwd: clone,
       stdin,
       preFlightCommands: [],
-      ...extra,
+      ...options,
       ...stubShellcheck(),
-      runner: (command, options) => {
+      runner: (command, runOptions) => {
+        calls?.push({
+          command,
+          cwd: runOptions.cwd,
+          env: runOptions.env,
+        });
+        if (command === "deno task warm") {
+          return Promise.resolve({
+            started: true,
+            stdout: "",
+            stderr: "",
+            code: 0,
+            ...(warm?.(runOptions.cwd) ?? {}),
+          });
+        }
         if (!command.startsWith("deno task test:unit")) {
           return Promise.resolve({
             started: true,
@@ -5934,7 +5972,7 @@ async function gateWithUnitRunner(
             stderr: "",
           });
         }
-        const answer = unit(options.cwd, command);
+        const answer = unit(runOptions.cwd, command);
         return Promise.resolve({
           started: true,
           stdout: "",
@@ -6254,6 +6292,285 @@ Deno.test("runPrePushGate: a module-fetch outage is infrastructure, a 404 and a 
     }));
     assert(!mixed.result.ok);
     assertInstanceOf(mixed.result.error, PreFlightGateError);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+const CI_WORKFLOW_PATH = ".github/workflows/ci.yml";
+
+/**
+ * A workflow whose unit job runs `deno task warm`, with a `DENO_DIR` env, before
+ * `deno task test:unit`, both in worker/deno (Issue #5897), triggered by `on`.
+ */
+const ciWarmWorkflow = (on: string) =>
+  `on: ${on}
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker/deno
+    steps:
+      - env:
+          DENO_DIR: ./cache
+        run: deno task warm
+      - run: deno task test:unit
+`;
+
+Deno.test("runPrePushGate: CI's warm-up task runs at the head before the unit tests, without CI's env (Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
+    [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
+  });
+  try {
+    const calls: RunnerCall[] = [];
+    const { result } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      () => ({ code: 0 }),
+      { calls },
+    );
+    assert(result.ok, result.ok ? "" : result.error.message);
+    const warm = calls.filter((c) => c.command === "deno task warm");
+    assertEquals(warm.length, 1);
+    assertEquals(warm[0]!.cwd, `${clone}/worker/deno`);
+    // CI's DENO_DIR is not copied into the gate's run.
+    assertEquals(warm[0]!.env, undefined);
+    const order = calls.map((c) => c.command);
+    assert(order.indexOf("deno task warm") < order.indexOf(UNIT_CMD));
+    assert(result.value.checksRun.includes(UNIT_CMD));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: CI's warm-up task runs again in the fork checkout before the re-run (Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
+    [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
+  });
+  try {
+    // Red at the head and red at the fork (foo = 1) alike.
+    const calls: RunnerCall[] = [];
+    const { result, warnings } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      () => ({ code: 1, stderr: FOO_FAILURE }),
+      { calls },
+    );
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(warnings.length, 1);
+    assertStringIncludes(warnings[0]!, "[PRE_PUSH_WARNING] deno test");
+    const headDir = `${clone}/worker/deno`;
+    const warmCwds = calls
+      .filter((c) => c.command === "deno task warm")
+      .map((c) => c.cwd);
+    assertEquals(warmCwds.length, 2);
+    assertEquals(warmCwds[0], headDir);
+    // The fork checkout is a throwaway worktree, not the head directory.
+    assert(warmCwds[1] !== headDir);
+    assert(warmCwds[1]!.endsWith("/worker/deno"));
+    // The fork's warm-up runs before the fork's own test command.
+    const forkWarm = calls.findIndex((c) =>
+      c.command === "deno task warm" && c.cwd !== headDir
+    );
+    const forkUnit = calls.findIndex((c) =>
+      c.command === UNIT_CMD && c.cwd !== headDir
+    );
+    assert(forkWarm > 0 && forkUnit > forkWarm);
+    // The throwaway worktree is gone.
+    assertEquals(
+      (await git(clone, "worktree", "list")).split("\n").length,
+      1,
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: a failing warm-up at the head is an infrastructure failure, and the unit tests do not run (Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
+    [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
+  });
+  try {
+    const calls: RunnerCall[] = [];
+    const { result } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      () => ({ code: 0 }),
+      { calls, warm: () => ({ code: 1, stderr: "boom cause" }) },
+    );
+    assert(!result.ok);
+    assertInstanceOf(result.error, PrePushGateInfrastructureError);
+    assertStringIncludes(
+      result.error.message,
+      "deno task warm, the warm-up step CI runs before the unit tests, failed",
+    );
+    assertStringIncludes(result.error.message, "boom cause");
+    assertEquals(calls.some((c) => c.command === UNIT_CMD), false);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: a failing warm-up in the fork checkout is an infrastructure failure at the fork (Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
+    [CI_WORKFLOW_PATH]: ciWarmWorkflow("pull_request"),
+  });
+  try {
+    // The head's warm-up passes; the fork's fails.
+    const { result } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      () => ({ code: 1, stderr: FOO_FAILURE }),
+      {
+        warm: (cwd) => atHead(cwd) ? { code: 0 } : { code: 1, stderr: "boom cause" },
+      },
+    );
+    assert(!result.ok);
+    assertInstanceOf(result.error, PrePushGateInfrastructureError);
+    assertStringIncludes(result.error.message, "at the fork");
+    assertStringIncludes(result.error.message, "deno task warm");
+    assertStringIncludes(result.error.message, "boom cause");
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: no warm-up runs without a pull_request workflow that names it (control, Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo);
+  try {
+    const calls: RunnerCall[] = [];
+    const { result } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      () => ({ code: 0 }),
+      { calls },
+    );
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(calls.some((c) => c.command === "deno task warm"), false);
+    assert(result.value.checksRun.includes(UNIT_CMD));
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: a workflow triggered only on push runs no warm-up (Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(editFoo, undefined, {
+    [CI_WORKFLOW_PATH]: ciWarmWorkflow("push"),
+  });
+  try {
+    const calls: RunnerCall[] = [];
+    const { result } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      () => ({ code: 0 }),
+      { calls },
+    );
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(calls.some((c) => c.command === "deno task warm"), false);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("planChangedFileChecks: a root's test:unit scope leaves out the changed tests it does not name (Issue #5897)", () => {
+  const changed = ["tests/unit/a_test.ts", "tests/integration/b_test.ts"];
+  const tracked = ["deno.json", ...changed];
+  const base = {
+    repoRoot: "/r",
+    markdownlintBinary: null,
+    denoUnitTestRoots: ["."],
+  };
+  const unitChecks = (
+    files: string[],
+    opts: Parameters<typeof planChangedFileChecks>[2],
+  ) => {
+    const result = planChangedFileChecks(files, tracked, opts);
+    assert(result.ok);
+    return result.value.filter((c) => c.denoTestRoot !== undefined).map((
+      c,
+    ) => c.command);
+  };
+  assertEquals(
+    unitChecks(changed, {
+      ...base,
+      denoUnitTestScopes: { ".": ["tests/unit"] },
+    }),
+    ["deno task test:unit 'tests/unit/a_test.ts'"],
+  );
+  // Without a scope, the whole selection is kept.
+  assertEquals(unitChecks(changed, base), [
+    "deno task test:unit 'tests/integration/b_test.ts' 'tests/unit/a_test.ts'",
+  ]);
+  // A push that changes only the out-of-scope test plans no deno test check.
+  assertEquals(
+    unitChecks(["tests/integration/b_test.ts"], {
+      ...base,
+      denoUnitTestScopes: { ".": ["tests/unit"] },
+    }),
+    [],
+  );
+});
+
+Deno.test("loadUnitTestTaskScopes: a plain deno test naming tracked paths is the root's scope; any other task has none (Issue #5897)", async () => {
+  const root = await Deno.makeTempDir({ prefix: "vibe-unit-scope-" });
+  try {
+    await Deno.mkdir(`${root}/tests/unit`, { recursive: true });
+    const tracked = ["deno.json", "tests/unit/a_test.ts"];
+    const write = (task: string) =>
+      Deno.writeTextFile(
+        `${root}/deno.json`,
+        JSON.stringify({ tasks: { "test:unit": task } }),
+      );
+    await write("deno test --allow-read tests/unit/");
+    assertEquals(await loadUnitTestTaskScopes(root, tracked, ["."]), {
+      ".": ["tests/unit"],
+    });
+    await write("deno run unit_test_runner.ts");
+    assertEquals(await loadUnitTestTaskScopes(root, tracked, ["."]), {});
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: a test:unit task that is a plain deno test over tests/unit/ runs only the changed tests it names (Issue #5897)", async () => {
+  const { root, clone, stdin } = await makeUnitTestRepo(
+    async (clone) => {
+      await Deno.writeTextFile(
+        `${clone}/worker/deno/tests/unit/a_test.ts`,
+        "export const a = 2;\n",
+      );
+      await Deno.writeTextFile(
+        `${clone}/worker/deno/tests/integration/b_test.ts`,
+        "export const b = 2;\n",
+      );
+    },
+    { tasks: { "test:unit": "deno test --allow-read tests/unit/" } },
+    {
+      "worker/deno/tests/unit/a_test.ts": "export const a = 1;\n",
+      "worker/deno/tests/integration/b_test.ts": "export const b = 1;\n",
+    },
+  );
+  try {
+    const calls: RunnerCall[] = [];
+    const { result } = await gateWithUnitRunner(
+      clone,
+      stdin,
+      () => ({ code: 0 }),
+      { calls },
+    );
+    assert(result.ok, result.ok ? "" : result.error.message);
+    const scoped = "deno task test:unit 'tests/unit/a_test.ts'";
+    assertEquals(
+      result.value.checksRun.filter((c) => c.startsWith("deno task test:unit")),
+      [scoped],
+    );
+    assertEquals(
+      calls.filter((c) => c.command.startsWith("deno task test:unit")).map((
+        c,
+      ) => c.command),
+      [scoped],
+    );
   } finally {
     await Deno.remove(root, { recursive: true });
   }

@@ -1,0 +1,131 @@
+/**
+ * Tests for the pre-push gate's `test:unit` task scope (Issue #5897).
+ *
+ * Australian English spelling throughout (behaviour, colour, organisation).
+ */
+
+import { assert, assertEquals } from "@std/assert";
+import {
+  inUnitTaskScope,
+  unitTestTaskScope,
+} from "../lib/deno_unit_task_scope.ts";
+
+const TRACKED = ["tests/unit/a_test.ts", "tests/integration/b_test.ts"];
+
+Deno.test("directory path scopes the task and excludes files outside it", () => {
+  const scope = unitTestTaskScope(
+    "deno test --allow-read tests/unit/",
+    TRACKED,
+  );
+  assertEquals(scope, ["tests/unit"]);
+  assert(scope !== null);
+  assertEquals(inUnitTaskScope("tests/integration/b_test.ts", scope), false);
+  assertEquals(inUnitTaskScope("tests/unit/a_test.ts", scope), true);
+  assertEquals(inUnitTaskScope("./tests/unit/a_test.ts", scope), true);
+  assertEquals(inUnitTaskScope("tests/unitx/c_test.ts", scope), false);
+});
+
+Deno.test("object task form with a string command is read", () => {
+  assertEquals(
+    unitTestTaskScope(
+      { command: "deno test -R tests/unit", description: "x" },
+      TRACKED,
+    ),
+    ["tests/unit"],
+  );
+});
+
+Deno.test("deno run task is not a deno test command", () => {
+  assertEquals(
+    unitTestTaskScope("deno run --allow-read unit_test_runner.ts", TRACKED),
+    null,
+  );
+});
+
+Deno.test("deno test with no path names nothing trustworthy", () => {
+  assertEquals(unitTestTaskScope("deno test --allow-read", TRACKED), null);
+});
+
+Deno.test("a valued flag consumes its value so it is not read as a path", () => {
+  assertEquals(
+    unitTestTaskScope("deno test --reporter dot tests/unit", TRACKED),
+    ["tests/unit"],
+  );
+});
+
+Deno.test("an unknown flag value that is not tracked fails closed", () => {
+  assertEquals(
+    unitTestTaskScope("deno test --frobnicate dot tests/unit", TRACKED),
+    null,
+  );
+});
+
+Deno.test("--lock with an optional separate value is ambiguous and fails closed", () => {
+  assertEquals(
+    unitTestTaskScope("deno test --lock deno.lock tests/unit", TRACKED),
+    null,
+  );
+});
+
+Deno.test("--lock=value is a self-contained flag and is skipped", () => {
+  assertEquals(
+    unitTestTaskScope("deno test --lock=deno.lock tests/unit", TRACKED),
+    ["tests/unit"],
+  );
+});
+
+Deno.test("tokens after -- are script arguments, not paths", () => {
+  assertEquals(
+    unitTestTaskScope("deno test tests/unit -- tests/other", TRACKED),
+    ["tests/unit"],
+  );
+});
+
+Deno.test("glob characters fail closed", () => {
+  assertEquals(
+    unitTestTaskScope("deno test tests/unit/**/*_test.ts", TRACKED),
+    null,
+  );
+});
+
+Deno.test("chained commands fail closed", () => {
+  assertEquals(
+    unitTestTaskScope(
+      "deno test tests/unit && deno test tests/e2e",
+      TRACKED,
+    ),
+    null,
+  );
+});
+
+Deno.test("a path climbing out of the root fails closed", () => {
+  assertEquals(unitTestTaskScope("deno test ../x", TRACKED), null);
+});
+
+Deno.test("dot scopes the whole tree", () => {
+  const scope = unitTestTaskScope("deno test .", TRACKED);
+  assertEquals(scope, ["."]);
+  assert(scope !== null);
+  assertEquals(inUnitTaskScope("tests/integration/b_test.ts", scope), true);
+  assertEquals(inUnitTaskScope("tests/unit/a_test.ts", scope), true);
+  assertEquals(inUnitTaskScope("anything/else.ts", scope), true);
+});
+
+Deno.test("a path that is not tracked fails closed", () => {
+  assertEquals(unitTestTaskScope("deno test tests/missing", TRACKED), null);
+});
+
+Deno.test("non-string, non-object and array tasks fail closed", () => {
+  assertEquals(unitTestTaskScope(5, TRACKED), null);
+  assertEquals(unitTestTaskScope(["deno test tests/unit"], TRACKED), null);
+  assertEquals(unitTestTaskScope(null, TRACKED), null);
+});
+
+Deno.test("a single tracked file is its own scope", () => {
+  const tracked = ["tests/one_test.ts", "tests/other_test.ts"];
+  const scope = unitTestTaskScope("deno test tests/one_test.ts", tracked);
+  assertEquals(scope, ["tests/one_test.ts"]);
+  assert(scope !== null);
+  assertEquals(inUnitTaskScope("tests/one_test.ts", scope), true);
+  assertEquals(inUnitTaskScope("tests/other_test.ts", scope), false);
+});

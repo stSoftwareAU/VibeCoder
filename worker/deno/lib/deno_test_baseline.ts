@@ -7,6 +7,9 @@
  * - A module-fetch failure (a JSR manifest, an npm registry or an import
  *   that could not be downloaded) is a tool-download outage, not a test
  *   regression, so it is an infrastructure failure.
+ * - A CI warm-up task (`deno task <name>`, Issue #5897) that fails or cannot
+ *   start means the unit tests were never checked, so it is an infrastructure
+ *   failure, never a pass.
  * - A test that already fails the same way where the push forked is an
  *   established base failure. It is reported as a warning, not a block: the
  *   agent is never told to edit unrelated code to clear it.
@@ -65,6 +68,9 @@ const PASS_RESULT_LINE = /^=== (parallel|serial) pass: (PASSED|FAILED)\b/;
 
 /** A test path safe to hand back to deno as an argument. */
 const SAFE_TEST_PATH = /^\.\/(?!.*\.\.)[\w@+./-]+_test\.ts$/;
+
+/** A warm-up task name safe to put into a `deno task <name>` command. */
+const WARMUP_TASK_NAME = /^[A-Za-z0-9][A-Za-z0-9:_.-]*$/;
 
 /**
  * Output lines that show a module could not be fetched. Each form was observed
@@ -195,11 +201,19 @@ export type DenoTestOutcome =
 
 /** The injected seams {@link judgeDenoTestFailure} reads the base through. */
 export interface DenoTestBaseline {
-  /** Run the failed tests again where the push forked; null: cannot compare. */
+  /**
+   * Run the failed tests again where the push forked. Null: cannot compare.
+   * `{ infrastructure }`: a CI warm-up task failed at the fork, so the base was
+   * never checked (Issue #5897); the message says why.
+   */
   runAtBase(
     command: (files: string[]) => string | null,
     files: string[],
-  ): Promise<{ ranFiles: string[]; error: PreFlightGateError | null } | null>;
+  ): Promise<
+    | { ranFiles: string[]; error: PreFlightGateError | null }
+    | { infrastructure: string }
+    | null
+  >;
 }
 
 /**
@@ -246,6 +260,9 @@ export async function judgeDenoTestFailure(
   if (!files.every((file) => SAFE_TEST_PATH.test(file))) return verdict;
 
   const base = await baseline.runAtBase(baseCommand, files);
+  if (base !== null && "infrastructure" in base) {
+    return { kind: "infrastructure", message: base.infrastructure };
+  }
   if (base === null || base.error === null) return verdict;
   // A failing file the base lacks was added by the push: its failure is ours.
   if (!files.every((file) => base.ranFiles.includes(file))) return verdict;
@@ -338,6 +355,35 @@ export function unitTestCommand(files: readonly string[]): string | null {
   return `deno task test:unit ${quoted.join(" ")}`;
 }
 
+/**
+ * Run CI's warm-up tasks (`deno task <name>`, Issue #5897) in `cwd`, in order,
+ * before a unit-test run. Null when every one passed; otherwise the
+ * infrastructure message for the first that failed or could not start, quoting
+ * its cause line.
+ */
+export async function runUnitTestWarmups(
+  tasks: readonly string[],
+  opts: { cwd: string; runner?: PreFlightRunner; timeoutSeconds?: number },
+): Promise<string | null> {
+  const invalid = tasks.find((name) => !WARMUP_TASK_NAME.test(name));
+  if (invalid !== undefined) {
+    return `the warm-up task name "${invalid}" cannot be run, so the unit tests were not checked (this is not a pass)`;
+  }
+  for (const name of tasks) {
+    const result = await runPreFlightGate([`deno task ${name}`], {
+      cwd: opts.cwd,
+      runner: opts.runner,
+      timeoutSeconds: opts.timeoutSeconds,
+    });
+    if (!result.ok) {
+      return `deno task ${name}, the warm-up step CI runs before the unit tests, failed, so the unit tests were not checked (this is not a pass): "${
+        causeLine(result.error.output)
+      }"`;
+    }
+  }
+  return null;
+}
+
 /** Where the throwaway worktrees live, under the repository's git directory. */
 export const BASELINE_WORKTREE_DIR = "vibe-deno-test-base";
 
@@ -352,6 +398,10 @@ export const BASELINE_WORKTREE_DIR = "vibe-deno-test-base";
  * so the agent's pre-push hook, whose Deno process may write only to the temp
  * directory, can run it (PR #5034 review). A checkout that cannot be made is
  * an unavailable baseline (null), so the verdict keeps the head's own output.
+ *
+ * `warmups` are CI's warm-up tasks (Issue #5897), run in the fork checkout's
+ * root directory before the re-run. A warm-up that fails there makes the base
+ * an infrastructure outcome (`{ infrastructure }`), and the re-run is skipped.
  */
 export function worktreeBaseline(opts: {
   cwd: string;
@@ -364,6 +414,8 @@ export function worktreeBaseline(opts: {
   ) => Promise<{ code: number; stdout: string; stderr: string }>;
   runner?: PreFlightRunner;
   timeoutSeconds?: number;
+  /** CI's warm-up tasks, run in the fork's root directory before the re-run. */
+  warmups?: readonly string[];
 }): DenoTestBaseline {
   return {
     async runAtBase(command, files) {
@@ -404,6 +456,18 @@ export function worktreeBaseline(opts: {
         if (ranFiles.length === 0) return { ranFiles, error: null };
         const baseCommand = command(ranFiles);
         if (baseCommand === null) return null;
+        const warmupFailure = await runUnitTestWarmups(opts.warmups ?? [], {
+          cwd: rootDir,
+          runner: opts.runner,
+          timeoutSeconds: opts.timeoutSeconds,
+        });
+        if (warmupFailure !== null) {
+          return {
+            infrastructure: `at the fork ${
+              opts.forkSha.slice(0, 12)
+            }: ${warmupFailure}`,
+          };
+        }
         const result: Result<void, PreFlightGateError> = await runPreFlightGate(
           [baseCommand],
           {
