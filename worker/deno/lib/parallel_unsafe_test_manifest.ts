@@ -472,14 +472,16 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
   new Map([
     [
       "tests/claude_runner_guest_memory_floor_grace_5634_test.ts",
-      "Issue #5634: waits through one real 1 s guest-memory poll so the " +
-      "grace window runs on a live clock; under parallel load it crossed " +
+      "Issue #5634: spawns a real agent stub subprocess and makes short " +
+      "real waits around a fake-clock 1 s guest-memory poll; under " +
+      "parallel load it crossed " +
       "the unit budget (1.35s) in the pre-push gate beside parallel workers.",
     ],
     [
       "tests/execute_phase_guest_memory_floor_4815_test.ts",
-      "Issue #4815: drives the execute phase through one real 1 s " +
-      "guest-memory poll to reach the floor stop; under parallel load it " +
+      "Issue #4815: spawns a real git fixture and agent stub subprocess " +
+      "and makes short real waits around a fake-clock 1 s guest-memory " +
+      "poll to reach the floor stop; under parallel load it " +
       "crossed the unit budget (1.02s) in the pre-push gate beside parallel workers.",
     ],
     [

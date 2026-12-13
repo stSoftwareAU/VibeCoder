@@ -11,7 +11,8 @@
  * per-spawn directory that is prepended to the child's `PATH`. Every `gh` the
  * agent runs therefore re-enters {@link evaluateGhCommand} (the same
  * classifier and reserved-label list the worker uses) before the real binary
- * is `exec`d. The run's allowlist is baked into the generated wrapper as
+ * runs (by `exec`, or as a child when the run's rejected-token marker is
+ * wired, Issue #5879). The run's allowlist is baked into the generated wrapper as
  * arguments rather than passed in the environment, so it cannot be switched
  * off with an `unset`.
  *
@@ -36,7 +37,7 @@
  * most likely to carry a leaked credential, was published verbatim. The guard
  * child now returns the argv to run rather than a bare verdict: body arguments
  * (`--body`, `-b`, `--body=`, `-f/-F body=`, and `--body-file` contents) come
- * back masked, and the wrapper `exec`s *that* argv. Redaction is therefore a
+ * back masked, and the wrapper runs *that* argv. Redaction is therefore a
  * property of the chokepoint, not of which process called it.
  *
  * ```mermaid
