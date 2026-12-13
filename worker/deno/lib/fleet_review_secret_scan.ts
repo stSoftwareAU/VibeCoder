@@ -18,8 +18,13 @@
  *     runner and is allowed), or whose host cannot be read (fail closed). A
  *     host is the authority of a URL under `http(s)://`, `ws(s)://`,
  *     `ftp(s)://`, `sftp://`, `ssh://`, `telnet://` or `git://`, or a quoted
- *     host-name or IPv4 literal (`hostLiteralsIn`; a literal whose last label
- *     is a file extension, such as `"deno.json"`, is a file name). A network
+ *     host-name or IPv4 literal that is an argument of a function call
+ *     (`hostLiteralsIn`: a quoted literal counts only inside a call's
+ *     parentheses, so `FTP('evil.example')` is read but `dotnet test
+ *     "MyApp.Tests"` is not; a literal whose last label is a file extension,
+ *     such as `"deno.json"`, is a file name). A quoted literal only adds a
+ *     finding and never clears one: a network command whose URL cannot be
+ *     read still fails closed. A network
  *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
  *     with no YAML key, or whose key is `run` or `script`) that names such a
@@ -176,7 +181,7 @@ const PORT_SUFFIX = /^\d{1,5}$/;
 const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/;
 const HOST_TLD = /^[a-z]{2,63}$/;
-// A host under a TLD equal to one of these (e.g. `.sh`, `.md`, `.py`) is read as a file name: a known trade-off measured against fleet workflows, where every quoted dotted literal but one was a file name.
+// SIMPLE-ON-PURPOSE: a quoted call argument whose last label is one of these is a file name, so a host under a TLD such as .sh, .md or .py is missed — upgrade when a fleet workflow calls such a host
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "json",
   "jsonc",
@@ -632,18 +637,52 @@ function hostOfLiteral(literal: string): string | null {
   return HOST_TLD.test(tld) && !FILE_EXTENSIONS.has(tld) ? host : null;
 }
 
+/** A character that can end a function name (`FTP(`, `connect(`). */
+const CALL_NAME_CHAR = /[A-Za-z0-9_]/;
+
 /**
- * The hosts a row names as quoted literals (`"…"`, `'…'` or backtick). Each
+ * For each index of a row, whether it lies inside at least one open call
+ * parenthesis: a `(` directly preceded by a word character. Quotes are ignored
+ * here, because interpreter code sits inside a shell-quoted string. A `)`
+ * closes the innermost open parenthesis, call or not. One pass over the row.
+ */
+function insideCallAt(text: string): boolean[] {
+  const out = new Array<boolean>(text.length);
+  const open: boolean[] = [];
+  let calls = 0;
+  for (let i = 0; i < text.length; i++) {
+    out[i] = calls > 0;
+    const ch = text.charAt(i);
+    if (ch === "(") {
+      const call = i > 0 && CALL_NAME_CHAR.test(text.charAt(i - 1));
+      open.push(call);
+      if (call) calls++;
+    } else if (ch === ")" && open.length > 0) {
+      if (open.pop()) calls--;
+    }
+  }
+  return out;
+}
+
+/**
+ * The hosts a row names as quoted literals (`"…"`, `'…'` or backtick) that are
+ * arguments of a function call: the opening quote lies inside a call's
+ * parentheses, so `FTP('evil.example')` and a tuple inside a call count, while
+ * `$(…)`, a bare `( … )` group and `dotnet test "MyApp.Tests"` do not. Each
  * quote opens a literal that runs to the next quote of the same kind, so a
  * host quoted inside another literal (`"… ('evil.example') …"`) is read too.
  * An unclosed quote, or a literal over MAX_HOST_LITERAL characters, is skipped.
- * One index walk; each literal's span is visited once per quote kind.
+ * One pre-pass for the calls, then one index walk; each literal's span is
+ * visited once per quote kind. A literal never clears a finding (see
+ * `scanWorkflowHunk`).
  */
 function hostLiteralsIn(text: string): string[] {
+  const inCall = insideCallAt(text);
   const out: string[] = [];
   for (let i = 0; i < text.length; i++) {
     const quote = text.charAt(i);
     if (quote !== '"' && quote !== "'" && quote !== "`") continue;
+    if (!inCall[i]) continue;
     const close = text.indexOf(quote, i + 1);
     if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
     const host = hostOfLiteral(text.slice(i + 1, close).toLowerCase());
@@ -1507,29 +1546,36 @@ function scanWorkflowHunk(
     const logical = logicalRows(added, moved);
     for (const row of logical) {
       if (!row.fresh) continue;
-      const hosts = [...hostsIn(row.text), ...hostLiteralsIn(row.text)];
+      const urlHosts = hostsIn(row.text);
+      // A quoted literal only adds a finding: it never clears the URL hosts'
+      // verdict, and a literal that is not a package host names itself.
+      const literalBad = hostLiteralsIn(row.text).find((h) => !allowedHost(h));
       // A host counts only on shell or script code, and not on a row whose
       // every command is `echo` or `printf` (it prints the host, it calls none).
       const keyless = keylessShell.get(row.line) ?? true;
       const shell = shellBodyOf(row.text, keyless);
-      const named = hosts.length > 0 && isCodeRow(row.text) &&
-        shell !== null &&
+      const codeShell = isCodeRow(row.text) && shell !== null &&
         shellCommandsIn(shell).some((c) => !ECHO_COMMANDS.has(c.name));
-      if (
-        !named && !networkCommandOn(row.text, keyless) &&
-        !interpreterNetworkOn(row.text)
-      ) continue;
-      const bad = hosts.length === 0
+      const named = urlHosts.length > 0 && codeShell;
+      const judged = named || networkCommandOn(row.text, keyless) ||
+        interpreterNetworkOn(row.text);
+      if (!judged && !(literalBad !== undefined && codeShell)) continue;
+      const urlBad = urlHosts.length === 0
         ? "no literal host could be read"
-        : hosts.some((h) => h === null)
+        : urlHosts.some((h) => h === null)
         ? "a host could not be read"
-        : hosts.find((h) => !allowedHost(h as string)) !== undefined
+        : urlHosts.find((h) => !allowedHost(h as string)) !== undefined
         ? `the host \`${
           inlineSafe(
-            hosts.find((h) => !allowedHost(h as string)) as string,
+            urlHosts.find((h) => !allowedHost(h as string)) as string,
             80,
           )
         }\` is not a package host`
+        : null;
+      const bad = literalBad !== undefined
+        ? `the host \`${inlineSafe(literalBad, 80)}\` is not a package host`
+        : judged
+        ? urlBad
         : null;
       if (bad !== null) {
         add(
