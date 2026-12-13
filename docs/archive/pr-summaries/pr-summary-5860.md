@@ -12,13 +12,13 @@ from the GitHub API:
 - When the policy cannot be read, the run summary names it as a skipped check.
   It is never reported as compliant.
 
-The owner-step listing also now covers a deploy job that reads the whole
-secrets context (`toJSON(secrets)` or `secrets[...]`). Such a job can read any
-secret, but before this change it produced no names, so the owner got no
-migration list. Hardening now lists every repository- and organisation-level
-secret for that repository. The text tells the owner to move only the secrets
-the deploy jobs use, and to keep any old copy that a non-deploy job or another
-repository still reads.
+The owner-step listing also now covers a deploy job that reads the whole secrets
+context (`toJSON(secrets)` or `secrets[...]`). Such a job can read any secret,
+but before this change it produced no names, so the owner got no migration list.
+Hardening now lists every repository- and organisation-level secret for that
+repository. The text tells the owner to move only the secrets the deploy jobs
+use, and to keep any old copy that a non-deploy job or another repository still
+reads.
 
 The rest of #5860 was delivered by #5928: hardening, the owner-step listing, the
 template check, and the unfiltered-`push` rule. Moving the secret values is
@@ -149,10 +149,10 @@ routes all fail closed or are surfaced:
   `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - a deploy job reading the whole secrets context lists every repository and organisation secret for the owner (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploy job reading the whole secrets context reports every repository secret for the owner (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::applyRepoSettingsPlan - the owner step is reported and never sent, even under apply (Issue #5860)`
-  — reviewer: partial — reason: external: only the owner holds the secret values,
-  and the move-and-delete has not demonstrably happened. The worker's names-only
-  list is delivered (#5928, plus the whole-context case in this diff). For each
-  name it lists, the owner runs
+  — reviewer: partial — reason: external: only the owner holds the secret
+  values, and the move-and-delete has not demonstrably happened. The worker's
+  names-only list is delivered (#5928, plus the whole-context case in this
+  diff). For each name it lists, the owner runs
   `gh secret set <NAME> --env production --repo <repo>` and then
   `gh secret delete <NAME> --repo <repo>` (`--org` for an organisation secret,
   and only once no other repository reads it).
@@ -272,15 +272,15 @@ routes all fail closed or are surfaced:
   - Added the two whole-secrets-context tests: the `planDeployEnvironment` one
     (repository A, B and organisation C all listed, with the move-only-what-
     deploys and keep-the-old-copy caution) and the `hardenRepo` one (a deploy
-    job reading only `toJSON(secrets)` reports the repository secret). Both
-    were red before the fix: no owner step was planned.
+    job reading only `toJSON(secrets)` reports the repository secret). Both were
+    red before the fix: no owner step was planned.
 - `deployJobSecretNames` equalities now include `readsAllSecrets`. A
   `secrets[inputs.name]` case was added, which asserts `true`.
 - After the `origin/main` merge (`bc4c1b18b6`), targeted runs of the four test
   files above gave 277 passed, 0 failed.
-- `./quality.sh < /dev/null` passed on `bc4c1b18b6`, with skipped checks:
-  config integration and checkov were skipped because their tools are not
-  installed here.
+- `./quality.sh < /dev/null` passed on `bc4c1b18b6`, with skipped checks: config
+  integration and checkov were skipped because their tools are not installed
+  here.
 
 Not done or not checked: the GitHub API responses were not observed live, and
 the owner's secret migration and fleet-wide `--apply` stay external. The
