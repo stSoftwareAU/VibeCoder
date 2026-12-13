@@ -3677,6 +3677,8 @@ jobs:
       - run: aws s3 sync ./site s3://bucket
 `,
     }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: SERVER_ERROR(),
+    [`repos/${repo}/actions/organization-secrets?per_page=100`]: SERVER_ERROR(),
   };
   const dry = makeGh(routes);
   const planned = await hardenRepo(repo, {

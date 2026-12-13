@@ -346,6 +346,8 @@ export function deployJobSecretNames(
     if (!isRecord(jobs)) continue;
     for (const jobValue of Object.values(jobs)) {
       if (!isDeployJob(jobValue)) continue;
+      // Hardening counts every deploy job; audit check 42 still judges only
+      // deploy jobs that read a secret (deployJobEnvironmentNames). Deliberate.
       deploys = true;
       const secrets = jobSecretNames(file.parsed, jobValue);
       for (const s of secrets) {

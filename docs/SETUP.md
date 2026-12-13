@@ -450,12 +450,17 @@ For each monitored repository, in order:
      report naming the upload conflict. Any other read error fails that
      repository's line;
    - a **`production` deployment Environment** (Issue #5860) on each
-     repository whose default-branch workflows deploy (any publish, release or
-     deploy job, including one that reads no secret beyond `GITHUB_TOKEN`, for
-     example one that authenticates with OIDC). The Environment is
-     created, or restricted, so its deployment-branch policy allows only the
-     default branch: a branch push such as a `probe-*` branch can then no
-     longer read the Environment's secrets. No required reviewers and no wait
+     repository whose default-branch workflows deploy (a job the deploy
+     detector (`isDeployJob`) recognises as a publish, release or deploy,
+     including one that reads no secret beyond `GITHUB_TOKEN`, for example one
+     that authenticates with OIDC). The Environment is created, or restricted,
+     so its deployment-branch policy allows only the default branch, and its
+     secrets are refused to other branches such as a `probe-*` branch. A deploy
+     job that reads no stored secret has none in the Environment to protect, so
+     there the policy only restricts a job that declares
+     `environment: production`: the Environment is there so the job can name
+     it, and #5862 tracks pinning a cloud trust policy to the OIDC token's
+     `environment` claim (not yet done). No required reviewers and no wait
      timer are ever added; an existing Environment's reviewers, wait timer and
      admin-bypass setting are re-sent unchanged, so the write cannot reset
      them. Any other
@@ -485,8 +490,9 @@ For each monitored repository, in order:
      every deployment consumer to the Environment, or give the other
      consumers their own suitably scoped credential, then delete the
      broad-scope copy, and report the migration as incomplete until it is
-     gone. An unreadable Environment or
-     secret list fails that repository's line;
+     gone. An unreadable Environment fails that repository's line. The secret
+     lists are read only on a repository whose deploy jobs read a secret, and
+     there an unreadable list fails that repository's line;
    - the default branch requires **one approving review** (Issue #2680), so
      fleet PRs wait for the `/review-fleet-prs` skill or the owner instead of
      auto-merging unreviewed. A `pull_request` rule below one is raised in
