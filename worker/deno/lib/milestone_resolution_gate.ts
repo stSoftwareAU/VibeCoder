@@ -32,6 +32,16 @@
  * than as passed, and it is not failed: a tree that passes every other task is
  * still pushed. A failure of any other kind still refuses the resolution.
  *
+ * A repository whose pull-request CI runs a `deno task` warm-up step before
+ * `deno task test:unit` gets that warm-up run first here too, in the same
+ * directory and through the same runner (Issue #5785, reusing the Issue #5897
+ * workflow scan). CI runs it because the unit suite deliberately has no
+ * network, so a dependency's cache-first download fails every test on a cold
+ * cache, and a base merge that raises the dependency's version leaves every
+ * host's cache cold. A warm-up that fails refuses the resolution with the
+ * warm-up named, since the unit suite was not checked; one that cannot fetch
+ * its remote modules leaves the unit suite to CI, as above.
+ *
  * A Cargo step that cannot reach its crate registry (Issue #4786) is retried
  * once offline, from the local cargo cache, inside the remaining budget. If the
  * retry still cannot reach the registry the step is left to CI, as a timed-out
@@ -67,6 +77,11 @@ import {
   manifestsFor,
   runRepositoryCommand,
 } from "./untrusted_gate_spawn.ts";
+import {
+  mergeUnitTestWarmupScans,
+  scanWorkflowForUnitTestWarmups,
+  type UnitTestWarmupScan,
+} from "./ci_deno_warmup.ts";
 import {
   CARGO_BUILD_SKIPPED_FOR_MERGE,
   shouldSkipEphemeralCargoBuild,
@@ -142,6 +157,8 @@ export interface ResolutionTask {
   args: string[];
   /** What is left of {@link RESOLUTION_GATE_BUDGET_MS} when it starts. */
   timeoutMs: number;
+  /** Set on a CI warm-up step run before the unit suite (Issue #5785). */
+  warmup?: true;
 }
 
 /** How a task is spelled in a log line or an escalation. */
@@ -207,6 +224,49 @@ async function hasQualityScript(repoDir: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * CI's warm-up tasks for `deno task test:unit`, per repo-relative directory,
+ * read from the merged tree's `.github/workflows/` (Issue #5785). Only regular
+ * files are read, so a linked workflow is not followed; a directory that
+ * cannot be listed yields no warm-ups, as a repository without workflows does.
+ */
+export async function readCiUnitTestWarmups(
+  repoDir: string,
+): Promise<UnitTestWarmupScan> {
+  const dir = `${repoDir}/.github/workflows`;
+  const scans: UnitTestWarmupScan[] = [];
+  let entries: Deno.DirEntry[];
+  try {
+    entries = await Array.fromAsync(Deno.readDir(dir));
+  } catch {
+    return { warmups: {}, notChecked: [] };
+  }
+  entries.sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
+    if (!entry.isFile || !/\.ya?ml$/.test(entry.name)) continue;
+    let text: string;
+    try {
+      text = await Deno.readTextFile(`${dir}/${entry.name}`);
+    } catch {
+      continue;
+    }
+    scans.push(
+      scanWorkflowForUnitTestWarmups(
+        `.github/workflows/${entry.name}`,
+        text,
+      ),
+    );
+  }
+  return mergeUnitTestWarmupScans(scans);
+}
+
+/** A project directory relative to the tree, "." for the top. */
+function relativeDir(repoDir: string, dir: string): string {
+  const root = repoDir.replace(/\/+$/, "");
+  if (dir === root) return ".";
+  return dir.startsWith(`${root}/`) ? dir.slice(root.length + 1) : dir;
 }
 
 /** Whether a task name is the unit suite (the one the issue requires). */
@@ -384,6 +444,11 @@ export async function verifyResolvedTree(
   // could not reach their crate registry even offline (Issue #4786). Each entry
   // names the step and its cause; the passed detail adds the CI suffix.
   const cargoLeftNotes: string[] = [];
+  // CI's warm-up steps for each directory's `deno task test:unit` (Issue
+  // #5785), read only when a Deno project is there to run them.
+  const ciWarmups = projects.some((project) => project.kind === "deno")
+    ? (await readCiUnitTestWarmups(repoDir)).warmups
+    : {};
   // Run Deno first: a cargo timeout may consume the whole remaining budget.
   const orderedProjects = [
     ...projects.filter((project) => project.kind !== "cargo"),
@@ -406,18 +471,48 @@ export async function verifyResolvedTree(
         args: await cargoTestArgs(project.dir),
         timeoutMs: 0,
       }]
-      : resolutionTasksFor(await readManifestTasks(project.manifest)).map(
-        (task) => ({
-          dir: project.dir,
-          kind: "deno" as const,
-          task,
-          args: ["task", task],
-          timeoutMs: 0,
-        }),
+      : resolutionTasksFor(await readManifestTasks(project.manifest)).flatMap(
+        (task): ResolutionTask[] => {
+          const step: ResolutionTask = {
+            dir: project.dir,
+            kind: "deno",
+            task,
+            args: ["task", task],
+            timeoutMs: 0,
+          };
+          if (task !== "test:unit") return [step];
+          // CI runs these first, so the unit suite starts on a warm cache
+          // (Issue #5785).
+          const warmups = ciWarmups[relativeDir(repoDir, project.dir)] ?? [];
+          return [
+            ...warmups.map((name): ResolutionTask => ({
+              dir: project.dir,
+              kind: "deno",
+              task: name,
+              args: ["task", name],
+              timeoutMs: 0,
+              warmup: true,
+            })),
+            step,
+          ];
+        },
       );
+    // A warm-up that could not run leaves the unit suite after it to CI.
+    let warmupLeftSuite = false;
     for (const step of planned) {
       const task = step.task;
-      const where = `${describeTask(step)} in ${project.dir}`;
+      const where = step.warmup
+        ? `${
+          describeTask(step)
+        } (CI's warm-up before deno task test:unit) in ${project.dir}`
+        : `${describeTask(step)} in ${project.dir}`;
+      if (warmupLeftSuite) {
+        leftToCi.push(
+          `${where} was not run, as CI's warm-up before it could not run`,
+        );
+        if (isUnitSuite(task) && !step.warmup) unitSuiteLeftToCi = true;
+        continue;
+      }
       let timeoutMs = deadline - now();
       if (timeoutMs <= 0) {
         return {
@@ -485,7 +580,8 @@ export async function verifyResolvedTree(
       if (result.unrunnable) return unrunnableTask(where, result.output);
       if (result.accountUnavailable) {
         leftToCi.push(`${where}: ${result.accountUnavailable}`);
-        if (step.kind === "cargo" || isUnitSuite(task)) {
+        if (step.warmup) warmupLeftSuite = true;
+        else if (step.kind === "cargo" || isUnitSuite(task)) {
           unitSuiteLeftToCi = true;
         }
         continue;
@@ -509,7 +605,8 @@ export async function verifyResolvedTree(
           leftToCi.push(
             `${where} could not fetch its remote modules (${remote.cause})`,
           );
-          if (isUnitSuite(task)) unitSuiteLeftToCi = true;
+          if (step.warmup) warmupLeftSuite = true;
+          else if (isUnitSuite(task)) unitSuiteLeftToCi = true;
           continue;
         }
         // Issue #3255: `cargo test` fails the same way `cargo check` does
@@ -529,7 +626,10 @@ export async function verifyResolvedTree(
         }
         return {
           status: "failed",
-          detail: `${where} failed (exit ${result.code})`,
+          detail: step.warmup
+            ? `${where} failed (exit ${result.code}), so the unit suite was ` +
+              `not checked`
+            : `${where} failed (exit ${result.code})`,
           output: keepOutputTail(result.output),
           cause: stepFailureCause(result.timedOut),
         };
@@ -540,7 +640,9 @@ export async function verifyResolvedTree(
           ? `${where} (verified offline from the local cargo cache, Issue #4786)`
           : where,
       );
-      if (step.kind === "cargo" || isUnitSuite(task)) unitSuiteRan = true;
+      if (!step.warmup && (step.kind === "cargo" || isUnitSuite(task))) {
+        unitSuiteRan = true;
+      }
     }
   }
 
