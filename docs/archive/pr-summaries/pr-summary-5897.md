@@ -7,11 +7,10 @@ The pre-push gate's `deno test` check now runs a repository's
 
 1. **CI's warm-up runs first.** Before the head run, and again in the fork
    checkout before the baseline re-run, the gate runs the `deno task <name>`
-   steps that CI's `pull_request` job runs before its `deno task test:unit`
-   step in the same directory. It does not copy CI's env. A warm-up that fails
-   or cannot start is a `PrePushGateInfrastructureError` that quotes the
-   failing line, so the tests count as not checked and no repair attempt is
-   charged.
+   steps that CI's `pull_request` job runs before its `deno task test:unit` step
+   in the same directory. It does not copy CI's env. A warm-up that fails or
+   cannot start is a `PrePushGateInfrastructureError` that quotes the failing
+   line, so the tests count as not checked and no repair attempt is charged.
 2. **The unit task gets only the files it runs.** When the root's `test:unit`
    task is a plain `deno test … <paths>` naming tracked paths, selected test
    files outside those paths are left out, as `INTEGRATION_TEST_FILES` already
@@ -20,6 +19,7 @@ The pre-push gate's `deno test` check now runs a repository's
 
 Every caller of `runPrePushGate` gets both changes: the agent's pre-push hook,
 `gateUnpushedCommits`, the completion phase and the babysitter tree gate.
+
 Closes #5897.
 
 ## Spec
@@ -46,11 +46,11 @@ Closes #5897.
   before this change.
 - **Env is never copied** (the issue asks for this): a cache directory pointed
   into the checkout would leave files in the repair's tree.
-- **The warm-up names at the fork come from the head's workflows.** A fork
-  whose `deno.json` lacks that task fails the warm-up, and that is an
-  infrastructure outcome, as the issue's Verification section asks. The cost:
-  while a PR is adding its first warm-up task, a test that fails at the head is
-  reported as infrastructure, not as a verdict. CI remains the backstop.
+- **The warm-up names at the fork come from the head's workflows.** A fork whose
+  `deno.json` lacks that task fails the warm-up, and that is an infrastructure
+  outcome, as the issue's Verification section asks. The cost: while a PR is
+  adding its first warm-up task, a test that fails at the head is reported as
+  infrastructure, not as a verdict. CI remains the backstop.
 - **The scope parser fails closed.** Any of the following makes it return
   `null`, which keeps the whole selection: a shell operator, glob, quote or
   escape; a command other than `deno test`; a `--lock` word with no `=`; or a
@@ -102,38 +102,38 @@ Issue numbers cited as provenance in the diff: #5897 (this issue: "Pre-push
 
 ## Test Plan
 
-- `worker/deno/tests/ci_deno_warmup_5897_test.ts` (new, 16 tests): a
-  warm-up before `deno task test:unit` is found. A job-default directory keys
-  the result, including the `./worker/deno/` spelling. A warm-up is ignored
-  when it is in another directory, comes after the test step, sits in another
-  job, shares a multi-line block, or has extra arguments. A `run: |` block with
-  a comment line above it is still a warm-up. `deno task test:unit` on a second
+- `worker/deno/tests/ci_deno_warmup_5897_test.ts` (new, 16 tests): a warm-up
+  before `deno task test:unit` is found. A job-default directory keys the
+  result, including the `./worker/deno/` spelling. A warm-up is ignored when it
+  is in another directory, comes after the test step, sits in another job,
+  shares a multi-line block, or has extra arguments. A `run: |` block with a
+  comment line above it is still a warm-up. `deno task test:unit` on a second
   line still counts as the test step. A push-only workflow and a
   `${{ matrix.dir }}` directory are ignored. Unparseable YAML is reported as
   `notChecked` only when it names `test:unit`. Scans are merged. A hostile case
   with a 50,000-character task name ending in `!` returns no warm-up (an
   assertion on the output, not on timing).
-- `worker/deno/tests/deno_unit_task_scope_5897_test.ts` (new, 16 tests):
-  checks the string and object task forms. A plain `deno test tests/unit/`
-  scope keeps `tests/unit/a_test.ts` and leaves out
-  `tests/integration/b_test.ts` and `tests/unitx/…`. Each of these returns
-  null: `deno run`, no path, an unknown flag whose value is untracked, `--lock`
-  with a separate value, a glob, `&&`, `..`, and a missing path. A known valued
-  flag (`--reporter dot`), `--lock=…`, `--` script args and `.` are handled.
+- `worker/deno/tests/deno_unit_task_scope_5897_test.ts` (new, 16 tests): checks
+  the string and object task forms. A plain `deno test tests/unit/` scope keeps
+  `tests/unit/a_test.ts` and leaves out `tests/integration/b_test.ts` and
+  `tests/unitx/…`. Each of these returns null: `deno run`, no path, an unknown
+  flag whose value is untracked, `--lock` with a separate value, a glob, `&&`,
+  `..`, and a missing path. A known valued flag (`--reporter dot`), `--lock=…`,
+  `--` script args and `.` are handled.
 - `worker/deno/tests/deno_test_baseline_test.ts` (9 new tests):
-  - `runUnitTestWarmups` runs tasks in order in the given cwd with no env. On
-    a failure it quotes the cause line and stops. Not-started is reported, an
+  - `runUnitTestWarmups` runs tasks in order in the given cwd with no env. On a
+    failure it quotes the cause line and stops. Not-started is reported, an
     invalid name runs nothing, and an empty list passes.
-  - `worktreeBaseline` runs warm-ups in the fork root before the test command.
-    A failing warm-up at the fork returns `{ infrastructure }`, runs no test
-    and leaves no worktree. With no files at the fork, nothing runs.
+  - `worktreeBaseline` runs warm-ups in the fork root before the test command. A
+    failing warm-up at the fork returns `{ infrastructure }`, runs no test and
+    leaves no worktree. With no files at the fork, nothing runs.
   - `judgeDenoTestFailure` maps a baseline's `{ infrastructure }` to an
     infrastructure outcome.
   - The existing nested-root test gained one narrowing assertion
     (`"ranFiles" in result`) for the wider return type. None of its assertions
     were removed.
-- `worker/deno/tests/pre_push_gate_test.ts` (9 new `(Issue #5897)` tests,
-  listed in file order):
+- `worker/deno/tests/pre_push_gate_test.ts` (9 new `(Issue #5897)` tests, listed
+  in file order):
   - `deno task warm` runs at the head before `UNIT_CMD`, with
     `<clone>/worker/deno` as cwd and with no `DENO_DIR` from the step's env.
   - It runs again in the fork checkout before the re-run, and the base-only
@@ -153,11 +153,11 @@ Issue numbers cited as provenance in the diff: #5897 (this issue: "Pre-push
   `makeUnitTestRepo` gained an optional base-files parameter. Optional
   `warm`/`calls` hooks were added to `gateWithUnitRunner`. Neither change
   removes an existing assertion.
-- `docs/audits/lib-sweep-coverage/top-up-5897.json` claims the two new
-  modules, so `tests/lib_sweep_coverage_test.ts` passes.
-- Docs: the `deno test` bullet in `docs/CONFIGURATION.md` describes the
-  warm-up and scope rules. The `pre_push_gate.ts` module header and the
-  `runPrePushGate` doc comment are updated to match.
+- `docs/audits/lib-sweep-coverage/top-up-5897.json` claims the two new modules,
+  so `tests/lib_sweep_coverage_test.ts` passes.
+- Docs: the `deno test` bullet in `docs/CONFIGURATION.md` describes the warm-up
+  and scope rules. The `pre_push_gate.ts` module header and the `runPrePushGate`
+  doc comment are updated to match.
 - Results:
   - The full `tests/pre_push_gate_test.ts` passed (222 tests).
   - The three other test files passed (66 tests).
@@ -166,8 +166,8 @@ Issue numbers cited as provenance in the diff: #5897 (this issue: "Pre-push
     unclaimed-modules ledger test. Every other stage passed, including all
     39,197 other deno tests, lint, type check, fmt, semgrep and gitleaks.
   - After the ledger fix, `./quality.sh` was run again on the head and passed
-    (`Result: PASSED (with skipped checks)`; the config integration and
-    checkov stages were skipped, as on the first run).
+    (`Result: PASSED (with skipped checks)`; the config integration and checkov
+    stages were skipped, as on the first run).
 
 What was not done: the failure was not reproduced against the private
 repository, which this run cannot reach.
