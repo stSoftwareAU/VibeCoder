@@ -467,11 +467,25 @@ For each monitored repository, in order:
      repository that does not deploy reads nothing. **Owner step:** the
      worker lists, by name only (it never reads a value), each secret the
      deploy jobs use that still sits at repository or organisation level, as
-     a `skipped: deploy-secret-migration: Owner step: …` entry. Only the
-     owner holds the values: move each into the `production` Environment
-     (Settings, Environments, production), then delete the old repository or
-     organisation copy. An unreadable Environment or secret list fails that
-     repository's line;
+     a `skipped: deploy-secret-migration: Owner step: …` entry. A deploy job
+     that reads the whole secrets context (`toJSON(secrets)` or
+     `secrets[...]`) can read any secret, so then every repository- and
+     organisation-level secret is listed, and only those the deploy jobs use
+     should move. Only the owner holds the values. First make sure each
+     deploy job that reads them declares `environment: production`, since a
+     job that names no Environment cannot see an Environment secret. Then
+     move each into the `production` Environment (Settings, Environments,
+     production), then
+     delete the old repository or organisation copy. A secret that is not a
+     deployment credential stays where it is. A deployment credential that a
+     non-deploy job or another repository also reads is not migrated until
+     that broad-scope copy is deleted, because the Environment's
+     default-branch-only policy cannot restrict a copy that remains: move
+     every deployment consumer to the Environment, or give the other
+     consumers their own suitably scoped credential, then delete the
+     broad-scope copy, and report the migration as incomplete until it is
+     gone. An unreadable Environment or
+     secret list fails that repository's line;
    - the default branch requires **one approving review** (Issue #2680), so
      fleet PRs wait for the `/review-fleet-prs` skill or the owner instead of
      auto-merging unreviewed. A `pull_request` rule below one is raised in
