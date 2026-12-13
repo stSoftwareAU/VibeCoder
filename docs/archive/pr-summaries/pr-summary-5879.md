@@ -77,7 +77,8 @@ default-branch rule is applied by an operator, so this PR is Part of #5879.
   token, against `api.github.com`.
 - The `spec-reviewer` and `standards-reviewer` agents failed with HTTP 429 (the
   Fable rate limit). The same briefs were run as read-only general-purpose
-  agents on Opus, with only the diff and the issue body or `CODING-STANDARDS.md`.
+  agents on Opus, with only the diff and the issue body or
+  `CODING-STANDARDS.md`.
 
 ## Evidence
 
@@ -113,8 +114,8 @@ sequenceDiagram
   allows runs the real `gh` as a child, and any non-zero exit touches the marker
   before the shim exits. The end-to-end test's `gh-` step runs no git, so only
   the shim's `gh` path can write the marker there. One route bypasses the shim:
-  a call to the real `gh` by absolute path. It is documented in R11 and is not
-  a widening, because that call carries only the stale environment token.
+  a call to the real `gh` by absolute path. It is documented in R11 and is not a
+  widening, because that call carries only the stale environment token.
 - Remaining risk: the shim is now the parent of `gh`. A SIGTERM sent to the
   shim's process ID alone ends the shim and leaves `gh` running. The agent
   leftover reaper (spawn tag, Issue #4815) covers processes that outlive the
@@ -164,9 +165,9 @@ sequenceDiagram
   otherwise, report unverified live evidence honestly)" — evidence:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
   and R11 in `docs/THREAT-MODEL.md` ("Live verification against disposable
-  GitHub repositories was not done") — reviewer: partial — reason: the
-  reviewer said the fixture-only limit "is stated honestly", which is the
-  criterion's own fallback. No disposable repositories were available.
+  GitHub repositories was not done") — reviewer: partial — reason: the reviewer
+  said the fixture-only limit "is stated honestly", which is the criterion's own
+  fallback. No disposable repositories were available.
 - **met** — "Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations" — evidence:
@@ -196,8 +197,8 @@ sequenceDiagram
   human-supervised acceptance step" — evidence:
   `worker/deno/lib/gh_guard_shim.ts` (a small change with doc comments and
   tests, no new switch and no manual step) — reviewer: met
-- **met** — "handle expiration/401 with a bounded safe retry where
-  appropriate" — evidence:
+- **met** — "handle expiration/401 with a bounded safe retry where appropriate"
+  — evidence:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a gh call refused with 401 through the shim touches the rejected marker, and the 15-second check replaces the pair for the same agent well before the 5-minute probe (Issue #5879)`,
   `worker/deno/tests/agent_run_credential_rejected_marker_5879_test.ts::a rejected marker makes the credential probe at once, and a 401 replaces the pair well before the 5-minute probe (Issue #5879)`
   and
@@ -236,10 +237,10 @@ sequenceDiagram
   silently, and a code change owes a docs change. The reviewer's optional notes
   on the stale "`exec`" wording in `worker/deno/lib/gh_guard_shim.ts` and
   `worker/deno/lib/gh_guard_cli.ts`, and on the live-clock wording of two
-  manifest reasons, were fixed in this diff. Its other optional notes stand:
-  any non-zero `gh` exit (for example `gh pr checks` exiting 8) prompts a
-  capped probe; a signal that kills `gh` now returns 128+n from the shim; and
-  the stub's `issue view` branch still exits 0 on a failed request.
+  manifest reasons, were fixed in this diff. Its other optional notes stand: any
+  non-zero `gh` exit (for example `gh pr checks` exiting 8) prompts a capped
+  probe; a signal that kills `gh` now returns 128+n from the shim; and the
+  stub's `issue view` branch still exits 0 on a failed request.
 
 ## Test Plan
 
@@ -250,13 +251,15 @@ sequenceDiagram
   check. It also checks the pair rotates to `ghs_test_3`/`ghs_test_4` and the
   same agent PID's next `gh` call gets 201. Red against the base shim, green at
   the head.
-- Edited expectation in the same file, in the test `a revoked token is refused
-  at the transport until the probe replaces it, …`: `GH_COMMENT_EXIT=0` became
-  `GH_COMMENT_EXIT=1`. The old `0` came from the stub, not from the product.
-  The stub's `issue comment` branch now exits 1 on a failed request, as real
-  `gh` does. `GH_COMMENT=401` and the `api-write … write 401` line are kept, and
-  the test still fails without the probe's replacement (`settleOnPair` on
-  `ghs_test_3`/`ghs_test_4`). No assertion was removed.
+- Edited expectation in the same file, in the test
+  `a revoked token is refused
+  at the transport until the probe replaces it, …`:
+  `GH_COMMENT_EXIT=0` became `GH_COMMENT_EXIT=1`. The old `0` came from the
+  stub, not from the product. The stub's `issue comment` branch now exits 1 on a
+  failed request, as real `gh` does. `GH_COMMENT=401` and the
+  `api-write … write 401` line are kept, and the test still fails without the
+  probe's replacement (`settleOnPair` on `ghs_test_3`/`ghs_test_4`). No
+  assertion was removed.
 - Added to `worker/deno/tests/gh_guard_shim_test.ts`:
   - `gh-guard-shim - a gh call through the shim that fails (exit 1, as on HTTP 401) touches the rejected marker and keeps gh's exit status (Issue #5879)`.
     Red against the base shim, green at the head.
@@ -272,8 +275,10 @@ sequenceDiagram
 - `deno test -A` on `gh_guard_shim_test.ts`, `gh_guard_cli_test.ts`,
   `parallel_unsafe_test_manifest_test.ts` and
   `integration_test_manifest_test.ts`: 120 passed, 0 failed.
-- `./quality.sh < /dev/null` on `fbbe24f5c8`: `Result: PASSED (with skipped
-  checks)`. The skipped checks were config integration and checkov.
+- `./quality.sh < /dev/null` on `fbbe24f5c8`:
+  `Result: PASSED (with skipped
+  checks)`. The skipped checks were config
+  integration and checkov.
 
 Not checked:
 
