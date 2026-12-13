@@ -843,7 +843,7 @@ export function planDeployEnvironment(
           readsAll
             ? " A deploy job reads the whole secrets context (toJSON(secrets) or secrets[...]), so every repository- and organisation-level secret is listed: move only those the deploy jobs use."
             : ""
-        } Keep the old copy of any secret a non-deploy job or another repository still reads. Only the owner holds the values; the worker reads names only.`,
+        } First make sure each deploy job that reads them declares \`environment: ${DEPLOY_ENVIRONMENT_NAME}\`: an Environment secret is invisible to a job that names no Environment. Keep the old copy of any secret a non-deploy job or another repository still reads. Only the owner holds the values; the worker reads names only.`,
       },
     });
   }

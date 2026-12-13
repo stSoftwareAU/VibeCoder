@@ -3387,6 +3387,12 @@ Deno.test("planDeployEnvironment - a deploy job reading the whole secrets contex
   // non-deploy job or another repository still reads.
   assert(detail.includes("move only those the deploy jobs use"), detail);
   assert(detail.includes("Keep the old copy of any secret"), detail);
+  // Moving a secret before the job names the Environment would leave the
+  // deploy reading an empty value.
+  assert(
+    detail.includes("declares `environment: production`"),
+    detail,
+  );
 });
 
 Deno.test("planDeployEnvironment - no matching or unread secret lists plan no owner step (Issue #5860)", () => {
@@ -3631,6 +3637,43 @@ Deno.test("hardenRepo - a deploying repository gets the production environment p
   assertEquals(deploySteps(applied.results), ["PUT applied", "POST applied"]);
   assertEquals(live.canDeploy("main"), true);
   assertEquals(live.canDeploy("release/1"), false);
+});
+
+Deno.test("hardenRepo - a Deno Deploy repository gets the production environment planned and its organisation secret listed (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const fake = makeGh({
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/deploy.yml": `on:
+  push:
+    branches: [main]
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: deno deploy --prod
+        env:
+          DENO_DEPLOY_TOKEN: \${{ secrets.DENO_DEPLOY_TOKEN }}
+`,
+    }),
+    [`repos/${repo}/actions/organization-secrets?per_page=100`]: {
+      total_count: 2,
+      secrets: [{ name: "DENO_DEPLOY_TOKEN" }, { name: "CODECOV_TOKEN" }],
+    },
+  });
+  const report = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: fake.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(report.results), ["PUT planned", "POST planned"]);
+  const owner = report.results.find((r) =>
+    r.step.kind === "deploy-secret-migration"
+  );
+  assertEquals(owner?.status, "skipped");
+  assert(owner?.detail?.includes("organisation-level DENO_DEPLOY_TOKEN"));
+  assert(!owner?.detail?.includes("CODECOV_TOKEN"));
+  assertEquals(fake.writes, []);
 });
 
 Deno.test("hardenRepo - an existing environment open to all branches keeps its protection and then deploys from the default branch only (Issue #5860 review)", async () => {

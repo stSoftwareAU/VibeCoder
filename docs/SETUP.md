@@ -471,8 +471,11 @@ For each monitored repository, in order:
      that reads the whole secrets context (`toJSON(secrets)` or
      `secrets[...]`) can read any secret, so then every repository- and
      organisation-level secret is listed, and only those the deploy jobs use
-     should move. Only the owner holds the values: move each into the
-     `production` Environment (Settings, Environments, production), then
+     should move. Only the owner holds the values. First make sure each
+     deploy job that reads them declares `environment: production`, since a
+     job that names no Environment cannot see an Environment secret. Then
+     move each into the `production` Environment (Settings, Environments,
+     production), then
      delete the old repository or organisation copy, unless a non-deploy job
      or another repository still reads it. An unreadable Environment or
      secret list fails that repository's line;

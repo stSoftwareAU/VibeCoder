@@ -53,6 +53,10 @@ const DEPLOY_COMMANDS: readonly RegExp[] = [
   /\b(?:npm|pnpm|yarn)\s+publish\b/i,
   /\bcargo\s+publish\b/i,
   /\bdeno\s+publish\b/i,
+  // Case-sensitive: the CLI is lower-case, and prose names the product
+  // "Deno Deploy".
+  /\bdeno\s+deploy\b/,
+  /\bdeployctl\s+deploy\b/,
   /\bdocker\s+(?:image\s+)?push\b/i,
   /\bpodman\s+push\b/i,
   /\bgh\s+release\s+(?:create|upload)\b/i,
@@ -87,6 +91,7 @@ const DEPLOY_ACTIONS: ReadonlySet<string> = new Set([
   "jamesives/github-pages-deploy-action",
   "cloudflare/wrangler-action",
   "cloudflare/pages-action",
+  "denoland/deployctl",
   "aws-actions/amazon-ecs-deploy-task-definition",
   "aws-actions/aws-cloudformation-github-deploy",
   "azure/webapps-deploy",

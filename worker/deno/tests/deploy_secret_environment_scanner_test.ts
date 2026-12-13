@@ -692,6 +692,66 @@ jobs:
   });
 });
 
+/** A Deno Deploy job shaped like the fleet's GRQ-www `deploy.yml`. */
+const DENO_DEPLOY_WORKFLOW = `name: Deploy to Deno Deploy
+on:
+  push:
+    branches: [Develop]
+  workflow_dispatch:
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+      - run: deno check main.ts
+      - name: Deploy to Deno Deploy
+        if: \${{ vars.DENO_DEPLOY_APP != '' }}
+        env:
+          DENO_DEPLOY_TOKEN: \${{ secrets.DENO_DEPLOY_TOKEN }}
+        run: deno deploy --non-interactive --prod --org "$DENO_DEPLOY_ORG" --app "$DENO_DEPLOY_APP"
+`;
+
+Deno.test("scan - a Deno Deploy job is a deploy: flagged without an environment, its secret listed (Issue #5860)", () => {
+  const deploy = wf(".github/workflows/deploy.yml", DENO_DEPLOY_WORKFLOW);
+  assert(deploy.parsed !== null);
+  assertEquals(deployJobSecretNames([deploy]), {
+    deploys: true,
+    secretNames: ["DENO_DEPLOY_TOKEN"],
+    readsAllSecrets: false,
+  });
+  const findings = scan([deploy]);
+  assertEquals(findings.length, 1);
+  assertEquals(findings[0]!.items.map((i) => [i.kind, i.job, i.secrets]), [
+    ["job-without-environment", "deploy", ["DENO_DEPLOY_TOKEN"]],
+  ]);
+
+  // The other Deno Deploy forms: the deployctl CLI and its action.
+  assertEquals(
+    isDeployJob({ steps: [{ run: "deployctl deploy --prod main.ts" }] }),
+    true,
+  );
+  assertEquals(
+    isDeployJob({ steps: [{ uses: "denoland/deployctl@v1" }] }),
+    true,
+  );
+  // Look-alikes stay out.
+  assertEquals(
+    isDeployJob({ steps: [{ run: 'echo "see the deno deployment notes"' }] }),
+    false,
+  );
+  assertEquals(isDeployJob({ steps: [{ run: "deno check main.ts" }] }), false);
+  // The product name in an echo or a comment is prose, not the command.
+  assertEquals(
+    isDeployJob({ steps: [{ run: 'echo "Deployed to Deno Deploy"' }] }),
+    false,
+  );
+  assertEquals(
+    isDeployJob({ steps: [{ run: "# Deno Deploy needs the token\nnpm ci" }] }),
+    false,
+  );
+});
+
 Deno.test("scan - every workflow template starts compliant", () => {
   const files = WORKFLOW_SPECS
     .filter((spec) => !spec.dependabotConfig)
