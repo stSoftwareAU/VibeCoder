@@ -727,6 +727,11 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
     expect: null,
   },
   {
+    name: "IPV6_BRACKETED 120 colons inside brackets",
+    diff: diffOf(WF, [`      - run: f('[${"0:".repeat(120)}0]')`]),
+    expect: "is not a package host",
+  },
+  {
     name: "call-paren pre-pass 50,000 open parens inside a call",
     diff: diffOf(WF, [`      - run: f(${"(".repeat(N)}'evil.example'`]),
     expect: "the host `evil.example` is not a package host",
@@ -2001,7 +2006,7 @@ Deno.test("a decoy literal beside a URL that cannot be read still fails closed",
   );
 });
 
-Deno.test("a call literal with a trailing dot, a bare IPv6 host or a two-letter TLD fires; bare ::1 is loopback and silent", () => {
+Deno.test("a call literal with a trailing dot, a bare or bracketed IPv6 host or a two-letter TLD fires; bare ::1 and bracketed [::1] are loopback and silent", () => {
   expectFinding(
     diffOf(WF, ["      - run: f('evil.example.')"]),
     WF,
@@ -2014,7 +2019,22 @@ Deno.test("a call literal with a trailing dot, a bare IPv6 host or a two-letter 
     2,
     "the host `[2001:db8::1]` is not a package host",
   );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: python3 -c \"import socket; socket.create_connection(('[2001:db8::1]', 443))\"",
+    ]),
+    WF,
+    2,
+    "the host `[2001:db8::1]` is not a package host",
+  );
+  expectFinding(
+    diffOf(WF, ["      - run: node -e \"x('[2001:db8::1]:443')\""]),
+    WF,
+    2,
+    "the host `[2001:db8::1]` is not a package host",
+  );
   expectSilent(diffOf(WF, ["      - run: f('::1')"]));
+  expectSilent(diffOf(WF, ["      - run: f('[::1]')"]));
   for (const host of ["evil.pl", "x.sh", "x.md", "x.py", "x.rs", "x.so"]) {
     expectFinding(
       diffOf(WF, [`      - run: f('${host}')`]),
@@ -2057,8 +2077,9 @@ Deno.test("dotted call arguments: module specifiers are silent, host-shaped conf
       "      - run: python3 -c \"importlib.import_module('xml.etree')\"",
     ]),
   );
-  // Silent: a file name whose last label is a file extension of three letters.
+  // Silent: a file name whose last label is a file extension of three or more letters.
   expectSilent(diffOf(WF, ["      - run: python3 -c \"open('README.json')\""]));
+  expectSilent(diffOf(WF, ["      - run: python3 -c \"open('notes.txt')\""]));
   // Fires: the scan cannot tell a dotted config key from a host (fail closed).
   expectFinding(
     diffOf(WF, [

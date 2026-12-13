@@ -193,6 +193,8 @@ const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/;
 const HOST_TLD = /^[a-z]{2,63}$/;
 /** A bare IPv6 address as a quoted literal writes it: hex digits and colons. */
 const IPV6_BARE = /^[0-9a-f:]+$/;
+/** A bracketed IPv6 address as a URL writes it, with an optional port: `[::1]:443`. */
+const IPV6_BRACKETED = /^\[([0-9a-f:]+)\](?::\d{1,5})?$/;
 // A literal whose last label is one of these (three or more letters) is a file name; any two-letter last label is read as a host.
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "json",
@@ -612,12 +614,18 @@ function hostsIn(text: string): (string | null)[] {
  * The host a quoted literal (already lowercased) names, without its port, or
  * null when it is not a host: an IPv4 address, a bare IPv6 address (hex digits
  * and at least two colons, returned in brackets as a URL writes it, so `::1`
- * is `[::1]`, loopback), or a host name of two or more labels whose last label
- * is not a file extension. One trailing dot (the absolute form) is dropped.
+ * is `[::1]`, loopback), a bracketed IPv6 address (`[2001:db8::1]` or
+ * `[2001:db8::1]:443`, returned as `[2001:db8::1]`), or a host name of two or
+ * more labels whose last label is not a file extension. One trailing dot (the
+ * absolute form) is dropped.
  */
 function hostOfLiteral(literal: string): string | null {
   if (IPV6_BARE.test(literal) && literal.split(":").length > 2) {
     return `[${literal}]`;
+  }
+  const bracketed = IPV6_BRACKETED.exec(literal);
+  if (bracketed && bracketed[1]!.split(":").length > 2) {
+    return `[${bracketed[1]}]`;
   }
   let host = literal;
   const colon = host.lastIndexOf(":");
