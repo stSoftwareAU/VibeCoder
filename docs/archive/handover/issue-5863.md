@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-12T11:56:26Z — execute was parked at the host disk floor after 3276s;
-  0 uncommitted file(s) preserved; 4 commit(s) added to the branch
+- 2026-12-13T03:06:03Z — execute timed out after 3667s; 0 uncommitted file(s)
+  preserved; 2 commit(s) added to the branch
 - Branch: `issue-5863-agent-rules-and-audit-checks-from-the-hashicorp-ci`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,9 +18,8 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
-- WIP checkpoint: periodic agent progress snapshot
-- Mark the deliberate default-branch set for the branch-name check (Issue #5863)
-- Close the remaining #5863 detection gaps (Issue #5863)
+- Fleet review scan: read the real default branch and call-argument host
+  literals (Issue #5863)
 - WIP checkpoint: periodic agent progress snapshot
 
 The working tree was clean at the interruption — the work above is already
@@ -28,11 +27,11 @@ committed on this branch.
 
 ## What remains
 
-The run was interrupted after 3276s, so it never reported completion: whatever
+The run was interrupted after 3667s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5863-agent-rules-and-audit-checks-from-the-hashicorp-ci` against its
-base branch to see the 4 commit(s) and 0 preserved file(s) named above, continue
+base branch to see the 2 commit(s) and 0 preserved file(s) named above, continue
 from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -44,3 +43,10 @@ run that finishes without it fails at the gate however complete the code is.
 
 None were recorded. The run was stopped by the interruption named above, not by
 a blocker it reported.
+
+## Previous attempts
+
+Earlier runs on this issue were interrupted too:
+
+- 2026-12-12T11:56:26Z — execute was parked at the host disk floor after 3276s;
+  0 uncommitted file(s) preserved; 4 commit(s) added to the branch
