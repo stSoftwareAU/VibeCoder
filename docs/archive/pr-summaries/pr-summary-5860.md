@@ -20,17 +20,16 @@ repository. The text tells the owner to move only the secrets the deploy jobs
 use, and to keep any old copy that a non-deploy job or another repository still
 reads.
 
-A Deno Deploy step now counts as a deploy: `deno deploy`, `deployctl deploy`
-and the `denoland/deployctl` action. A read-only survey of the 16 fleet
-repositories found exactly one with a deploy job: `stSoftwareAU/GRQ-www`, whose
-`deploy.yml` runs `deno deploy --prod` with `secrets.DENO_DEPLOY_TOKEN`. It is
-dormant today: the step is skipped until `vars.DENO_DEPLOY_APP` is set. The
-classifier missed it, so hardening would never have created its Environment and
-check 42 would never have flagged the job. Hardening now plans `production`,
-deploying from `Develop` only, for that repository. The owner-step text now
-also says to make each deploy job declare `environment: production` before
-moving a secret into it, because a job that names no Environment cannot see
-that secret.
+A Deno Deploy step now counts as a deploy: `deno deploy`, `deployctl deploy` and
+the `denoland/deployctl` action. A read-only survey of the 16 fleet repositories
+found exactly one with a deploy job: `stSoftwareAU/GRQ-www`, whose `deploy.yml`
+runs `deno deploy --prod` with `secrets.DENO_DEPLOY_TOKEN`. It is dormant today:
+the step is skipped until `vars.DENO_DEPLOY_APP` is set. The classifier missed
+it, so hardening would never have created its Environment and check 42 would
+never have flagged the job. Hardening now plans `production`, deploying from
+`Develop` only, for that repository. The owner-step text now also says to make
+each deploy job declare `environment: production` before moving a secret into
+it, because a job that names no Environment cannot see that secret.
 
 The rest of #5860 was delivered by #5928: hardening, the owner-step listing, the
 template check, and the unfiltered-`push` rule. Writing the Environment needs
@@ -99,10 +98,10 @@ secret values is still the owner's step. Part of #5860.
   - A `hardenRepo` dry run (`apply: false`) at this head plans
     `deploy-environment` steps for GRQ-www alone: create `production` and allow
     `Develop` only.
-  - GRQ-www has no Environments, no repository-level secrets, and 6
-    organisation secrets, none of which is `DENO_DEPLOY_TOKEN`. So no owner-step
-    entry is planned: there is no repository- or organisation-level copy to
-    move. Its deploy step is skipped until `vars.DENO_DEPLOY_APP` is set.
+  - GRQ-www has no Environments, no repository-level secrets, and 6 organisation
+    secrets, none of which is `DENO_DEPLOY_TOKEN`. So no owner-step entry is
+    planned: there is no repository- or organisation-level copy to move. Its
+    deploy step is skipped until `vars.DENO_DEPLOY_APP` is set.
   - GRQ-www's deploy job names no `environment:`. Check 42 now files it; that
     workflow fix belongs in GRQ-www.
   - Nothing was written to any fleet repository.
@@ -178,8 +177,8 @@ routes all fail closed or are surfaced:
   `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - secrets at repository or organisation level are reported by name, case-insensitively, as one held owner step (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - a deploy job reading the whole secrets context lists every repository and organisation secret for the owner (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::applyRepoSettingsPlan - the owner step is reported and never sent, even under apply (Issue #5860)`,
-  and the fleet survey under Undiscoverable Facts — reviewer: met — reason:
-  the names-only list works per repository, and now reaches the fleet's one
+  and the fleet survey under Undiscoverable Facts — reviewer: met — reason: the
+  names-only list works per repository, and now reaches the fleet's one
   deploying repository (GRQ-www). Across the 16 fleet repositories there is no
   repository- or organisation-level deployment secret to move: GRQ-www's
   `DENO_DEPLOY_TOKEN` exists nowhere yet. So "met" rests on there being nothing
@@ -191,15 +190,14 @@ routes all fail closed or are surfaced:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - a Deno Deploy job is a deploy: flagged without an environment, its secret listed (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a Deno Deploy repository gets the production environment planned and its organisation secret listed (Issue #5860)`,
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a deploying repository gets the production environment planned, then written under apply (Issue #5860)`,
-  and the fleet survey under Undiscoverable Facts — reviewer: partial —
-  reason: external: GRQ-www is the only fleet repository with a deploy job
-  (dormant until `vars.DENO_DEPLOY_APP` is set). This
-  diff closes the worker-side gap that hid it (`deno deploy` was not a deploy
-  step), and a dry run now plans its `production` Environment, deploying from
-  `Develop` only. Writing it needs the owner's admin login (setup's
-  `repo-settings-harden` with apply); the fleet account has push, not admin.
-  "Secrets live only there" holds only because no deployment secret exists
-  anywhere yet.
+  and the fleet survey under Undiscoverable Facts — reviewer: partial — reason:
+  external: GRQ-www is the only fleet repository with a deploy job (dormant
+  until `vars.DENO_DEPLOY_APP` is set). This diff closes the worker-side gap
+  that hid it (`deno deploy` was not a deploy step), and a dry run now plans its
+  `production` Environment, deploying from `Develop` only. Writing it needs the
+  owner's admin login (setup's `repo-settings-harden` with apply); the fleet
+  account has push, not admin. "Secrets live only there" holds only because no
+  deployment secret exists anywhere yet.
 - **met** — The audit check fires on a fixture with a repo-level deploy secret
   and stays silent on the Environment form — evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - fires on a repo-level deploy secret without an environment`,
@@ -263,11 +261,11 @@ routes all fail closed or are surfaced:
   fails with `/i` restored)
 - **clean** — The reviewer checked these and found them compliant:
   - The Deno Deploy change (third review, over that change alone): Australian
-    English; outcome tests through `scan`, `deployJobSecretNames`,
-    `isDeployJob` and `hardenRepo`; both new tests red against the previous
-    scanner; each of the three new forms fails its own assertion when removed;
-    one shared `isDeployJob` for check 42 and hardening; no doc or prompt
-    enumerates the full command list.
+    English; outcome tests through `scan`, `deployJobSecretNames`, `isDeployJob`
+    and `hardenRepo`; both new tests red against the previous scanner; each of
+    the three new forms fails its own assertion when removed; one shared
+    `isDeployJob` for check 42 and hardening; no doc or prompt enumerates the
+    full command list.
   - The whole-secrets-context owner listing (second review, over that change
     alone): outcome tests through `planDeployEnvironment` and `hardenRepo`; the
     edited `deployJobSecretNames` equalities only add `readsAllSecrets`, and
@@ -344,16 +342,17 @@ routes all fail closed or are surfaced:
   here.
 
 - The owner-step text now asks for `environment: production` on the deploy job
-  before a secret moves. `planDeployEnvironment - a deploy job reading the
+  before a secret moves.
+  `planDeployEnvironment - a deploy job reading the
   whole secrets context lists every repository and organisation secret for the
-  owner (Issue #5860)` asserts it, and fails against the previous text.
-  `docs/SETUP.md` says the same.
+  owner (Issue #5860)`
+  asserts it, and fails against the previous text. `docs/SETUP.md` says the
+  same.
 
 Not done or not checked: no fleet repository has an Environment yet, so the
 `environments/{name}` and `deployment-branch-policies` response shapes for an
 existing Environment were not observed live. The fleet survey did read the
 workflow, environment-list and secret-list endpoints live. The owner's secret
-migration and the fleet-wide `--apply` stay external. The
-reviewers judged the branch before the `origin/main` merge. The merge's conflict
-resolution (imports and one doc sentence) was not re-reviewed. CI on the head
-was not observed.
+migration and the fleet-wide `--apply` stay external. The reviewers judged the
+branch before the `origin/main` merge. The merge's conflict resolution (imports
+and one doc sentence) was not re-reviewed. CI on the head was not observed.
