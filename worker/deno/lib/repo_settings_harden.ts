@@ -65,8 +65,9 @@
  *    branch (creating {@link COPILOT_RULESET_NAME} when none does), and
  *    `leave` — the default — plans nothing.
  *  - a deployment Environment (Issue #5860) — only on a repository whose
- *    default-branch workflows deploy (a publish or release job reading a
- *    non-`GITHUB_TOKEN` secret): the `production` Environment is created or
+ *    default-branch workflows deploy (any publish, release or deploy job,
+ *    including one that reads no secret beyond `GITHUB_TOKEN`): the
+ *    `production` Environment is created or
  *    restricted so its deployment-branch policy allows only the default
  *    branch, with no required reviewers and no wait timer. The secrets the
  *    deploy jobs read that still sit at repository or organisation level are

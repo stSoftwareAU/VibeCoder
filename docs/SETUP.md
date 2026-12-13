@@ -450,8 +450,9 @@ For each monitored repository, in order:
      report naming the upload conflict. Any other read error fails that
      repository's line;
    - a **`production` deployment Environment** (Issue #5860) on each
-     repository whose default-branch workflows deploy (a publish or release
-     job that reads a secret other than `GITHUB_TOKEN`). The Environment is
+     repository whose default-branch workflows deploy (any publish, release or
+     deploy job, including one that reads no secret beyond `GITHUB_TOKEN`, for
+     example one that authenticates with OIDC). The Environment is
      created, or restricted, so its deployment-branch policy allows only the
      default branch: a branch push such as a `probe-*` branch can then no
      longer read the Environment's secrets. No required reviewers and no wait
