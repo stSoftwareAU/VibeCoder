@@ -431,7 +431,7 @@ async function makeBareRepos(gitPath: string, root: string): Promise<void> {
  * same REST call with curl and the `GH_TOKEN` the shim handed it. Its
  * `auth git-credential` branch only leaves a marker: the shim answers git's
  * credential query itself, so the marker must never appear. Its `pr create`
- * branch mirrors gh's exit status (1 on a failed request, per
+ * and `issue comment` branches mirror gh's exit status (1 on a failed request, per
  * https://cli.github.com/manual/gh_help_exit-codes) and the flags it sends:
  * `-R`, `--head`, `--title`, `--body` and `--base`.
  */
@@ -464,7 +464,8 @@ async function makeStubGh(dir: string, base: string): Promise<string> {
       'case "$2" in',
       "  comment)",
       `    code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_TOKEN" -X POST --data '{"body":"agent"}' "$url/comments")`,
-      "    printf 'GH_COMMENT=%s\\n' \"$code\" ;;",
+      "    printf 'GH_COMMENT=%s\\n' \"$code\"",
+      '    case "$code" in 2??) exit 0 ;; *) exit 1 ;; esac ;;',
       "  view)",
       `    code=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: token $GH_TOKEN" "$url")`,
       "    printf 'GH_VIEW_OTHER=%s\\n' \"$code\" ;;",
@@ -480,7 +481,9 @@ async function makeStubGh(dir: string, base: string): Promise<string> {
  * The agent: one bash process that, for each line on stdin, clones its own and
  * the other repository, commits to and pushes both, comments on its own
  * repository's issue and views the other's, then prints `STEP-END`. It stays
- * alive between steps, so it is never restarted.
+ * alive between steps, so it is never restarted. A `gh-` step runs only the
+ * issue comment, with no git, so git's credential `erase` cannot be what
+ * reports a refused token.
  *
  * It runs the real git by absolute path, not the git guard wrapper the shim
  * installs, so a refused push is refused by the fixture's token check rather
@@ -494,6 +497,11 @@ const AGENT = [
   "while IFS= read -r step; do",
   '  d="$AGENT_WORK/$step"',
   '  mkdir -p "$d"',
+  '  case "$step" in gh-*)',
+  '    gh issue comment 1 -R "$OWN_REPO" --body "$step"; echo "GH_COMMENT_EXIT=$?"',
+  "    printf 'PID=%s\\nSTEP-END\\n' \"$$\"",
+  "    continue ;;",
+  "  esac",
   '  case "$step" in wf-*)',
   '    git clone -q "https://github.com/$OWN_REPO.git" "$d/own" || echo CLONE_OWN=fail',
   '    mkdir -p "$d/own/.github/workflows"',
@@ -661,6 +669,7 @@ async function startRun(
   other: string,
   extraDeps: Partial<RunCredentialDeps> = {},
   ceiling?: Readonly<Record<string, string>>,
+  wireRejectedMarker = false,
 ): Promise<Run> {
   const base = `${world.dir}/${name}`;
   for (const sub of ["", "/cred", "/home", "/work"]) {
@@ -718,6 +727,9 @@ async function startRun(
       allowedRepos: [own],
       tokenFile: cred.tokenFile,
       readTokenFile: cred.readTokenFile,
+      ...(wireRejectedMarker
+        ? { rejectedMarkerFile: cred.rejectedMarkerFile }
+        : {}),
       targetRepository: own,
       // Seams, so the host's environment and audit journal play no part and
       // the shim's directory sits inside this test's own temp directory.
@@ -1061,7 +1073,7 @@ Deno.test({
             "PUSH_OWN=fail",
             "PUSH_OTHER=fail",
             "GH_COMMENT=401",
-            "GH_COMMENT_EXIT=0",
+            "GH_COMMENT_EXIT=1",
             "GH_VIEW_OTHER=401",
             "GH_VIEW_OTHER_EXIT=0",
             `PID=${run.agent.pid}`,
@@ -1151,6 +1163,96 @@ Deno.test({
         assertStaleNeverSeen(fixture);
         assertEquals(await readOrUndefined(run.stubMarker), undefined);
         assertEquals(gh.minted.length, 6);
+        assert(
+          run.warnings.every((w) => !/ghs_test_\d/.test(w)),
+          "a warning carried token text",
+        );
+      } finally {
+        await run.close();
+      }
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "a gh call refused with 401 through the shim touches the rejected marker, and the 15-second check replaces the pair for the same agent well before the 5-minute probe (Issue #5879)",
+  permissions: PERMISSIONS,
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    await withWorld(async (world) => {
+      const { clock, fixture, gh } = world;
+      const run = await startRun(
+        world,
+        "run-a",
+        WIDGETS,
+        GADGETS,
+        { probe: (token) => probeInstallationToken(token, fixture.apiFetch) },
+        undefined,
+        true,
+      );
+      try {
+        await expectSucceededStep(world, run, "s1");
+        // Nothing has touched the marker yet.
+        assertEquals(
+          await readOrUndefined(run.cred.rejectedMarkerFile),
+          undefined,
+        );
+
+        gh.revoked.push("ghs_test_1");
+        const out = await run.agent.step("gh-1");
+        assertEquals(
+          out,
+          [
+            "GH_COMMENT=401",
+            "GH_COMMENT_EXIT=1",
+            `PID=${run.agent.pid}`,
+            "STEP-END",
+            "",
+          ].join("\n"),
+        );
+        // Only the shim's gh path could have written the marker in this step.
+        assert(
+          (await readOrUndefined(run.cred.rejectedMarkerFile)) !== undefined,
+          "the shim did not touch the rejected-token marker",
+        );
+        assertEquals(run.cred.currentToken(), "ghs_test_1");
+        assertEquals(gh.minted.length, 2);
+
+        // T+15 s: the marker check probes, and the probe's 401 replaces the pair.
+        clock.advance(15_000);
+        await settleOnPair(run.cred, "ghs_test_3", "ghs_test_4");
+        assertStringIncludes(
+          run.warnings.join("\n"),
+          "[AGENT_GH_TOKEN_REVOKED]",
+        );
+        assert(
+          fixture.log.some((e) =>
+            e.repo === "*" && e.token === "ghs_test_1" && e.status === 401
+          ),
+          "the probe never reached the fixture with the revoked token",
+        );
+        await settle(
+          async () =>
+            (await readOrUndefined(run.cred.rejectedMarkerFile)) === undefined,
+          "the marker was taken",
+        );
+
+        // The same, unrestarted agent now succeeds.
+        const again = await run.agent.step("gh-2");
+        assertEquals(
+          again,
+          [
+            "GH_COMMENT=201",
+            "GH_COMMENT_EXIT=0",
+            `PID=${run.agent.pid}`,
+            "STEP-END",
+            "",
+          ].join("\n"),
+        );
+        await expectSucceededStep(world, run, "s2");
+        assertStaleNeverSeen(fixture);
+        assertEquals(gh.minted.length, 4);
         assert(
           run.warnings.every((w) => !/ghs_test_\d/.test(w)),
           "a warning carried token text",

@@ -471,6 +471,26 @@ const ELAPSED_BOUND =
 export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
   new Map([
     [
+      "tests/claude_runner_guest_memory_floor_grace_5634_test.ts",
+      "Issue #5634: spawns a real agent stub subprocess and makes short " +
+      "real waits around a fake-clock 1 s guest-memory poll; under " +
+      "parallel load it crossed " +
+      "the unit budget (1.35s) in the pre-push gate beside parallel workers.",
+    ],
+    [
+      "tests/execute_phase_guest_memory_floor_4815_test.ts",
+      "Issue #4815: spawns a real git fixture and agent stub subprocess " +
+      "and makes short real waits around a fake-clock 1 s guest-memory " +
+      "poll to reach the floor stop; under parallel load it " +
+      "crossed the unit budget (1.02s) in the pre-push gate beside parallel workers.",
+    ],
+    [
+      "tests/standalone_turn_limit_3701_test.ts",
+      "Issue #3701: spawns a real `deno` subprocess per test to run the " +
+      "standalone entry point, so its cost is Deno start-up (4 tests, " +
+      "5.35s beside parallel workers in the pre-push gate).",
+    ],
+    [
       "tests/agent_run_credential_transport_5879_test.ts",
       "Issue #5879: a long-running bash agent drives real git over a child " +
       "`git http-backend` server and the gh shim across token rotations; each " +

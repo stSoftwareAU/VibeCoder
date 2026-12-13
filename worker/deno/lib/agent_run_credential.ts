@@ -25,9 +25,10 @@
  * are checked every 5 minutes with a read-only request, and a 401 triggers a
  * replacement through the same bounded retry; a refresh that then fails
  * removes the revoked token's file at once. When GitHub refuses a token git
- * was given, git's credential `erase` makes the shim touch `<dir>/gh-token-rejected`;
- * the worker looks for that marker every 15 seconds and, when it is there,
- * runs the same check at once, at most once per interval.
+ * was given, git's credential `erase` makes the shim touch
+ * `<dir>/gh-token-rejected`, as does a gh call that exits non-zero; the worker
+ * looks for that marker every 15 seconds and, when it is there, runs the same
+ * check at once, at most once per interval.
  *
  * Why: a token minted for the whole installation carries the App's full reach
  * on every repository the installation covers. A run confined to one
@@ -461,7 +462,10 @@ export class RunCredential {
   readonly tokenFile: string;
   /** Absolute path of the read-token file git's credential helper reads. */
   readonly readTokenFile: string;
-  /** Absolute path of the marker git's credential `erase` touches (Issue #5879). */
+  /**
+   * Absolute path of the marker touched by git's credential `erase` and by a gh
+   * call that exits non-zero (Issue #5879).
+   */
   readonly rejectedMarkerFile: string;
   readonly #repository: string;
   readonly #ceiling: Readonly<Record<string, string>>;
