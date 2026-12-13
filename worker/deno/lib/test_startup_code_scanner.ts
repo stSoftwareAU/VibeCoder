@@ -30,12 +30,15 @@
  *
  * Load time, not file text: Python `def` bodies and JS/TS function bodies that
  * are only declared are deferred until called, so a recognised read inside
- * one is not start-up code. A Python `class` body runs when the class
- * statement runs (at import), so it is scanned; a `def` nested in it is not.
- * In a JS/TS setup file a function is treated as never run when it is a
- * declaration, a method, a function or arrow assigned to a variable or
- * property, or the callback of `test` / `it` / `bench`, and nothing at load
- * time calls it by name. A function passed to any other call (`.then`,
+ * one is not start-up code. A `def` header (default arguments, annotations)
+ * runs at import, so it is scanned unless the def is nested in another def.
+ * A Python `class` body runs when the class statement runs (at import), so it
+ * is scanned; a `def` nested in it is not. In a JS/TS setup file a function is
+ * treated as never run when it is a declaration, a method, a function or arrow
+ * assigned to a variable or property, or the callback of `test` / `it` /
+ * `bench`, and nothing at load time names it (a call, a method call, or a
+ * reference other than a bare argument of `test` / `it` / `bench`, which only
+ * registers it). A function passed to any other call (`.then`,
  * `forEach`, `beforeAll`), called on the spot, exported as the default or as
  * `module.exports`, or named `setup` / `teardown` / `globalSetup` (a runner
  * entry point) runs at load and is scanned. A chain of calls that does not
@@ -425,6 +428,10 @@ function scanPython(content: string): TestStartupHit[] {
   const defIndents: number[] = [];
   let parenDepth = 0;
   let tripleDelimiter = "";
+  // A def header (`def f(a=...) -> T:`) runs where the def statement runs, so
+  // it is judged as code of the enclosing scope; only its body is deferred.
+  let inHeader = false;
+  let headerNested = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
     const trimmed = line.trim();
@@ -433,31 +440,44 @@ function scanPython(content: string): TestStartupHit[] {
       continue;
     }
     if (trimmed === "" || trimmed.startsWith("#")) continue;
-    const continuation = parenDepth > 0;
+    const continuation = parenDepth > 0 || inHeader;
     if (!continuation) {
       const indent = line.length - line.trimStart().length;
       while (
         defIndents.length > 0 &&
         (defIndents[defIndents.length - 1] ?? 0) >= indent
       ) defIndents.pop();
-      if (PY_DEF_HEADER.test(trimmed)) defIndents.push(indent);
+      if (PY_DEF_HEADER.test(trimmed)) {
+        headerNested = defIndents.length > 0;
+        defIndents.push(indent);
+        inHeader = true;
+      }
     }
+    const onHeader = inHeader;
     const { code, keep, openTriple } = maskPython(line);
-    for (const ch of code) {
+    // The judged text ends at the header's `:` (at bracket depth 0) when the
+    // header closes on this line; anything after it is the def's body.
+    let judged = code.length;
+    for (let c = 0; c < code.length; c++) {
+      const ch = code[c] ?? "";
       if (ch === "(" || ch === "[" || ch === "{") parenDepth++;
       else if (ch === ")" || ch === "]" || ch === "}") {
         parenDepth = Math.max(0, parenDepth - 1);
+      } else if (ch === ":" && inHeader && parenDepth === 0) {
+        inHeader = false;
+        judged = c + 1;
       }
     }
     if (openTriple) tripleDelimiter = openTriple;
-    if (defIndents.length > 0) continue;
+    if (onHeader ? headerNested : defIndents.length > 0) continue;
+    const scanned = code.slice(0, judged);
     let environment = false;
     let network = false;
     let start = 0;
-    while (start <= code.length) {
-      const semicolon = code.indexOf(";", start);
-      const end = semicolon < 0 ? code.length : semicolon;
-      const statement = code.slice(start, end);
+    while (start <= scanned.length) {
+      const semicolon = scanned.indexOf(";", start);
+      const end = semicolon < 0 ? scanned.length : semicolon;
+      const statement = scanned.slice(start, end);
       start = end + 1;
       if (PY_IMPORT.test(statement.trimStart())) continue;
       environment ||= PY_ENV.test(statement) || PY_ENV_BARE.test(statement);
@@ -521,15 +541,24 @@ const JS_ENTRY_NAMES: ReadonlySet<string> = new Set([
   "mochaGlobalTeardown",
 ]);
 const JS_RETURN_TYPE = /^\s*:\s*[\w$.<>[\]|&,\s]*$/;
-const JS_CALL_SITE = /([\w$]+)\s*\(/g;
+const JS_IDENTIFIER = /[\w$]+/g;
 
 interface JsFunction {
   /** Name the function is declared or assigned under, or "". */
   name: string;
+  /** Position of that name's declaration, or -1 when unnamed. */
+  declAt: number;
   /** Half-open body range in the joined source. */
   bodyStart: number;
   bodyEnd: number;
 }
+
+/** A name a function is bound to, with the position of that name token. */
+interface Binding {
+  name: string;
+  at: number;
+}
+const NO_BINDING: Binding = { name: "", at: -1 };
 
 /** The word ending at `end` (skipping whitespace before it), or "". */
 function wordBefore(
@@ -550,14 +579,25 @@ function prevSignificant(text: string, end: number): number {
   return e;
 }
 
+/** The callee name before the `(` at `open`, skipping `.skip` / `.only` style modifiers. */
+function calleeOf(text: string, open: number): string {
+  let at = open;
+  let w = wordBefore(text, at);
+  while (JS_CALLEE_MODIFIERS.has(w.word) && text[w.start - 1] === ".") {
+    at = w.start - 1;
+    w = wordBefore(text, at);
+  }
+  return w.word;
+}
+
 /**
  * Find function bodies that are declared but not run when the file loads: a
  * function declaration, a method, a function or arrow assigned to a variable
  * or property, and the function given to `test` / `it`. A function passed to
  * any other call (`.then(() => ...)`, `beforeAll(...)`, `forEach`), called on
- * the spot, called from load-time code by name, or a runner entry point
- * (`module.exports = ...`, `export default`, `setup`, `globalSetup`) runs at
- * load. Reads `masked` source (comments and strings blanked).
+ * the spot, named by load-time code (see `blankDeferred`), or a runner entry
+ * point (`module.exports = ...`, `export default`, `setup`, `globalSetup`)
+ * runs at load. Reads `masked` source (comments and strings blanked).
  */
 function deferredFunctions(masked: string): JsFunction[] {
   const found: JsFunction[] = [];
@@ -580,13 +620,7 @@ function deferredFunctions(masked: string): JsFunction[] {
   const enclosingCallee = (): string => {
     const base = braces[braces.length - 1]?.parenBase ?? 0;
     if (parens.length <= base) return "";
-    let at = parens[parens.length - 1] ?? 0;
-    let w = wordBefore(masked, at);
-    while (JS_CALLEE_MODIFIERS.has(w.word) && masked[w.start - 1] === ".") {
-      at = w.start - 1;
-      w = wordBefore(masked, at);
-    }
-    return w.word;
+    return calleeOf(masked, parens[parens.length - 1] ?? 0);
   };
 
   /** Whether a function with this head runs only when called later. */
@@ -611,14 +645,18 @@ function deferredFunctions(masked: string): JsFunction[] {
     return word === "export";
   };
 
-  /** The binding a function expression is assigned to (`f = async ...`). */
-  const assignedName = (headStart: number): string => {
+  /** The name a function expression is bound to (`f = async ...`, `k: ...`). */
+  const assignedName = (headStart: number): Binding => {
     let q = prevSignificant(masked, headStart);
     const async = wordBefore(masked, q + 1);
     if (async.word === "async") q = prevSignificant(masked, async.start);
-    return masked[q] === "=" && masked[q + 1] !== ">"
-      ? wordBefore(masked, q).word
-      : "";
+    const bound = (masked[q] === "=" && masked[q + 1] !== ">") ||
+      masked[q] === ":";
+    if (!bound) return NO_BINDING;
+    const target = wordBefore(masked, q);
+    return target.word === ""
+      ? NO_BINDING
+      : { name: target.word, at: target.start };
   };
 
   for (let i = 0; i < masked.length; i++) {
@@ -648,21 +686,26 @@ function deferredFunctions(masked: string): JsFunction[] {
         } else if (depth === 0 && (c === ";" || c === "," || c === "\n")) break;
       }
       exprArrowEnd = e;
-      const name = assignedName(head);
-      if (isDeferred(head, name)) {
-        found.push({ name, bodyStart: b, bodyEnd: e });
+      const bound = assignedName(head);
+      if (isDeferred(head, bound.name)) {
+        found.push({
+          name: bound.name,
+          declAt: bound.at,
+          bodyStart: b,
+          bodyEnd: e,
+        });
       }
       i++;
     } else if (ch === "{") {
       let fn: JsFunction | null = null;
       const q = prevSignificant(masked, i);
       let head = -1;
-      let name = "";
+      let bound: Binding = NO_BINDING;
       let method = false;
       if (masked[q] === ">" && masked[q - 1] === "=") {
         const open = headParen(q - 1);
         head = open >= 0 ? open : wordBefore(masked, q - 1).start;
-        name = assignedName(head);
+        bound = assignedName(head);
       } else {
         const open = headParen(i);
         if (open >= 0) {
@@ -670,23 +713,30 @@ function deferredFunctions(masked: string): JsFunction[] {
           const before = wordBefore(masked, w.start);
           if (w.word === "function") {
             head = w.start;
-            name = assignedName(head);
+            bound = assignedName(head);
           } else if (before.word === "function" && w.word !== "") {
             // A named expression's own name is in scope only inside it, so
-            // load-time code calls it by the binding it is assigned to.
+            // load-time code names it by the binding it is assigned to.
             head = before.start;
-            name = assignedName(head) || w.word;
+            bound = assignedName(head);
+            if (bound.name === "") bound = { name: w.word, at: w.start };
           } else if (w.word !== "" && !JS_CONTROL_WORDS.has(w.word)) {
             head = w.start;
-            name = w.word;
+            bound = { name: w.word, at: w.start };
             method = true;
           }
         }
       }
-      if (head >= 0 && (method || isDeferred(head, name))) {
-        if (!method || !JS_ENTRY_NAMES.has(name)) {
-          // A method is reached as `obj.name()`, never by a bare name.
-          fn = { name: method ? "" : name, bodyStart: i, bodyEnd: -1 };
+      if (head >= 0 && (method || isDeferred(head, bound.name))) {
+        if (!method || !JS_ENTRY_NAMES.has(bound.name)) {
+          // A method is reached as `obj.name()` or by reference, so it is
+          // named like a function.
+          fn = {
+            name: bound.name,
+            declAt: bound.at,
+            bodyStart: i,
+            bodyEnd: -1,
+          };
         }
       }
       braces.push({ fn, parenBase: parens.length });
@@ -713,19 +763,38 @@ const MAX_DEFERRAL_ROUNDS = 8;
 /**
  * The masked views with the bodies of never-run functions blanked (newlines
  * kept), so the load-time checks see only code that executes when the file
- * loads. A named function called from load-time code runs, so its body stays;
- * the rule is applied again until it settles. A hostile chain that does not
- * settle within the bound keeps every body (fails closed).
+ * loads. A named function that load-time code names anywhere (a call, a
+ * method call, or a reference) other than its own declaration runs, so its
+ * body stays, except that a bare argument of `test` / `it` / `bench` (with
+ * their modifiers) only registers the function and is not a mention; the rule
+ * is applied again until it settles. A hostile chain that
+ * does not settle within the bound keeps every body (fails closed).
  */
 function blankDeferred(views: MaskedLines): MaskedLines {
   const code = views.code.join("\n");
   let deferred = deferredFunctions(code);
   const sites: { name: string; at: number }[] = [];
-  for (const m of code.matchAll(JS_CALL_SITE)) {
+  // Open-paren stack, advanced to each identifier, to find its enclosing call.
+  const open: number[] = [];
+  let scanned = 0;
+  for (const m of code.matchAll(JS_IDENTIFIER)) {
     const at = m.index ?? 0;
-    if (code[at - 1] === ".") continue;
+    for (; scanned < at; scanned++) {
+      if (code[scanned] === "(") open.push(scanned);
+      else if (code[scanned] === ")") open.pop();
+    }
     if (wordBefore(code, at).word === "function") continue;
-    sites.push({ name: m[1] as string, at });
+    // A bare argument of `test` / `it` / `bench` is registered, not run.
+    const before = code[prevSignificant(code, at)];
+    let after = at + m[0].length;
+    while (/\s/.test(code[after] ?? "")) after++;
+    const bare = (before === "(" || before === ",") &&
+      (code[after] === "," || code[after] === ")");
+    const callee = open.length > 0
+      ? calleeOf(code, open[open.length - 1] ?? 0)
+      : "";
+    if (bare && JS_TEST_CALLEES.has(callee)) continue;
+    sites.push({ name: m[0], at });
   }
   const markOf = (fns: JsFunction[]): Int32Array => {
     const mark = new Int32Array(code.length + 1);
@@ -742,10 +811,21 @@ function blankDeferred(views: MaskedLines): MaskedLines {
   };
   for (let round = 0;; round++) {
     const mark = markOf(deferred);
-    const called = new Set(
-      sites.filter((s) => (mark[s.at] ?? 0) === 0).map((s) => s.name),
-    );
-    const next = deferred.filter((f) => f.name === "" || !called.has(f.name));
+    // Positions of each name that load-time code (outside every deferred body)
+    // mentions.
+    const named = new Map<string, number[]>();
+    for (const s of sites) {
+      if ((mark[s.at] ?? 0) !== 0) continue;
+      const at = named.get(s.name);
+      if (at) at.push(s.at);
+      else named.set(s.name, [s.at]);
+    }
+    // Kept deferred only when the sole mention is its own declaration.
+    const next = deferred.filter((f) => {
+      if (f.name === "") return true;
+      const at = named.get(f.name);
+      return at === undefined || (at.length === 1 && at[0] === f.declAt);
+    });
     if (next.length === deferred.length) break;
     if (round >= MAX_DEFERRAL_ROUNDS) {
       deferred = [];
