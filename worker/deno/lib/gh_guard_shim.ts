@@ -191,7 +191,8 @@ export interface GhGuardShimOptions {
   targetRepository?: string;
   /**
    * The run's "token rejected" marker file (Issue #5879). Passed through to
-   * {@link renderGhShimScript}; absent, git's `erase` touches nothing.
+   * {@link renderGhShimScript}; absent, neither git's `erase` nor a failed gh
+   * call touches anything.
    */
   rejectedMarkerFile?: string;
   /** Override the guard module path (test seam). */
@@ -343,8 +344,10 @@ export function renderGhShimScript(opts: {
   /**
    * Absolute path of the run's "token rejected" marker (Issue #5879). With the
    * token pair provisioned, git's `erase` (sent when GitHub refuses the
-   * credential the helper supplied) touches it, so the worker checks the held
-   * tokens at once instead of at the next probe. Absent, `erase` does nothing.
+   * credential the helper supplied) and a gh call that exits non-zero (gh exits
+   * 1 on a 401) touch it, so the worker checks the held tokens at once instead
+   * of at the next probe. Absent, `erase` does nothing and a failed gh call is
+   * run with `exec` as before.
    */
   rejectedMarkerFile?: string;
   /**
@@ -468,6 +471,17 @@ unset RUN_GH_TOKEN
     : `{ : > ${
       shellQuote(opts.rejectedMarkerFile)
     }; } 2>/dev/null || true; exit 0`;
+  // Issue #5879 — a failed gh call touches the marker too, because gh exits 1
+  // on a 401 like any other failure; the worker's probe, not this failure,
+  // decides whether to mint. The call itself is not retried.
+  const runRealGh = opts.rejectedMarkerFile === undefined
+    ? `exec ${shellQuote(opts.realGhPath)} \${GH_ARGS[@]+"\${GH_ARGS[@]}"}`
+    : `${shellQuote(opts.realGhPath)} \${GH_ARGS[@]+"\${GH_ARGS[@]}"}
+    gh_status=$?
+    if [ "$gh_status" -ne 0 ]; then { : > ${
+      shellQuote(opts.rejectedMarkerFile)
+    }; } 2>/dev/null || true; fi
+    exit "$gh_status"`;
   const gitCredentialBlock = opts.tokenFile === undefined ||
       opts.readTokenFile === undefined || opts.targetRepository === undefined
     ? ""
@@ -577,7 +591,7 @@ if [ "$status" -eq 0 ] && [ "$verdict" = "${ALLOW_MARKER}" ]; then
   # Redaction never adds or drops an argument, so a different count means the
   # rewrite is not the command the guard judged.
   if [ "\${#GH_ARGS[@]}" -eq "$#" ]; then
-    exec ${shellQuote(opts.realGhPath)} \${GH_ARGS[@]+"\${GH_ARGS[@]}"}
+    ${runRealGh}
   fi
   printf '%s\\n' "[SECURITY] [GH_GUARD_ERROR] the guard returned \${#GH_ARGS[@]} arguments for a $# argument command — refusing to run it." >&2
   exit 126
@@ -846,7 +860,8 @@ export async function installGhGuardShim(
  *   per path: the write token for the run's target repository, the read
  *   token for every other repository.
  * @param rejectedMarkerFile - Absolute path of the run's "token rejected"
- *   marker (Issue #5879), touched by git's credential `erase`.
+ *   marker (Issue #5879), touched by git's credential `erase` and by a gh call
+ *   that exits non-zero.
  * @returns The install outcome — the caller must refuse to spawn the agent on
  *   a `blocked` verdict (Issue #3869).
  */

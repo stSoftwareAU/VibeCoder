@@ -287,13 +287,16 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   configured GitHub App, a process that calls the real `gh` binary by absolute
   path with the stale environment token is not refreshed; it fails once that
   token expires rather than widening. On that run, a revoked token is found
-  by the 5-minute check, or sooner when git reports it: git's credential
-  `erase` makes the shim touch `gh-token-rejected` in the run's directory, and
-  the worker checks for that marker every 15 seconds and probes at once when
-  it is there. Only the probe's 401 mints replacements, through the bounded
-  retries; an agent that touches the marker itself can cost up to two
-  read-only probe calls every 15 seconds against the installation's rate
-  limit. A `gh` call sends no `erase`, so on its own it waits for the
+  by the 5-minute check, or sooner when git or a `gh` call through the shim
+  reports it: git's credential `erase`, and a `gh` call through the shim that
+  exits non-zero (gh exits 1 on a 401, as on other failures; the shim does not
+  read its output), make the shim touch `gh-token-rejected` in the run's
+  directory, and the worker checks for that marker every 15 seconds and probes
+  at once when it is there. Only the probe's 401 mints replacements, through the
+  bounded retries; any failing `gh` call through the shim can prompt a probe, as
+  can an agent that touches the marker itself, at a cost of up to two read-only
+  probe calls every 15 seconds against the installation's rate limit. A call to
+  the real `gh` binary by absolute path touches nothing and waits for the
   5-minute check. The agent's failed call is not retried, because re-running
   it could repeat a write. Live
   verification against disposable GitHub repositories has not been done; the
