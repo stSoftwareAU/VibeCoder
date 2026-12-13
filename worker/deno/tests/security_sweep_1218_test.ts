@@ -69,6 +69,11 @@ Deno.test("prManagerCommand - finalise-pr refuses an ungated direct merge onto t
       return Promise.resolve(ok("main\n"));
     }
     if (joined.includes("rules/branches/")) {
+      // Issue #5693: the strictness read gets "true" so the base keeps
+      // native auto-merge; the type list answers the protection read.
+      if (joined.includes("strict_required_status_checks_policy")) {
+        return Promise.resolve(ok("true\n"));
+      }
       return Promise.resolve(ok("required_status_checks\n"));
     }
     if (joined.includes("--jq .default_branch")) {
