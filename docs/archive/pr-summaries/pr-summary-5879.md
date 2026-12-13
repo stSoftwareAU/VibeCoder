@@ -17,17 +17,15 @@ gave no signal, so a revoked per-run token waited for the 5-minute check.
   still uses `exec`, as before.
 - **Docs.** `docs/THREAT-MODEL.md` R11, `docs/CONTAINMENT.md` and `SECURITY.md`
   no longer say a `gh` call waits for the 5-minute check. They say an allowed
-  `gh` call that fails touches the marker, and they give its probe cost. The
-  doc comments in `gh_guard_shim.ts` and `agent_run_credential.ts` say the
-  same.
+  `gh` call that fails touches the marker, and they give its probe cost. The doc
+  comments in `gh_guard_shim.ts` and `agent_run_credential.ts` say the same.
 - **Unit gate.** `worker/deno/lib/parallel_unsafe_test_manifest.ts` moves three
   real-clock suites to the serial pass, because they crossed the unit time
-  budget in the worker's pre-push gate (see Acceptance Criteria,
-  `unrequested`).
+  budget in the worker's pre-push gate (see Acceptance Criteria, `unrequested`).
 
 Earlier increments for this issue are already merged. The agent still runs as
-the worker's uid, and the default-branch rule is applied by an operator, so
-this PR is Part of #5879.
+the worker's uid, and the default-branch rule is applied by an operator, so this
+PR is Part of #5879.
 
 ## Spec
 
@@ -36,9 +34,9 @@ this PR is Part of #5879.
 - `gh` uses one exit code (1) for a 401 and for most other failures. The
   observed outputs were `gh: Bad credentials (HTTP 401)` for `gh api` and
   `HTTP 401: Bad credentials (https://api.github.com/graphql)` for
-  `gh issue view`. So the shim treats any non-zero exit as a hint, and the
-  probe decides. Capturing stderr would mean piping an interactive tool's
-  output through the security wrapper.
+  `gh issue view`. So the shim treats any non-zero exit as a hint, and the probe
+  decides. Capturing stderr would mean piping an interactive tool's output
+  through the security wrapper.
 
 ### Essential Design Decisions
 
@@ -58,11 +56,11 @@ this PR is Part of #5879.
 - Intent revalidation, first line of the record: "Intent revalidation:
   unverified — reviewed main@9e425f9ae6d4 — since 2026-12-09T07:07:21Z (issue
   opened) — NOT verified: `hosts.yml` is named without a directory and is not a
-  file at the root of main, so it was not checked". Classification:
-  **partially superseded**. PRs #5933, #5937 and #5938 already deliver most of
-  the issue. This run implements the remaining part named in the previous
-  summary's 401 limit. The worker's check was unverified, and `hosts.yml` lives
-  under `GH_CONFIG_DIR`, so this run did not check it either.
+  file at the root of main, so it was not checked". Classification: **partially
+  superseded**. PRs #5933, #5937 and #5938 already deliver most of the issue.
+  This run implements the remaining part named in the previous summary's 401
+  limit. The worker's check was unverified, and `hosts.yml` lives under
+  `GH_CONFIG_DIR`, so this run did not check it either.
 - The exit code 1 on a 401 was observed with real `gh` and a synthetic invalid
   token, against `api.github.com`.
 
@@ -87,16 +85,17 @@ sequenceDiagram
 
 - **Security-fix regression test:**
   `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - a gh call through the shim that fails (exit 1, as on HTTP 401) touches the rejected marker and keeps gh's exit status (Issue #5879)`.
-  It was run against the base shim (`git show HEAD:worker/deno/lib/gh_guard_shim.ts`
-  in place, before the commit) and failed with
+  It was run against the base shim
+  (`git show HEAD:worker/deno/lib/gh_guard_shim.ts` in place, before the commit)
+  and failed with
   `AssertionError: Values are not equal: the marker must appear`. It passes at
   the head.
 - **Original trigger closed:** at the base, a refused `gh` call ran through
   `exec`, so nothing could touch the marker. At the head, every call the guard
-  allows runs the real `gh` as a child, and any non-zero exit touches the
-  marker before the shim exits. One route bypasses the shim: a call to the real
-  `gh` by absolute path. It is documented in R11 and is not a widening, because
-  that call carries only the stale environment token.
+  allows runs the real `gh` as a child, and any non-zero exit touches the marker
+  before the shim exits. One route bypasses the shim: a call to the real `gh` by
+  absolute path. It is documented in R11 and is not a widening, because that
+  call carries only the stale environment token.
 - Remaining risk: the shim is now the parent of `gh`. A SIGTERM sent to the
   shim's process ID alone ends the shim and leaves `gh` running. The agent
   leftover reaper (spawn tag, Issue #4815) covers processes that outlive the
@@ -149,9 +148,9 @@ sequenceDiagram
   — reviewer: met
 - **partial** — "Existing supported container runtimes and providers continue to
   function" — evidence: `worker/deno/tests/credential_isolation_5849_test.ts` —
-  reviewer: partial — reason: external: no container runtime (docker or
-  podman) is installed on this host. Only the launch plan is checked for each
-  runtime and provider. A host with each runtime must run one agent launch.
+  reviewer: partial — reason: external: no container runtime (docker or podman)
+  is installed on this host. Only the launch plan is checked for each runtime
+  and provider. A host with each runtime must run one agent launch.
 - **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
   measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
   R11, `docs/CONTAINMENT.md` and `SECURITY.md` — reviewer: met
@@ -193,13 +192,13 @@ sequenceDiagram
 - **clean** — named tests exist; the fake `gh` returns the status each test
   sets; no workflow change. Review-enforced rules checked: dummy and "how"
   tests, a test must be able to fail on the wrong input, every outcome of a
-  branch you add needs a test, a new test must go red without its change, a
-  code change owes a docs change, and check where you insert. Also checked:
-  temp directories are per test, the shell uses bash 3.2 builtins only, and
-  the text is in Australian English. No existing test expectation was edited.
-  The reviewer's optional notes were the manifest entries, the marker write
-  that discards its own error (it copies the `erase` path), and the
-  synthetic `REFUSED_STDERR` text, which is only checked for passing through.
+  branch you add needs a test, a new test must go red without its change, a code
+  change owes a docs change, and check where you insert. Also checked: temp
+  directories are per test, the shell uses bash 3.2 builtins only, and the text
+  is in Australian English. No existing test expectation was edited. The
+  reviewer's optional notes were the manifest entries, the marker write that
+  discards its own error (it copies the `erase` path), and the synthetic
+  `REFUSED_STDERR` text, which is only checked for passing through.
 
 ## Test Plan
 
@@ -215,11 +214,13 @@ sequenceDiagram
   the serial pass; their assertions are unchanged.
 - `deno test -A tests/gh_guard_shim_test.ts tests/agent_run_credential_rejected_marker_5879_test.ts`
   from `worker/deno`: 59 passed, 0 failed.
-- Docs tests (`containment_docs`, `threat_model_docs`, `doc_prose_claims`,
-  the three `5879` docs tests and `system_behaviour_claims_3072`): 47 passed,
-  0 failed.
-- `./quality.sh < /dev/null` on the final code: `Result: PASSED (with skipped
-  checks)`. The skipped checks were config integration and checkov.
+- Docs tests (`containment_docs`, `threat_model_docs`, `doc_prose_claims`, the
+  three `5879` docs tests and `system_behaviour_claims_3072`): 47 passed, 0
+  failed.
+- `./quality.sh < /dev/null` on the final code:
+  `Result: PASSED (with skipped
+  checks)`. The skipped checks were config
+  integration and checkov.
 
 Not checked:
 
