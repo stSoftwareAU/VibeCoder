@@ -62,13 +62,18 @@ still the owner's step. Part of #5860.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@6e12a2379f33 — since
-  2026-12-08T08:31:10Z (issue opened) — 7 overlapping, 0 cited by an owner, 1
+- Intent revalidation: review — reviewed main@cd2fe2d08d36 — since
+  2026-12-08T08:31:10Z (issue opened) — 8 overlapping, 0 cited by an owner, 1
   delivered by this issue — INCOMPLETE: `repo_settings_harden.ts` is named
   without a directory. Classification: **partially superseded**.
   - #5928 (`main@6e12a2379f33`) delivered Scope 1, 3 and 4 and most of Scope 2.
   - The seven #5717 commits only change dependency-audit workflows in
     `workflow_definitions.ts`, and add no deploy job.
+  - #5930 (`main@a3b4dd95e26f`) changes check 27 (secret exfiltration) in the
+    prompt and adds its pre-filer, not check 42. It is merged into this branch
+    (`bc4c1b18b6`). The two conflicts were the template's imports and the audit
+    doc's pre-filer order. The deploy pre-filer now runs after the
+    secret-exfiltration pre-filer, and the doc says so.
   - The file that was not checked is `worker/deno/lib/repo_settings_harden.ts`.
     I read it at the head; this PR changes only its Environment read and
     predicates.
@@ -271,12 +276,14 @@ routes all fail closed or are surfaced:
     were red before the fix: no owner step was planned.
 - `deployJobSecretNames` equalities now include `readsAllSecrets`. A
   `secrets[inputs.name]` case was added, which asserts `true`.
-- Targeted runs of the four test files above: 274 passed, 0 failed.
-- `./quality.sh < /dev/null` passed on the code commit before the
-  whole-secrets-context change, with skipped checks: config integration and
-  checkov were skipped because their tools are not installed here. For that
-  change, `deno check`, `deno lint`, `deno fmt --check` and markdownlint were
-  run on the changed files. The worker re-runs the full gate on the head.
+- After the `origin/main` merge (`bc4c1b18b6`), targeted runs of the four test
+  files above gave 277 passed, 0 failed.
+- `./quality.sh < /dev/null` passed on `bc4c1b18b6`, with skipped checks:
+  config integration and checkov were skipped because their tools are not
+  installed here.
 
 Not done or not checked: the GitHub API responses were not observed live, and
-the owner's secret migration and fleet-wide `--apply` stay external.
+the owner's secret migration and fleet-wide `--apply` stay external. The
+reviewers judged the branch before the `origin/main` merge. The merge's conflict
+resolution (imports and one doc sentence) was not re-reviewed. CI on the head
+was not observed.
