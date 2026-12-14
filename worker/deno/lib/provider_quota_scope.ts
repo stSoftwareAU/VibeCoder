@@ -91,6 +91,8 @@ export async function isHostRateLimitPauseActive(
   options: {
     /** Which credential label this run holds for a provider (Issue #2002). */
     heldCredentialLabel?: (providerId: string) => string | undefined;
+    /** The operator's configured metered fallback ids (Issue #5952). */
+    meteredFallbackIds?: readonly string[];
     /** Override the router for deterministic tests. */
     refreshRouting?: typeof refreshAutomaticProviderRouting;
     /** Where the one-line "not pausing" explanation goes. */
@@ -116,6 +118,9 @@ export async function isHostRateLimitPauseActive(
         enabledProviderIds,
         ...(signal && !githubBlocked ? { signal } : {}),
         ...(nowFn ? { now: nowFn() * 1000 } : {}),
+        ...(options.meteredFallbackIds !== undefined
+          ? { meteredFallbackIds: options.meteredFallbackIds }
+          : {}),
       });
     if (githubBlocked) return true;
     if (automatic.automatic) return automatic.shouldPause;

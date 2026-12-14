@@ -195,3 +195,59 @@ Deno.test("auto selector retains measured capacity without a reset and ignores e
   assertEquals(selected.winner?.provider, "codex");
   assertEquals(selected.winner?.score, 70);
 });
+
+Deno.test("auto selector admits the configured metered fallback as the last resort when every subscription is exhausted (Issue #5952)", () => {
+  const selected = selectAutomaticProvider([
+    status("claude", { availability: "exhausted" }),
+    status("codex", { availability: "unavailable" }),
+    status("deepseek", { billingMode: "metered" }),
+  ], { now: NOW, meteredFallbackIds: ["deepseek"] });
+
+  assertEquals(selected.winner?.provider, "deepseek");
+  assertEquals(selected.winner?.band, "metered-fallback");
+  assertEquals(selected.winner?.excluded, null);
+  assertEquals(selected.reason, "metered-fallback");
+});
+
+Deno.test("auto selector never lets the metered fallback win while a subscription is eligible (Issue #5952)", () => {
+  const selected = selectAutomaticProvider([
+    status("claude", {
+      windows: [{
+        id: "weekly",
+        remainingPercent: 12,
+        resetsAt: NOW + 3_600_000,
+      }],
+    }),
+    status("deepseek", { billingMode: "metered" }),
+  ], { now: NOW, meteredFallbackIds: ["deepseek"] });
+
+  assertEquals(selected.winner?.provider, "claude");
+  assertEquals(selected.reason, "fresh-known-capacity");
+});
+
+Deno.test("auto selector parks when no metered fallback is configured, as before (Issue #5952)", () => {
+  const selected = selectAutomaticProvider([
+    status("claude", { availability: "exhausted" }),
+    status("deepseek", { billingMode: "metered" }),
+  ], { now: NOW });
+
+  assertEquals(selected.winner, null);
+  assertEquals(selected.reason, "no-eligible-fixed-subscription");
+  assertEquals(
+    selected.ranked.find((c) => c.provider === "deepseek")?.excluded,
+    "metered-billing",
+  );
+});
+
+Deno.test("auto selector does not admit a metered provider outside the configured fallback (Issue #5952)", () => {
+  const selected = selectAutomaticProvider([
+    status("claude", { availability: "exhausted" }),
+    status("deepseek", { billingMode: "metered" }),
+  ], { now: NOW, meteredFallbackIds: ["other-metered"] });
+
+  assertEquals(selected.winner, null);
+  assertEquals(
+    selected.ranked.find((c) => c.provider === "deepseek")?.excluded,
+    "metered-billing",
+  );
+});
