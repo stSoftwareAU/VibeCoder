@@ -157,6 +157,25 @@ function candidateView(
       status,
     };
   }
+  // Issue #5954: the subscription resolver has no metered adapter, so a
+  // metered provider such as DeepSeek reports `billing-unknown`, not
+  // `metered`. The operator naming it in the fallback list is the billing
+  // declaration: admit it as the last resort whenever its billing is not
+  // proven fixed-subscription, and never treat it as a subscription.
+  if (
+    options.meteredFallbackIds.includes(status.provider) &&
+    status.billingMode !== "fixed-subscription"
+  ) {
+    return {
+      provider: status.provider,
+      credentialLabel: status.credentialLabel,
+      band: "metered-fallback",
+      score: null,
+      earliestResetAt,
+      excluded: null,
+      status,
+    };
+  }
   if (status.billingMode !== "fixed-subscription") {
     return {
       provider: status.provider,
