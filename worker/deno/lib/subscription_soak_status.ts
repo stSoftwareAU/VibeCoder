@@ -224,13 +224,21 @@ export function buildSubscriptionSoakStatus(
   const winner = options.selection.winner;
   const meteredCandidateWon = winner !== null &&
     winner.status.billingMode === "metered";
+  // The operator's configured metered fallback (Issue #5952) is an explicit
+  // opt-in, so a winner from that band is accepted and reported — pay per
+  // call last, never silent — instead of reading as a guard failure.
+  const optedInMeteredFallback = meteredCandidateWon &&
+    winner?.band === "metered-fallback";
   const unknownBillingCandidateWon = winner !== null &&
     winner.status.billingMode === "unknown";
   const billingGuard: SubscriptionBillingGuardVerdict = {
-    holds: !meteredCandidateWon && !unknownBillingCandidateWon,
+    holds: optedInMeteredFallback ||
+      (!meteredCandidateWon && !unknownBillingCandidateWon),
     meteredCandidateWon,
     unknownBillingCandidateWon,
-    reason: meteredCandidateWon
+    reason: optedInMeteredFallback
+      ? "metered-fallback-opted-in"
+      : meteredCandidateWon
       ? "metered-candidate-won"
       : unknownBillingCandidateWon
       ? "unknown-billing-candidate-won"

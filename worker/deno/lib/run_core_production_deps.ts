@@ -5768,6 +5768,12 @@ export async function createProductionRunCoreDeps(
       return await isHostRateLimitPauseActive(
         workDir,
         config.enabledAgentProviders,
+        undefined,
+        // Issue #5952: the operator's configured metered fallback is the
+        // last resort when every subscription is exhausted or unavailable.
+        (config.agentProviderFallback ?? []).length > 0
+          ? { meteredFallbackIds: config.agentProviderFallback }
+          : undefined,
       );
     },
 
