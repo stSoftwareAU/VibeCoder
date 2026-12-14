@@ -251,3 +251,45 @@ Deno.test("auto selector does not admit a metered provider outside the configure
     "metered-billing",
   );
 });
+
+Deno.test("auto selector admits the configured fallback even when its billing is unknown to the subscription probe (Issue #5954)", () => {
+  const selected = selectAutomaticProvider([
+    status("claude", { availability: "exhausted" }),
+    status("codex", { availability: "unavailable" }),
+    status("deepseek", { billingMode: "unknown" }),
+  ], { now: NOW, meteredFallbackIds: ["deepseek"] });
+
+  assertEquals(selected.winner?.provider, "deepseek");
+  assertEquals(selected.winner?.band, "metered-fallback");
+  assertEquals(selected.winner?.excluded, null);
+  assertEquals(selected.reason, "metered-fallback");
+});
+
+Deno.test("auto selector keeps an unknown-billing provider outside the fallback list excluded (Issue #5954)", () => {
+  const selected = selectAutomaticProvider([
+    status("claude", { availability: "exhausted" }),
+    status("mystery", { billingMode: "unknown" }),
+  ], { now: NOW, meteredFallbackIds: ["deepseek"] });
+
+  assertEquals(selected.winner, null);
+  assertEquals(
+    selected.ranked.find((c) => c.provider === "mystery")?.excluded,
+    "billing-unknown",
+  );
+});
+
+Deno.test("auto selector treats a named fallback that proves fixed-subscription as a normal subscription (Issue #5954)", () => {
+  const selected = selectAutomaticProvider([
+    status("claude", { availability: "exhausted" }),
+    status("codex", {
+      windows: [{
+        id: "primary",
+        remainingPercent: 30,
+        resetsAt: NOW + 3_600_000,
+      }],
+    }),
+  ], { now: NOW, meteredFallbackIds: ["codex"] });
+
+  assertEquals(selected.winner?.provider, "codex");
+  assertEquals(selected.reason, "fresh-known-capacity");
+});
