@@ -41,7 +41,7 @@ needs the owner's admin login, so that step remains. Part of #5860.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@d32a886148f8 — since
+- Intent revalidation: review — reviewed main@23df0aeefa48 — since
   2026-12-08T08:31:10Z (issue opened) — 8 overlapping, 0 cited by an owner, 2
   delivered by this issue — INCOMPLETE: `repo_settings_harden.ts` is named
   without a directory and is not a file at the root of main, so it was not
@@ -55,8 +55,9 @@ needs the owner's admin login, so that step remains. Part of #5860.
     repository-admin repairs), and none of them contradicts this issue.
 - This run resumes a branch an interrupted run left with two commits (planning
   the Environment for secretless deploys, and skipping the secret-list reads).
-  This run verified them, reviewed them and wrote this summary; it made no code
-  change of its own.
+  A later run verified them, reviewed them and wrote this summary. The resumed
+  run after it merged `main` (23df0aeefa48) and re-ran the full unit suite;
+  neither run changed the code.
 - From #5942's fleet survey: GRQ-www is the only fleet repository with a deploy
   job. Applying the planned Environment needs an admin token, which the fleet
   account does not have.
@@ -197,5 +198,11 @@ to OIDC, trust pinned to repo and default branch; open).
   passed, up to and including `release-tag ruleset` (completeness, markdownlint,
   mermaid, semgrep, gitleaks and others). The full test stage did not finish
   inside the cap (exit 124), so the gate is not reported as passed.
+- A later attempt's pre-push gate failed `deno task test:unit` (2144 files);
+  the release comment names only the command, not the test. After merging
+  `main` at 23df0aeefa48, the full `deno task test:unit` (no file arguments, the
+  pre-push gate's command) passed: parallel pass in 18m43s, serial pass of
+  46 tests in 5m14s, exit 0. The touched files' tests (186) and the audit
+  template and Environment-policy tests (95) also passed on that head.
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh ran every stage through release-tag ruleset green, then hit the 900 s cap in the full test stage; not re-run for budget — the worker re-runs the gate before the PR" -->
+<!-- vibe-quality-gate-skipped reason="./quality.sh not re-run for budget: the full unit suite alone took 24 min on this head and passed; an earlier run passed every stage through release-tag ruleset — the worker re-runs the gate before the PR" -->
