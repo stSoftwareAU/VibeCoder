@@ -831,13 +831,24 @@ prod?"* — and the answer must be no.
     [`agent_run_credential.ts`](../worker/deno/lib/agent_run_credential.ts)
     grants `administration`. Not covered: `repo-settings-harden` is an
     operator command that needs an admin token and skips a branch that
-    takes direct pushes or has opted out, and the worker does not check
-    the branch's rules before launch, so on such a branch, or in a
-    repository it has not been run on, the write token can push to the
-    default branch directly; neither `repo-settings-harden` nor the audit
-    checks a ruleset's bypass actors, so where one lets the GitHub App
-    bypass the rule, the write token can push to the default branch
-    directly too.
+    takes direct pushes or has opted out, and on a claimed-issue run with a
+    configured GitHub App whose write token GitHub granted `contents: write`
+    (only the issue-role ceiling allows it), the worker checks the target
+    repository's default-branch rules immediately before launch, using the
+    run's read token (`GET /repos/{repo}` for the default branch, then
+    `GET /repos/{repo}/rules/branches/{branch}`): when no `pull_request` rule
+    applies it logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]` naming the
+    repository, the branch and `repo-settings-harden --apply`, and when the
+    rules cannot be read (an error status, a malformed response such as a rule
+    with no type, or 100 or more rules with no `pull_request` rule among them) it
+    logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with the cause (the rules
+    endpoint reports rulesets only, so a default branch protected only by
+    classic branch protection reads as unprotected, and bypass actors are not
+    checked), but still launches the agent, so on such a branch, or in a
+    repository it has not been run on, the write token can push to the default
+    branch directly; neither `repo-settings-harden` nor the audit checks a
+    ruleset's bypass actors, so where one lets the GitHub App bypass the rule,
+    the write token can push to the default branch directly too.
 - **Operational labels are human-only.** Every workflow-changing label
   (`planning`, `work-on`, `top-priority`, `low-priority`,
   `needs-revision`, `best-model`, `question`) must be applied by a

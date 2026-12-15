@@ -117,6 +117,7 @@ function fakeDeps(clock: FakeClock) {
       }),
     revoke: () => Promise.resolve(),
     probe: () => Promise.resolve({ kind: "valid" as const }),
+    checkDefaultBranch: () => Promise.resolve({ kind: "protected" as const }),
   };
 }
 
