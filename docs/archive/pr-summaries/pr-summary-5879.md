@@ -170,9 +170,9 @@ flowchart LR
   — reviewer: partial — reason: the reviewer's `partial` is for the
   launch-boundary bullet as a whole (filesystem gap); it listed "a push to
   another repository refused with 403 in the fixture, workflow-edit and PR
-  operations exercised, live evidence honestly reported as not done" as
-  covered. No disposable authorised test repositories were available, so the
-  criterion's fixture fallback applies.
+  operations exercised, live evidence honestly reported as not done" as covered.
+  No disposable authorised test repositories were available, so the criterion's
+  fixture fallback applies.
 - **met** — "Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations" — evidence:
@@ -239,7 +239,8 @@ flowchart LR
     success-only or call-count assertions;
   - a test must be able to fail on the wrong input (distinct read and write
     tokens, redaction fixtures carry the token);
-  - a failure-reason test asserts the cause (`GitHub API returned 401 reading acme/widgets`);
+  - a failure-reason test asserts the cause
+    (`GitHub API returned 401 reading acme/widgets`);
   - every outcome of the new branch is reached, including the `contents: write`
     gate on both sides;
   - the production default is reached through stubbed `fetch`;
