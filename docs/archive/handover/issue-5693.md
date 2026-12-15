@@ -9,8 +9,8 @@ one agent provider.
 
 ## This attempt
 
-- 2026-12-13T09:10:30Z — execute hit the Claude subscription usage limit after
-  1666s; 0 uncommitted file(s) preserved; 3 commit(s) added to the branch
+- 2026-12-15T04:55:23Z — execute was parked at the host disk floor after 1901s;
+  0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - Branch: `issue-5693-verify-exact-merge-result-freshness-across-direct`
 - Wind-down notice: not delivered — the interruption arrived without warning
 
@@ -18,21 +18,19 @@ one agent provider.
 
 Commits this run added to the branch, newest first:
 
-- wip: handover note for the interrupted run on issue #5693 Vibe-Coder-Run-Id:
-  vibe-mxll5tj4-f99388
-- WIP checkpoint: periodic agent progress snapshot
-- WIP checkpoint: periodic agent progress snapshot
+- Answer the strictness read in milestone rollup fakes (Issue #5693)
+- Memoise and log the base-strictness read (Issue #5693)
 
 The working tree was clean at the interruption — the work above is already
 committed on this branch.
 
 ## What remains
 
-The run was interrupted after 1666s, so it never reported completion: whatever
+The run was interrupted after 1901s, so it never reported completion: whatever
 the issue still asks for beyond the changes above is outstanding.
 
 Diff `issue-5693-verify-exact-merge-result-freshness-across-direct` against its
-base branch to see the 3 commit(s) and 0 preserved file(s) named above, continue
+base branch to see the 2 commit(s) and 0 preserved file(s) named above, continue
 from them, and do not revert them unless they are wrong.
 
 The closing deliverables are outstanding too unless the list above names them:
@@ -49,6 +47,8 @@ a blocker it reported.
 
 Earlier runs on this issue were interrupted too:
 
+- 2026-12-13T09:10:30Z — execute hit the Claude subscription usage limit after
+  1666s; 0 uncommitted file(s) preserved; 3 commit(s) added to the branch
 - 2026-12-13T09:10:23Z — execute hit the Claude subscription usage limit after
   1658s; 0 uncommitted file(s) preserved; 2 commit(s) added to the branch
 - 2026-12-01T04:19:51Z — execute was released on schedule (cycle ended, finish
