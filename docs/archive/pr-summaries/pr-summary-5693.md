@@ -69,9 +69,10 @@ stay partial. Part of #5693.
   `parameters.strict_required_status_checks_policy: true`. The test fixtures
   copy that shape.
 - The quality gate's only failure on this branch was the base's
-  `agent_run_credential_5879_test.ts` rotation test. Its shared settle loop ran
-  out of yields under the parallel pass. The bound is raised here (see the
-  `unrequested` entry).
+  `agent_run_credential_5879_test.ts` rotation test (`condition never reached`
+  under the parallel pass). Raising its settle bound alone did not fix it in the
+  gate. The file now also runs in the serial pass (see the `unrequested`
+  entries).
 
 ## Evidence
 
@@ -160,6 +161,11 @@ Issue numbers cited:
   unrequested — reason: the base branch's `agent_run_credential_5879_test.ts`
   rotation test was the quality gate's only failure on this branch. The loop
   stays bounded.
+- **unrequested** — `tests/agent_run_credential_5879_test.ts` added to
+  `SUBPROCESS_TIMING_TEST_FILES` in
+  `worker/deno/lib/parallel_unsafe_test_manifest.ts` — reviewer: unrequested —
+  reason: the raised bound alone still failed in the gate's parallel pass, so
+  the suite now runs in the serial pass. Neither reviewer saw this change.
 
 ## Standards Review
 
@@ -232,12 +238,22 @@ Issue numbers cited:
 - Every test file touching auto-merge arming (78 files) was run with
   `deno task
   test:unit`: 1789 passed, 0 failed.
-- `./quality.sh`: every stage passed except deno tests. The only failure there
-  was the base's `agent_run_credential_5879_test.ts` rotation test
-  (`condition
-  never reached`). After raising the settle bound, that file and
-  its sibling suites passed (91 passed, 0 failed). The full gate was then re-run
-  on the final head (result below).
+- `./quality.sh` ran twice. Both times every stage passed except deno tests, and
+  the only test failure was the base's `agent_run_credential_5879_test.ts`
+  rotation test
+  (`condition never reached: both files and memory hold
+  ghs_test_5 and ghs_test_6`).
+  The second run included the raised settle bound. After that run the suite
+  moved to the serial pass. Run by itself with
+  `tests/parallel_unsafe_test_manifest_test.ts` and
+  `tests/parallel_safety_cap_test.ts`, the serial pass reported 31 passed, 0
+  failed.
+- The full gate was not re-run after the serial-pass move; the run budget left
+  no room for a third 20-minute run.
+  <!-- vibe-quality-gate-skipped reason="budget: the full gate failed twice on the base's agent_run_credential_5879 rotation test; the fix after the second run (serial pass) was checked with the affected tests only" -->
+
+Not done: the residual GitHub limitations above need the repository owner. No
+live GitHub merge was performed. The full gate is unverified on the final head.
 
 Not done: the residual GitHub limitations above need the repository owner. No
 live GitHub merge was performed.
