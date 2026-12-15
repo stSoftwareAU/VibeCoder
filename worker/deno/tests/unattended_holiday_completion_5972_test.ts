@@ -4,9 +4,12 @@
  * Drives, with injected clocks and fakes, the production decisions that let an
  * approved batch finish with nobody babysitting it: the self-heal recovery
  * decision (#5726), the dependency gate, admin-only repo-settings parking, the
- * per-run GitHub credential refusal and retry (#5879, reusing its fixtures),
- * missing container runtime detection, and label-adder trust. No network, no
- * real credentials, no wall-clock sleeps.
+ * per-run GitHub credential refusal and retry (#5879, reusing its fixtures;
+ * the retried run's child environment is built with the production
+ * `buildClaudeChildEnv`, as in #5849, and holds no unselected provider token,
+ * App signing key or earlier run's token), missing container runtime
+ * detection, and label-adder trust. No network, no real credentials, no
+ * wall-clock sleeps.
  *
  * #5892, #5971 and #5895 are still open; this file does not exercise them yet.
  */
@@ -34,6 +37,7 @@ import {
   type MintedRunToken,
   provisionAgentGhCredential,
 } from "../lib/agent_run_credential.ts";
+import { buildClaudeChildEnv } from "../lib/claude_env.ts";
 import {
   candidatesForPlatform,
   type ContainerRuntimeProbe,
@@ -308,6 +312,8 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
             return Promise.resolve();
           },
           probe: () => Promise.resolve({ kind: "valid" }),
+          checkDefaultBranch: () =>
+            Promise.resolve({ kind: "protected" as const }),
         },
       });
 
@@ -375,6 +381,127 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     }
     assert(warnings.every((w) => !w.includes(SYNTHETIC_PREFIX)));
   }, "holiday-5972-");
+});
+
+Deno.test("Issue #5972: a retried run's agent child environment holds only the selected provider token and the retry's fresh GH_TOKEN", async () => {
+  await withTempDir(async (dir) => {
+    const warnings: string[] = [];
+    const clock = new FakeClock(Date.UTC(2026, 11, 20));
+    const expiresAt = () => new Date(clock.now() + HOUR_MS);
+    // The earlier worker run's token, still carried by the restarted worker.
+    const PREVIOUS_RUN_TOKEN = `${SYNTHETIC_PREFIX}previous-run-gh`;
+    const SELECTED = `${SYNTHETIC_PREFIX}selected-provider`;
+    const UNSELECTED = `${SYNTHETIC_PREFIX}unselected-provider`;
+    const APP_KEY = `${SYNTHETIC_PREFIX}app-signing-key`;
+    const FRESH_WRITE = `${SYNTHETIC_PREFIX}retry-write`;
+    const FRESH_READ = `${SYNTHETIC_PREFIX}retry-read`;
+    const baseEnv: Record<string, string> = {
+      PATH: "/usr/bin:/bin",
+      HOME: dir,
+      GH_TOKEN: PREVIOUS_RUN_TOKEN,
+      GITHUB_TOKEN: PREVIOUS_RUN_TOKEN,
+      CLAUDE_CODE_OAUTH_TOKEN: SELECTED,
+      CLAUDE_CODE_OAUTH_TOKEN_2: UNSELECTED,
+      GITHUB_APP_PRIVATE_KEY: APP_KEY,
+      GITHUB_APP_PRIVATE_KEY_PATH: `${dir}/app-key.synthetic`,
+    };
+    const writeMint = (token: string) => () =>
+      Promise.resolve<MintedRunToken>({
+        token,
+        expiresAt: expiresAt(),
+        permissions: CAPPED_PERMISSIONS,
+        repositories: [REPO],
+        repositoryIds: [4242],
+      });
+    const readMint = () =>
+      Promise.resolve<MintedRunToken>({
+        token: FRESH_READ,
+        expiresAt: expiresAt(),
+        permissions: READ_PERMISSIONS,
+      });
+    let runs = 0;
+    const provision = (mintWrite: () => Promise<MintedRunToken>) =>
+      provisionAgentGhCredential({
+        baseEnv,
+        repository: REPO,
+        phase: undefined,
+        appConfig: {
+          appId: "42",
+          installationId: "7",
+          privateKeyPath: "/nonexistent/app-key.pem",
+        },
+        warn: (m) => warnings.push(m),
+        makeDir: async () => {
+          const d = `${dir}/run-${++runs}`;
+          await Deno.mkdir(d);
+          return d;
+        },
+        deps: {
+          mintWrite,
+          mintRead: readMint,
+          clock,
+          revoke: () => Promise.resolve(),
+          probe: () => Promise.resolve({ kind: "valid" }),
+          checkDefaultBranch: () =>
+            Promise.resolve({ kind: "protected" as const }),
+        },
+      });
+
+    // The first worker run's write mint is refused: that run fails closed.
+    const refused = await provision(() =>
+      Promise.reject(new Error("HTTP 401 Bad credentials (installation)"))
+    );
+    assert(refused.kind === "failed");
+
+    // The retry mints fresh tokens for the same repository.
+    const retry = await provision(writeMint(FRESH_WRITE));
+    assert(retry.kind === "provisioned");
+    try {
+      const child = buildClaudeChildEnv(retry.env);
+      // The agent's gh authenticates with the retry's fresh token only.
+      assertEquals(child["GH_TOKEN"], FRESH_WRITE);
+      assertEquals(
+        (await Deno.readTextFile(retry.tokenFile)).trim(),
+        child["GH_TOKEN"],
+      );
+      assertNotEquals(child["GH_TOKEN"], PREVIOUS_RUN_TOKEN);
+      // GITHUB_TOKEN is on the child allow-list, so the fresh token survives.
+      assertEquals(child["GITHUB_TOKEN"], FRESH_WRITE);
+      // The permitted operation keeps its selected provider credential.
+      assertEquals(child["CLAUDE_CODE_OAUTH_TOKEN"], SELECTED);
+      for (
+        const name of [
+          "CLAUDE_CODE_OAUTH_TOKEN_2",
+          "GITHUB_APP_PRIVATE_KEY",
+          "GITHUB_APP_PRIVATE_KEY_PATH",
+        ]
+      ) {
+        assert(!(name in child), `${name} must not reach the agent child`);
+      }
+      const values = Object.values(child);
+      for (const secret of [UNSELECTED, APP_KEY, PREVIOUS_RUN_TOKEN]) {
+        assert(
+          !values.some((value) => value.includes(secret)),
+          "the agent child environment carries a credential this run did not select or an earlier run's token",
+        );
+      }
+    } finally {
+      await retry.stop();
+    }
+    const secrets = [
+      PREVIOUS_RUN_TOKEN,
+      SELECTED,
+      UNSELECTED,
+      APP_KEY,
+      FRESH_WRITE,
+      FRESH_READ,
+    ];
+    for (const w of warnings) {
+      for (const secret of secrets) {
+        assert(!w.includes(secret), "a warning carries a synthetic secret");
+      }
+    }
+  }, "holiday-5972-retry-env-");
 });
 
 Deno.test("Issue #5972: a missing container runtime fails closed with no host fallback", async () => {
