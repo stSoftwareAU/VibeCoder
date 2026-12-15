@@ -215,7 +215,10 @@ export function yieldToEventLoop(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-const SETTLE_LIMIT = 2_000;
+// Real file writes and RSA JWT signing take wall time; under the quality gate's
+// parallel pass 2,000 yields ran out before a rotation landed. Still a bounded
+// loop, never a wall-clock wait.
+const SETTLE_LIMIT = 20_000;
 
 /** Yield until `condition` holds; a bounded loop, never a wall-clock wait. */
 export async function settle(
