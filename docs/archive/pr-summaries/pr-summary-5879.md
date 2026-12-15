@@ -133,7 +133,7 @@ flowchart LR
   and
   `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none`
   (earlier increments, unchanged here) — reviewer: met
-- **met** — "Verify the agent can clone/fetch every repository in the
+- **partial** — "Verify the agent can clone/fetch every repository in the
   installation (e.g. the whole NEAT-AI family for a NEAT-AI-examples issue) and
   that a push to any repository other than the issue's is rejected with 403" —
   evidence:
@@ -141,15 +141,17 @@ flowchart LR
   (earlier increment) — reviewer: partial — reason: the reviewer's partial is
   that the evidence is a fixture server, not live GitHub. The criterion's own
   wording accepts fixture tests where no disposable repositories exist, and R11
-  says so.
-- **met** — "Verify normal git fetch/push, issue/PR operations, and permitted
-  workflow edits; demonstrate other-repository writes rejected by GitHub
-  authority using disposable authorised test repos where available (fixture
-  tests otherwise, report unverified live evidence honestly)" — evidence:
+  says so. It stays `partial` because the reviewer did not agree it is met.
+- **partial** — "Verify normal git fetch/push, issue/PR operations, and
+  permitted workflow edits; demonstrate other-repository writes rejected by
+  GitHub authority using disposable authorised test repos where available
+  (fixture tests otherwise, report unverified live evidence honestly)" —
+  evidence:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)`
   — reviewer: partial — reason: the reviewer's partial is the fixture-only
   evidence. That is the criterion's stated fallback, and R11 reports live
-  verification as not done.
+  verification as not done. It stays `partial` because the reviewer did not
+  agree it is met.
 - **met** — "Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations" — evidence:
@@ -167,9 +169,10 @@ flowchart LR
   function; use existing containment test harness, no parallel architecture" —
   evidence: `worker/deno/tests/credential_isolation_5849_test.ts` (the existing
   harness, extended with the `GH_CONFIG_DIR` assertion) — reviewer: partial —
-  reason: external: no docker, podman or Apple container runtime is installed on
-  this host, so no agent was launched in a container. A host with each runtime
-  has to run one agent launch.
+  reason: external: no docker, podman, nerdctl or Apple `container` runtime is
+  installed on this host (`command -v` finds none, rechecked 2026-12-15), so no
+  agent was launched in a container. A host with each runtime has to run one
+  agent launch.
 - **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
   measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
   R11, `docs/CONTAINMENT.md`, `SECURITY.md`, `docs/AGENT-ACCOUNTABILITY.md` —
@@ -184,9 +187,12 @@ flowchart LR
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
   `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts` (an
-  earlier increment) — reviewer: partial — reason: external: the `pull_request`
-  rule is applied by `repo-settings-harden --apply` with an admin token, and
-  this diff does not touch it.
+  earlier increment), and live
+  `gh api repos/stSoftwareAU/VibeCoder/rules/branches/main` lists a
+  `pull_request` rule (2026-12-15) — reviewer: partial — reason: external: the
+  `pull_request` rule is applied by `repo-settings-harden --apply` with an admin
+  token, other fleet repositories were not checked, and the worker does not
+  check the rule before launch.
 - **unrequested** — `worker/deno/lib/gh_guard_decision.ts` rewords the
   credential-disclosure and local-state refusal reasons — reviewer: unrequested
   — reason: both said `gh` always authenticates from the worker's pinned
