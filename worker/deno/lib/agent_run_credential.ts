@@ -1279,14 +1279,26 @@ function mintFailedReason(repository: string, err: unknown): string {
 }
 
 /**
+ * The refusal reason when the tokens were minted and verified but the run's
+ * private gh config directory could not be created. It keeps the
+ * AGENT_GH_TOKEN_MINT_FAILED marker the docs and consumers key on.
+ */
+function ghConfigDirFailedReason(repository: string, err: unknown): string {
+  const cause = redactSecrets(err instanceof Error ? err.message : String(err));
+  return `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED] the agent's GitHub tokens for ${repository} were minted, but its private gh config directory could not be created, so the agent was not launched and the run's tokens were revoked. Cause: ${cause}. Check that the worker's run directory is writable and has free space, then re-run.`;
+}
+
+/**
  * Provision a run's GitHub credentials for the coding agent (Issue #5879).
  *
  * `unconfigured` and `no-target` leave the caller's existing path in charge.
  * `failed` means the caller must refuse to launch the agent. On success `env`
- * carries `GH_TOKEN` (the write token) and the token-file variable;
- * `GITHUB_TOKEN` is overwritten only when `baseEnv` already has it, so no
- * unscoped value is left beside the scoped one. `stop()` stops the credential
- * and removes its directory. The write token's ceiling follows the run's role
+ * carries `GH_TOKEN` (the write token), the token-file variable and
+ * `GH_CONFIG_DIR` (the run's own empty gh config directory, in place of any
+ * staged one; Issue #5879). `GITHUB_TOKEN` is overwritten only when `baseEnv`
+ * already has it, so no unscoped value is left beside the scoped one. `stop()`
+ * stops the credential and removes its directory. The write token's ceiling
+ * follows the run's role
  * (`input.phase`, via {@link agentWriteCeilingForPhase}), for both the mint and
  * the verification of what GitHub granted.
  */
@@ -1363,9 +1375,25 @@ export async function provisionAgentGhCredential(input: {
     };
   }
 
+  // Issue #5879: the agent's gh gets an empty config directory, so with
+  // GH_TOKEN unset it has no stored credential to fall back on, and the real
+  // binary cannot return the staged installation-wide one. The staged hosts.yml
+  // itself stays readable by path (R11). The directory sits inside the run's
+  // directory, so stop() removes it.
+  const ghConfigDir = `${dir}/gh-config`;
+  try {
+    await Deno.mkdir(ghConfigDir, { mode: 0o700 });
+    await Deno.chmod(ghConfigDir, 0o700);
+  } catch (err) {
+    await credential.stop();
+    await removeDirQuietly(dir, input.warn);
+    return { kind: "failed", reason: ghConfigDirFailedReason(repository, err) };
+  }
+
   const env: Record<string, string> = {
     ...input.baseEnv,
     GH_TOKEN: token,
+    GH_CONFIG_DIR: ghConfigDir,
     [AGENT_GH_TOKEN_FILE_ENV]: credential.tokenFile,
   };
   if ("GITHUB_TOKEN" in input.baseEnv) env.GITHUB_TOKEN = token;

@@ -2,175 +2,156 @@
 
 ## Summary
 
-This increment makes the worker react to a 401 that the agent's `gh` sees, not
-only one that git sees, and tests the whole chain end to end. Before this
-change, only git's credential `erase` touched the run's `gh-token-rejected`
-marker. A `gh` call that GitHub refused gave no signal, so a revoked per-run
-token waited for the 5-minute check.
+This increment closes one route to the installation-wide credential. On a
+claimed-issue run with a configured GitHub App, the agent's `GH_CONFIG_DIR`
+still named the worker's staged directory. A real `gh` run with `GH_TOKEN` unset
+(`gh auth token`, `gh auth git-credential`) could return the staged broad token.
 
-- **Shim.** When the run's token pair is provisioned,
-  `worker/deno/lib/gh_guard_shim.ts` runs the real `gh` as a child for a call
-  the guard allows. When `gh` exits non-zero, the shim touches the marker and
-  exits with `gh`'s own status. `gh` exits 1 on HTTP 401, as it does on other
-  failures, so the shim does not read its output. The worker's existing
-  15-second marker check runs the read-only probe, and only the probe's 401
-  mints replacements. The agent's call is not retried. A shim with no marker
-  still uses `exec`, as before.
-- **End-to-end test.** The transport fixture now wires the marker as production
-  does (`claude_runner.ts` passes the credential's `rejectedMarkerFile` to the
-  shim). A `gh` call refused with 401 touches the marker, the 15-second check
-  replaces the pair, and the same agent's next `gh` call succeeds.
-- **Docs.** `docs/THREAT-MODEL.md` R11, `docs/CONTAINMENT.md` and `SECURITY.md`
-  no longer say a `gh` call waits for the 5-minute check. They say an allowed
-  `gh` call that fails touches the marker, and they give its probe cost. The doc
-  comments in `gh_guard_shim.ts`, `gh_guard_cli.ts` and
-  `agent_run_credential.ts` say the same, and no longer say the real `gh` is
-  always `exec`'d.
-- **Unit gate.** `worker/deno/lib/parallel_unsafe_test_manifest.ts` moves three
-  subprocess-timing suites to the serial pass, because they crossed the unit
-  time budget in the worker's pre-push gate (see Acceptance Criteria,
-  `unrequested`).
+- **Per-run gh config directory.** `provisionAgentGhCredential`
+  (`worker/deno/lib/agent_run_credential.ts`) now creates an empty 0700
+  `gh-config` directory inside the run's credential directory. It hands that
+  directory to the agent as `GH_CONFIG_DIR`, and `stop()` removes it. The gh
+  guard shim pins `GH_CONFIG_DIR` from the provisioned environment
+  (`gh_guard_shim.ts`, `pinnedEnv` from `opts.baseEnv`), so a caller that
+  exports the staged directory is overridden on every call through the shim. A
+  run with no single target repository, or with no App configured, keeps the
+  staged directory as before.
+- **Fail closed with the right cause.** If the directory cannot be created, the
+  run stops the credential, which revokes both tokens. It removes the run
+  directory and refuses the launch. The
+  `[SECURITY]
+  [AGENT_GH_TOKEN_MINT_FAILED]` reason says the tokens were minted
+  but the directory could not be created, and points at the run directory, not
+  at the App installation.
+- **Docs.** R11 in `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md`
+  and `docs/AGENT-ACCOUNTABILITY.md` describe the per-run directory. Statements
+  that the wrapper always pins the worker's own directory are scoped to the runs
+  where that still holds. They are in `SECURITY.md`, the module headers of
+  `gh_credential_disclosure_guard.ts` and `gh_local_state_guard.ts`, and the
+  comment and two refusal reasons in `gh_guard_decision.ts`.
 
-Earlier increments for this issue are already merged. The agent still runs as
-the worker's uid, no container was started on any runtime, and the
-default-branch rule is applied by an operator, so this PR is Part of #5879.
+The staged `hosts.yml` and the App key stay readable by path, because the agent
+still runs as the worker's uid. Container runtimes were not exercised, and the
+default-branch rule is applied by an operator. Part of #5879.
 
 ## Spec
 
 ### Intent and Rationale
 
-- `gh` uses one exit code (1) for a 401 and for most other failures. The
-  observed outputs were `gh: Bad credentials (HTTP 401)` for `gh api` and
-  `HTTP 401: Bad credentials (https://api.github.com/graphql)` for
-  `gh issue view`. So the shim treats any non-zero exit as a hint, and the probe
-  decides. Capturing stderr would mean piping an interactive tool's output
-  through the security wrapper.
+- The agent's `gh` should authenticate only from the run's own token. Pointing
+  `GH_CONFIG_DIR` at an empty directory removes the stored fallback without
+  touching the worker's own `gh`, which keeps using the staged directory.
 
 ### Essential Design Decisions
 
-- The marker is a hint, not authority. Any failing allowed `gh` call can prompt
-  a read-only probe, and the probe runs at most once per 15-second interval.
-  That is the same cap that already applies to an agent touching the marker
-  itself.
-- Without a marker, the shim keeps `exec`, so runs that have no token pair
-  behave as before.
-- The marker write keeps the `erase` path's form,
-  `{ : > marker; } 2>/dev/null || true`. If the write fails (for example the
-  directory was removed at stop), the worker's 5-minute check still finds the
-  refused token.
-- The transport stub's `issue comment` branch now exits 1 on a failed request,
-  as real `gh` does (https://cli.github.com/manual/gh_help_exit-codes). Without
-  that, the end-to-end test could not reach the shim's failure path.
+- The directory lives inside the run's credential directory, so the existing
+  `stop()` cleanup and concurrent-run isolation cover it. No new cleanup path
+  was added.
+- The failure keeps the `AGENT_GH_TOKEN_MINT_FAILED` marker, because
+  `SECURITY.md` and consumers key on it for "the agent was not launched". Only
+  the cause and the action text differ.
+- `tests/agent_run_credential_5879_test.ts` moves to the serial pass (see
+  `unrequested` below) instead of raising the shared `settle()` bound, so every
+  other user of that fixture keeps its bound.
 
 ### Undiscoverable Facts
 
 - Intent revalidation, first line of the record: "Intent revalidation:
-  unverified — reviewed main@9e425f9ae6d4 — since 2026-12-09T07:07:21Z (issue
+  unverified — reviewed main@dbebed40dad7 — since 2026-12-09T07:07:21Z (issue
   opened) — NOT verified: `hosts.yml` is named without a directory and is not a
   file at the root of main, so it was not checked". Classification: **partially
-  superseded**. PRs #5933, #5937 and #5938 already deliver most of the issue.
-  This branch implements the remaining 401 path. The worker's check was
-  unverified, and `hosts.yml` lives under `GH_CONFIG_DIR`, so this run did not
-  check it either. `origin/main` had not moved past `9e425f9ae6d4` when this run
-  started.
-- The exit code 1 on a 401 was observed with real `gh` and a synthetic invalid
-  token, against `api.github.com`.
-- The `spec-reviewer` and `standards-reviewer` agents failed with HTTP 429 (the
-  Fable rate limit). The same briefs were run as read-only general-purpose
-  agents on Opus, with only the diff and the issue body or
-  `CODING-STANDARDS.md`.
+  superseded**. The worker's check was unverified, so this run listed commits
+  through `gh api …/commits?path=` for `worker/deno/lib/github_app_auth.ts`,
+  `worker/deno/lib/agent_run_credential.ts`, `docs/THREAT-MODEL.md`,
+  `docs/CONTAINMENT.md` and `INTENT.md` since the issue opened. Each is an
+  earlier #5879 increment (PRs #5885 through #5944) or #5849/#5905 verification
+  and egress work. Main has since gained #5958 (#5860 deploy secrets) and #5959
+  (#5946 discovery routing); neither touches these files. None contradicts the
+  issue, and the repository has no `INTENT.md`. `hosts.yml` is the staged file
+  under `GH_CONFIG_DIR` that this change routes around.
+- `09d62a585c` is already on the remote branch, so the synthetic
+  `ghs_SYNTHETIC_BROAD_5879` literal cannot be removed from history. A path
+  allowlist in `.github/gitleaks.toml` clears it, following the file's existing
+  pattern.
 
 ## Evidence
 
-Backend and shell change; no UI file is touched.
+Backend change; no UI file is touched.
 
 ```mermaid
-sequenceDiagram
-    participant A as Agent
-    participant S as gh guard shim
-    participant G as real gh
-    participant W as Worker (15 s marker check)
-    A->>S: gh issue view ...
-    S->>G: run as a child (guard allowed)
-    G-->>S: exit 1 (HTTP 401)
-    S->>S: touch gh-token-rejected
-    S-->>A: exit 1 (not retried)
-    W->>W: marker found, run read-only probe
-    W->>W: probe 401, so mint and verify a new pair and rewrite the files
+flowchart LR
+    P[provisionAgentGhCredential] -->|mint + verify pair| C[RunCredential]
+    P -->|mkdir 0700| D["run dir/gh-config (empty)"]
+    D -->|GH_CONFIG_DIR| E[agent env]
+    E -->|pinnedEnv| S[gh guard shim]
+    S -->|GH_TOKEN = write token| G[real gh]
+    D -. mkdir fails .-> F["stop(): revoke both, remove dir, refuse launch"]
 ```
 
-- **Security-fix regression tests:**
-  - `worker/deno/tests/gh_guard_shim_test.ts::gh-guard-shim - a gh call through the shim that fails (exit 1, as on HTTP 401) touches the rejected marker and keeps gh's exit status (Issue #5879)`.
-    Against the base shim it failed with
-    `AssertionError: Values are not equal: the marker must appear`. It passes at
-    the head.
-  - `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a gh call refused with 401 through the shim touches the rejected marker, and the 15-second check replaces the pair for the same agent well before the 5-minute probe (Issue #5879)`.
-    With `origin/main:worker/deno/lib/gh_guard_shim.ts` copied in place, it
-    failed with
-    `AssertionError: the shim did not touch the rejected-token marker`. It
-    passes at the head.
-- **Original trigger closed:** at the base, a refused `gh` call ran through
-  `exec`, so nothing could touch the marker. At the head, every call the guard
-  allows runs the real `gh` as a child, and any non-zero exit touches the marker
-  before the shim exits. The end-to-end test's `gh-` step runs no git, so only
-  the shim's `gh` path can write the marker there. One route bypasses the shim:
-  a call to the real `gh` by absolute path. It is documented in R11 and is not a
-  widening, because that call carries only the stale environment token.
-- Remaining risk: the shim is now the parent of `gh`. A SIGTERM sent to the
-  shim's process ID alone ends the shim and leaves `gh` running. The agent
-  leftover reaper (spawn tag, Issue #4815) covers processes that outlive the
-  agent. No test covers this case.
+- **Security-fix regression tests**, all in
+  `worker/deno/tests/agent_gh_config_dir_5879_test.ts`:
+  - `worker/deno/tests/agent_gh_config_dir_5879_test.ts::provisioning points the agent's GH_CONFIG_DIR at an empty per-run directory, never the staged hosts.yml (Issue #5879)`
+  - `worker/deno/tests/agent_gh_config_dir_5879_test.ts::the real gh run with the agent's environment and GH_TOKEN unset cannot return the staged credential (Issue #5879)`
+  - `worker/deno/tests/agent_gh_config_dir_5879_test.ts::a gh call through the shim built from the provisioned environment sees the per-run GH_CONFIG_DIR even when the caller exports the staged one (Issue #5879)`
+
+  With `origin/main:worker/deno/lib/agent_run_credential.ts` copied in place,
+  all three failed (0 passed, 3 failed). The first and third failed with
+  `Expected actual: "…/staged" not to be: "…/staged"`, the second with
+  `AssertionError: gh exited 0`. All three pass at the head.
+- `worker/deno/tests/agent_gh_config_dir_5879_test.ts::a gh config directory that cannot be created fails the run with an accurate reason and revokes both minted tokens (Issue #5879)`.
+  With the catch pointed back at `mintFailedReason`, it failed at the "gh config
+  directory" assertion. It passes at the head.
+- **Original trigger closed.** At the base, the agent's `GH_CONFIG_DIR` was the
+  staged directory, so the real `gh` with `GH_TOKEN` unset printed the staged
+  broad token. At the head, provisioning always overrides `GH_CONFIG_DIR` with
+  the empty per-run directory before the environment is built. The shim re-pins
+  that value on every call, so exporting the staged path before a shim call is
+  overridden. The bypass that remains is not trivial, and R11 and
+  `docs/CONTAINMENT.md` document it: the agent runs the real `gh` by absolute
+  path with the staged directory exported, or reads `hosts.yml` directly. Both
+  rely on the file still being readable by the shared uid. That is the open
+  "cannot read broad credentials" criterion below, not a regression.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **missing** — "agent cannot read broad credentials or App key" — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` — reviewer: partial —
-  reason: the environment carries no broad token or App key, but the agent runs
-  as the worker's uid, so the staged `hosts.yml` and the App private key are
-  still readable from disk (R11). The reviewer rated the whole bullet partial;
-  this part is missing. Closing it needs the agent to run under the separate
-  `agent` account, which this increment does not do. Re-checked in the
-  completion pass: the host has an `agent` account (uid 1001), but the worker
-  still launches the coding agent as its own uid, and moving it is a change to
-  every runtime's launch path that could not be built and tested in that pass.
+- **missing** — "Actual launch boundary, using synthetic credentials: agent
+  cannot read broad credentials or App key" — evidence:
+  `worker/deno/tests/credential_isolation_5849_test.ts`,
+  `worker/deno/tests/agent_gh_config_dir_5879_test.ts::the real gh run with the agent's environment and GH_TOKEN unset cannot return the staged credential (Issue #5879)`
+  — reviewer: partial — reason: this diff closes the environment route, so the
+  agent's `GH_CONFIG_DIR` no longer names the staged credential. The agent still
+  runs as the worker's uid, though, so the staged `hosts.yml` and the App key
+  stay readable by path (R11). The reviewer rated the whole bullet partial for
+  the environment half; the filesystem half is missing. Closing it needs the
+  agent launched under a separate account on every runtime.
 - **met** — "its write token targets exactly the issue's repository, its read
   token carries only read permissions (no write permission on any repository),
   and role permissions are capped" — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::verifyRunToken accepts a token scoped to exactly the requested repository, ignoring case, and refuses another`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter asks for exactly the repository and the capped permissions`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::verifyRunToken refuses a permission granted above its ceiling level`
+  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter asks for exactly the repository and the capped permissions`
   and
-  `worker/deno/tests/agent_run_credential_repo_id_5879_test.ts::verifyRunToken refuses a write token that reports no repository ID (Issue #5879)`
-  — reviewer: partial — reason: the reviewer's partial covers the filesystem
-  part above; it named these token-split tests as covering this part.
-- **met** — "Verify the agent can clone/fetch every repository in the
+  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none`
+  (earlier increments, unchanged here) — reviewer: met
+- **partial** — "Verify the agent can clone/fetch every repository in the
   installation (e.g. the whole NEAT-AI family for a NEAT-AI-examples issue) and
   that a push to any repository other than the issue's is rejected with 403" —
   evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
-  and
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`
-  — reviewer: partial — reason: the reviewer named `CLONE_OTHER=ok` and the
-  `git-write … read 403` line as covering this; its partial is for the
-  filesystem part. Fixture evidence only, with two repositories on a fake
-  GitHub.
-- **met** — "Verify normal git fetch/push, issue/PR operations, and permitted
-  workflow edits" — evidence:
+  (earlier increment) — reviewer: partial — reason: the reviewer's partial is
+  that the evidence is a fixture server, not live GitHub. The criterion's own
+  wording accepts fixture tests where no disposable repositories exist, and R11
+  says so. It stays `partial` because the reviewer did not agree it is met.
+- **partial** — "Verify normal git fetch/push, issue/PR operations, and
+  permitted workflow edits; demonstrate other-repository writes rejected by
+  GitHub authority using disposable authorised test repos where available
+  (fixture tests otherwise, report unverified live evidence honestly)" —
+  evidence:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)`
-  — reviewer: partial — reason: the reviewer named this test as covering
-  workflow edits; its partial is for the filesystem part. The `gh` behind the
-  shim is a curl stub, and GitHub's workflow rule is a pre-receive hook.
-- **met** — "demonstrate other-repository writes rejected by GitHub authority
-  using disposable authorised test repos where available (fixture tests
-  otherwise, report unverified live evidence honestly)" — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
-  and R11 in `docs/THREAT-MODEL.md` ("Live verification against disposable
-  GitHub repositories was not done") — reviewer: partial — reason: the reviewer
-  said the fixture-only limit "is stated honestly", which is the criterion's own
-  fallback. No disposable repositories were available.
+  — reviewer: partial — reason: the reviewer's partial is the fixture-only
+  evidence. That is the criterion's stated fallback, and R11 reports live
+  verification as not done. It stays `partial` because the reviewer did not
+  agree it is met.
 - **met** — "Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations" — evidence:
@@ -180,116 +161,112 @@ sequenceDiagram
   cancellation/cleanup, and fail-closed permanent failure. No real credentials
   in fixtures and no real-hour sleeps. Verify failed renewals never expose a
   wider token or trigger unsafe duplicate writes." — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::a wider token at refresh is never written, the old pair stays, and the wider pair is revoked`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::concurrent credentials: stopping one revokes only its pair and leaves the other's files intact`
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`
   and
-  `worker/deno/tests/agent_run_credential_5879_test.ts::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`
+  `worker/deno/tests/agent_gh_config_dir_5879_test.ts::the real gh run with the agent's environment and GH_TOKEN unset cannot return the staged credential (Issue #5879)`
   — reviewer: met
 - **partial** — "Existing supported container runtimes and providers continue to
-  function" — evidence: `worker/deno/tests/credential_isolation_5849_test.ts`
-  (launch plans for apple-container, docker and podman across every provider) —
-  reviewer: met — reason: external: the test checks launch plans through a
-  fixture, but no container runtime (docker or podman) is installed on this
-  host, so no container was started and per-run token provisioning was not run
-  on any runtime. A host with each runtime must run one agent launch. Re-checked
-  in the completion pass: `which docker podman container` found none of the
-  three on this host.
+  function; use existing containment test harness, no parallel architecture" —
+  evidence: `worker/deno/tests/credential_isolation_5849_test.ts` (the existing
+  harness, extended with the `GH_CONFIG_DIR` assertion) — reviewer: partial —
+  reason: external: no docker, podman, nerdctl or Apple `container` runtime is
+  installed on this host (`command -v` finds none, rechecked 2026-12-15), so no
+  agent was launched in a container. A host with each runtime has to run one
+  agent launch.
 - **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
   measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
-  R11, `docs/CONTAINMENT.md`, `SECURITY.md` — reviewer: met
+  R11, `docs/CONTAINMENT.md`, `SECURITY.md`, `docs/AGENT-ACCOUNTABILITY.md` —
+  reviewer: met
+- **met** — "A scoped token remains readable and is not a claim of complete
+  credential or data-exfiltration isolation; R9 remains open" — evidence: R11
+  stays Open in `docs/THREAT-MODEL.md`, and R9 is untouched — reviewer: met
 - **met** — "Keep changes minimal, reviewable and deployable; no
   human-supervised acceptance step" — evidence:
-  `worker/deno/lib/gh_guard_shim.ts` (a small change with doc comments and
-  tests, no new switch and no manual step) — reviewer: met
-- **met** — "handle expiration/401 with a bounded safe retry where appropriate"
-  — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a gh call refused with 401 through the shim touches the rejected marker, and the 15-second check replaces the pair for the same agent well before the 5-minute probe (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_rejected_marker_5879_test.ts::a rejected marker makes the credential probe at once, and a 401 replaces the pair well before the 5-minute probe (Issue #5879)`
-  and
-  `worker/deno/tests/agent_run_credential_5879_test.ts::transient refresh failure is retried after the first delay and then succeeds`
-  — reviewer: met
+  `worker/deno/lib/agent_run_credential.ts` (about 30 lines, no new switch) —
+  reviewer: met
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
-  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the cited facts hold: the VibeCoder ruleset requires a pull request with no bypass actors, and no agent token ceiling grants administration (Issue #5879)`
-  — reviewer: partial — reason: external: GitHub's `pull_request` rule is
-  applied through `repo-settings-harden --apply` with an admin token, and the
-  worker does not check the branch's rules at launch. The transport fixture lets
-  the write token push straight to `main`. Read live in the completion pass:
+  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts` (an
+  earlier increment), and live
   `gh api repos/stSoftwareAU/VibeCoder/rules/branches/main` lists a
-  `pull_request` rule for VibeCoder's `main`; other target repositories were not
-  checked, and no direct push was attempted.
-- **unrequested** — three subprocess-timing suites
-  (`claude_runner_guest_memory_floor_grace_5634`,
-  `execute_phase_guest_memory_floor_4815` and `standalone_turn_limit_3701`)
-  moved to the serial pass in `worker/deno/lib/parallel_unsafe_test_manifest.ts`
-  — reviewer: unrequested — reason: the worker's pre-push gate failed
-  `deno task test:unit` on the unit time budget, and the worker cannot raise
-  this PR unless that gate passes.
+  `pull_request` rule (2026-12-15) — reviewer: partial — reason: external: the
+  `pull_request` rule is applied by `repo-settings-harden --apply` with an admin
+  token, other fleet repositories were not checked, and the worker does not
+  check the rule before launch.
+- **unrequested** — `worker/deno/lib/gh_guard_decision.ts` rewords the
+  credential-disclosure and local-state refusal reasons — reviewer: unrequested
+  — reason: both said `gh` always authenticates from the worker's pinned
+  directory, which this change makes false on a per-run-directory run.
+- **unrequested** — `tests/agent_run_credential_5879_test.ts` moves to the
+  serial pass in `worker/deno/lib/parallel_unsafe_test_manifest.ts`, and
+  `.github/gitleaks.toml` allowlists `agent_gh_config_dir_5879_test.ts` —
+  reviewer: unrequested — reason: these are not in the reviewed diff. Without
+  them, `./quality.sh` failed on this branch. The rotation test ran out of
+  `settle()` yields under the parallel pass, and gitleaks flagged the pushed
+  synthetic literal.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Prose about the PR's own change: the docs said "any failing
-  `gh` call through the shim" touches the marker, but a call the guard refuses
-  and the shim's own 126 exits never run the real `gh` — evidence:
-  `docs/THREAT-MODEL.md:269`, `docs/CONTAINMENT.md:290`, `SECURITY.md:2145` —
-  reason: fixed in this diff (an earlier review round). Each file now names only
-  an allowed call whose real `gh` fails.
-- **clean** — this round found no violation. Review-enforced rules checked:
+- **violation** — Check where you insert: inserted sentences made "reads that
+  file" point at the staged `hosts.yml` — evidence: `SECURITY.md:2145`,
+  `docs/THREAT-MODEL.md:269` — reason: fixed in this diff (now "reads the
+  write-token file").
+- **violation** — A code change owes a docs change: sibling statements still
+  said the wrapper always pins the worker's own `GH_CONFIG_DIR` — evidence:
+  `worker/deno/lib/gh_guard_decision.ts:1020` — reason: fixed in this diff. The
+  statements are in `SECURITY.md`, `gh_credential_disclosure_guard.ts`,
+  `gh_local_state_guard.ts` and both reasons in `gh_guard_decision.ts`.
+- **violation** — Every outcome of a branch you add needs a test: the
+  `gh-config` creation catch had no test — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1377` — reason: fixed in this diff
+  (`a gh config directory that cannot be created fails the run with an accurate reason and revokes both minted tokens (Issue #5879)`).
+- **violation** — A failure reason names the cause: that catch reported a mint
+  failure and told the operator to check the App installation — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1380` — reason: fixed in this diff
+  (`ghConfigDirFailedReason`).
+- **clean** — not recorded as a violation, a departure from the reviewer: it
+  rated as a medium-confidence violation that the real-`gh` test at
+  `worker/deno/tests/agent_gh_config_dir_5879_test.ts:218` is ignored when no
+  `gh` is at a known path. The rule it cited (`CODING-STANDARDS.md:1643-1648`,
+  "never skipped in silence") governs integration tests that drive one of the
+  repository's scripts, and this test drives none. Its prerequisite is named in
+  the comment above `REAL_GH`, Deno reports the skip as ignored, and the test
+  ran and passed on this host. The environment assertions in the other two tests
+  do not depend on `gh`.
+- **clean** — the edited `credential_isolation_5849_test.ts` still fails without
+  the overlay, and none of its assertions were removed. Review-enforced rules
+  checked: check where you insert, the docs-prose rule on absolute claims,
   Australian English, nothing exists only for a test to read, a new test must go
-  red without its change, a test named for one step must reach that step, an
-  edited expectation must still go red without its guard, change only what the
-  issue changes, shell code behaves the same on macOS (bash 3.2), never fail
-  silently, and a code change owes a docs change. The reviewer's optional notes
-  on the stale "`exec`" wording in `worker/deno/lib/gh_guard_shim.ts` and
-  `worker/deno/lib/gh_guard_cli.ts`, and on the live-clock wording of two
-  manifest reasons, were fixed in this diff. Its other optional notes stand: any
-  non-zero `gh` exit (for example `gh pr checks` exiting 8) prompts a capped
-  probe; a signal that kills `gh` now returns 128+n from the shim; and the
-  stub's `issue view` branch still exits 0 on a failed request.
+  red without its change, a test must be able to fail on the wrong input, the
+  stub mirrors the real callee, host state stays in temp directories, fail loud,
+  and no secret exposure.
 
 ## Test Plan
 
-- Added to `worker/deno/tests/agent_run_credential_transport_5879_test.ts`:
-  `a gh call refused with 401 through the shim touches the rejected marker, and the 15-second check replaces the pair for the same agent well before the 5-minute probe (Issue #5879)`.
-  It checks the marker is absent after a successful step, present after the
-  refused `gh-1` step (no git runs in that step), and taken after the 15-second
-  check. It also checks the pair rotates to `ghs_test_3`/`ghs_test_4` and the
-  same agent PID's next `gh` call gets 201. Red against the base shim, green at
-  the head.
-- Edited expectation in the same file, in the test
-  `a revoked token is refused
-  at the transport until the probe replaces it, …`:
-  `GH_COMMENT_EXIT=0` became `GH_COMMENT_EXIT=1`. The old `0` came from the
-  stub, not from the product. The stub's `issue comment` branch now exits 1 on a
-  failed request, as real `gh` does. `GH_COMMENT=401` and the
-  `api-write … write 401` line are kept, and the test still fails without the
-  probe's replacement (`settleOnPair` on `ghs_test_3`/`ghs_test_4`). No
-  assertion was removed.
-- Added to `worker/deno/tests/gh_guard_shim_test.ts`:
-  - `gh-guard-shim - a gh call through the shim that fails (exit 1, as on HTTP 401) touches the rejected marker and keeps gh's exit status (Issue #5879)`.
-    Red against the base shim, green at the head.
-  - `gh-guard-shim - a gh call through the shim that fails with another status (exit 4) keeps that status and touches the rejected marker (Issue #5879)`.
-    Red against the base shim, green at the head.
-  - `gh-guard-shim - a gh call through the shim that succeeds passes its output through and leaves the rejected marker alone (Issue #5879 control)`
-  - `gh-guard-shim - a shim built without a rejected marker runs a failing gh with its status and creates no marker (Issue #5879 control)`
-  - `gh-guard-shim - a rejected marker whose directory is gone (after stop) leaves gh's exit status and adds no shim stderr (Issue #5879)`
-- The manifest change only moves three suites to the serial pass and corrects
-  two reasons; their assertions are unchanged.
-- `deno test -A tests/agent_run_credential_transport_5879_test.ts` from
-  `worker/deno`: 5 passed, 0 failed.
-- `deno test -A` on `gh_guard_shim_test.ts`, `gh_guard_cli_test.ts`,
-  `parallel_unsafe_test_manifest_test.ts` and
-  `integration_test_manifest_test.ts`: 120 passed, 0 failed.
-- `./quality.sh < /dev/null` on `fbbe24f5c8`:
+- Added `worker/deno/tests/agent_gh_config_dir_5879_test.ts` (four tests, named
+  under Evidence). The forbidden credential is planted in a staged `hosts.yml`.
+  A staged-directory control proves it is reachable there, and the per-run
+  directory proves it is not.
+- Edited `worker/deno/tests/credential_isolation_5849_test.ts`: one comment
+  reworded, plus three assertions (`GH_CONFIG_DIR` reaches the agent, is not the
+  staged directory, and holds no `hosts.yml`). No assertion was removed.
+- `deno test -A tests/agent_gh_config_dir_5879_test.ts tests/agent_run_credential_5879_test.ts tests/credential_isolation_5849_test.ts tests/parallel_unsafe_test_manifest_test.ts`
+  from `worker/deno`: 74 passed, 0 failed. `deno task check:manifests`: 852
+  passed, 0 failed, 1 ignored. `gh_guard_decision_test.ts` and
+  `gh_credential_disclosure_guard_test.ts`: 81 passed, 0 failed.
+- `./quality.sh < /dev/null` on `c004a9f471`:
   `Result: PASSED (with skipped
   checks)`. The skipped checks were config
-  integration and checkov.
+  integration and checkov. The same gate on `09d62a585c` had failed on gitleaks
+  and on the rotation test under the parallel pass; both are fixed above.
 
 Not checked:
 
-- No live GitHub run.
+- No live GitHub run and no disposable repositories.
 - No container start on any runtime.
-- The orphaned-`gh` case when only the shim's process ID is signalled.
+- No measurement of whether an agent at the shared uid can still read the staged
+  `hosts.yml` or the App key. The docs record that it can.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
