@@ -29,6 +29,8 @@ import {
   pickDominantReason,
   type ProbeFailureKind,
 } from "../lib/idle_detect_diagnostics.ts";
+import { filterAndSort } from "../lib/issue_filter.ts";
+import { LABEL_DEFAULTS } from "../lib/config_defaults.ts";
 import type { ClosedPR, OpenPR } from "../lib/issue_query.ts";
 import { buildTimeDeferralLine } from "../lib/time_deferral.ts";
 import { upsertWorkerRecordLine } from "../lib/worker_record_block.ts";
@@ -1866,4 +1868,36 @@ Deno.test("classifyIssues - verified deployment releases the hold despite open m
   );
   assertEquals(verdicts[0]!.claimable, true);
   assertEquals(verdicts[0]!.excludedBy, undefined);
+});
+
+Deno.test("classifyIssues - agrees with filterAndSort on backtesting-routed issues (Issue #5946)", () => {
+  const fixtures = [
+    { number: 1, labels: ["top-priority", "backtesting"] },
+    { number: 2, labels: ["top-priority"] },
+  ];
+  const verdicts = classifyIssues(
+    fixtures.map((f) => ({ ...f, assignees: [], milestone: "" })),
+    { workerUser: "vibebot" },
+  );
+  assertEquals(verdicts[0]!.claimable, false);
+  assertEquals(verdicts[0]!.excludedBy, "blocking_label");
+  assertEquals(verdicts[1]!.claimable, true);
+
+  const selected = filterAndSort(
+    fixtures.map((f) => ({
+      ...f,
+      title: "t",
+      url: "u",
+      author: "a",
+      assignees: [],
+      createdAt: "2024-01-01T00:00:00Z",
+      milestone: "",
+    })),
+    LABEL_DEFAULTS,
+  );
+  assertEquals(selected.map((i) => i.number), [2]);
+  assertEquals(
+    verdicts.filter((v) => v.claimable).map((v) => v.number),
+    [2],
+  );
 });

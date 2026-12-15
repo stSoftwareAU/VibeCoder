@@ -81,3 +81,11 @@ Deno.test("renderRef - strips markup from a crafted repository reference", () =>
     "owner/repo--injected#5",
   );
 });
+
+Deno.test("reasonSentence - says a backtesting-routed root belongs to the backtesting fleet (Issue #5946)", () => {
+  assertEquals(
+    reasonSentence("backtesting-routed", ROOT, "backtesting"),
+    "owner/repo-b#42 is labelled `backtesting`, so it belongs to the " +
+      "backtesting fleet and this fleet will not pick it up",
+  );
+});
