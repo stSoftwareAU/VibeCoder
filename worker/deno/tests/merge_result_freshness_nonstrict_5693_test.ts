@@ -10,7 +10,7 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.).
  */
 
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import {
   _resetBaseProtectionMemo,
   AutoMergeResult,
@@ -42,9 +42,10 @@ Deno.test("isBaseStrict - reads true, false, unreadable and failure, asking the 
   assertEquals(await isBaseStrict("o/r", "main", answer("true\n")), true);
   assertEquals(await isBaseStrict("o/r", "main", answer("false")), false);
   assertEquals(await isBaseStrict("o/r", "main", answer("")), null);
-  assertEquals(
-    await isBaseStrict("o/r", "main", answer(new Error("HTTP 500"))),
-    null,
+  await assertRejects(
+    () => isBaseStrict("o/r", "main", answer(new Error("HTTP 500"))),
+    Error,
+    "HTTP 500",
   );
   assertEquals(asked[0], [
     "api",
@@ -198,6 +199,83 @@ Deno.test("non-strict route: a base-policy refusal is deferred, never armed, and
   assertEquals(res.directMergeDeferred, true);
   assertStringIncludes(res.message, refusal);
   assertEquals(armed(h), false);
+});
+
+Deno.test("strictness read that throws: direct path, no --auto, and the cause is logged", async () => {
+  const h = harness();
+  const logged: string[] = [];
+  const res = await h.run({
+    isBaseStrictFn: () => Promise.reject(new Error("HTTP 502 bad gateway")),
+    log: (message: string) => logged.push(message),
+  });
+  assertEquals(res.result, AutoMergeResult.MergedDirectly);
+  assertEquals(h.direct.length, 1);
+  assertEquals(h.direct[0]?.baseEnforcesRequiredChecks, true);
+  assertEquals(armed(h), false);
+  assertEquals(
+    logged.some((m) => m.includes("HTTP 502 bad gateway")),
+    true,
+    logged.join("\n"),
+  );
+  assertEquals(
+    logged.filter((m) => m.includes("strict")).length,
+    1,
+    logged.join("\n"),
+  );
+  assertEquals(
+    logged.some((m) => m.includes("the answer was unreadable")),
+    false,
+    logged.join("\n"),
+  );
+});
+
+Deno.test("strictness is memoised per repo/base: two PRs read it once, a reset reads it again", async () => {
+  reset();
+  let reads = 0;
+  const direct: Array<DirectMergeOptions | undefined> = [];
+  const ghCalls: string[][] = [];
+  const merged: Awaited<ReturnType<DirectFn>> = {
+    ok: true,
+    value: { merged: true },
+  };
+  const optionsFor = (prNumber: number): EnableAutoMergeOptions => ({
+    repo: "owner/repo",
+    prNumber,
+    baseRefName: "main",
+    headRefName: `issue-5693-pr-${prNumber}`,
+    decideMilestoneBaseFn: () =>
+      Promise.resolve({
+        decision: "allow" as const,
+        reason: "not-milestone-base" as const,
+      }),
+    isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseMergeQueuedFn: () => Promise.resolve(false),
+    isBaseStrictFn: () => {
+      reads++;
+      return Promise.resolve(false);
+    },
+    ghCommandFn: (args) => {
+      ghCalls.push(args);
+      return Promise.resolve("");
+    },
+    directMergeFn: (_r, _n, _g, _gate, options) => {
+      direct.push(options);
+      return Promise.resolve(merged);
+    },
+  });
+  const first = await enableAutoMerge(optionsFor(5693));
+  const second = await enableAutoMerge(optionsFor(5694));
+  assertEquals(first.result, AutoMergeResult.MergedDirectly);
+  assertEquals(second.result, AutoMergeResult.MergedDirectly);
+  assertEquals(reads, 1);
+  assertEquals(direct.length, 2);
+  assertEquals(direct.every((o) => o?.baseEnforcesRequiredChecks), true);
+  assertEquals(ghCalls.some((a) => a.includes("--auto")), false);
+
+  // Control: after the memo is cleared, the next PR reads strictness again.
+  _resetBaseProtectionMemo();
+  await enableAutoMerge(optionsFor(5695));
+  assertEquals(reads, 2);
 });
 
 // ---------------------------------------------------------------------------

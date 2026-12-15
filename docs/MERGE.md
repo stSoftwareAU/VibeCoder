@@ -731,9 +731,12 @@ Paths checked:
   strict (`strict_required_status_checks_policy` false), provided it has no
   merge queue and is not a `milestone/**` branch (Issue #5693). `isBaseStrict`
   reads strictness from `repos/<repo>/rules/branches/<base>`, and an
-  unreadable answer counts as not strict, which takes the gated merge. On that
-  route `directMergePr` is passed `baseEnforcesRequiredChecks: true`: GitHub
-  still enforces the required checks on this non-admin merge, so a
+  unreadable answer counts as not strict, which takes the gated merge. The
+  answer is read once per process per repo and base (memoised, like base
+  protection). A failed read is logged with its cause, and an unreadable answer
+  is logged too. On that route `directMergePr` is passed
+  `baseEnforcesRequiredChecks: true`: GitHub still enforces the required
+  checks on this non-admin merge, so a
   default-branch PR needs no outside approval (the Issue #2416 guard's
   branch-protection condition holds). The gate, the `--match-head-commit` pin
   and the final base recheck (`behind_target`) all apply. A GitHub policy
@@ -786,8 +789,14 @@ Residual GitHub limitations:
   default branch is where the combined result is validated.
 - The rules endpoint does not show legacy branch protection or organisation
   rulesets the token cannot list. Such a base reads as unprotected and takes
-  the gated direct merge (Issue #1763 covers GitHub's policy refusal on an
-  unprotected-looking base).
+  the gated direct merge, so its strictness is never read. When GitHub then
+  refuses that direct merge as policy-prohibited, `enableAutoMerge` records the
+  base as protected and arms native `--auto` (Issue #1763). Native auto-merge
+  there can land a head behind the base, because the worker cannot read whether
+  the hidden required checks are strict: the effective-rules endpoint is what
+  `isBaseStrict` reads, and it shows the same gap. Only the repository owner
+  closes this, by making the checks strict ("require branches to be up to
+  date") or by using a merge queue.
 
 #### The milestone base is behind the default branch
 
