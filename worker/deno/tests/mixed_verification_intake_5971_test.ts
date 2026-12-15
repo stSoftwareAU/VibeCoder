@@ -23,13 +23,17 @@ import {
   runMixedVerificationIntake,
   splitCriteriaFromBody,
 } from "../lib/mixed_verification_intake.ts";
-import { workOnIssueClarityPhase } from "../lib/phases/clarity_assessment_phase.ts";
+import {
+  buildProductionIntakeDeps,
+  workOnIssueClarityPhase,
+} from "../lib/phases/clarity_assessment_phase.ts";
 import {
   createMockDeps,
   mockGitHubClient,
 } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
+import { fakeStore, routingFakeGh } from "./support/routing_fake_gh.ts";
 
 const RUST_PWA_BODY = [
   "## Acceptance Criteria",
@@ -587,7 +591,10 @@ Deno.test("runMixedVerificationIntake - evidence bullet also under an earlier Su
     "- Owner confirms the margin figure on the live IBKR account after deployment",
   ].join("\n");
   const fake = fakeIntakeDeps({ action: "created", number: 77 });
-  const outcome = await runMixedVerificationIntake(intakeInput(body), fake.deps);
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(body),
+    fake.deps,
+  );
   assertEquals(outcome.kind, "rejected");
   if (outcome.kind !== "rejected") return;
   assertStringIncludes(outcome.cause, "could not move");
@@ -606,4 +613,80 @@ Deno.test("runMixedVerificationIntake - split body declares no dependency on the
   const draft = fake.drafts[0]!;
   assertEquals(extractDependencyReferences(draft.body), []);
   assertEquals(extractDeploymentPrerequisites(draft.body), [5800]);
+});
+
+// ---------------------------------------------------------------------------
+// buildProductionIntakeDeps
+// ---------------------------------------------------------------------------
+
+const PRODUCTION_DRAFT = {
+  title: "Verify #5800 after deployment: Show the margin column",
+  body: [
+    "## Acceptance Criteria",
+    `- ${IBKR_EVIDENCE}`,
+    "",
+    "Requires deployment of #5800",
+  ].join("\n"),
+};
+
+/** A store on which the phase repository is writable and holds no issues. */
+function productionStore() {
+  return fakeStore([], { [PHASE_REPO]: "WRITE" });
+}
+
+Deno.test("buildProductionIntakeDeps - fileSuccessor files an unlabelled, unmilestoned successor", async () => {
+  const gh = routingFakeGh(productionStore());
+  const intake = buildProductionIntakeDeps(
+    makePhaseContext(RUST_PWA_BODY),
+    createMockDeps(),
+    gh.ghCommandFn,
+  );
+  const result = await intake.fileSuccessor(PRODUCTION_DRAFT);
+  assertEquals(result, { action: "created", number: 1 });
+
+  const created = gh.store.issues.filter((i) =>
+    i.title === PRODUCTION_DRAFT.title
+  );
+  assertEquals(created.length, 1);
+  assertEquals(created[0]!.repo, PHASE_REPO);
+  assertEquals(created[0]!.number, 1);
+  assertStringIncludes(created[0]!.body, "Requires deployment of #5800");
+
+  const createCalls = gh.calls.filter((args) =>
+    args[0] === "issue" && args[1] === "create"
+  );
+  assertEquals(createCalls.length, 1);
+  const argv = createCalls[0]!;
+  assert(!argv.includes("--label"), "no --label flag");
+  assert(!argv.includes("-l"), "no -l flag");
+  assert(!argv.includes("--milestone"), "no --milestone flag");
+  assert(!argv.includes("-m"), "no -m flag");
+});
+
+Deno.test("buildProductionIntakeDeps - editIssueBody edits the parent issue through the client", async () => {
+  const edits: Array<{ repo: string; issueNumber: number; body: string }> = [];
+  const client = {
+    ...mockGitHubClient(),
+    editIssue: (
+      repo: string,
+      issueNumber: number,
+      patch: { body?: string },
+    ) => {
+      edits.push({ repo, issueNumber, body: patch.body ?? "" });
+      return Promise.resolve();
+    },
+  };
+  const deps = createMockDeps({
+    github: { createClient: () => client },
+  });
+  const intake = buildProductionIntakeDeps(
+    makePhaseContext(RUST_PWA_BODY),
+    deps,
+  );
+  await intake.editIssueBody("new body");
+  assertEquals(edits, [{
+    repo: PHASE_REPO,
+    issueNumber: PHASE_ISSUE,
+    body: "new body",
+  }]);
 });
