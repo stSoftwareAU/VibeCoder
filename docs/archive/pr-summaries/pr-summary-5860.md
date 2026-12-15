@@ -12,8 +12,11 @@ also skips reading the repository and organisation secret lists, because there
 is no secret for them to match.
 
 Scope items 2–4 and the audit criterion were delivered by #5928 and #5942 and
-are unchanged here. Writing the Environment on the fleet's deploying repository
-needs the owner's admin login, so that step remains. Part of #5860.
+are unchanged here. Because every deploy job now counts, hardening plans
+`production` on 8 repositories, not only GRQ-www. They include VibeCoder itself,
+whose `release-tag.yml` `tag` job now counts as a deploy. Writing the
+Environment on them needs the owner's admin login, so that step remains. Part of
+#5860.
 
 ## Spec
 
@@ -59,9 +62,27 @@ needs the owner's admin login, so that step remains. Part of #5860.
   later run verified them, reviewed them and wrote this summary. The resumed run
   after it merged `main` (23df0aeefa48) and re-ran the full unit suite; neither
   run changed the code.
-- From #5942's fleet survey: GRQ-www is the only fleet repository with a deploy
-  job. Applying the planned Environment needs an admin token, which the fleet
-  account does not have.
+- #5942's fleet survey found GRQ-www to be the only fleet repository with a
+  deploy job that reads a non-`GITHUB_TOKEN` secret. That survey used the old
+  rule, so it does not show that GRQ-www is the only deploying repository under
+  the widened rule.
+- I re-surveyed the fleet at this head by dry-running
+  `deno run -A mod.ts repo-settings-harden --repo <repo>` (no `--apply`) on the
+  22 repositories in the run config's `repos` list and on GRQ-www. A
+  `deploy-environment` step that creates `production` is now planned on 8:
+  - VibeCoder (`main`). Its `release-tag.yml` `tag` job reads no stored secret
+    and now counts as a deploy (`deployJobSecretNames` returns `deploys: true`
+    for that file alone among its workflows).
+  - GRQ-validation (`main`).
+  - GRQ-www, NEAT-AI, NEAT-AI-core, NEAT-AI-Explore, NEAT-AI-Rebase and TagsTS
+    (`Develop`).
+
+  The 7 other than GRQ-www were planned nothing under the old rule, so their
+  deploy jobs read no stored secret. None of the 8 has a planned step to move a
+  deployment secret.
+- Writing these Environments needs repository admin. `gh api repos/<repo>`
+  reports `"admin":false` for the fleet account (`VibeCoderST`) on VibeCoder and
+  GRQ-www, and neither repository has a `production` Environment yet.
 
 ## Evidence
 
@@ -133,12 +154,16 @@ to OIDC, trust pinned to repo and default branch; open).
 - **partial** — Every fleet repository that deploys has a default-branch-only
   Environment, and its deployment secrets live only there — evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a Deno Deploy repository gets the production environment planned and its organisation secret listed (Issue #5860)`
-  — reviewer: met — reason: external: the code is complete, and the reviewer
-  noted that moving values is the owner's step. Writing the Environment on
-  GRQ-www, the fleet's only deploying repository, needs the owner to run setup's
-  `repo-settings-harden` with apply under an admin login; the fleet account has
-  push, not admin. No deployment secret exists anywhere in the fleet yet, so
-  there is nothing to move.
+  — reviewer: partial — reason: external: the code is complete and the dry run
+  plans no secret move, but no `production` Environment exists yet on GitHub
+  (the reviewer checked VibeCoder, GRQ-www and NEAT-AI). Writing the Environment
+  on every repository that now deploys needs the owner to run setup's
+  `repo-settings-harden` with apply under an admin login. That covers the 8 the
+  dry run plans: VibeCoder (its `release-tag.yml` `tag` job), GRQ-validation,
+  GRQ-www, NEAT-AI, NEAT-AI-core, NEAT-AI-Explore, NEAT-AI-Rebase and TagsTS,
+  plus any monitored repository with a secretless release or publish job. The
+  fleet account has push, not admin. No step to move a deployment secret is
+  planned on any of them, so there is nothing to move yet.
 - **met** — The audit check fires on a fixture with a repo-level deploy secret
   and stays silent on the Environment form — evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - silent on the Environment forms`
