@@ -118,69 +118,86 @@ flowchart LR
 
 - **partial** — "Actual launch boundary, using synthetic credentials: agent
   cannot read broad credentials or App key" — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` (earlier increments) —
-  reviewer: partial — reason: the agent's environment and `GH_CONFIG_DIR` hold
-  no broad credential, but the agent still runs as the worker's uid. The staged
-  `hosts.yml` and the App key therefore stay readable by path (R11). Closing
-  this needs the coding agent launched under a separate account on every
-  runtime; this diff does not touch it.
+  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it`
+  — reviewer: partial — reason: the agent's environment, launch plan and
+  `GH_CONFIG_DIR` hold no broad credential. But the agent still runs as the
+  worker's uid, so the staged `hosts.yml` and the App key can still be read by
+  path (R11). Closing this needs the coding agent to run under a separate
+  account on every runtime.
 - **met** — "its write token targets exactly the issue's repository, its read
   token carries only read permissions (no write permission on any repository),
   and role permissions are capped" — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter asks for exactly the repository and the capped permissions`
-  (earlier increment) — reviewer: met
+  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter asks for exactly the repository and the capped permissions`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter caps the request to the installation's own permissions`
+  — reviewer: met
 - **partial** — "Verify the agent can clone/fetch every repository in the
   installation (e.g. the whole NEAT-AI family for a NEAT-AI-examples issue) and
   that a push to any repository other than the issue's is rejected with 403" —
-  evidence: `worker/deno/tests/agent_run_credential_transport_5879_test.ts`
-  (earlier increment) — reviewer: met — reason: the reviewer rated it met by
-  fixture. It stays `partial` here because there is no live disposable-repo
-  evidence, only the issue's stated fixture fallback, which R11 reports.
-- **partial** — "Verify normal git fetch/push, issue/PR operations, and
-  permitted workflow edits; demonstrate other-repository writes rejected by
-  GitHub authority using disposable authorised test repos where available
-  (fixture tests otherwise, report unverified live evidence honestly)" —
-  evidence: `worker/deno/tests/agent_run_credential_transport_5879_test.ts`
-  (earlier increment) — reviewer: met — reason: as above, fixture-only. Live
-  evidence against GitHub was not gathered, and R11 says so.
+  evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
+  — reviewer: partial — reason: only a fixture (a local git-http-backend
+  standing in for GitHub) covers this, and it clones one other repository, not
+  every repository in the installation. There is no live GitHub evidence of
+  cloning them all or of a 403 on push.
+- **met** — "Verify normal git fetch/push, issue/PR operations, and permitted
+  workflow edits; demonstrate other-repository writes rejected by GitHub
+  authority using disposable authorised test repos where available (fixture
+  tests otherwise, report unverified live evidence honestly)" — evidence:
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
+  — reviewer: met — no disposable authorised test repositories were available,
+  so the criterion's fixture fallback applies. R11 in `docs/THREAT-MODEL.md`
+  says live verification against GitHub was not done.
 - **met** — "Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations" — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts` (earlier
-  increment) — reviewer: met
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token pair across two expirations, same repository and role`
+  — reviewer: met
 - **met** — "Exercise expiry, transient failure, revoked token, concurrent runs,
   cancellation/cleanup, and fail-closed permanent failure. No real credentials
   in fixtures and no real-hour sleeps. Verify failed renewals never expose a
   wider token or trigger unsafe duplicate writes." — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts`,
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` (earlier
-  increments) — reviewer: met
+  `worker/deno/tests/agent_run_credential_5879_test.ts::permanent refresh failure warns redacted, keeps the old pair to its expiry, then removes the files`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts::transient refresh failure is retried after the first delay and then succeeds`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`,
+  `worker/deno/tests/agent_run_credential_5879_test.ts::a wider token at refresh is never written, the old pair stays, and the wider pair is revoked`
+  — reviewer: met. The fixtures use `FakeClock` and synthetic tokens. The
+  transport test matches each step's requests against an exact expected list, so
+  a failed call that is not retried is checked.
 - **partial** — "Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture" —
-  evidence: `worker/deno/tests/credential_isolation_5849_test.ts` (launch plan
-  for every runtime and provider) — reviewer: partial — reason: external: no
-  docker, podman, nerdctl or Apple `container` runtime is installed on this
-  host, so no agent was launched in a container. A host with each runtime must
-  run one agent launch.
+  evidence:
+  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env`
+  — reviewer: partial — reason: external. Runtimes are covered only at the
+  launch-plan level, because no docker, podman, nerdctl or Apple `container`
+  runtime is installed on this host. A host with each runtime must run one agent
+  launch.
 - **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
   measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
-  R11 and `docs/AGENT-ACCOUNTABILITY.md`, pinned by
+  R11, `docs/CONTAINMENT.md` and `docs/AGENT-ACCOUNTABILITY.md`, pinned by
   `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the Rule of Two section and R11 record that GitHub, not the worker, keeps the agent write token off the default branch, and name the gaps (Issue #5879)`
   — reviewer: met
 - **met** — "A scoped token remains readable and is not a claim of complete
-  credential or data-exfiltration isolation; R9 remains open" — evidence: R11
-  stays Open in `docs/THREAT-MODEL.md`, and R9 is untouched — reviewer: met
+  credential or data-exfiltration isolation; R9 remains open" — evidence: R9 and
+  R11 stay Open in `docs/THREAT-MODEL.md`, and
+  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records what the coding agent identity can read`
+  — reviewer: met
 - **met** — "Keep changes minimal, reviewable and deployable; no
   human-supervised acceptance step" — evidence: one function and one call site
-  in `worker/deno/lib/agent_run_credential.ts`, no new switch — reviewer: met
+  in `worker/deno/lib/agent_run_credential.ts`, no new switch, warn-only —
+  reviewer: met
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`
-  — reviewer: partial — reason: the worker now detects and warns before every
-  write-capable launch but does not refuse it. Adding the rule is
-  `repo-settings-harden --apply` with an admin token (external: an operator runs
-  it per repository). Classic-only protection and ruleset bypass actors are not
-  read.
+  — reviewer: partial — reason: the worker detects the missing rule and warns
+  before every write-capable launch, but it neither applies the rule nor refuses
+  the launch. Adding the rule is `repo-settings-harden --apply` with an admin
+  token, which an operator runs per repository (external). Classic-only
+  protection and ruleset bypass actors are not read.
 
 ## Standards Review
 
