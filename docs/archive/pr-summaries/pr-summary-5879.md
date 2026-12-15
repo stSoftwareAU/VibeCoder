@@ -57,7 +57,7 @@ default-branch rule is applied by an operator. Part of #5879.
 ### Undiscoverable Facts
 
 - Intent revalidation, first line of the record: "Intent revalidation:
-  unverified — reviewed main@23df0aeefa48 — since 2026-12-09T07:07:21Z (issue
+  unverified — reviewed main@dbebed40dad7 — since 2026-12-09T07:07:21Z (issue
   opened) — NOT verified: `hosts.yml` is named without a directory and is not a
   file at the root of main, so it was not checked". Classification: **partially
   superseded**. The worker's check was unverified, so this run listed commits
@@ -65,9 +65,10 @@ default-branch rule is applied by an operator. Part of #5879.
   `worker/deno/lib/agent_run_credential.ts`, `docs/THREAT-MODEL.md`,
   `docs/CONTAINMENT.md` and `INTENT.md` since the issue opened. Each is an
   earlier #5879 increment (PRs #5885 through #5944) or #5849/#5905 verification
-  and egress work. None contradicts the issue, and the repository has no
-  `INTENT.md`. `hosts.yml` is the staged file under `GH_CONFIG_DIR` that this
-  change routes around.
+  and egress work. Main has since gained #5958 (#5860 deploy secrets) and #5959
+  (#5946 discovery routing); neither touches these files. None contradicts the
+  issue, and the repository has no `INTENT.md`. `hosts.yml` is the staged file
+  under `GH_CONFIG_DIR` that this change routes around.
 - `09d62a585c` is already on the remote branch, so the synthetic
   `ghs_SYNTHETIC_BROAD_5879` literal cannot be removed from history. A path
   allowlist in `.github/gitleaks.toml` clears it, following the file's existing
