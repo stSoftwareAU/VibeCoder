@@ -233,6 +233,33 @@ Deno.test("checkDefaultBranchPullRequestRule reports unknown, never protected, w
       "the rules response for trunk/x was not a list",
     ],
     [
+      "a rule has no type",
+      {
+        ...repoAnswer,
+        [RULES_URL]: {
+          status: 200,
+          body: [{ type: "deletion" }, { ruleset_id: 7 }],
+        },
+      },
+      "a rule in the rules response for trunk/x has no type",
+    ],
+    [
+      "a malformed entry sits beside a pull_request rule",
+      {
+        ...repoAnswer,
+        [RULES_URL]: {
+          status: 200,
+          body: [{ type: "pull_request" }, "pull_request"],
+        },
+      },
+      "a rule in the rules response for trunk/x has no type",
+    ],
+    [
+      "the repository request answers 403",
+      { [REPO_URL]: { status: 403, body: { message: "Forbidden" } } },
+      "GitHub API returned 403 reading acme/widgets",
+    ],
+    [
       "100 rules apply and none is a pull_request rule",
       {
         ...repoAnswer,
@@ -320,6 +347,10 @@ Deno.test("provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the che
       assert(
         warnings[0]!.startsWith(AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER),
         warnings[0],
+      );
+      assertStringIncludes(
+        warnings[0]!,
+        "GitHub API returned 401 reading acme/widgets",
       );
       assert(
         !warnings.some((message) =>
@@ -428,37 +459,42 @@ Deno.test("provisioning with no check injected reads the default branch rules th
   });
 });
 
-Deno.test("a discussion-role run is not checked, because its write token has no contents: write (Issue #5879)", async () => {
+Deno.test("a run whose write token GitHub did not grant contents: write is not checked: a discussion-role run, and an issue-role run on an installation without contents: write (Issue #5879)", async () => {
   assert(DISCUSSION_PHASES.has("question"));
   // The fake would answer unprotected if asked, so a warning here would mean
   // the check ran.
   const check = checkWith(fakeGitHub(branchAnswers([{ type: "deletion" }])));
 
-  await withTempDir(async (root) => {
-    const warnings: string[] = [];
-    let outcome: AgentGhCredentialOutcome | undefined;
-    try {
-      outcome = await provision(
-        root,
-        "question",
-        check,
-        warnings,
-        DISCUSSION_ROLE_GRANT,
-      );
-      assertEquals(outcome.kind, "provisioned");
-      assert(
-        !warnings.some((message) =>
-          message.startsWith(AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER) ||
-          message.startsWith(AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER)
-        ),
-        `unexpected warning: ${warnings.join(" | ")}`,
-      );
-    } finally {
-      await stopIfProvisioned(outcome);
-    }
-  });
+  // A discussion-role run, then an issue-role run whose installation holds only
+  // contents: read, so GitHub grants no contents: write.
+  for (const phase of ["question", undefined]) {
+    await withTempDir(async (root) => {
+      const warnings: string[] = [];
+      let outcome: AgentGhCredentialOutcome | undefined;
+      try {
+        outcome = await provision(
+          root,
+          phase,
+          check,
+          warnings,
+          DISCUSSION_ROLE_GRANT,
+        );
+        assertEquals(outcome.kind, "provisioned");
+        assert(
+          !warnings.some((message) =>
+            message.startsWith(AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER) ||
+            message.startsWith(AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER)
+          ),
+          `unexpected warning for phase ${phase}: ${warnings.join(" | ")}`,
+        );
+      } finally {
+        await stopIfProvisioned(outcome);
+      }
+    });
+  }
 
-  // Positive control: the same setup with no phase does check and warn.
+  // Positive control: an issue-role run granted contents: write does check and
+  // warn.
   await withTempDir(async (root) => {
     const warnings: string[] = [];
     let outcome: AgentGhCredentialOutcome | undefined;
@@ -468,7 +504,7 @@ Deno.test("a discussion-role run is not checked, because its write token has no 
         undefined,
         check,
         warnings,
-        DISCUSSION_ROLE_GRANT,
+        ISSUE_ROLE_GRANT,
       );
       assertEquals(outcome.kind, "provisioned");
       assertEquals(warnings.length, 1);
