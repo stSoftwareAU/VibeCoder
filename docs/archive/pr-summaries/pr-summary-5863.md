@@ -4,8 +4,9 @@
 
 This is the third PR for this issue. #5930 and #5936 delivered the agent rules,
 github-actions-audit check 27, the fleet-review secret-exposure scan and the
-`SCD-TEST-STARTUP` catalogue row. #5936 left two criteria `partial`, and this PR
-closes both in `worker/deno/lib/fleet_review_secret_scan.ts`:
+`SCD-TEST-STARTUP` catalogue row. #5936 left two criteria `partial`. This PR
+closes the default-branch one and narrows the outbound-network one, both in
+`worker/deno/lib/fleet_review_secret_scan.ts`:
 
 - **Deployment trigger on a non-default branch.** The scan used to treat the
   fixed names `main` and `master` as the default branch. It now compares each
@@ -16,11 +17,16 @@ closes both in `worker/deno/lib/fleet_review_secret_scan.ts`:
 - **Outbound network call to a non-package host.** The scan used to read a host
   only from a literal `http(s)://` URL. It now reads a URL under any scheme
   except `file://`, and a quoted host-shaped string literal passed as a
-  function-call argument (`FTP('evil.example')`). So a network API the scan does
-  not list, if it takes a host name, is still judged.
+  function-call argument (`FTP('evil.example')`). A network API the scan does
+  not list is now judged when its quoted host sits on the same row as the call's
+  opening parenthesis. The scan reads one row at a time, so it is still silent
+  on three forms: a quoted host on a later row of a multi-line call, a host held
+  in a variable, and a host-only tool outside `NETWORK_COMMANDS`
+  (`ssh evil.example`) given a bare host. This criterion stays `partial`.
 
 The rule text in `CODING-STANDARDS.md` and
-`.claude/skills/review-fleet-prs/SKILL.md` describes both changes. Closes #5863.
+`.claude/skills/review-fleet-prs/SKILL.md` describes both changes and the
+same-row limit. Part of #5863.
 
 ## Spec
 
@@ -94,13 +100,18 @@ flowchart LR
   and
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a host literal given as a call argument fires, naming the host`.
   At the head the same file passes.
-- **Original trigger closed.** In a deployment workflow, a push trigger on any
-  branch other than the repository's exact default branch now fires. There is no
-  fixed name list left to match a non-default `master`. An outbound call through
-  an unlisted API that takes a quoted host now fires. A target that cannot be
-  read still fails closed. A decoy package-host literal on the row cannot clear
-  the finding, because literals only add findings. I found no equivalent bypass
-  in the changed path.
+- **Default-branch trigger closed; outbound-network trigger narrowed.** In a
+  deployment workflow, a push trigger on any branch other than the repository's
+  exact default branch now fires. There is no fixed name list left to match a
+  non-default `master`. An outbound call through an unlisted API now fires when
+  its quoted host is on the same row as the call's opening parenthesis. A target
+  that cannot be read still fails closed. A decoy package-host literal on the
+  row cannot clear the finding, because literals only add findings. Bypasses
+  remain, all silent at this head when run through `scanSecretExposure`: a
+  quoted host on a later row than `x.open_conn(`, a host built into a variable
+  and passed to an unlisted API, and `run: ssh evil.example …` (a bare host
+  given to a tool outside `NETWORK_COMMANDS`). The same-row form,
+  `x.open_conn('evil.example', 443)`, fires.
 
 ## Acceptance Criteria
 
@@ -141,20 +152,22 @@ flowchart LR
   evidence:
   `worker/deno/tests/secret_exfiltration_scanner_test.ts::scanSecretExfiltration - GITHUB_ENV artefact upload`
   (delivered by #5930) — reviewer: met
-- **met** — any change under `.github/workflows/**` or `.github/actions/**` that
-  adds a secret read, an outbound network call to a non-package host, or an
+- **partial** — any change under `.github/workflows/**` or `.github/actions/**`
+  that adds a secret read, an outbound network call to a non-package host, or an
   artifact upload of environment data — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a host literal given as a call argument fires, naming the host`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host literal given to an unlisted network API fires, naming the host`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::quoted literals that name a file, a package host, loopback, an echo, a name or an env value are silent`
-  — reviewer: partial — reason: the reviewer judged the detection met but "not
-  silent on good forms", because host-shaped call arguments with no network call
-  (`open('README.md')`, `core.getInput('node.version')`) block. I depart: that
-  is the deliberate fail-closed choice under Essential Design Decisions. `.md`
-  and `.sh` are real top-level domains, so a scan cannot tell those arguments
-  from hosts. The good forms it can tell apart (package hosts, loopback, listed
-  file extensions, echo/printf, value rows) are silent, and the finding now
-  names the true cause.
+  — reviewer: partial — reason: secret reads and artifact uploads are covered,
+  but the outbound-call check reads each row on its own. It is silent on a
+  quoted host on a later row than the call's opening parenthesis, on a host held
+  in a variable passed to an unlisted API, and on a bare host given to a tool
+  outside `NETWORK_COMMANDS` (`ssh evil.example`). The pre-PR verifier confirmed
+  these, and I reproduced all three at the head. Separately, the reviewer noted
+  that host-shaped call arguments with no network call (`open('README.md')`,
+  `core.getInput('node.version')`) block. That is the deliberate fail-closed
+  choice under Essential Design Decisions, because `.md` and `.sh` are real
+  top-level domains.
 - **met** — a new test file with start-up code that reads the environment or
   makes network calls — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a new Go test file reading the environment in init fires`
@@ -244,6 +257,10 @@ flowchart LR
     commit.
   - After that commit, `fleet_review_secret_scan_test.ts` and
     `secret_exposure_rules_5863_docs_test.ts` passed (132 passed, 0 failed).
+- After the docs-only commit that records the same-row limit, the two files
+  above passed again (132 passed, 0 failed). A probe through
+  `scanSecretExposure` at the head gave no finding for the later-row, variable
+  and `ssh` forms, and one for the same-row form.
 - Not done: no fleet PR was scanned live, and the two `CODING-STANDARDS.md`
   commits since the issue opened were judged by subject, not read through
   `gh api`.

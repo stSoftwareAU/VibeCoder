@@ -77,7 +77,12 @@ escalation.
      literal that is an argument of a function call (it sits inside the call's
      parentheses, for example `FTP('evil.example')` or
      `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
-     argument such as `grep "foo.bar"` is not a call). The quoted literal's
+     argument such as `grep "foo.bar"` is not a call). Each row is read on its
+     own, so the literal must sit on the same row as the call's opening
+     parenthesis. The scan misses three forms: a literal on a later row of a
+     multi-line call, a host held in a variable, and a host-only tool outside
+     the network command list (`NETWORK_COMMANDS`), such as
+     `ssh evil.example`, given a bare host. The quoted literal's
      whole content must be a host name, a bare or bracketed IPv6 address
      (`[2001:db8::1]:443`) or an IPv4 address, with an optional port and one
      optional trailing dot. A literal whose last label is one of a fixed list of
