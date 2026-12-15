@@ -110,7 +110,8 @@ escalation.
      a URL under any scheme except `file://`, or a call-argument host literal,
      to a host outside the package hosts (loopback aside, as above), unless every
      command on the row is `echo` or `printf` (`echo https://evil.example | sh`
-     is blocked). Value rows (`name:`, an `env:` or `with:` value) are not
+     is blocked; a row naming no command, such as a bare `HOST="x"` assignment,
+     is still judged). Value rows (`name:`, an `env:` or `with:` value) are not
      judged. A line of a block scalar under another key (`body: |`, an `env:`
      variable) is not shell;
    - in a deployment workflow (file name matches deploy, release or publish,

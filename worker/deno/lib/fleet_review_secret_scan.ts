@@ -41,7 +41,9 @@
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
  *     with no YAML key, or whose key is `run` or `script`) that names such a
  *     host, whatever it calls, unless every command on it is `echo` or
- *     `printf`. Comments and value rows (`name:`, `uses:`, `url:` under
+ *     `printf` (a row that names no command, such as a bare `HOST="x"`, is
+ *     code, so an assigned host on it is judged). Comments and value rows
+ *     (`name:`, `uses:`, `url:` under
  *     `environment:`, `env:` values …) are not shell code. A key-less row is
  *     shell only when the nearest block-scalar opener above it in the hunk
  *     (`key: |` or `key: >` at a shallower indent) is `run` or `script`; a row
@@ -683,7 +685,10 @@ function insideCallAt(
   openCalls = 0,
 ): { inside: boolean[]; openAtEnd: number } {
   const out = new Array<boolean>(text.length);
-  const open: boolean[] = new Array<boolean>(openCalls).fill(true);
+  const open: boolean[] = [];
+  // The carried calls are the outermost open parentheses, so a `)` reaches
+  // them only once this row's own stack is empty. `calls` counts both kinds.
+  let carried = openCalls;
   let calls = openCalls;
   for (let i = 0; i < text.length; i++) {
     out[i] = calls > 0;
@@ -692,8 +697,13 @@ function insideCallAt(
       const call = i > 0 && CALL_NAME_CHAR.test(text.charAt(i - 1));
       open.push(call);
       if (call) calls++;
-    } else if (ch === ")" && open.length > 0) {
-      if (open.pop()) calls--;
+    } else if (ch === ")") {
+      if (open.length > 0) {
+        if (open.pop()) calls--;
+      } else if (carried > 0) {
+        carried--;
+        calls--;
+      }
     }
   }
   return { inside: out, openAtEnd: calls };
@@ -757,9 +767,15 @@ function assignedAt(text: string, quote: number): boolean {
  * pre-pass for the calls, then one index walk; each literal's span is visited
  * once per quote kind. A literal never clears a finding (see `scanWorkflowHunk`).
  */
-function hostLiteralsIn(text: string, openCalls = 0): string[] {
+/** A host a quoted literal names, and whether the literal is a call argument or an assigned value. */
+interface HostLiteral {
+  host: string;
+  assigned: boolean;
+}
+
+function hostLiteralsIn(text: string, openCalls = 0): HostLiteral[] {
   const { inside } = insideCallAt(text, openCalls);
-  const out: string[] = [];
+  const out: HostLiteral[] = [];
   for (let i = 0; i < text.length; i++) {
     const quote = text.charAt(i);
     if (quote !== '"' && quote !== "'" && quote !== "`") continue;
@@ -768,7 +784,7 @@ function hostLiteralsIn(text: string, openCalls = 0): string[] {
     const close = text.indexOf(quote, i + 1);
     if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
     const host = hostOfLiteral(text.slice(i + 1, close).toLowerCase());
-    if (host !== null) out.push(host);
+    if (host !== null) out.push({ host, assigned: !argument });
   }
   return out;
 }
@@ -1594,13 +1610,6 @@ function uploadFindings(
 }
 
 /**
- * The most call parentheses carried from one row into the next. The carried
- * count is copied into each row's call stack, so the cap keeps the cost of a
- * row bounded; past it a literal on a later row can go unread.
- */
-const MAX_CARRIED_CALLS = 64;
-
-/**
  * For each code row of a hunk (by line), the call parentheses still open where
  * the row starts, carried from the code rows above it. A blank or comment row
  * (`#` or `//`) leaves the count as it is; a row that is not shell code
@@ -1623,7 +1632,7 @@ function openCallsAtRowStarts(
       continue;
     }
     out.set(row.line, open);
-    open = Math.min(insideCallAt(row.text, open).openAtEnd, MAX_CARRIED_CALLS);
+    open = insideCallAt(row.text, open).openAtEnd;
   }
   return out;
 }
@@ -1670,13 +1679,16 @@ function scanWorkflowHunk(
       // A quoted literal only adds a finding: it never clears the URL hosts'
       // verdict, and a literal that is not a package host names itself.
       const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)
-        .find((h) => !allowedHost(h));
+        .find((h) => !allowedHost(h.host));
       // A host counts only on shell or script code, and not on a row whose
       // every command is `echo` or `printf` (it prints the host, it calls none).
+      // A row that names no command at all (a bare `HOST="x"`) is code.
       const keyless = keylessShell.get(row.line) ?? true;
       const shell = shellBodyOf(row.text, keyless);
+      const commands = shell === null ? [] : shellCommandsIn(shell);
       const codeShell = isCodeRow(row.text) && shell !== null &&
-        shellCommandsIn(shell).some((c) => !ECHO_COMMANDS.has(c.name));
+        !(commands.length > 0 &&
+          commands.every((c) => ECHO_COMMANDS.has(c.name)));
       const named = urlHosts.length > 0 && codeShell;
       const judged = named || networkCommandOn(row.text, keyless) ||
         interpreterNetworkOn(row.text);
@@ -1694,9 +1706,13 @@ function scanWorkflowHunk(
         }\` is not a package host`
         : null;
       const bad = literalBad !== undefined
-        ? `the quoted call argument \`${
-          inlineSafe(literalBad, 80)
-        }\` reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
+        ? literalBad.assigned
+          ? `the quoted value \`${
+            inlineSafe(literalBad.host, 80)
+          }\` assigned to a variable reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
+          : `the quoted call argument \`${
+            inlineSafe(literalBad.host, 80)
+          }\` reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
         : judged
         ? urlBad
         : null;

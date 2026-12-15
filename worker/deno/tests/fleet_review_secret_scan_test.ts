@@ -744,6 +744,16 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
       "the quoted call argument `evil.example` reads as a host that is not a package host",
   },
   {
+    // The carry is a counter, so 10,000 open calls cost one number, not a stack.
+    name: "a call carried over 10,000 open calls on an earlier row",
+    diff: diffOf(WF, [
+      `      - run: ${"f(".repeat(10_000)}`,
+      "          'evil.example', 443)",
+    ]),
+    expect:
+      "the quoted call argument `evil.example` reads as a host that is not a package host",
+  },
+  {
     name: "URL_AUTHORITY wss scheme run",
     diff: diffOf(WF, [`      - run: curl ${"wss://".repeat(N)}`]),
     // The authority runs to the first `/`, so each `wss://` reads host `wss`.
@@ -2200,18 +2210,28 @@ Deno.test("a call closed on an earlier row or left open on a name row is not car
   ]));
 });
 
+const ASSIGNED_HOST =
+  "the quoted value `evil.example` assigned to a variable reads as a host that is not a package host";
+
 Deno.test("a quoted host assigned to a variable fires", () => {
   expectFinding(
     diffOf(WF, ["      - run: |", "          host = 'evil.example'"]),
     WF,
     3,
-    "evil.example",
+    ASSIGNED_HOST,
+  );
+  // A bare assignment row with no command word is code, so its host fires.
+  expectFinding(
+    diffOf(WF, ["      - run: |", '          HOST="evil.example"']),
+    WF,
+    3,
+    ASSIGNED_HOST,
   );
   expectFinding(
     diffOf(WF, ['      - run: HOST="evil.example"; ./upload.sh "$HOST"']),
     WF,
     2,
-    "evil.example",
+    ASSIGNED_HOST,
   );
 });
 
@@ -2223,6 +2243,7 @@ Deno.test("a comparison, a version or a package-host assignment is not a host", 
     '      - run: if [ "$A" != "b.example" ]; then exit 1; fi',
   ]));
   expectSilent(diffOf(WF, ['      - run: VERSION="1.2.3" make build']));
+  expectSilent(diffOf(WF, ['      - run: VERSION="1.2.3"']));
   expectSilent(
     diffOf(WF, ['      - run: REG="registry.npmjs.org" npm publish']),
   );
