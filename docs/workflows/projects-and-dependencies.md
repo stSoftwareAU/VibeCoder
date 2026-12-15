@@ -312,6 +312,42 @@ flowchart TD
   style Resume fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
 ```
 
+### 🧪 Verification issues split from coding issues
+
+A coding issue must be closable by the Vibe Coder alone: the implementation,
+automated verification, normal review and CI, and deployable code. Any
+actual-account, owner or operator, production-read, real-client or post-release
+check of that code is a separate linked **evidence issue** (Issue #5971):
+
+- It carries `Requires deployment of #N`, where #N is the coding issue, and
+  holds until successful production deployment evidence contains #N's delivered
+  revision (see deployment prerequisites above).
+- It holds no code change. A failed check is recorded on the evidence issue with
+  its result and limitations; a separate, narrowly scoped code issue carries the
+  fix, and the evidence is then taken again.
+- It sits outside every milestone. A milestone must never contain post-release
+  verification, because that verification waits on its own rollup and the
+  milestone could never close.
+- The code issue never depends on its own evidence issue.
+- Security, approval and enablement gates for consequential live behaviour are
+  not verification. Disabled-by-default wiring merges with synthetic tests, and
+  enablement stays separately gated. Genuine pre-merge security, approval and CI
+  gates still apply.
+
+**Intake split.** The clarity phase splits a mixed issue before it is
+implemented (`worker/deno/lib/mixed_verification_intake.ts`, wired in
+`worker/deno/lib/phases/clarity_assessment_phase.ts`). When an issue's
+`## Acceptance Criteria` list mixes code criteria with post-release verification
+criteria, the worker files a verification issue, or reuses one with the same
+title through `fileRoutedIssue`. That issue carries no reserved label and no
+milestone. The worker moves those criteria into a
+`## Post-release verification (split out to #M)` section, preserved and marked
+not verified, releases the claim, and implements the code-only issue on the next
+cycle. An issue with no acceptance-criteria list, or whose criteria are all code
+or all verification, is not split. If filing or the body edit fails, the issue is
+not admitted that cycle and the cause is logged as an error. A PR whose mixed
+acceptance was missed at intake takes the incremental split path in #5892.
+
 ### 🏷️ Workflow labels
 
 All workflow labels (e.g. `failed-once`, `failed`, `needs-human`,

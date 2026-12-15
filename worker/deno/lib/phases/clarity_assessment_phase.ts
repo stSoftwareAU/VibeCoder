@@ -7,6 +7,13 @@
  * assumptions it made, as the issue prompt instructs. Single responsibility:
  * route the issue to the handler its labels name, or let Claude work on it.
  *
+ * At intake, an issue whose acceptance criteria mix executable criteria with
+ * post-release verification criteria is split (Issue #5971): the verification
+ * criteria move to a filed evidence successor, and the claim is released so the
+ * next cycle implements the code-only issue. The split runs after the label
+ * routing and before the documentation bypass, so documentation issues are
+ * checked too.
+ *
  * Extracted from worker/deno/lib/issue_worker.ts (Issue #1527).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
@@ -19,7 +26,12 @@ import type {
 } from "../issue_worker_types.ts";
 import type { WorkerDeps } from "../issue_worker_wiring.ts";
 import { analyseIssueClarity } from "../../commands/assess_clarity.ts";
+import { ROUTE_ISSUE_VIBECODER_REPO } from "../../commands/route_issue.ts";
 import { LABEL_DEFAULTS } from "../config_defaults.ts";
+import {
+  type MixedVerificationIntakeDeps,
+  runMixedVerificationIntake,
+} from "../mixed_verification_intake.ts";
 
 /**
  * Release the worker's claim on an issue so a different priority handler
@@ -48,10 +60,57 @@ async function releaseClaimForRouting(
   }
 }
 
+/**
+ * The production effects of the mixed-verification intake (Issue #5971).
+ *
+ * The successor is filed through `fileRoutedIssue`, the sanctioned routing
+ * chokepoint, with no labels (a worker must never self-authorise a reserved
+ * label) and no milestone. `issue_routing_filing.ts` is loaded lazily, as
+ * `github.ts` does, to keep the module cycle out of the static import graph.
+ */
+function productionIntakeDeps(
+  ctx: IssueContext,
+  deps: WorkerDeps,
+): MixedVerificationIntakeDeps {
+  const { repo, issueNumber, config } = ctx;
+  const logger = deps.logger;
+  return {
+    fileSuccessor: async (draft) => {
+      const { fileRoutedIssue } = await import(
+        "../issue_routing_filing.ts"
+      );
+      const filed = await fileRoutedIssue(
+        { title: draft.title, body: draft.body },
+        {
+          targetRepo: repo,
+          context: {
+            vibeCoderRepo: ROUTE_ISSUE_VIBECODER_REPO,
+            productRepos: config.repos,
+          },
+          decision: {
+            owner_repository: repo,
+            subject_repository: repo,
+            issue_kind: "diagnostic",
+            reason:
+              `post-release verification split from #${issueNumber} at intake (Issue #5971)`,
+          },
+          logger,
+        },
+      );
+      return { action: filed.action, number: filed.number };
+    },
+    editIssueBody: async (body) => {
+      const ghClient = deps.github.createClient(logger);
+      await ghClient.editIssue(repo, issueNumber, { body });
+    },
+  };
+}
+
 export async function workOnIssueClarityPhase(
   ctx: IssueContext,
   state: PhaseState,
   deps: WorkerDeps,
+  intakeDeps: MixedVerificationIntakeDeps = productionIntakeDeps(ctx, deps),
 ): Promise<PhaseResult> {
   const {
     repo,
@@ -109,6 +168,47 @@ export async function workOnIssueClarityPhase(
         error: err instanceof Error ? err.message : String(err),
       });
     }
+  }
+
+  // Mixed verification intake (Issue #5971): an issue whose criteria mix code
+  // with post-release verification is split before anything else runs. The
+  // verification moves to an evidence successor and the claim is released, so
+  // the next cycle re-reads the body and implements the code part. Runs before
+  // the documentation bypass, so documentation issues are checked too.
+  const intake = await runMixedVerificationIntake(
+    { repo, issueNumber, issueTitle, issueBody },
+    intakeDeps,
+  );
+  if (intake.kind === "split") {
+    logger.info(
+      "Mixed verification criteria moved to an evidence successor (Issue #5971)",
+      {
+        repo,
+        issueNumber,
+        successor: intake.successor,
+        action: intake.action,
+      },
+    );
+    await releaseClaimForRouting(ctx, deps, "mixed_verification_split");
+    return {
+      category: "unknown",
+      status: "early_exit",
+      reason:
+        `mixed_verification_split: verification moved to #${intake.successor}`,
+    };
+  }
+  if (intake.kind === "rejected") {
+    logger.error("Mixed verification intake rejected the issue (Issue #5971)", {
+      repo,
+      issueNumber,
+      cause: intake.cause,
+    });
+    await releaseClaimForRouting(ctx, deps, "mixed_verification_rejected");
+    return {
+      category: "unknown",
+      status: "early_exit",
+      reason: `mixed_verification_rejected: ${intake.cause}`,
+    };
   }
 
   // Documentation label bypass (Issue #1190): simple tasks skip clarity assessment
