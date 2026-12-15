@@ -11,9 +11,11 @@
  * That is a hole in the containment boundary, not a read:
  *
  * - The wrapper pins `GH_CONFIG_DIR` to the worker's own persistent identity
- *   directory, so a credential the agent writes there outlives the spawn that
- *   wrote it. An injected credential login re-points every later `gh` call —
- *   the worker's included — at an attacker's account.
+ *   directory (or, on a claimed-issue GitHub App run, to the agent's own
+ *   per-run directory), so a credential the agent writes there outlives the
+ *   spawn that wrote it. An injected credential login re-points every later
+ *   `gh` call from that directory — the worker's included on runs that pin its
+ *   own — at an attacker's account.
  * - `setup-git` rewrites the git credential helper, carrying the same
  *   redirection into `git push`.
  * - A config, alias or extension write changes what a later `gh <name>` runs.

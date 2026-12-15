@@ -1279,6 +1279,16 @@ function mintFailedReason(repository: string, err: unknown): string {
 }
 
 /**
+ * The refusal reason when the tokens were minted and verified but the run's
+ * private gh config directory could not be created. It keeps the
+ * AGENT_GH_TOKEN_MINT_FAILED marker the docs and consumers key on.
+ */
+function ghConfigDirFailedReason(repository: string, err: unknown): string {
+  const cause = redactSecrets(err instanceof Error ? err.message : String(err));
+  return `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED] the agent's GitHub tokens for ${repository} were minted, but its private gh config directory could not be created, so the agent was not launched and the run's tokens were revoked. Cause: ${cause}. Check that the worker's run directory is writable and has free space, then re-run.`;
+}
+
+/**
  * Provision a run's GitHub credentials for the coding agent (Issue #5879).
  *
  * `unconfigured` and `no-target` leave the caller's existing path in charge.
@@ -1377,7 +1387,7 @@ export async function provisionAgentGhCredential(input: {
   } catch (err) {
     await credential.stop();
     await removeDirQuietly(dir, input.warn);
-    return { kind: "failed", reason: mintFailedReason(repository, err) };
+    return { kind: "failed", reason: ghConfigDirFailedReason(repository, err) };
   }
 
   const env: Record<string, string> = {

@@ -22,13 +22,15 @@
  * active. Nothing in a run needs them: the worker authenticates its own `gh`
  * subprocesses from `gh_spawn.ts` and checks token health with
  * `ensureValidToken` or a plain `gh auth status`, and the agent authenticates
- * from the `GH_CONFIG_DIR` the wrapper pins for it — it never has to see the
- * secret to use it. Plain `gh auth status` stays allowed, so the health checks
+ * from the `GH_CONFIG_DIR` the wrapper pins for it (the worker's staged one,
+ * or on a claimed-issue GitHub App run an empty per-run one with `GH_TOKEN`) —
+ * it never has to see the secret to use it. Plain `gh auth status` stays allowed, so the health checks
  * that read it are untouched.
  *
  * **This narrows the boundary; it does not close it.** An agent with
- * filesystem read access to the pinned `GH_CONFIG_DIR` still shares the host's
- * credentials, and no argv classifier can change that. The durable fix remains
+ * filesystem read access to the worker's staged `GH_CONFIG_DIR` (readable by
+ * path even when the agent's pinned directory is the per-run one) still shares
+ * the host's credentials, and no argv classifier can change that. The durable fix remains
  * the one `gh_guard_shim.ts` names — a per-run token scoped to the target repo,
  * so that what leaks is worth less. Refusing the disclosure removes the
  * supported, one-command way to obtain it.

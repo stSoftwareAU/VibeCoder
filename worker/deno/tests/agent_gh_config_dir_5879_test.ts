@@ -363,3 +363,51 @@ Deno.test({
     });
   },
 });
+
+Deno.test("a gh config directory that cannot be created fails the run with an accurate reason and revokes both minted tokens (Issue #5879)", async () => {
+  // Positive control: the first test in this file provisions successfully
+  // with a fresh directory, so only the blocked gh-config path differs here.
+  await withRoot(async (root) => {
+    const credDir = `${root}/run-blocked`;
+    await Deno.mkdir(credDir, { mode: 0o700 });
+    // A regular file where the gh config directory must go, so mkdir fails.
+    await Deno.writeTextFile(`${credDir}/gh-config`, "in the way");
+    const revoked: string[] = [];
+    const deps = {
+      ...fakeDeps(new FakeClock(START)),
+      revoke: (token: string) => {
+        revoked.push(token);
+        return Promise.resolve();
+      },
+    };
+    const warnings: string[] = [];
+    const outcome = await provisionAgentGhCredential({
+      baseEnv: { PATH: "/usr/bin:/bin", HOME: root },
+      repository: REPO,
+      phase: undefined,
+      appConfig: APP,
+      warn: (message) => warnings.push(message),
+      makeDir: () => Promise.resolve(credDir),
+      deps,
+    });
+    assertEquals(outcome.kind, "failed");
+    assert(outcome.kind === "failed");
+    assert(
+      outcome.reason.startsWith("[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]"),
+      outcome.reason,
+    );
+    assertStringIncludes(outcome.reason, "File exists");
+    assertStringIncludes(outcome.reason, "gh config directory");
+    assertStringIncludes(outcome.reason, REPO);
+    assert(
+      !outcome.reason.includes("Check that the GitHub App is installed"),
+      outcome.reason,
+    );
+    for (const token of [WRITE_TOKEN, READ_TOKEN, BROAD_TOKEN]) {
+      assert(!outcome.reason.includes(token), "reason leaked a token");
+    }
+    assert(revoked.includes(WRITE_TOKEN), "write token was not revoked");
+    assert(revoked.includes(READ_TOKEN), "read token was not revoked");
+    assertEquals(await exists(credDir), false);
+  });
+});
