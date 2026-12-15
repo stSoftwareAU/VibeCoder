@@ -5,8 +5,10 @@
  * per-run write token off the default branch, and name the branches that rule
  * leaves uncovered.
  *
- * Only prose holds that promise: the worker does not check the branch's rules
- * before launch. The pins below fail if the text is dropped or reworded; the
+ * Only prose holds that promise: the worker checks the branch's rules before
+ * launch and warns when no pull request rule applies, but GitHub's rule is
+ * still what refuses a direct push. The pins below fail if the text is dropped
+ * or reworded; the
  * live checks fail if the facts it cites stop holding (VibeCoder's committed
  * ruleset loses its pull request rule or gains bypass actors, or an agent role
  * ceiling gains `administration` or loses `contents: write`).
@@ -43,7 +45,10 @@ Deno.test("the Rule of Two section and R11 record that GitHub, not the worker, k
     DEFAULT_BRANCH_REVIEW_CONTROL_ID,
     "`infra/rulesets/main.json`",
     "grants `administration`",
-    "does not check the branch's rules before launch",
+    "[AGENT_DEFAULT_BRANCH_UNPROTECTED]",
+    "[AGENT_DEFAULT_BRANCH_UNCHECKED]",
+    "still launches the agent",
+    "classic branch protection reads as unprotected",
     "can push to the default branch directly",
     "nor the audit checks a ruleset's bypass actors",
   ]);
@@ -79,7 +84,10 @@ Deno.test("the Rule of Two section and R11 record that GitHub, not the worker, k
     "not verified live",
     DEFAULT_BRANCH_REVIEW_CONTROL_ID,
     "`infra/rulesets/main.json`",
-    "does not check the branch's rules before launch",
+    "[AGENT_DEFAULT_BRANCH_UNPROTECTED]",
+    "[AGENT_DEFAULT_BRANCH_UNCHECKED]",
+    "still launches the agent",
+    "classic branch protection reads as unprotected",
     "can push to the default branch directly",
     "nor the audit checks a ruleset's bypass actors",
   ]);
