@@ -80,9 +80,15 @@ Environment on them needs the owner's admin login, so that step remains. Part of
   The 7 other than GRQ-www were planned nothing under the old rule, so their
   deploy jobs read no stored secret. None of the 8 has a planned step to move a
   deployment secret.
-- Writing these Environments needs repository admin. `gh api repos/<repo>`
-  reports `"admin":false` for the fleet account (`VibeCoderST`) on VibeCoder and
-  GRQ-www, and neither repository has a `production` Environment yet.
+- Writing these Environments needs repository admin. Re-checked on 2026-12-15 in
+  the retry run for the unmet criterion: `gh api repos/<repo>` reports
+  `permissions.admin` `false` for the fleet account (`VibeCoderST`) on all 8
+  repositories the dry run plans. `gh api repos/<repo>/environments` shows that
+  none of them has a `production` Environment yet. Some have other Environments
+  (VibeCoder: `scanning-secrets`; GRQ-validation and NEAT-AI-Explore:
+  `github-pages`; NEAT-AI: `github-pages`, `Test`), and GRQ-www, NEAT-AI-core,
+  NEAT-AI-Rebase and TagsTS have none. The retry run could not write them, so
+  the criterion stays `partial` and no code changed in that run.
 
 ## Evidence
 
@@ -156,8 +162,9 @@ to OIDC, trust pinned to repo and default branch; open).
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a Deno Deploy repository gets the production environment planned and its organisation secret listed (Issue #5860)`
   — reviewer: partial — reason: external: the code is complete and the dry run
   plans no secret move, but no `production` Environment exists yet on GitHub
-  (the reviewer checked VibeCoder, GRQ-www and NEAT-AI). Writing the Environment
-  on every repository that now deploys needs the owner to run setup's
+  (the reviewer checked VibeCoder, GRQ-www and NEAT-AI; a re-check on 2026-12-15
+  found none on any of the 8 listed below). Writing the Environment on every
+  repository that now deploys needs the owner to run setup's
   `repo-settings-harden` with apply under an admin login. That covers the 8 the
   dry run plans: VibeCoder (its `release-tag.yml` `tag` job), GRQ-validation,
   GRQ-www, NEAT-AI, NEAT-AI-core, NEAT-AI-Explore, NEAT-AI-Rebase and TagsTS,
