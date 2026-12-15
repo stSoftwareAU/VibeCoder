@@ -36,9 +36,9 @@ The rule text in `CODING-STANDARDS.md` and
 ### Essential Design Decisions
 
 - **Host-shaped call arguments fail closed.** A quoted call argument that looks
-  like a host fires even when the row has no known network call. That includes
-  a file name with a two-letter or unlisted extension (`open('README.md')`) and
-  a dotted config key (`core.getInput('node.version')`). `.sh`, `.md` and `.py`
+  like a host fires even when the row has no known network call. That includes a
+  file name with a two-letter or unlisted extension (`open('README.md')`) and a
+  dotted config key (`core.getInput('node.version')`). `.sh`, `.md` and `.py`
   are real top-level domains, so a file name and a host cannot be told apart.
   The scan blocks fleet and Dependabot PRs, and the issue asks it to catch
   exfiltration, so a false block (the owner reviews the PR) is safer than a
@@ -85,21 +85,22 @@ flowchart LR
     A -- no --> F
 ```
 
-- Red to green: with `origin/main`'s `worker/deno/lib/fleet_review_secret_scan.ts`
-  and `.claude/skills/review-fleet-prs/scripts/gate.ts` restored and this
-  branch's test file kept, `deno test tests/fleet_review_secret_scan_test.ts`
-  gave `110 passed | 15 failed`. Among the failures were
+- Red to green: with `origin/main`'s
+  `worker/deno/lib/fleet_review_secret_scan.ts` and
+  `.claude/skills/review-fleet-prs/scripts/gate.ts` restored and this branch's
+  test file kept, `deno test tests/fleet_review_secret_scan_test.ts` gave
+  `110 passed | 15 failed`. Among the failures were
   `worker/deno/tests/fleet_review_secret_scan_test.ts::the gate hands the repository's default branch to the scan: a push on Develop is silent there and fires on main`
   and
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a host literal given as a call argument fires, naming the host`.
   At the head the same file passes.
 - **Original trigger closed.** In a deployment workflow, a push trigger on any
-  branch other than the repository's exact default branch now fires. There is
-  no fixed name list left to match a non-default `master`. An outbound call
-  through an unlisted API that takes a quoted host now fires. A target that
-  cannot be read still fails closed. A decoy package-host literal on the row
-  cannot clear the finding, because literals only add findings. I found no
-  equivalent bypass in the changed path.
+  branch other than the repository's exact default branch now fires. There is no
+  fixed name list left to match a non-default `master`. An outbound call through
+  an unlisted API that takes a quoted host now fires. A target that cannot be
+  read still fails closed. A decoy package-host literal on the row cannot clear
+  the finding, because literals only add findings. I found no equivalent bypass
+  in the changed path.
 
 ## Acceptance Criteria
 
@@ -140,20 +141,20 @@ flowchart LR
   evidence:
   `worker/deno/tests/secret_exfiltration_scanner_test.ts::scanSecretExfiltration - GITHUB_ENV artefact upload`
   (delivered by #5930) — reviewer: met
-- **met** — any change under `.github/workflows/**` or `.github/actions/**`
-  that adds a secret read, an outbound network call to a non-package host, or an
+- **met** — any change under `.github/workflows/**` or `.github/actions/**` that
+  adds a secret read, an outbound network call to a non-package host, or an
   artifact upload of environment data — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a host literal given as a call argument fires, naming the host`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host literal given to an unlisted network API fires, naming the host`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::quoted literals that name a file, a package host, loopback, an echo, a name or an env value are silent`
-  — reviewer: partial — reason: the reviewer judged the detection met but
-  "not silent on good forms", because host-shaped call arguments with no network
-  call (`open('README.md')`, `core.getInput('node.version')`) block. I depart:
-  that is the deliberate fail-closed choice under Essential Design Decisions.
-  `.md` and `.sh` are real top-level domains, so a scan cannot tell those
-  arguments from hosts. The good forms it can tell apart (package hosts,
-  loopback, listed file extensions, echo/printf, value rows) are silent, and
-  the finding now names the true cause.
+  — reviewer: partial — reason: the reviewer judged the detection met but "not
+  silent on good forms", because host-shaped call arguments with no network call
+  (`open('README.md')`, `core.getInput('node.version')`) block. I depart: that
+  is the deliberate fail-closed choice under Essential Design Decisions. `.md`
+  and `.sh` are real top-level domains, so a scan cannot tell those arguments
+  from hosts. The good forms it can tell apart (package hosts, loopback, listed
+  file extensions, echo/printf, value rows) are silent, and the finding now
+  names the true cause.
 - **met** — a new test file with start-up code that reads the environment or
   makes network calls — evidence:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a new Go test file reading the environment in init fires`
@@ -163,14 +164,14 @@ flowchart LR
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::SCD-TEST-STARTUP is a high-severity catalogue row in the prompt and the design doc (Issue #5863)`
   (delivered by #5936) — reviewer: met
 - **met** — Each rule above has a fixture-backed test (detection fires on the
-  bad form, silent on the good form), following the existing prompt test
-  pattern — evidence: the fire/silent tests in
+  bad form, silent on the good form), following the existing prompt test pattern
+  — evidence: the fire/silent tests in
   `worker/deno/tests/fleet_review_secret_scan_test.ts`,
   `worker/deno/tests/secret_exfiltration_scanner_test.ts` and
   `worker/deno/tests/test_startup_code_scanner_test.ts` — reviewer: partial —
   reason: the reviewer's only gap was that the host-literal tests assert
-  host-shaped file names fire. I depart for the fail-closed reason given in
-  the criterion above; every rule has both a firing and a silent fixture.
+  host-shaped file names fire. I depart for the fail-closed reason given in the
+  criterion above; every rule has both a firing and a silent fixture.
 - **met** — `CODING-STANDARDS.md` carries the agent rules and the relevant
   prompts link to it rather than restating them — evidence:
   `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts::coding guidelines Non-negotiables and issue Workflow Files link to the standard (Issue #5863)`
@@ -188,8 +189,8 @@ flowchart LR
   `DEFAULT_BRANCHES` and an `http(s)`-only network rule) — evidence:
   `docs/archive/pr-summaries/pr-summary-5863.md` — reason: fixed in this diff
   (rewritten for the head)
-- **violation** — new branch outcomes with no reaching test: the `file://`
-  guard in `urlSecretsPath` and the any-scheme secrets URL — evidence:
+- **violation** — new branch outcomes with no reaching test: the `file://` guard
+  in `urlSecretsPath` and the any-scheme secrets URL — evidence:
   `worker/deno/lib/fleet_review_secret_scan.ts` — reason: fixed in this diff
   (test
   `worker/deno/tests/fleet_review_secret_scan_test.ts::a secrets path under a non-http scheme is a secret write; under file:// it is silent`,
@@ -214,12 +215,15 @@ flowchart LR
 ## Test Plan
 
 - `worker/deno/tests/fleet_review_secret_scan_test.ts`: added tests for the
-  default branch (`…judged against the repository's default branch, exactly`
-  in block, inline, flow-mapping and out-of-hunk forms, `with no default branch
-  read…`, and the gate-level `the gate hands the repository's default branch to
-  the scan…`). Also added tests for call-argument host literals, decoys,
-  trailing-dot/IPv6/two-letter hosts, non-http schemes, module specifiers and
-  config keys, their hostile-input cases, and
+  default branch (`…judged against the repository's default branch, exactly` in
+  block, inline, flow-mapping and out-of-hunk forms,
+  `with no default branch
+  read…`, and the gate-level
+  `the gate hands the repository's default branch to
+  the scan…`). Also added
+  tests for call-argument host literals, decoys, trailing-dot/IPv6/two-letter
+  hosts, non-http schemes, module specifiers and config keys, their
+  hostile-input cases, and
   `a secrets path under a non-http scheme is a secret write; under file:// it is silent`.
 - Edited existing expectations: the two silent fixtures at
   `worker/deno/tests/fleet_review_secret_scan_test.ts` lines 1042 and 1190 now
@@ -227,14 +231,14 @@ flowchart LR
   - **Obsolete:** treating `master` as a default in a `main` repository. The
     issue says "a deployment trigger on a non-default branch".
   - **Still protected:** quote-stripping (`"main"` must equal `main`). Each test
-    also still asserts its firing cases, and exact and case-sensitive matching is
-    covered by the new `Develop`/`develop`/`main` tests.
-  - **Other edits:** the added `"main"` argument on existing `scanSecretExposure`
-    calls is signature plumbing and changes no expectation.
+    also still asserts its firing cases, and exact and case-sensitive matching
+    is covered by the new `Develop`/`develop`/`main` tests.
+  - **Other edits:** the added `"main"` argument on existing
+    `scanSecretExposure` calls is signature plumbing and changes no expectation.
 - Test results on the final head:
-  - `./quality.sh < /dev/null` passed. It includes deno tests, lint, type
-    check, fmt, markdownlint, semgrep and gitleaks; `config integration` and
-    `checkov` were skipped by the gate.
+  - `./quality.sh < /dev/null` passed. It includes deno tests, lint, type check,
+    fmt, markdownlint, semgrep and gitleaks; `config integration` and `checkov`
+    were skipped by the gate.
   - The 20 test files that import the scan or `gate.ts` passed through
     `deno task test:unit` (493 passed, 0 failed), run before the final wording
     commit.
