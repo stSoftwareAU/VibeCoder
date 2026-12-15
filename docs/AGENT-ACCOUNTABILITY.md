@@ -839,8 +839,8 @@ prod?"* — and the answer must be no.
     `GET /repos/{repo}/rules/branches/{branch}`): when no `pull_request` rule
     applies it logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]` naming the
     repository, the branch and `repo-settings-harden --apply`, and when the
-    rules cannot be read (an error status, a malformed response, or more than
-    100 rules) it logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with the
+    rules cannot be read (an error status, a malformed response, or 100 or
+    more rules) it logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with the
     cause (the rules endpoint reports rulesets only, so a default branch
     protected only by classic branch protection reads as unprotected, and
     bypass actors are not checked), but still launches the agent, so on such

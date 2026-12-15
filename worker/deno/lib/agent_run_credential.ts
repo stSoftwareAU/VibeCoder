@@ -1064,6 +1064,14 @@ export async function revokeInstallationToken(
   }
 }
 
+/** The warning logged when the default branch has no `pull_request` rule (Issue #5879). */
+export const AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER =
+  "[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]";
+
+/** The warning logged when the default branch's rules cannot be read (Issue #5879). */
+export const AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER =
+  "[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]";
+
 /**
  * What the default branch's rules say about a `pull_request` rule (Issue #5879).
  * `unknown` carries the cause, which never contains the token text.
@@ -1144,7 +1152,7 @@ export async function checkDefaultBranchPullRequestRule(
       return {
         kind: "unknown",
         cause:
-          `more than 100 rules apply to ${branch}; not every rule was read`,
+          `100 or more rules apply to ${branch}; not every rule may have been read`,
       };
     }
     return { kind: "unprotected", branch };
@@ -1525,11 +1533,11 @@ export async function provisionAgentGhCredential(input: {
     }
     if (rule.kind === "unprotected") {
       input.warn(
-        `[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED] ${repository}'s default branch ${rule.branch} has no pull_request rule, so this run's write token (contents: write) can push to it directly; run \`repo-settings-harden --apply\` with an admin token to add one (Issue #5879)`,
+        `${AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER} ${repository}'s default branch ${rule.branch} has no pull_request rule, so this run's write token (contents: write) can push to it directly; run \`repo-settings-harden --apply\` with an admin token to add one (Issue #5879)`,
       );
     } else if (rule.kind === "unknown") {
       input.warn(
-        `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED] could not read ${repository}'s default-branch rules, so whether this run's write token can push to the default branch directly is unknown: ${rule.cause} (Issue #5879)`,
+        `${AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER} could not read ${repository}'s default-branch rules, so whether this run's write token can push to the default branch directly is unknown: ${rule.cause} (Issue #5879)`,
       );
     }
   }
