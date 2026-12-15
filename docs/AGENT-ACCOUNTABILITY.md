@@ -680,8 +680,8 @@ collateral damage.
   [`worker/deno/lib/agent_run_credential.ts`](../worker/deno/lib/agent_run_credential.ts)).
   - Coordination with #5861 (replace bot PATs with GitHub Apps): retiring
     the shared PAT does not change that agent path. What still reaches the
-    PAT: the staged `hosts.yml` in `GH_CONFIG_DIR`, which the agent can
-    still read from disk (R11); the worker's own `gh` calls and a run with
+    PAT: the staged `hosts.yml`, which the agent can
+    still read from disk by path (R11); the worker's own `gh` calls and a run with
     no single target repository, which use GitHub App installation tokens
     but fall back to the ambient credential when minting fails
     (`SECURITY.md`, "GitHub App Auth Fallback"); and a host with no

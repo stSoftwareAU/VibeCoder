@@ -1017,9 +1017,9 @@ export function evaluateGhCommand(
       reason: `Refused 'gh ${disclosure.root} ${disclosure.verb}' from the ` +
         `agent subprocess — it prints ${disclosure.disclosed} in plaintext, ` +
         `and a credential the agent holds directly is one this guard can no ` +
-        `longer mediate. gh authenticates itself from the pinned ` +
-        `GH_CONFIG_DIR, so no run needs to read the token; plain ` +
-        `'gh auth status' is unaffected.`,
+        `longer mediate. gh authenticates itself (from the run's token, or ` +
+        `else the pinned GH_CONFIG_DIR), so no run needs to read the ` +
+        `token; plain 'gh auth status' is unaffected.`,
     };
   }
 
