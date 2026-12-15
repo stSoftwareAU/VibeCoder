@@ -2071,11 +2071,15 @@ does not depend on the agent noticing:
     parentheses, for example `FTP('evil.example')` or
     `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
     argument such as `grep "foo.bar"` is not a call). The quoted literal's whole
-    content must be a host name, a bare IPv6 address or an IPv4 address, with an
-    optional port and one optional trailing dot. A literal whose last label is a
-    file extension of three or more letters (`.json`, `.yaml`, `.html` and the
-    like) is read as a file name, not a host. A two-letter last label (`.sh`,
-    `.md`, `.pl`) is read as a host, so it fires. The first literal of
+    content must be a host name, a bare or bracketed IPv6 address
+    (`[2001:db8::1]:443`) or an IPv4 address, with an optional port and one
+    optional trailing dot. A literal whose last label is one of a fixed list of
+    file extensions (`FILE_EXTENSIONS` in
+    `worker/deno/lib/fleet_review_secret_scan.ts`: `.json`, `.yaml`, `.html` and
+    others, each three or more letters) is read as a file name, not a host. Any
+    other last label, including an unlisted extension such as `.zip` and every
+    two-letter label (`.sh`, `.md`, `.pl`), is read as a host, so it fires
+    (fail closed). The first literal of
     `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
     module specifier and is not read. A host-shaped dotted call argument that is
     not a host, such as a config key (`core.getInput('node.version')`), fires

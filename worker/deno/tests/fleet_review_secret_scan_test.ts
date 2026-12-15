@@ -734,12 +734,14 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
   {
     name: "call-paren pre-pass 50,000 open parens inside a call",
     diff: diffOf(WF, [`      - run: f(${"(".repeat(N)}'evil.example'`]),
-    expect: "the host `evil.example` is not a package host",
+    expect:
+      "the quoted call argument `evil.example` reads as a host that is not a package host",
   },
   {
     name: "call-paren pre-pass 50,000 x( pairs",
     diff: diffOf(WF, [`      - run: ${"x(".repeat(N)}'evil.example'`]),
-    expect: "the host `evil.example` is not a package host",
+    expect:
+      "the quoted call argument `evil.example` reads as a host that is not a package host",
   },
   {
     name: "URL_AUTHORITY wss scheme run",
@@ -1434,6 +1436,25 @@ Deno.test("a direct REST call counts dependabot and codespaces secrets and escap
   ]));
 });
 
+Deno.test("a secrets path under a non-http scheme is a secret write; under file:// it is silent", () => {
+  for (
+    const url of [
+      "ftp://ghe.example/repos/o/r/actions/secrets/X",
+      "wss://ghe.example/repos/o/r/actions/secrets/X",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [`      note: ${url}`]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+  expectSilent(
+    diffOf(WF, ["      note: file:///repos/o/r/actions/secrets/X"]),
+  );
+});
+
 Deno.test("a direct REST read of the secrets endpoint is silent, and a real write beside it still fires (PR #5936 review)", () => {
   for (
     const run of [
@@ -1929,7 +1950,7 @@ Deno.test("a quoted host literal given to an unlisted network API fires, naming 
     ]),
     WF,
     2,
-    "the host `evil.example` is not a package host",
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, [
@@ -1940,7 +1961,7 @@ Deno.test("a quoted host literal given to an unlisted network API fires, naming 
     ]),
     WF,
     5,
-    "the host `evil.example` is not a package host",
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, [
@@ -1948,7 +1969,7 @@ Deno.test("a quoted host literal given to an unlisted network API fires, naming 
     ]),
     WF,
     2,
-    "the host `evil.example` is not a package host",
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, [
@@ -1956,7 +1977,7 @@ Deno.test("a quoted host literal given to an unlisted network API fires, naming 
     ]),
     WF,
     2,
-    "the host `203.0.113.9` is not a package host",
+    "the quoted call argument `203.0.113.9` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, ["          const ws = new WebSocket('wss://evil.example/x');"]),
@@ -2011,13 +2032,13 @@ Deno.test("a call literal with a trailing dot, a bare or bracketed IPv6 host or 
     diffOf(WF, ["      - run: f('evil.example.')"]),
     WF,
     2,
-    "the host `evil.example` is not a package host",
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, ["      - run: f('2001:db8::1')"]),
     WF,
     2,
-    "the host `[2001:db8::1]` is not a package host",
+    "the quoted call argument `[2001:db8::1]` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, [
@@ -2025,13 +2046,13 @@ Deno.test("a call literal with a trailing dot, a bare or bracketed IPv6 host or 
     ]),
     WF,
     2,
-    "the host `[2001:db8::1]` is not a package host",
+    "the quoted call argument `[2001:db8::1]` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, ["      - run: node -e \"x('[2001:db8::1]:443')\""]),
     WF,
     2,
-    "the host `[2001:db8::1]` is not a package host",
+    "the quoted call argument `[2001:db8::1]` reads as a host that is not a package host",
   );
   expectSilent(diffOf(WF, ["      - run: f('::1')"]));
   expectSilent(diffOf(WF, ["      - run: f('[::1]')"]));
@@ -2040,7 +2061,7 @@ Deno.test("a call literal with a trailing dot, a bare or bracketed IPv6 host or 
       diffOf(WF, [`      - run: f('${host}')`]),
       WF,
       2,
-      `the host \`${host}\` is not a package host`,
+      `the quoted call argument \`${host}\` reads as a host that is not a package host`,
     );
   }
 });
@@ -2090,7 +2111,7 @@ Deno.test("dotted call arguments: module specifiers are silent, host-shaped conf
     ]),
     WF,
     5,
-    "the host `node.version` is not a package host",
+    "the quoted call argument `node.version` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, [
@@ -2098,13 +2119,13 @@ Deno.test("dotted call arguments: module specifiers are silent, host-shaped conf
     ]),
     WF,
     2,
-    "the host `app.worker` is not a package host",
+    "the quoted call argument `app.worker` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, ["      - run: python3 -c \"open('README.md')\""]),
     WF,
     2,
-    "the host `readme.md` is not a package host",
+    "the quoted call argument `readme.md` reads as a host that is not a package host",
   );
 });
 
@@ -2115,7 +2136,7 @@ Deno.test("a host literal given as a call argument fires, naming the host", () =
     ]),
     WF,
     2,
-    "the host `evil.example` is not a package host",
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
   );
   expectFinding(
     diffOf(WF, [
@@ -2123,7 +2144,7 @@ Deno.test("a host literal given as a call argument fires, naming the host", () =
     ]),
     WF,
     2,
-    "the host `evil.example` is not a package host",
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
   );
 });
 

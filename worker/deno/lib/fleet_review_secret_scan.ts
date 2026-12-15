@@ -17,12 +17,16 @@
  *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
  *     runner and is allowed), or whose host cannot be read (fail closed). A
  *     host is the authority of a URL under any scheme except `file://`, or a
- *     quoted host-name, bare IPv6 or IPv4 literal that is an argument of a
+ *     quoted host-name, bare or bracketed IPv6 (`[2001:db8::1]:443`) or IPv4
+ *     literal that is an argument of a
  *     function call (`hostLiteralsIn`: a quoted literal counts only inside a
  *     call's parentheses, so `FTP('evil.example')` is read but `dotnet test
- *     "MyApp.Tests"` is not; a literal whose last label is a file extension of
- *     three or more letters, such as `"deno.json"`, is a file name, while a
- *     two-letter last label is read as a host, so `"x.sh"` fires; the first
+ *     "MyApp.Tests"` is not; a literal whose last label is one of a fixed list
+ *     of file extensions (`FILE_EXTENSIONS`: `.json`, `.yaml`, `.html` and
+ *     others, each three or more letters), such as `"deno.json"`, is a file
+ *     name, while any other last label, including an unlisted extension such
+ *     as `.zip` and every two-letter label, is read as a host, so `"x.sh"`
+ *     fires (fail closed); the first
  *     literal of `require(`, `import(`, `__import__(` or
  *     `importlib.import_module(` is a module specifier and is not read; a
  *     host-shaped dotted argument such as `getInput('node.version')` fires,
@@ -71,8 +75,8 @@
  *     had the same key path (the chain of ancestor keys visible in its hunk),
  *     so `dev` moved from `pull_request.branches` to `push.branches` is new.
  *     A branch is the default only when it equals the repository's default
- *     branch (`defaultBranch`, read by the gate) exactly, case-sensitive as
- *     GitHub's branch filters are; when GitHub returned no default-branch ref
+ *     branch (`defaultBranch`, read by the gate) exactly (case-sensitive),
+ *     so a case variant of the default branch is reported (fail closed); when GitHub returned no default-branch ref
  *     (`null`) no branch is the default, so every named branch is reported
  *     (fail closed);
  *   - a repository or organisation secret write: `gh secret set` without
@@ -195,7 +199,12 @@ const HOST_TLD = /^[a-z]{2,63}$/;
 const IPV6_BARE = /^[0-9a-f:]+$/;
 /** A bracketed IPv6 address as a URL writes it, with an optional port: `[::1]:443`. */
 const IPV6_BRACKETED = /^\[([0-9a-f:]+)\](?::\d{1,5})?$/;
-// A literal whose last label is one of these (three or more letters) is a file name; any two-letter last label is read as a host.
+/**
+ * File extensions (each three or more letters) that mark a quoted literal as a
+ * file name. A literal whose last label is in this fixed set is not read as a
+ * host; any other last label, including an unlisted extension such as `.zip`
+ * and every two-letter label (`.sh`, `.md`, `.pl`), is read as a host.
+ */
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "json",
   "jsonc",
@@ -1607,7 +1616,9 @@ function scanWorkflowHunk(
         }\` is not a package host`
         : null;
       const bad = literalBad !== undefined
-        ? `the host \`${inlineSafe(literalBad, 80)}\` is not a package host`
+        ? `the quoted call argument \`${
+          inlineSafe(literalBad, 80)
+        }\` reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
         : judged
         ? urlBad
         : null;
