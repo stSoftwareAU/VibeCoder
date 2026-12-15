@@ -56,8 +56,8 @@ Part of #5879.
   on the role ceiling. An issue-role run on an installation that holds only
   `contents: read` cannot push, so it is not warned.
 - The rules endpoint reports rulesets only. A branch protected only by classic
-  branch protection reads as unprotected, and bypass actors are not checked.
-  The docs say both.
+  branch protection reads as unprotected, and bypass actors are not checked. The
+  docs say both.
 
 ### Undiscoverable Facts
 
@@ -68,11 +68,11 @@ Part of #5879.
   superseded**. The worker's check was unverified.
   - This branch starts at `9437d101e`, the merge of #5962, the latest #5879
     increment.
-  - Earlier increments (#5885 to #5962) delivered the token pair, refresh, probe,
-    transport and `GH_CONFIG_DIR` work recorded below.
-  - The fleet reviewer's give-up-before-expiry finding (issue comment) is already
-    fixed on main by `#scheduleContinuedRetry` and `DEFAULT_CONTINUED_RETRY_MS`
-    in `agent_run_credential.ts`.
+  - Earlier increments (#5885 to #5962) delivered the token pair, refresh,
+    probe, transport and `GH_CONFIG_DIR` work recorded below.
+  - The fleet reviewer's give-up-before-expiry finding (issue comment) is
+    already fixed on main by `#scheduleContinuedRetry` and
+    `DEFAULT_CONTINUED_RETRY_MS` in `agent_run_credential.ts`.
   - Nothing contradicts the issue. The repository has no `INTENT.md`.
     `hosts.yml` is the staged file under `GH_CONFIG_DIR`.
 - No container runtime (docker, podman, nerdctl, Apple `container`) is installed
@@ -105,8 +105,8 @@ flowchart LR
   - It passes at the head.
 - **Review fixes, red then green.** With the previous commit's
   `agent_run_credential.ts` (before `f9271f07b9`) restored,
-  `deno test --no-check -A tests/agent_default_branch_check_5879_test.ts` gave
-  5 passed and 2 failed, by assertion:
+  `deno test --no-check -A tests/agent_default_branch_check_5879_test.ts` gave 5
+  passed and 2 failed, by assertion:
   - `checkDefaultBranchPullRequestRule reports unknown, never protected, when the rules cannot be read or the response is malformed (Issue #5879)`
     failed on the untyped-rule cases;
   - `a run whose write token GitHub did not grant contents: write is not checked: a discussion-role run, and an issue-role run on an installation without contents: write (Issue #5879)`
@@ -212,9 +212,9 @@ flowchart LR
   `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records what the coding agent identity can read`
   — reviewer: met
 - **met** — "Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step" — evidence: one check function, one
-  accessor and one call site in `worker/deno/lib/agent_run_credential.ts`, no
-  new switch, warn-only — reviewer: met
+  human-supervised acceptance step" — evidence: one check function, one accessor
+  and one call site in `worker/deno/lib/agent_run_credential.ts`, no new switch,
+  warn-only — reviewer: met
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`
@@ -230,19 +230,20 @@ flowchart LR
 
 - **violation** — Never Fail Silently: a missing key is a malformed response. A
   rule entry with no `type` was read as "not a pull_request rule", so an untyped
-  list logged UNPROTECTED — evidence: `worker/deno/lib/agent_run_credential.ts:1151` —
-  reason: fixed in this diff. Any entry without a string `type` now makes the
-  result `unknown`, and the table test has two untyped cases.
+  list logged UNPROTECTED — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1151` — reason: fixed in this diff.
+  Any entry without a string `type` now makes the result `unknown`, and the
+  table test has two untyped cases.
 - **violation** — Prose about the PR's own change: the docs and the warning said
   the check runs when the write token "carries `contents: write`", but the gate
-  read the role ceiling — evidence: `worker/deno/lib/agent_run_credential.ts:1536` —
-  reason: fixed in this diff. The gate now reads
-  `grantedWritePermissions()`, and the test covers an issue-role run with a
-  `contents: read` grant.
+  read the role ceiling — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1536` — reason: fixed in this diff.
+  The gate now reads `grantedWritePermissions()`, and the test covers an
+  issue-role run with a `contents: read` grant.
 - **violation** — A failure-reason test asserts the cause: the repository-read
   failure was asserted only by its marker prefix — evidence:
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts:353` — reason: fixed
-  in this diff. The test asserts
+  `worker/deno/tests/agent_default_branch_check_5879_test.ts:353` — reason:
+  fixed in this diff. The test asserts
   `GitHub API returned 401 reading acme/widgets`, and the table test adds a 403
   case with its exact cause.
 - **clean** — The reviewer checked these and found them compliant:
@@ -261,8 +262,8 @@ flowchart LR
 
 ## Test Plan
 
-- `worker/deno/tests/agent_default_branch_check_5879_test.ts`, a new file with
-  7 tests:
+- `worker/deno/tests/agent_default_branch_check_5879_test.ts`, a new file with 7
+  tests:
   - the direct check reports protected, unprotected, and unknown with an exact
     cause for:
     - a 404 on the rules request or a 403 on the repository request;
@@ -294,11 +295,19 @@ flowchart LR
 - Results at `f9271f07b9`:
   - `deno task test:unit` over the new file, `agent_run_credential_5879`,
     `agent_run_credential_probe_5879`, `agent_gh_config_dir_5879`,
-    `credential_isolation_5849` and `agent_run_credential_spawn_5879`:
-    31 passed, 0 failed.
+    `credential_isolation_5849` and `agent_run_credential_spawn_5879`: 31
+    passed, 0 failed.
   - The docs test with `credential_isolation_5849`: 10 passed, 0 failed.
   - `./quality.sh < /dev/null`: `Result: PASSED (with skipped checks)`.
     `config integration` and `checkov` were skipped by the script.
+- Re-check at `43ba330576` (only this summary changed after `f9271f07b9`):
+  - `deno test -A` over the eight `*_5879` and `credential_isolation_5849` test
+    files: 71 passed, 0 failed.
+  - `deno task pr-summary-check`: 0 gates blocked, 0 not checked.
+  - `timeout 900 ./quality.sh < /dev/null` stopped at the 900 s limit in its
+    test stage. Every stage before it passed. The result at `f9271f07b9` above
+    still holds because no code changed since then.
+    <!-- vibe-quality-gate-skipped reason="the full test stage overran the 900 s bound on this host; the touched test files passed and the worker re-runs the gate before the PR is raised" -->
 - Not done:
   - no container runtime was exercised;
   - no live GitHub repository was used;
