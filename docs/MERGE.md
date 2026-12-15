@@ -797,6 +797,16 @@ Residual GitHub limitations:
   `isBaseStrict` reads, and it shows the same gap. Only the repository owner
   closes this, by making the checks strict ("require branches to be up to
   date") or by using a merge queue.
+- The rules endpoint does not say whether the worker's own identity may bypass
+  a rule. On a default branch whose required checks are not strict, the gated
+  direct merge (`baseEnforcesRequiredChecks`) reads no reviews and relies on
+  GitHub to enforce the rule's other requirements, such as required reviews.
+  The worker never passes `--admin`, but where a repository owner has made the
+  worker's identity a bypass actor of that rule, the worker cannot tell
+  whether GitHub applies the bypass to its direct merge. The gate still
+  requires green checks on the pinned head and a head level with the base.
+  Only the owner closes this, by removing the bypass or by making the checks
+  strict.
 
 #### The milestone base is behind the default branch
 
