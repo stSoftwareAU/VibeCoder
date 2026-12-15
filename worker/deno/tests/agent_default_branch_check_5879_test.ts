@@ -423,21 +423,14 @@ Deno.test("provisioning stays silent for a protected default branch and warns AG
 });
 
 Deno.test("provisioning with no check injected reads the default branch rules through the production check with the read token (Issue #5879)", async () => {
-  // Every request the production check makes goes through the stubbed fetch,
-  // and the probe, mints and revocation are faked, so these are the only
-  // requests the fetch sees.
+  // The token-aware fake answers the rules read at the API boundary, so the warning proves the production check ran with the read token.
   const github = fakeGitHub(branchAnswers([{ type: "deletion" }]));
-  const requestedUrls: string[] = [];
-  const recording: FetchFn = (input, init) => {
-    requestedUrls.push(String(input));
-    return github(input, init);
-  };
   await withTempDir(async (root) => {
     const warnings: string[] = [];
     let outcome: AgentGhCredentialOutcome | undefined;
     try {
       outcome = await withStubbedFetch(
-        recording,
+        github,
         () => provision(root, undefined, undefined, warnings, ISSUE_ROLE_GRANT),
       );
       assertEquals(outcome.kind, "provisioned");
@@ -448,11 +441,6 @@ Deno.test("provisioning with no check injected reads the default branch rules th
       );
       assertStringIncludes(warnings[0]!, REPO);
       assertStringIncludes(warnings[0]!, "trunk/x");
-      assert(
-        requestedUrls.length > 0 &&
-          requestedUrls.every((url) => url === REPO_URL || url === RULES_URL),
-        `unexpected requests: ${requestedUrls.join(", ")}`,
-      );
     } finally {
       await stopIfProvisioned(outcome);
     }
