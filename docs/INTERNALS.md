@@ -2573,10 +2573,11 @@ A root the fleet cannot work is classified instead of retried, and returned on
 | ------------------------ | ---------------------------------------------------------- |
 | `cross-repo-unmonitored` | The blocker lives in a repo this fleet does not monitor    |
 | `needs-human`            | The blocker carries `needs-human`                          |
+| `backtesting-routed`     | The blocker carries `backtesting`, so the backtesting fleet owns it |
 | `assigned`               | A non-fleet account holds the blocker (login in `detail`)  |
 | `no-discovery-label`     | The blocker carries no discovery label                     |
 
-Those four become the root sentence of the blocked issue's gate comment — see
+Those five become the root sentence of the blocked issue's gate comment — see
 [Naming the gate on a held issue](#-naming-the-gate-on-a-held-issue).
 A root assigned to a **fleet** account is not unworkable: it is returned as a
 fleet-working root, and the gate comment names the dependency without a root
@@ -4385,7 +4386,8 @@ collectors recorded on the refusal (Issue #2534):
 | `dependency`          | `dependency-blocked` on an open dependency                             | waits on dependency #N (+ the unworkable root, when there is one) |
 
 When the chain behind the dependency ends at a root the fleet cannot move
-(`assigned`, `no-discovery-label`, `needs-human`, `cross-repo-unmonitored`), its
+(`assigned`, `no-discovery-label`, `needs-human`, `backtesting-routed`,
+`cross-repo-unmonitored`), its
 reason is added to the `dependency` sentence — the wording lives in
 [chain_root_comment.ts](../worker/deno/lib/chain_root_comment.ts)
 (`reasonSentence`). While the fleet itself holds the root, the root sentence is

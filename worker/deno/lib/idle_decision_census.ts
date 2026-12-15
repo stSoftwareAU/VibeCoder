@@ -347,7 +347,8 @@ export const CENSUS_SCAN_GATE_COVERAGE: Record<SkipReason, CensusGateCoverage> =
     // quotes it is work, to the scan and the census alike.
     "filtered-out": "upstream",
     "needs-human": "upstream",
-    // The census drops it through BLOCKING_LABELS, the same refusedLabelNames list selection uses (Issue #5946).
+    // The census drops it through BLOCKING_LABELS, the same refusedLabelNames
+    // list selection uses (Issue #5946).
     "backtesting-routed": "upstream",
     // Modelled gates — the ones that have bitten.
     "milestone-occupied": "modelled",

@@ -41,6 +41,7 @@ import type { FilterableIssue } from "./issue_filter.ts";
 import {
   cleanStaleLabels,
   filterAndSort,
+  isBacktestingRouted,
   isMilestoneOccupied,
 } from "./issue_filter.ts";
 import {
@@ -266,7 +267,16 @@ export async function filterNewWorkEligible(
   const survivedNumbers = new Set(survived.map((issue) => issue.number));
   for (const issue of cleaned) {
     if (!survivedNumbers.has(issue.number)) {
-      note(issue, "filtered-out", "filterAndSort");
+      if (isBacktestingRouted(issue.labels)) {
+        // Issue #5946: routed to the backtesting fleet, not filtered generically.
+        note(
+          issue,
+          "backtesting-routed",
+          "carries backtesting; routed to the backtesting fleet (Issue #5946)",
+        );
+      } else {
+        note(issue, "filtered-out", "filterAndSort");
+      }
     }
   }
 

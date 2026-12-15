@@ -64,9 +64,10 @@ export const LABEL_DEFAULTS = {
   /**
    * Routing label (Issue #5946), hardwired. It sends empirical research,
    * reconstructed score history and private-data validation to the dedicated
-   * backtesting fleet. The generic fleet never discovers, promotes or claims
-   * an issue carrying it, at any priority. It is a routing label, not a
-   * pickup tier.
+   * backtesting fleet. Discovery never selects an issue carrying it and
+   * promotion never lifts one, at any priority (`top-priority` included), and
+   * the claim-time label re-check refuses a claim on it. It is a routing
+   * label, not a pickup tier.
    */
   backtestingLabel: "backtesting",
   grillMeLabel: "grill-me",
