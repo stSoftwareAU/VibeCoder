@@ -14,7 +14,7 @@
 import type { WorkerConfig } from "../types.ts";
 import { runGhCommand } from "./github.ts";
 import { IssueCache } from "./issue_cache.ts";
-import type { FilterableIssue } from "./issue_filter.ts";
+import { type FilterableIssue, isBacktestingRouted } from "./issue_filter.ts";
 import { detectPlanningEscalationInComments } from "./label_planning_escalation.ts";
 import { fetchAllIssues } from "./issue_query.ts";
 import {
@@ -87,7 +87,10 @@ export async function findPlanningIssuesWithFallback(
     issues = issues.filter((i) =>
       i.assignees.length === 0 &&
       !i.labels.includes(config.planningLabel) &&
-      !i.labels.includes(config.needsHumanLabel)
+      !i.labels.includes(config.needsHumanLabel) &&
+      // Issue #5946: a backtesting-routed issue belongs to the backtesting
+      // fleet, never to the generic planning fallback.
+      !isBacktestingRouted(i.labels)
     );
 
     for (const issue of issues) {

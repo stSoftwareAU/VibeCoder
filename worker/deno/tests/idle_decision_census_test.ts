@@ -2238,6 +2238,43 @@ Deno.test("census - an issue quoting the tracker marker is claimable to census a
   assertEquals(kept.map((i) => i.number), [450]);
 });
 
+Deno.test("census - agrees with filterAndSort on backtesting-routed issues (Issue #5946)", () => {
+  const census = buildIdleDecisionCensus({
+    decisionPoint: "selection",
+    workerUser: "vibe-bot",
+    repos: [
+      repoInput({
+        repo: "org/a",
+        issues: [
+          issue(1, ["top-priority", "backtesting"]),
+          issue(2, ["top-priority"]),
+        ],
+      }),
+    ],
+  });
+  assertEquals(census.perRepo[0]!.unblocked.topPriority, 1);
+  const kept = filterAndSort(
+    [1, 2].map((n) => ({
+      number: n,
+      title: "t",
+      url: "",
+      author: "a",
+      assignees: [],
+      labels: n === 1 ? ["top-priority", "backtesting"] : ["top-priority"],
+      createdAt: "2026-09-01T00:00:00Z",
+      milestone: "",
+    })),
+    {
+      needsRevisionLabel: "needs-revision",
+      refineIssueLabel: "refine-issue",
+      planningLabel: "planning",
+      questionLabel: "question",
+      needsHumanLabel: "needs-human",
+    },
+  );
+  assertEquals(kept.map((i) => i.number), [2]);
+});
+
 // ---------------------------------------------------------------------------
 // Issue #2800: the host-local blank-stream lock refuses every tier
 // ---------------------------------------------------------------------------

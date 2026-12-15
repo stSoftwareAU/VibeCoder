@@ -13,6 +13,7 @@ import { collectIdleTaskCandidates } from "../lib/collect_idle_task_candidates.t
 import { IDLE_TASK_LABEL } from "../lib/idle_task_issue.ts";
 import { SECURITY_SCAN_ISSUE_TITLE } from "../lib/idle_task_templates/security_scan_template.ts";
 import { IssueCache } from "../lib/issue_cache.ts";
+import { createDiagnostics } from "../lib/issue_finder_logger.ts";
 import {
   captureContentSnapshot,
   type ContentApprovalDeps,
@@ -153,6 +154,63 @@ Deno.test(
     assertEquals(c.number, 501);
     assertEquals(c.labelIndex, 299);
     assertEquals(c.source, "idle-task");
+  },
+);
+
+Deno.test(
+  "collect_idle_task_candidates - an idle-task issue also routed to backtesting is not a candidate (Issue #5946)",
+  async () => {
+    const config = makeConfig();
+    const idleIssue = (number: number, extra: string[]) => ({
+      number,
+      title: SECURITY_SCAN_ISSUE_TITLE,
+      url: `https://github.com/owner/repo/issues/${number}`,
+      assignees: [],
+      labels: [IDLE_TASK_LABEL, ...extra].map((name) => ({ name })),
+      createdAt: "2024-04-01T00:00:00Z",
+      author: { login: "bot" },
+      milestone: null,
+    });
+    const mockGh = createMockGh({
+      issues: [idleIssue(601, ["backtesting"]), idleIssue(602, [])],
+      timeline: [
+        {
+          event: "labeled",
+          label: { name: IDLE_TASK_LABEL },
+          actor: { login: "bot" },
+          created_at: "2024-04-01T00:00:00Z",
+        },
+      ],
+      issueView: {
+        title: SECURITY_SCAN_ISSUE_TITLE,
+        body: "<!-- idle-task: template=security-scan -->",
+      },
+    });
+    const diag = createDiagnostics({ enabled: true, write: () => {} });
+
+    const candidates = await collectIdleTaskCandidates(
+      "owner/repo",
+      config,
+      { ...buildOptions(mockGh, createTestCache()), diagnostics: diag },
+      [],
+      [],
+      createIssueFetcher(mockGh),
+      [],
+    );
+
+    // The plain control is claimed; the backtesting-routed one is not.
+    assertEquals(candidates.map((c) => c.number), [602]);
+    const messages = diag.getMessages();
+    assertEquals(
+      messages.some((m) =>
+        m.includes("#601") && m.includes("skipped=backtesting-routed")
+      ),
+      true,
+    );
+    assertEquals(
+      messages.some((m) => m.includes("#602") && m.includes("skipped=")),
+      false,
+    );
   },
 );
 

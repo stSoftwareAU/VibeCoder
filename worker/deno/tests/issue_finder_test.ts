@@ -2231,3 +2231,51 @@ Deno.test("issue_finder - a selected issue leaves no cooldown entry behind (Issu
     [],
   );
 });
+
+// Issue #5946: the comment-fallback path must not surface a backtesting-routed
+// issue, exactly as it already excludes `needs-human`.
+async function planningFallbackFor(labels: string[]) {
+  const mockGh = (args: string[]): Promise<string> => {
+    const command = args.join(" ");
+    if (command.includes("issue list") && command.includes("planning")) {
+      return Promise.resolve(JSON.stringify([]));
+    }
+    if (command.includes("issue list")) {
+      return Promise.resolve(JSON.stringify([{
+        number: 78,
+        title: "Complex issue",
+        url: "https://github.com/owner/repo/issues/78",
+        assignees: [],
+        labels: labels.map((name) => ({ name })),
+        createdAt: "2024-07-01T00:00:00Z",
+        author: { login: "alice" },
+        milestone: null,
+      }]));
+    }
+    if (
+      command.includes("issue view") && command.includes("comments") &&
+      command.includes("--jq")
+    ) {
+      return Promise.resolve(
+        "## Automatic Escalation to Planning Mode\n\nThis issue is too complex.",
+      );
+    }
+    return Promise.resolve("[]");
+  };
+  return await findPlanningIssuesWithFallback(makeConfig(), {
+    githubUser: "bot",
+    ghCommandFn: mockGh,
+    cache: createTestCache(),
+  });
+}
+
+Deno.test("issue_finder - findPlanningIssuesWithFallback does not find a backtesting-routed issue (Issue #5946)", async () => {
+  const result = await planningFallbackFor(["work-on", "backtesting"]);
+  assertEquals(result.found, false);
+});
+
+Deno.test("issue_finder - findPlanningIssuesWithFallback still finds a plain escalated issue (Issue #5946 control)", async () => {
+  const result = await planningFallbackFor(["work-on"]);
+  assertEquals(result.found, true);
+  assertEquals(result.output.includes("78"), true);
+});

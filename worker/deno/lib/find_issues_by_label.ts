@@ -32,6 +32,7 @@ import { trustedAuthorsFor } from "./trust_snapshot.ts";
 import { runGhCommand } from "./github.ts";
 import { IssueCache } from "./issue_cache.ts";
 import type { FilterableIssue } from "./issue_filter.ts";
+import { isBacktestingRouted } from "./issue_filter.ts";
 import {
   fetchIssuesByLabel,
   wasLabelAddedByAllowedAuthor,
@@ -162,6 +163,10 @@ export async function findIssuesByLabel(
     // exclusion in `filterAndSort` (Issue #1470) used by
     // `findOldestIssue` and `collectLabelCandidates`.
     issues = issues.filter((i) => !i.labels.includes(config.needsHumanLabel));
+
+    // Issue #5946: the operational and custom-label routes are generic-fleet
+    // work too, so backtesting-routed issues are left to their own fleet.
+    issues = issues.filter((i) => !isBacktestingRouted(i.labels));
 
     // Issue #1674: batch-fetch timelines for any issue that may need
     // a label-author check, so per-issue REST calls collapse into

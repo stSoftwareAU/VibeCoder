@@ -1230,6 +1230,53 @@ Deno.test("orderingReleasable - a refused non-lowest member is left out of the g
   assertEquals(detectDeploymentCycles(withLabels(["bug"]), REFUSED_LABELS), []);
 });
 
+Deno.test("orderingReleasable - a backtesting-routed member is left out of the graph the way needs-human is (Issue #5946)", () => {
+  // The refused list is the one the production callers pass, so this pins
+  // that the milestone scan inherits the backtesting refusal.
+  const lowest = (labels: string[]) =>
+    graphOf([
+      { number: 340, milestone: null, dependsOn: [341], labels },
+      {
+        number: 341,
+        milestone: null,
+        dependsOn: [340],
+        requiresDeploymentOf: [342],
+      },
+      { number: 342, milestone: null, dependsOn: [341] },
+    ]);
+  const routed = lowest(["backtesting"]);
+  assertEquals([...orderingReleasable(routed, REFUSED_LABELS)], []);
+  assertEquals(
+    detectDeploymentCycles(routed, REFUSED_LABELS).map((c) => c.members),
+    [[340, 341, 342]],
+  );
+  // Control: the same issue without the label is released.
+  assertEquals([...orderingReleasable(lowest(["bug"]), REFUSED_LABELS)], [340]);
+  assertEquals(detectDeploymentCycles(lowest(["bug"]), REFUSED_LABELS), []);
+
+  const nonLowest = (labels: string[]) =>
+    graphOf([
+      { number: 340, milestone: null, dependsOn: [341, 342] },
+      {
+        number: 341,
+        milestone: null,
+        dependsOn: [340],
+        requiresDeploymentOf: [342],
+      },
+      { number: 342, milestone: null, dependsOn: [340], labels },
+    ]);
+  const routedMember = nonLowest(["backtesting"]);
+  assertEquals([...orderingReleasable(routedMember, REFUSED_LABELS)], []);
+  assertEquals(
+    detectDeploymentCycles(routedMember, REFUSED_LABELS).map((c) => c.members),
+    [[340, 341, 342]],
+  );
+  assertEquals(
+    [...orderingReleasable(nonLowest(["bug"]), REFUSED_LABELS)],
+    [340],
+  );
+});
+
 Deno.test("orderingReleasable - a lowest member with a cross-repo dependency is not released (Issue #5725)", () => {
   const withExternal = (externalDependsOn: string[]) =>
     graphOf([

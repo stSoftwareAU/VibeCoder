@@ -3429,9 +3429,10 @@ different questions and neither hides the other.
 
 When the walk ends somewhere the fleet cannot go, the root is **classified rather
 than retried**: `cross-repo-unmonitored` (the blocker lives in a repo this fleet
-does not monitor), `needs-human`, `assigned` (a human holds it), or
-`no-discovery-label`. Those four become the root sentence of the blocked issue's
-**gate comment** (Issue #2535). Every held `top-priority`/`work-on` issue
+does not monitor), `needs-human`, `backtesting-routed` (labelled `backtesting`,
+so the backtesting fleet owns it and this fleet will not pick it up), `assigned`
+(a human holds it), or `no-discovery-label`. Those five become the root sentence
+of the blocked issue's **gate comment** (Issue #2535). Every held `top-priority`/`work-on` issue
 carries exactly one fleet comment naming the gate that holds it — *PR #N is
 open on this stream*, *waits on milestone M*, or *waits on dependency #N* —
 with the unworkable root and its reason added to the last. No labels change;
@@ -3449,12 +3450,14 @@ flowchart TD
     W -->|"still blocked"| W
     W -->|"unmonitored repo"| U["Unworkable: cross-repo-unmonitored"]
     W -->|"needs-human"| N["Unworkable: needs-human"]
+    W -->|"backtesting label"| T["Unworkable: backtesting-routed"]
     W -->|"fleet assignee"| F["Sibling host is on it —<br/>log chain-root-in-progress"]
     W -->|"human assignee"| A["Unworkable: assigned"]
     W -->|"no discovery label"| L["Unworkable: no-discovery-label"]
     W -->|"open, unassigned, labelled"| P["Promote to #M's tier<br/>for this scan"]
     U --> C["Gate comment on #M: waits on dependency,<br/>chain ends at a root the fleet cannot work"]
     N --> C
+    T --> C
     A --> C
     L --> C
     P --> D["Gate comment on #M: waits on dependency"]

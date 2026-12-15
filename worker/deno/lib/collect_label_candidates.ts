@@ -23,6 +23,7 @@ import type { FilterableIssue } from "./issue_filter.ts";
 import {
   cleanStaleLabels,
   filterAndSort,
+  isBacktestingRouted,
   isIssueFleetAssigned,
 } from "./issue_filter.ts";
 import {
@@ -231,13 +232,30 @@ export async function collectLabelCandidates(
           diag.logIssueConsidered(repo, issue.number, issue.title);
           // Issue #1470: surface the needs-human skip specifically so
           // audits show the issue was bypassed because a human is required.
-          const reason = issue.labels.includes(config.needsHumanLabel)
-            ? "needs-human"
-            : "filtered-out";
-          const detail = reason === "needs-human"
-            ? config.needsHumanLabel
-            : "filterAndSort";
-          diag.logIssueSkipped(repo, issue.number, reason, detail);
+          if (issue.labels.includes(config.needsHumanLabel)) {
+            diag.logIssueSkipped(
+              repo,
+              issue.number,
+              "needs-human",
+              config.needsHumanLabel,
+            );
+          } else if (isBacktestingRouted(issue.labels)) {
+            // Issue #5946: routed to the backtesting fleet, never discovered
+            // here even with a discovery label such as `top-priority`.
+            diag.logIssueSkipped(
+              repo,
+              issue.number,
+              "backtesting-routed",
+              "carries backtesting with a discovery label such as top-priority; routed to the backtesting fleet",
+            );
+          } else {
+            diag.logIssueSkipped(
+              repo,
+              issue.number,
+              "filtered-out",
+              "filterAndSort",
+            );
+          }
         }
       }
     }

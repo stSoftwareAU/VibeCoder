@@ -24,7 +24,8 @@
  *   1. Carries at least one approved-work label
  *      (`top-priority`, `work-on`, `low-priority`, `idle-task`).
  *   2. Carries no blocking label (`failed`, `needs-revision`,
- *      `refine-issue`, `planning`, `question`, `needs-human`).
+ *      `refine-issue`, `planning`, `question`, `needs-human`,
+ *      `backtesting`).
  *   3. Has no assignees (`filterByAssignee` in `issue_filter.ts`).
  *   3a. Its priority label was added by a trusted author (Issue #4212).
  *      Issues named by `untrustedLabelIssues` are excluded as
@@ -113,6 +114,7 @@ import {
   isMilestoneOccupied,
   isMilestoneTrackingIssue,
   isStreamSharingTier,
+  refusedLabelNames,
 } from "./issue_filter.ts";
 import { LABEL_DEFAULTS } from "./config_defaults.ts";
 import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
@@ -158,16 +160,12 @@ const PACE_EXEMPT_LABELS: readonly string[] = [
 
 /**
  * Labels that exclude an issue from the discovery scan regardless of
- * its discovery label. Matches the blocking set in
- * `issue_filter.ts::filterAndSort`.
+ * its discovery label. Is the blocking set `filterAndSort` uses, taken from
+ * the same owner (`refusedLabelNames`) so the two cannot drift (Issue #5946).
  */
-export const BLOCKING_LABELS: readonly string[] = [
-  LABEL_DEFAULTS.needsRevisionLabel,
-  LABEL_DEFAULTS.refineIssueLabel,
-  LABEL_DEFAULTS.planningLabel,
-  LABEL_DEFAULTS.questionLabel,
-  LABEL_DEFAULTS.needsHumanLabel,
-] as const;
+export const BLOCKING_LABELS: readonly string[] = refusedLabelNames(
+  LABEL_DEFAULTS,
+);
 
 // ---------------------------------------------------------------------------
 // Public data shape

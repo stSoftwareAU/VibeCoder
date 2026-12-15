@@ -9,10 +9,12 @@ import {
   filterByAssignee,
   getFilterDiagnostics,
   getStaleLabelsForReopenedIssue,
+  isBacktestingRouted,
   isMilestoneOccupied,
   isMilestoneTrackingIssue,
   isStreamSharingTier,
   MILESTONE_TRACKING_MARKER,
+  refusedLabelNames,
   wasReopenedAfterLabel,
 } from "../lib/issue_filter.ts";
 import type { FilterableIssue, FilterLabels } from "../lib/issue_filter.ts";
@@ -667,4 +669,43 @@ Deno.test("issue_filter - filterAndSort keeps work whose body quotes the marker 
     filterAndSort(issues, defaultFilterLabels).map((i) => i.number),
     [450],
   );
+});
+
+// =============================================================================
+// backtesting routing (Issue #5946)
+// =============================================================================
+
+Deno.test("issue_filter - filterAndSort drops top-priority+backtesting but keeps plain top-priority (Issue #5946)", () => {
+  const result = filterAndSort(
+    [
+      makeIssue({ number: 1, labels: ["top-priority", "backtesting"] }),
+      makeIssue({ number: 2, labels: ["top-priority"] }),
+    ],
+    defaultFilterLabels,
+  );
+  assertEquals(result.map((i) => i.number), [2]);
+});
+
+Deno.test("issue_filter - filterAndSort drops work-on+backtesting (Issue #5946)", () => {
+  const result = filterAndSort(
+    [makeIssue({ number: 3, labels: ["work-on", "backtesting"] })],
+    defaultFilterLabels,
+  );
+  assertEquals(result.length, 0);
+});
+
+Deno.test("issue_filter - refusedLabelNames includes backtesting (Issue #5946)", () => {
+  assertEquals(refusedLabelNames(defaultFilterLabels), [
+    "needs-revision",
+    "refine-issue",
+    "planning",
+    "question",
+    "needs-human",
+    "backtesting",
+  ]);
+});
+
+Deno.test("issue_filter - isBacktestingRouted ignores look-alikes and matches by exact name (Issue #5946)", () => {
+  assertEquals(isBacktestingRouted(["top-priority", "backtest-notes"]), false);
+  assertEquals(isBacktestingRouted(["top-priority", "backtesting"]), true);
 });
