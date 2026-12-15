@@ -291,12 +291,13 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   `GET /repos/{repo}/rules/branches/{branch}`). With no `pull_request` rule it
   logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]` naming the repository,
   the branch and `repo-settings-harden --apply`; when the rules cannot be read
-  (an error status, a malformed response, or 100 or more rules) it logs
+  (an error status, a malformed response, or 100 or more rules with no
+  `pull_request` rule among them) it logs
   `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with a redacted cause. Either
   way the agent still launches, so the write token can push to an unprotected
-  default branch directly. The rules endpoint reports rulesets only, so a
-  branch protected only by classic branch protection reads as unprotected, and
-  bypass actors are not checked. See R11 in [THREAT-MODEL.md](THREAT-MODEL.md).
+  default branch directly. The rules endpoint reports rulesets only, so a branch
+  protected only by classic branch protection reads as unprotected, and bypass
+  actors are not checked. See R11 in [THREAT-MODEL.md](THREAT-MODEL.md).
 - **Residual exposure, stated plainly.** The agent runs as the same uid as the
   worker inside the container, so a process that reads the filesystem directly
   can read the staged `hosts.yml`, which carries the installation's full

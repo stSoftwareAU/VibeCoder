@@ -840,10 +840,10 @@ prod?"* — and the answer must be no.
     applies it logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]` naming the
     repository, the branch and `repo-settings-harden --apply`, and when the
     rules cannot be read (an error status, a malformed response such as a rule
-    with no type, or 100 or more rules) it logs
-    `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with the cause (the rules
-    endpoint reports rulesets only, so a default branch protected only by classic
-    branch protection reads as unprotected, and bypass actors are not
+    with no type, or 100 or more rules with no `pull_request` rule among them) it
+    logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with the cause (the rules
+    endpoint reports rulesets only, so a default branch protected only by
+    classic branch protection reads as unprotected, and bypass actors are not
     checked), but still launches the agent, so on such a branch, or in a
     repository it has not been run on, the write token can push to the default
     branch directly; neither `repo-settings-harden` nor the audit checks a
