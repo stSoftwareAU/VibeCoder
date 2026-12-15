@@ -95,8 +95,9 @@ flowchart LR
   `worker/deno/lib/fleet_review_secret_scan.ts` and
   `.claude/skills/review-fleet-prs/scripts/gate.ts` in a disposable worktree and
   kept this branch's test file.
-  `deno test tests/fleet_review_secret_scan_test.ts` then gave
-  `115 passed | 24 failed`. The failures included:
+  `deno test tests/fleet_review_secret_scan_test.ts` fails type-checking there
+  (the scan takes a new `defaultBranch` argument), and with `--no-check` it gave
+  `116 passed | 26 failed`. The failures included:
   - `worker/deno/tests/fleet_review_secret_scan_test.ts::"the gate hands the repository's default branch to the scan: a push on Develop is silent there and fires on main"`
   - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a quoted host on a later row of a multi-line call fires"`
   - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a quoted host assigned to a variable fires"`
@@ -263,7 +264,11 @@ flowchart LR
   - `./quality.sh < /dev/null` passed, including deno tests, lint, type check,
     fmt, markdownlint, semgrep and gitleaks. The gate skipped
     `config integration` and `checkov`.
-  - `deno task test:unit` over the 22 test files that import the scan,
-    `gate.ts`, the start-up scanner or the exfiltration scanner: 562 passed, 0
-    failed.
+  - `deno task test:unit` over `fleet_review_secret_scan_test.ts`,
+    `secret_exposure_rules_5863_docs_test.ts`,
+    `test_startup_code_scanner_test.ts` and
+    `secret_exfiltration_scanner_test.ts`: 200 passed, 0 failed.
+  - Earlier on this branch, `deno task test:unit` over the 22 test files that
+    import the scan, `gate.ts`, the start-up scanner or the exfiltration
+    scanner: 562 passed, 0 failed.
 - Not done: no live fleet PR was scanned.
