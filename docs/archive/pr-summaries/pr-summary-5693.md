@@ -248,8 +248,8 @@ Issue numbers cited:
   `tests/parallel_unsafe_test_manifest_test.ts` and
   `tests/parallel_safety_cap_test.ts`, the serial pass reported 31 passed, 0
   failed.
-- A third full gate run after the serial-pass move hit its 25-minute
-  `timeout` before finishing, so the gate has no result on the final head.
+- A third full gate run after the serial-pass move hit its 25-minute `timeout`
+  before finishing, so the gate has no result on the final head.
   <!-- vibe-quality-gate-skipped reason="budget: the full gate failed twice on the base's agent_run_credential_5879 rotation test; the fix after the second run (serial pass) was checked with the affected tests only" -->
 
 Not done: the residual GitHub limitations above need the repository owner. No
