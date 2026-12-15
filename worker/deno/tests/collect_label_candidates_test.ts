@@ -1156,3 +1156,65 @@ Deno.test(
     );
   },
 );
+
+// ---------------------------------------------------------------------------
+// Backtesting routing (Issue #5946)
+// ---------------------------------------------------------------------------
+
+Deno.test(
+  "collect_label_candidates - an issue carrying backtesting with top-priority is left to the backtesting fleet (Issue #5946)",
+  async () => {
+    const config = makeConfig();
+    const entry = (number: number, labels: string[]) => ({
+      number,
+      title: `Issue ${number}`,
+      url: `https://github.com/owner/repo/issues/${number}`,
+      assignees: [],
+      labels: labels.map((name) => ({ name })),
+      createdAt: "2024-03-01T00:00:00Z",
+      author: { login: "alice" },
+      milestone: null,
+    });
+    const mockGh = createMockGh({
+      issues: [
+        entry(60, ["top-priority", "backtesting"]),
+        entry(61, ["top-priority"]),
+      ],
+      timeline: [
+        {
+          event: "labeled",
+          label: { name: "top-priority" },
+          actor: { login: "alice" },
+          created_at: "2024-03-01T00:00:00Z",
+        },
+      ],
+      issueView: { title: "Issue", body: "Fix the thing" },
+    });
+
+    const lines: string[] = [];
+    const result = await collectLabelCandidates(
+      "owner/repo",
+      config,
+      {
+        ...buildOptions(mockGh, createTestCache()),
+        diagnostics: createDiagnostics({
+          enabled: true,
+          write: (line) => lines.push(line),
+        }),
+      },
+      [],
+      [],
+      createIssueFetcher(mockGh),
+      [],
+    );
+
+    assertEquals(result.candidates.map((c) => c.number), [61]);
+    assertEquals(
+      lines.some((l) =>
+        l.includes("issue=#60") && l.includes("backtesting-routed")
+      ),
+      true,
+      `expected a backtesting-routed skip for #60, got: ${lines.join("\n")}`,
+    );
+  },
+);

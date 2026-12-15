@@ -692,6 +692,75 @@ jobs:
   });
 });
 
+Deno.test("deployJobSecretNames - a deploy job that reads no secret still deploys (Issue #5860)", () => {
+  // OIDC: the job authenticates with a short-lived token, no stored secret.
+  const oidc = wf(
+    ".github/workflows/deploy.yml",
+    `name: Deploy
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/deploy
+          aws-region: us-east-1
+      - run: aws s3 sync ./site s3://bucket
+`,
+  );
+  assertEquals(deployJobSecretNames([oidc]), {
+    deploys: true,
+    secretNames: [],
+    readsAllSecrets: false,
+  });
+
+  // GITHUB_TOKEN alone is the only secret the job reads.
+  const releaseOnly = wf(
+    ".github/workflows/release.yml",
+    `name: Release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+`,
+  );
+  assertEquals(deployJobSecretNames([releaseOnly]), {
+    deploys: true,
+    secretNames: [],
+    readsAllSecrets: false,
+  });
+
+  // Negative control: a test-only workflow is still not a deploy.
+  const testOnly = wf(
+    ".github/workflows/ci.yml",
+    `on: push
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: deno test
+`,
+  );
+  assertEquals(deployJobSecretNames([testOnly]), {
+    deploys: false,
+    secretNames: [],
+    readsAllSecrets: false,
+  });
+});
+
 /** A Deno Deploy job shaped like the fleet's GRQ-www `deploy.yml`. */
 const DENO_DEPLOY_WORKFLOW = `name: Deploy to Deno Deploy
 on:

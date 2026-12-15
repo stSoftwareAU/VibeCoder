@@ -582,3 +582,42 @@ Deno.test(
     assertEquals(result.found, false);
   },
 );
+
+// =============================================================================
+// Backtesting routing (Issue #5946)
+// =============================================================================
+
+Deno.test(
+  "find_issues_by_label - an issue also labelled backtesting is not found, a plain one is (Issue #5946)",
+  async () => {
+    const gh = createGh({
+      issues: [
+        customIssue({
+          number: 8,
+          labels: [{ name: CUSTOM_LABEL }, { name: "backtesting" }],
+        }),
+      ],
+      timelines: { 8: trustedLabelAdd() },
+    });
+    const options = {
+      githubUser: "bot",
+      ghCommandFn: gh,
+      cache: createTestCache(),
+    };
+
+    const routed = await findIssuesByLabel(makeConfig(), CUSTOM_LABEL, options);
+    assertEquals(routed.found, false);
+
+    const plainGh = createGh({
+      issues: [customIssue()],
+      timelines: { 7: trustedLabelAdd() },
+    });
+    const plain = await findIssuesByLabel(makeConfig(), CUSTOM_LABEL, {
+      ...options,
+      ghCommandFn: plainGh,
+      cache: createTestCache(),
+    });
+    assertEquals(plain.found, true);
+    assertStringIncludes(plain.output, "|7|");
+  },
+);

@@ -2802,3 +2802,54 @@ Deno.test("claim issue - a first holder of a free stream shares nothing and stil
   // above proves is skipped.
   assertEquals(wasCalledWith(calls, "issues/2319/comments"), true);
 });
+
+// ---------------------------------------------------------------------------
+// Issue #5946: the backtesting routing label refuses a claim at claim time
+// ---------------------------------------------------------------------------
+
+function liveLabelGh(labels: string[]) {
+  const calls: string[][] = [];
+  const gh = (args: string[]): Promise<string> => {
+    calls.push(args);
+    if (args[0] === "issue" && args[1] === "view" && args.includes("labels")) {
+      return Promise.resolve(
+        JSON.stringify({ labels: labels.map((name) => ({ name })) }),
+      );
+    }
+    return Promise.resolve("");
+  };
+  return { gh, calls };
+}
+
+Deno.test("claim issue - a backtesting label landing after the scan refuses the claim by default (Issue #5946)", async () => {
+  const { gh, calls } = liveLabelGh(["top-priority", "backtesting"]);
+  const result = await claimIssue({
+    repo: "org/repo",
+    issueNumber: 7,
+    githubUser: "bot",
+    workerId: "worker-1",
+    ghCommandFn: gh,
+    sleepFn: () => Promise.resolve(),
+  });
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(result.value.claimed, false);
+  assertEquals(result.value.reason, "blocking_label");
+  assertEquals(calls.some((c) => c.includes("--add-assignee")), false);
+});
+
+Deno.test("claim issue - a plain top-priority issue proceeds past the label re-check (Issue #5946)", async () => {
+  const { gh, calls } = liveLabelGh(["top-priority"]);
+  const result = await claimIssue({
+    repo: "org/repo",
+    issueNumber: 7,
+    githubUser: "bot",
+    workerId: "worker-1",
+    ghCommandFn: gh,
+    sleepFn: () => Promise.resolve(),
+  });
+  assertEquals(result.ok, true);
+  if (!result.ok) return;
+  assertEquals(result.value.reason === "blocking_label", false);
+  assertEquals(calls.some((c) => c.includes("--add-assignee")), true);
+});

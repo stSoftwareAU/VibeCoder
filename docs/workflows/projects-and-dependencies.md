@@ -269,22 +269,22 @@ unreadable one is warned about, as in work selection. Any issue body can name
 any repository, so a reference to an unmonitored repository, or one past the
 cap, is never read and keeps blocking; its state cannot change what the scan
 posts. The refused labels are the configured names (needs-revision,
-refine-issue, planning, question and needs-human labels, as configured), read
-through the same `refusedLabelNames` helper `filterAndSort` uses. Issues
-carrying such a label are also left out of the ordering graph, as work selection
-does, so a wait on such an issue counts as a wait outside the cycle and holds
-the waiting member back. The scan reads every open issue rather than work
-selection's candidate set, so the pickup-label, assignee, pull-request, deferral
-and in-flight gates are not modelled, and nor are sub-issues; a cross-repo
-dependency blocks while it is open or unread. The loop is reported only when
-that rule releases none of its members. Otherwise the lowest releasable member
-is the one the ordering rule puts first, and work selection picks it up only
-when it is otherwise claimable; the loop is checked again once it closes.
-Choosing which prerequisite goes is a product decision, so when the loop is
-reported the worker posts one question comment on the loop's lowest-numbered
-issue (marker action `owner-question`) listing the edges and alternatives:
-remove a deployment line, remove a `Depends on` line that is not a real
-prerequisite, or split the verification into its own issue. It removes no
+refine-issue, planning, question and needs-human labels, as configured, plus the
+hardwired backtesting label), read through the same `refusedLabelNames` helper
+`filterAndSort` uses. Issues carrying such a label are also left out of the
+ordering graph, as work selection does, so a wait on such an issue counts as a
+wait outside the cycle and holds the waiting member back. The scan reads every
+open issue rather than work selection's candidate set, so the pickup-label,
+assignee, pull-request, deferral and in-flight gates are not modelled, and nor
+are sub-issues; a cross-repo dependency blocks while it is open or unread. The
+loop is reported only when that rule releases none of its members. Otherwise the
+lowest releasable member is the one the ordering rule puts first, and work
+selection picks it up only when it is otherwise claimable; the loop is checked
+again once it closes. Choosing which prerequisite goes is a product decision, so
+when the loop is reported the worker posts one question comment on the loop's
+lowest-numbered issue (marker action `owner-question`) listing the edges and
+alternatives: remove a deployment line, remove a `Depends on` line that is not a
+real prerequisite, or split the verification into its own issue. It removes no
 prerequisite itself, adds no label (no `needs-human`), leaves the issues open
 and held, carries on with unrelated work, re-checks every scan, and asks again
 only if the loop changes.

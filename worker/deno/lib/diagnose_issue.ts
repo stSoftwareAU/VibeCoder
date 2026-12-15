@@ -13,7 +13,11 @@ import type { WorkerConfig } from "../types.ts";
 import type { FilterableIssue } from "./issue_filter.ts";
 import type { IssueFetcher } from "./issue_dependencies.ts";
 import { isRepoAllowed } from "./config_validator.ts";
-import { isMilestoneOccupied, isStreamSharingTier } from "./issue_filter.ts";
+import {
+  isMilestoneOccupied,
+  isStreamSharingTier,
+  refusedLabelNames,
+} from "./issue_filter.ts";
 import {
   describeBlockingPr,
   fetchAllIssues,
@@ -308,14 +312,8 @@ export async function diagnoseIssue(
   // 5. Blocking labels check
   // Issue #2031: needs-clarification retired — needs-human is the
   // single handoff label.
-  const blockingLabels = [
-    config.failedLabel,
-    config.needsHumanLabel,
-    config.refineIssueLabel,
-    config.planningLabel,
-    config.questionLabel,
-    config.needsRevisionLabel,
-  ];
+  // Issue #5946: refusedLabelNames also carries the backtesting routing label.
+  const blockingLabels = [config.failedLabel, ...refusedLabelNames(config)];
   const presentBlockingLabels = issue.labels.filter((l) =>
     blockingLabels.includes(l)
   );
