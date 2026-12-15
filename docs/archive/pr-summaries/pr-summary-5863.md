@@ -19,7 +19,8 @@ fleet-review criteria `partial`. This PR completes both in
   - a URL under any scheme except `file://`;
   - a quoted host-shaped literal that is a function-call argument
     (`FTP('evil.example')`), including on a later row of a multi-line call, or
-    when a `)` on the hunk's first code rows closes a call opened above the hunk;
+    when a `)` on the hunk's first code rows closes a call opened above the
+    hunk;
   - a quoted host assigned to a variable (`HOST="evil.example"`);
   - a literal with backslash-escaped quotes (`FTP(\"evil.example\")`).
 
@@ -45,13 +46,13 @@ same words. Closes #5863.
 
 ### Essential Design Decisions
 
-- **Host-shaped literals fail closed.** A quoted call argument or assigned
-  value that looks like a host fires even when the row has no known network
-  call. That includes some file names (`open('README.md')`) and dotted config
-  keys (`core.getInput('node.version')`). `.md` and `.sh` are real top-level
-  domains, so a file name and a host cannot be told apart. A false block costs
-  an owner review; a missed host is the exfiltration the issue is about. The
-  finding text says a file name or config key of that shape is held too.
+- **Host-shaped literals fail closed.** A quoted call argument or assigned value
+  that looks like a host fires even when the row has no known network call. That
+  includes some file names (`open('README.md')`) and dotted config keys
+  (`core.getInput('node.version')`). `.md` and `.sh` are real top-level domains,
+  so a file name and a host cannot be told apart. A false block costs an owner
+  review; a missed host is the exfiltration the issue is about. The finding text
+  says a file name or config key of that shape is held too.
 - **A literal can add a finding but never clears one.** A network command whose
   target cannot be read still fails closed, even when a package-host or loopback
   literal is on the same row.
@@ -93,8 +94,9 @@ flowchart LR
 - **Red to green.** I restored `origin/main`'s
   `worker/deno/lib/fleet_review_secret_scan.ts` and
   `.claude/skills/review-fleet-prs/scripts/gate.ts` in a disposable worktree and
-  kept this branch's test file. `deno test tests/fleet_review_secret_scan_test.ts`
-  then gave `115 passed | 24 failed`. The failures included:
+  kept this branch's test file.
+  `deno test tests/fleet_review_secret_scan_test.ts` then gave
+  `115 passed | 24 failed`. The failures included:
   - `worker/deno/tests/fleet_review_secret_scan_test.ts::the gate hands the repository's default branch to the scan: a push on Develop is silent there and fires on main`
   - `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host on a later row of a multi-line call fires`
   - `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host assigned to a variable fires`
@@ -229,11 +231,11 @@ flowchart LR
   letters and 0 at 60.)
 - **clean** — Never Fail Silently (`defaultBranchRef?.name ?? null` fails
   closed). Replacing a rule deletes the old one (`DEFAULT_BRANCHES` removed). A
-  new argument reaches every caller (one production caller, required
-  parameter). Every changed call site has a test (`runGate` driven with two
-  defaults). Silent fixtures are paired with firing ones. Each refusal is named
-  by its reason text. ReDoS hostile cases exist per pattern. Twinned docs agree.
-  No test-only members. Australian English. No workflow file changed. The two
+  new argument reaches every caller (one production caller, required parameter).
+  Every changed call site has a test (`runGate` driven with two defaults).
+  Silent fixtures are paired with firing ones. Each refusal is named by its
+  reason text. ReDoS hostile cases exist per pattern. Twinned docs agree. No
+  test-only members. Australian English. No workflow file changed. The two
   edited expectations (`[main, "master"]` → `[main, "main"]`) still go red
   without their code. Review-enforced rules checked: documentation-drift tests
   (none added), check where you insert, prose about the PR's own change.
@@ -242,7 +244,8 @@ flowchart LR
 
 - `worker/deno/tests/fleet_review_secret_scan_test.ts` adds tests for:
   - the default branch (block, inline, flow-mapping and out-of-hunk forms; no
-    default read; the gate-level `the gate hands the repository's default
+    default read; the gate-level
+    `the gate hands the repository's default
     branch to the scan…`);
   - call-argument host literals and carried multi-line calls, assigned hosts,
     host-only tools, escaped quotes, decoys, trailing-dot, IPv6, two-letter and
@@ -260,6 +263,7 @@ flowchart LR
   - `./quality.sh < /dev/null` passed, including deno tests, lint, type check,
     fmt, markdownlint, semgrep and gitleaks. The gate skipped
     `config integration` and `checkov`.
-  - `deno task test:unit` over the 22 test files that import the scan, `gate.ts`,
-    the start-up scanner or the exfiltration scanner: 562 passed, 0 failed.
+  - `deno task test:unit` over the 22 test files that import the scan,
+    `gate.ts`, the start-up scanner or the exfiltration scanner: 562 passed, 0
+    failed.
 - Not done: no live fleet PR was scanned.
