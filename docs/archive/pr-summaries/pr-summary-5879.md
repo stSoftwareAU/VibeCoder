@@ -148,10 +148,7 @@ flowchart LR
   `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter asks for exactly the repository and the capped permissions`,
   `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none`,
   `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter caps the request to the installation's own permissions`
-  — reviewer: partial — reason: the reviewer judged the whole launch-boundary
-  bullet together and made it `partial` only for the filesystem gap above; it
-  listed "write token limited to one repository, read token read-only with no
-  repository list, role ceilings capped" as covered.
+  — reviewer: met
 - **partial** — "Verify the agent can clone/fetch every repository in the
   installation (e.g. the whole NEAT-AI family for a NEAT-AI-examples issue) and
   that a push to any repository other than the issue's is rejected with 403" —
@@ -167,12 +164,9 @@ flowchart LR
   tests otherwise, report unverified live evidence honestly)" — evidence:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)`,
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
-  — reviewer: partial — reason: the reviewer's `partial` is for the
-  launch-boundary bullet as a whole (filesystem gap); it listed "a push to
-  another repository refused with 403 in the fixture, workflow-edit and PR
-  operations exercised, live evidence honestly reported as not done" as covered.
-  No disposable authorised test repositories were available, so the criterion's
-  fixture fallback applies.
+  — reviewer: met — no disposable authorised test repositories were available,
+  so the criterion's fixture fallback applies, and the missing live evidence is
+  reported under "Not done" below.
 - **met** — "Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations" — evidence:
@@ -199,10 +193,10 @@ flowchart LR
   function; use existing containment test harness, no parallel architecture" —
   evidence:
   `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env`
-  — reviewer: met — reason: external. Departing from the reviewer's "met for
-  this increment": runtimes are covered only at the launch-plan level, because
-  no docker, podman, nerdctl or Apple `container` runtime is installed on this
-  host. A host with each runtime must run one agent launch.
+  — reviewer: partial — reason: external. The existing harness is used and there
+  is no parallel architecture, but runtimes are covered only at the launch-plan
+  level, because no docker, podman, nerdctl or Apple `container` runtime is
+  installed on this host. A host with each runtime must run one agent launch.
 - **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
   measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
   R11, `docs/CONTAINMENT.md` ("Default-branch check" bullet) and
@@ -231,30 +225,47 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **clean** — The reviewer found no violation. It checked:
-  - "Fake the external service, do not assert the request": the fake answers by
-    URL and `Authorization` header, tests assert outcomes, and the request-trace
-    assertion is gone;
-  - "Dummy tests and how tests are refused" (review-enforced part): no
-    success-only or call-count assertions;
-  - a test must be able to fail on the wrong input (distinct read and write
-    tokens, redaction fixtures carry the token);
-  - a failure-reason test asserts the cause
-    (`GitHub API returned 401 reading acme/widgets`);
-  - every outcome of the new branch is reached, including the `contents: write`
-    gate on both sides;
-  - the production default is reached through stubbed `fetch`;
-  - nothing exists only for a test (`grantedWritePermissions` has a production
-    caller);
-  - Never Fail Silently (missing branch, untyped rule, possibly truncated list
-    are all `unknown`);
-  - secret redaction on both catch paths;
-  - A Code Change Owes a Docs Change; "Check where you insert"
-    (review-enforced); Australian English; no `/tmp` literals in tests;
-  - edited existing tests change no expectation, and the docs-test pin
-    replacement goes red if the new sentences are removed.
-  - Its optional note that the docs overstated the 100-rule case is fixed in
-    this diff (`8b2c862c7`).
+The standards reviewer was re-dispatched over the head diff in this pass. It
+found four violations, recorded below. This pass may change only the PR summary,
+so none is fixed here; each is left for the reviewer.
+
+- **violation** — Dead code / KISS — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1536-1547` — reason: not fixed in
+  this diff. The `try/catch` around `checkDefaultBranch(...)` in
+  `provisionAgentGhCredential` is reached only by an injected check that throws,
+  because the production `checkDefaultBranchPullRequestRule` catches every error
+  itself. Its test (`warns UNCHECKED when the check throws`) therefore covers a
+  path production cannot take.
+- **violation** — DRY: one owner per rule — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1179`,
+  `worker/deno/lib/agent_run_credential.ts:1545` — reason: not fixed in this
+  diff. Two new inline copies of
+  `redactSecrets(detail.split(token).join("<redacted token>"))` repeat the rule
+  that `RunCredential.#scrub` owns, without its non-empty-token guard.
+- **violation** — Nothing exists only for a test to read — evidence:
+  `worker/deno/lib/agent_run_credential.ts:1085` — reason: not fixed in this
+  diff. Production fills `branch` on the `protected` result but never reads it;
+  only tests and test stubs do.
+- **violation** — A closed list in prose needs head code behind it — evidence:
+  `docs/CONTAINMENT.md:294`, `docs/AGENT-ACCOUNTABILITY.md:843`,
+  `docs/THREAT-MODEL.md:269` — reason: not fixed in this diff. The docs list
+  when UNCHECKED fires (error status, malformed response, 100 or more rules) but
+  omit a failed request (network error or reset), which the code at
+  `worker/deno/lib/agent_run_credential.ts:1174-1182` also reports as UNCHECKED.
+- **clean** — Everything else the reviewer checked:
+  - fake external services that answer by token and URL, and outcome assertions;
+  - no dummy, success-only or call-count tests, with positive and negative
+    controls in place;
+  - failure-reason tests that assert the cause;
+  - redaction fixtures that carry the real token;
+  - WARNING log levels;
+  - no `/tmp` literals;
+  - edited existing tests that only add a `protected` stub, with no assertion
+    removed;
+  - a docs drift test that imports the markers from the live module;
+  - no stale "does not check" wording;
+  - Australian English;
+  - `grantedWritePermissions` has a production caller.
 
 ## Test Plan
 
@@ -296,6 +307,10 @@ flowchart LR
     `agent_run_credential_5879`, `agent_run_credential_probe_5879`,
     `agent_gh_config_dir_5879`, `credential_isolation_5849` and
     `agent_run_credential_transport_5879`: 67 passed, 0 failed.
+  - At `dbb61d64b`,
+    `deno test --no-check -A tests/*5879*_test.ts tests/credential_isolation_5849_test.ts`
+    over all eleven #5879 test files and the #5849 isolation suite: 95 passed, 0
+    failed.
   - `timeout 1500 ./quality.sh < /dev/null` at `299b51d7c`:
     `Result: PASSED (with skipped checks)`; `config integration` and `checkov`
     were skipped by the script. The only later commit (`8b2c862c7`) is a
