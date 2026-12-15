@@ -97,16 +97,16 @@ flowchart LR
   kept this branch's test file.
   `deno test tests/fleet_review_secret_scan_test.ts` then gave
   `115 passed | 24 failed`. The failures included:
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts::the gate hands the repository's default branch to the scan: a push on Develop is silent there and fires on main`
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host on a later row of a multi-line call fires`
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host assigned to a variable fires`
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts::a host-only network tool given a bare host fires; echoing it is silent`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"the gate hands the repository's default branch to the scan: a push on Develop is silent there and fires on main"`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a quoted host on a later row of a multi-line call fires"`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a quoted host assigned to a variable fires"`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a host-only network tool given a bare host fires; echoing it is silent"`
 
   At the head, the same file passes.
 - **Escaped quotes.** The two escaped-quote tests failed against the code before
   the escaped-quote fix (`140 passed | 2 failed`) and pass after it:
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts::an escaped quote around a call argument fires, naming the host`
-  - `worker/deno/tests/fleet_review_secret_scan_test.ts::an escaped quote around an assigned host fires with the assigned-value message`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"an escaped quote around a call argument fires, naming the host"`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"an escaped quote around an assigned host fires with the assigned-value message"`
 - **Original trigger closed.** In a deployment workflow, a push trigger on any
   branch other than the repository's exact default branch fires. No fixed name
   list remains for a non-default `master` to match. An outbound call through an
@@ -134,12 +134,12 @@ flowchart LR
 - **met** — moves a secret out of a default-branch-only Environment into
   repository or organisation scope, or removes `environment:` from a deployment
   job — evidence:
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::removing a deployment job's environment fires; keeping it is silent`
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"removing a deployment job's environment fires; keeping it is silent"`
   (delivered by #5930, #5936) — reviewer: met
 - **met** — adds `toJSON(secrets)`, `secrets: inherit`, or a deployment trigger
   on a non-default branch — evidence:
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::the gate hands the repository's default branch to the scan: a push on Develop is silent there and fires on main`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::a block branches item is judged against the repository's default branch, exactly`
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"the gate hands the repository's default branch to the scan: a push on Develop is silent there and fires on main"`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"a block branches item is judged against the repository's default branch, exactly"`
   — reviewer: met
 - **met** — adds code that runs automatically when a test binary or package
   loads (Go `init()` in `_test.go`, Python `conftest.py`/import-time side
@@ -164,16 +164,16 @@ flowchart LR
 - **met** — any change under `.github/workflows/**` or `.github/actions/**` that
   adds a secret read, an outbound network call to a non-package host, or an
   artifact upload of environment data — evidence:
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host literal given to an unlisted network API fires, naming the host`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::a quoted host on a later row of a multi-line call fires`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::a host-only network tool given a bare host fires; echoing it is silent`,
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::an escaped quote around a call argument fires, naming the host`
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"a quoted host literal given to an unlisted network API fires, naming the host"`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"a quoted host on a later row of a multi-line call fires"`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"a host-only network tool given a bare host fires; echoing it is silent"`,
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"an escaped quote around a call argument fires, naming the host"`
   — reviewer: met — reason: the reviewer noted that host-shaped file names and
   config keys block. That is the deliberate fail-closed choice under Essential
   Design Decisions.
 - **met** — a new test file with start-up code that reads the environment or
   makes network calls — evidence:
-  `worker/deno/tests/fleet_review_secret_scan_test.ts::a new Go test file reading the environment in init fires`
+  `worker/deno/tests/fleet_review_secret_scan_test.ts::"a new Go test file reading the environment in init fires"`
   (delivered by #5936) — reviewer: met
 - **met** — Add the test-file start-up pattern to `supply_chain_detection`
   (alongside `SCD-INSTALL-SCRIPT`) — evidence:
