@@ -87,6 +87,8 @@ export const SKIP_REASONS = [
   "filtered-out",
   /** Issue #1470: worker-to-human escalation — skip issues with needs-human */
   "needs-human",
+  /** Issue #5946: routed to the backtesting fleet — not generic work */
+  "backtesting-routed",
   /**
    * Issue #2752: milestone-tracking issue labelled work-on — the dead label
    * is stripped by the worker (Issue #4298)

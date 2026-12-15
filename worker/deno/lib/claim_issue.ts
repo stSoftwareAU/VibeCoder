@@ -156,14 +156,17 @@ export interface ClaimOptions {
   wasClosedThisRun?: (repo: string, issueNumber: number) => boolean;
   /**
    * Labels that refuse a claim when found on the issue at claim time
-   * (Issue #831). Defaults to `needs-human` alone.
+   * (Issue #831). Defaults to `needs-human` and `backtesting`.
    *
    * Deliberately **not** the whole discovery blocking set: the specialist
    * processors claim exactly the labels that set excludes — `question`,
    * `planning`, `refine-issue`, `needs-revision`, `grill-me`, `quorum` are
    * each some processor's pickup signal, and blocking them here would stop
    * every one of those phases. `needs-human` is the one label no processor
-   * ever claims on; all eight only ever *apply* it.
+   * ever claims on; all eight only ever *apply* it. `backtesting` is likewise
+   * no processor's pickup signal: it routes the issue to the backtesting fleet,
+   * so the generic fleet refuses to claim it even if the label lands after the
+   * scan (Issue #5946).
    */
   blockingLabels?: readonly string[];
   /**
@@ -228,13 +231,14 @@ export type ClaimFailureReason =
   | "already_closed"
   /**
    * A live, cache-bypassing label re-check (Issue #831) found a blocking
-   * label — `needs-human` by default — applied in the window between this
-   * host's discovery and its claim. Discovery already excludes those labels
-   * (`filterAndSort`), but it ranks a snapshot: on VibeCoder#793 the worker
-   * itself applied `needs-human` at 21:47:16 finishing a grill-me round, and
-   * a scan holding the earlier snapshot claimed the issue at 21:53:31 — six
-   * minutes after it had been parked for a person. Refused before the
-   * assignment and the claim comment, so a parked issue collects neither.
+   * label — `needs-human` or `backtesting` by default — applied in the window
+   * between this host's discovery and its claim. Discovery already excludes
+   * those labels (`filterAndSort`), but it ranks a snapshot: on VibeCoder#793
+   * the worker itself applied `needs-human` at 21:47:16 finishing a grill-me
+   * round, and a scan holding the earlier snapshot claimed the issue at
+   * 21:53:31 — six minutes after it had been parked for a person. Refused
+   * before the assignment and the claim comment, so a parked issue collects
+   * neither.
    */
   | "blocking_label"
   /** Another worker won the claim race (their CLAIM_LOCK comment is earlier). */
@@ -1336,7 +1340,10 @@ export async function claimIssue(
     fleetPrSlots,
     cache,
     wasClosedThisRun = defaultWasClosedThisRun,
-    blockingLabels = [LABEL_DEFAULTS.needsHumanLabel],
+    blockingLabels = [
+      LABEL_DEFAULTS.needsHumanLabel,
+      LABEL_DEFAULTS.backtestingLabel,
+    ],
     streamLockEnabled = false,
     streamShareable = false,
   } = options;

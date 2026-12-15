@@ -73,6 +73,8 @@ export const SKIP_REASON_CLEARING: Record<SkipReason, GateClearing> = {
   "assigned": "human",
   "blocking-label": "human",
   "needs-human": "human",
+  // Only a person removing the routing label lifts it, and it must never suppress the repo's lower tiers (Issue #5946).
+  "backtesting-routed": "human",
   "filtered-out": "human",
   "non-wrapper-title": "human",
   "label-author-not-allowed": "human",

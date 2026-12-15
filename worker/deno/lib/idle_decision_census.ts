@@ -43,8 +43,9 @@
  * that priority label, carries **no** blocking label
  * ({@link BLOCKING_LABELS} — `failed`, `needs-revision`, `refine-issue`,
  * `planning`, `question`, `needs-human`, `backtesting`), has **no
- * assignees**, and is not blocked by an open PR under the same milestone-aware rule the Priority 2
- * scan applies ({@link getBlockingPRForIssue}, Issue #3526 — honouring the
+ * assignees**, and is not blocked by an open PR under the same
+ * milestone-aware rule the Priority 2 scan applies
+ * ({@link getBlockingPRForIssue}, Issue #3526 — honouring the
  * `ignore-open-prs` bypass label), and sits in a work stream the worker has
  * not already occupied (Issue #3852). That matches "an issue the scan could
  * hand to a worker right now", mirroring the claimable definition in
@@ -346,6 +347,8 @@ export const CENSUS_SCAN_GATE_COVERAGE: Record<SkipReason, CensusGateCoverage> =
     // quotes it is work, to the scan and the census alike.
     "filtered-out": "upstream",
     "needs-human": "upstream",
+    // The census drops it through BLOCKING_LABELS, the same refusedLabelNames list selection uses (Issue #5946).
+    "backtesting-routed": "upstream",
     // Modelled gates — the ones that have bitten.
     "milestone-occupied": "modelled",
     // Issue #2922: `pr-blocked` also feeds a second, cross-tier rule —

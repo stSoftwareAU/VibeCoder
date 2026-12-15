@@ -545,3 +545,33 @@ Deno.test("resolveChainPromotions - one unworkable root is reported per blocked 
 
   assertEquals(result.unworkableRoots.map((u) => u.blocked.number), [100, 200]);
 });
+
+// ---------------------------------------------------------------------------
+// Issue #5946: backtesting-routed roots are never promoted
+// ---------------------------------------------------------------------------
+
+Deno.test("resolveChainPromotions - a backtesting root is unworkable even with a discovery label (Issue #5946)", () => {
+  const blocked = [{
+    repo: REPO,
+    number: 100,
+    tier: "configured-label" as const,
+    blockers: [blocker(101)],
+  }];
+  const base = { blocked, discoveryLabels: ["work-on"] };
+
+  const excluded = resolveChainPromotions(input({
+    ...base,
+    issues: issueMap(snapshot(101, { labels: ["work-on", "backtesting"] })),
+  }));
+  assertEquals(excluded.promoted, []);
+  assertEquals(excluded.unworkableRoots.length, 1);
+  assertEquals(excluded.unworkableRoots[0]!.reason, "backtesting-routed");
+  assertEquals(excluded.unworkableRoots[0]!.detail, "backtesting");
+
+  const control = resolveChainPromotions(input({
+    ...base,
+    issues: issueMap(snapshot(101, { labels: ["work-on"] })),
+  }));
+  assertEquals(control.promoted.map((p) => p.number), [101]);
+  assertEquals(control.unworkableRoots, []);
+});

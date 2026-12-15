@@ -69,6 +69,15 @@ The label priority order is therefore: `top-priority` > `work-on` > `low-priorit
 >
 > When a claimed `idle-task` issue happens to be a registered scan _wrapper_ (its title matches a template's `buildIssueTitle`, or its body matches `matchesIdleTaskBody`), the worker runs that scan instead of raising a PR. That is simply _how that particular work item is done_ — not an extra priority gate. Every other `idle-task` issue flows through the normal fix pipeline. To get the worker to fix a scan _finding_, any of the four priority labels works — `idle-task` alone is enough; it will just be done last.
 
+> [!NOTE]
+> **`backtesting` is routing, not a tier (Issue #5946).** The hardwired `backtesting` label routes empirical research, reconstructed score history and private-data validation to the dedicated backtesting fleet; code-only tasks use `work-on`.
+>
+> - Discovery refuses it (case-insensitively) at every tier: `top-priority`, the milestone close-out band, `work-on`, the self-scheduled diagnostic tier, `low-priority`, `idle-task` and the custom PR-producing labels. The milestone deadlock scan reads the same list, and the operational label routes (`findIssuesByLabel`) skip it too.
+> - Dependency-chain promotion never promotes a `backtesting` issue; it reports the chain root as unworkable ("labelled `backtesting`, so it belongs to the backtesting fleet").
+> - The claim-time live label re-check refuses a claim on an issue carrying it (default blocking labels are `needs-human` and `backtesting`).
+> - An issue carrying both `work-on` and `backtesting` is treated conservatively as backtesting: excluded, with scan skip reason `backtesting-routed`.
+> - The exclusion removes no label: urgency labels stay as they are, and the `work-on` dead-label tracker strip skips these issues. The idle diagnostics and `diagnose-issue` read the same list, so they agree with selection.
+
 The global guarantee for `low-priority` follows from the cross-repo collection in [`find_oldest_issue.ts`](../../worker/deno/lib/find_oldest_issue.ts): every scannable repo contributes its candidates before [`selectHighestPriority`](../../worker/deno/lib/issue_priority.ts) picks a tier. A single eligible `top-priority` issue in repo A will suppress every `work-on` and `low-priority` issue across repos B, C, … That keeps `low-priority` strictly idle-time work — backlog items the worker only reaches when there is genuinely nothing else to do anywhere.
 
 ### Conflict redo first in its repo (Issue #3034)
@@ -119,7 +128,7 @@ flowchart TD
 Long-lived milestone branches drift from the default branch and then fail to merge. Selection is the cheapest place to prevent that: **finish a started milestone before opening another**, when everything left in it is fleet-viable (Issue #2009).
 
 - **Started:** the open milestone already has at least one closed child (`closed_issues > 0` on the cached milestone listing).
-- **Fleet-viable:** every remaining open non-tracking issue already passed the existing gates — it carries a work-tier label (or is a self-diagnostic) and is not blocked (`needs-human`, `grill-me`, `planning`, `refine-issue`, unresolved dependency, open sub-issue, occupied stream, paced behind). A leftover `failed` label never makes an issue non-viable: it is not a blocking label, and the labelled tiers' collectors strip it as stale before filtering (Issue #4158). If any leftover needs a human, the rule does not apply.
+- **Fleet-viable:** every remaining open non-tracking issue already passed the existing gates — it carries a work-tier label (or is a self-diagnostic) and is not blocked (`needs-human`, `backtesting`, `grill-me`, `planning`, `refine-issue`, unresolved dependency, open sub-issue, occupied stream, paced behind). A leftover `failed` label never makes an issue non-viable: it is not a blocking label, and the labelled tiers' collectors strip it as stale before filtering (Issue #4158). If any leftover needs a human, the rule does not apply.
 - **Order inside the band:** fewest remaining viable issues first, then in-milestone `priority-high` / `priority-low`, then oldest. `nice` does not apply.
 - **What it must not override:** `top-priority` stays first. The open-PR gate (one fleet PR per slot on the default branch, one per milestone branch), dependency blocking, milestone-behind pacing, and the weekly quota pace gate for tiers 3 and 4 are unchanged — the band only re-orders candidates those gates have already admitted. A paced or blocked started milestone contributes nothing, so the fleet does not sit idle waiting for it.
 - **Non-milestone `work-on`** still beats non-milestone `low-priority`. The promotion applies only to leftovers that close out a started milestone.
@@ -576,7 +585,9 @@ enforces it, and the single recovery path.
    comment is removed, the assignment released, and the caller receives
    `reason: "fleet_pr_exists"` — so no tokens are spent and no second PR is
    opened. Fails open (a transient API error never blocks a legitimate claim)
-   and is skipped when no fleet authors are supplied.
+   and is skipped when no fleet authors are supplied. The claim-time live label
+   re-check separately refuses a claim on an issue that now carries
+   `needs-human` or `backtesting` (Issue #5946).
 5. **Permanent merged-lock** — closes Mode B.
    [`fetchRecentlyClosedPRsForFleet`](../../worker/deno/lib/issue_query.ts)
    unions every fleet account's closed PRs. A **merged** fleet PR that names

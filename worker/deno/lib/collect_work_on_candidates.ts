@@ -27,8 +27,10 @@ import type { FilterableIssue } from "./issue_filter.ts";
 import {
   cleanStaleLabels,
   filterAndSort,
+  isBacktestingRouted,
   isIssueFleetAssigned,
   isMilestoneTrackingIssue,
+  refusedLabelNames,
 } from "./issue_filter.ts";
 import {
   describeBlockingPr,
@@ -330,13 +332,30 @@ export async function collectWorkOnCandidates(
         diag.logIssueConsidered(repo, issue.number, issue.title);
         // Issue #1470: distinguish needs-human so audits show why the
         // worker bypassed an issue the worker itself handed back.
-        const reason = issue.labels.includes(config.needsHumanLabel)
-          ? "needs-human"
-          : "filtered-out";
-        const detail = reason === "needs-human"
-          ? config.needsHumanLabel
-          : "filterAndSort";
-        diag.logIssueSkipped(repo, issue.number, reason, detail);
+        if (issue.labels.includes(config.needsHumanLabel)) {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "needs-human",
+            config.needsHumanLabel,
+          );
+        } else if (isBacktestingRouted(issue.labels)) {
+          // Issue #5946: `work-on` and `backtesting` together is contradictory
+          // routing; excluded conservatively and left to the backtesting fleet.
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "backtesting-routed",
+            `carries both ${config.workOnLabel} and backtesting: contradictory routing, excluded conservatively and left for the backtesting fleet`,
+          );
+        } else {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "filtered-out",
+            "filterAndSort",
+          );
+        }
       }
     }
   }
@@ -349,18 +368,15 @@ export async function collectWorkOnCandidates(
   // *solely* because they are trackers qualify: issues that are assigned or
   // carry another blocking label have their own handling. Best-effort: a
   // failed removal leaves the tracker as it was, still never actioned.
-  const blockingLabelSet = new Set([
-    config.needsRevisionLabel,
-    config.refineIssueLabel,
-    config.planningLabel,
-    config.questionLabel,
-    config.needsHumanLabel,
-  ]);
+  const blockingLabelSet = new Set(refusedLabelNames(config));
   const filteredNumbers = new Set(filtered.map((i) => i.number));
   for (const issue of issues) {
     if (filteredNumbers.has(issue.number)) continue;
     if (issue.assignees.length > 0) continue;
     if (issue.labels.some((l) => blockingLabelSet.has(l))) continue;
+    // Issue #5946: a backtesting-routed tracker keeps its `work-on` label —
+    // routing is non-destructive, the backtesting fleet owns the issue.
+    if (isBacktestingRouted(issue.labels)) continue;
     if (!isMilestoneTrackingIssue(issue)) continue;
     try {
       await ghFn([
