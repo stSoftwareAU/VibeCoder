@@ -769,6 +769,8 @@ Deno.test({
           },
           warn: () => {},
           deps: {
+            checkDefaultBranch: () =>
+              Promise.resolve({ kind: "protected", branch: "main" }),
             clock,
             probe: () => Promise.resolve({ kind: "valid" }),
           },

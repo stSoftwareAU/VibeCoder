@@ -1,0 +1,358 @@
+/**
+ * Tests for the default-branch pull_request rule check that provisioning runs
+ * before a write-token agent launch (Issue #5879).
+ *
+ * The check reads the repository's default branch rules with the run's
+ * installation-wide read token. It is observability only: it warns, and it
+ * never refuses a launch. No GitHub is contacted. The fetch is faked and
+ * answers by URL and by Authorization header, so a request made with the
+ * write token, or to any other path, reads as unknown, never protected.
+ *
+ * Australian English spelling throughout (behaviour, authorisation, etc.)
+ */
+
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from "@std/assert";
+import {
+  type AgentGhCredentialOutcome,
+  checkDefaultBranchPullRequestRule,
+  type DefaultBranchRuleResult,
+  DISCUSSION_PHASES,
+  provisionAgentGhCredential,
+} from "../lib/agent_run_credential.ts";
+import type { FetchFn } from "../lib/github_app_auth.ts";
+import {
+  APP_ID,
+  FakeClock,
+  HOUR,
+  INSTALLATION_ID,
+  json,
+  withTempDir,
+} from "./support/agent_run_credential_fixtures.ts";
+
+const REPO = "acme/widgets";
+const START = Date.UTC(2026, 11, 15, 0, 0, 0);
+const READ_TOKEN = "ghs_test_read_5879";
+const WRITE_TOKEN = "ghs_test_write_5879";
+const REPO_URL = "https://api.github.com/repos/acme/widgets";
+const RULES_URL =
+  "https://api.github.com/repos/acme/widgets/rules/branches/trunk%2Fx?per_page=100";
+
+const APP = {
+  appId: APP_ID,
+  installationId: INSTALLATION_ID,
+  privateKeyPath: "/nonexistent/app-key-5879.pem",
+};
+
+/** What the issue-role write token is granted: contents write, within its ceiling. */
+const ISSUE_ROLE_GRANT: Record<string, string> = {
+  contents: "write",
+  metadata: "read",
+};
+
+/** What a discussion-role write token is granted: no contents or workflow write. */
+const DISCUSSION_ROLE_GRANT: Record<string, string> = {
+  contents: "read",
+  pull_requests: "read",
+  issues: "write",
+  metadata: "read",
+  actions: "read",
+  checks: "read",
+  statuses: "read",
+};
+
+/** One canned answer: the status and the JSON body sent with it. */
+interface Answer {
+  status: number;
+  body: unknown;
+}
+
+/**
+ * A fake GitHub read API. It answers 401 to any token but READ_TOKEN, and 404
+ * to any URL without an answer, so a wrong token or a wrong path reads as
+ * unknown.
+ */
+function fakeGitHub(answers: Record<string, Answer>): FetchFn {
+  return (input, init) => {
+    const authorization = new Headers(init?.headers).get("Authorization");
+    if (authorization !== `Bearer ${READ_TOKEN}`) {
+      return Promise.resolve(json(401, { message: "Bad credentials" }));
+    }
+    const answer = answers[String(input)];
+    return Promise.resolve(
+      answer === undefined
+        ? json(404, { message: "Not Found" })
+        : json(answer.status, answer.body),
+    );
+  };
+}
+
+/**
+ * Provision a run with fake minting, revocation and probing, so no GitHub is
+ * contacted. `checkDefaultBranch` is the check under test; `writeGrant` is what
+ * GitHub reports granting the write token.
+ */
+async function provision(
+  root: string,
+  phase: string | undefined,
+  checkDefaultBranch: (
+    repository: string,
+    readToken: string,
+  ) => Promise<DefaultBranchRuleResult>,
+  warnings: string[],
+  writeGrant: Record<string, string>,
+): Promise<AgentGhCredentialOutcome> {
+  const credDir = `${root}/run-a`;
+  await Deno.mkdir(credDir, { mode: 0o700 });
+  const expiresAt = new Date(START + HOUR);
+  return await provisionAgentGhCredential({
+    baseEnv: {},
+    repository: REPO,
+    phase,
+    appConfig: APP,
+    warn: (message) => warnings.push(message),
+    makeDir: () => Promise.resolve(credDir),
+    deps: {
+      clock: new FakeClock(START),
+      mintWrite: () =>
+        Promise.resolve({
+          token: WRITE_TOKEN,
+          expiresAt,
+          permissions: writeGrant,
+          repositories: [REPO],
+          repositoryIds: [5879],
+        }),
+      mintRead: () =>
+        Promise.resolve({
+          token: READ_TOKEN,
+          expiresAt,
+          permissions: { contents: "read" },
+        }),
+      revoke: () => Promise.resolve(),
+      probe: () => Promise.resolve({ kind: "valid" as const }),
+      checkDefaultBranch,
+    },
+  });
+}
+
+/** Stop a provisioned credential, so no timers or directories are left behind. */
+async function stopIfProvisioned(
+  outcome: AgentGhCredentialOutcome | undefined,
+): Promise<void> {
+  if (outcome?.kind === "provisioned") await outcome.stop();
+}
+
+Deno.test("checkDefaultBranchPullRequestRule reports protected when a pull_request rule applies to the default branch (Issue #5879)", async () => {
+  const fetch = fakeGitHub({
+    [REPO_URL]: { status: 200, body: { default_branch: "trunk/x" } },
+    [RULES_URL]: {
+      status: 200,
+      body: [{ type: "deletion" }, { type: "pull_request" }],
+    },
+  });
+  assertEquals(
+    await checkDefaultBranchPullRequestRule(REPO, READ_TOKEN, fetch),
+    { kind: "protected", branch: "trunk/x" },
+  );
+});
+
+Deno.test("checkDefaultBranchPullRequestRule reports unprotected when only other rules apply (Issue #5879)", async () => {
+  const fetch = fakeGitHub({
+    [REPO_URL]: { status: 200, body: { default_branch: "trunk/x" } },
+    [RULES_URL]: {
+      status: 200,
+      body: [{ type: "deletion" }, { type: "non_fast_forward" }],
+    },
+  });
+  assertEquals(
+    await checkDefaultBranchPullRequestRule(REPO, READ_TOKEN, fetch),
+    { kind: "unprotected", branch: "trunk/x" },
+  );
+});
+
+Deno.test("checkDefaultBranchPullRequestRule reports unknown, never protected, when the rules cannot be read or the response is malformed (Issue #5879)", async () => {
+  const repoAnswer: Record<string, Answer> = {
+    [REPO_URL]: { status: 200, body: { default_branch: "trunk/x" } },
+  };
+  const cases: Array<[string, Record<string, Answer>, string]> = [
+    [
+      "the rules request answers 404",
+      {
+        ...repoAnswer,
+        [RULES_URL]: { status: 404, body: { message: "Not Found" } },
+      },
+      "GitHub API returned 404 reading the rules for trunk/x",
+    ],
+    [
+      "the repository response names no default branch",
+      { [REPO_URL]: { status: 200, body: { full_name: REPO } } },
+      "the repository response named no default branch",
+    ],
+    [
+      "the rules body is not a list",
+      {
+        ...repoAnswer,
+        [RULES_URL]: { status: 200, body: { type: "pull_request" } },
+      },
+      "the rules response for trunk/x was not a list",
+    ],
+    [
+      "100 rules apply and none is a pull_request rule",
+      {
+        ...repoAnswer,
+        [RULES_URL]: {
+          status: 200,
+          body: Array.from({ length: 100 }, () => ({ type: "deletion" })),
+        },
+      },
+      "more than 100 rules apply to trunk/x; not every rule was read",
+    ],
+  ];
+  for (const [name, answers, cause] of cases) {
+    assertEquals(
+      await checkDefaultBranchPullRequestRule(
+        REPO,
+        READ_TOKEN,
+        fakeGitHub(answers),
+      ),
+      { kind: "unknown", cause },
+      name,
+    );
+  }
+
+  // A fetch that throws, with the token in its message: the cause redacts it.
+  const throwing: FetchFn = () =>
+    Promise.reject(new Error(`connection reset while sending ${READ_TOKEN}`));
+  const thrown = await checkDefaultBranchPullRequestRule(
+    REPO,
+    READ_TOKEN,
+    throwing,
+  );
+  assertEquals(thrown, {
+    kind: "unknown",
+    cause:
+      "the rules request failed: connection reset while sending <redacted token>",
+  });
+  assert(thrown.kind === "unknown");
+  assert(!thrown.cause.includes(READ_TOKEN), "the cause leaked the token");
+});
+
+Deno.test("provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED with the repository and branch, checks with the read token, and still launches (Issue #5879)", async () => {
+  await withTempDir(async (root) => {
+    const calls: Array<{ repository: string; readToken: string }> = [];
+    const warnings: string[] = [];
+    let outcome: AgentGhCredentialOutcome | undefined;
+    try {
+      outcome = await provision(
+        root,
+        undefined,
+        (repository, readToken) => {
+          calls.push({ repository, readToken });
+          return Promise.resolve({ kind: "unprotected", branch: "trunk/x" });
+        },
+        warnings,
+        ISSUE_ROLE_GRANT,
+      );
+      assertEquals(calls.length, 1);
+      assertEquals(calls[0]!.repository, REPO);
+      assertEquals(calls[0]!.readToken, READ_TOKEN);
+      assertNotEquals(calls[0]!.readToken, WRITE_TOKEN);
+      assertEquals(outcome.kind, "provisioned");
+      assertEquals(warnings.length, 1);
+      assert(
+        warnings[0]!.startsWith(
+          "[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]",
+        ),
+        warnings[0],
+      );
+      assertStringIncludes(warnings[0]!, REPO);
+      assertStringIncludes(warnings[0]!, "trunk/x");
+    } finally {
+      await stopIfProvisioned(outcome);
+    }
+  });
+});
+
+Deno.test("provisioning stays silent for a protected default branch and warns AGENT_DEFAULT_BRANCH_UNCHECKED when the check throws (Issue #5879)", async () => {
+  await withTempDir(async (root) => {
+    const warnings: string[] = [];
+    let outcome: AgentGhCredentialOutcome | undefined;
+    try {
+      outcome = await provision(
+        root,
+        undefined,
+        () => Promise.resolve({ kind: "protected", branch: "trunk/x" }),
+        warnings,
+        ISSUE_ROLE_GRANT,
+      );
+      assertEquals(outcome.kind, "provisioned");
+      assertEquals(warnings, []);
+    } finally {
+      await stopIfProvisioned(outcome);
+    }
+  });
+
+  await withTempDir(async (root) => {
+    const warnings: string[] = [];
+    let outcome: AgentGhCredentialOutcome | undefined;
+    try {
+      outcome = await provision(
+        root,
+        undefined,
+        () =>
+          Promise.reject(
+            new Error(`connection reset while sending ${READ_TOKEN}`),
+          ),
+        warnings,
+        ISSUE_ROLE_GRANT,
+      );
+      assertEquals(outcome.kind, "provisioned");
+      assertEquals(warnings.length, 1);
+      assert(
+        warnings[0]!.startsWith("[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]"),
+        warnings[0],
+      );
+      assertStringIncludes(warnings[0]!, REPO);
+      assertStringIncludes(
+        warnings[0]!,
+        "the check failed: connection reset while sending <redacted token>",
+      );
+      assert(
+        !warnings[0]!.includes(READ_TOKEN),
+        "the warning leaked the token",
+      );
+    } finally {
+      await stopIfProvisioned(outcome);
+    }
+  });
+});
+
+Deno.test("a discussion-role run is not checked, because its write token has no contents: write (Issue #5879)", async () => {
+  assert(DISCUSSION_PHASES.has("question"));
+  await withTempDir(async (root) => {
+    let calls = 0;
+    const warnings: string[] = [];
+    let outcome: AgentGhCredentialOutcome | undefined;
+    try {
+      outcome = await provision(
+        root,
+        "question",
+        () => {
+          calls += 1;
+          return Promise.resolve({ kind: "unprotected", branch: "trunk/x" });
+        },
+        warnings,
+        DISCUSSION_ROLE_GRANT,
+      );
+      assertEquals(outcome.kind, "provisioned");
+      assertEquals(calls, 0);
+      assertEquals(warnings, []);
+    } finally {
+      await stopIfProvisioned(outcome);
+    }
+  });
+});
