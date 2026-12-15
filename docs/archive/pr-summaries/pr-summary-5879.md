@@ -18,10 +18,11 @@ still named the worker's staged directory. A real `gh` run with `GH_TOKEN` unset
   staged directory as before.
 - **Fail closed with the right cause.** If the directory cannot be created, the
   run stops the credential, which revokes both tokens. It removes the run
-  directory and refuses the launch. The `[SECURITY]
-  [AGENT_GH_TOKEN_MINT_FAILED]` reason says the tokens were minted but the
-  directory could not be created, and points at the run directory, not at the
-  App installation.
+  directory and refuses the launch. The
+  `[SECURITY]
+  [AGENT_GH_TOKEN_MINT_FAILED]` reason says the tokens were minted
+  but the directory could not be created, and points at the run directory, not
+  at the App installation.
 - **Docs.** R11 in `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md`, `SECURITY.md`
   and `docs/AGENT-ACCOUNTABILITY.md` describe the per-run directory. Statements
   that the wrapper always pins the worker's own directory are scoped to the runs
@@ -102,9 +103,9 @@ flowchart LR
 - **Original trigger closed.** At the base, the agent's `GH_CONFIG_DIR` was the
   staged directory, so the real `gh` with `GH_TOKEN` unset printed the staged
   broad token. At the head, provisioning always overrides `GH_CONFIG_DIR` with
-  the empty per-run directory before the environment is built. The shim
-  re-pins that value on every call, so exporting the staged path before a shim
-  call is overridden. The bypass that remains is not trivial, and R11 and
+  the empty per-run directory before the environment is built. The shim re-pins
+  that value on every call, so exporting the staged path before a shim call is
+  overridden. The bypass that remains is not trivial, and R11 and
   `docs/CONTAINMENT.md` document it: the agent runs the real `gh` by absolute
   path with the staged directory exported, or reads `hosts.yml` directly. Both
   rely on the file still being readable by the shared uid. That is the open
@@ -119,11 +120,11 @@ flowchart LR
   `worker/deno/tests/credential_isolation_5849_test.ts`,
   `worker/deno/tests/agent_gh_config_dir_5879_test.ts::the real gh run with the agent's environment and GH_TOKEN unset cannot return the staged credential (Issue #5879)`
   — reviewer: partial — reason: this diff closes the environment route, so the
-  agent's `GH_CONFIG_DIR` no longer names the staged credential. The agent
-  still runs as the worker's uid, though, so the staged `hosts.yml` and the App
-  key stay readable by path (R11). The reviewer rated the whole bullet partial
-  for the environment half; the filesystem half is missing. Closing it needs
-  the agent launched under a separate account on every runtime.
+  agent's `GH_CONFIG_DIR` no longer names the staged credential. The agent still
+  runs as the worker's uid, though, so the staged `hosts.yml` and the App key
+  stay readable by path (R11). The reviewer rated the whole bullet partial for
+  the environment half; the filesystem half is missing. Closing it needs the
+  agent launched under a separate account on every runtime.
 - **met** — "its write token targets exactly the issue's repository, its read
   token carries only read permissions (no write permission on any repository),
   and role permissions are capped" — evidence:
@@ -161,14 +162,13 @@ flowchart LR
   and
   `worker/deno/tests/agent_gh_config_dir_5879_test.ts::the real gh run with the agent's environment and GH_TOKEN unset cannot return the staged credential (Issue #5879)`
   — reviewer: met
-- **partial** — "Existing supported container runtimes and providers continue
-  to function; use existing containment test harness, no parallel
-  architecture" — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts` (the existing harness,
-  extended with the `GH_CONFIG_DIR` assertion) — reviewer: partial — reason:
-  external: no docker, podman or Apple container runtime is installed on this
-  host, so no agent was launched in a container. A host with each runtime has
-  to run one agent launch.
+- **partial** — "Existing supported container runtimes and providers continue to
+  function; use existing containment test harness, no parallel architecture" —
+  evidence: `worker/deno/tests/credential_isolation_5849_test.ts` (the existing
+  harness, extended with the `GH_CONFIG_DIR` assertion) — reviewer: partial —
+  reason: external: no docker, podman or Apple container runtime is installed on
+  this host, so no agent was launched in a container. A host with each runtime
+  has to run one agent launch.
 - **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
   measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
   R11, `docs/CONTAINMENT.md`, `SECURITY.md`, `docs/AGENT-ACCOUNTABILITY.md` —
@@ -226,25 +226,25 @@ flowchart LR
   "never skipped in silence") governs integration tests that drive one of the
   repository's scripts, and this test drives none. Its prerequisite is named in
   the comment above `REAL_GH`, Deno reports the skip as ignored, and the test
-  ran and passed on this host. The environment assertions in the other two
-  tests do not depend on `gh`.
-- **clean** — the edited `credential_isolation_5849_test.ts` still fails
-  without the overlay, and none of its assertions were removed. Review-enforced
-  rules checked: check where you insert, the docs-prose rule on absolute
-  claims, Australian English, nothing exists only for a test to read, a new
-  test must go red without its change, a test must be able to fail on the wrong
-  input, the stub mirrors the real callee, host state stays in temp
-  directories, fail loud, and no secret exposure.
+  ran and passed on this host. The environment assertions in the other two tests
+  do not depend on `gh`.
+- **clean** — the edited `credential_isolation_5849_test.ts` still fails without
+  the overlay, and none of its assertions were removed. Review-enforced rules
+  checked: check where you insert, the docs-prose rule on absolute claims,
+  Australian English, nothing exists only for a test to read, a new test must go
+  red without its change, a test must be able to fail on the wrong input, the
+  stub mirrors the real callee, host state stays in temp directories, fail loud,
+  and no secret exposure.
 
 ## Test Plan
 
-- Added `worker/deno/tests/agent_gh_config_dir_5879_test.ts` (four tests,
-  named under Evidence). The forbidden credential is planted in a staged
-  `hosts.yml`. A staged-directory control proves it is reachable there, and the
-  per-run directory proves it is not.
+- Added `worker/deno/tests/agent_gh_config_dir_5879_test.ts` (four tests, named
+  under Evidence). The forbidden credential is planted in a staged `hosts.yml`.
+  A staged-directory control proves it is reachable there, and the per-run
+  directory proves it is not.
 - Edited `worker/deno/tests/credential_isolation_5849_test.ts`: one comment
-  reworded, plus three assertions (`GH_CONFIG_DIR` reaches the agent, is not
-  the staged directory, and holds no `hosts.yml`). No assertion was removed.
+  reworded, plus three assertions (`GH_CONFIG_DIR` reaches the agent, is not the
+  staged directory, and holds no `hosts.yml`). No assertion was removed.
 - `deno test -A tests/agent_gh_config_dir_5879_test.ts tests/agent_run_credential_5879_test.ts tests/credential_isolation_5849_test.ts tests/parallel_unsafe_test_manifest_test.ts`
   from `worker/deno`: 74 passed, 0 failed. `deno task check:manifests`: 852
   passed, 0 failed, 1 ignored. `gh_guard_decision_test.ts` and
@@ -252,9 +252,8 @@ flowchart LR
 - `./quality.sh < /dev/null` on `c004a9f471`:
   `Result: PASSED (with skipped
   checks)`. The skipped checks were config
-  integration and checkov. The same gate on `09d62a585c` had failed on
-  gitleaks and on the rotation test under the parallel pass; both are fixed
-  above.
+  integration and checkov. The same gate on `09d62a585c` had failed on gitleaks
+  and on the rotation test under the parallel pass; both are fixed above.
 
 Not checked:
 
