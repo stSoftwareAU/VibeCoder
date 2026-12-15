@@ -91,8 +91,10 @@ flowchart LR
 - **Security-fix regression test:**
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`.
   - With `origin/main:worker/deno/lib/agent_run_credential.ts` copied in place,
-    the file failed with `--no-check`: `FAILED | 0 passed | 1 failed`. Base has
-    no `checkDefaultBranchPullRequestRule` export and no check in provisioning.
+    `deno test --no-check -A --filter <name>` runs each cited test and fails it
+    by assertion: `AssertionError: Values are not equal`, because base
+    provisioning emits no warning. The new exports are read through a namespace
+    import, so the file still loads against the base module.
   - At the head the file passes: `ok | 7 passed | 0 failed`.
 - **Production wiring:**
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning with no check injected reads the default branch rules through the production check with the read token (Issue #5879)`.
@@ -249,7 +251,7 @@ flowchart LR
     `agent_gh_config_dir_5879`: 22 passed in the parallel pass and 31 in the
     serial pass, 0 failed.
   - `deno test -A tests/agent_default_branch_check_5879_test.ts`: 7 passed.
-  - Red on base: 0 passed, 1 failed.
+  - Red on base: each cited test runs and fails by assertion.
   - `./quality.sh < /dev/null`: `Result: PASSED (with skipped checks)`.
     `config integration` and `checkov` were skipped.
 - Not done: no container runtime was exercised, no live GitHub repository was

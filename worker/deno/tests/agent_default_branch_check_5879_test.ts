@@ -18,14 +18,16 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
-  AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER,
-  AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER,
   type AgentGhCredentialOutcome,
-  checkDefaultBranchPullRequestRule,
   type DefaultBranchRuleResult,
   DISCUSSION_PHASES,
   provisionAgentGhCredential,
 } from "../lib/agent_run_credential.ts";
+// The exports this change adds are read through a namespace import: a named
+// import of a missing export stops the whole module loading, so against the
+// base module the file would not run at all. Through the namespace they read
+// as undefined there, and the provisioning tests fail by assertion instead.
+import * as credential from "../lib/agent_run_credential.ts";
 import type { FetchFn } from "../lib/github_app_auth.ts";
 import {
   APP_ID,
@@ -36,6 +38,12 @@ import {
   withStubbedFetch,
   withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
+
+const {
+  AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER,
+  AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER,
+  checkDefaultBranchPullRequestRule,
+} = credential;
 
 const REPO = "acme/widgets";
 const START = Date.UTC(2026, 11, 15, 0, 0, 0);
