@@ -27,12 +27,12 @@ needs the owner's admin login, so that step remains. Part of #5860.
 
 ### Essential Design Decisions
 
-- Hardening and audit check 42 now use deliberately different scopes.
-  Hardening plans the Environment for every deploy job (`deployJobSecretNames`
-  sets `deploys` for every `isDeployJob` job). Check 42 still judges only deploy
-  jobs that read a secret (`deployJobEnvironmentNames`), because the issue
-  defines the check as "reads a secret without `environment:`". A comment at
-  the change records this.
+- Hardening and audit check 42 now use deliberately different scopes. Hardening
+  plans the Environment for every deploy job (`deployJobSecretNames` sets
+  `deploys` for every `isDeployJob` job). Check 42 still judges only deploy jobs
+  that read a secret (`deployJobEnvironmentNames`), because the issue defines
+  the check as "reads a secret without `environment:`". A comment at the change
+  records this.
 - When no deploy job reads a secret, the secret lists are not read (left
   `undefined`, the existing "not read" state). A list read failure therefore
   cannot fail the line of a repository that has nothing to migrate. Where a
@@ -46,18 +46,19 @@ needs the owner's admin login, so that step remains. Part of #5860.
   delivered by this issue — INCOMPLETE: `repo_settings_harden.ts` is named
   without a directory and is not a file at the root of main, so it was not
   checked. Classification: **actionable** (the remainder of scope item 1).
-  - The listed commits are this issue's own #5928 and #5942, #5930 (#5863,
-    which adds audit rules to the same prompt), and the #5717 commits to
+  - The listed commits are this issue's own #5928 and #5942, #5930 (#5863, which
+    adds audit rules to the same prompt), and the #5717 commits to
     `workflow_definitions.ts`. None of them contradicts this issue.
-  - For the file the record did not check, I ran `gh api
+  - For the file the record did not check, I ran
+    `gh api
     "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-08T08:31:10Z&path=worker/deno/lib/repo_settings_harden.ts"`.
-    It lists #5942, #5928 and d939f06471cf (#5727, self-healing
-    repository-admin repairs), and none of them contradicts this issue.
+    It lists #5942, #5928 and d939f06471cf (#5727, self-healing repository-admin
+    repairs), and none of them contradicts this issue.
 - This run resumes a branch an interrupted run left with two commits (planning
-  the Environment for secretless deploys, and skipping the secret-list reads).
-  A later run verified them, reviewed them and wrote this summary. The resumed
-  run after it merged `main` (23df0aeefa48) and re-ran the full unit suite;
-  neither run changed the code.
+  the Environment for secretless deploys, and skipping the secret-list reads). A
+  later run verified them, reviewed them and wrote this summary. The resumed run
+  after it merged `main` (23df0aeefa48) and re-ran the full unit suite; neither
+  run changed the code.
 - From #5942's fleet survey: GRQ-www is the only fleet repository with a deploy
   job. Applying the planned Environment needs an admin token, which the fleet
   account does not have.
@@ -81,12 +82,13 @@ Security-fix evidence:
 - **Regression test:**
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a repository that deploys with OIDC and no secret gets the production environment planned and no owner step (Issue #5860)`.
   I ran it against main's `deploy_secret_environment_scanner.ts` and
-  `repo_settings_harden.ts`. It failed with `AssertionError: Values are not
-  equal.` because no `deploy-environment` step was planned. It passes at the
-  head.
+  `repo_settings_harden.ts`. It failed with
+  `AssertionError: Values are not
+  equal.` because no `deploy-environment` step
+  was planned. It passes at the head.
 - **The original trigger is closed:** a repository whose deploy job
-  authenticates with OIDC, or with `GITHUB_TOKEN` alone, is now detected
-  through the same `isDeployJob` predicate as every other deploy. It gets the
+  authenticates with OIDC, or with `GITHUB_TOKEN` alone, is now detected through
+  the same `isDeployJob` predicate as every other deploy. It gets the
   `production` Environment with a policy that allows only the default branch.
   Under apply, the test shows `main` can deploy and `feature/x` cannot. No
   remaining path lets a recognised deploy job skip the Environment, because
@@ -100,10 +102,11 @@ to OIDC, trust pinned to repo and default branch; open).
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Settings (automatic, no human gate). Extend `repo_settings_harden.ts`
-  so each fleet repository that deploys has a deployment Environment whose
-  deployment-branch policy allows only the repository's default branch, with no
-  required reviewers and no wait timer — evidence:
+- **met** — Settings (automatic, no human gate). Extend
+  `repo_settings_harden.ts` so each fleet repository that deploys has a
+  deployment Environment whose deployment-branch policy allows only the
+  repository's default branch, with no required reviewers and no wait timer —
+  evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a repository that deploys with OIDC and no secret gets the production environment planned and no owner step (Issue #5860)`
   and
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::deployJobSecretNames - a deploy job that reads no secret still deploys (Issue #5860)`
@@ -117,25 +120,25 @@ to OIDC, trust pinned to repo and default branch; open).
   — reviewer: met — reason: delivered by #5928 and #5942 and unchanged here.
   Check 42 uses `deployJobEnvironmentNames`, which this diff does not touch.
 - **met** — Workflow templates: templates in
-  `worker/deno/lib/workflow_definitions.ts` that deploy declare `environment:`
-  — evidence:
+  `worker/deno/lib/workflow_definitions.ts` that deploy declare `environment:` —
+  evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - every workflow template starts compliant`
   — reviewer: met — reason: delivered on main; no template deploys.
 - **met** — Owner step: move each existing deployment secret into the
   Environment and delete the old copy; the worker can list which secrets need
   moving (names only) per repository — evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::planDeployEnvironment - secrets at repository or organisation level are reported by name, case-insensitively, as one held owner step (Issue #5860)`
-  — reviewer: met — reason: delivered on main. The lists are still read
-  wherever a deploy job reads a named secret or the whole secrets context.
+  — reviewer: met — reason: delivered on main. The lists are still read wherever
+  a deploy job reads a named secret or the whole secrets context.
 - **partial** — Every fleet repository that deploys has a default-branch-only
   Environment, and its deployment secrets live only there — evidence:
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a Deno Deploy repository gets the production environment planned and its organisation secret listed (Issue #5860)`
   — reviewer: met — reason: external: the code is complete, and the reviewer
   noted that moving values is the owner's step. Writing the Environment on
-  GRQ-www, the fleet's only deploying repository, needs the owner to run
-  setup's `repo-settings-harden` with apply under an admin login; the fleet
-  account has push, not admin. No deployment secret exists anywhere in the
-  fleet yet, so there is nothing to move.
+  GRQ-www, the fleet's only deploying repository, needs the owner to run setup's
+  `repo-settings-harden` with apply under an admin login; the fleet account has
+  push, not admin. No deployment secret exists anywhere in the fleet yet, so
+  there is nothing to move.
 - **met** — The audit check fires on a fixture with a repo-level deploy secret
   and stays silent on the Environment form — evidence:
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::scan - silent on the Environment forms`
@@ -164,11 +167,11 @@ to OIDC, trust pinned to repo and default branch; open).
     callee, and the workflow validator (no workflow file is touched).
   - **The changed shared helper:** `deployJobSecretNames` has one production
     caller, which the new `hardenRepo` test drives, and check 42 is unaffected.
-  - **Test coverage:** every outcome of the new `readsSecrets` branch is
-    covered (the new OIDC test; the existing tests reading named secrets and
-    the whole context). No new precondition stops an existing test short. The
-    fixtures include the forbidden input (failing secret-list routes) and a
-    negative control (a non-deploy workflow).
+  - **Test coverage:** every outcome of the new `readsSecrets` branch is covered
+    (the new OIDC test; the existing tests reading named secrets and the whole
+    context). No new precondition stops an existing test short. The fixtures
+    include the forbidden input (failing secret-list routes) and a negative
+    control (a non-deploy workflow).
   - **Other areas:** no silent failure, the docs sweep (the remaining
     "non-`GITHUB_TOKEN` secret" wording describes the unchanged check 42),
     Australian English, no `/tmp` or host state in the tests, and no persisted
@@ -180,8 +183,8 @@ to OIDC, trust pinned to repo and default branch; open).
 
 - Added
   `worker/deno/tests/deploy_secret_environment_scanner_test.ts::deployJobSecretNames - a deploy job that reads no secret still deploys (Issue #5860)`.
-  It covers an OIDC deploy and a `GITHUB_TOKEN`-only release, which now
-  deploy, and a test-only workflow, which still does not.
+  It covers an OIDC deploy and a `GITHUB_TOKEN`-only release, which now deploy,
+  and a test-only workflow, which still does not.
 - Added
   `worker/deno/tests/repo_settings_harden_test.ts::hardenRepo - a repository that deploys with OIDC and no secret gets the production environment planned and no owner step (Issue #5860)`.
   - Dry run: the Environment PUT and the default-branch POST are planned, no
@@ -198,11 +201,11 @@ to OIDC, trust pinned to repo and default branch; open).
   passed, up to and including `release-tag ruleset` (completeness, markdownlint,
   mermaid, semgrep, gitleaks and others). The full test stage did not finish
   inside the cap (exit 124), so the gate is not reported as passed.
-- A later attempt's pre-push gate failed `deno task test:unit` (2144 files);
-  the release comment names only the command, not the test. After merging
-  `main` at 23df0aeefa48, the full `deno task test:unit` (no file arguments, the
-  pre-push gate's command) passed: parallel pass in 18m43s, serial pass of
-  46 tests in 5m14s, exit 0. The touched files' tests (186) and the audit
-  template and Environment-policy tests (95) also passed on that head.
+- A later attempt's pre-push gate failed `deno task test:unit` (2144 files); the
+  release comment names only the command, not the test. After merging `main` at
+  23df0aeefa48, the full `deno task test:unit` (no file arguments, the pre-push
+  gate's command) passed: parallel pass in 18m43s, serial pass of 46 tests in
+  5m14s, exit 0. The touched files' tests (186) and the audit template and
+  Environment-policy tests (95) also passed on that head.
 
 <!-- vibe-quality-gate-skipped reason="./quality.sh not re-run for budget: the full unit suite alone took 24 min on this head and passed; an earlier run passed every stage through release-tag ruleset — the worker re-runs the gate before the PR" -->
