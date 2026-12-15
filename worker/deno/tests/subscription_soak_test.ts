@@ -399,3 +399,50 @@ Deno.test("soak status - an authentication failure names the provider for re-aut
   assertStringIncludes(soak.authRequiredProviders.join(","), "claude");
   assertStringIncludes(soak.summary, "auth-required=claude");
 });
+
+Deno.test("soak status - the configured metered fallback is the accepted last resort when every subscription is exhausted (Issue #5952)", () => {
+  const exhaustedClaude = status("claude", {
+    availability: "exhausted",
+    windows: [{ id: "weekly", remainingPercent: 0, resetsAt: NOW + 3_600_000 }],
+  });
+  const exhaustedCodex = status("codex", {
+    availability: "exhausted",
+    windows: [{
+      id: "primary",
+      remainingPercent: 0,
+      resetsAt: NOW + 3_600_000,
+    }],
+  });
+  const meteredDeepSeek = status("deepseek", {
+    billingMode: "metered",
+    availability: "available",
+  });
+
+  const selection = selectAutomaticProvider(
+    [exhaustedClaude, exhaustedCodex, meteredDeepSeek],
+    { now: NOW, meteredFallbackIds: ["deepseek"] },
+  );
+  const soak = buildSubscriptionSoakStatus({
+    enabledProviderIds: ["claude", "codex", "deepseek"],
+    statuses: [exhaustedClaude, exhaustedCodex, meteredDeepSeek],
+    auths: {
+      claude: chatgptAuth(),
+      codex: chatgptAuth(),
+      deepseek: {
+        kind: "metered",
+        persistedDurably: false,
+        reason: "DEEPSEEK_API_KEY",
+      },
+    },
+    now: NOW,
+    selection,
+  });
+
+  assertEquals(selection.winner?.provider, "deepseek");
+  assertEquals(selection.reason, "metered-fallback");
+  assertEquals(soak.billingGuard.holds, true);
+  assertEquals(soak.billingGuard.meteredCandidateWon, true);
+  assertEquals(soak.billingGuard.reason, "metered-fallback-opted-in");
+  assertStringIncludes(soak.summary, "chosen=deepseek/");
+  assertStringIncludes(soak.summary, "billing-guard=holds");
+});
