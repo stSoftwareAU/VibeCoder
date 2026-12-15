@@ -115,9 +115,11 @@ of the design.
   action) parks only the affected action, is surfaced once with the concrete
   action needed, and never stops unrelated work. Recovery never forges an
   approval, impersonates a human, widens a credential or weakens a gate, and a
-  run that completes through a bypass counts as failed. The cross-path
-  regression `worker/deno/tests/unattended_holiday_completion_5972_test.ts`
-  drives the existing recovery decisions through a simulated holiday batch.
+  run that completes through a bypass counts as failed.
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts` checks part of
+  this through a simulated holiday batch: self-heal recovery, the dependency
+  gate, admin-only parking, run-credential refusal and retry, a missing
+  container runtime and label-adder trust.
 - **Coding completion is not post-release evidence.** An issue's coding
   completion is the merged, reviewed, green change. Evidence that exists only
   after a release (a production reading, a deployment observation) is a

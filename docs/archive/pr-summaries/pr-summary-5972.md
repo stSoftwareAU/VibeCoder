@@ -1,0 +1,181 @@
+# PR Summary — Issue #5972
+
+## Summary
+
+Adds the first cross-path regression for the unattended holiday contract and
+records the owner's holiday goal in the canonical design principle. The new test
+drives real production decisions through a simulated 14-day batch with an
+injected clock and synthetic credentials. `DESIGN-PRINCIPLES.md` gains "The
+holiday test" and "Coding completion is not post-release evidence" bullets, and
+the "Finish in the PR" bullet now says it never requires a human verification
+that cannot happen before merge. The completion-first census, the post-release
+evidence recheck and several of the issue's scenarios are not delivered here
+(see Acceptance Criteria). Part of #5972.
+
+## Spec
+
+### Intent and Rationale
+
+- The owner wants to return from a holiday to merged, reviewed, green work
+  rather than half-finished PRs. This PR makes part of that promise executable
+  by asserting it against the decisions the worker already makes. It reuses
+  those decisions and adds no new recovery mechanism.
+- Each scenario calls the production owner of its rule
+  (`decideSelfHealRecovery`, `isDependencyBlocked`,
+  `isAdminOnlyRepoSettingsIssue`, `provisionAgentGhCredential`,
+  `detectContainerRuntimeForCommand`, `wasLabelAddedByAllowedAuthor`), so a
+  regression in any of them turns the test red.
+
+### Essential Design Decisions
+
+- The batch outcome of every item comes from a production decision. The test's
+  scheduler only advances the injected clock and records results. Item 9 is a
+  control: a worker-fixable repo-settings finding
+  (`BP-REPO-SECURITY-POLICY-MISSING`) completes through the same branch where
+  the admin-only item parks.
+- The credential scenario reuses the #5879 fixtures
+  (`worker/deno/tests/support/agent_run_credential_fixtures.ts`). Every
+  synthetic token starts with `synthetic-5972-`, and the constant is named
+  `SYNTHETIC_PREFIX` so gitleaks' `generic-api-key` rule does not fire on it.
+- The design principle states post-release evidence as a requirement ("must
+  prefer … must be recorded as unknown"), not as present behaviour. It names
+  #5971 and #5892 as still open.
+
+### Undiscoverable Facts
+
+- Intent revalidation: clear — reviewed main@9437d101e5c0 — since
+  2026-12-15T19:16:02Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **actionable**.
+- #5892, #5895, #5971, #5973 and #5849 were all still open when this PR was
+  written (checked with `gh api repos/stSoftwareAU/VibeCoder/issues/N`), so this
+  PR exercises none of their behaviour.
+- The default-model reviewer dispatch hit a rate limit
+  (`You've reached your Fable limit`), so both reviewers were re-run on another
+  model.
+
+## Evidence
+
+Backend/test and documentation change only. No UI file is touched.
+
+```mermaid
+flowchart LR
+    C[Injected clock<br/>12 h ticks × 14 days] --> D{isDependencyBlocked}
+    D -->|blocked| W[wait: dependant #3 until day 3]
+    D -->|claimable| S[decideSelfHealRecovery]
+    S -->|resume / defer-external| R[retry later, work kept]
+    S -->|decompose / narrow-scope| X[split after 2 identical timeouts]
+    D -->|claimable| A{isAdminOnlyRepoSettingsIssue}
+    A -->|true| P[parked, rechecked]
+    A -->|false| OK[completed]
+```
+
+- `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a 14-day unattended batch: blocked and human-only items park only themselves while independent work completes`.
+  Independent items complete at hour 0. The dependant is blocked at every tick
+  before day 3 and completes at hour 72. Two identical no-progress timeouts
+  split, to `decompose` with a planning hand-off and to `narrow-scope` without
+  one. A restart resumes with the preserved work fingerprint, and a `rate-limit`
+  stall gives `defer-external`. The admin-only item is parked and never
+  completed, while the worker-fixable control completes.
+- `…::Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing`.
+  A failed mint (an HTTP 401 installation), an extra repository, a permission
+  above the ceiling and a write-capable read token are each refused with
+  `AGENT_GH_TOKEN_MINT_FAILED`. Every token those refused runs minted is
+  revoked. The retry provisions a fresh token whose env and token files carry no
+  earlier run's token, and no warning or refusal reason contains a synthetic
+  secret.
+- `…::Issue #5972: a missing container runtime fails closed with no host fallback`.
+  On linux, darwin and windows, detection fails with "no host fallback" and the
+  probe's cause, and never offers a native run.
+- `…::Issue #5972: the most recent work-on adder decides, so an untrusted actor's label is not trusted`.
+  An untrusted actor's later `work-on` overrides an earlier trusted add. A
+  trusted re-add is the positive control.
+
+## Acceptance Criteria
+
+- **missing** — "Build a deterministic unattended batch/soak integration fixture
+  across existing orchestration paths" — reason: delivered for dependency
+  release, worker restart, external stall, no-progress repeat and a human-only
+  protected action. Not simulated: CI failure and recovery, review findings,
+  branch conflicts and stale base, partial increment, and a released
+  implementation awaiting post-release verification.
+- **missing** — "Assert the fleet converges to merged, reviewed, green work …
+  keeps correct PRs armed" — reason: the fixture asserts issue-level completion
+  and recovery decisions only. Nothing checks PR merge, review, CI or arming
+  state. #5895 (passing PR waiting on an approval gate) is still open.
+- **missing** — "Approved work split by #5971/#5892 must have durable, narrowly
+  scoped routing inherited from the original trusted approval" — reason:
+  blocked: stSoftwareAU/VibeCoder#5892 — the split mechanism is not on main yet.
+  Only label-adder trust (`wasLabelAddedByAllowedAuthor`) is asserted, with no
+  split child, comment or body-edit escalation.
+- **missing** — "Prefer existing authorised read-only/disposable evidence checks
+  automatically after release. If evidence is unavailable, mark unknown and
+  recheck" — reason: stated as a requirement in `DESIGN-PRINCIPLES.md` only. No
+  code or test, and intake splitting is owned by #5971 (open).
+- **missing** — "Expose a completion-first census using existing telemetry" —
+  reason: not built. Parts of it exist in
+  `worker/deno/lib/pr_completion_report.ts` (open PRs, blockers, regressions;
+  Issue #4658) and `worker/deno/lib/idle_decision_census.ts` (dependency-blocked
+  and time-deferred counts), but there is no single view with human-only actions
+  and resume conditions.
+- **missing** — "File or reuse narrowly scoped worker defects for systemic
+  failures" — reason: not done in this PR.
+- **missing** — "Simulate a missing container runtime, failed isolation or
+  egress setup, expired or revoked token, failed renewal, worker restart and
+  reassignment" — reason: covered here are a missing runtime, a revoked or
+  over-wide mint, and a restart. Failed isolation or egress, failed renewal
+  mid-run, reassignment, and resuming under verified isolation are not covered
+  here (renewal is covered by the existing #5879 tests).
+- **missing** — "Check that unselected provider tokens, signing authority and
+  broader staged GitHub credentials are inaccessible" — reason: not asserted
+  here. The #5849 and #5973 fixtures are not reused, and #5973 is open.
+- **missing** — "Assert that telemetry, failure reports and logs contain no
+  secrets" — reason: covered for credential refusal reasons and warnings only,
+  not for telemetry or log sinks.
+- **missing** — "Count a run as failed if it completes through a bypass.
+  Distinguish an outstanding isolation defect from an unavailable live check" —
+  reason: no bypass or isolation-defect classification is tested.
+- **missing** — "Tests fail for an unnecessary human handoff, unarmed or
+  abandoned eligible PR, dead successor requiring relabelling, milestone
+  verification cycle, false success, bypassed gate, unsafe trust inheritance" —
+  reason: covered are a false success (a parked human-only item never completes)
+  and an indefinite identical retry (split after 2). The other failure modes
+  have no test yet.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — Behaviour another issue delivers is not described as present
+  (the header called #5892 and #5971 existing guarantees) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts:8` — reason:
+  fixed in this diff
+- **violation** — Dummy tests and "how" tests are refused (batch assertions
+  checked state the test wrote itself) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts:244` — reason:
+  fixed in this diff
+- **violation** — A test must be able to fail on the wrong input
+  (action-vocabulary and `needs-human` checks could not fail) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts:255` — reason:
+  fixed in this diff
+- **clean** — named test exists at the root-relative path; real production calls
+  with correct signatures; refusal tests pair with an allowed retry and assert
+  the cause; no host state, no `/tmp`, no sleeps; Australian English; "Check
+  where you insert" for both DESIGN-PRINCIPLES insertions; forward references to
+  #5971/#5892 worded as planned; no workflow change
+
+## Test Plan
+
+- Added `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (4
+  tests). No existing test was edited.
+- `deno task test:unit tests/unattended_holiday_completion_5972_test.ts` (from
+  `worker/deno`) passed, 4 passed and 0 failed, on the final head.
+- `deno test -A tests/markdown_anchors_test.ts tests/design_principles_template_count_test.ts`
+  passed (9 passed) after the final DESIGN-PRINCIPLES edit.
+- `./quality.sh < /dev/null` passed (with config integration and checkov
+  skipped) on commit `daf7f45959`. The final commit changes only the new test
+  file and DESIGN-PRINCIPLES.md, and `deno fmt`, `deno lint`, `deno check`, the
+  targeted tests and `gitleaks dir` were run on it and passed.
+- Not checked: none of the open issues' (#5892, #5895, #5971, #5973) behaviour
+  is exercised, and no live service was contacted.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)

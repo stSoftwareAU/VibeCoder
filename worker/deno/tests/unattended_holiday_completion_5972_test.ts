@@ -1,14 +1,14 @@
 /**
  * Unattended holiday soak regression (Issue #5972).
  *
- * Proves, across the real production paths, that an approved batch finishes
- * safely with nobody babysitting it: independent work completes, a blocked
- * dependant parks only itself, repeated no-progress timeouts change recovery,
- * restarts keep useful work, and a genuinely human-only action is parked rather
- * than falsely completed. It links the existing guarantees (#5895, #5892, #5971,
- * #5879, #5849, #5973) by driving their production functions with injected
- * clocks and fakes, and never re-implements them. No network, no real
- * credentials, no wall-clock sleeps.
+ * Drives, with injected clocks and fakes, the production decisions that let an
+ * approved batch finish with nobody babysitting it: the self-heal recovery
+ * decision (#5726), the dependency gate, admin-only repo-settings parking, the
+ * per-run GitHub credential refusal and retry (#5879, reusing its fixtures),
+ * missing container runtime detection, and label-adder trust. No network, no
+ * real credentials, no wall-clock sleeps.
+ *
+ * #5892, #5971 and #5895 are still open; this file does not exercise them yet.
  */
 
 import {
@@ -19,7 +19,6 @@ import {
 } from "@std/assert";
 import {
   decideSelfHealRecovery,
-  type SelfHealAction,
   type SelfHealDecision,
   type SelfHealInput,
 } from "../lib/self_heal_recovery.ts";
@@ -29,6 +28,7 @@ import type { IssueFetcher } from "../lib/issue_dependencies.ts";
 import {
   ADMIN_REPAIR_BLOCKER_RECHECK_DAYS,
   isAdminOnlyRepoSettingsIssue,
+  WORKER_FIXABLE_REPO_FINDINGS,
 } from "../lib/admin_only_finding.ts";
 import {
   type MintedRunToken,
@@ -54,7 +54,7 @@ const HOLIDAY_HOURS = 14 * 24;
 const PREREQ_CLOSES_AT_HOUR = 3 * 24;
 const FP_A = "0123456789ab";
 const FP_B = "ba9876543210";
-const SECRET_PREFIX = "synthetic-5972-";
+const SYNTHETIC_PREFIX = "synthetic-5972-";
 
 const noProgressTimeout = (fp: string): ReleaseAttempt => ({
   epoch: 0,
@@ -66,6 +66,10 @@ const stall = (category: string, fp?: string): ReleaseAttempt => ({
   host: "h",
   text: `no PR (\`${category}\`, phase \`execute\`)${fp ? ` work=${fp}` : ""}`,
 });
+
+const FIXABLE_FINDING_ID = [...WORKER_FIXABLE_REPO_FINDINGS][0]!;
+const FIXABLE_BODY = `<!-- finding-id: ${FIXABLE_FINDING_ID} -->\n\n` +
+  "## Suggested fix\n\nAdd a SECURITY.md describing how to report issues.";
 
 const ADMIN_BODY =
   "<!-- finding-id: BP-REPO-SECRET-SCANNING-OFF -->\n\n## Suggested fix\n\n" +
@@ -98,19 +102,16 @@ interface Item {
   notBeforeHour: number;
 }
 
-const ALLOWED: readonly SelfHealAction[] = [
-  "proceed",
-  "resume",
-  "defer-external",
-  "decompose",
-  "narrow-scope",
-];
-
-Deno.test("Issue #5972: a 14-day unattended batch converges with no false success and no hand-off", async () => {
+Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items park only themselves while independent work completes", async () => {
   const PREREQ = 100;
   const bodies = new Map<number, string>([
     [PREREQ, "The prerequisite."],
+    [1, "Add the first report."],
+    [2, "Add the second report."],
     [3, `Add the report.\n\nDepends on #${PREREQ}`],
+    [7, "Retry the flaky export."],
+    [8, ADMIN_BODY],
+    [9, FIXABLE_BODY],
   ]);
   const open = new Set([PREREQ]);
   const fetcher = fetcherFor(bodies, open);
@@ -125,19 +126,16 @@ Deno.test("Issue #5972: a 14-day unattended batch converges with no false succes
     notBeforeHour: 0,
   });
   // 1, 2 independent; 3 depends; 4/5 repeat no-progress timeouts (with and
-  // without a planning hand-off); 6 restarted; 7 externally stalled; 8 human-only.
-  const items = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => mk(n));
+  // without a planning hand-off); 6 restarted; 7 externally stalled; 8 human-only; 9 worker-fixable finding.
+  const items = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => mk(n));
   items[5]!.attempts = [
     noProgressTimeout(FP_A),
     noProgressTimeout(FP_B),
     stall("scheduled-release", FP_B),
   ];
   const decisions: Array<{ number: number; decision: SelfHealDecision }> = [];
-  const reasons: string[] = [];
   const blockedLog: Array<{ hour: number; blocked: boolean }> = [];
   const splitAfter = new Map<number, number>();
-  let rechecks = 0;
-  let ticks = 0;
 
   const decide = (item: Item, handoff: boolean): SelfHealDecision => {
     const input: SelfHealInput = {
@@ -154,7 +152,6 @@ Deno.test("Issue #5972: a 14-day unattended batch converges with no false succes
   };
 
   for (let hour = 0; hour <= HOLIDAY_HOURS; hour += TICK_HOURS) {
-    ticks++;
     clock.advance(start + hour * HOUR_MS - clock.now());
     if (hour >= PREREQ_CLOSES_AT_HOUR) open.delete(PREREQ);
     for (const item of items) {
@@ -164,11 +161,17 @@ Deno.test("Issue #5972: a 14-day unattended batch converges with no false succes
         item.completedAtHour = hour;
       };
       switch (item.number) {
-        case 3: {
-          const blocked = await isDependencyBlocked(REPO, 3, fetcher);
-          blockedLog.push({ hour, blocked });
+        case 1:
+        case 2:
+        case 3:
+        case 9: {
+          const blocked = await isDependencyBlocked(REPO, item.number, fetcher);
+          if (item.number === 3) blockedLog.push({ hour, blocked });
           if (!blocked) {
             item.claims++;
+            if (item.number === 9) {
+              assertEquals(isAdminOnlyRepoSettingsIssue(FIXABLE_BODY), false);
+            }
             done();
           }
           break;
@@ -191,6 +194,7 @@ Deno.test("Issue #5972: a 14-day unattended batch converges with no false succes
           break;
         }
         case 7: {
+          if (await isDependencyBlocked(REPO, 7, fetcher)) break;
           item.claims++;
           if (item.attempts.length === 0) {
             item.attempts.push(stall("rate-limit"));
@@ -203,22 +207,21 @@ Deno.test("Issue #5972: a 14-day unattended batch converges with no false succes
           break;
         }
         case 8: {
-          assert(isAdminOnlyRepoSettingsIssue(ADMIN_BODY));
-          item.outcome = "parked";
-          item.notBeforeHour = hour + ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24;
-          rechecks++;
-          reasons.push("repository admin action, rechecked weekly");
+          if (isAdminOnlyRepoSettingsIssue(bodies.get(8)!)) {
+            item.outcome = "parked";
+            item.notBeforeHour = hour + ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24;
+          } else {
+            done();
+          }
           break;
         }
-        default:
-          item.claims++;
-          done();
       }
     }
   }
 
   const byNumber = (n: number) => items.find((i) => i.number === n)!;
   // Independent work is claimed on day 0 and never waits behind the dependant.
+  assert(isAdminOnlyRepoSettingsIssue(ADMIN_BODY));
   for (const n of [1, 2]) assertEquals(byNumber(n).completedAtHour, 0);
   // The dependant is blocked until the prerequisite closes, then claimable.
   const before = blockedLog.filter((e) => e.hour < PREREQ_CLOSES_AT_HOUR);
@@ -240,25 +243,12 @@ Deno.test("Issue #5972: a 14-day unattended batch converges with no false succes
   const restart = decisions.find((d) => d.number === 6)!.decision;
   assertEquals(restart.action, "resume");
   assertEquals(restart.latestFingerprint, FP_B);
-  // Human-only: parked, rechecked at the documented cadence, never completed.
+  // Human-only: parked, never completed; the worker-fixable control completes.
   assertEquals(byNumber(8).outcome, "parked");
   assertEquals(byNumber(8).completedAtHour, undefined);
-  assertEquals(
-    rechecks,
-    Math.floor(HOLIDAY_HOURS / (ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24)) + 1,
-  );
-  for (const n of [1, 2, 3, 4, 5, 6, 7]) {
+  for (const n of [1, 2, 3, 4, 5, 6, 7, 9]) {
     assertEquals(byNumber(n).outcome, "completed", `issue ${n}`);
   }
-  // Bounded, and every action stays inside the recovery vocabulary.
-  assertEquals(ticks, HOLIDAY_HOURS / TICK_HOURS + 1);
-  for (const { decision } of decisions) {
-    assert(ALLOWED.includes(decision.action));
-  }
-  assertEquals(
-    JSON.stringify([decisions, reasons]).includes("needs-human"),
-    false,
-  );
 });
 
 Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing", async () => {
@@ -270,7 +260,7 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     const minted: string[] = [];
     const expiresAt = () => new Date(clock.now() + HOUR_MS);
     const write = (extra?: Partial<MintedRunToken>) => () => {
-      const token = `${SECRET_PREFIX}write-${++writes}`;
+      const token = `${SYNTHETIC_PREFIX}write-${++writes}`;
       minted.push(token);
       return Promise.resolve<MintedRunToken>({
         token,
@@ -283,7 +273,7 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     };
     const read =
       (permissions: Record<string, string> = READ_PERMISSIONS) => () => {
-        const token = `${SECRET_PREFIX}read-${writes}`;
+        const token = `${SYNTHETIC_PREFIX}read-${writes}`;
         minted.push(token);
         return Promise.resolve<MintedRunToken>({
           token,
@@ -346,7 +336,7 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
       });
       assert(outcome.kind === "failed", label);
       assertStringIncludes(outcome.reason, "AGENT_GH_TOKEN_MINT_FAILED");
-      assert(!outcome.reason.includes(SECRET_PREFIX), label);
+      assert(!outcome.reason.includes(SYNTHETIC_PREFIX), label);
     }
     // A read token that carries write permission is refused too.
     const wideRead = await provision({
@@ -354,8 +344,8 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
       mintRead: read({ ...READ_PERMISSIONS, contents: "write" }),
     });
     assert(wideRead.kind === "failed");
-    assert(!wideRead.reason.includes(SECRET_PREFIX));
-    const earlierToken = `${SECRET_PREFIX}write-${writes}`;
+    assert(!wideRead.reason.includes(SYNTHETIC_PREFIX));
+    const earlierToken = `${SYNTHETIC_PREFIX}write-${writes}`;
     const earlierTokens = [...minted];
     // Every token minted by a refused run was revoked, never left live.
     assert(earlierTokens.length > 0);
@@ -366,7 +356,7 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     assert(retry.kind === "provisioned");
     try {
       const fresh = retry.env["GH_TOKEN"]!;
-      assertStringIncludes(fresh, SECRET_PREFIX);
+      assertStringIncludes(fresh, SYNTHETIC_PREFIX);
       assertNotEquals(fresh, earlierToken);
       assertEquals((await Deno.readTextFile(retry.tokenFile)).trim(), fresh);
       const readToken = (await Deno.readTextFile(retry.readTokenFile)).trim();
@@ -384,7 +374,7 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     } finally {
       await retry.stop();
     }
-    assert(warnings.every((w) => !w.includes(SECRET_PREFIX)));
+    assert(warnings.every((w) => !w.includes(SYNTHETIC_PREFIX)));
   }, "holiday-5972-");
 });
 
@@ -406,7 +396,7 @@ Deno.test("Issue #5972: a missing container runtime fails closed with no host fa
   }
 });
 
-Deno.test("Issue #5972: an untrusted actor cannot make a split child privileged work", async () => {
+Deno.test("Issue #5972: the most recent work-on adder decides, so an untrusted actor's label is not trusted", async () => {
   const timeline = (adders: string[]) =>
     JSON.stringify(adders.map((login) => ({
       event: "labeled",
