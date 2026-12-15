@@ -77,8 +77,9 @@ escalation.
      literal that is an argument of a function call (it sits inside the call's
      parentheses, for example `FTP('evil.example')` or
      `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
-     argument such as `grep "foo.bar"` is not a call). A literal counts when
-     it is an argument of a call opened on its own row or on an earlier code row
+     argument such as `grep "foo.bar"` is not a call). A literal whose quotes are
+     backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts
+     when it is an argument of a call opened on its own row or on an earlier code row
      of the same hunk: a comment or blank row carries the open call, and a
      non-code row such as a metadata key (`name:`) ends it. A literal also
      counts when it is assigned to a variable (`h = 'evil.example'`, or

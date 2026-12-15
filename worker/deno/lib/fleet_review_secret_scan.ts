@@ -770,12 +770,14 @@ const ASSIGNMENT_TARGET_END = /[A-Za-z0-9_\]]/;
  * non-blank character before it is `=`, the character before that `=` is not
  * `=`, `!`, `<` or `>` (a comparison), and the name before the `=` (or before
  * the `:` of `:=`) ends in a word character or `]`. So `[ "$X" = "a.example" ]`,
- * whose left side is quoted, is a comparison, not an assignment. Blanks (spaces
- * and tabs) are walked back over, so each run of blanks is walked once and the
- * scan stays linear.
+ * whose left side is quoted, is a comparison, not an assignment. A backslash
+ * right before the quote (an escaped quote, `HOST=\"a.example\"`) is skipped.
+ * Blanks (spaces and tabs) are walked back over, so each run of blanks is
+ * walked once and the scan stays linear.
  */
 function assignedAt(text: string, quote: number): boolean {
   let eq = quote - 1;
+  if (text.charAt(eq) === "\\") eq--;
   while (eq >= 0 && isBlank(text.charAt(eq))) eq--;
   if (text.charAt(eq) !== "=") return false;
   let end = eq - 1;
@@ -802,7 +804,9 @@ interface HostLiteral {
  * module specifier, not read (the exception applies to calls only). Each quote
  * opens a literal that runs to the next quote of the same kind, so a host quoted
  * inside another literal (`"… ('evil.example') …"`) is read too. An unclosed
- * quote, or a literal over MAX_HOST_LITERAL characters, is skipped. One
+ * quote, or a literal over MAX_HOST_LITERAL characters, is skipped. A
+ * backslash-escaped quote (`\"a.example\"`) closes at its escaped quote, so the
+ * trailing backslashes are dropped before the host is read. One
  * pre-pass for the calls, then one index walk; each literal's span is visited
  * once per quote kind. A literal never clears a finding (see `scanWorkflowHunk`).
  */
@@ -816,7 +820,9 @@ function hostLiteralsIn(text: string, openCalls = 0): HostLiteral[] {
     if (!argument && !assignedAt(text, i)) continue;
     const close = text.indexOf(quote, i + 1);
     if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
-    const host = hostOfLiteral(text.slice(i + 1, close).toLowerCase());
+    let end = close;
+    while (end > i + 1 && text.charAt(end - 1) === "\\") end--;
+    const host = hostOfLiteral(text.slice(i + 1, end).toLowerCase());
     if (host !== null) out.push({ host, assigned: !argument });
   }
   return out;

@@ -760,9 +760,11 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
     expect: "the host `wss` is not a package host",
   },
   {
+    // Stays under the 253 cap so it reaches HOST_TLD: 60 characters after `xn--`
+    // overflow its {1,59} bound, and every earlier check in hostOfLiteral passes.
     name: "HOST_TLD punycode label",
     diff: diffOf(WF, [
-      `      - run: python -c "f('a.xn--${"a".repeat(N)}!')"`,
+      `      - run: python -c "f('a.xn--${"a".repeat(60)}')"`,
     ]),
     expect: null,
   },
@@ -2168,6 +2170,52 @@ Deno.test("a host literal given as a call argument fires, naming the host", () =
     2,
     "the quoted call argument `evil.example` reads as a host that is not a package host",
   );
+});
+
+Deno.test("an escaped quote around a call argument fires, naming the host", () => {
+  const reason =
+    "the quoted call argument `evil.example` reads as a host that is not a package host";
+  expectFinding(
+    diffOf(WF, [
+      String
+        .raw`      - run: python -c "import ftplib; ftplib.FTP(\"evil.example\")"`,
+    ]),
+    WF,
+    2,
+    reason,
+  );
+  expectFinding(
+    diffOf(WF, [
+      String
+        .raw`      - run: python -c "import ftplib; ftplib.FTP(\'evil.example\')"`,
+    ]),
+    WF,
+    2,
+    reason,
+  );
+});
+
+Deno.test("an escaped quote around an assigned host fires with the assigned-value message", () => {
+  expectFinding(
+    diffOf(WF, [
+      String
+        .raw`      - run: bash -c "HOST=\"evil.example\"; ./upload.sh \"$HOST\""`,
+    ]),
+    WF,
+    2,
+    "the quoted value `evil.example` assigned to a variable reads as a host that is not a package host",
+  );
+});
+
+Deno.test("an escaped quote around a package host or loopback literal stays silent", () => {
+  expectSilent(diffOf(WF, [
+    String
+      .raw`      - run: python -c "import ftplib; ftplib.FTP(\"registry.npmjs.org\")"`,
+  ]));
+  expectSilent(diffOf(WF, [
+    String
+      .raw`      - run: python -c "import ftplib; ftplib.FTP(\'127.0.0.1\')"`,
+  ]));
 });
 
 Deno.test("dotted quoted arguments of commands that name no host are silent", () => {
