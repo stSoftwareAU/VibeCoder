@@ -20,7 +20,9 @@ import type { FilterableIssue } from "./issue_filter.ts";
 import {
   cleanStaleLabels,
   filterAndSort,
+  isBacktestingRouted,
   isMilestoneOccupied,
+  refusedLabelNames,
 } from "./issue_filter.ts";
 import {
   describeBlockingPr,
@@ -85,8 +87,8 @@ export interface LowPriorityCollectionResult {
   /**
    * Issue #2751: true when the repo has at least one open low-priority
    * issue that is not waiting on a human — no handoff label (refine-issue,
-   * planning, question, needs-revision, needs-human) and no
-   * assignee outside the fleet. Dependency-blocked, PR-blocked and
+   * planning, question, needs-revision, needs-human), no `backtesting`
+   * routing label and no assignee outside the fleet. Dependency-blocked, PR-blocked and
    * fleet-assigned issues still count. This, not `hasOpenIssues`, gates
    * the repo's idle tasks. A leftover `failed` label alone still counts.
    */
@@ -164,7 +166,10 @@ export async function collectLowPriorityCandidates(
   // human (a handoff label, or a non-fleet assignee) no longer counts.
   const hasSuppressingLowPriority = hasWorkableLowPriority(
     issues,
-    Object.values(filterLabels),
+    // Issue #5946: the same refused-label owner `filterAndSort` reads, so an
+    // issue it refuses (handoff labels, `backtesting`) never suppresses idle
+    // tasks.
+    refusedLabelNames(filterLabels),
     pushCapableAuthors,
   );
 
@@ -256,13 +261,29 @@ export async function collectLowPriorityCandidates(
     for (const issue of issues) {
       if (!filteredNumbers.has(issue.number)) {
         diag.logIssueConsidered(repo, issue.number, issue.title);
-        const reason = issue.labels.includes(config.needsHumanLabel)
-          ? "needs-human"
-          : "filtered-out";
-        const detail = reason === "needs-human"
-          ? config.needsHumanLabel
-          : "filterAndSort";
-        diag.logIssueSkipped(repo, issue.number, reason, detail);
+        if (issue.labels.includes(config.needsHumanLabel)) {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "needs-human",
+            config.needsHumanLabel,
+          );
+        } else if (isBacktestingRouted(issue.labels)) {
+          // Issue #5946: routed to the backtesting fleet.
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "backtesting-routed",
+            "carries backtesting with low-priority; routed to the backtesting fleet (Issue #5946)",
+          );
+        } else {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "filtered-out",
+            "filterAndSort",
+          );
+        }
       }
     }
   }

@@ -74,7 +74,7 @@ jobs:
           # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
 
       - name: Initialise CodeQL (JavaScript/TypeScript, SARIF kept local)
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: javascript-typescript
           # The default query pack; the sweep, not CodeQL, decides severity
@@ -82,7 +82,7 @@ jobs:
           queries: security-and-quality
 
       - name: Analyse with CodeQL
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: security-tree-sweep
           upload: never

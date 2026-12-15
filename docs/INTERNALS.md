@@ -2483,8 +2483,8 @@ produces no work. The `work-on` content-integrity (TOCTOU) check stays with
 approval flow captures.
 
 Issues are **excluded** from selection if they carry any of:
-`refine-issue`, `planning`, `question`, `needs-human`. A leftover `failed` is
-stripped instead (Issue #4158). retired the standalone
+`refine-issue`, `planning`, `question`, `needs-human`, `backtesting`. A
+leftover `failed` is stripped instead (Issue #4158). retired the standalone
 `needs-clarification` label and folded the clarification handoff onto
 `needs-human`.
 
@@ -2503,17 +2503,17 @@ Each candidate issue is checked by functions in
 [issue_filter.ts](../worker/deno/lib/issue_filter.ts) and
 [issue_query.ts](../worker/deno/lib/issue_query.ts):
 
-| Filter                           | Function                                        | Module             | Behaviour                                                                                               |
-| -------------------------------- | ----------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------------------------- |
-| **Assignee**                     | `filter_issues_by_assignee()`                   | issue_filter       | Must be unassigned or assigned to the current worker (multi-worker safe)                                |
-| **Blocking labels**              | `build_issue_filter_jq`                         | issue_filter       | Exclude `refine-issue`, `planning`, `question`, `needs-human` (never `failed`, Issue #4158)              |
-| **Open PR blocking**             | `get_blocking_pr_for_issue()`                   | issue_query        | Milestone-aware: only blocked by PRs targeting the same milestone branch                                |
-| **Ignore-open-prs bypass**       | `has_ignore_open_prs_label_by_allowed_author()` | issue_query        | Bypass open PR blocking when label added by allowed author                                              |
-| **One issue per repo/milestone** | `is_milestone_occupied`                         | issue_filter       | Only one issue per repo/milestone can be in-progress at a time                                          |
+| Filter                           | Function                                        | Module             | Behaviour                                                                                                                                                                                |
+| -------------------------------- | ----------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Assignee**                     | `filter_issues_by_assignee()`                   | issue_filter       | Must be unassigned or assigned to the current worker (multi-worker safe)                                                                                                                 |
+| **Blocking labels**              | `build_issue_filter_jq`                         | issue_filter       | Exclude `refine-issue`, `planning`, `question`, `needs-human`, `backtesting` (never `failed`, Issue #4158)                                                                               |
+| **Open PR blocking**             | `get_blocking_pr_for_issue()`                   | issue_query        | Milestone-aware: only blocked by PRs targeting the same milestone branch                                                                                                                 |
+| **Ignore-open-prs bypass**       | `has_ignore_open_prs_label_by_allowed_author()` | issue_query        | Bypass open PR blocking when label added by allowed author                                                                                                                               |
+| **One issue per repo/milestone** | `is_milestone_occupied`                         | issue_filter       | Only one issue per repo/milestone can be in-progress at a time                                                                                                                           |
 | **Milestone behind default**     | `milestonePacedUntil()`                         | milestone_presync  | Skips every issue of a milestone whose branch ledger is pacing the next merge attempt — an open attempt, a wedged resolution gate (Issue #2388) or a spent conflict budget (Issue #1780) |
-| **Forward dependencies**         | `has_unmet_dependencies()`                      | dependency_checker | Blocked if any `Depends on` / `Blocked by` issue is open, or is closed in another still-open milestone (Issue #2173) |
-| **Parent blocking**              | `has_open_sub_issues()`                         | dependency_checker | Blocked if parent has open child issues (task list items); a failed native sub-issues lookup also counts as blocked rather than as "no children" (Issue #3321) |
-| **Stale label cleanup**          | `clean_stale_labels_for_reopened_issues`        | issue_filter       | Removes `failed-once` from reopened issues and a leftover `failed` always (Issue #4158)                 |
+| **Forward dependencies**         | `has_unmet_dependencies()`                      | dependency_checker | Blocked if any `Depends on` / `Blocked by` issue is open, or is closed in another still-open milestone (Issue #2173)                                                                     |
+| **Parent blocking**              | `has_open_sub_issues()`                         | dependency_checker | Blocked if parent has open child issues (task list items); a failed native sub-issues lookup also counts as blocked rather than as "no children" (Issue #3321)                           |
+| **Stale label cleanup**          | `clean_stale_labels_for_reopened_issues`        | issue_filter       | Removes `failed-once` from reopened issues and a leftover `failed` always (Issue #4158)                                                                                                  |
 
 #### 🔗 Dependency-chain promotion
 
@@ -2573,10 +2573,11 @@ A root the fleet cannot work is classified instead of retried, and returned on
 | ------------------------ | ---------------------------------------------------------- |
 | `cross-repo-unmonitored` | The blocker lives in a repo this fleet does not monitor    |
 | `needs-human`            | The blocker carries `needs-human`                          |
+| `backtesting-routed`     | The blocker carries `backtesting`, so the backtesting fleet owns it |
 | `assigned`               | A non-fleet account holds the blocker (login in `detail`)  |
 | `no-discovery-label`     | The blocker carries no discovery label                     |
 
-Those four become the root sentence of the blocked issue's gate comment — see
+Those five become the root sentence of the blocked issue's gate comment — see
 [Naming the gate on a held issue](#-naming-the-gate-on-a-held-issue).
 A root assigned to a **fleet** account is not unworkable: it is returned as a
 fleet-working root, and the gate comment names the dependency without a root
@@ -4385,7 +4386,8 @@ collectors recorded on the refusal (Issue #2534):
 | `dependency`          | `dependency-blocked` on an open dependency                             | waits on dependency #N (+ the unworkable root, when there is one) |
 
 When the chain behind the dependency ends at a root the fleet cannot move
-(`assigned`, `no-discovery-label`, `needs-human`, `cross-repo-unmonitored`), its
+(`assigned`, `no-discovery-label`, `needs-human`, `backtesting-routed`,
+`cross-repo-unmonitored`), its
 reason is added to the `dependency` sentence — the wording lives in
 [chain_root_comment.ts](../worker/deno/lib/chain_root_comment.ts)
 (`reasonSentence`). While the fleet itself holds the root, the root sentence is

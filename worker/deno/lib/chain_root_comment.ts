@@ -84,6 +84,9 @@ export function reasonSentence(
         `it up`;
     case "needs-human":
       return `${ref} is \`needs-human\``;
+    case "backtesting-routed":
+      return `${ref} is labelled \`backtesting\`, so it belongs to the ` +
+        `backtesting fleet and this fleet will not pick it up`;
     case "cross-repo-unmonitored":
       return `cross-repo blocker ${ref} is not monitored by this fleet`;
   }

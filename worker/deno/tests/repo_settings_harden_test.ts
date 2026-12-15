@@ -3653,6 +3653,57 @@ Deno.test("hardenRepo - a deploying repository gets the production environment p
   assertEquals(live.canDeploy("release/1"), false);
 });
 
+Deno.test("hardenRepo - a repository that deploys with OIDC and no secret gets the production environment planned and no owner step (Issue #5860)", async () => {
+  const repo = uniqueRepo();
+  const routes = {
+    ...hardenedRoutes(repo),
+    ...workflowRoutes(repo, {
+      ".github/workflows/deploy.yml": `name: Deploy
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/deploy
+          aws-region: us-east-1
+      - run: aws s3 sync ./site s3://bucket
+`,
+    }),
+    [`repos/${repo}/actions/secrets?per_page=100`]: SERVER_ERROR(),
+    [`repos/${repo}/actions/organization-secrets?per_page=100`]: SERVER_ERROR(),
+  };
+  const dry = makeGh(routes);
+  const planned = await hardenRepo(repo, {
+    apply: false,
+    ghCommandFn: dry.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(planned.results), ["PUT planned", "POST planned"]);
+  assertEquals(
+    planned.results.filter((r) => r.step.kind === "deploy-secret-migration"),
+    [],
+  );
+  assertEquals(dry.writes, []);
+
+  const live = environmentFake(repo, routes, undefined);
+  const applied = await hardenRepo(repo, {
+    apply: true,
+    ghCommandFn: live.gh,
+    defaultBranchCachePath: BRANCH_CACHE,
+  });
+  assertEquals(deploySteps(applied.results), ["PUT applied", "POST applied"]);
+  assertEquals(live.canDeploy("main"), true);
+  assertEquals(live.canDeploy("feature/x"), false);
+});
+
 Deno.test("hardenRepo - a Deno Deploy repository gets the production environment planned and its organisation secret listed (Issue #5860)", async () => {
   const repo = uniqueRepo();
   const fake = makeGh({

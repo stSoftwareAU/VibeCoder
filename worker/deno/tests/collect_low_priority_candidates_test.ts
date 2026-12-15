@@ -852,3 +852,64 @@ Deno.test(
     assertEquals(result.hasOpenIssues, false);
   },
 );
+
+Deno.test(
+  "collect_low_priority_candidates - a backtesting-routed issue is neither a candidate nor a suppressor of idle tasks (Issue #5946)",
+  async () => {
+    const result = await collectSuppression([
+      suppressionFixture(["backtesting"], []),
+    ]);
+
+    assertEquals(result.candidates, []);
+    assertEquals(result.hasSuppressingLowPriority, false);
+    // The raw snapshot is unchanged: the issue is still open.
+    assertEquals(result.hasOpenIssues, true);
+  },
+);
+
+Deno.test(
+  "collect_low_priority_candidates - a plain low-priority issue is a candidate and suppresses idle tasks (Issue #5946 control)",
+  async () => {
+    const result = await collectSuppression([suppressionFixture([], [])]);
+
+    assertEquals(result.candidates.length, 1);
+    assertEquals(result.hasSuppressingLowPriority, true);
+  },
+);
+
+Deno.test(
+  "collect_low_priority_candidates - logs backtesting-routed for the removed issue (Issue #5946)",
+  async () => {
+    const config = makeConfig({ fleetPrAuthors: ["stsvcbot"] });
+    const mockGh = createMockGh({
+      issues: [suppressionFixture(["backtesting"], [])],
+      timeline: [{
+        event: "labeled",
+        label: { name: "low-priority" },
+        actor: { login: "alice" },
+        created_at: "2026-08-01T00:00:00Z",
+      }],
+      issueView: { title: "Tidy logs", body: "Reduce verbose logs" },
+    });
+    const diag = createDiagnostics({ enabled: true, write: () => {} });
+    await collectLowPriorityCandidates(
+      "owner/repo",
+      config,
+      { ...buildOptions(mockGh, createTestCache()), diagnostics: diag },
+      [],
+      [],
+      createIssueFetcher(mockGh),
+      [],
+    );
+
+    const messages = diag.getMessages();
+    assertEquals(
+      messages.some((m) => m.includes("skipped=backtesting-routed")),
+      true,
+    );
+    assertEquals(
+      messages.some((m) => m.includes("skipped=filtered-out")),
+      false,
+    );
+  },
+);

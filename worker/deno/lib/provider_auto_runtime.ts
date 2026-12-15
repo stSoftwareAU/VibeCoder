@@ -515,6 +515,8 @@ let lastDecision = "";
 export async function refreshAutomaticProviderRouting(options: {
   workDir: string;
   enabledProviderIds: readonly string[];
+  /** The operator's configured metered fallback ids (Issue #5952). */
+  meteredFallbackIds?: readonly string[];
   signal?: RateLimitSignalData;
   env?: EnvLookup;
   now?: number;
@@ -577,7 +579,12 @@ export async function refreshAutomaticProviderRouting(options: {
     }
   }));
 
-  const selection = selectAutomaticProvider(statuses, { now });
+  const selection = selectAutomaticProvider(statuses, {
+    now,
+    ...(options.meteredFallbackIds !== undefined
+      ? { meteredFallbackIds: options.meteredFallbackIds }
+      : {}),
+  });
   recordAutomaticProviderAvailability(
     selection.winner === null
       ? "unavailable"

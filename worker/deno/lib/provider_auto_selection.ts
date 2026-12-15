@@ -12,6 +12,14 @@
  * unknown billing modes can never win, so a missing subscription probe cannot
  * accidentally turn into API spend.
  *
+ * One deliberate exception (owner direction 2026-12-14, Issue #5952): when no
+ * fixed subscription is eligible and the operator configured a metered
+ * fallback (`agent_provider_fallback`), that metered provider is the explicit
+ * last resort — pay per call only after every subscription is exhausted or
+ * unavailable — so a fleet-wide subscription outage parks nothing while a
+ * funded metered provider sits unused. A metered provider that the operator
+ * did not name stays excluded exactly as before.
+ *
  * Selection prefers the largest remaining percentage in each provider's most
  * constrained window. An exact tie is not broken (owner decision 2026-11-12,
  * Issue #5089): the stable sort leaves the input order, and the next run
@@ -42,7 +50,8 @@ export type AutomaticProviderExclusionReason =
 export type AutomaticProviderBand =
   | "fresh-known"
   | "fresh-unknown-quota"
-  | "stale";
+  | "stale"
+  | "metered-fallback";
 
 /** One normalised candidate as seen by the ranking policy. */
 export interface AutomaticProviderCandidate {
@@ -68,6 +77,7 @@ export interface AutomaticProviderSelection {
     | "fresh-known-capacity"
     | "fixed-subscription-quota-unknown"
     | "stale-fixed-subscription-status"
+    | "metered-fallback"
     | "no-eligible-fixed-subscription";
 }
 
@@ -77,6 +87,13 @@ export interface AutomaticProviderSelectionOptions {
   readonly now: number;
   /** Maximum accepted evidence age. */
   readonly maxAgeMs?: number;
+  /**
+   * Provider ids the operator configured as the metered fallback
+   * (`agent_provider_fallback`). A metered provider in this list is the last
+   * resort when no fixed subscription is eligible (Issue #5952); any other
+   * metered provider stays excluded.
+   */
+  readonly meteredFallbackIds?: readonly string[];
 }
 
 function futureResets(
@@ -117,21 +134,45 @@ function constrainedRemainingPercent(
 
 function candidateView(
   status: ProviderSubscriptionStatus,
-  options: Required<
-    Pick<AutomaticProviderSelectionOptions, "now" | "maxAgeMs">
-  >,
+  options:
+    & Required<
+      Pick<AutomaticProviderSelectionOptions, "now" | "maxAgeMs">
+    >
+    & { meteredFallbackIds: readonly string[] },
 ): AutomaticProviderCandidate {
   const resets = futureResets(status, options.now);
   const earliestResetAt = resets.length === 0 ? null : Math.min(...resets);
 
   if (status.billingMode === "metered") {
+    const configured = options.meteredFallbackIds.includes(status.provider);
     return {
       provider: status.provider,
       credentialLabel: status.credentialLabel,
-      band: null,
+      // The operator's named metered fallback is the explicit last resort:
+      // eligible, but ranked behind every subscription band (Issue #5952).
+      band: configured ? "metered-fallback" : null,
       score: null,
       earliestResetAt,
-      excluded: "metered-billing",
+      excluded: configured ? null : "metered-billing",
+      status,
+    };
+  }
+  // Issue #5954: the subscription resolver has no metered adapter, so a
+  // metered provider such as DeepSeek reports `billing-unknown`, not
+  // `metered`. The operator naming it in the fallback list is the billing
+  // declaration: admit it as the last resort whenever its billing is not
+  // proven fixed-subscription, and never treat it as a subscription.
+  if (
+    options.meteredFallbackIds.includes(status.provider) &&
+    status.billingMode !== "fixed-subscription"
+  ) {
+    return {
+      provider: status.provider,
+      credentialLabel: status.credentialLabel,
+      band: "metered-fallback",
+      score: null,
+      earliestResetAt,
+      excluded: null,
       status,
     };
   }
@@ -204,6 +245,10 @@ function bandRank(band: AutomaticProviderBand | null): number {
       return 1;
     case "stale":
       return 2;
+    // The operator's metered fallback ranks behind every subscription band,
+    // including a stale one: pay per call only when nothing else can run.
+    case "metered-fallback":
+      return 4;
     default:
       return 3;
   }
@@ -253,7 +298,13 @@ export function selectAutomaticProvider(
   }
 
   const ranked = statuses
-    .map((status) => candidateView(status, { now: options.now, maxAgeMs }))
+    .map((status) =>
+      candidateView(status, {
+        now: options.now,
+        maxAgeMs,
+        meteredFallbackIds: options.meteredFallbackIds ?? [],
+      })
+    )
     .sort(compareCandidates);
   const winner = ranked.find((candidate) => candidate.excluded === null) ??
     null;
@@ -267,6 +318,7 @@ export function selectAutomaticProvider(
 
   let reason: AutomaticProviderSelection["reason"];
   if (winner === null) reason = "no-eligible-fixed-subscription";
+  else if (winner.band === "metered-fallback") reason = "metered-fallback";
   else if (winner.band === "fresh-known") reason = "fresh-known-capacity";
   else if (winner.band === "stale") reason = "stale-fixed-subscription-status";
   else reason = "fixed-subscription-quota-unknown";

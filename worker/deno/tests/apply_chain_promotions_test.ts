@@ -326,3 +326,34 @@ Deno.test("applyChainPromotions - a differently-cased repo reference still finds
   assertEquals(outcome.labelCandidates.map((c) => c.number), [500]);
   assertEquals(outcome.lowPriorityCandidates, []);
 });
+
+Deno.test("applyChainPromotions - dependency promotion cannot bypass the backtesting exclusion (Issue #5946)", () => {
+  const run = (rootLabels: string[]) =>
+    applyChainPromotions(
+      tiers({
+        lowPriorityCandidates: [candidate(REPO_A, 200, "low-priority")],
+      }),
+      request({
+        blocked: [{
+          repo: REPO_A,
+          number: 100,
+          tier: "configured-label",
+          blockers: [{ repo: REPO_A, number: 200, kind: "depends-on" }],
+        }],
+        issuesByRepo: new Map([[REPO_A, [
+          issue(100, { labels: ["top-priority"], body: "Depends on #200" }),
+          issue(200, { labels: rootLabels }),
+        ]]]),
+      }),
+    );
+
+  const excluded = run(["low-priority", "backtesting"]);
+  assertEquals(excluded.labelCandidates.map((c) => c.number), []);
+  assertEquals(excluded.promotions, []);
+  assertEquals(excluded.unworkableRoots.length, 1);
+  assertEquals(excluded.unworkableRoots[0]!.reason, "backtesting-routed");
+
+  const control = run(["low-priority"]);
+  assertEquals(control.labelCandidates.map((c) => c.number), [200]);
+  assertEquals(control.promotions.length, 1);
+});
