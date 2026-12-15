@@ -53,6 +53,9 @@
 #  - agent_gh_config_dir_5879_test.ts (Issue #5879): synthetic per-run and
 #    broad `ghs_` tokens asserting the agent's per-run GH_CONFIG_DIR cannot
 #    return the staged credential.
+#  - unattended_holiday_completion_5972_test.ts (Issue #5972): one
+#    historical line declaring a synthetic token prefix under a
+#    SECRET-named constant, exempted by exact-line regex.
 #
 # None of these are real credentials. An inline `gitleaks:allow` comment
 # could not clear the findings because gitleaks scans every commit in a
@@ -76,7 +79,7 @@ useDefault = true
 # the key format for any issue number rather than one fixture value, so it does
 # not have to be revisited each time a new dedup key is asserted.
 [allowlist]
-description = "Synthetic secret fixtures in redaction and scrub-gate unit tests, plus non-secret dedupKey slugs (Issues #3203, #3636, #3648, #3705, #3707, #3942, #4196, #505, #1115, #1217, #1387, #1695, #1727, #5310, #5416, #5717, #5879)"
+description = "Synthetic secret fixtures in redaction and scrub-gate unit tests, plus non-secret dedupKey slugs (Issues #3203, #3636, #3648, #3705, #3707, #3942, #4196, #505, #1115, #1217, #1387, #1695, #1727, #5310, #5416, #5717, #5879, #5972)"
 regexTarget = "line"
 regexes = [
   # Issue #4767: exact synthetic test fixture in the PR commit history.
@@ -91,6 +94,10 @@ regexes = [
   '''^\s*const restore = plantEnv\(\{ GH_TOKEN: "planted-4705-gh" \}\);\s*$''',
   '''^\s*\{ NPM_TOKEN: "synthetic-4705" \},\s*$''',
   '''^\s*const result = await runAsAgentForReal\(\{ NPM_TOKEN: "synthetic-4705" \}\);\s*$''',
+  # Issue #5972: the holiday soak test first committed its synthetic token
+  # prefix under this name, which trips generic-api-key. The pushed commit is
+  # in the range scan; the file now names it SYNTHETIC_PREFIX. Exact line only.
+  '''^\s*const SECRET_PREFIX = "synthetic-5972-";\s*$''',
   # Issue #4659: this is an environment variable NAME, not a credential value.
   # Earlier commits declare it in both gate tests before moving it to their
   # shared harness. Exempt only the exact synthetic declaration, including
