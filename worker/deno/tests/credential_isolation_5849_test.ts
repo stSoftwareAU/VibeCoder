@@ -820,8 +820,9 @@ Deno.test({
 
           // The environment provisioning hands the agent, spawned for real. The
           // runner adds only non-credential variables after this (cache dirs,
-          // the spawn tag and the shim PATH). GH_CONFIG_DIR still names the
-          // staged hosts.yml: R11 records that the file stays readable.
+          // the spawn tag and the shim PATH). GH_CONFIG_DIR names the run's
+          // empty per-run gh config dir, not the staged one (Issue #5879); the
+          // staged hosts.yml stays readable by path (R11).
           const { code, stdout } = await run(["env"], outcome.env);
           assertEquals(code, 0);
           const lines = stdout.split("\n").filter((line) => line.length > 0);
@@ -834,6 +835,25 @@ Deno.test({
           assertEquals(seen.get("GITHUB_TOKEN"), writeToken);
           assertEquals(seen.get(AGENT_GH_TOKEN_FILE_ENV), outcome.tokenFile);
           assertEquals(seen.get("CLAUDE_CODE_OAUTH_TOKEN"), SELECTED);
+          // Issue #5879: the agent's GH_CONFIG_DIR is not the staged directory,
+          // and holds no hosts.yml, so the broad credential is not reachable
+          // through gh's own config lookup.
+          const ghConfigDir = seen.get("GH_CONFIG_DIR");
+          assert(
+            ghConfigDir !== undefined,
+            "GH_CONFIG_DIR must reach the agent",
+          );
+          assert(
+            ghConfigDir !== `${fixture.state}/gh-config`,
+            "GH_CONFIG_DIR must not name the staged gh config dir",
+          );
+          assertEquals(
+            await Deno.stat(`${ghConfigDir}/hosts.yml`).then(
+              () => true,
+              () => false,
+            ),
+            false,
+          );
           // The App ID and installation ID are public identifiers; the
           // signing key and its path are what must not reach the agent.
           for (

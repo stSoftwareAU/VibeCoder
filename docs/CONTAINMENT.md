@@ -218,7 +218,11 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   token), named by `VIBE_AGENT_GH_TOKEN_FILE` and also exported as `GH_TOKEN`,
   and `gh-read-token` (the read token), read only by the credential helper.
   The `gh` guard shim reads the write file on every call, so a stale
-  `GH_TOKEN` from the original environment cannot shadow a refreshed token.
+  `GH_TOKEN` from the original environment cannot shadow a refreshed token. On such a run `GH_CONFIG_DIR` names an empty
+  `gh-config` directory (mode 0700) inside that per-run directory, so with
+  `GH_TOKEN` unset the real `gh` and the shim find no stored credential:
+  `gh auth token` and `gh auth git-credential` exit non-zero instead of returning
+  the staged installation-wide credential (Issue #5879).
 - **What the write token can reach.** The claimed issue's repository only, with
   permissions capped at the role ceiling and intersected with what the
   installation holds. The ceiling follows the run's role: a question, planning
@@ -283,7 +287,7 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
 - **Residual exposure, stated plainly.** The agent runs as the same uid as the
   worker inside the container, so a process that reads the filesystem directly
   can read the staged `hosts.yml`, which carries the installation's full
-  reach, and the GitHub App private key. On a run with a claimed issue and a
+  reach, and the GitHub App private key; a process that sets `GH_CONFIG_DIR` back to the staged directory, or reads that file, still reaches the broad credential. On a run with a claimed issue and a
   configured GitHub App, a process that calls the real `gh` binary by absolute
   path with the stale environment token is not refreshed; it fails once that
   token expires rather than widening. On that run, a revoked token is found
@@ -315,8 +319,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   (`worker/deno/tests/credential_isolation_5849_test.ts`) drives the per-run
   tokens through production provisioning with synthetic credentials. The
   environment handed to the agent holds the write token. It holds no value of
-  the staged credential, the read token or the App signing key, although
-  `GH_CONFIG_DIR` still names the staged `hosts.yml`. The harness starts no
+  the staged credential, the read token or the App signing key. On that run `GH_CONFIG_DIR` names the
+  empty per-run `gh-config` directory, and the staged `hosts.yml` stays readable
+  by path. The harness starts no
   container, and the provisioning test was not run per runtime or provider. A
   second test in the same harness builds the production launch plan for every
   registered runtime (Docker, Podman, Apple container) and every registered
