@@ -8,7 +8,9 @@ drives real production decisions through a simulated 14-day batch with an
 injected clock and synthetic credentials. `DESIGN-PRINCIPLES.md` gains "The
 holiday test" and "Coding completion is not post-release evidence" bullets, and
 the "Finish in the PR" bullet now says it never requires a human verification
-that cannot happen before merge. The completion-first census, the post-release
+that cannot happen before merge. `.github/gitleaks.toml` gains one exact-line
+exemption for a synthetic fixture line in this branch's first commit. The
+completion-first census, the post-release
 evidence recheck and several of the issue's scenarios are not delivered here
 (see Acceptance Criteria). Part of #5972.
 
@@ -37,6 +39,9 @@ evidence recheck and several of the issue's scenarios are not delivered here
   (`worker/deno/tests/support/agent_run_credential_fixtures.ts`). Every
   synthetic token starts with `synthetic-5972-`, and the constant is named
   `SYNTHETIC_PREFIX` so gitleaks' `generic-api-key` rule does not fire on it.
+  The branch's first pushed commit declared it as `SECRET_PREFIX`, and the range
+  scan still sees that commit, so `.github/gitleaks.toml` exempts that exact
+  line only, following the #4705 and #4767 entries. History was not rewritten.
 - The design principle states post-release evidence as a requirement ("must
   prefer … must be recorded as unknown"), not as present behaviour. It names
   #5971 and #5892 as still open.
@@ -124,8 +129,7 @@ flowchart LR
   reassignment" — reason: covered here are a missing runtime, a revoked or
   over-wide mint, and a restart. Failed isolation or egress, failed renewal
   mid-run, reassignment, and resuming under verified isolation are not covered
-  here (renewal is covered by the existing #5879 tests).
-- **missing** — "Check that unselected provider tokens, signing authority and
+  here (renewal is covered by the existing #5879 tests).- **missing** — "Check that unselected provider tokens, signing authority and
   broader staged GitHub credentials are inaccessible" — reason: not asserted
   here. The #5849 and #5973 fixtures are not reused, and #5973 is open.
 - **missing** — "Assert that telemetry, failure reports and logs contain no
@@ -171,10 +175,15 @@ flowchart LR
   `worker/deno`) passed, 4 passed and 0 failed, on the final head.
 - `deno test -A tests/markdown_anchors_test.ts tests/design_principles_template_count_test.ts`
   passed (9 passed) after the final DESIGN-PRINCIPLES edit.
-- `./quality.sh < /dev/null` passed (with config integration and checkov
-  skipped) on commit `daf7f45959`. The final commit changes only the new test
-  file and DESIGN-PRINCIPLES.md, and `deno fmt`, `deno lint`, `deno check`, the
-  targeted tests and `gitleaks dir` were run on it and passed.
+- `./quality.sh < /dev/null` passed on the final code head ("Result: PASSED
+  (with skipped checks)": config integration and checkov skipped). The deno
+  tests stage ran 39302 tests in the parallel pass and 1019 in the serial pass,
+  with 0 failures, and gitleaks' commit-range scan passed with the new
+  exemption. Before the exemption, the same scan failed on the first commit's
+  `SECRET_PREFIX` line (`generic-api-key`).
+- `gitleaks_check_test.ts` and `gitleaks_template_conformance_test.ts` (under
+  `worker/deno/tests/`) passed (51 passed) after the `.github/gitleaks.toml`
+  edit.
 - Not checked: none of the open issues' (#5892, #5895, #5971, #5973) behaviour
   is exercised, and no live service was contacted.
 
