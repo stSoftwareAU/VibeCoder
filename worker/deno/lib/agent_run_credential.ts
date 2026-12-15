@@ -545,6 +545,11 @@ export class RunCredential {
     return this.#current?.write.token;
   }
 
+  /** The permissions GitHub granted the first accepted write token, if any. */
+  grantedWritePermissions(): Readonly<Record<string, string>> | undefined {
+    return this.#firstGranted;
+  }
+
   /** The read token currently in the file, or undefined once none is held. */
   currentReadToken(): string | undefined {
     return this.#current?.read.token;
@@ -1143,6 +1148,16 @@ export async function checkDefaultBranchPullRequestRule(
         cause: `the rules response for ${branch} was not a list`,
       };
     }
+    const malformed = rules.some((rule: unknown) =>
+      typeof rule !== "object" || rule === null ||
+      typeof (rule as { type?: unknown }).type !== "string"
+    );
+    if (malformed) {
+      return {
+        kind: "unknown",
+        cause: `a rule in the rules response for ${branch} has no type`,
+      };
+    }
     const hasPullRequestRule = rules.some((rule: unknown) =>
       typeof rule === "object" && rule !== null &&
       (rule as { type?: unknown }).type === "pull_request"
@@ -1403,8 +1418,8 @@ function ghConfigDirFailedReason(repository: string, err: unknown): string {
  * stops the credential and removes its directory. The write token's ceiling
  * follows the run's role
  * (`input.phase`, via {@link agentWriteCeilingForPhase}), for both the mint and
- * the verification of what GitHub granted. On a run whose write token may push,
- * it also checks with the read token whether the default branch has a
+ * the verification of what GitHub granted. When GitHub granted the write token
+ * `contents: write`, it also checks with the read token whether the default branch has a
  * `pull_request` rule, and warns when none applies; the check never refuses the
  * launch (Issue #5879).
  */
@@ -1518,7 +1533,7 @@ export async function provisionAgentGhCredential(input: {
   // Issue #5879: the check is observability only. repo-settings-harden
   // deliberately skips opted-out branches, so refusing the launch here would
   // stop work on them.
-  if (ceiling.contents === "write") {
+  if (credential.grantedWritePermissions()?.contents === "write") {
     let rule: DefaultBranchRuleResult;
     try {
       rule = await checkDefaultBranch(repository, readToken);
