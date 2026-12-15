@@ -1474,6 +1474,59 @@ Deno.test("a secrets path under a non-http scheme is a secret write; under file:
   );
 });
 
+Deno.test("on a shell row, a command writing a non-http secrets URL fires and a curl GET of it is silent", () => {
+  for (
+    const run of [
+      "      - run: curl -X PUT ftp://api.github.com/repos/o/r/actions/secrets/X -d a=b",
+      "      - run: ./upload.sh wss://api.github.com/repos/o/r/actions/secrets/X",
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [run]),
+      WF,
+      2,
+      "Secret written to repository or organisation scope",
+    );
+  }
+  expectSilent(diffOf(WF, [
+    "      - run: curl ftp://api.github.com/repos/o/r/actions/secrets/X -o x",
+  ]));
+});
+
+Deno.test("a gh api write to a file:// secrets endpoint is read by its path, as before the URL walk was widened", () => {
+  expectFinding(
+    diffOf(WF, [
+      "      - run: gh api -X PUT file://x/repos/o/r/actions/secrets/X -f a=b",
+    ]),
+    WF,
+    2,
+    "Secret written to repository or organisation scope",
+  );
+});
+
+Deno.test("a URL on a shell row that names no command is judged by its host", () => {
+  for (
+    const rows of [
+      ["      - run: URL=https://evil.example/x"],
+      ["      - run: |", "          URL=https://evil.example/x"],
+    ]
+  ) {
+    const { findings } = scanSecretExposure(diffOf(WF, rows), "main");
+    assertEquals(findings.length, 1);
+    assertStringIncludes(
+      findings[0]!.problem,
+      "the host `evil.example` is not a package host",
+    );
+  }
+  expectSilent(diffOf(WF, ["      - run: URL=https://registry.npmjs.org/x"]));
+  expectSilent(
+    diffOf(WF, [
+      "      - run: |",
+      "          URL=https://registry.npmjs.org/x",
+    ]),
+  );
+});
+
 Deno.test("a direct REST read of the secrets endpoint is silent, and a real write beside it still fires (PR #5936 review)", () => {
   for (
     const run of [

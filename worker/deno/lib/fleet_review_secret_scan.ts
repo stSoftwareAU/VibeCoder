@@ -201,7 +201,7 @@ const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
 const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
-/** The start of a URL under any scheme (see `URL_AUTHORITY`); `urlSecretsPath` skips `file://`. */
+/** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
 const URL_SCHEME = /[a-z][a-z0-9+.-]{0,31}:\/\//gi;
 const URL_PATH_END = /[?#)]/;
 /** A quoted literal over this many characters is not read as a host. */
@@ -957,8 +957,6 @@ function interpreterNetworkOn(text: string): boolean {
  * decoded, repeated slashes collapsed). `child` also requires a secret name.
  */
 function urlSecretsPath(url: string, child: boolean): boolean {
-  const scheme = url.slice(0, url.indexOf("://")).toLowerCase();
-  if (scheme === "file") return false;
   const afterScheme = url.slice(url.indexOf("://") + 3);
   const slash = afterScheme.indexOf("/");
   if (slash < 0) return false;
@@ -1043,11 +1041,22 @@ function secretScopeWriteOn(
   return null;
 }
 
+/**
+ * Whether a URL found by the `URL_SCHEME` token walk names a repository or
+ * organisation secrets path. The walk reads any scheme except `file://`; a
+ * `gh api` endpoint (`apiSecretWrite`) is read by its path under any scheme,
+ * as before the walk was widened.
+ */
+function walkedSecretsUrl(url: string): boolean {
+  if (url.slice(0, url.indexOf("://")).toLowerCase() === "file") return false;
+  return urlSecretsPath(url, false);
+}
+
 /** Whether a word names a repository or organisation secrets URL. */
 function namesSecretsUrl(word: string): boolean {
   const starts = Array.from(word.matchAll(URL_SCHEME), (m) => m.index!);
   return starts.some((start, i) =>
-    urlSecretsPath(word.slice(start, starts[i + 1] ?? word.length), false)
+    walkedSecretsUrl(word.slice(start, starts[i + 1] ?? word.length))
   );
 }
 
@@ -1173,7 +1182,7 @@ function restSecretWriteOn(
     for (let i = 0; i < starts.length; i++) {
       // Each candidate runs to the next scheme, so the walk stays linear.
       const url = token.slice(starts[i]!, starts[i + 1] ?? token.length);
-      if (urlSecretsPath(url, false)) {
+      if (walkedSecretsUrl(url)) {
         return "a direct REST call to the repository or organisation secrets endpoint";
       }
     }
