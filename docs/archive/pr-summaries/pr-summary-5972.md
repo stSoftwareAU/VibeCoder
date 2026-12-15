@@ -10,9 +10,9 @@ holiday test" and "Coding completion is not post-release evidence" bullets, and
 the "Finish in the PR" bullet now says it never requires a human verification
 that cannot happen before merge. `.github/gitleaks.toml` gains one exact-line
 exemption for a synthetic fixture line in this branch's first commit. The
-completion-first census, the post-release
-evidence recheck and several of the issue's scenarios are not delivered here
-(see Acceptance Criteria). Part of #5972.
+completion-first census, the post-release evidence recheck and several of the
+issue's scenarios are not delivered here (see Acceptance Criteria). Part of
+#5972.
 
 ## Spec
 
@@ -129,9 +129,10 @@ flowchart LR
   reassignment" — reason: covered here are a missing runtime, a revoked or
   over-wide mint, and a restart. Failed isolation or egress, failed renewal
   mid-run, reassignment, and resuming under verified isolation are not covered
-  here (renewal is covered by the existing #5879 tests).- **missing** — "Check that unselected provider tokens, signing authority and
-  broader staged GitHub credentials are inaccessible" — reason: not asserted
-  here. The #5849 and #5973 fixtures are not reused, and #5973 is open.
+  here (renewal is covered by the existing #5879 tests).- **missing** — "Check
+  that unselected provider tokens, signing authority and broader staged GitHub
+  credentials are inaccessible" — reason: not asserted here. The #5849 and #5973
+  fixtures are not reused, and #5973 is open.
 - **missing** — "Assert that telemetry, failure reports and logs contain no
   secrets" — reason: covered for credential refusal reasons and warnings only,
   not for telemetry or log sinks.
