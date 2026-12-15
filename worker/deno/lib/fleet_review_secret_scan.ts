@@ -220,6 +220,14 @@ const IPV6_BARE = /^[0-9a-f:]+$/;
 /** A bracketed IPv6 address as a URL writes it, with an optional port: `[::1]:443`. */
 const IPV6_BRACKETED = /^\[([0-9a-f:]+)\](?::\d{1,5})?$/;
 /**
+ * A scheme the base's `https?://` reader also matched: one that ends in `http`
+ * or `https` (`https`, `git+https`). A host under such a scheme can clear a
+ * network call's verdict, as it could on the base.
+ */
+const HTTP_SCHEME_END = /https?$/;
+/** One IPv6 group: one to four hex digits. */
+const IPV6_GROUP = /^[0-9a-f]{1,4}$/;
+/**
  * File extensions (each three or more letters) that mark a quoted literal as a
  * file name. A literal whose last label is in this fixed set is not read as a
  * host; any other last label that `HOST_TLD` accepts (two or more letters, or a
@@ -632,15 +640,34 @@ function secretReadOn(text: string): string | null {
 }
 
 /**
- * Hosts a logical line names in a URL (any scheme but `file://`); null
- * entries are hosts that cannot be read. A bracketed IPv6 host (`[::1]:80`) is
- * read up to its `]`; only loopback and shaped hosts pass, so any other
- * bracketed host stays unreadable. Quoted literals are read by `hostLiteralsIn`.
+ * A host a URL names: `host` is null when it cannot be read, and `http` says
+ * whether the URL's scheme ends in http or https (`HTTP_SCHEME_END`).
  */
-function hostsIn(text: string): (string | null)[] {
-  const out: (string | null)[] = [];
-  for (const m of text.matchAll(URL_AUTHORITY)) {
-    if ((m[1] as string).toLowerCase() === "file") continue;
+interface UrlHost {
+  host: string | null;
+  http: boolean;
+}
+
+/**
+ * Hosts a logical line names in a URL (any scheme but `file://`). A bracketed
+ * IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and shaped hosts
+ * pass, so any other bracketed host stays unreadable. Reading resumes right
+ * after a skipped `file://`, so a URL written directly after it is still read.
+ * Quoted literals are read by `hostLiteralsIn`.
+ */
+function hostsIn(text: string): UrlHost[] {
+  const out: UrlHost[] = [];
+  // `hostsIn` is the pattern's only user and runs synchronously; the walk
+  // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
+  URL_AUTHORITY.lastIndex = 0;
+  for (;;) {
+    const m = URL_AUTHORITY.exec(text);
+    if (m === null) break;
+    const scheme = (m[1] as string).toLowerCase();
+    if (scheme === "file") {
+      URL_AUTHORITY.lastIndex = m.index + "file://".length;
+      continue;
+    }
     let authority = m[2] as string;
     authority = authority.slice(authority.lastIndexOf("@") + 1);
     const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
@@ -650,29 +677,43 @@ function hostsIn(text: string): (string | null)[] {
       : colon < 0
       ? authority
       : authority.slice(0, colon)).toLowerCase();
-    out.push(HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null);
+    out.push({
+      host: HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null,
+      http: HTTP_SCHEME_END.test(scheme),
+    });
   }
   return out;
 }
 
 /**
+ * Whether hex digits and colons have the shape of an IPv6 address: eight
+ * groups of one to four hex digits, or fewer around a single `::`. A clock
+ * time (`08:00:00`) does not.
+ */
+function isIpv6(text: string): boolean {
+  const halves = text.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.map((h) => h === "" ? [] : h.split(":"));
+  const count = groups.reduce((n, g) => n + g.length, 0);
+  if (!groups.every((g) => g.every((x) => IPV6_GROUP.test(x)))) return false;
+  return halves.length === 2 ? count <= 7 : count === 8;
+}
+
+/**
  * The host a quoted literal (already lowercased) names, without its port, or
  * null when it is not a host: an IPv4 address, a bare IPv6 address (hex digits
- * and at least two colons, returned in brackets as a URL writes it, so `::1`
- * is `[::1]`, loopback), a bracketed IPv6 address (`[2001:db8::1]` or
- * `[2001:db8::1]:443`, returned as `[2001:db8::1]`), or a host name of two or
+ * and colons with the shape `isIpv6` reads, returned in brackets as a URL
+ * writes it, so `::1` is `[::1]`, loopback), a bracketed IPv6 address of the
+ * same shape (`[2001:db8::1]` or `[2001:db8::1]:443`, returned as
+ * `[2001:db8::1]`), or a host name of two or
  * more labels whose last label is a TLD (`HOST_TLD`) and not a file extension.
  * One trailing dot (the
  * absolute form) is dropped.
  */
 function hostOfLiteral(literal: string): string | null {
-  if (IPV6_BARE.test(literal) && literal.split(":").length > 2) {
-    return `[${literal}]`;
-  }
+  if (IPV6_BARE.test(literal) && isIpv6(literal)) return `[${literal}]`;
   const bracketed = IPV6_BRACKETED.exec(literal);
-  if (bracketed && bracketed[1]!.split(":").length > 2) {
-    return `[${bracketed[1]}]`;
-  }
+  if (bracketed && isIpv6(bracketed[1]!)) return `[${bracketed[1]}]`;
   let host = literal;
   const colon = host.lastIndexOf(":");
   if (colon >= 0 && PORT_SUFFIX.test(host.slice(colon + 1))) {
@@ -1786,20 +1827,25 @@ function scanWorkflowHunk(
         !(commands.length > 0 &&
           commands.every((c) => ECHO_COMMANDS.has(c.name)));
       const named = urlHosts.length > 0 && codeShell;
-      const judged = named || networkCommandOn(row.text, keyless) ||
+      const networkCall = networkCommandOn(row.text, keyless) ||
         interpreterNetworkOn(row.text);
+      const judged = named || networkCall;
       if (!judged && !(literalBad !== undefined && codeShell)) continue;
-      const urlBad = urlHosts.length === 0
+      const hosts = urlHosts.map((u) => u.host);
+      const disallowed = hosts.find((h): h is string =>
+        h !== null && !allowedHost(h)
+      );
+      // A host read from a non-http scheme only adds a finding, as a quoted
+      // literal does: a network call with no http(s) URL keeps the verdict
+      // "no literal host could be read" even when its other URLs are allowed.
+      const urlBad = hosts.length === 0
         ? "no literal host could be read"
-        : urlHosts.some((h) => h === null)
+        : hosts.includes(null)
         ? "a host could not be read"
-        : urlHosts.find((h) => !allowedHost(h as string)) !== undefined
-        ? `the host \`${
-          inlineSafe(
-            urlHosts.find((h) => !allowedHost(h as string)) as string,
-            80,
-          )
-        }\` is not a package host`
+        : disallowed !== undefined
+        ? `the host \`${inlineSafe(disallowed, 80)}\` is not a package host`
+        : networkCall && !urlHosts.some((u) => u.http)
+        ? "no literal host could be read"
         : null;
       const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
       const bad = hostOnly !== undefined

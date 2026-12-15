@@ -93,8 +93,10 @@ escalation.
      host built at run time (concatenated, read from a file, or an `env:`
      value) and passed to a program the scan does not list. The quoted literal's
      whole content must be a host name, a bare or bracketed IPv6 address
-     (`[2001:db8::1]:443`) or an IPv4 address, with an optional port and one
-     optional trailing dot. A literal whose last label is one of a fixed list of
+     (`[2001:db8::1]:443`; eight groups of one to four hex digits, or fewer
+     around one `::`, so a clock time such as `08:00:00` is not one) or an IPv4
+     address, with an optional port and one optional trailing dot. A literal
+     whose last label is one of a fixed list of
      file extensions (`FILE_EXTENSIONS` in
      `worker/deno/lib/fleet_review_secret_scan.ts`: `.json`, `.yaml`, `.html`
      and others, each three or more letters) is read as a file name, not a
@@ -107,10 +109,13 @@ escalation.
      `importlib.import_module(` is a module specifier and is not read. A
      host-shaped dotted call argument that is not a host, such as a config key
      (`core.getInput('node.version')`), fires too, because the scan cannot tell
-     the two apart (fail closed). A quoted literal can add a finding but never
-     clears one: a network command or interpreter network API whose target
-     cannot be read still fails closed, even when a package host or loopback
-     literal also appears on the row;
+     the two apart (fail closed). A quoted literal, or a host read from a URL
+     under a scheme other than http(s), can add a finding but never clears one:
+     a network command or interpreter network API whose target cannot be read
+     still fails closed, even when a package host or loopback literal or
+     non-http URL also appears on the row. Only a URL whose scheme ends in
+     `http` or `https` (`https`, `git+https`) on a package or loopback host is
+     taken as such a call's target, as before;
    - an added shell or script row (`run:`, `script:`, or a line of a block
      scalar whose owner is `run`/`script` or not visible in the hunk) that names
      a URL under any scheme except `file://`, or a call-argument host literal,

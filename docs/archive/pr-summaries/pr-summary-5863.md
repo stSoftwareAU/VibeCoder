@@ -28,6 +28,15 @@ fleet-review criteria `partial`. This PR completes both in
   `nslookup` are now network commands. They fail closed even when the same row
   names a package-host URL.
 
+  A host read from a URL under a scheme other than http(s) only adds a finding,
+  as a quoted literal does. A network command or interpreter network API with
+  no http(s) URL keeps the base verdict "no literal host could be read", even
+  when the row also names a non-http URL on a package or loopback host
+  (`curl --proxy socks5://localhost:9050 "$TARGET"` fires). Reading resumes
+  right after a skipped `file://`, so a URL written directly after it is still
+  read. A colon-separated literal is read as an IPv6 host only when it has an
+  IPv6 shape, so a clock time (`START="08:00:00"`) is silent.
+
   A URL on a shell row that names no command
   (`- run: URL=https://evil.example/x`, on its own or inside a `run: |` block)
   is now judged by its host. The base read only a row with a non-`echo` command,
@@ -36,9 +45,11 @@ fleet-review criteria `partial`. This PR completes both in
 
 - **Secrets URLs under other schemes.** The direct-REST secret-write check walks
   URLs under any scheme except `file://` (shell-row arguments and row tokens),
-  so `curl -X PUT ftp://…/repos/o/r/actions/secrets/X` fires and a `curl` GET of
-  the same URL stays silent. A `gh api` endpoint is read by its path under any
-  scheme, as on the base, so
+  so `curl -X PUT ftp://…/repos/o/r/actions/secrets/X` is read as a secret write
+  and a `curl` GET of the same URL is not. Both `curl` rows also get the network
+  finding, because `curl` with no http(s) URL has no readable target; a
+  secret-writing row is never quoted in that finding. A `gh api` endpoint is
+  read by its path under any scheme, as on the base, so
   `gh api -X PUT file://x/repos/o/r/actions/secrets/X` still fires.
 
 The rule text in `CODING-STANDARDS.md` and its twin in
@@ -66,9 +77,11 @@ same words. Closes #5863.
   so a file name and a host cannot be told apart. A false block costs an owner
   review; a missed host is the exfiltration the issue is about. The finding text
   says a file name or config key of that shape is held too.
-- **A literal can add a finding but never clears one.** A network command whose
-  target cannot be read still fails closed, even when a package-host or loopback
-  literal is on the same row.
+- **A literal or a non-http URL can add a finding but never clears one.** A
+  network command whose target cannot be read still fails closed, even when a
+  package-host or loopback literal, or a non-http URL on such a host, is on the
+  same row. Only an http(s) URL on a package or loopback host is taken as the
+  call's target, as on the base.
 - **The old rule is gone, not kept as a fallback.** `DEFAULT_BRANCHES` is
   deleted. `null` (no default-branch ref read) means no branch counts as the
   default.
@@ -130,9 +143,11 @@ flowchart LR
   - assigned to a variable;
   - inside escaped quotes.
 
-  `ssh evil.example` fires as a host-only tool. An unreadable target still fails
-  closed. A decoy package-host literal cannot clear a finding, because literals
-  only add findings.
+  `ssh evil.example` fires as a host-only tool. An unreadable target fails
+  closed unless the row also names an http(s) URL on a package or loopback
+  host, which the scan takes as the call's target (unchanged from the base). A
+  decoy package-host literal, or a non-http URL on such a host, cannot clear a
+  finding, because quoted literals and non-http URLs only add findings.
 
   The scan does not read every form a host can take, and the list below is not
   exhaustive. Forms that stay silent at the head include:
@@ -251,6 +266,28 @@ flowchart LR
   this diff (the fixture is now `a.xn--` plus 60 letters, which passes
   `HOST_LABEL` and overflows the `{1,59}` bound. A probe gave 1 finding at 59
   letters and 0 at 60.)
+- **violation** — Loosened fail-closed rule (PR #5941 review): a host read from
+  a newly read non-http scheme could clear a network call whose own target was
+  unreadable, and a skipped `file://` swallowed a URL written directly after it
+  — evidence: `worker/deno/lib/fleet_review_secret_scan.ts:1792` — reason:
+  fixed in this diff (a network call with no URL whose scheme ends in
+  `http`/`https` keeps "no literal host could be read"; `hostsIn` resumes after
+  `file://`; tests added)
+- **violation** — A changed shared helper has no test through its other caller
+  (PR #5941 review): `setsSecretOn` with a non-http secrets URL never reached
+  `quoteRow` — evidence: `worker/deno/lib/fleet_review_secret_scan.ts:1210` —
+  reason: fixed in this diff (two `wss://` and `ftp://` rows added to the
+  credential test, asserting neither the finding nor the posted review carries
+  the literal body)
+- **violation** — Evidence sentence contradicted by the head (PR #5941 review):
+  "An unreadable target still fails closed" — evidence:
+  `docs/archive/pr-summaries/pr-summary-5863.md:133` — reason: fixed in this
+  diff (the Evidence section now states the package-host http(s) URL exception
+  that the base already had)
+- **violation** — A clock-time literal read as an IPv6 host (PR #5941 review)
+  — evidence: `worker/deno/lib/fleet_review_secret_scan.ts:669` — reason: fixed
+  in this diff (`isIpv6` accepts only eight groups, or fewer around one `::`;
+  look-alike tests both ways)
 - **clean** — Never Fail Silently (`defaultBranchRef?.name ?? null` fails
   closed). Replacing a rule deletes the old one (`DEFAULT_BRANCHES` removed). A
   new argument reaches every caller (one production caller, required parameter).
@@ -274,9 +311,15 @@ flowchart LR
     punycode hosts, non-http schemes, module specifiers and config keys;
   - a URL on a shell row that names no command (fires for `evil.example`, silent
     for `registry.npmjs.org`, on a `run:` row and in a `run: |` block);
-  - a non-http secrets URL on a shell row (a `curl -X PUT` or an unlisted
-    program fires; a `curl` GET is silent) and a `gh api` write to a `file://`
-    secrets endpoint (fires, as on the base);
+  - a non-http secrets URL on a shell row (an unlisted program is a secret
+    write; a `curl -X PUT` and a `curl` GET both get the network finding, which
+    quotes the GET row and not the secret-writing one) and a `gh api` write to a
+    `file://` secrets endpoint (fires, as on the base);
+  - from the PR #5941 review: a network call with an unreadable target beside a
+    non-http URL on a package or loopback host fires; a URL directly after
+    `file://` is read; a clock-time literal is silent while `2001:db8::1` fires;
+    a literal secret body sent to a `wss://` or `ftp://` secrets URL reaches
+    neither the finding nor the posted review;
   - one hostile-input case per new pattern.
 - Edited existing expectations: two silent fixtures now read `[main, "main"]`
   instead of `[main, "master"]`.
@@ -286,6 +329,19 @@ flowchart LR
     `Develop`/`develop`/`main` tests cover exact, case-sensitive matching.
 - The `HOST_TLD punycode label` hostile fixture changed so that it reaches the
   pattern it is named for. Its expectation (silent) is unchanged.
+- Edited after the PR #5941 review:
+  - The `IPV6_BRACKETED 120 colons inside brackets` hostile fixture now expects
+    silence. 121 groups is not an IPv6 shape, so the literal is not a host; the
+    fixture still drives the pattern over the long input. A new
+    `IPV6_GROUP 240-digit group before ::1` hostile fixture covers the new group
+    pattern.
+  - The non-http secrets-URL `curl` test (renamed
+    `on a shell row, a command writing a non-http secrets URL is a secret write
+    and a curl GET of it is not`) no longer expects the `curl -X PUT` row to be
+    reported as a secret write, or the `curl` GET row to be silent. `curl` with
+    no http(s) URL now gets the base's network finding; the test asserts that
+    finding on both rows and reads the secret-write verdict from whether the
+    row is quoted. The `./upload.sh` row still expects the secret write.
 - Results on the final head:
   - `./quality.sh < /dev/null` passed on the head before the verifier fixes (the
     worker re-runs it on this head), including deno tests, lint, type check,
@@ -304,4 +360,17 @@ flowchart LR
   - Earlier on this branch, `deno task test:unit` over the 22 test files that
     import the scan, `gate.ts`, the start-up scanner or the exfiltration
     scanner: 562 passed, 0 failed.
+- PR #5941 review fixes. The environment that made them had no Deno, so
+  `fleet_review_secret_scan_test.ts` was run under Bun with a small `Deno.test`
+  and `@std/assert` shim: 149 passed, 0 failed with the fix; with `e52d75e2`'s
+  scan restored, 143 passed and 6 failed (the four tests below and the two
+  IPv6 hostile fixtures). A probe that narrowed `setsSecretOn` to skip `wss://`
+  and `ftp://` failed the credential test and the renamed `curl` test. The other
+  test files that import the scan or the review scripts gave the same results
+  under the shim with and without the fix. Deno lint, type check and fmt were
+  not run there; CI runs them.
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a non-http URL on a package or loopback host never clears a network call whose own target is unreadable (PR #5941 review)"`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a URL written directly after a skipped file:// is still read (PR #5941 review)"`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"a colon-separated literal is an IPv6 host only when it has an IPv6 shape (PR #5941 review)"`
+  - `worker/deno/tests/fleet_review_secret_scan_test.ts::"on a shell row, a command writing a non-http secrets URL is a secret write and a curl GET of it is not"`
 - Not done: no live fleet PR was scanned.
