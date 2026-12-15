@@ -21,7 +21,13 @@
  * Uses Australian English throughout (behaviour, recognised, organisation, etc.).
  */
 
-import { extractAcceptanceCriteria } from "./acceptance_criteria_gate.ts";
+import {
+  ANY_HEADING_RE,
+  CHECKBOX_RE,
+  extractAcceptanceCriteria,
+  LIST_ITEM_RE,
+} from "./acceptance_criteria_gate.ts";
+import type { RoutedIssueAction } from "./issue_routing_filing.ts";
 
 /** How a single acceptance criterion is classified at intake. */
 export type CriterionClass = "executable" | "post_release_evidence";
@@ -161,21 +167,11 @@ export function buildEvidenceSuccessorDraft(
   return { title, body };
 }
 
-// A top-level list item, mirroring the item grammar `extractAcceptanceCriteria`
-// reads (a line with at most one leading space, then a bullet or number).
-const TOP_LEVEL_ITEM_RE = /^\s{0,1}(?:[-*+]|\d+[.)])\s+([^\n]*)/;
-
-// A task-list checkbox, stripped from the criterion text as the reader does.
-const CHECKBOX_PREFIX_RE = /^\[[ xX~]?\]\s*/;
-
-// A markdown heading ends a list item's section.
-const HEADING_LINE_RE = /^\s{0,3}#{1,6}\s+/;
-
 /** Whether a line continues the list item above it (indented or not, non-blank). */
 function isContinuationLine(line: string): boolean {
   return line.trim() !== "" &&
-    !TOP_LEVEL_ITEM_RE.test(line) &&
-    !HEADING_LINE_RE.test(line);
+    !LIST_ITEM_RE.test(line) &&
+    !ANY_HEADING_RE.test(line);
 }
 
 /**
@@ -186,13 +182,13 @@ function readListItem(
   lines: readonly string[],
   start: number,
 ): { text: string; end: number } {
-  const parts = [TOP_LEVEL_ITEM_RE.exec(lines[start]!)![1]!.trim()];
+  const parts = [LIST_ITEM_RE.exec(lines[start]!)![1]!.trim()];
   let end = start + 1;
   while (end < lines.length && isContinuationLine(lines[end]!)) {
     parts.push(lines[end]!.trim());
     end++;
   }
-  const text = parts.join(" ").replace(CHECKBOX_PREFIX_RE, "").trim();
+  const text = parts.join(" ").replace(CHECKBOX_RE, "").trim();
   return { text, end };
 }
 
@@ -224,7 +220,7 @@ export function splitCriteriaFromBody(
   const pending = [...evidence];
   const kept: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    if (!TOP_LEVEL_ITEM_RE.test(lines[i]!)) {
+    if (!LIST_ITEM_RE.test(lines[i]!)) {
       kept.push(lines[i]!);
       continue;
     }
@@ -239,7 +235,7 @@ export function splitCriteriaFromBody(
   }
   if (pending.length > 0) return null;
 
-  const remaining = kept.join("\n").replace(/\s+$/, "");
+  const remaining = kept.join("\n").trimEnd();
   const note = [
     `## Post-release verification (split out to #${successorNumber})`,
     "",
@@ -263,14 +259,13 @@ export interface MixedVerificationIntakeDeps {
   /** File the successor (or reuse an existing one) and report what happened. */
   fileSuccessor(
     draft: { title: string; body: string },
-  ): Promise<{ action: string; number: number | null }>;
+  ): Promise<{ action: RoutedIssueAction; number: number | null }>;
   /** Replace the parent issue's body. */
   editIssueBody(body: string): Promise<void>;
 }
 
 /** The issue the intake runs on. */
 export interface MixedVerificationIntakeInput {
-  repo: string;
   issueNumber: number;
   issueTitle: string;
   issueBody: string;
@@ -279,7 +274,7 @@ export interface MixedVerificationIntakeInput {
 /** What the intake did. `rejected` always carries the error or refusal text. */
 export type MixedVerificationIntakeOutcome =
   | { kind: "admitted" }
-  | { kind: "split"; successor: number; action: "created" | "reused" }
+  | { kind: "split"; successor: number; action: RoutedIssueAction }
   | { kind: "rejected"; cause: string };
 
 /**

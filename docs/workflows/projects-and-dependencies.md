@@ -337,16 +337,18 @@ check of that code is a separate linked **evidence issue** (Issue #5971):
 **Intake split.** The clarity phase splits a mixed issue before it is
 implemented (`worker/deno/lib/mixed_verification_intake.ts`, wired in
 `worker/deno/lib/phases/clarity_assessment_phase.ts`). When an issue's
-`## Acceptance Criteria` list mixes code criteria with post-release verification
-criteria, the worker files a verification issue, or reuses one with the same
-title through `fileRoutedIssue`. That issue carries no reserved label and no
-milestone. The worker moves those criteria into a
+acceptance-criteria list (the same list the closure gate reads) mixes code
+criteria with post-release verification criteria, the worker files a
+verification issue, or reuses one with the same title through
+`fileRoutedIssue`. That issue carries no reserved label and no milestone. The
+worker moves those criteria into a
 `## Post-release verification (split out to #M)` section, preserved and marked
 not verified, releases the claim, and implements the code-only issue on the next
 cycle. An issue with no acceptance-criteria list, or whose criteria are all code
-or all verification, is not split. If filing or the body edit fails, the issue is
-not admitted that cycle and the cause is logged as an error. A PR whose mixed
-acceptance was missed at intake takes the incremental split path in #5892.
+or all verification, is not split. If filing or the body edit fails, the run
+fails with a `mixed_verification_rejected` reason naming the cause, and the next
+claim tries again. Not yet: #5892 will add the incremental split path for a PR
+whose mixed acceptance was missed at intake; until it lands, no such path exists.
 
 ### 🏷️ Workflow labels
 

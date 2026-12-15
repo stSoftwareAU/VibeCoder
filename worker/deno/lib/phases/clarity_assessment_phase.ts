@@ -32,6 +32,8 @@ import {
   type MixedVerificationIntakeDeps,
   runMixedVerificationIntake,
 } from "../mixed_verification_intake.ts";
+import type { GhCommandFn } from "../issue_routing_github.ts";
+import { classifyRunFailure } from "../run_outcome_classifier.ts";
 
 /**
  * Release the worker's claim on an issue so a different priority handler
@@ -68,9 +70,10 @@ async function releaseClaimForRouting(
  * label) and no milestone. `issue_routing_filing.ts` is loaded lazily, as
  * `github.ts` does, to keep the module cycle out of the static import graph.
  */
-function productionIntakeDeps(
+export function buildProductionIntakeDeps(
   ctx: IssueContext,
   deps: WorkerDeps,
+  ghCommandFn?: GhCommandFn,
 ): MixedVerificationIntakeDeps {
   const { repo, issueNumber, config } = ctx;
   const logger = deps.logger;
@@ -95,6 +98,7 @@ function productionIntakeDeps(
               `post-release verification split from #${issueNumber} at intake (Issue #5971)`,
           },
           logger,
+          ghCommandFn,
         },
       );
       return { action: filed.action, number: filed.number };
@@ -110,7 +114,10 @@ export async function workOnIssueClarityPhase(
   ctx: IssueContext,
   state: PhaseState,
   deps: WorkerDeps,
-  intakeDeps: MixedVerificationIntakeDeps = productionIntakeDeps(ctx, deps),
+  intakeDeps: MixedVerificationIntakeDeps = buildProductionIntakeDeps(
+    ctx,
+    deps,
+  ),
 ): Promise<PhaseResult> {
   const {
     repo,
@@ -176,7 +183,7 @@ export async function workOnIssueClarityPhase(
   // the next cycle re-reads the body and implements the code part. Runs before
   // the documentation bypass, so documentation issues are checked too.
   const intake = await runMixedVerificationIntake(
-    { repo, issueNumber, issueTitle, issueBody },
+    { issueNumber, issueTitle, issueBody },
     intakeDeps,
   );
   if (intake.kind === "split") {
@@ -204,10 +211,12 @@ export async function workOnIssueClarityPhase(
       cause: intake.cause,
     });
     await releaseClaimForRouting(ctx, deps, "mixed_verification_rejected");
+    const reason = `mixed_verification_rejected: ${intake.cause}`;
     return {
-      category: "unknown",
-      status: "early_exit",
-      reason: `mixed_verification_rejected: ${intake.cause}`,
+      status: "failure",
+      category: "internal_error",
+      reason,
+      classification: classifyRunFailure("internal_error", reason, true),
     };
   }
 

@@ -12,6 +12,8 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { extractAcceptanceCriteria } from "../lib/acceptance_criteria_gate.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
+import { extractDependencyReferences } from "../lib/issue_dependencies.ts";
+import type { RoutedIssueAction } from "../lib/issue_routing_filing.ts";
 import {
   assessMixedVerification,
   buildEvidenceSuccessorDraft,
@@ -44,7 +46,7 @@ const CHATGPT_EVIDENCE =
 
 /** A fake intake dependency that records every call. */
 function fakeIntakeDeps(
-  fileResult: { action: string; number: number | null } | Error,
+  fileResult: { action: RoutedIssueAction; number: number | null } | Error,
 ): {
   deps: MixedVerificationIntakeDeps;
   drafts: Array<{ title: string; body: string }>;
@@ -68,7 +70,6 @@ function fakeIntakeDeps(
 
 function intakeInput(issueBody: string): MixedVerificationIntakeInput {
   return {
-    repo: "stSoftwareAU/VibeCoder",
     issueNumber: 5800,
     issueTitle: "Show the margin column",
     issueBody,
@@ -477,7 +478,7 @@ function makePhaseState(): PhaseState {
 
 async function runPhase(
   issueBody: string,
-  fileResult: { action: string; number: number | null } | Error,
+  fileResult: { action: RoutedIssueAction; number: number | null } | Error,
 ): Promise<PhaseRun> {
   const unassigns: PhaseRun["unassigns"] = [];
   const client = {
@@ -538,15 +539,71 @@ Deno.test("workOnIssueClarityPhase - pure code issue continues without filing", 
   assertEquals(run.unassigns.length, 0);
 });
 
-Deno.test("workOnIssueClarityPhase - rejected intake exits early with the cause", async () => {
+Deno.test("workOnIssueClarityPhase - rejected intake fails the run with the cause", async () => {
   const run = await runPhase(RUST_PWA_BODY, new Error("gh: HTTP 502"));
-  assertEquals(run.result.status, "early_exit");
-  if (run.result.status !== "early_exit") return;
+  assertEquals(run.result.status, "failure");
+  if (run.result.status !== "failure") return;
+  assertEquals(run.result.category, "internal_error");
   assert(
     run.result.reason.startsWith("mixed_verification_rejected"),
     `reason was: ${run.result.reason}`,
   );
   assertStringIncludes(run.result.reason, "HTTP 502");
+  assert(run.result.classification !== undefined);
   assertEquals(run.unassigns.length, 1);
   assertEquals(run.editedBodies.length, 0);
+});
+
+Deno.test("runMixedVerificationIntake - created successor with no number is rejected", async () => {
+  const fake = fakeIntakeDeps({ action: "created", number: null });
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(RUST_PWA_BODY),
+    fake.deps,
+  );
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind !== "rejected") return;
+  assertStringIncludes(outcome.cause, "created with number none");
+  assertEquals(fake.editedBodies.length, 0);
+});
+
+Deno.test("runMixedVerificationIntake - failed parent edit is rejected with the error text", async () => {
+  const outcome = await runMixedVerificationIntake(intakeInput(RUST_PWA_BODY), {
+    fileSuccessor: () => Promise.resolve({ action: "created", number: 77 }),
+    editIssueBody: () => Promise.reject(new Error("gh: HTTP 403 edit")),
+  });
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind !== "rejected") return;
+  assertStringIncludes(outcome.cause, "HTTP 403");
+});
+
+Deno.test("runMixedVerificationIntake - evidence bullet also under an earlier Summary heading is rejected", async () => {
+  const body = [
+    "## Summary",
+    "- Owner confirms the margin figure on the live IBKR account after deployment",
+    "",
+    "## Acceptance Criteria",
+    "- Unit tests cover the order-size calculation",
+    "- PWA shows the new margin column",
+    "- Owner confirms the margin figure on the live IBKR account after deployment",
+  ].join("\n");
+  const fake = fakeIntakeDeps({ action: "created", number: 77 });
+  const outcome = await runMixedVerificationIntake(intakeInput(body), fake.deps);
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind !== "rejected") return;
+  assertStringIncludes(outcome.cause, "could not move");
+  assertEquals(fake.editedBodies.length, 0);
+});
+
+Deno.test("runMixedVerificationIntake - split body declares no dependency on the successor", async () => {
+  const fake = fakeIntakeDeps({ action: "created", number: 77 });
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(RUST_PWA_BODY),
+    fake.deps,
+  );
+  assertEquals(outcome.kind, "split");
+  const split = fake.editedBodies[0]!;
+  assert(!extractDependencyReferences(split).includes(77));
+  const draft = fake.drafts[0]!;
+  assertEquals(extractDependencyReferences(draft.body), []);
+  assertEquals(extractDeploymentPrerequisites(draft.body), [5800]);
 });
