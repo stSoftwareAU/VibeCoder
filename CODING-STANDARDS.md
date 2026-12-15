@@ -2070,12 +2070,16 @@ does not depend on the agent noticing:
     literal that is an argument of a function call (it sits inside the call's
     parentheses, for example `FTP('evil.example')` or
     `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
-    argument such as `grep "foo.bar"` is not a call). Each row is read on its
-    own, so the literal must sit on the same row as the call's opening
-    parenthesis. The scan misses three forms: a literal on a later row of a
-    multi-line call, a host held in a variable, and a host-only tool outside
-    the network command list (`NETWORK_COMMANDS`), such as
-    `ssh evil.example`, given a bare host. The quoted literal's whole
+    argument such as `grep "foo.bar"` is not a call). A literal counts when it
+    is an argument of a call opened on its own row or on an earlier code row of
+    the same hunk: a comment or blank row carries the open call, and a non-code
+    row such as a metadata key (`name:`) ends it. A literal also counts when it
+    is assigned to a variable (`h = 'evil.example'`); a comparison (`==`, `!=`,
+    `<=` or `>=`) is not an assignment. The host-only tools `ssh`, `scp`,
+    `sftp`, `ftp`, `telnet`, `socat`, `dig` and `nslookup` are network commands
+    too, so one given a bare host fails closed. Not read: a call opened above
+    the diff hunk's visible rows, or a host built at run time (concatenated,
+    read from a file, or an `env:` value). The quoted literal's whole
     content must be a host name, a bare or bracketed IPv6 address
     (`[2001:db8::1]:443`) or an IPv4 address, with an optional port and one
     optional trailing dot. A literal whose last label is one of a fixed list of

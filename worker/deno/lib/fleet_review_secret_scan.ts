@@ -19,9 +19,13 @@
  *     host is the authority of a URL under any scheme except `file://`, or a
  *     quoted host-name, bare or bracketed IPv6 (`[2001:db8::1]:443`) or IPv4
  *     literal that is an argument of a
- *     function call (`hostLiteralsIn`: a quoted literal counts only inside a
- *     call's parentheses, so `FTP('evil.example')` is read but `dotnet test
- *     "MyApp.Tests"` is not; a literal whose last label is one of a fixed list
+ *     function call or the value of an assignment (`hostLiteralsIn`: a quoted
+ *     literal counts inside a call's parentheses, so `FTP('evil.example')` is
+ *     read but `dotnet test "MyApp.Tests"` is not; a call opened on an earlier
+ *     code row of the same hunk counts too (`openCallsAtRowStarts`); a literal
+ *     after `=` in an assignment (`h = 'evil.example'`) counts, but not after
+ *     `==`, `!=`, `<=` or `>=`; a literal whose last label is one of a fixed
+ *     list
  *     of file extensions (`FILE_EXTENSIONS`: `.json`, `.yaml`, `.html` and
  *     others, each three or more letters), such as `"deno.json"`, is a file
  *     name, while any other last label, including an unlisted extension such
@@ -45,7 +49,9 @@
  *     no opener visible (the hunk starts mid-block) it is, so the scan fails
  *     closed. The command words are
  *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
- *     `nc`, `ncat` and `netcat`, recognised only as the command word of a
+ *     `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`,
+ *     `dig` and `nslookup` (the last eight take a bare host, which is not read,
+ *     so they fail closed), recognised only as the command word of a
  *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
  *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
  *     `do`, `else`, `command`, `nohup`, `env`, and the shells `bash`, `sh`,
@@ -305,6 +311,14 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "nc",
   "ncat",
   "netcat",
+  "ssh",
+  "scp",
+  "sftp",
+  "ftp",
+  "telnet",
+  "socat",
+  "dig",
+  "nslookup",
 ]);
 /** Shell commands that only print: a URL named on a row of these is not a call. */
 const ECHO_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
@@ -658,12 +672,19 @@ const CALL_NAME_CHAR = /[A-Za-z0-9_]/;
  * For each index of a row, whether it lies inside at least one open call
  * parenthesis: a `(` directly preceded by a word character. Quotes are ignored
  * here, because interpreter code sits inside a shell-quoted string. A `)`
- * closes the innermost open parenthesis, call or not. One pass over the row.
+ * closes the innermost open parenthesis, call or not. `openCalls` is the number
+ * of call parentheses already open where the row starts (opened on an earlier
+ * code row of the hunk); a `)` closes each one like a call opened on this row.
+ * Returns the flags and the number of call parentheses still open at the row's
+ * end. One pass over the row.
  */
-function insideCallAt(text: string): boolean[] {
+function insideCallAt(
+  text: string,
+  openCalls = 0,
+): { inside: boolean[]; openAtEnd: number } {
   const out = new Array<boolean>(text.length);
-  const open: boolean[] = [];
-  let calls = 0;
+  const open: boolean[] = new Array<boolean>(openCalls).fill(true);
+  let calls = openCalls;
   for (let i = 0; i < text.length; i++) {
     out[i] = calls > 0;
     const ch = text.charAt(i);
@@ -675,7 +696,7 @@ function insideCallAt(text: string): boolean[] {
       if (open.pop()) calls--;
     }
   }
-  return out;
+  return { inside: out, openAtEnd: calls };
 }
 
 /** Calls whose first literal argument is a module specifier, not a host. */
@@ -704,26 +725,46 @@ function moduleSpecifierAt(text: string, quote: number): boolean {
   return MODULE_CALLS.has(text.slice(start, open));
 }
 
+/** The characters that, before a `=`, make it a comparison (`==` and the rest). */
+const COMPARISON_LEAD: ReadonlySet<string> = new Set(["=", "!", "<", ">"]);
+
+/**
+ * Whether the quote at `quote` opens the value of an assignment: the nearest
+ * non-blank character before it is `=`, and the character before that `=` is
+ * not `=`, `!`, `<` or `>`. Blanks are walked back over, so each run of blanks
+ * is walked once and the scan stays linear.
+ */
+function assignedAt(text: string, quote: number): boolean {
+  let eq = quote - 1;
+  while (eq >= 0 && text.charAt(eq) === " ") eq--;
+  if (text.charAt(eq) !== "=") return false;
+  return !COMPARISON_LEAD.has(text.charAt(eq - 1));
+}
+
 /**
  * The hosts a row names as quoted literals (`"…"`, `'…'` or backtick) that are
- * arguments of a function call: the opening quote lies inside a call's
- * parentheses, so `FTP('evil.example')` and a tuple inside a call count, while
- * `$(…)`, a bare `( … )` group and `dotnet test "MyApp.Tests"` do not. The
- * first literal of `require(`, `import(`, `__import__(` or
- * `importlib.import_module(` is a module specifier, not read. Each quote opens
+ * arguments of a function call or the values of an assignment (`assignedAt`).
+ * A call argument's opening quote lies inside a call's parentheses, where
+ * `openCalls` of them were already open at the row's start, so
+ * `FTP('evil.example')` and a tuple inside a call count, while `$(…)`, a bare
+ * `( … )` group and `dotnet test "MyApp.Tests"` do not. The first literal of
+ * `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
+ * module specifier, not read (the exception applies to calls only). Each quote
+ * opens
  * a literal that runs to the next quote of the same kind, so a host quoted
  * inside another literal (`"… ('evil.example') …"`) is read too. An unclosed
  * quote, or a literal over MAX_HOST_LITERAL characters, is skipped. One
  * pre-pass for the calls, then one index walk; each literal's span is visited
  * once per quote kind. A literal never clears a finding (see `scanWorkflowHunk`).
  */
-function hostLiteralsIn(text: string): string[] {
-  const inCall = insideCallAt(text);
+function hostLiteralsIn(text: string, openCalls = 0): string[] {
+  const { inside } = insideCallAt(text, openCalls);
   const out: string[] = [];
   for (let i = 0; i < text.length; i++) {
     const quote = text.charAt(i);
     if (quote !== '"' && quote !== "'" && quote !== "`") continue;
-    if (!inCall[i] || moduleSpecifierAt(text, i)) continue;
+    const argument = inside[i] && !moduleSpecifierAt(text, i);
+    if (!argument && !assignedAt(text, i)) continue;
     const close = text.indexOf(quote, i + 1);
     if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
     const host = hostOfLiteral(text.slice(i + 1, close).toLowerCase());
@@ -1552,6 +1593,41 @@ function uploadFindings(
   }
 }
 
+/**
+ * The most call parentheses carried from one row into the next. The carried
+ * count is copied into each row's call stack, so the cap keeps the cost of a
+ * row bounded; past it a literal on a later row can go unread.
+ */
+const MAX_CARRIED_CALLS = 64;
+
+/**
+ * For each code row of a hunk (by line), the call parentheses still open where
+ * the row starts, carried from the code rows above it. A blank or comment row
+ * (`#` or `//`) leaves the count as it is; a row that is not shell code
+ * (`shellBodyOf` is null, such as a `name:` value) resets it to 0. Each row's
+ * count is read over its own text, as `hostLiteralsIn` reads it.
+ */
+function openCallsAtRowStarts(
+  rows: Row[],
+  keylessShell: Map<number, boolean>,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  let open = 0;
+  for (const row of rows) {
+    const trimmed = row.text.trim();
+    if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("//")) {
+      continue;
+    }
+    if (shellBodyOf(row.text, keylessShell.get(row.line) ?? true) === null) {
+      open = 0;
+      continue;
+    }
+    out.set(row.line, open);
+    open = Math.min(insideCallAt(row.text, open).openAtEnd, MAX_CARRIED_CALLS);
+  }
+  return out;
+}
+
 function scanWorkflowHunk(
   file: string,
   hunks: Hunk[],
@@ -1572,6 +1648,7 @@ function scanWorkflowHunk(
   for (const hunk of hunks) {
     const rows = newSideRows(hunk);
     const keylessShell = keylessShellRows(rows);
+    const openCalls = openCallsAtRowStarts(rows, keylessShell);
     const added = rows.filter((r) => r.added);
     for (const row of added) {
       if (moved(row)) continue;
@@ -1592,7 +1669,8 @@ function scanWorkflowHunk(
       const urlHosts = hostsIn(row.text);
       // A quoted literal only adds a finding: it never clears the URL hosts'
       // verdict, and a literal that is not a package host names itself.
-      const literalBad = hostLiteralsIn(row.text).find((h) => !allowedHost(h));
+      const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)
+        .find((h) => !allowedHost(h));
       // A host counts only on shell or script code, and not on a row whose
       // every command is `echo` or `printf` (it prints the host, it calls none).
       const keyless = keylessShell.get(row.line) ?? true;
