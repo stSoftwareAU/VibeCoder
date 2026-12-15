@@ -109,6 +109,10 @@ function scriptGh(
     if (key.includes("issue close")) return Promise.resolve("");
 
     // --- arming path ---------------------------------------------------
+    // Issue #5693: the strictness read — a strict base keeps native --auto.
+    if (key.includes("strict_required_status_checks_policy")) {
+      return Promise.resolve(baseProtected ? "true" : "");
+    }
     if (key.includes("/rules/branches/")) {
       return Promise.resolve(baseProtected ? "required_status_checks" : "");
     }

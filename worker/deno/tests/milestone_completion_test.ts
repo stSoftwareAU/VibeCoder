@@ -6426,6 +6426,10 @@ function scriptDeadlockGh(
       return Promise.resolve(`https://github.com/${DEADLOCK_REPO}/pull/501`);
     }
     // Arming path (Issue #4375 base protection, then `pr merge --auto`).
+    // Issue #5693: the strictness read — a strict base keeps native --auto.
+    if (key.includes("strict_required_status_checks_policy")) {
+      return Promise.resolve("true");
+    }
     if (key.includes("/rules/branches/")) {
       return Promise.resolve("required_status_checks");
     }
@@ -6740,6 +6744,10 @@ Deno.test("milestone deadlock rollup - the final rollup still fires after a merg
       return Promise.resolve(`https://github.com/owner/repo/pull/501`);
     }
     if (key.includes("issue close")) return Promise.resolve("");
+    // Issue #5693: the strictness read — a strict base keeps native --auto.
+    if (key.includes("strict_required_status_checks_policy")) {
+      return Promise.resolve("true");
+    }
     if (key.includes("/rules/branches/")) {
       return Promise.resolve("required_status_checks");
     }
