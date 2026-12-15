@@ -694,14 +694,6 @@ Deno.test("issue_filter - filterAndSort drops work-on+backtesting (Issue #5946)"
   assertEquals(result.length, 0);
 });
 
-Deno.test("issue_filter - filterAndSort drops the Backtesting case variant (Issue #5946)", () => {
-  const result = filterAndSort(
-    [makeIssue({ number: 4, labels: ["top-priority", "Backtesting"] })],
-    defaultFilterLabels,
-  );
-  assertEquals(result.length, 0);
-});
-
 Deno.test("issue_filter - refusedLabelNames includes backtesting (Issue #5946)", () => {
   assertEquals(refusedLabelNames(defaultFilterLabels), [
     "needs-revision",
@@ -713,7 +705,7 @@ Deno.test("issue_filter - refusedLabelNames includes backtesting (Issue #5946)",
   ]);
 });
 
-Deno.test("issue_filter - isBacktestingRouted ignores look-alikes and trims (Issue #5946)", () => {
+Deno.test("issue_filter - isBacktestingRouted ignores look-alikes and matches by exact name (Issue #5946)", () => {
   assertEquals(isBacktestingRouted(["top-priority", "backtest-notes"]), false);
-  assertEquals(isBacktestingRouted([" backtesting "]), true);
+  assertEquals(isBacktestingRouted(["top-priority", "backtesting"]), true);
 });

@@ -72,7 +72,7 @@ The label priority order is therefore: `top-priority` > `work-on` > `low-priorit
 > [!NOTE]
 > **`backtesting` is routing, not a tier (Issue #5946).** The hardwired `backtesting` label routes empirical research, reconstructed score history and private-data validation to the dedicated backtesting fleet; code-only tasks use `work-on`.
 >
-> - Discovery refuses it (case-insensitively) at every tier: `top-priority`, the milestone close-out band, `work-on`, the self-scheduled diagnostic tier, `low-priority`, `idle-task` and the custom PR-producing labels. The milestone deadlock scan reads the same list, and the operational label routes (`findIssuesByLabel`) skip it too.
+> - Discovery refuses it at every tier: `top-priority`, the milestone close-out band, `work-on`, the self-scheduled diagnostic tier, `low-priority`, `idle-task` and the custom PR-producing labels. The milestone deadlock scan reads the same list, and the operational label routes (`findIssuesByLabel`) skip it too.
 > - Dependency-chain promotion never promotes a `backtesting` issue; it reports the chain root as unworkable ("labelled `backtesting`, so it belongs to the backtesting fleet").
 > - The claim-time live label re-check refuses a claim on an issue carrying it (default blocking labels are `needs-human` and `backtesting`).
 > - An issue carrying both `work-on` and `backtesting` is treated conservatively as backtesting: excluded, with scan skip reason `backtesting-routed`.
@@ -490,7 +490,8 @@ Alongside the per-candidate filters above there is one **per-repo** gate. A repo
 
 The `low-priority` → `idle-task` gate follows the same idea (Issue #2751). [`collect_low_priority_candidates.ts`](../../worker/deno/lib/collect_low_priority_candidates.ts) reports `hasSuppressingLowPriority` from the raw open list — taken before `cleanStaleLabels` and the per-issue skips — counting only issues **not waiting on a human**. A `low-priority` issue is waiting on a human, and so leaves the repo's `idle-task` issues selectable, when it carries any of:
 
-- a handoff label — `refine-issue`, `planning`, `question`, `needs-revision` or `needs-human` (the configured names), or
+- a handoff label — `refine-issue`, `planning`, `question`, `needs-revision` or `needs-human` (the configured names),
+- the hardwired `backtesting` routing label (Issue #5946), or
 - an assignee outside the fleet-identity set (`resolveFleetMaintenanceAuthorSet`), i.e. a human has taken it.
 
 A leftover `failed` label alone does not count as waiting on a human and still suppresses idle tasks; stale-label cleanup runs after this census.

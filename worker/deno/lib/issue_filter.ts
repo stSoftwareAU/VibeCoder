@@ -321,11 +321,12 @@ export function isIssueFleetAssigned(
   );
 }
 
-/** True when an issue is routed to the backtesting fleet (Issue #5946). */
+/**
+ * True when an issue is routed to the backtesting fleet (Issue #5946); matches
+ * by exact name like every other refused label.
+ */
 export function isBacktestingRouted(labels: readonly string[]): boolean {
-  return labels.some((l) =>
-    l.trim().toLowerCase() === LABEL_DEFAULTS.backtestingLabel
-  );
+  return labels.includes(LABEL_DEFAULTS.backtestingLabel);
 }
 
 /**
@@ -355,9 +356,9 @@ export function refusedLabelNames(labels: FilterLabels): string[] {
  *
  * Filters out:
  * - Issues with assignees (in multi-worker setups)
- * - Issues with any blocking label (needs-human, planning, etc.) — never
- *   `failed`, which no longer parks an issue (Issue #4158)
- * - Issues routed to the backtesting fleet, case-insensitively (Issue #5946)
+ * - Issues with any blocking label (needs-human, planning, backtesting, etc.)
+ *   — never `failed`, which no longer parks an issue (Issue #4158). The
+ *   backtesting label (Issue #5946) is in the blocking set.
  *
  * Sorts by createdAt ascending (oldest first).
  *
@@ -375,7 +376,6 @@ export function filterAndSort(
     .filter((issue) => {
       if (issue.assignees.length > 0) return false;
       if (issue.labels.some((l) => blockingLabels.has(l))) return false;
-      if (isBacktestingRouted(issue.labels)) return false;
       // Issue #1134: skip milestone tracking issues
       if (isMilestoneTrackingIssue(issue)) return false;
       return true;

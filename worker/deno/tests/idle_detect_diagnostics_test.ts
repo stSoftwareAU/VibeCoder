@@ -1874,7 +1874,6 @@ Deno.test("classifyIssues - agrees with filterAndSort on backtesting-routed issu
   const fixtures = [
     { number: 1, labels: ["top-priority", "backtesting"] },
     { number: 2, labels: ["top-priority"] },
-    { number: 3, labels: ["top-priority", "Backtesting"] },
   ];
   const verdicts = classifyIssues(
     fixtures.map((f) => ({ ...f, assignees: [], milestone: "" })),
@@ -1883,8 +1882,6 @@ Deno.test("classifyIssues - agrees with filterAndSort on backtesting-routed issu
   assertEquals(verdicts[0]!.claimable, false);
   assertEquals(verdicts[0]!.excludedBy, "blocking_label");
   assertEquals(verdicts[1]!.claimable, true);
-  assertEquals(verdicts[2]!.claimable, false);
-  assertEquals(verdicts[2]!.excludedBy, "blocking_label");
 
   const selected = filterAndSort(
     fixtures.map((f) => ({

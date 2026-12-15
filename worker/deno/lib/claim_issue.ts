@@ -162,11 +162,11 @@ export interface ClaimOptions {
    * processors claim exactly the labels that set excludes — `question`,
    * `planning`, `refine-issue`, `needs-revision`, `grill-me`, `quorum` are
    * each some processor's pickup signal, and blocking them here would stop
-   * every one of those phases. `needs-human` is the one label no processor
-   * ever claims on; all eight only ever *apply* it. `backtesting` is likewise
-   * no processor's pickup signal: it routes the issue to the backtesting fleet,
-   * so the generic fleet refuses to claim it even if the label lands after the
-   * scan (Issue #5946).
+   * every one of those phases. `needs-human` and `backtesting` are the
+   * labels no processor claims on: all eight processors only ever *apply*
+   * `needs-human`, and `backtesting` routes the issue to the backtesting
+   * fleet, so the generic fleet refuses to claim it even if the label lands
+   * after the scan (Issue #5946).
    */
   blockingLabels?: readonly string[];
   /**

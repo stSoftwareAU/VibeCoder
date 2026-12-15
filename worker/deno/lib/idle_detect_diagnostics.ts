@@ -24,7 +24,8 @@
  *   1. Carries at least one approved-work label
  *      (`top-priority`, `work-on`, `low-priority`, `idle-task`).
  *   2. Carries no blocking label (`failed`, `needs-revision`,
- *      `refine-issue`, `planning`, `question`, `needs-human`).
+ *      `refine-issue`, `planning`, `question`, `needs-human`,
+ *      `backtesting`).
  *   3. Has no assignees (`filterByAssignee` in `issue_filter.ts`).
  *   3a. Its priority label was added by a trusted author (Issue #4212).
  *      Issues named by `untrustedLabelIssues` are excluded as
@@ -110,7 +111,6 @@ import {
 import {
   DEFAULT_STREAM_SHARING_TIERS,
   type FilterableIssue,
-  isBacktestingRouted,
   isMilestoneOccupied,
   isMilestoneTrackingIssue,
   isStreamSharingTier,
@@ -743,10 +743,7 @@ export function classifyIssues(
       });
       continue;
     }
-    if (
-      issue.labels.some((l) => blockingSet.has(l)) ||
-      isBacktestingRouted(issue.labels)
-    ) {
+    if (issue.labels.some((l) => blockingSet.has(l))) {
       result.push({
         number: issue.number,
         claimable: false,

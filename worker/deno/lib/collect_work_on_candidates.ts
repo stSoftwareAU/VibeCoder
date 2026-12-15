@@ -106,7 +106,7 @@ export interface WorkOnCollectionResult {
    * milestone-tracking trackers (the proven `private-repo-12` field case),
    * issues assigned to anyone, and issues carrying a blocking label
    * (failed, needs-human, needs-revision, refine-issue, planning,
-   * question) — are work the worker can never action this cycle, so they
+   * question, backtesting) — are work the worker can never action this cycle, so they
    * must NOT suppress the backlog. Counting them froze whole repos: the
    * entire low-priority backlog stayed suppressed behind work-on issues
    * the worker permanently skips.
@@ -374,9 +374,6 @@ export async function collectWorkOnCandidates(
     if (filteredNumbers.has(issue.number)) continue;
     if (issue.assignees.length > 0) continue;
     if (issue.labels.some((l) => blockingLabelSet.has(l))) continue;
-    // Issue #5946: a backtesting-routed tracker keeps its `work-on` label —
-    // routing is non-destructive, the backtesting fleet owns the issue.
-    if (isBacktestingRouted(issue.labels)) continue;
     if (!isMilestoneTrackingIssue(issue)) continue;
     try {
       await ghFn([
@@ -794,7 +791,8 @@ export async function collectWorkOnCandidates(
   // `filterAndSort` drops every work-on issue the worker can never action this
   // cycle — milestone-tracking trackers (the proven `private-repo-12` field
   // case), issues assigned to anyone, and issues carrying a blocking label
-  // (failed, needs-human, needs-revision, refine-issue, planning, question).
+  // (failed, needs-human, needs-revision, refine-issue, planning, question,
+  // backtesting).
   // A repo whose only work-on issues fall into those categories would
   // otherwise deadlock its entire low-priority/idle-task backlog behind work
   // the worker permanently skips. They never reach `suppressingCount`.

@@ -63,36 +63,44 @@ async function run(specs: Spec[]) {
     }
     return Promise.resolve("[]");
   };
-  const config = {
-    ...buildDefaultWorkerConfig(),
-    fleetPrSlots: 1,
-    repos: ["owner/repo"],
-    allowedAuthors: ["alice"],
-    shuffleRepos: false,
-    workDir: Deno.makeTempDirSync({ prefix: "work-on-backtesting-workdir-" }),
-  };
-  const cache = new IssueCache(
-    Deno.makeTempDirSync({ prefix: "work-on-backtesting-cache-" }),
-    600,
-  );
-  const result = await collectWorkOnCandidates(
-    "owner/repo",
-    config,
-    {
-      githubUser: "bot",
-      ghCommandFn: gh,
-      cache,
-      diagnostics: createDiagnostics({
-        enabled: true,
-        write: (l) => lines.push(l),
-      }),
-    },
-    [],
-    [],
-    createIssueFetcher(gh),
-    [],
-  );
-  return { result, removed, lines };
+  const workDir = Deno.makeTempDirSync({
+    prefix: "work-on-backtesting-workdir-",
+  });
+  const cacheDir = Deno.makeTempDirSync({
+    prefix: "work-on-backtesting-cache-",
+  });
+  try {
+    const config = {
+      ...buildDefaultWorkerConfig(),
+      fleetPrSlots: 1,
+      repos: ["owner/repo"],
+      allowedAuthors: ["alice"],
+      shuffleRepos: false,
+      workDir,
+    };
+    const cache = new IssueCache(cacheDir, 600);
+    const result = await collectWorkOnCandidates(
+      "owner/repo",
+      config,
+      {
+        githubUser: "bot",
+        ghCommandFn: gh,
+        cache,
+        diagnostics: createDiagnostics({
+          enabled: true,
+          write: (l) => lines.push(l),
+        }),
+      },
+      [],
+      [],
+      createIssueFetcher(gh),
+      [],
+    );
+    return { result, removed, lines };
+  } finally {
+    Deno.removeSync(workDir, { recursive: true });
+    Deno.removeSync(cacheDir, { recursive: true });
+  }
 }
 
 Deno.test(

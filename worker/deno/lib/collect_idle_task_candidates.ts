@@ -42,6 +42,7 @@ import type { FilterableIssue } from "./issue_filter.ts";
 import {
   cleanStaleLabels,
   filterAndSort,
+  isBacktestingRouted,
   isMilestoneOccupied,
 } from "./issue_filter.ts";
 import {
@@ -239,13 +240,29 @@ export async function collectIdleTaskCandidates(
     for (const issue of issues) {
       if (!filteredNumbers.has(issue.number)) {
         diag.logIssueConsidered(repo, issue.number, issue.title);
-        const reason = issue.labels.includes(config.needsHumanLabel)
-          ? "needs-human"
-          : "filtered-out";
-        const detail = reason === "needs-human"
-          ? config.needsHumanLabel
-          : "filterAndSort";
-        diag.logIssueSkipped(repo, issue.number, reason, detail);
+        if (issue.labels.includes(config.needsHumanLabel)) {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "needs-human",
+            config.needsHumanLabel,
+          );
+        } else if (isBacktestingRouted(issue.labels)) {
+          // Issue #5946: routed to the backtesting fleet.
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "backtesting-routed",
+            "carries backtesting with idle-task; routed to the backtesting fleet (Issue #5946)",
+          );
+        } else {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "filtered-out",
+            "filterAndSort",
+          );
+        }
       }
     }
   }
