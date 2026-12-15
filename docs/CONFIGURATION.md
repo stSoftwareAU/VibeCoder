@@ -5651,7 +5651,8 @@ gates do (see that bullet):
      that cannot be parsed but names `test:unit` gives a
      `[PRE_PUSH_WARNING] deno test` line, and its warm-ups are not read. A
      `cd x && deno task test:unit` line, or the `deno task --cwd` form, is not
-     matched, so its warm-ups are not run.
+     matched, so its warm-ups are not run. The milestone resolution gate runs
+     the same warm-ups before its `deno task test:unit` (Issue #5785).
      There are two exceptions that keep a red base or a download
      outage from blocking an unrelated fix. A failure with no failed test in its
      output and a module-fetch error (a JSR manifest, an npm package or an import

@@ -803,6 +803,28 @@ New in the 2025 edition.
 
 </owasp_top10_2025>
 
+<rust_memory_safety gate="Phase-1 inventory records Rust source files — skip the whole child on absence">
+
+### Rust memory safety (stack-gated)
+
+Apply only when Phase 1 finds Rust source files, not merely a dependency
+or prose mention; otherwise skip silently. In relevant chunks inspect:
+
+- `unsafe` blocks and `unsafe fn`: is each safety invariant stated and upheld?
+- FFI boundaries (`extern`, raw pointers, `CString`/`CStr` lifetimes and
+  ownership transferred across the boundary).
+- `transmute`, `MaybeUninit`, `set_len`, `from_raw_parts` and unchecked
+  indexing: validity, initialisation, bounds and lifetimes.
+- Manual `Send`/`Sync` impls: prove the thread-safety invariants.
+- Panics crossing FFI boundaries and release-build integer overflow
+  reaching a size or index.
+
+Require a concrete, statically traceable path from attacker-controlled
+input to the unsafe operation and the violated invariant. An `unsafe`
+keyword or FFI call alone is not a finding.
+
+</rust_memory_safety>
+
 <http_and_auth_protocol_depth gate="Phase-1 HTTP-framing signal OR auth-protocol signal — skip the whole child on absence">
 
 ### HTTP-protocol & authentication-protocol depth (stack-gated)
@@ -1583,6 +1605,16 @@ Apply these rules in order to every candidate from Phase 2:
    code you read. This same-context pass sheds *some* bias but not all —
    the survivors it keeps are re-checked by an **independent** verifier in
    step 6 before any high/critical finding is filed.
+   **Variant search.** After a candidate survives refutation, search the
+   repository for the same sink or flawed pattern. Check each match against
+   the same static evidence, suppression and dedup rules; a look-alike
+   alone is not evidence. Group confirmed variants with the original
+   finding, retaining its primary coordinates and stable id. Include each
+   variant's file:lines and reachable path in the same issue's
+   `## Trigger` section; do not file separate issues for variants.
+   Keep the existing independent verification gate for high/critical
+   findings, including the variant coordinates in its neutral inputs.
+
 5. **Recalibrate severity by trust-boundary exposure.** Severity in Phase
    2 is assigned per-finding from the vulnerability class alone, without
    reference to how exposed the affected boundary is. Re-weight each
