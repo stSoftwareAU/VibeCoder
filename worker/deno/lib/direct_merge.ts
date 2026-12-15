@@ -1080,7 +1080,8 @@ export async function enforcePreMergeRequirements(
  *
  * Approved default branch (Issue #1082): when the caller supplies an
  * {@link ApprovedDefaultBranchPolicy} — only `enableAutoMerge` does, and only
- * for a base with no required checks, where native auto-merge is unusable — a
+ * for a base with no required checks (or, on the non-strict route below,
+ * required checks that are not strict), where native auto-merge is unusable — a
  * default-branch PR carrying an approving review from outside the fleet
  * proceeds to the same gate as any other PR; that approval must cover the head
  * commit the gate validated — given at it, or at an earlier commit whose PR
@@ -1090,8 +1091,9 @@ export async function enforcePreMergeRequirements(
  * the PR is held and the hold is logged rather than retried as a failure
  * forever. When `enableAutoMerge` sets `baseEnforcesRequiredChecks` (required
  * checks that are not strict, Issue #5693), GitHub's own required checks stand
- * in for that approval: no reviews are read and the gate, the SHA pin and the
- * final freshness recheck apply as usual.
+ * in for that approval (replacing the no-required-checks condition above): no
+ * reviews are read and the gate, the SHA pin and the final freshness recheck
+ * apply as usual.
  *
  * Merge queue (Issue #4424): a default branch whose effective rules include a
  * merge queue is landed by that queue, never by a direct merge. Such a PR is

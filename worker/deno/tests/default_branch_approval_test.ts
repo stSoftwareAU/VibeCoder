@@ -415,7 +415,7 @@ Deno.test("enableAutoMerge without fleet authors hands the direct merge no appro
   assertEquals(policies, [undefined]);
 });
 
-Deno.test("a protected base still goes through native auto-merge, never the direct path", async () => {
+Deno.test("a strict protected base still goes through native auto-merge, never the direct path", async () => {
   _resetBaseProtectionMemo();
   let directCalls = 0;
   const issued: string[][] = [];

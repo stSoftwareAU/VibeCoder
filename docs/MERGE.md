@@ -730,13 +730,20 @@ Paths checked:
   gated direct merge (Issue #4375). So is a base whose required checks are not
   strict (`strict_required_status_checks_policy` false), provided it has no
   merge queue and is not a `milestone/**` branch (Issue #5693). `isBaseStrict`
-  reads strictness from `repos/<repo>/rules/branches/<base>`, and an
-  unreadable answer counts as not strict, which takes the gated merge. The
-  answer is read once per process per repo and base (memoised, like base
-  protection). A failed read is logged with its cause, and an unreadable answer
-  is logged too. On that route `directMergePr` is passed
-  `baseEnforcesRequiredChecks: true`: GitHub still enforces the required
-  checks on this non-admin merge, so a
+  reads `repos/<repo>/rules/branches/<base>` and parses it in TypeScript (no
+  `jq`). The base is strict when any `required_status_checks` rule there has
+  `strict_required_status_checks_policy: true`. It is not strict when none
+  does, including when there is no such rule. The answer is unreadable when it
+  is not a JSON array, or when a `required_status_checks` rule lacks a boolean
+  strictness parameter. An unreadable answer counts as not strict, which takes
+  the gated merge. The answer is read once per process per repo and base
+  (memoised, like base protection). A failed read is logged with its cause,
+  and an unreadable answer is logged too. A base recorded as protected because
+  GitHub refused a direct merge as policy-prohibited (Issue #1763) is not read
+  for strictness: the rules endpoint cannot see the hidden rule, so that base
+  keeps native `--auto` for the rest of the process. On that route
+  `directMergePr` is passed `baseEnforcesRequiredChecks: true`: GitHub still
+  enforces the required checks on this non-admin merge, so a
   default-branch PR needs no outside approval (the Issue #2416 guard's
   branch-protection condition holds). The gate, the `--match-head-commit` pin
   and the final base recheck (`behind_target`) all apply. A GitHub policy
@@ -762,10 +769,11 @@ Paths checked:
   goes to the default branch.
 - Milestone rollup into the default branch: the rollup PR is held to the
   default branch's protection or merge queue. The combined milestone result is
-  validated before it reaches the default branch on every path: native
-  auto-merge on a strict or merge-queue base, or the gated direct merge with
-  its final recheck for a base with no required checks or with non-strict
-  required checks. The only exception is the one-round-trip race below.
+  validated before it reaches the default branch on native auto-merge with a
+  strict or merge-queue base, and on the gated direct merge with its final
+  recheck (a base with no required checks or with non-strict ones). The
+  exceptions are the residual limitations below: the one-round-trip race, a
+  base whose protection the rules endpoint cannot show, and a bypass actor.
 - Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these
   take the direct path, so the same recheck applies whichever method lands
   them. A same-repository sync head lands with `--merge`. A milestone-fix head
@@ -788,15 +796,16 @@ Residual GitHub limitations:
   milestone branch. That is by design (Issue #2623), and the rollup into the
   default branch is where the combined result is validated.
 - The rules endpoint does not show legacy branch protection or organisation
-  rulesets the token cannot list. Such a base reads as unprotected and takes
-  the gated direct merge, so its strictness is never read. When GitHub then
-  refuses that direct merge as policy-prohibited, `enableAutoMerge` records the
-  base as protected and arms native `--auto` (Issue #1763). Native auto-merge
-  there can land a head behind the base, because the worker cannot read whether
-  the hidden required checks are strict: the effective-rules endpoint is what
-  `isBaseStrict` reads, and it shows the same gap. Only the repository owner
-  closes this, by making the checks strict ("require branches to be up to
-  date") or by using a merge queue.
+  rulesets the token cannot list. The first PR on such a base takes the gated
+  direct merge, because the base reads as unprotected. When GitHub refuses that
+  merge as policy-prohibited, `enableAutoMerge` records the base as protected
+  for the rest of the process and arms native `--auto` (Issue #1763). Later PRs
+  on that base go straight to native `--auto` without a strictness read,
+  because the effective-rules endpoint `isBaseStrict` reads cannot see the
+  hidden rule. Native auto-merge there can land a head behind the base, because
+  the worker cannot read whether the hidden required checks are strict. Only
+  the repository owner closes this, by making the checks strict ("require
+  branches to be up to date") or by using a merge queue.
 - The rules endpoint does not say whether the worker's own identity may bypass
   a rule. On a default branch whose required checks are not strict, the gated
   direct merge (`baseEnforcesRequiredChecks`) reads no reviews and relies on

@@ -52,7 +52,7 @@ import {
 } from "./milestone_sync_pr_retirement.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 import { redactSecrets } from "./secret_redaction.ts";
-import { logAt } from "./log_sink.ts";
+import { logAt, type LogSink } from "./log_sink.ts";
 import { type QueueRemoval, readQueueRemoval } from "./merge_queue_removal.ts";
 import { resolveBaseMergeQueued } from "./merge_queue_runtime.ts";
 import { isValidBranchName, isValidRepoSlug } from "./repo_rulesets.ts";
@@ -94,15 +94,17 @@ export enum AutoMergeResult {
    */
   BlockedPendingDependencies = "blocked_pending_dependencies",
   /**
-   * The base branch has no required checks, so GitHub's `--auto` would merge
-   * immediately whatever CI says (Issue #4375). The PR was routed through the
+   * The base branch has no required checks, or required checks that are not
+   * strict (Issue #5693), so GitHub's `--auto` would merge immediately or land
+   * a head behind the base (Issue #4375). The PR was routed through the
    * gated, SHA-pinned direct merge instead and the gate deferred it — CI
    * pending/failed, no checks yet, behind, or a head pushed moments ago.
    */
   Deferred = "deferred",
   /**
-   * The base branch has no required checks and the gated direct merge
-   * landed the PR (Issue #4375).
+   * The base branch has no required checks, or required checks that are not
+   * strict (Issue #5693), and the gated direct merge landed the PR
+   * (Issue #4375).
    */
   MergedDirectly = "merged_directly",
   /**
@@ -266,8 +268,9 @@ export interface EnableAutoMergeOptions {
     ghCommandFn: (args: string[]) => Promise<string>,
   ) => Promise<boolean | null>;
   /**
-   * Gated, SHA-pinned direct merge used for an unprotected base
-   * (Issue #4375). Defaults to {@link directMergePr}.
+   * Gated, SHA-pinned direct merge used for a base with no required checks
+   * (Issue #4375) or with required checks that are not strict (Issue #5693).
+   * Defaults to {@link directMergePr}.
    */
   directMergeFn?: typeof directMergePr;
   /** Base branch, when the caller already knows it (saves a lookup). */
@@ -275,8 +278,9 @@ export interface EnableAutoMergeOptions {
   /**
    * Fleet logins, so the gated direct merge can tell a genuine review from a
    * sibling fleet account's approval (Issue #1082). Supplying them arms the
-   * approved-default-branch path on an unprotected base — the only path that
-   * can land such a PR at all. Omitted, the Issue #2416 refusal stands.
+   * approved-default-branch path on a base with no required checks, or required
+   * checks that are not strict (Issue #5693) — the only path that can land such
+   * a PR at all. Omitted, the Issue #2416 refusal stands.
    */
   fleetAuthors?: readonly string[];
   /**
@@ -762,9 +766,15 @@ export async function isBaseProtected(
 
 /**
  * Whether a branch's required status checks are strict (Issue #5693): a
- * non-strict policy lets native auto-merge land a head behind the base. `null`
- * when the input is outside the allowlist or the answer is neither "true" nor
- * "false". A failed gh call propagates, so the caller can log its cause.
+ * non-strict policy lets native auto-merge land a head behind the base.
+ *
+ * Reads the branch's rules without a `--jq` filter and parses the JSON here,
+ * so a malformed answer is told apart from a real "not strict". `true` when
+ * any `required_status_checks` rule is strict; `false` when none is (including
+ * no such rule). `null` when the input is outside the allowlist, the answer is
+ * not a JSON array, or a `required_status_checks` rule lacks a boolean
+ * `strict_required_status_checks_policy` (a missing key is never read as "not
+ * strict"). A failed gh call propagates, so the caller can log its cause.
  */
 export async function isBaseStrict(
   repo: string,
@@ -775,13 +785,28 @@ export async function isBaseStrict(
   const raw = await ghCommandFn([
     "api",
     `repos/${repo}/rules/branches/${encodeURIComponent(baseRefName)}`,
-    "--jq",
-    '[.[] | select(.type == "required_status_checks") | .parameters.strict_required_status_checks_policy == true] | any',
   ]);
-  const answer = raw.trim();
-  if (answer === "true") return true;
-  if (answer === "false") return false;
-  return null;
+  let rules: unknown;
+  try {
+    rules = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(rules)) return null;
+  let strict = false;
+  for (const rule of rules) {
+    if (
+      typeof rule !== "object" || rule === null ||
+      (rule as { type?: unknown }).type !== "required_status_checks"
+    ) continue;
+    const parameters = (rule as { parameters?: unknown }).parameters;
+    if (typeof parameters !== "object" || parameters === null) return null;
+    const policy = (parameters as Record<string, unknown>)
+      .strict_required_status_checks_policy;
+    if (typeof policy !== "boolean") return null;
+    if (policy) strict = true;
+  }
+  return strict;
 }
 
 /** Per-process memo of base protection per repo/base (one cycle is enough). */
@@ -790,10 +815,21 @@ const baseProtectionMemo = new Map<string, boolean | null>();
 /** Per-process memo of base strictness per repo/base (Issue #5693). */
 const baseStrictnessMemo = new Map<string, boolean | null>();
 
-/** Clear the base-protection and base-strictness memos (tests). */
+/**
+ * Bases whose protection was inferred from GitHub's policy refusal
+ * (Issue #1763), not read from the rules endpoint. That endpoint cannot see
+ * the hidden rule, so such a base's strictness is unknowable (Issue #5693).
+ */
+const policyInferredBases = new Set<string>();
+
+/**
+ * Clear the base-protection, base-strictness and policy-inferred memos
+ * (tests).
+ */
 export function _resetBaseProtectionMemo(): void {
   baseProtectionMemo.clear();
   baseStrictnessMemo.clear();
+  policyInferredBases.clear();
 }
 
 /**
@@ -843,7 +879,7 @@ async function resolveBaseStrictness(
       ghCommandFn: (args: string[]) => Promise<string>,
     ) => Promise<boolean | null>)
     | undefined,
-  log: (message: string) => void,
+  log: LogSink,
 ): Promise<boolean | null> {
   const memoKey = `${repo}#${baseRefName}`;
   const memoised = baseStrictnessMemo.get(memoKey);
@@ -859,7 +895,9 @@ async function resolveBaseStrictness(
     // A throw logs its cause once and returns here, so the "unreadable" line
     // below fires only when the read returned `null` without throwing.
     const message = err instanceof Error ? err.message : String(err);
-    log(
+    logAt(
+      log,
+      "warn",
       `Could not read whether required checks on '${baseRefName}' in ${repo} are strict (${
         redactSecrets(message)
       }); treating them as not strict, so the PR takes the gated direct merge (Issue #5693)`,
@@ -868,7 +906,9 @@ async function resolveBaseStrictness(
     return null;
   }
   if (read === null) {
-    log(
+    logAt(
+      log,
+      "warn",
       `Could not tell whether required checks on '${baseRefName}' in ${repo} are strict (the answer was unreadable); treating them as not strict, so the PR takes the gated direct merge (Issue #5693)`,
     );
   }
@@ -1491,11 +1531,12 @@ export async function enableAutoMerge(
     }
   }
 
-  // Issue #4375: on a base with no required checks GitHub's `--auto` merges
-  // IMMEDIATELY, whatever CI says — observed when milestone child PR #4363
-  // merged 20 s after a force-push with `validate` still running. Such a
-  // base gets the gated, SHA-pinned direct merge instead: green, current,
-  // settled head, or deferred until the next scan.
+  // Issue #4375 (and #5693 for required checks that are not strict): on a base
+  // with no required checks GitHub's `--auto` merges IMMEDIATELY, whatever CI
+  // says — observed when milestone child PR #4363 merged 20 s after a
+  // force-push with `validate` still running. Such a base gets the gated,
+  // SHA-pinned direct merge instead: green, current, settled head, or deferred
+  // until the next scan.
   if (baseRefName) {
     const memoKey = `${repo}#${baseRefName}`;
     const protectedBase = await resolveBaseProtection(
@@ -1511,7 +1552,13 @@ export async function enableAutoMerge(
     // rulesets are non-strict by design, Issue #2623; the combined result is
     // validated at rollup), and an unprotected base needs no strictness.
     let nonStrictBase = false;
-    if (protectedBase === true && !isMilestoneBranch(baseRefName)) {
+    // Issues #1763 and #5693: a base protected only by GitHub's policy refusal
+    // has a hidden rule the rules endpoint cannot list, so its strictness is
+    // unknowable; it keeps the #1763 native `--auto` path and is not read.
+    if (
+      protectedBase === true && !isMilestoneBranch(baseRefName) &&
+      !policyInferredBases.has(memoKey)
+    ) {
       const queued = await resolveBaseMergeQueued(
         repo,
         baseRefName,
@@ -1554,10 +1601,12 @@ export async function enableAutoMerge(
         };
       }
 
-      // Issue #1082: an unprotected base is the only place the default-branch
+      // Issue #1082: on a base with no required checks the default-branch
       // guard has no alternative path to offer, so hand the gated merge the
       // fleet logins and let a genuine outside approval stand in for the
-      // branch protection that is not there.
+      // branch protection that is not there. On a base whose required checks
+      // are not strict, `baseEnforcesRequiredChecks` tells the gate GitHub
+      // enforces those checks, so no approval is read (Issue #5693).
       const merge = await (options.directMergeFn ?? directMergePr)(
         repo,
         prNumber,
@@ -1595,6 +1644,7 @@ export async function enableAutoMerge(
         }
         if (isBasePolicyRefusal(merge.error.message)) {
           baseProtectionMemo.set(memoKey, true);
+          policyInferredBases.add(memoKey);
           log(invisiblePolicyWarning(repo, baseRefName, merge.error.message));
         } else {
           return {
