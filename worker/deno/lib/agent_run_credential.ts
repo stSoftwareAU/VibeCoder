@@ -545,6 +545,11 @@ export class RunCredential {
     return this.#current?.write.token;
   }
 
+  /** The permissions GitHub granted the first accepted write token, if any. */
+  grantedWritePermissions(): Readonly<Record<string, string>> | undefined {
+    return this.#firstGranted;
+  }
+
   /** The read token currently in the file, or undefined once none is held. */
   currentReadToken(): string | undefined {
     return this.#current?.read.token;
@@ -1064,6 +1069,119 @@ export async function revokeInstallationToken(
   }
 }
 
+/** The warning logged when the default branch has no `pull_request` rule (Issue #5879). */
+export const AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER =
+  "[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]";
+
+/** The warning logged when the default branch's rules cannot be read (Issue #5879). */
+export const AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER =
+  "[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]";
+
+/**
+ * What the default branch's rules say about a `pull_request` rule (Issue #5879).
+ * `unknown` carries the cause, which never contains the token text.
+ */
+export type DefaultBranchRuleResult =
+  | { kind: "protected" }
+  | { kind: "unprotected"; branch: string }
+  | { kind: "unknown"; cause: string };
+
+/**
+ * Ask GitHub whether the repository's default branch has a `pull_request` rule,
+ * using the run's installation-wide read token (Issue #5879). The rules
+ * endpoint reports rulesets, not classic branch protection, so a branch
+ * protected only by classic protection reads as unprotected; bypass actors are
+ * not checked. A failed or partial read is `unknown`, never `protected`.
+ */
+export async function checkDefaultBranchPullRequestRule(
+  repository: string,
+  token: string,
+  fetchFn: FetchFn = globalThis.fetch,
+): Promise<DefaultBranchRuleResult> {
+  const get = (url: string): Promise<Response> =>
+    githubAppAuth.githubApiRequest(fetchFn, url, {
+      method: "GET",
+      headers: {
+        ...githubAppAuth.GITHUB_API_HEADERS,
+        Authorization: `Bearer ${token}`,
+      },
+    });
+  try {
+    const repoResponse = await get(
+      `https://api.github.com/repos/${repository}`,
+    );
+    if (repoResponse.status !== 200) {
+      await repoResponse.text().catch(() => "");
+      return {
+        kind: "unknown",
+        cause:
+          `GitHub API returned ${repoResponse.status} reading ${repository}`,
+      };
+    }
+    const repoBody: unknown = await repoResponse.json();
+    const branch = typeof repoBody === "object" && repoBody !== null
+      ? (repoBody as { default_branch?: unknown }).default_branch
+      : undefined;
+    if (typeof branch !== "string" || branch === "") {
+      return {
+        kind: "unknown",
+        cause: "the repository response named no default branch",
+      };
+    }
+    const rulesResponse = await get(
+      `https://api.github.com/repos/${repository}/rules/branches/${
+        encodeURIComponent(branch)
+      }?per_page=100`,
+    );
+    if (rulesResponse.status !== 200) {
+      await rulesResponse.text().catch(() => "");
+      return {
+        kind: "unknown",
+        cause:
+          `GitHub API returned ${rulesResponse.status} reading the rules for ${branch}`,
+      };
+    }
+    const rules: unknown = await rulesResponse.json();
+    if (!Array.isArray(rules)) {
+      return {
+        kind: "unknown",
+        cause: `the rules response for ${branch} was not a list`,
+      };
+    }
+    const malformed = rules.some((rule: unknown) =>
+      typeof rule !== "object" || rule === null ||
+      typeof (rule as { type?: unknown }).type !== "string"
+    );
+    if (malformed) {
+      return {
+        kind: "unknown",
+        cause: `a rule in the rules response for ${branch} has no type`,
+      };
+    }
+    const hasPullRequestRule = rules.some((rule: unknown) =>
+      typeof rule === "object" && rule !== null &&
+      (rule as { type?: unknown }).type === "pull_request"
+    );
+    if (hasPullRequestRule) return { kind: "protected" };
+    if (rules.length >= 100) {
+      return {
+        kind: "unknown",
+        cause:
+          `100 or more rules apply to ${branch}; not every rule may have been read`,
+      };
+    }
+    return { kind: "unprotected", branch };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message || err.name : String(err);
+    return {
+      kind: "unknown",
+      cause: `the rules request failed: ${
+        redactSecrets(detail.split(token).join("<redacted token>"))
+      }`,
+    };
+  }
+}
+
 /**
  * Ask GitHub whether an installation token still works (Issue #5879).
  *
@@ -1300,7 +1418,10 @@ function ghConfigDirFailedReason(repository: string, err: unknown): string {
  * stops the credential and removes its directory. The write token's ceiling
  * follows the run's role
  * (`input.phase`, via {@link agentWriteCeilingForPhase}), for both the mint and
- * the verification of what GitHub granted.
+ * the verification of what GitHub granted. When GitHub granted the write token
+ * `contents: write`, it also checks with the read token whether the default branch has a
+ * `pull_request` rule, and warns when none applies; the check never refuses the
+ * launch (Issue #5879).
  */
 export async function provisionAgentGhCredential(input: {
   baseEnv: Record<string, string>;
@@ -1314,12 +1435,20 @@ export async function provisionAgentGhCredential(input: {
   };
   warn(message: string): void;
   makeDir?: () => Promise<string>;
-  deps?: Partial<
-    Pick<
-      RunCredentialDeps,
-      "mintWrite" | "mintRead" | "revoke" | "clock" | "probe"
+  deps?:
+    & Partial<
+      Pick<
+        RunCredentialDeps,
+        "mintWrite" | "mintRead" | "revoke" | "clock" | "probe"
+      >
     >
-  >;
+    & {
+      /** Reads the default branch's rules with the read token; defaults to the production check. */
+      checkDefaultBranch?: (
+        repository: string,
+        readToken: string,
+      ) => Promise<DefaultBranchRuleResult>;
+    };
 }): Promise<AgentGhCredentialOutcome> {
   const appConfig = input.appConfig;
   if (!isGitHubAppConfigured(appConfig)) return { kind: "unconfigured" };
@@ -1346,6 +1475,8 @@ export async function provisionAgentGhCredential(input: {
   });
   const mintRead = input.deps?.mintRead ?? productionRunReadTokenMinter(common);
   const revoke = input.deps?.revoke ?? revokeInstallationToken;
+  const checkDefaultBranch = input.deps?.checkDefaultBranch ??
+    checkDefaultBranchPullRequestRule;
 
   let credential: RunCredential;
   try {
@@ -1363,7 +1494,8 @@ export async function provisionAgentGhCredential(input: {
   }
 
   const token = credential.currentToken();
-  if (token === undefined || credential.currentReadToken() === undefined) {
+  const readToken = credential.currentReadToken();
+  if (token === undefined || readToken === undefined) {
     await credential.stop();
     await removeDirQuietly(dir, input.warn);
     return {
@@ -1397,6 +1529,33 @@ export async function provisionAgentGhCredential(input: {
     [AGENT_GH_TOKEN_FILE_ENV]: credential.tokenFile,
   };
   if ("GITHUB_TOKEN" in input.baseEnv) env.GITHUB_TOKEN = token;
+
+  // Issue #5879: the check is observability only. repo-settings-harden
+  // deliberately skips opted-out branches, so refusing the launch here would
+  // stop work on them.
+  if (credential.grantedWritePermissions()?.contents === "write") {
+    let rule: DefaultBranchRuleResult;
+    try {
+      rule = await checkDefaultBranch(repository, readToken);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : String(err);
+      rule = {
+        kind: "unknown",
+        cause: `the check failed: ${
+          redactSecrets(detail.split(readToken).join("<redacted token>"))
+        }`,
+      };
+    }
+    if (rule.kind === "unprotected") {
+      input.warn(
+        `${AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER} ${repository}'s default branch ${rule.branch} has no pull_request rule, so this run's write token (contents: write) can push to it directly; run \`repo-settings-harden --apply\` with an admin token to add one (Issue #5879)`,
+      );
+    } else if (rule.kind === "unknown") {
+      input.warn(
+        `${AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER} could not read ${repository}'s default-branch rules, so whether this run's write token can push to the default branch directly is unknown: ${rule.cause} (Issue #5879)`,
+      );
+    }
+  }
 
   let stopping: Promise<void> | undefined;
   return {

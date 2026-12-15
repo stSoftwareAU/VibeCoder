@@ -1149,7 +1149,10 @@ Deno.test("provisionAgentGhCredential provisions GH_TOKEN, the token files and t
           },
           warn: () => undefined,
           makeDir: () => Promise.resolve(credDir),
-          deps: { clock },
+          deps: {
+            clock,
+            checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
+          },
         }),
     );
 
@@ -1196,7 +1199,10 @@ Deno.test("provisionAgentGhCredential does not add GITHUB_TOKEN when the base en
           },
           warn: () => undefined,
           makeDir: () => Promise.resolve(credDir),
-          deps: { clock },
+          deps: {
+            clock,
+            checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
+          },
         }),
     );
 
@@ -1256,7 +1262,10 @@ Deno.test("provisionAgentGhCredential asks for the discussion ceiling for the di
             },
             warn: () => undefined,
             makeDir: () => Promise.resolve(credDir),
-            deps: { clock },
+            deps: {
+              clock,
+              checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
+            },
           }),
       );
 
@@ -1307,6 +1316,7 @@ Deno.test("provisionAgentGhCredential refuses a discussion-phase launch when Git
         warn: () => undefined,
         makeDir: () => Promise.resolve(credDir),
         deps: {
+          checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
           clock,
           mintWrite: () =>
             Promise.resolve({
