@@ -33,8 +33,10 @@ issue's scenarios are not delivered here (see Acceptance Criteria). Part of
 - The batch outcome of every item comes from a production decision. The test's
   scheduler only advances the injected clock and records results. Item 9 is a
   control: a worker-fixable repo-settings finding
-  (`BP-REPO-SECURITY-POLICY-MISSING`) completes through the same branch where
-  the admin-only item parks.
+  (`BP-REPO-SECURITY-POLICY-MISSING`) goes through the same `case 8: case 9:`
+  branch as the admin-only item 8, where `isAdminOnlyRepoSettingsIssue` on the
+  item's own body alone decides park or complete. Item 8 parks and item 9
+  completes.
 - The credential scenario reuses the #5879 fixtures
   (`worker/deno/tests/support/agent_run_credential_fixtures.ts`). Every
   synthetic token starts with `synthetic-5972-`, and the constant is named
@@ -69,7 +71,7 @@ flowchart LR
     D -->|claimable| S[decideSelfHealRecovery]
     S -->|resume / defer-external| R[retry later, work kept]
     S -->|decompose / narrow-scope| X[split after 2 identical timeouts]
-    D -->|claimable| A{isAdminOnlyRepoSettingsIssue}
+    I[items 8 and 9] --> A{isAdminOnlyRepoSettingsIssue}
     A -->|true| P[parked, rechecked]
     A -->|false| OK[completed]
 ```
@@ -80,7 +82,8 @@ flowchart LR
   split, to `decompose` with a planning hand-off and to `narrow-scope` without
   one. A restart resumes with the preserved work fingerprint, and a `rate-limit`
   stall gives `defer-external`. The admin-only item is parked and never
-  completed, while the worker-fixable control completes.
+  completed. The worker-fixable control goes through the same branch, and the
+  production check completes it.
 - `…::Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing`.
   A failed mint (an HTTP 401 installation), an extra repository, a permission
   above the ceiling and a write-capable read token are each refused with
@@ -129,10 +132,10 @@ flowchart LR
   reassignment" — reason: covered here are a missing runtime, a revoked or
   over-wide mint, and a restart. Failed isolation or egress, failed renewal
   mid-run, reassignment, and resuming under verified isolation are not covered
-  here (renewal is covered by the existing #5879 tests).- **missing** — "Check
-  that unselected provider tokens, signing authority and broader staged GitHub
-  credentials are inaccessible" — reason: not asserted here. The #5849 and #5973
-  fixtures are not reused, and #5973 is open.
+  here (renewal is covered by the existing #5879 tests).
+- **missing** — "Check that unselected provider tokens, signing authority and
+  broader staged GitHub credentials are inaccessible" — reason: not asserted
+  here. The #5849 and #5973 fixtures are not reused, and #5973 is open.
 - **missing** — "Assert that telemetry, failure reports and logs contain no
   secrets" — reason: covered for credential refusal reasons and warnings only,
   not for telemetry or log sinks.
@@ -173,7 +176,9 @@ flowchart LR
 - Added `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (4
   tests). No existing test was edited.
 - `deno task test:unit tests/unattended_holiday_completion_5972_test.ts` (from
-  `worker/deno`) passed, 4 passed and 0 failed, on the final head.
+  `worker/deno`) passed, 4 passed and 0 failed, on the final head, after item 9
+  was moved into the `case 8: case 9:` branch. `deno fmt --check` and
+  `deno lint` are clean on the test file.
 - `deno test -A tests/markdown_anchors_test.ts tests/design_principles_template_count_test.ts`
   passed (9 passed) after the final DESIGN-PRINCIPLES edit.
 - `./quality.sh < /dev/null` passed on the final code head ("Result: PASSED

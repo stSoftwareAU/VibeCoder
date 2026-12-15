@@ -163,15 +163,11 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
       switch (item.number) {
         case 1:
         case 2:
-        case 3:
-        case 9: {
+        case 3: {
           const blocked = await isDependencyBlocked(REPO, item.number, fetcher);
           if (item.number === 3) blockedLog.push({ hour, blocked });
           if (!blocked) {
             item.claims++;
-            if (item.number === 9) {
-              assertEquals(isAdminOnlyRepoSettingsIssue(FIXABLE_BODY), false);
-            }
             done();
           }
           break;
@@ -206,8 +202,11 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
           }
           break;
         }
-        case 8: {
-          if (isAdminOnlyRepoSettingsIssue(bodies.get(8)!)) {
+        case 8:
+        case 9: {
+          // One branch for both: the production check alone decides whether
+          // a repo-settings finding parks (admin-only) or completes.
+          if (isAdminOnlyRepoSettingsIssue(bodies.get(item.number)!)) {
             item.outcome = "parked";
             item.notBeforeHour = hour + ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24;
           } else {
