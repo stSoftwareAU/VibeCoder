@@ -22,15 +22,20 @@
  *     function call or the value of an assignment (`hostLiteralsIn`: a quoted
  *     literal counts inside a call's parentheses, so `FTP('evil.example')` is
  *     read but `dotnet test "MyApp.Tests"` is not; a call opened on an earlier
- *     code row of the same hunk counts too (`openCallsAtRowStarts`); a literal
- *     after `=` in an assignment (`h = 'evil.example'`) counts, but not after
- *     `==`, `!=`, `<=` or `>=`; a literal whose last label is one of a fixed
- *     list
- *     of file extensions (`FILE_EXTENSIONS`: `.json`, `.yaml`, `.html` and
- *     others, each three or more letters), such as `"deno.json"`, is a file
- *     name, while any other last label, including an unlisted extension such
- *     as `.zip` and every two-letter label, is read as a host, so `"x.sh"`
- *     fires (fail closed); the first
+ *     code row of the same hunk counts too, and so does a `)` with no opener in
+ *     the hunk, which is taken to close a call opened above it
+ *     (`openCallsAtRowStarts`); a literal after `=` in an assignment
+ *     (`h = 'evil.example'`, `h := ...`) counts when the name before the `=`
+ *     ends in a word character or `]`, so a single `=` whose left side is
+ *     quoted (`[ "$X" = "a.example" ]`) is a comparison, not an assignment, and
+ *     `==`, `!=`, `<=` and `>=` are never assignments; a literal whose last
+ *     label is one of a fixed list of file extensions (`FILE_EXTENSIONS`:
+ *     `.json`, `.yaml`, `.html` and others, each three or more letters), such as
+ *     `"deno.json"`, is a file name; a last label of two or more letters, or a
+ *     punycode `xn--` label, that is not listed is read as a host, so `"x.sh"`,
+ *     `"x.zip"` and `"evil.xn--p1ai"` fire (fail closed); a last label with a
+ *     digit or hyphen (`x.mp4`, `x.7z`) or a single letter (`main.c`) is not;
+ *     the first
  *     literal of `require(`, `import(`, `__import__(` or
  *     `importlib.import_module(` is a module specifier and is not read; a
  *     host-shaped dotted argument such as `getInput('node.version')` fires,
@@ -52,8 +57,10 @@
  *     closed. The command words are
  *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
  *     `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`,
- *     `dig` and `nslookup` (the last eight take a bare host, which is not read,
- *     so they fail closed), recognised only as the command word of a
+ *     `dig` and `nslookup`. The last eight are host-only tools
+ *     (`HOST_ONLY_COMMANDS`): they take a bare host, which is not read, so a
+ *     row that runs one fails closed, whatever URLs it also names. Each is
+ *     recognised only as the command word of a
  *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
  *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
  *     `do`, `else`, `command`, `nohup`, `env`, and the shells `bash`, `sh`,
@@ -202,7 +209,12 @@ const MAX_HOST_LITERAL = 253;
 const PORT_SUFFIX = /^\d{1,5}$/;
 const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/;
-const HOST_TLD = /^[a-z]{2,63}$/;
+/**
+ * A last label: two or more letters, or a punycode `xn--` label, at most 63
+ * characters in all. The alternatives start with different characters, so the
+ * match is linear.
+ */
+const HOST_TLD = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
 /** A bare IPv6 address as a quoted literal writes it: hex digits and colons. */
 const IPV6_BARE = /^[0-9a-f:]+$/;
 /** A bracketed IPv6 address as a URL writes it, with an optional port: `[::1]:443`. */
@@ -210,8 +222,9 @@ const IPV6_BRACKETED = /^\[([0-9a-f:]+)\](?::\d{1,5})?$/;
 /**
  * File extensions (each three or more letters) that mark a quoted literal as a
  * file name. A literal whose last label is in this fixed set is not read as a
- * host; any other last label, including an unlisted extension such as `.zip`
- * and every two-letter label (`.sh`, `.md`, `.pl`), is read as a host.
+ * host; any other last label that `HOST_TLD` accepts (two or more letters, or a
+ * punycode `xn--` label), such as an unlisted `.zip`, `.sh` or `.md`, is read
+ * as a host.
  */
 const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
   "json",
@@ -303,6 +316,20 @@ const LIST_DASH = /^-\s+/;
 const LIST_ITEM = /^\s*-(?:\s|$)/;
 const NO_VARS: ReadonlySet<string> = new Set();
 const QUOTED_PATH_RISK = /\.github\/|test|spec|conftest|setup/i;
+/**
+ * Network tools that take a bare host, which the scan does not read: a row
+ * that runs one fails closed, whatever URLs it also names.
+ */
+const HOST_ONLY_COMMANDS: ReadonlySet<string> = new Set([
+  "ssh",
+  "scp",
+  "sftp",
+  "ftp",
+  "telnet",
+  "socat",
+  "dig",
+  "nslookup",
+]);
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "curl",
   "wget",
@@ -313,14 +340,7 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "nc",
   "ncat",
   "netcat",
-  "ssh",
-  "scp",
-  "sftp",
-  "ftp",
-  "telnet",
-  "socat",
-  "dig",
-  "nslookup",
+  ...HOST_ONLY_COMMANDS,
 ]);
 /** Shell commands that only print: a URL named on a row of these is not a call. */
 const ECHO_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
@@ -641,7 +661,8 @@ function hostsIn(text: string): (string | null)[] {
  * and at least two colons, returned in brackets as a URL writes it, so `::1`
  * is `[::1]`, loopback), a bracketed IPv6 address (`[2001:db8::1]` or
  * `[2001:db8::1]:443`, returned as `[2001:db8::1]`), or a host name of two or
- * more labels whose last label is not a file extension. One trailing dot (the
+ * more labels whose last label is a TLD (`HOST_TLD`) and not a file extension.
+ * One trailing dot (the
  * absolute form) is dropped.
  */
 function hostOfLiteral(literal: string): string | null {
@@ -709,6 +730,9 @@ function insideCallAt(
   return { inside: out, openAtEnd: calls };
 }
 
+/** A blank: a space or a tab. */
+const isBlank = (c: string) => c === " " || c === "\t";
+
 /** Calls whose first literal argument is a module specifier, not a host. */
 const MODULE_CALLS: ReadonlySet<string> = new Set([
   "require",
@@ -728,7 +752,7 @@ const DOTTED_NAME_CHAR = /[A-Za-z0-9_.]/;
  */
 function moduleSpecifierAt(text: string, quote: number): boolean {
   let open = quote - 1;
-  while (open >= 0 && text.charAt(open) === " ") open--;
+  while (open >= 0 && isBlank(text.charAt(open))) open--;
   if (text.charAt(open) !== "(") return false;
   let start = open;
   while (start > 0 && DOTTED_NAME_CHAR.test(text.charAt(start - 1))) start--;
@@ -738,17 +762,33 @@ function moduleSpecifierAt(text: string, quote: number): boolean {
 /** The characters that, before a `=`, make it a comparison (`==` and the rest). */
 const COMPARISON_LEAD: ReadonlySet<string> = new Set(["=", "!", "<", ">"]);
 
+/** The character an assignment's target ends with: a name, or the `]` of `d["k"]`. */
+const ASSIGNMENT_TARGET_END = /[A-Za-z0-9_\]]/;
+
 /**
  * Whether the quote at `quote` opens the value of an assignment: the nearest
- * non-blank character before it is `=`, and the character before that `=` is
- * not `=`, `!`, `<` or `>`. Blanks are walked back over, so each run of blanks
- * is walked once and the scan stays linear.
+ * non-blank character before it is `=`, the character before that `=` is not
+ * `=`, `!`, `<` or `>` (a comparison), and the name before the `=` (or before
+ * the `:` of `:=`) ends in a word character or `]`. So `[ "$X" = "a.example" ]`,
+ * whose left side is quoted, is a comparison, not an assignment. Blanks (spaces
+ * and tabs) are walked back over, so each run of blanks is walked once and the
+ * scan stays linear.
  */
 function assignedAt(text: string, quote: number): boolean {
   let eq = quote - 1;
-  while (eq >= 0 && text.charAt(eq) === " ") eq--;
+  while (eq >= 0 && isBlank(text.charAt(eq))) eq--;
   if (text.charAt(eq) !== "=") return false;
-  return !COMPARISON_LEAD.has(text.charAt(eq - 1));
+  let end = eq - 1;
+  if (COMPARISON_LEAD.has(text.charAt(end))) return false;
+  if (text.charAt(end) === ":") end--;
+  while (end >= 0 && isBlank(text.charAt(end))) end--;
+  return ASSIGNMENT_TARGET_END.test(text.charAt(end));
+}
+
+/** A host a quoted literal names, and whether the literal is a call argument or an assigned value. */
+interface HostLiteral {
+  host: string;
+  assigned: boolean;
 }
 
 /**
@@ -760,19 +800,12 @@ function assignedAt(text: string, quote: number): boolean {
  * `( … )` group and `dotnet test "MyApp.Tests"` do not. The first literal of
  * `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
  * module specifier, not read (the exception applies to calls only). Each quote
- * opens
- * a literal that runs to the next quote of the same kind, so a host quoted
+ * opens a literal that runs to the next quote of the same kind, so a host quoted
  * inside another literal (`"… ('evil.example') …"`) is read too. An unclosed
  * quote, or a literal over MAX_HOST_LITERAL characters, is skipped. One
  * pre-pass for the calls, then one index walk; each literal's span is visited
  * once per quote kind. A literal never clears a finding (see `scanWorkflowHunk`).
  */
-/** A host a quoted literal names, and whether the literal is a call argument or an assigned value. */
-interface HostLiteral {
-  host: string;
-  assigned: boolean;
-}
-
 function hostLiteralsIn(text: string, openCalls = 0): HostLiteral[] {
   const { inside } = insideCallAt(text, openCalls);
   const out: HostLiteral[] = [];
@@ -1609,24 +1642,72 @@ function uploadFindings(
   }
 }
 
+/** A blank, `#` or `//` row: the open-call walk neither reads it nor resets it. */
+const isSkippedRow = (text: string) => {
+  const trimmed = text.trim();
+  return trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("//");
+};
+
+/**
+ * The `)` characters of the hunk's first contiguous run of code rows that close
+ * nothing opened above them in that run, so each is taken to close a call
+ * opened above the hunk. This mirrors the forward walk's per-row rules
+ * (`insideCallAt`): on each row a `)` closes the row's own innermost `(` first,
+ * then a call carried from an earlier row of the run; a non-call `(` still open
+ * at a row's end is not carried. A skipped row is passed over; a row that is not
+ * shell code ends the run. One pass over the run.
+ */
+function unmatchedCloseInFirstRun(
+  rows: Row[],
+  keylessShell: Map<number, boolean>,
+): number {
+  // Call parentheses carried from earlier rows of the run.
+  let carried = 0;
+  let unmatched = 0;
+  for (const row of rows) {
+    if (isSkippedRow(row.text)) continue;
+    if (shellBodyOf(row.text, keylessShell.get(row.line) ?? true) === null) {
+      break;
+    }
+    // This row's own open parentheses: true for a call.
+    const open: boolean[] = [];
+    for (let i = 0; i < row.text.length; i++) {
+      const ch = row.text.charAt(i);
+      if (ch === "(") {
+        open.push(i > 0 && CALL_NAME_CHAR.test(row.text.charAt(i - 1)));
+      } else if (ch === ")") {
+        if (open.length > 0) open.pop();
+        else if (carried > 0) carried--;
+        else unmatched++;
+      }
+    }
+    for (const isCall of open) if (isCall) carried++;
+  }
+  return unmatched;
+}
+
 /**
  * For each code row of a hunk (by line), the call parentheses still open where
  * the row starts, carried from the code rows above it. A blank or comment row
  * (`#` or `//`) leaves the count as it is; a row that is not shell code
  * (`shellBodyOf` is null, such as a `name:` value) resets it to 0. Each row's
  * count is read over its own text, as `hostLiteralsIn` reads it.
+ *
+ * The hunk may start inside a call opened above it, so the walk starts with the
+ * `unmatchedCloseInFirstRun` calls open: literals before those closes count
+ * (fail closed). A shell `case` pattern at the start of a hunk (`  *.md) echo
+ * md ;;`) is read the same way, so the rows before it count as inside a call;
+ * that is accepted fail-closed behaviour. One pass over the first run, then one
+ * over the rows, so the scan stays linear.
  */
 function openCallsAtRowStarts(
   rows: Row[],
   keylessShell: Map<number, boolean>,
 ): Map<number, number> {
   const out = new Map<number, number>();
-  let open = 0;
+  let open = unmatchedCloseInFirstRun(rows, keylessShell);
   for (const row of rows) {
-    const trimmed = row.text.trim();
-    if (trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("//")) {
-      continue;
-    }
+    if (isSkippedRow(row.text)) continue;
     if (shellBodyOf(row.text, keylessShell.get(row.line) ?? true) === null) {
       open = 0;
       continue;
@@ -1705,7 +1786,10 @@ function scanWorkflowHunk(
           )
         }\` is not a package host`
         : null;
-      const bad = literalBad !== undefined
+      const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
+      const bad = hostOnly !== undefined
+        ? `\`${hostOnly.name}\` names a host the scan cannot read`
+        : literalBad !== undefined
         ? literalBad.assigned
           ? `the quoted value \`${
             inlineSafe(literalBad.host, 80)

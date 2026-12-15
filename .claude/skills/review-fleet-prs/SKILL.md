@@ -81,22 +81,27 @@ escalation.
      it is an argument of a call opened on its own row or on an earlier code row
      of the same hunk: a comment or blank row carries the open call, and a
      non-code row such as a metadata key (`name:`) ends it. A literal also
-     counts when it is assigned to a variable (`h = 'evil.example'`); a
-     comparison (`==`, `!=`, `<=` or `>=`) is not an assignment. The host-only
-     tools `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`, `dig` and `nslookup`
-     are network commands too, so one given a bare host fails closed. Not read:
-     a call opened above the diff hunk's visible rows, or a host built at run
-     time (concatenated, read from a file, or an `env:` value). The quoted
-     literal's
+     counts when it is assigned to a variable (`h = 'evil.example'`, or
+     `h := ...`) when the name before the `=` ends in a word character or `]`;
+     a single `=` whose left side is quoted (`[ "$X" = "a.example" ]`) is a
+     comparison, not an assignment, and so are `==`, `!=`, `<=` and `>=`. The
+     host-only tools `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`, `dig` and
+     `nslookup` are network commands too, and a row that runs one fails closed
+     whatever URLs it also names. A `)` with no opener in the hunk is taken to
+     close a call opened above it, so the literals before it count. Not read: a
+     host built at run time (concatenated, read from a file, or an `env:`
+     value) and passed to a program the scan does not list. The quoted literal's
      whole content must be a host name, a bare or bracketed IPv6 address
      (`[2001:db8::1]:443`) or an IPv4 address, with an optional port and one
      optional trailing dot. A literal whose last label is one of a fixed list of
      file extensions (`FILE_EXTENSIONS` in
      `worker/deno/lib/fleet_review_secret_scan.ts`: `.json`, `.yaml`, `.html`
      and others, each three or more letters) is read as a file name, not a
-     host. Any other last label, including an unlisted extension such as `.zip`
-     and every two-letter label (`.sh`, `.md`, `.pl`), is read as a host, so it
-     fires (fail closed). The first
+     host. A last label of two or more letters, or a punycode `xn--` label,
+     that is not listed is read as a host, so `"x.sh"`, `"x.zip"` and
+     `"evil.xn--p1ai"` fire (fail closed); a last label with a digit or hyphen
+     (`x.mp4`, `x.7z`) or a single letter (`main.c`) is not read as a host. The
+     first
      literal of `require(`, `import(`, `__import__(` or
      `importlib.import_module(` is a module specifier and is not read. A
      host-shaped dotted call argument that is not a host, such as a config key
