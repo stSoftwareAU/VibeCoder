@@ -103,6 +103,19 @@ export function buildProductionIntakeDeps(
       );
       return { action: filed.action, number: filed.number };
     },
+    readIssueBody: async (number) => {
+      const { runGhCommand } = await import("../github.ts");
+      const output = await (ghCommandFn ?? runGhCommand)([
+        "issue",
+        "view",
+        String(number),
+        "--repo",
+        repo,
+        "--json",
+        "body",
+      ]);
+      return (JSON.parse(output) as { body?: string }).body ?? "";
+    },
     editIssueBody: async (body) => {
       const ghClient = deps.github.createClient(logger);
       await ghClient.editIssue(repo, issueNumber, { body });

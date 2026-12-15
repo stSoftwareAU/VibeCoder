@@ -340,15 +340,28 @@ implemented (`worker/deno/lib/mixed_verification_intake.ts`, wired in
 acceptance-criteria list (the same list the closure gate reads) mixes code
 criteria with post-release verification criteria, the worker files a
 verification issue, or reuses one with the same title through
-`fileRoutedIssue`. That issue carries no reserved label and no milestone. The
-worker moves those criteria into a
-`## Post-release verification (split out to #M)` section, preserved and marked
-not verified, releases the claim, and implements the code-only issue on the next
-cycle. An issue with no acceptance-criteria list, or whose criteria are all code
-or all verification, is not split. If filing or the body edit fails, the run
-fails with a `mixed_verification_rejected` reason naming the cause, and the next
-claim tries again. Not yet: #5892 will add the incremental split path for a PR
-whose mixed acceptance was missed at intake; until it lands, no such path exists.
+`fileRoutedIssue`. That issue carries no reserved label and no milestone. A
+reused issue is read back first: unless it already carries
+`Requires deployment of #N` for the code issue and every criterion being moved,
+the split is rejected and the code issue is left unchanged. The worker moves
+those criteria into a `## Post-release verification (split out to #M)` section,
+preserved and marked not verified, releases the claim, and implements the
+code-only issue on the next cycle. A criterion phrased as a precondition
+(`before activating`, `prior to`, `until`, `unless`) or as an enablement gate
+(`stays disabled`, `disabled by default`) is never moved, whatever it verifies.
+An issue with no acceptance-criteria list, or whose criteria are all code or all
+verification, is not split. If filing, the reuse check or the body edit fails,
+the run fails with a `mixed_verification_rejected` reason naming the cause, and
+the next claim tries again.
+
+Known gap (Part of #5971): the split edit is made by the fleet login outside the
+worker record block. On a `work-on` issue that already has a content-approval
+baseline, the next scan's content-integrity gate therefore treats the edit as an
+untrusted modification and adds `needs-human`; the code-only issue is picked up
+only after a trusted author reviews the edit and removes `needs-human`.
+
+Not yet: #5892 will add the incremental split path for a PR whose mixed
+acceptance was missed at intake; until it lands, no such path exists.
 
 ### 🏷️ Workflow labels
 

@@ -8,8 +8,9 @@ acceptance list into a marked section, releases the claim, and implements the
 code-only issue on the next cycle. The planning and grill-me prompts,
 `DESIGN-PRINCIPLES.md` and `docs/workflows/projects-and-dependencies.md` state
 the same rule. Some criteria remain partial (milestone migration of existing
-evidence issues, the #5892 PR-stage path, a clarify path), so this is Part of
-#5971.
+evidence issues, the #5892 PR-stage path, a clarify path, and automatic pickup
+of a split `work-on` issue that already has a content-approval baseline, which
+the content-integrity gate holds for a human), so this is Part of #5971.
 
 ## Spec
 
@@ -29,14 +30,20 @@ evidence issues, the #5892 PR-stage path, a clarify path), so this is Part of
 ### Essential Design Decisions
 
 - A criterion is verification only when it names a verification term and a
-  post-release or real-world context, and it is neither an activation or
-  security gate (`stays disabled`, `before enabling`,
-  `until the owner approves`) nor an automated check (`unit test`, `fixture`,
-  `hermetic`, `in CI`). Anything else stays in the code issue.
+  post-release or real-world context, and it is neither a precondition or
+  enablement gate (`before activating`, `prior to`, `until`, `unless`,
+  `precondition`, `stays disabled`, `disabled by default`) nor an automated
+  check (`unit test`, `fixture`, `hermetic`, `in CI`). Anything else stays in
+  the code issue, so a real-account precondition for a consequential activation
+  is never moved to post-release.
 - An issue with no acceptance-criteria list, or whose criteria are all code or
   all verification, is never split.
-- The successor is filed before the parent body is edited. The edit fails closed
-  when the remaining criteria would not be exactly the code criteria. A failure
+- The successor is filed before the parent body is edited. A reused successor
+  (`fileRoutedIssue` reuses by title alone) is read back, and the split is
+  rejected with the parent unchanged unless it already carries
+  `Requires deployment of #N` for the parent and every criterion being moved.
+  The edit fails closed when the remaining criteria would not be exactly the
+  code criteria. A failure
   returns a `failure` phase result with a `mixed_verification_rejected: <cause>`
   reason, and the next claim tries again.
 - The successor gets no label: the worker must not self-authorise a reserved
@@ -51,6 +58,13 @@ evidence issues, the #5892 PR-stage path, a clarify path), so this is Part of
   delivered by this issue. Classification: **actionable**.
 - #5892 is open and its incremental split path is not at the head, so the docs
   describe it as planned only.
+- The split edit is made by the fleet login outside the worker record block.
+  `work_on_content_integrity.ts` judges every edit since the approval baseline,
+  and the fleet login is not a trusted author, so a split `work-on` issue that
+  already had a baseline gets `needs-human` on the next scan rather than being
+  picked up. Recognising this one transformation fleet-wide needs a new trust
+  rule in the integrity gate (each fleet member keeps its own baseline store),
+  which is left to the owner.
 - `issue_kind: "diagnostic"` was chosen for the successor's routing decision so
   `issue_routing_resolve.ts` keeps it in the parent's repository.
 
@@ -87,7 +101,7 @@ Issue numbers cited in the diff:
 - **status** — `partial` — reason: on the base branch the new test file fails to
   load because `lib/mixed_verification_intake.ts` does not exist
   (`error: Module not found`). That is red, but it is not an observed admission
-  of a mixed issue through the base clarity phase. At the head all 36 tests
+  of a mixed issue through the base clarity phase. At the head all 46 tests
   pass.
 - **regression test** —
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue exits early and releases the claim`
@@ -124,28 +138,41 @@ Issue numbers cited in the diff:
   — reviewer: partial — reason: blocked: stSoftwareAU/VibeCoder#5892 — that path
   does not exist at the head yet; repeat scans reuse the successor and keep
   every criterion
-- **met** — 1. Mixed Rust/PWA task with automated tests + actual IBKR
+- **partial** — 1. Mixed Rust/PWA task with automated tests + actual IBKR
   observation after deploy — evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - mixed Rust/PWA fixture splits the IBKR line only`,
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - created successor splits the parent`
-  — reviewer: met
-- **met** — 2. Real ChatGPT connector login after deployed metadata — evidence:
+  — reviewer: partial — reason: the IBKR line is split into a successor, but on
+  a `work-on` issue with a content-approval baseline the fleet's body edit
+  fails the content-integrity gate (`work_on_content_integrity.ts`), so the
+  code-only issue gets `needs-human` and is not picked up automatically; no
+  test spans the snapshot, split and next pickup
+- **partial** — 2. Real ChatGPT connector login after deployed metadata —
+  evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - real ChatGPT connector fixture is mixed`,
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::buildEvidenceSuccessorDraft - ChatGPT successor waits for the parent deployment`
-  — reviewer: met
+  — reviewer: partial — reason: same gap as entry 1: the split parent is held
+  by the content-integrity gate for a human rather than implemented on the next
+  cycle
 - **partial** — 3. A milestone with only its own post-release validation
   outstanding must roll up after coding passes — evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - split body declares no dependency on the successor`
   — reviewer: missing — reason: added after review: the split parent declares no
   dependency on its successor and the successor carries no milestone, so nothing
   holds the rollup; no milestone-rollup fixture drives the rollup path itself
-- **met** — 4. A pure coding or pure evidence task is not split. A
+- **partial** — 4. A pure coding or pure evidence task is not split. A
   security-mandated approval or real-account capability gate for enabling
   dangerous/live behaviour is not bypassed — evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - pure code issue is admitted without filing`,
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - pure evidence issue is admitted, not split`,
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - security gate stays in the code issue`
-  — reviewer: met
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - security gate stays in the code issue`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - a before-activating precondition never leaves the coding acceptance list`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::classifyCriterion - a plain post-release observation on a real account is still evidence`
+  — reviewer: partial — reason: pure tasks are not split, and a gate worded as
+  a precondition (`before`, `prior to`, `until`, `unless`, `precondition`) or
+  as enablement (`stays disabled`, `disabled by default`) now stays in the code
+  issue; classification is still by wording, so a consequential gate phrased
+  with none of these words can be moved
 - **partial** — 5. Verify with hermetic fixtures of intake, dependency/phase
   routing, milestone and PR gate paths — evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts`,
@@ -205,7 +232,7 @@ Issue numbers cited in the diff:
 
 ## Test Plan
 
-- Added `worker/deno/tests/mixed_verification_intake_5971_test.ts` (36 tests):
+- Added `worker/deno/tests/mixed_verification_intake_5971_test.ts` (46 tests):
   classifier positives, negatives, activation-gate and automated-check
   exclusions, and two hostile-input cases; Rust/PWA, ChatGPT, pure-code,
   pure-evidence and security-gate fixtures; successor draft
@@ -215,6 +242,15 @@ Issue numbers cited in the diff:
   phase-level split, continue and rejected paths; production wiring through
   `worker/deno/tests/support/routing_fake_gh.ts` (no `--label`, no
   `--milestone`) and the `editIssue` client call.
+- Review fixes: a real-account precondition phrased `before activating` (and
+  `prior to`, `unless`) stays in the coding acceptance list beside a normal
+  post-release control that still moves; a reused successor missing a moved
+  criterion or the parent's deployment prerequisite is rejected with the parent
+  unchanged; against the persistent fake-gh store, a created successor followed
+  by a failed parent edit and then (a) an unchanged retry reuses the one
+  successor and splits, and (b) a retry after a new verification criterion is
+  added is rejected with one successor and every criterion still on the parent;
+  the production `readIssueBody` reads through gh.
 - Added `docs/audits/lib-sweep-coverage/top-up-5971.json` so the new module is
   claimed by a sweep slice.
 - No existing test is edited. `worker/deno/lib/acceptance_criteria_gate.ts` only
@@ -222,7 +258,9 @@ Issue numbers cited in the diff:
   `acceptance_criteria_gate*_test.ts` files pass.
 - Red on base: restoring the base `clarity_assessment_phase.ts` and
   `acceptance_criteria_gate.ts` and removing the new module makes the test file
-  fail (`Module not found`). At the head: `ok | 36 passed | 0 failed`.
+  fail (`Module not found`). The review-fix regressions were red before the fix
+  (7 failed, including the changed-criteria retry; the unchanged retry control
+  passed). At the head: `ok | 46 passed | 0 failed`.
 - Full gate: `./quality.sh < /dev/null` at commit 155e53025 gave
   `Result: PASSED (with skipped checks)`; `config integration` and `checkov`
   were skipped by the gate itself.
@@ -239,5 +277,9 @@ Issue numbers cited in the diff:
 - The criteria marked partial above: no clarify path; existing in-milestone
   evidence issues are not migrated; no milestone-rollup or PR-gate fixture;
   #5892's path does not exist yet.
+- A split `work-on` issue with a content-approval baseline is held by the
+  content-integrity gate (`needs-human`) instead of being picked up on the next
+  cycle. Fixing it needs an owner decision on how the gate may recognise the
+  worker's own split across fleet members.
 - Not run against live GitHub; the filing path ran only against the in-repo fake
   gh.

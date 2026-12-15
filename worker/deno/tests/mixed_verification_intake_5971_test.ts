@@ -13,7 +13,10 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { extractAcceptanceCriteria } from "../lib/acceptance_criteria_gate.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
 import { extractDependencyReferences } from "../lib/issue_dependencies.ts";
-import type { RoutedIssueAction } from "../lib/issue_routing_filing.ts";
+import {
+  fileRoutedIssue,
+  type RoutedIssueAction,
+} from "../lib/issue_routing_filing.ts";
 import {
   assessMixedVerification,
   buildEvidenceSuccessorDraft,
@@ -33,7 +36,11 @@ import {
 } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
-import { fakeStore, routingFakeGh } from "./support/routing_fake_gh.ts";
+import {
+  fakeStore,
+  FLEET_LOGIN,
+  routingFakeGh,
+} from "./support/routing_fake_gh.ts";
 
 const RUST_PWA_BODY = [
   "## Acceptance Criteria",
@@ -51,25 +58,32 @@ const CHATGPT_EVIDENCE =
 /** A fake intake dependency that records every call. */
 function fakeIntakeDeps(
   fileResult: { action: RoutedIssueAction; number: number | null } | Error,
+  successorBody = "",
 ): {
   deps: MixedVerificationIntakeDeps;
   drafts: Array<{ title: string; body: string }>;
   editedBodies: string[];
+  successorReads: number[];
 } {
   const drafts: Array<{ title: string; body: string }> = [];
   const editedBodies: string[] = [];
+  const successorReads: number[] = [];
   const deps: MixedVerificationIntakeDeps = {
     fileSuccessor: (draft) => {
       drafts.push(draft);
       if (fileResult instanceof Error) return Promise.reject(fileResult);
       return Promise.resolve(fileResult);
     },
+    readIssueBody: (issueNumber) => {
+      successorReads.push(issueNumber);
+      return Promise.resolve(successorBody);
+    },
     editIssueBody: (body) => {
       editedBodies.push(body);
       return Promise.resolve();
     },
   };
-  return { deps, drafts, editedBodies };
+  return { deps, drafts, editedBodies, successorReads };
 }
 
 function intakeInput(issueBody: string): MixedVerificationIntakeInput {
@@ -364,7 +378,12 @@ Deno.test("runMixedVerificationIntake - created successor splits the parent", as
 });
 
 Deno.test("runMixedVerificationIntake - reused successor splits the parent", async () => {
-  const fake = fakeIntakeDeps({ action: "reused", number: 77 });
+  const fake = fakeIntakeDeps(
+    { action: "reused", number: 77 },
+    buildEvidenceSuccessorDraft(5800, "Show the margin column", [
+      IBKR_EVIDENCE,
+    ]).body,
+  );
   const outcome = await runMixedVerificationIntake(
     intakeInput(RUST_PWA_BODY),
     fake.deps,
@@ -573,6 +592,7 @@ Deno.test("runMixedVerificationIntake - created successor with no number is reje
 Deno.test("runMixedVerificationIntake - failed parent edit is rejected with the error text", async () => {
   const outcome = await runMixedVerificationIntake(intakeInput(RUST_PWA_BODY), {
     fileSuccessor: () => Promise.resolve({ action: "created", number: 77 }),
+    readIssueBody: () => Promise.reject(new Error("not read for a creation")),
     editIssueBody: () => Promise.reject(new Error("gh: HTTP 403 edit")),
   });
   assertEquals(outcome.kind, "rejected");
@@ -689,4 +709,284 @@ Deno.test("buildProductionIntakeDeps - editIssueBody edits the parent issue thro
     issueNumber: PHASE_ISSUE,
     body: "new body",
   }]);
+});
+
+// ---------------------------------------------------------------------------
+// Activation preconditions stay with the code (PR #5974 review)
+// ---------------------------------------------------------------------------
+
+const ACTIVATION_PRECONDITION =
+  "Verify the real broker account authorises live trading before activating order submission";
+
+const LIVE_ORDER_OBSERVATION =
+  "Owner confirms the first live order on the real broker account after deployment";
+
+const LIVE_ORDER_BODY = [
+  "## Acceptance Criteria",
+  "- [ ] Activate live order submission in the order router",
+  `- [ ] ${ACTIVATION_PRECONDITION}`,
+  `- [ ] ${LIVE_ORDER_OBSERVATION}`,
+].join("\n");
+
+Deno.test("classifyCriterion - a real-account precondition phrased before activating stays executable", () => {
+  assertEquals(classifyCriterion(ACTIVATION_PRECONDITION), "executable");
+  assertEquals(
+    classifyCriterion(
+      "Owner confirms the live account is approved for trading prior to switching on order submission",
+    ),
+    "executable",
+  );
+  assertEquals(
+    classifyCriterion(
+      "Verify on the real brokerage account that the API key is revoked unless the kill switch is armed",
+    ),
+    "executable",
+  );
+});
+
+Deno.test("classifyCriterion - a plain post-release observation on a real account is still evidence", () => {
+  assertEquals(
+    classifyCriterion(LIVE_ORDER_OBSERVATION),
+    "post_release_evidence",
+  );
+});
+
+Deno.test("runMixedVerificationIntake - a before-activating precondition never leaves the coding acceptance list", async () => {
+  const fake = fakeIntakeDeps({ action: "created", number: 77 });
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(LIVE_ORDER_BODY),
+    fake.deps,
+  );
+  assertEquals(outcome, { kind: "split", successor: 77, action: "created" });
+  assertEquals(extractAcceptanceCriteria(fake.editedBodies[0]!), [
+    "Activate live order submission in the order router",
+    ACTIVATION_PRECONDITION,
+  ]);
+  assertEquals(extractAcceptanceCriteria(fake.drafts[0]!.body), [
+    LIVE_ORDER_OBSERVATION,
+  ]);
+});
+
+Deno.test("runMixedVerificationIntake - a code issue whose only real-account criterion is a precondition is admitted unchanged", async () => {
+  const fake = fakeIntakeDeps({ action: "created", number: 77 });
+  const outcome = await runMixedVerificationIntake(
+    intakeInput([
+      "## Acceptance Criteria",
+      "- Activate live order submission in the order router",
+      `- ${ACTIVATION_PRECONDITION}`,
+    ].join("\n")),
+    fake.deps,
+  );
+  assertEquals(outcome, { kind: "admitted" });
+  assertEquals(fake.drafts.length, 0);
+  assertEquals(fake.editedBodies.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// A reused successor must carry what moves (PR #5974 review)
+// ---------------------------------------------------------------------------
+
+Deno.test("runMixedVerificationIntake - reused successor missing a moved criterion is rejected and the parent is unchanged", async () => {
+  const staleSuccessor = buildEvidenceSuccessorDraft(
+    5800,
+    "Show the margin column",
+    ["Operator observes the first live order in production"],
+  ).body;
+  const fake = fakeIntakeDeps({ action: "reused", number: 77 }, staleSuccessor);
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(RUST_PWA_BODY),
+    fake.deps,
+  );
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind !== "rejected") return;
+  assertStringIncludes(outcome.cause, "#77");
+  assertStringIncludes(outcome.cause, IBKR_EVIDENCE);
+  assertEquals(fake.successorReads, [77]);
+  assertEquals(fake.editedBodies, []);
+});
+
+Deno.test("runMixedVerificationIntake - reused successor without the parent's deployment prerequisite is rejected", async () => {
+  const wrongPrerequisite = buildEvidenceSuccessorDraft(
+    5799,
+    "Show the margin column",
+    [IBKR_EVIDENCE],
+  ).body;
+  const fake = fakeIntakeDeps(
+    { action: "reused", number: 77 },
+    wrongPrerequisite,
+  );
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(RUST_PWA_BODY),
+    fake.deps,
+  );
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind !== "rejected") return;
+  assertStringIncludes(outcome.cause, "Requires deployment of #5800");
+  assertEquals(fake.editedBodies, []);
+});
+
+Deno.test("runMixedVerificationIntake - created successor is not re-read", async () => {
+  const fake = fakeIntakeDeps({ action: "created", number: 77 });
+  await runMixedVerificationIntake(intakeInput(RUST_PWA_BODY), fake.deps);
+  assertEquals(fake.successorReads, []);
+});
+
+/** The parent issue as the persistent store holds it. */
+function storedParent(store: ReturnType<typeof fakeStore>) {
+  return store.issues.find((i) =>
+    i.repo === PHASE_REPO && i.number === PHASE_ISSUE
+  )!;
+}
+
+/**
+ * Production intake effects over one persistent fake-gh store. The successor
+ * is filed through `fileRoutedIssue` exactly as production does, with the
+ * store's fleet login stated rather than read from a config file; the body
+ * read is the production one; the parent edit is the production client call,
+ * writing to the store and failing while `editFails` is set.
+ */
+function persistentIntake(
+  gh: ReturnType<typeof routingFakeGh>,
+  editState: { editFails: boolean },
+): MixedVerificationIntakeDeps {
+  const client = {
+    ...mockGitHubClient(),
+    editIssue: (
+      _repo: string,
+      _issueNumber: number,
+      patch: { body?: string },
+    ) => {
+      if (editState.editFails) {
+        return Promise.reject(new Error("gh: HTTP 502 edit"));
+      }
+      storedParent(gh.store).body = patch.body ?? "";
+      return Promise.resolve();
+    },
+  };
+  const production = buildProductionIntakeDeps(
+    makePhaseContext(""),
+    createMockDeps({ github: { createClient: () => client } }),
+    gh.ghCommandFn,
+  );
+  return {
+    ...production,
+    fileSuccessor: async (draft) => {
+      const filed = await fileRoutedIssue(draft, {
+        targetRepo: PHASE_REPO,
+        context: {
+          vibeCoderRepo: PHASE_REPO,
+          productRepos: [PHASE_REPO],
+        },
+        decision: {
+          owner_repository: PHASE_REPO,
+          subject_repository: PHASE_REPO,
+          issue_kind: "diagnostic",
+          reason: "test",
+        },
+        authors: { fleetAuthors: [FLEET_LOGIN] },
+        ghCommandFn: gh.ghCommandFn,
+      });
+      return { action: filed.action, number: filed.number };
+    },
+  };
+}
+
+function persistentStore() {
+  return fakeStore([{
+    repo: PHASE_REPO,
+    number: PHASE_ISSUE,
+    title: "Show the margin column",
+    body: RUST_PWA_BODY,
+    author: "owner",
+  }]);
+}
+
+function successorsOf(store: ReturnType<typeof fakeStore>) {
+  return store.issues.filter((i) =>
+    i.title === "Verify #5800 after deployment: Show the margin column"
+  );
+}
+
+async function intakeFromStore(
+  gh: ReturnType<typeof routingFakeGh>,
+  deps: MixedVerificationIntakeDeps,
+) {
+  const parent = storedParent(gh.store);
+  return await runMixedVerificationIntake(
+    {
+      issueNumber: PHASE_ISSUE,
+      issueTitle: parent.title,
+      issueBody: parent.body,
+    },
+    deps,
+  );
+}
+
+Deno.test("runMixedVerificationIntake - persistent store: edit failure then an unchanged retry reuses the one successor", async () => {
+  const gh = routingFakeGh(persistentStore());
+  const editState = { editFails: true };
+  const deps = persistentIntake(gh, editState);
+
+  const first = await intakeFromStore(gh, deps);
+  assertEquals(first.kind, "rejected");
+  assertEquals(successorsOf(gh.store).length, 1);
+  assertEquals(storedParent(gh.store).body, RUST_PWA_BODY);
+
+  editState.editFails = false;
+  const second = await intakeFromStore(gh, deps);
+  assertEquals(second.kind, "split");
+  const successors = successorsOf(gh.store);
+  assertEquals(successors.length, 1);
+  assertEquals(extractAcceptanceCriteria(successors[0]!.body), [
+    IBKR_EVIDENCE,
+  ]);
+  assertEquals(extractAcceptanceCriteria(storedParent(gh.store).body), [
+    "Unit tests cover the order-size calculation",
+    "PWA shows the new margin column",
+  ]);
+});
+
+Deno.test("runMixedVerificationIntake - persistent store: edit failure then a changed-criteria retry keeps every criterion owed", async () => {
+  const gh = routingFakeGh(persistentStore());
+  const editState = { editFails: true };
+  const deps = persistentIntake(gh, editState);
+
+  const first = await intakeFromStore(gh, deps);
+  assertEquals(first.kind, "rejected");
+  assertEquals(successorsOf(gh.store).length, 1);
+
+  // A trusted owner adds a verification criterion before the retry.
+  const added = "Operator observes the first live order in production";
+  const changedBody = `${RUST_PWA_BODY}\n- [ ] ${added}`;
+  storedParent(gh.store).body = changedBody;
+
+  editState.editFails = false;
+  const second = await intakeFromStore(gh, deps);
+  assertEquals(second.kind, "rejected");
+  if (second.kind !== "rejected") return;
+  assertStringIncludes(second.cause, added);
+
+  const successors = successorsOf(gh.store);
+  assertEquals(successors.length, 1);
+  assertEquals(extractAcceptanceCriteria(successors[0]!.body), [
+    IBKR_EVIDENCE,
+  ]);
+  // Nothing moved: the parent still owes every criterion, the new one too.
+  assertEquals(storedParent(gh.store).body, changedBody);
+  assertEquals(extractAcceptanceCriteria(storedParent(gh.store).body), [
+    "Unit tests cover the order-size calculation",
+    "PWA shows the new margin column",
+    IBKR_EVIDENCE,
+    added,
+  ]);
+});
+
+Deno.test("buildProductionIntakeDeps - readIssueBody reads the issue body through gh", async () => {
+  const gh = routingFakeGh(persistentStore());
+  const intake = buildProductionIntakeDeps(
+    makePhaseContext(""),
+    createMockDeps(),
+    gh.ghCommandFn,
+  );
+  assertEquals(await intake.readIssueBody(PHASE_ISSUE), RUST_PWA_BODY);
 });

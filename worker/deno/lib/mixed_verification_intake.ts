@@ -11,9 +11,16 @@
  * `deployment_prerequisites.ts`), and releases the claim so the next cycle
  * implements the now code-only issue.
  *
- * Pure-code and pure-evidence issues are never split. Activation and security
- * gates (`before enablement`, `stays disabled`, `until the owner approves`)
- * are preconditions for a consequential change, so they stay in the code issue.
+ * Pure-code and pure-evidence issues are never split. A criterion phrased as a
+ * precondition (`before activating`, `prior to switching on`, `until the owner
+ * approves`, `unless`) or as an enablement gate (`stays disabled`, `disabled by
+ * default`) gates a consequential step, so it stays in the code issue whatever
+ * it verifies: the classifier never decides that a gate can wait for
+ * deployment.
+ *
+ * A reused successor is trusted only when its body already carries the
+ * parent's `Requires deployment of #N` and every criterion being moved;
+ * otherwise the split is rejected and the parent is left unchanged.
  *
  * Every function here is pure except {@link runMixedVerificationIntake}, which
  * takes its filing and editing effects as injected dependencies.
@@ -27,6 +34,7 @@ import {
   extractAcceptanceCriteria,
   LIST_ITEM_RE,
 } from "./acceptance_criteria_gate.ts";
+import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import type { RoutedIssueAction } from "./issue_routing_filing.ts";
 
 /** How a single acceptance criterion is classified at intake. */
@@ -61,10 +69,13 @@ const POST_RELEASE_CONTEXT_RE = new RegExp(
   "i",
 );
 
-// An activation or security gate. These are preconditions for a consequential
-// activation, so a criterion carrying one stays in the code issue.
+// A precondition or enablement gate. A criterion that gates a later step
+// (`before activating`, `prior to switching on`, `until the owner approves`,
+// `unless`) is owed before that step, so it stays in the code issue whatever
+// it verifies (PR #5974 review). Literal alternations with one bounded
+// `[ \t]+` run each, so the pattern is ReDoS safe.
 const ACTIVATION_GATE_RE =
-  /\bbefore[ \t]+enabl\w*|\benablement\b|\bstays?[ \t]+disabled\b|\bdisabled[ \t]+by[ \t]+default\b|\buntil[ \t]+(?:the[ \t]+)?owner[ \t]+approv\w*/i;
+  /\b(?:before|prior[ \t]+to|until|unless|pre-?conditions?|enablement)\b|\bstays?[ \t]+disabled\b|\bdisabled[ \t]+by[ \t]+default\b/i;
 
 // Automated or hermetic checks. These run in CI and stay executable.
 const AUTOMATED_CHECK_RE =
@@ -74,8 +85,8 @@ const AUTOMATED_CHECK_RE =
  * Classify one acceptance criterion.
  *
  * A criterion is post-release evidence only when it names a verification term
- * AND a post-release or real-world context, AND it is neither an activation
- * gate nor an automated check. Everything else stays executable, so the rule
+ * AND a post-release or real-world context, AND it is neither a precondition
+ * or activation gate nor an automated check. Everything else stays executable, so the rule
  * fails towards keeping work in the code issue.
  *
  * @param text - One checkbox-stripped criterion, as `extractAcceptanceCriteria` returns it.
@@ -260,8 +271,39 @@ export interface MixedVerificationIntakeDeps {
   fileSuccessor(
     draft: { title: string; body: string },
   ): Promise<{ action: RoutedIssueAction; number: number | null }>;
+  /** Read an issue's current body (the reused successor's). */
+  readIssueBody(issueNumber: number): Promise<string>;
   /** Replace the parent issue's body. */
   editIssueBody(body: string): Promise<void>;
+}
+
+/**
+ * Why a reused successor cannot take the criteria being moved, or null when it
+ * can (PR #5974 review).
+ *
+ * `fileRoutedIssue` reuses an owned open issue by title alone, and the title
+ * names only the parent. A successor filed on an earlier attempt can therefore
+ * lack a criterion added since, or carry another prerequisite; moving the
+ * criteria out of the parent then would leave them owed by neither issue.
+ *
+ * @param successorBody - The reused successor's current body.
+ * @param parentNumber - The parent the successor must wait for.
+ * @param evidence - The criteria about to be moved, as extracted.
+ */
+export function reusedSuccessorGap(
+  successorBody: string,
+  parentNumber: number,
+  evidence: readonly string[],
+): string | null {
+  if (!extractDeploymentPrerequisites(successorBody).includes(parentNumber)) {
+    return `does not carry Requires deployment of #${parentNumber}`;
+  }
+  const carried = new Set(extractAcceptanceCriteria(successorBody));
+  const missing = evidence.filter((criterion) => !carried.has(criterion));
+  if (missing.length > 0) {
+    return `lacks ${missing.map((criterion) => `"${criterion}"`).join(", ")}`;
+  }
+  return null;
 }
 
 /** The issue the intake runs on. */
@@ -282,7 +324,9 @@ export type MixedVerificationIntakeOutcome =
  *
  * Order matters: the successor is filed before the parent is edited, so a
  * failed edit leaves a successor that the next cycle reuses rather than a
- * parent whose criteria were moved to nothing.
+ * parent whose criteria were moved to nothing. A reused successor is read
+ * back first, and the parent is edited only when it already carries every
+ * criterion being moved and the parent's deployment prerequisite.
  *
  * @param input - The issue being admitted.
  * @param deps - The filing and editing effects.
@@ -311,6 +355,21 @@ export async function runMixedVerificationIntake(
           filed.number ?? "none"
         }; expected created or reused with a number`,
       };
+    }
+
+    if (filed.action === "reused") {
+      const gap = reusedSuccessorGap(
+        await deps.readIssueBody(filed.number),
+        input.issueNumber,
+        assessment.evidence,
+      );
+      if (gap !== null) {
+        return {
+          kind: "rejected",
+          cause: `reused evidence successor #${filed.number} ${gap}; ` +
+            `the parent is left unchanged, so every criterion stays owed`,
+        };
+      }
     }
 
     const newBody = splitCriteriaFromBody(
