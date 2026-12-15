@@ -239,6 +239,8 @@ differs.
 | `low-priority` | Fallback | Only when no eligible higher-tier work exists fleet-wide. |
 | `idle-task` | Lowest | Worker-filed busywork; only this work-tier is self-appliable by the worker. |
 
+`backtesting` is not a tier: it routes an issue to the backtesting fleet, and this fleet never discovers or claims it at any priority (use `work-on` for code-only work).
+
 ```mermaid
 flowchart TD
   Tier["You add top-priority / work-on / low-priority"] --> Claim["Worker claims issue"]

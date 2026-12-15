@@ -301,6 +301,23 @@ Deno.test("diagnose_issue - fails when issue has a blocking label", async () => 
   assert(check.detail.includes("failed"));
 });
 
+Deno.test("diagnose_issue - fails when issue carries the backtesting routing label (Issue #5946)", async () => {
+  const config = makeConfig();
+  const issueView = makeIssueViewData({
+    labels: [{ name: "top-priority" }, { name: "backtesting" }],
+  });
+  const mockGh = createMockGh({ issueView });
+
+  const report = await diagnoseIssue("owner/repo", 42, config, {
+    githubUser: "bot",
+    ghCommandFn: mockGh,
+  });
+
+  const check = findCheck(report.checks, "no-blocking-labels");
+  assertEquals(check.passed, false);
+  assert(check.detail.includes("backtesting"));
+});
+
 // =============================================================================
 // Issue in cooldown
 // =============================================================================

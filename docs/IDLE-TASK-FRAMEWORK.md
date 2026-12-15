@@ -889,11 +889,11 @@ read as a disagreement. For every monitored repo the census records:
 
 "Unblocked" means the issue carries the priority label, carries **no** blocking
 label (`failed`, `needs-revision`, `refine-issue`, `planning`, `question`,
-`needs-human`), has **no assignees**, is not blocked by an open PR in its work
-stream, is not named by a **merged** fleet PR, carries a priority label a
-trusted author applied (`untrustedLabelIssues`, Issue #3571), sits in a work
-stream this worker has **not** already occupied, and is not one this run is
-already holding back — i.e. work the Priority 2 scan could hand a worker right
+`needs-human`, `backtesting`), has **no assignees**, is not blocked by an open
+PR in its work stream, is not named by a **merged** fleet PR, carries a
+priority label a trusted author applied (`untrustedLabelIssues`, Issue #3571),
+sits in a work stream this worker has **not** already occupied, and is not one
+this run is already holding back — i.e. work the Priority 2 scan could hand a worker right
 now. Crucially, neither `degraded-model` nor `lang:*` is a blocking label, so an
 issue carrying them still counts: the census exists precisely to refute the "a
 `degraded-model` filter is hiding the work" hypothesis.

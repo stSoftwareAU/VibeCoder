@@ -18,6 +18,8 @@
 
 import type { DependencyBlocker } from "./issue_dependencies.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
+import { LABEL_DEFAULTS } from "./config_defaults.ts";
+import { isBacktestingRouted } from "./issue_filter.ts";
 
 /** Tier a blocked candidate was discovered at, and inherited by its chain. */
 export type PromotionTier = "configured-label" | "work-on";
@@ -27,6 +29,7 @@ export type ChainRootReason =
   | "assigned"
   | "no-discovery-label"
   | "needs-human"
+  | "backtesting-routed"
   | "cross-repo-unmonitored";
 
 /** Identifies an issue across repositories. */
@@ -145,7 +148,8 @@ function ref(repo: string, issueNumber: number): ChainIssueRef {
  * — and the walk continues to its own blockers until it reaches roots.
  *
  * Roots are classified in a fixed order: unmonitored repo, `needs-human`,
- * fleet assignee, other assignee, missing discovery label, otherwise promoted.
+ * backtesting-routed (Issue #5946), fleet assignee, other assignee, missing
+ * discovery label, otherwise promoted.
  * A blocker with no snapshot is skipped rather than classified — the caller
  * could not read it, and a partial view must not become a confident verdict.
  */
@@ -209,6 +213,18 @@ export function resolveChainPromotions(
           root: rootRef,
           reason: "needs-human",
           detail: input.needsHumanLabel,
+        });
+        continue;
+      }
+
+      // Issue #5946: a backtesting-routed issue belongs to another fleet and
+      // must never be lifted into any tier, even with a discovery label.
+      if (isBacktestingRouted(snapshot.labels)) {
+        unworkableRoots.push({
+          blocked: blockedRef,
+          root: rootRef,
+          reason: "backtesting-routed",
+          detail: LABEL_DEFAULTS.backtestingLabel,
         });
         continue;
       }

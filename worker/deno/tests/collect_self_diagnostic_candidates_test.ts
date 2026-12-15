@@ -280,6 +280,21 @@ Deno.test("self-schedule - an announcement marker planted by an outsider does no
   );
 });
 
+Deno.test("self-schedule - a diagnostic also routed to backtesting is not scheduled (Issue #5946)", async () => {
+  const routed = await collect({
+    issues: [makeIssue({ labels: ["backtesting"] })],
+    deps: captureDeps([], []),
+  });
+  assertEquals(routed.result.candidates, []);
+
+  // Control: the same issue without the routing label is claimable.
+  const plain = await collect({
+    issues: [makeIssue()],
+    deps: captureDeps([], []),
+  });
+  assertEquals(plain.result.candidates.map((c) => c.number), [39]);
+});
+
 Deno.test("self-schedule - a worker-filed issue in a product repo is not scheduled", async () => {
   const { result } = await collect({
     repo: PRODUCT_REPO,

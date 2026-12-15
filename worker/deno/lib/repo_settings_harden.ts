@@ -65,8 +65,9 @@
  *    branch (creating {@link COPILOT_RULESET_NAME} when none does), and
  *    `leave` — the default — plans nothing.
  *  - a deployment Environment (Issue #5860) — only on a repository whose
- *    default-branch workflows deploy (a publish or release job reading a
- *    non-`GITHUB_TOKEN` secret): the `production` Environment is created or
+ *    default-branch workflows deploy (a job `isDeployJob` recognises as a
+ *    publish, release or deploy, including one that reads no secret beyond
+ *    `GITHUB_TOKEN`): the `production` Environment is created or
  *    restricted so its deployment-branch policy allows only the default
  *    branch, with no required reviewers and no wait timer. The secrets the
  *    deploy jobs read that still sit at repository or organisation level are
@@ -2779,13 +2780,18 @@ async function readDeployment(
     }
     return read;
   };
+  // A deploy job that reads no secret (OIDC or GITHUB_TOKEN only) has no
+  // secret for the lists to match, so they are not read (Issue #5860).
+  const readsSecrets = scan.secretNames.length > 0 || scan.readsAllSecrets;
   return {
     secretNames: scan.secretNames,
     ...(scan.readsAllSecrets ? { readsAllSecrets: true } : {}),
     ...(read.environment ? { environment: read.environment } : {}),
     branchPolicies: read.branchPolicies,
-    repoSecretNames: await names("secrets"),
-    orgSecretNames: await names("organization-secrets"),
+    repoSecretNames: readsSecrets ? await names("secrets") : undefined,
+    orgSecretNames: readsSecrets
+      ? await names("organization-secrets")
+      : undefined,
   };
 }
 

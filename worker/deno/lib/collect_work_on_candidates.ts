@@ -27,8 +27,10 @@ import type { FilterableIssue } from "./issue_filter.ts";
 import {
   cleanStaleLabels,
   filterAndSort,
+  isBacktestingRouted,
   isIssueFleetAssigned,
   isMilestoneTrackingIssue,
+  refusedLabelNames,
 } from "./issue_filter.ts";
 import {
   describeBlockingPr,
@@ -104,7 +106,7 @@ export interface WorkOnCollectionResult {
    * milestone-tracking trackers (the proven `private-repo-12` field case),
    * issues assigned to anyone, and issues carrying a blocking label
    * (failed, needs-human, needs-revision, refine-issue, planning,
-   * question) — are work the worker can never action this cycle, so they
+   * question, backtesting) — are work the worker can never action this cycle, so they
    * must NOT suppress the backlog. Counting them froze whole repos: the
    * entire low-priority backlog stayed suppressed behind work-on issues
    * the worker permanently skips.
@@ -330,13 +332,30 @@ export async function collectWorkOnCandidates(
         diag.logIssueConsidered(repo, issue.number, issue.title);
         // Issue #1470: distinguish needs-human so audits show why the
         // worker bypassed an issue the worker itself handed back.
-        const reason = issue.labels.includes(config.needsHumanLabel)
-          ? "needs-human"
-          : "filtered-out";
-        const detail = reason === "needs-human"
-          ? config.needsHumanLabel
-          : "filterAndSort";
-        diag.logIssueSkipped(repo, issue.number, reason, detail);
+        if (issue.labels.includes(config.needsHumanLabel)) {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "needs-human",
+            config.needsHumanLabel,
+          );
+        } else if (isBacktestingRouted(issue.labels)) {
+          // Issue #5946: `work-on` and `backtesting` together is contradictory
+          // routing; excluded conservatively and left to the backtesting fleet.
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "backtesting-routed",
+            `carries both ${config.workOnLabel} and backtesting: contradictory routing, excluded conservatively and left for the backtesting fleet`,
+          );
+        } else {
+          diag.logIssueSkipped(
+            repo,
+            issue.number,
+            "filtered-out",
+            "filterAndSort",
+          );
+        }
       }
     }
   }
@@ -349,13 +368,7 @@ export async function collectWorkOnCandidates(
   // *solely* because they are trackers qualify: issues that are assigned or
   // carry another blocking label have their own handling. Best-effort: a
   // failed removal leaves the tracker as it was, still never actioned.
-  const blockingLabelSet = new Set([
-    config.needsRevisionLabel,
-    config.refineIssueLabel,
-    config.planningLabel,
-    config.questionLabel,
-    config.needsHumanLabel,
-  ]);
+  const blockingLabelSet = new Set(refusedLabelNames(config));
   const filteredNumbers = new Set(filtered.map((i) => i.number));
   for (const issue of issues) {
     if (filteredNumbers.has(issue.number)) continue;
@@ -778,7 +791,8 @@ export async function collectWorkOnCandidates(
   // `filterAndSort` drops every work-on issue the worker can never action this
   // cycle — milestone-tracking trackers (the proven `private-repo-12` field
   // case), issues assigned to anyone, and issues carrying a blocking label
-  // (failed, needs-human, needs-revision, refine-issue, planning, question).
+  // (failed, needs-human, needs-revision, refine-issue, planning, question,
+  // backtesting).
   // A repo whose only work-on issues fall into those categories would
   // otherwise deadlock its entire low-priority/idle-task backlog behind work
   // the worker permanently skips. They never reach `suppressingCount`.
