@@ -43,6 +43,8 @@ export interface FilterableIssue {
  *
  * Any issue carrying one of these labels is excluded from discovery — see
  * `filterAndSort`. Notable skip reasons:
+ * - `backtesting` (hardwired, not configurable; Issue #5946): routed to the
+ *   dedicated backtesting fleet, so never discovered here at any priority.
  * - `needsHumanLabel` ("needs-human"): the worker has handed the issue back
  *   to a human (Issue #1470, #2031). Discovery must not re-pick these
  *   issues, otherwise the worker loops on tasks it cannot progress
@@ -319,10 +321,18 @@ export function isIssueFleetAssigned(
   );
 }
 
+/** True when an issue is routed to the backtesting fleet (Issue #5946). */
+export function isBacktestingRouted(labels: readonly string[]): boolean {
+  return labels.some((l) =>
+    l.trim().toLowerCase() === LABEL_DEFAULTS.backtestingLabel
+  );
+}
+
 /**
- * The configured label names work selection refuses to pick up. One owner: the
- * milestone deadlock scan reads this too, so its ordering agrees with
- * `filterAndSort` (Issue #5725).
+ * The label names work selection refuses to pick up. One owner, read by
+ * `filterAndSort`, the milestone deadlock scan (so its ordering agrees with
+ * selection, Issue #5725) and `BLOCKING_LABELS` in `idle_detect_diagnostics`
+ * and `diagnose_issue`, so none of them can drift.
  */
 export function refusedLabelNames(labels: FilterLabels): string[] {
   return [
@@ -335,6 +345,8 @@ export function refusedLabelNames(labels: FilterLabels): string[] {
     // standalone `needs-clarification` label and folded the clarification
     // handoff onto `needs-human`.
     labels.needsHumanLabel,
+    // Issue #5946: routed to the backtesting fleet, refused at every priority.
+    LABEL_DEFAULTS.backtestingLabel,
   ];
 }
 
@@ -345,6 +357,7 @@ export function refusedLabelNames(labels: FilterLabels): string[] {
  * - Issues with assignees (in multi-worker setups)
  * - Issues with any blocking label (needs-human, planning, etc.) — never
  *   `failed`, which no longer parks an issue (Issue #4158)
+ * - Issues routed to the backtesting fleet, case-insensitively (Issue #5946)
  *
  * Sorts by createdAt ascending (oldest first).
  *
@@ -362,6 +375,7 @@ export function filterAndSort(
     .filter((issue) => {
       if (issue.assignees.length > 0) return false;
       if (issue.labels.some((l) => blockingLabels.has(l))) return false;
+      if (isBacktestingRouted(issue.labels)) return false;
       // Issue #1134: skip milestone tracking issues
       if (isMilestoneTrackingIssue(issue)) return false;
       return true;

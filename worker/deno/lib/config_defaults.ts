@@ -61,6 +61,14 @@ export const LABEL_DEFAULTS = {
   documentationLabel: "documentation",
   needsScreenshotLabel: "needs-screenshot",
   needsHumanLabel: "needs-human",
+  /**
+   * Routing label (Issue #5946), hardwired. It sends empirical research,
+   * reconstructed score history and private-data validation to the dedicated
+   * backtesting fleet. The generic fleet never discovers, promotes or claims
+   * an issue carrying it, at any priority. It is a routing label, not a
+   * pickup tier.
+   */
+  backtestingLabel: "backtesting",
   grillMeLabel: "grill-me",
   /**
    * Quorum plan-off label (Issue #4112, parent #4102).
