@@ -1082,7 +1082,7 @@ export const AGENT_DEFAULT_BRANCH_UNCHECKED_MARKER =
  * `unknown` carries the cause, which never contains the token text.
  */
 export type DefaultBranchRuleResult =
-  | { kind: "protected"; branch: string }
+  | { kind: "protected" }
   | { kind: "unprotected"; branch: string }
   | { kind: "unknown"; cause: string };
 
@@ -1162,7 +1162,7 @@ export async function checkDefaultBranchPullRequestRule(
       typeof rule === "object" && rule !== null &&
       (rule as { type?: unknown }).type === "pull_request"
     );
-    if (hasPullRequestRule) return { kind: "protected", branch };
+    if (hasPullRequestRule) return { kind: "protected" };
     if (rules.length >= 100) {
       return {
         kind: "unknown",

@@ -462,8 +462,7 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
         },
         makeDir: () => Promise.resolve(credDir),
         deps: {
-          checkDefaultBranch: () =>
-            Promise.resolve({ kind: "protected", branch: "main" }),
+          checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
           clock,
           probe: (token: string): Promise<TokenProbeResult> =>
             Promise.resolve(token === "ghs_test_1" ? REVOKED : VALID),
@@ -539,8 +538,7 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
         },
         makeDir: () => Promise.resolve(credDir),
         deps: {
-          checkDefaultBranch: () =>
-            Promise.resolve({ kind: "protected", branch: "main" }),
+          checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
           mintWrite: productionRunTokenMinter({
             appId: APP_ID,
             installationId: INSTALLATION_ID,

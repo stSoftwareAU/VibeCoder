@@ -188,7 +188,7 @@ Deno.test("checkDefaultBranchPullRequestRule reports protected when a pull_reque
   });
   assertEquals(
     await checkDefaultBranchPullRequestRule(REPO, READ_TOKEN, fetch),
-    { kind: "protected", branch: "trunk/x" },
+    { kind: "protected" },
   );
 });
 

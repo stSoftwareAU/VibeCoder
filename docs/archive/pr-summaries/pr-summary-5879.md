@@ -243,9 +243,11 @@ so none is fixed here; each is left for the reviewer.
   `redactSecrets(detail.split(token).join("<redacted token>"))` repeat the rule
   that `RunCredential.#scrub` owns, without its non-empty-token guard.
 - **violation** — Nothing exists only for a test to read — evidence:
-  `worker/deno/lib/agent_run_credential.ts:1085` — reason: not fixed in this
-  diff. Production fills `branch` on the `protected` result but never reads it;
-  only tests and test stubs do.
+  `worker/deno/lib/agent_run_credential.ts:1085` — reason: fixed in this diff
+  after review. The `protected` result no longer carries `branch`, which
+  production filled but never read; the direct check test and the provisioning
+  stubs now expect `{ kind: "protected" }`. The `unprotected` result keeps
+  `branch`, which the UNPROTECTED warning reads.
 - **violation** — A closed list in prose needs head code behind it — evidence:
   `docs/CONTAINMENT.md:294`, `docs/AGENT-ACCOUNTABILITY.md:843`,
   `docs/THREAT-MODEL.md:269` — reason: not fixed in this diff. The docs list
