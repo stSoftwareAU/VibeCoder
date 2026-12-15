@@ -592,9 +592,12 @@ export interface EnableAutoMergeResult {
     | "merge-queue-removed";
   /**
    * Whether a `deferred` outcome is the deliberate #4375/#1082 gated
-   * direct-merge hold: an unprotected base has no required checks, so the
-   * worker held the PR instead of ever calling `--auto`. This is a chosen
-   * hold, not a refusal, so it needs no arming-reason comment (Issue #2457).
+   * direct-merge hold: an unprotected base has no required checks, or a base
+   * whose required checks are not strict (Issue #5693) cannot safely take
+   * native `--auto`, so the worker held the PR instead of ever calling
+   * `--auto`. That includes the hold after GitHub refuses such a base's direct
+   * merge as policy-prohibited. This is a chosen hold, not a refusal, so it
+   * needs no arming-reason comment (Issue #2457).
    */
   directMergeDeferred?: boolean;
   /**
@@ -1625,12 +1628,6 @@ export async function enableAutoMerge(
         },
       );
       if (!merge.ok) {
-        // Issue #1763: GitHub's own refusal outranks the rules endpoint. A
-        // base it calls policy-prohibited IS protected — by a rule the
-        // token cannot list — so record that for the cycle, say so once,
-        // and take the path a protected base takes: arm GitHub auto-merge,
-        // which honours whatever rules exist, instead of a refused direct
-        // merge per cycle for as long as the PR stays open.
         if (nonStrictBase && isBasePolicyRefusal(merge.error.message)) {
           // Issue #5693: the base is already known protected, so the #1763
           // fall-through to `--auto` would arm exactly the route this case
@@ -1642,6 +1639,12 @@ export async function enableAutoMerge(
               `PR #${prNumber} not armed on ${baseDescription}: GitHub refused the direct merge (${merge.error.message}), and native auto-merge on a base whose required checks are not strict can land a head behind the base, so the direct merge is retried next scan (Issue #5693)`,
           };
         }
+        // Issue #1763: GitHub's own refusal outranks the rules endpoint. A
+        // base it calls policy-prohibited IS protected — by a rule the
+        // token cannot list — so record that for the cycle, say so once,
+        // and take the path a protected base takes: arm GitHub auto-merge,
+        // which honours whatever rules exist, instead of a refused direct
+        // merge per cycle for as long as the PR stays open.
         if (isBasePolicyRefusal(merge.error.message)) {
           baseProtectionMemo.set(memoKey, true);
           policyInferredBases.add(memoKey);

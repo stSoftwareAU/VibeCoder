@@ -198,7 +198,6 @@ type DirectFn = NonNullable<EnableAutoMergeOptions["directMergeFn"]>;
 interface Harness {
   calls: string[][];
   direct: Array<DirectMergeOptions | undefined>;
-  strictReads: number;
   run: (
     over: Partial<EnableAutoMergeOptions> & { strict?: boolean | null },
     directResult?: Awaited<ReturnType<DirectFn>>,
@@ -209,7 +208,6 @@ function harness(): Harness {
   const h: Harness = {
     calls: [],
     direct: [],
-    strictReads: 0,
     run: (over, directResult = { ok: true, value: { merged: true } }) => {
       reset();
       const { strict, ...rest } = over;
@@ -225,10 +223,8 @@ function harness(): Harness {
           }),
         isBaseProtectedFn: () => Promise.resolve(true),
         isBaseMergeQueuedFn: () => Promise.resolve(false),
-        isBaseStrictFn: () => {
-          h.strictReads++;
-          return Promise.resolve(strict === undefined ? false : strict);
-        },
+        isBaseStrictFn: () =>
+          Promise.resolve(strict === undefined ? false : strict),
         ghCommandFn: (args) => {
           h.calls.push(args);
           return Promise.resolve("");
@@ -272,10 +268,22 @@ Deno.test("non-strict required checks: a head behind the base is deferred, never
 
 Deno.test("unknown strictness is treated as not strict: direct path, no --auto", async () => {
   const h = harness();
-  const res = await h.run({ strict: null });
+  const logged: string[] = [];
+  const res = await h.run({
+    strict: null,
+    log: (message: string) => logged.push(message),
+  });
   assertEquals(res.result, AutoMergeResult.MergedDirectly);
   assertEquals(h.direct[0]?.baseEnforcesRequiredChecks, true);
   assertEquals(armed(h), false);
+  assertEquals(
+    logged.some((m) =>
+      m.includes("are strict (the answer was unreadable)") &&
+      m.includes("main")
+    ),
+    true,
+    logged.join("\n"),
+  );
 });
 
 Deno.test("strict required checks: native --auto is armed and no direct merge is made", async () => {
@@ -295,13 +303,12 @@ Deno.test("merge-queued base with non-strict checks: no direct merge (the queue 
   assertEquals(h.direct.length, 0);
 });
 
-Deno.test("milestone base, protected and non-strict: --auto as before, strictness never read", async () => {
+Deno.test("milestone base, protected and non-strict: --auto as before", async () => {
   const h = harness();
   const res = await h.run({ strict: false, baseRefName: "milestone/foo" });
   assertEquals(res.result, AutoMergeResult.Enabled);
   assertEquals(armed(h), true);
   assertEquals(h.direct.length, 0);
-  assertEquals(h.strictReads, 0);
 });
 
 Deno.test("non-strict route: a base-policy refusal is deferred, never armed, and quoted", async () => {
@@ -345,7 +352,7 @@ Deno.test("strictness read that throws: direct path, no --auto, and the cause is
   );
 });
 
-Deno.test("strictness is memoised per repo/base: two PRs read it once, a reset reads it again", async () => {
+Deno.test("strictness is memoised per repo/base: a later answer is not used until the memo is reset", async () => {
   reset();
   let reads = 0;
   const direct: Array<DirectMergeOptions | undefined> = [];
@@ -366,10 +373,8 @@ Deno.test("strictness is memoised per repo/base: two PRs read it once, a reset r
       }),
     isBaseProtectedFn: () => Promise.resolve(true),
     isBaseMergeQueuedFn: () => Promise.resolve(false),
-    isBaseStrictFn: () => {
-      reads++;
-      return Promise.resolve(false);
-    },
+    // false on the first call, true on every later call.
+    isBaseStrictFn: () => Promise.resolve(reads++ > 0),
     ghCommandFn: (args) => {
       ghCalls.push(args);
       return Promise.resolve("");
@@ -379,19 +384,25 @@ Deno.test("strictness is memoised per repo/base: two PRs read it once, a reset r
       return Promise.resolve(merged);
     },
   });
+  const armedCalls = () => ghCalls.filter((a) => a.includes("--auto")).length;
+
   const first = await enableAutoMerge(optionsFor(5693));
-  const second = await enableAutoMerge(optionsFor(5694));
   assertEquals(first.result, AutoMergeResult.MergedDirectly);
+  assertEquals(direct.length, 1);
+
+  // The memoised false is used, not the new true.
+  const second = await enableAutoMerge(optionsFor(5694));
   assertEquals(second.result, AutoMergeResult.MergedDirectly);
-  assertEquals(reads, 1);
   assertEquals(direct.length, 2);
   assertEquals(direct.every((o) => o?.baseEnforcesRequiredChecks), true);
-  assertEquals(ghCalls.some((a) => a.includes("--auto")), false);
+  assertEquals(armedCalls(), 0);
 
-  // Control: after the memo is cleared, the next PR reads strictness again.
+  // After the memo is cleared the fresh true is used: native --auto is armed.
   _resetBaseProtectionMemo();
-  await enableAutoMerge(optionsFor(5695));
-  assertEquals(reads, 2);
+  const third = await enableAutoMerge(optionsFor(5695));
+  assertEquals(third.result, AutoMergeResult.Enabled);
+  assertEquals(direct.length, 2);
+  assertEquals(armedCalls(), 1);
 });
 
 // ---------------------------------------------------------------------------

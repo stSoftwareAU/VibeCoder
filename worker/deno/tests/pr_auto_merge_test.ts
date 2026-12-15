@@ -1518,7 +1518,9 @@ Deno.test("pr_auto_merge - a direct merge GitHub refuses as policy-prohibited ar
       ruleLookups++;
       return false;
     },
-    // The rules endpoint cannot see the hidden policy, so it reports no strict rule.
+    // Were strictness read, the rules endpoint would report no strict rule for
+    // a hidden-policy base; once the refusal marks the base policy-inferred it
+    // is not read at all, so the second PR stays armed.
     isBaseStrictFn: () => Promise.resolve(false),
     directMergeFn: async () => {
       directCalls++;

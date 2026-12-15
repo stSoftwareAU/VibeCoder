@@ -545,8 +545,13 @@ asks for the review explicitly:
 - **An unreadable review list fails closed** — refused and retried next scan,
   never treated as an implied approval.
 
-A **protected** base is untouched: it still goes through native auto-merge,
-which GitHub holds until the required checks are green.
+A **protected** base whose required checks are strict ("require branches to be
+up to date"), that uses a merge queue, or that is a `milestone/**` branch is
+untouched: it still goes through native auto-merge, which GitHub holds until
+the required checks are green. A default branch whose required checks are not
+strict (or whose strictness cannot be read) takes the gated direct merge
+instead, with no outside approval read
+([Issue #5693](#merge-result-freshness-issue-5693)).
 
 **GitHub's own refusal outranks the rules endpoint** (Issue #1763). "Required
 checks on the base?" is answered by `repos/{repo}/rules/branches/{base}`, which
@@ -563,7 +568,11 @@ other direct-merge failure is still reported as the failure it is.
 ```mermaid
 flowchart TD
     A[PR targets the default branch] --> B{Required checks on the base?}
-    B -- yes --> C["gh pr merge --auto — GitHub holds it"]
+    B -- yes --> S{"Strict, merge queue<br/>or milestone/**?"}
+    S -- yes --> C["gh pr merge --auto — GitHub holds it"]
+    S -- "no (not strict)" --> G2["Pre-merge gate:<br/>green · current · settled head<br/>(no approval read)"]
+    G2 -- blocks --> Y["Deferred: gate reason<br/>(retried next scan)"]
+    G2 -- passes --> W
     B -- no --> D{Approving review from<br/>outside the fleet?}
     D -- no --> E["Held: default_branch_unapproved<br/>(logged, re-read next scan)"]
     D -- unreadable --> F[Refused — fail closed]
