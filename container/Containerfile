@@ -436,7 +436,7 @@ ENV QUALITY_SKIP_RUST_UPDATE="1"
 # The credential root is a LOCAL directory, 0700 and owned by `vibe` (Issue
 # #5879). The credential mounts beneath it are virtiofs on Apple container and
 # ignore their guest modes, so this local directory is what keeps the `agent`
-# account (repository commands, Issue #572) out of the worker's credentials.
+# account (repository commands, Issue #571) out of the worker's credentials.
 # The entrypoint warns `[SECURITY] [CREDENTIAL_ROOT_SHARED]` when it is reachable.
 RUN set -eu; \
     groupadd -g 1000 vibe; \

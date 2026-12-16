@@ -760,3 +760,43 @@ Deno.test("Containerfile - HOME is made group vibework 0710 after the recursive 
   assert(chgrp > chown, "chgrp vibework HOME must run after the chown");
   assert(chmod > chgrp, "chmod 0710 HOME must run after the chgrp");
 });
+
+Deno.test("Containerfile - the credential root ~/.vibe-coder is created before the recursive chown and made 0700 after it (Issue #5879)", async () => {
+  const text = await Deno.readTextFile(
+    new URL("../../../container/Containerfile", import.meta.url).pathname,
+  );
+  // The account-creating RUN instruction, comments dropped, continuations
+  // joined, split into its commands, as in the HOME case above.
+  const run = text.split(/\n(?=[A-Z]+ )/).find((block) =>
+    block.startsWith("RUN") && block.includes("useradd")
+  );
+  assert(run, "the account-creating RUN instruction was not found");
+  const commands = run.split("\n").filter((l) => !l.trimStart().startsWith("#"))
+    .join(" ").replace(/\\\s+/g, " ").split(";").map((c) => c.trim());
+  const at = (command: string) => commands.indexOf(command);
+  const chown = at("chown -R 1000:1000 /workspace /home/vibe");
+  const mkdir = commands.findIndex((c) => c.startsWith("mkdir -p "));
+  const mkdirCommand = commands[mkdir] ?? "";
+  const chmod = at("chmod 0700 /home/vibe/.vibe-coder");
+  assert(chown >= 0, "the recursive chown of HOME is gone");
+  // The directory is made before the chown, so the chown leaves it owned by vibe.
+  assert(mkdir >= 0 && mkdir < chown, "mkdir -p must run before the chown");
+  assert(
+    mkdirCommand.split(/\s+/).includes("/home/vibe/.vibe-coder"),
+    `the mkdir before the chown must create /home/vibe/.vibe-coder: ${mkdirCommand}`,
+  );
+  assert(chmod >= 0, "chmod 0700 of /home/vibe/.vibe-coder is gone");
+  assert(chmod > chown, "chmod 0700 of /home/vibe/.vibe-coder must run after the chown");
+  // Nothing later in the file may change the credential root's owner, group
+  // or mode, so the 0700 set above is the one that stands.
+  const after = text.slice(text.indexOf(run) + run.length);
+  const later = after.split("\n").filter((l) => !l.trimStart().startsWith("#"))
+    .filter((l) =>
+      l.includes("/home/vibe/.vibe-coder") && /\b(chmod|chown|chgrp)\b/.test(l)
+    );
+  assertEquals(
+    later,
+    [],
+    "no later instruction may chmod, chown or chgrp /home/vibe/.vibe-coder",
+  );
+});

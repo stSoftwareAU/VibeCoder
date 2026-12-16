@@ -768,6 +768,7 @@ Deno.test("entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachab
     assertEquals(open.code, 0, open.stderr);
     assertStringIncludes(open.stderr, "[SECURITY] [CREDENTIAL_ROOT_SHARED]");
     assertStringIncludes(open.stderr, root);
+    assertStringIncludes(open.stderr, "drwxr-xr-x");
 
     // Group execute alone still lets the agent group (vibework) traverse.
     await Deno.chmod(root, 0o710);
@@ -775,6 +776,13 @@ Deno.test("entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachab
     assertEquals(group.code, 0, group.stderr);
     assertStringIncludes(group.stderr, "[SECURITY] [CREDENTIAL_ROOT_SHARED]");
     assertStringIncludes(group.stderr, root);
+
+    // Other execute alone is the only operand of the check that fires here.
+    await Deno.chmod(root, 0o701);
+    const other = await run();
+    assertEquals(other.code, 0, other.stderr);
+    assertStringIncludes(other.stderr, "[SECURITY] [CREDENTIAL_ROOT_SHARED]");
+    assertStringIncludes(other.stderr, root);
 
     // Owner only: nothing to report, and the launch still ran.
     await Deno.chmod(root, 0o700);
@@ -793,6 +801,46 @@ Deno.test("entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachab
       "github.com:\n",
     );
     assert((await Deno.readTextFile(argvFile)).includes("run-entrypoint"));
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("entrypoint - warns CREDENTIAL_ROOT_UNCHECKED when the mode of ~/.vibe-coder cannot be read (Issue #5879)", async () => {
+  // A failing `ls -ld` leaves the mode unknown. The entrypoint must say so
+  // rather than stay silent, and must not claim the directory is shared.
+  const dir = await Deno.makeTempDir({ prefix: "vibe-entrypoint-" });
+  try {
+    await stubDeno(dir);
+    // Shadow ls for this case only: the stub is first on PATH and exits 1.
+    await Deno.writeTextFile(`${dir}/bin/ls`, "#!/bin/bash\nexit 1\n");
+    await Deno.chmod(`${dir}/bin/ls`, 0o755);
+    await fakeRepo(dir);
+    const home = `${dir}/home`;
+    const root = `${home}/.vibe-coder`;
+    await Deno.mkdir(`${root}/credentials/gh`, { recursive: true });
+    await Deno.writeTextFile(
+      `${root}/credentials/gh/hosts.yml`,
+      "github.com:\n",
+    );
+    // 0755 would be SHARED if the mode could be read; the unknown mode must
+    // win and be reported as UNCHECKED instead.
+    await Deno.chmod(root, 0o755);
+    const result = await runEntrypoint({
+      dir,
+      path: `${dir}/bin:/usr/bin:/bin`,
+      env: { VIBE_BASE_DIR: `${dir}/repo`, HOME: home },
+    });
+    assertEquals(result.code, 0, result.stderr);
+    assertStringIncludes(
+      result.stderr,
+      "[SECURITY] [CREDENTIAL_ROOT_UNCHECKED]",
+    );
+    assertStringIncludes(result.stderr, root);
+    assert(
+      !result.stderr.includes("CREDENTIAL_ROOT_SHARED"),
+      `unreadable mode must not be reported as SHARED: ${result.stderr}`,
+    );
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
