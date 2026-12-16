@@ -34,8 +34,9 @@ host selects another token names its spent label in the quota-pause marker; the
 host restart-backoff keeps it in
 `~/.vibe-coder/run-credentials/.claude-spent.json` (outside every container
 mount), and the next launch plan records it as spent before selecting, so a
-failed budget probe does not re-select it. One criterion is partial (below).
-Part of #5973.
+failed budget probe does not re-select it. Because that marker directory is
+container-writable, the label must be a credential file stem and its reset is
+clamped to seven days ahead. Two criteria are partial (below). Part of #5973.
 
 ## Spec
 
@@ -89,8 +90,9 @@ Part of #5973.
 - The previous run's usage-limit signal lives in the work volume, which the host
   cannot read, so the spent label travels through the quota-pause marker in the
   host-shared log directory. That directory is container-writable, so the
-  marker's label is accepted only as a credential file stem; a forged one can
-  only move one label down the host's ranking, never stage more.
+  marker's label is accepted only as a credential file stem and its reset is
+  clamped to seven days; a forged one can hold at most one label out of the
+  host's selection for at most seven days, and never stage more than one token.
 
 ## Evidence
 
@@ -153,10 +155,13 @@ sequenceDiagram
 
 - **met** — Keep the provider pool under trusted worker control — evidence:
   `worker/deno/lib/provider_credential_stage.ts` — reviewer: met
-- **met** — Give the agent only the selected run's necessary provider access —
-  evidence:
+- **partial** — Give the agent only the selected run's necessary provider access
+  — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: the launch-plan command mounts only the selected provider token and leaves the unselected pool file on the host`
-  — reviewer: met
+  — reviewer: partial — reason: the Claude pool is cut to one token, but other
+  enabled providers' single fallback credentials (Codex, Gemini, DeepSeek) are
+  still mounted whole, and the token is selected per container, so concurrent
+  runs in one container share it; both limits are recorded in R9
 - **met** — Exclude unselected credentials and other runs' state from all
   agent-visible mounts and launch inputs — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: concurrent stagings are independent and restaging replaces`,
@@ -173,20 +178,24 @@ sequenceDiagram
   — reviewer: met — reason: the reviewer noted no test drives the
   `run_worker.ts` step that copies `spentCredential` into the marker, though
   both sides of it are tested
-- **met** — Keep provider selection with trusted orchestration — evidence:
-  `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: without an injected selector the launch-plan command stages the pool token the budget probe ranks first`
-  — reviewer: met
+- **partial** — Keep provider selection with trusted orchestration — evidence:
+  `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: without an injected selector the launch-plan command stages the pool token the budget probe ranks first`,
+  `worker/deno/tests/host_spent_credential_5973_test.ts::Issue #5973: a spent record's reset is clamped to seven days out and a nearer one is unchanged`
+  — reviewer: partial — reason: the host selects, but it reads the previous
+  run's spent label from the quota-pause marker in the container-writable log
+  directory; this diff clamps that record's reset to seven days (the reviewer
+  found it unbounded), so a forged marker can still hold one label out of
+  selection for up to seven days
 - **met** — Preserve container isolation and egress restrictions throughout —
   evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: every runtime mounts the staged claude directory read-only without the unselected file`
   — reviewer: met
-- **partial** — If isolation cannot be established, pause the affected launch
-  with redacted diagnostics, retain work and retry safely — evidence:
+- **met** — If isolation cannot be established, pause the affected launch with
+  redacted diagnostics, retain work and retry safely — evidence:
   `worker/deno/tests/run_sh_launcher_test.ts::run.sh - refuses the launch with a redacted diagnostic when the host credential pool fails its check, starts no container and leaves no staged copy (Issue #5973)`,
+  `worker/deno/tests/run_sh_launcher_test.ts::run.sh - a launch refused for a failing host credential pool records its failure for the self-heal backoff, keeps the work volumes, and the next launch retries once the pool passes (Issue #5973)`,
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: a selector that picks nothing fails closed and leaves no staged directory`
-  — reviewer: partial — reason: the refusal is now driven through run.sh, but
-  the retry is the outer launcher loop's existing restart on a non-zero exit,
-  which no test drives after a refused plan
+  — reviewer: met
 - **met** — Never fall back to a less isolated process or expose the full pool
   to recover — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: the launch-plan command refuses a pool file with an unrecognised variable, naming provider-token-file-unrecognised`
@@ -222,7 +231,11 @@ sequenceDiagram
   `worker/deno/tests/provider_credential_stage_5973_test.ts` — reviewer: met
 - **met** — Update R9 and the existing containment documentation with the
   remaining limit if the selected credential is still readable — evidence:
-  `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md` — reviewer: met
+  `docs/THREAT-MODEL.md`, `docs/CONTAINMENT.md` — reviewer: partial — reason:
+  the reviewer found `docs/SETUP.md`, `docs/CONTAINER.md`, `docs/CONTAINMENT.md`
+  and R9 still saying the host selection ignores the previous run's spent label;
+  those sentences were corrected in this diff (`fb5127e721`), and the remaining
+  limit was already recorded
 - **met** — Keep any operational verification separate from coding acceptance —
   evidence: `docs/THREAT-MODEL.md` — reviewer: met
 - **met** — No claim of full isolation from a launch-plan test alone — evidence:
@@ -254,6 +267,30 @@ sequenceDiagram
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — Check where you insert: the pool-label pattern sat between the
+  marker file name's doc comment and its constant — evidence:
+  `worker/deno/lib/quota_pause.ts:43` — reason: fixed in this diff
+- **violation** — Docs the diff edits contradicted the head code (the host
+  selection "not primed" from the previous run's spent label) — evidence:
+  `docs/SETUP.md:1194` — reason: fixed in this diff (also `docs/CONTAINER.md`,
+  `docs/CONTAINMENT.md` and R9 in `docs/THREAT-MODEL.md`)
+- **violation** — A doc comment did not match the parser (unknown keys are
+  ignored) — evidence: `worker/deno/lib/claude_pool_state.ts:127` — reason:
+  fixed in this diff
+- **violation** — A stale comment said selection stays at worker start —
+  evidence: `worker/deno/commands/container_restart_backoff.ts:281` — reason:
+  fixed in this diff
+- **violation** — Do not swallow errors: `readHostSpentCredential` dropped read
+  and parse errors silently — evidence:
+  `worker/deno/lib/provider_credential_stage.ts:311` — reason: fixed in this
+  diff (only `NotFound` is silent; any other failure writes one warning naming
+  the path and error kind)
+- **violation** — DRY: the pool-label rule was written three times, and the
+  copies disagreed on the 64-character cap — evidence:
+  `worker/deno/lib/provider_credential_stage.ts:269` — reason: fixed in this
+  diff (`POOL_LABEL_PATTERN` in `worker/deno/lib/claude_pool_state.ts`, imported
+  by the other two)
 
 - **violation** — Never fail silently: the launchers swallowed a failed removal
   of the staged credential copy (`|| true`, `-ErrorAction SilentlyContinue`) —
@@ -336,13 +373,13 @@ sequenceDiagram
   restart-backoff command writes the host record from a marker naming a spent
   label (control: a marker naming none writes nothing), and an unsafe label in
   the marker is dropped. It passes the host home through
-  `createContainerRestartBackoffCommand(env)`, the command's injected env
-  lookup (production defaults it to the real environment), so it changes no
-  process-wide state and `worker/deno/tests/parallel_safety_cap_test.ts`
-  passes. Added to `provider_credential_stage_5973_test.ts` a
-  plan whose every budget probe fails: with the record it stages `provider-2`,
-  without it (control) `provider`. `run_core_test.ts`'s relaunch test now
-  asserts the result's `spentCredential`.
+  `createContainerRestartBackoffCommand(env)`, the command's injected env lookup
+  (production defaults it to the real environment), so it changes no
+  process-wide state and `worker/deno/tests/parallel_safety_cap_test.ts` passes.
+  Added to `provider_credential_stage_5973_test.ts` a plan whose every budget
+  probe fails: with the record it stages `provider-2`, without it (control)
+  `provider`. `run_core_test.ts`'s relaunch test now asserts the result's
+  `spentCredential`.
 - Added `worker/deno/tests/claude_relaunch_production_wiring_5973_test.ts` (2
   tests): `createProductionRunCoreDeps` and `createReviewRoundDeps` over a
   synthetic staged pool name `provider-2`, with spent and already-tried controls
@@ -403,7 +440,21 @@ sequenceDiagram
   `container_restart_backoff_test.ts`, `claude_credential_pool_test.ts` and
   `container_launch_plan_command_test.ts` (127 passed). The worker re-runs the
   quality gate over this head.
-- `./quality.sh < /dev/null` passed on `11b3c21a7`, the head before the
-  spent-label change (every stage PASSED, including deno tests, semgrep,
-  gitleaks and markdownlint; config integration and checkov SKIPPED by the gate
-  itself).
+- After the final review round: added to `run_sh_launcher_test.ts`
+  `run.sh - a launch refused for a failing host credential pool records its failure for the self-heal backoff, keeps the work volumes, and the next launch retries once the pool passes (Issue #5973)`
+  (pins the launcher's existing EXIT-trap recording; it passed when added);
+  added to `worker/deno/tests/host_spent_credential_5973_test.ts`
+  `Issue #5973: a spent record's reset is clamped to seven days out and a nearer one is unchanged`
+  (red before the clamp, green after),
+  `Issue #5973: a malformed spent record answers null without throwing` and
+  `Issue #5973: a 65-character spent label is refused and a 64-character one is accepted`
+  (both green before and after: they pin existing behaviour through the shared
+  pattern); and a 65-character member to
+  `worker/deno/tests/claude_pool_state_5973_test.ts::Issue #5973: the pool state rejects unsafe labels and malformed shapes`
+  (red before the shared 64-character cap, green after). The six
+  spent-label/pool-state/quota-pause/restart-backoff test files passed (84), the
+  docs and #5849 tests passed (30), and the #5973 filter of
+  `run_sh_launcher_test.ts` passed (4).
+- `./quality.sh < /dev/null` passed on `fb5127e721`, the final code head (every
+  stage PASSED, including deno tests, semgrep, gitleaks and markdownlint; config
+  integration and checkov SKIPPED by the gate itself).
