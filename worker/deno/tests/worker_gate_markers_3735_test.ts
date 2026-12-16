@@ -444,6 +444,28 @@ Deno.test("MIXED_VERIFICATION_REJECTED_MARKER - a rejected intake is internal_er
       quote,
     );
   }
+  // Quoted text that the message rules would otherwise read as a disk-full or
+  // secondary rate limit still classifies as a worker-side refusal.
+  const ENOSPC_QUOTE =
+    'reused evidence successor #9 lacks "disk full: ENOSPC no space left on device"';
+  const SECONDARY_QUOTE =
+    'gh said "You have exceeded a secondary rate limit" for successor #9';
+  for (const quote of [ENOSPC_QUOTE, SECONDARY_QUOTE]) {
+    assertEquals(
+      classifyRunFailure(
+        "internal_error",
+        `${MIXED_VERIFICATION_REJECTED_MARKER} ${quote}`,
+        true,
+      ).failureClass,
+      "worker-crash",
+      quote,
+    );
+  }
+  // Control: without the marker the same text is read by the message rules.
+  assertEquals(
+    classifyRunFailure("internal_error", ENOSPC_QUOTE, true).failureClass,
+    "disk-full",
+  );
   // Control: the same quotation without the worker-written marker is read by
   // the free-text rules.
   assertEquals(detectFailureCategory(RATE_LIMIT_QUOTE), "rate_limit");
