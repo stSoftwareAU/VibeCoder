@@ -447,7 +447,8 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   when that run skipped every job it depends on, it is a draft-state run whose
   re-run replays the draft event, so the scan drops it and never re-runs it.
   The skip reason is `draft-state-run-ci`. A failure in a run whose jobs ran
-  still goes to the fixer (Issue #5966).
+  still goes to the fixer (Issue #5966). The run's jobs are read page by page
+  until `total_count`; an incomplete read keeps the failure.
 
 - **No CI failures found:** Skip; no side effects.
 - **Spelling failure detected:** Excluded — handled at priority 1.5 by the

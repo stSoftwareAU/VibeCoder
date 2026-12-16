@@ -51,6 +51,8 @@ import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
 import { isSkippedRunFailure } from "../lib/draft_ci_by_design.ts";
+import type { JobNeedsMap } from "../lib/workflow_job_needs.ts";
+import { readJobNeedsFromClone } from "../lib/pr_maintenance.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import {
   assessRepairDelta,
@@ -1544,9 +1546,14 @@ export async function validateAndCommit(
       : `Fix PR #${number} quality issues`,
   ], dir);
 }
-/** True when the rollup has a real CI failure, ignoring skipped-run failures (Issue #5966). */
+/**
+ * True when the rollup has a real CI failure, ignoring skipped-run failures
+ * (Issue #5966). `jobNeeds` is the `needs:` topology the CI-fix scan reads from
+ * the same clone; `null` (no clone) keeps every failure but a lone-`gate` one.
+ */
 export function hasRealCiFailure(
   rollup: NonNullable<Pr["statusCheckRollup"]>,
+  jobNeeds: JobNeedsMap | null = null,
 ): boolean {
   const runOf = (c: { detailsUrl?: string }): string | null =>
     c.detailsUrl?.match(/\/actions\/runs\/(\d+)\/job\/\d+/)?.[1] ?? null;
@@ -1568,10 +1575,13 @@ export function hasRealCiFailure(
     if (run === null || typeof c.name !== "string") return true;
     const siblings = byRun.get(run)!;
     const others = siblings.filter((j) => j.name !== c.name);
-    return !isSkippedRunFailure(c.name, others, null);
+    return !isSkippedRunFailure(c.name, others, jobNeeds?.get(c.name) ?? null);
   });
 }
-export function reason(pr: Pr): string | null {
+export function reason(
+  pr: Pr,
+  jobNeeds: JobNeedsMap | null = null,
+): string | null {
   if (
     pr.state !== "OPEN" || pr.isDraft || pr.isCrossRepository ||
     !Array.isArray(pr.statusCheckRollup) ||
@@ -1584,7 +1594,7 @@ export function reason(pr: Pr): string | null {
       ? "requested review changes"
       : "merge conflict";
   }
-  if (hasRealCiFailure(pr.statusCheckRollup)) return "failed CI";
+  if (hasRealCiFailure(pr.statusCheckRollup, jobNeeds)) return "failed CI";
   if (pr.reviewDecision === "CHANGES_REQUESTED") {
     return "requested review changes";
   }
@@ -1738,6 +1748,8 @@ export type GhRunner = (args: string[]) => Promise<string>;
 
 /** Collaborators for the post-agent repair completion path. */
 export interface BabysitterRepairFinishDeps {
+  /** `needs:` topology for the failed-CI decision, as the CI-fix scan reads it (Issue #5966). */
+  jobNeeds?: JobNeedsMap | null;
   runCommand?: typeof run;
   readPr?: typeof readPr;
   validateAndCommit?: typeof validateAndCommit;
@@ -2177,7 +2189,8 @@ export async function finishBabysitterRepair(
     if (
       current.headRefOid !== pr.headRefOid ||
       current.headRefName !== pr.headRefName ||
-      current.baseRefName !== pr.baseRefName || !reason(current)
+      current.baseRefName !== pr.baseRefName ||
+      !reason(current, deps.jobNeeds ?? null)
     ) {
       throw new Error("PR changed during the fix; refusing to push");
     }
@@ -3067,6 +3080,8 @@ export interface FixDeps {
   classifyBaseFailure?: typeof classifyBaseRedFailures;
   escalate?: (request: EscalationRequest) => Promise<string>;
   stateDir?: string;
+  /** `needs:` topology for the failed-CI decision, as the CI-fix scan reads it (Issue #5966). */
+  jobNeeds?: JobNeedsMap | null;
   /**
    * Directory the base-refresh decision counters are persisted to. Only the
    * production entry point sets it (the babysitter's state directory); unset,
@@ -3432,7 +3447,7 @@ export async function fix(
   let exchange: string | undefined;
   try {
     const pr = await readPr(repo, initial.number, gh);
-    const currentReason = reason(pr);
+    const currentReason = reason(pr, deps.jobNeeds ?? null);
     if (pr.headRefOid !== initial.headRefOid || !currentReason) {
       if (pr.headRefOid !== initial.headRefOid && currentReason) {
         console.log(
@@ -3470,7 +3485,7 @@ export async function fix(
     // Hoisted so a repair may use historical failure evidence to prove a base
     // fix; a green current-base check alone is not sufficient.
     let baseDecision: BaseFailureDecision | undefined;
-    if (reason(pr) === "failed CI") {
+    if (reason(pr, deps.jobNeeds ?? null) === "failed CI") {
       const runs = JSON.parse(
         await exec("gh", [
           "api",
@@ -3526,7 +3541,7 @@ export async function fix(
         );
       }
     }
-    if (reason(pr) === "branch behind base") {
+    if (reason(pr, deps.jobNeeds ?? null) === "branch behind base") {
       renewal.stop();
       await releaseBranchUpdateLock({
         repo,
@@ -3979,6 +3994,7 @@ export async function fix(
       );
     }
     const finish = await finishBabysitterRepair(repo, pr, dir, login, reviews, {
+      jobNeeds: deps.jobNeeds,
       runCommand: exec,
       validateAndCommit: deps.commit,
       gh,
@@ -4443,9 +4459,15 @@ export async function pass(
           );
         }
       }
+      // The CI-fix scan's `needs:` evidence, read from the same clone.
+      const jobNeeds = await readJobNeedsFromClone(
+        config.workDir,
+        repo,
+        createLogger(),
+      );
       for (const pr of prs) {
         if (prFilter !== undefined && pr.number !== prFilter) continue;
-        const why = reason(pr);
+        const why = reason(pr, jobNeeds);
         const observed = await observeTrackedPr(
           stateDir,
           repo,
@@ -4523,7 +4545,7 @@ export async function pass(
                     undefined,
                     undefined,
                     resolveMaxAutoFixAttempts(config, repo),
-                    { baseRefreshCounterDir: babysitterStateDir() },
+                    { baseRefreshCounterDir: babysitterStateDir(), jobNeeds },
                   ),
               );
             },

@@ -27,9 +27,16 @@ jobs ran is handled as before. Closes #5966.
 - One owner for the rule: `isSkippedRunFailure`. The CI-fix scan reaches it
   through `dropSkippedRunFailures`, which reads the run's jobs with
   `readRunJobsOfCheck` (`actions/jobs/{id}`, then
-  `actions/runs/{run}/jobs?filter=latest`). The babysitter's `reason` reaches it
-  through `hasRealCiFailure`, which groups the `statusCheckRollup` entries by
-  the run id in each `detailsUrl`.
+  `actions/runs/{run}/jobs?filter=latest`, page by page until `total_count`;
+  a short, malformed or over-10-page read returns `null`, which keeps the
+  failure). The babysitter's `reason` reaches it through `hasRealCiFailure`,
+  which groups the `statusCheckRollup` entries by the run id in each
+  `detailsUrl`.
+- Both lanes get the same `needs:` evidence: the babysitter reads it with
+  `readJobNeedsFromClone` (exported from `pr_maintenance.ts`, from
+  `config.workDir`), once per repo in `pass`, and threads it to `reason`
+  through `fix` and `finishBabysitterRepair` (`jobNeeds` in their deps). With no
+  clone it is `null` in both lanes.
 - When `needs:` are known (CI-fix scan with a clone), every need must be a
   skipped job of the same run. Without them, only `gate` qualifies, and only
   when its run has other jobs and all of them were skipped. A non-`gate` check
@@ -78,7 +85,7 @@ draft rule, already cited on the base branch).
 
 ## Test Plan
 
-- Added `worker/deno/tests/draft_state_run_5966_test.ts` (8 tests):
+- Added `worker/deno/tests/draft_state_run_5966_test.ts`:
   - `isSkippedRunFailure`, true case: the real draft-run fixture, without and
     with needs.
   - `isSkippedRunFailure`, false cases: a sibling that ran, a need absent from
@@ -93,6 +100,17 @@ draft rule, already cited on the base branch).
     or green.
   - `reason`, still-failed cases: still `failed CI` for a real job failure in
     the ready run and for a failed status context.
+  - Lane parity (PR #5993 review): a non-`gate` aggregator (`ci-required` needs
+    `build`, skipped) and a `gate` whose needs were skipped beside an unrelated
+    successful job are each driven through `findFailedCiChecks` and `reason`
+    with `needs:` read from the same clone; both lanes drop them, and both keep
+    them with no clone or when the need ran.
+  - Pagination (PR #5993 review): with no clone, 100 skipped jobs on page one
+    and a job that ran plus the failed `gate` on page two keeps the `gate`;
+    the same run with every job skipped drops it.
+- Red on the review round: with `readRunJobsOfCheck` restored to the
+  first-page-only read, the pagination test failed; with `reason` ignoring
+  `jobNeeds`, both parity tests failed. Both pass on the head.
 - Red before the fix: I restored the base-branch (`278c98897b`)
   `pr_maintenance.ts` and `fleet_pr_babysitter.ts` and kept the helper and the
   new test. Two tests failed: "findFailedCiChecks - a ready PR's gate failure
@@ -106,10 +124,12 @@ draft rule, already cited on the base branch).
   - `worker/deno/tests/fleet_pr_babysitter_test.ts`
   - the `ci_infrastructure_rerun` and `pr_maintenance` test files
 - No existing test was edited.
-- `./quality.sh < /dev/null` on the final code commit passed: "Result: PASSED
-  (with skipped checks)" and deno tests PASSED (1528.4s). The gate skipped
-  config integration (no `.config.json`) and checkov (not on PATH; the CI
-  checkov job stays authoritative).
+- On the review-round head, `deno test -A` over `draft_state_run_5966_test.ts`,
+  `fleet_pr_babysitter_test.ts`, `fleet_pr_prefetch_draft_ci_scan_4951_test.ts`,
+  `draft_ci_by_design_4951_test.ts`, `babysitter_stale_approval_5843_test.ts`
+  and `fleet_pr_babysitter_single_push_test.ts` passed, with `deno fmt` and
+  `deno lint` clean on the changed files. The full `./quality.sh` was not re-run
+  on this head.
 
 Not done or not checked: other `statusCheckRollup` readers were not changed. For
 example, `classifyBaseRedFailures` runs only after `reason` has returned

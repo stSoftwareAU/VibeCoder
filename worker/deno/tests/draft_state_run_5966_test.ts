@@ -11,6 +11,7 @@ import { isSkippedRunFailure } from "../lib/draft_ci_by_design.ts";
 import { findFailedCiChecks } from "../lib/pr_maintenance.ts";
 import { repoCheckoutPath } from "../lib/repo_checkout_path.ts";
 import { reason } from "../commands/fleet_pr_babysitter.ts";
+import { readJobNeedsFromClone } from "../lib/pr_maintenance.ts";
 import type { Logger } from "../types.ts";
 
 const REPO = "org/repo";
@@ -99,7 +100,10 @@ function recordingLogger(skips: string[]): Logger {
 
 type RunJobs = { name: string; conclusion: string | null }[] | "reject";
 
-function ghStub(runJobs: RunJobs): (args: string[]) => Promise<string> {
+function ghStub(
+  runJobs: RunJobs,
+  failing = "gate",
+): (args: string[]) => Promise<string> {
   return (args) => {
     const key = args.join(" ");
     if (key.includes("pr list")) {
@@ -114,19 +118,21 @@ function ghStub(runJobs: RunJobs): (args: string[]) => Promise<string> {
     if (key.includes("annotations")) return Promise.resolve("[]");
     if (key.includes(`actions/jobs/${GATE_JOB}`)) {
       return Promise.resolve(
-        JSON.stringify({ run_id: DRAFT_RUN, name: "gate", steps: [{}] }),
+        JSON.stringify({ run_id: DRAFT_RUN, name: failing, steps: [{}] }),
       );
     }
     if (key.includes(`actions/runs/${DRAFT_RUN}/jobs`)) {
       if (runJobs === "reject") return Promise.reject(new Error("read failed"));
-      return Promise.resolve(
-        JSON.stringify({ total_count: runJobs.length, jobs: runJobs }),
-      );
+      const page = Number(/[?&]page=(\d+)/.exec(key)?.[1] ?? "1");
+      return Promise.resolve(JSON.stringify({
+        total_count: runJobs.length,
+        jobs: runJobs.slice((page - 1) * 100, page * 100),
+      }));
     }
     if (key.includes("check-runs")) {
       return Promise.resolve(JSON.stringify([{
         id: GATE_JOB,
-        name: "gate",
+        name: failing,
         status: "completed",
         conclusion: "failure",
       }]));
@@ -135,13 +141,19 @@ function ghStub(runJobs: RunJobs): (args: string[]) => Promise<string> {
   };
 }
 
-async function scan(runJobs: RunJobs, skips: string[], withClone = true) {
+async function scan(
+  runJobs: RunJobs,
+  skips: string[],
+  withClone = true,
+  ciYml = CI_YML,
+  failing = "gate",
+) {
   const workDir = await Deno.makeTempDir({ prefix: "ci-5966-" });
   try {
     if (withClone) {
       const checkout = repoCheckoutPath(workDir, REPO);
       await Deno.mkdir(`${checkout}/.github/workflows`, { recursive: true });
-      await Deno.writeTextFile(`${checkout}/.github/workflows/q.yml`, CI_YML);
+      await Deno.writeTextFile(`${checkout}/.github/workflows/q.yml`, ciYml);
     }
     const result = await findFailedCiChecks({
       githubUser: "testbot",
@@ -149,7 +161,7 @@ async function scan(runJobs: RunJobs, skips: string[], withClone = true) {
       logger: recordingLogger(skips),
       isRepoAllowed: () => true,
       isAuthorisedCommenter: () => true,
-      ghCommandFn: ghStub(runJobs),
+      ghCommandFn: ghStub(runJobs, failing),
       workDir,
       stateDir: `${workDir}/.ci_state`,
     });
@@ -257,4 +269,125 @@ Deno.test("reason - a real failure is still failed CI (Issue #5966)", () => {
     }),
     "failed CI",
   );
+});
+
+// The babysitter judges the same run with the same `needs:` evidence the CI-fix
+// scan reads from the clone, so both lanes agree (Issue #5966).
+const rollupOf = (jobs: { name: string; conclusion: string | null }[]) =>
+  jobs.map((j, i) => ({
+    name: j.name,
+    status: "COMPLETED",
+    conclusion: (j.conclusion ?? "").toUpperCase(),
+    detailsUrl: url(DRAFT_RUN, i === 0 ? GATE_JOB : 3000 + i),
+  }));
+
+async function babysitterReason(
+  jobs: { name: string; conclusion: string | null }[],
+  ciYml: string,
+  withClone: boolean,
+) {
+  const workDir = await Deno.makeTempDir({ prefix: "babysit-5966-" });
+  try {
+    if (withClone) {
+      const checkout = repoCheckoutPath(workDir, REPO);
+      await Deno.mkdir(`${checkout}/.github/workflows`, { recursive: true });
+      await Deno.writeTextFile(`${checkout}/.github/workflows/q.yml`, ciYml);
+    }
+    const jobNeeds = await readJobNeedsFromClone(
+      workDir,
+      REPO,
+      recordingLogger([]),
+    );
+    return reason(
+      { ...babysitPr, statusCheckRollup: rollupOf(jobs) },
+      jobNeeds,
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+}
+
+const AGGREGATOR_YML = `name: Quality
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo build
+  ci-required:
+    if: always()
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo agg
+`;
+
+Deno.test("CI-fix and babysitter agree: a non-gate aggregator whose needs were skipped is not failed CI (Issue #5966)", async () => {
+  const jobs = [
+    { name: "ci-required", conclusion: "failure" },
+    { name: "build", conclusion: "skipped" },
+  ];
+  const skips: string[] = [];
+  assertEquals(
+    await scan(jobs, skips, true, AGGREGATOR_YML, "ci-required"),
+    null,
+  );
+  assert(skips.some((s) => s.startsWith("draft-state-run-ci: ")));
+  assertEquals(await babysitterReason(jobs, AGGREGATOR_YML, true), null);
+
+  // No clone: neither lane knows the aggregator's needs, so both keep it.
+  const found = await scan(jobs, [], false, AGGREGATOR_YML, "ci-required");
+  assertEquals(found?.checkName, "ci-required");
+  assertEquals(
+    await babysitterReason(jobs, AGGREGATOR_YML, false),
+    "failed CI",
+  );
+
+  // Positive control: the need ran, so both lanes see a real failure.
+  const ran = [
+    { name: "ci-required", conclusion: "failure" },
+    { name: "build", conclusion: "success" },
+  ];
+  assertEquals(
+    (await scan(ran, [], true, AGGREGATOR_YML, "ci-required"))?.checkName,
+    "ci-required",
+  );
+  assertEquals(await babysitterReason(ran, AGGREGATOR_YML, true), "failed CI");
+});
+
+Deno.test("CI-fix and babysitter agree: a gate whose needs were skipped beside an unrelated success (Issue #5966)", async () => {
+  // gate needs semgrep, gitleaks and markdown-lint; checkov is not one of them.
+  const jobs = draftRunJobs.map((j) =>
+    j.name === "checkov" ? { ...j, conclusion: "success" } : j
+  );
+  assertEquals(await scan(jobs, [], true), null);
+  assertEquals(await babysitterReason(jobs, CI_YML, true), null);
+
+  // No clone: the unrelated success keeps the gate failure in both lanes.
+  assertEquals((await scan(jobs, [], false))?.checkName, "gate");
+  assertEquals(await babysitterReason(jobs, CI_YML, false), "failed CI");
+});
+
+Deno.test("findFailedCiChecks - a gate failure past the first jobs page is returned without a clone (Issue #5966)", async () => {
+  const skipped = Array.from({ length: 100 }, (_, i) => ({
+    name: `job-${i}`,
+    conclusion: "skipped",
+  }));
+  const later = [
+    { name: "checkov", conclusion: "success" },
+    { name: "gate", conclusion: "failure" },
+  ];
+  const found = await scan([...skipped, ...later], [], false);
+  assertEquals(found?.checkName, "gate");
+
+  // Positive control: every job on both pages was skipped, so it is dropped.
+  const skips: string[] = [];
+  const allSkipped = [
+    ...skipped,
+    { name: "checkov", conclusion: "skipped" },
+    { name: "gate", conclusion: "failure" },
+  ];
+  assertEquals(await scan(allSkipped, skips, false), null);
+  assert(skips.some((s) => s.startsWith("draft-state-run-ci: ")));
 });

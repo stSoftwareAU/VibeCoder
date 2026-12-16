@@ -58,7 +58,10 @@ checks on the updated branch.
 
 A failed check from a draft-state run (a run that skipped every job it
 depends on, such as the leftover `gate` failure from before the PR was ready)
-is not counted as failed CI (Issue #5966).
+is not counted as failed CI (Issue #5966). The babysitter reads the same
+`needs:` topology from the host's clone as the CI-fix scan, so both lanes decide
+alike; without a clone only a `gate` whose run skipped every other job is
+dropped.
 
 When a repository keeps a per-PR summary that CI checks, the repair
 prompt names the PR's own `docs/archive/pr-summaries/pr-summary-<N>.md`

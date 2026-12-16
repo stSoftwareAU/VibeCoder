@@ -1831,8 +1831,12 @@ export async function findFailedPrChecks(
  * The clone sits on the repo's default branch, not the PR head, so the
  * topology is an approximation; the processor re-checks it against the
  * branch it actually checked out.
+ *
+ * The fleet PR babysitter reads the same topology through this function, so
+ * both repair lanes judge a skipped-run failure on the same `needs:`
+ * evidence (Issue #5966).
  */
-async function readJobNeedsFromClone(
+export async function readJobNeedsFromClone(
   workDir: string | undefined,
   repo: string,
   logger: Logger,
