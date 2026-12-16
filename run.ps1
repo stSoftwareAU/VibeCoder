@@ -819,12 +819,15 @@ try {
     # read-only config staging directory the plan mounts (Apple container
     # cannot mount a single file, so the command stages a copy there) plus the
     # credential staging directory for the selected provider token (Issue #5973).
+    # The plan probes the Claude pool's budgets to pick the one token it stages
+    # (Issue #5973); --allow-net names only api.anthropic.com.
     $ConfigStageDir = Join-Path $HomeDir_ ".vibe-coder/run-config"
     $CredentialStageDir = Join-Path $HomeDir_ ".vibe-coder/run-credentials"
     $plan = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
         "run",
         "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
         "--allow-env", "--allow-read", "--allow-run", "--allow-sys=hostname,systemMemoryInfo", "--allow-write=$PlanFile,$PlanFile.Containerfile,$ConfigStageDir,$CredentialStageDir",
+        "--allow-net=api.anthropic.com",
         "$BaseDir/worker/deno/mod.ts", "container-launch-plan",
         "--base-dir", $BaseDir,
         "--container-name", $ContainerName,

@@ -193,8 +193,9 @@ EOF
 # The container a round runs in (Issue #3293): the worker's own launch plan
 # (mod.ts container-launch-plan, the module run.sh at the checkout root
 # executes), so the round gets the worker image, its credential mounts and the
-# entrypoint's staging, and the driver's own Claude credential pool picks the
-# subscription and rotates past a spent one. Two changes to the worker's run:
+# entrypoint's staging. The round container holds only the one Claude token
+# the host plan selected from the pool (Issue #5973; the plan probes budgets,
+# so it is granted --allow-net=api.anthropic.com only). Two changes to the worker's run:
 # its named volumes are left out, because the worker's container may hold
 # them and a round needs none of its durable state; and the reviewer App token
 # is passed by name alone (`--env GH_TOKEN`), so its value is never on a
@@ -216,6 +217,7 @@ round_container() {
     --allow-env --allow-read --allow-run \
     --allow-sys=hostname,systemMemoryInfo \
     --allow-write="$planfile,$planfile.Containerfile,$HOME/.vibe-coder/run-config,$HOME/.vibe-coder/run-credentials" \
+    --allow-net=api.anthropic.com \
     worker/deno/mod.ts container-launch-plan --review-round --base-dir "$CHECKOUT" \
     --container-name "$name" --out "$planfile" </dev/null >"$errfile" \
     2>&1); then
@@ -769,6 +771,7 @@ start_review() {
   if ! round_container "$ROUND_NAME" "$dir"; then
     ROUND_ERROR="$LAST_ERROR"
     log "$key: round not started: $ROUND_ERROR"
+    remove_round_credentials "$ROUND_NAME"
     release_claim "$repo" "$number"
     return 1
   fi
@@ -836,6 +839,7 @@ start_learn() {
   if ! round_container "$ROUND_NAME" "$dir"; then
     ROUND_ERROR="learning $LAST_ERROR"
     log "learn: round not started: $LAST_ERROR"
+    remove_round_credentials "$ROUND_NAME"
     return 1
   fi
   C_DIR="$C_STATE_DIR/rounds/$(basename "$dir")"

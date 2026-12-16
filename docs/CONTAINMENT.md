@@ -118,7 +118,8 @@ _enabled_ coding-agent provider:
   mounted without touching the mount construction.
 - **The launch plan stages one token per provider pool (Issue #5973).** The host
   launch-plan command selects one token from a provider's token pool with the
-  same budget ranking the worker used in the container, copies only that token
+  same selector and budget probe the worker used in the container, run on the
+  host at launch without the container's usage-limit signal, copies only that token
   file plus the sub-directory's non-token regular files to
   `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
   `0700`, files `0600`) and mounts that copy read-only at the provider's
@@ -128,8 +129,9 @@ _enabled_ coding-agent provider:
   volumes). Each launcher removes its own container's staged copy on exit; a
   `SIGKILL`ed launcher leaves it behind, like its plan file. Rotation across the
   pool now happens per launch: inside the container the pool is one token, so a
-  spent token ends the run as a quota pause and the host restart backoff
-  restarts sooner when another token has budget. Limits: the selected token is
+  spent token takes the configured provider fallback if one is set and otherwise
+  ends the run as a quota pause, and the host restart backoff restarts sooner
+  when another pool token has budget, after which the next launch selects again. Limits: the selected token is
   still readable by the container's single account, which the coding agent
   shares; other enabled providers' sub-directories (single credentials kept for
   provider fallback) are still mounted whole; concurrent runs in one container

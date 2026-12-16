@@ -793,6 +793,8 @@ rm -f "${release_notice_err}"
 # read-only config staging directory the plan mounts (Apple container cannot
 # mount a single file, so the command stages a copy there) plus the credential
 # staging directory, where it stages the selected provider token (Issue #5973).
+# --allow-net=api.anthropic.com: the plan probes the Claude pool's budgets to
+# pick the one token it stages (Issue #5973); the grant names only that host.
 PLAN_FILE="$(mktemp "${TMPDIR:-/tmp}/vibe-launch-plan.XXXXXX")"
 CONFIG_STAGE_DIR="${HOME}/.vibe-coder/run-config"
 CREDENTIAL_STAGE_DIR="${HOME}/.vibe-coder/run-credentials"
@@ -803,6 +805,7 @@ if ! "${DENO_CMD}" run \
   --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
   --allow-env --allow-read --allow-run --allow-sys=hostname,systemMemoryInfo \
   --allow-write="${PLAN_FILE},${PLAN_FILE}.Containerfile,${CONFIG_STAGE_DIR},${CREDENTIAL_STAGE_DIR}" \
+  --allow-net=api.anthropic.com \
   "${BASE_DIR}/worker/deno/mod.ts" container-launch-plan \
   --base-dir "${BASE_DIR}" \
   --container-name "${CONTAINER_NAME}" \

@@ -2616,8 +2616,11 @@ Quorum.
 the only file in the sub-directory: a host with several Claude subscriptions
 may hold hand-written `claude/provider-2.env`, `provider-3.env` … files as
 well ([Several Claude tokens](SETUP.md#several-claude-tokens)). The launch-plan
-command picks the passing token with the largest remaining weekly share at
-start, gated on the five-hour window, and mounts only that token file (a staged
+command selects one token at launch with the Claude credential pool's start-up
+selector (it probes each token's budget at `api.anthropic.com` and ranks them,
+gated on the five-hour window; the host pool is not primed from the previous
+run's usage-limit signal, and a failed probe leaves the budget unknown so the
+ranking falls back to its order), and mounts only that token file (a staged
 copy, Issue #5973) beside the sub-directory's non-token files, so exactly that
 one is readable inside the container and exported into the run's environment.
 

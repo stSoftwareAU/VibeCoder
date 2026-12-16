@@ -1183,21 +1183,24 @@ would stall on its first call is worse than staying put. A *start* never
 refuses: with every token low the run still begins, on the one whose five-hour
 window refills first.
 
-**Claude is drained before any fallback provider** (Issue #2637). When the
-cycle-start health check reports the held token usage-limited, the health
-gate asks the pool for another token that still has budget on **both** its
-five-hour window and its weekly limit, and switches the run to it; the
-`agent_provider_fallback` alternatives are probed only once every token in
-the pool is exhausted. A token is exhausted while one of its windows reads
-zero and has not yet reset; a token whose budget could not be measured is
-not switched to, so a failed probe cannot bounce the run between two spent
-subscriptions. While a fallback stands in, the gate re-checks the pool at
-most once every ten minutes and switches back as soon as one token's window
-has reopened. The log names each step:
+**Each launch holds one Claude token** (Issues #2637, #5973). The host
+launch-plan command selects one token from the pool with the start-up selector
+above (it probes each token's budget at `api.anthropic.com` and ranks them),
+and only that token file is staged and mounted, so inside the container the
+pool is one token and the run does not rotate between Claude subscriptions.
+The host pool is not primed from the usage-limit signal the previous run
+recorded (that signal lives in the work volume), so a token recorded as spent
+whose probe fails is not excluded as the container did; a failed probe leaves
+the budget unknown and the ranking falls back to its order. When the staged
+token is spent, the run takes the configured `agent_provider_fallback`
+provider if one is set and otherwise ends as a quota pause. The host restart
+backoff restarts sooner when another pool token has budget, and the next
+launch selects again. While a fallback stands in, the gate re-checks at most
+once every ten minutes and switches back as soon as the window has reopened.
+The log names each step:
 
 ```text
-[provider-fallback] the held credential is exhausted but provider-3 still has budget — rotating to it rather than switching provider (Issue #2637)
-[provider-fallback] every Claude credential is exhausted on its five-hour window or weekly limit (Issue #2637)
+[provider-fallback] no other Claude credential with budget is available to this launch — the container holds only the token the host launcher selected, and the launcher selects again from the pool at the next launch (Issues #2637, #5973)
 [provider-fallback] claude/provider has budget again — switching back from the fallback provider (Issue #2637)
 ```
 
@@ -1500,8 +1503,8 @@ most left.
 **The remaining gap: a spawn is not yet quota-gated.** The runner now has a
 route back to the decision — the credential pool above re-ranks on demand,
 records an exhausted window from a usage-limit result without a probe, and
-switches the run's token in one call, and the cycle-start health gate now
-uses it to rotate off a spent token (Issue #2637) — but nothing consults it
+switches the run's token in one call (in-container rotation is now limited to
+the one token staged per launch, Issue #5973) — but nothing consults it
 *before* an agent spawn yet. So a subscription that runs out mid-run still takes the retry
 ladder (two retries, roughly five then ten minutes) and then fails the run,
 even when another token in the pool is untouched. The next worker start

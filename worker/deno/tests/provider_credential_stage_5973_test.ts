@@ -223,12 +223,33 @@ Deno.test("Issue #5973: a selector that picks nothing fails closed and leaves no
       Deno.errors.NotFound,
     );
 
-    await assertRejects(() =>
-      buildLaunchPlanForCommand(REPO_ROOT, "vibe-none", {
-        ...launchEnv(home, credentialDir),
-        selectProviderToken: () => null,
-      })
+    // Positive control: the same fixture with a selector that returns a token
+    // builds a plan and creates its staged directory.
+    await buildLaunchPlanForCommand(REPO_ROOT, "vibe-allowed", {
+      ...launchEnv(home, credentialDir),
+      selectProviderToken: pick("provider"),
+    });
+    assertEquals(
+      (await Deno.stat(`${home}/.vibe-coder/run-credentials/vibe-allowed`))
+        .isDirectory,
+      true,
     );
+
+    const refusal = await assertRejects(
+      () =>
+        buildLaunchPlanForCommand(REPO_ROOT, "vibe-none", {
+          ...launchEnv(home, credentialDir),
+          selectProviderToken: () => null,
+        }),
+      Error,
+      "Refusing to launch",
+    );
+    const refusalMessage = refusal.message;
+    assert(refusalMessage.includes("Issue #5973"));
+    assert(refusalMessage.includes("provider"));
+    assert(refusalMessage.includes("provider-2"));
+    assert(!refusalMessage.includes(TOKEN_A));
+    assert(!refusalMessage.includes(TOKEN_B));
     await assertRejects(
       () => Deno.stat(`${home}/.vibe-coder/run-credentials/vibe-none`),
       Deno.errors.NotFound,
@@ -239,8 +260,12 @@ Deno.test("Issue #5973: a selector that picks nothing fails closed and leaves no
 });
 
 Deno.test("Issue #5973: the container name must be a safe path segment", () => {
-  for (const bad of ["..", ".", "a/b", "", "-x"]) {
-    assertThrows(() => providerCredentialStageDir("/stage", bad));
+  for (const bad of ["..", ".", "a/b", "", "-x", "/abs"]) {
+    assertThrows(
+      () => providerCredentialStageDir("/stage", bad),
+      Error,
+      "not a safe path segment",
+    );
   }
   assertEquals(
     providerCredentialStageDir("/stage", "vibe-coder-123"),
