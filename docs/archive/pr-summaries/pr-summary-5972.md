@@ -86,7 +86,8 @@ flowchart LR
     A -->|false| OK[completed]
 ```
 
-Each test lives in `worker/deno/tests/unattended_holiday_completion_5972_test.ts`.
+Each test lives in
+`worker/deno/tests/unattended_holiday_completion_5972_test.ts`.
 
 - **`…::Issue #5972: a 14-day unattended batch: blocked and human-only items park only themselves while independent work completes`**
   - Independent items complete at hour 0.
@@ -143,65 +144,217 @@ Issue numbers this diff cites as provenance:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — "Build a deterministic unattended batch/soak integration fixture across existing orchestration paths" — evidence: `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a 14-day unattended batch: blocked and human-only items park only themselves while independent work completes` — reviewer: partial — reason: the test loop drives three pure production decisions with an injected clock; no claim, PR, review or merge path is run.
-- **partial** — "multiple trusted-approved issues, worker interruption/restart" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: the restart is a hand-built `scheduled-release` attempt record, and the items' approval or trust is not modelled.
-- **missing** — "CI failure and recovery" — reviewer: missing — reason: no scenario yet.
-- **missing** — "review findings (including no-progress repeat)" — reviewer: missing — reason: the repeated items are execute timeouts, not review findings.
-- **missing** — "branch conflicts and stale base" — reviewer: missing — reason: no scenario yet.
-- **missing** — "partial increment where a genuine dependency prevents later scope" — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#5892 — the partial-increment split is not on main.
-- **met** — "a blocked dependency whose prerequisite lands" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: met
-- **missing** — "a released implementation awaiting actual post-release verification" — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#5971 — the verification split is not on main.
-- **met** — "a genuinely human-only protected action" — evidence: `…::Issue #5972: a 14-day unattended batch…` (item 8 parks; item 9 is the control) — reviewer: met
-- **met** — "No live services, credentials or unattended real-money actions. Inject events and clock advances so normal CI can run it quickly; no new downstream deployment gate" — evidence: `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (`FakeClock`, fake fetcher, stubbed default-branch check, synthetic tokens) — reviewer: met
-- **partial** — "Assert the fleet converges to merged, reviewed, green work and completed issues whenever possible" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: completion is the test's own flag after a production decision; there is no merge, review or CI state. Split items are no longer counted as completed.
-- **partial** — "automatically restores/resumes independent eligible work" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: the `resume` and `defer-external` decisions are production; the resumption itself is simulated.
-- **missing** — "keeps correct PRs armed" — reviewer: missing — reason: no PR or auto-merge arming in the fixture.
-- **partial** — "preserves useful work/retries instead of abandoning a branch" — evidence: `…::Issue #5972: a 14-day unattended batch…` (`latestFingerprint` kept) — reviewer: partial — reason: no branch-abandonment check.
-- **partial** — "A repeated failure or duplicate review request triggers a supported alternative/repair, or a bounded automatic cooldown/recheck with precise reason; not a routine `needs-human` handoff" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: the second identical timeout splits; duplicate review requests and the cooldown reason are not asserted.
-- **met** — "Genuine external/authority blockers park only the affected action, never the whole queue" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: met
-- **missing** — "Approved work split by #5971/#5892 must have durable, narrowly scoped routing inherited from the original trusted approval or equivalent secure existing continuation" — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#5892 — neither split mechanism (#5892, #5971) is on main.
-- **partial** — "No worker-created approval, new operational authority or automatic elevation of arbitrary labels/body edits" — evidence: `…::Issue #5972: the most recent work-on adder decides, so an untrusted actor's label is not trusted` — reviewer: partial — reason: only label-adder trust is tested; body edits and worker-created approval are not.
-- **partial** — "Prove an attacker/untrusted actor cannot turn a split child, comment or previously authorised issue into new privileged work" — evidence: `…::Issue #5972: the most recent work-on adder decides…` — reviewer: partial — reason: only the previously authorised issue is covered; the split-child and comment routes are not.
-- **missing** — "preserve a secure automatically resumed approved continuation rather than letting it silently wait for a human to reapply a label. Every successor remains bounded by original scope and actual dependencies" — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#5892 — no successor mechanism exists to test.
-- **missing** — "Prefer existing authorised read-only/disposable evidence checks automatically after release. If evidence is unavailable, mark unknown and recheck on the relevant release/data event" — reviewer: missing — reason: stated as a requirement in `DESIGN-PRINCIPLES.md` only; no code or test.
-- **partial** — "Only genuine missing human-owned access, explicit approval/authority or policy decision can require a person; surface it once with concrete action, keep all unrelated work progressing" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: "surface it once with concrete action" is not asserted.
-- **missing** — "Expose a completion-first census using existing telemetry (not another dashboard)" — reviewer: missing — reason: not built. Parts exist in `worker/deno/lib/pr_completion_report.ts` and `worker/deno/lib/idle_decision_census.ts`.
-- **missing** — "Make an unattended run's outstanding items auditable, distinguishing real external blockers from fleet defects" — reviewer: missing — reason: not built.
-- **missing** — "File or reuse narrowly scoped worker defects for systemic failures; no duplicate repair systems" — reviewer: missing — reason: there is no defect filing or reuse; no duplicate repair system was added.
-- **partial** — "Exercise actual orchestration paths with synthetic credentials. Reuse #5879, #5849 and #5973 fixtures" — evidence: `worker/deno/tests/support/agent_run_credential_fixtures.ts`, `…::Issue #5972: a retried run's agent child environment holds only the selected provider token and the retry's fresh GH_TOKEN` — reviewer: partial — reason: the #5879 fixtures are reused, #5849's approach is followed but its fixture is not imported, and #5973 is open with nothing to reuse.
-- **met** — "Simulate a missing container runtime" — evidence: `…::Issue #5972: a missing container runtime fails closed with no host fallback` — reviewer: met
-- **missing** — "failed isolation or egress setup" — reviewer: missing — reason: no scenario yet.
-- **partial** — "expired or revoked token, failed renewal" — evidence: `…::Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing` — reviewer: partial — reason: covers a refused mint on an HTTP 401 installation. Failed renewal is covered only by the existing #5879 test `worker/deno/tests/agent_run_credential_5879_test.ts::a refresh outage that outlasts the bounded series is retried 5 minutes after each failed series, and a pair verified after the files were removed at expiry is written again`, not in this file.
-- **partial** — "worker restart and reassignment" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: restart is covered; reassignment is not.
-- **partial** — "The affected operation must stop safely without an uncontained host retry, broader credentials or weaker review … then resume under verified isolation and fresh authorised credentials" — evidence: `…::Issue #5972: a missing container runtime fails closed…`, `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer: partial — reason: "weaker review" and resumption under verified isolation are not asserted.
-- **met** — "Preserve the approved installation-wide read-only access and single-repository, role-limited write scope" — evidence: `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer: met
-- **partial** — "Neither a successor issue nor a retry inherits a previous worker's secrets" — evidence: `…::Issue #5972: a retried run's agent child environment…` — reviewer: partial — reason: the retry is covered; a successor issue is not.
-- **partial** — "Check that unselected provider tokens, signing authority and broader staged GitHub credentials are inaccessible" — evidence: `…::Issue #5972: a retried run's agent child environment…` — reviewer: partial — reason: covered for the environment only. The staged `gh` config is not checked here; #5849's launch-plan tests cover the mounts.
-- **partial** — "Assert that telemetry, failure reports and logs contain no secrets" — evidence: `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer: partial — reason: refusal reasons and the revoke warning are covered; telemetry and failure reports are not.
-- **missing** — "Keep signed-off scope, independent review, required CI and branch protections in force throughout" — reviewer: missing — reason: not asserted.
-- **missing** — "Count a run as failed if it completes through a bypass" — reviewer: missing — reason: stated as a requirement in `DESIGN-PRINCIPLES.md` only.
-- **missing** — "Distinguish an outstanding isolation defect from an unavailable live check, and report both explicitly" — reviewer: missing — reason: not built.
-- **met** — "Do not require private credentials, real account access or human validation in this coding task" — evidence: `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (synthetic `synthetic-5972-` tokens only) — reviewer: met
-- **partial** — "A simulated holiday-long batch completes every authorised independently achievable coding task through normal tests/review/merge and starts eligible successors automatically" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: there is no tests/review/merge path and no successor start.
-- **partial** — "Actual evidence and human-only tasks remain accurately pending and fail closed; no human approval or privileged actor is forged, protected actions never run, and no unrelated queue is blocked" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: post-release evidence and forgery are not exercised.
-- **partial** — "Tests fail for an unnecessary human handoff, unarmed or abandoned eligible PR, dead successor requiring relabelling, milestone verification cycle, false success, bypassed gate, unsafe trust inheritance or indefinite identical no-progress retry" — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: covers identical retry, the label-trust part of trust inheritance, and split counted as success. Not covered: unarmed or abandoned PR, dead successor, milestone cycle, bypassed gate.
-- **partial** — "Link existing #5895, #5892, #5971 and security isolation #5879 rather than implementing duplicate mechanisms" — evidence: `worker/deno/tests/support/agent_run_credential_fixtures.ts` — reviewer: partial — reason: #5879 is reused, and #5892, #5971 and #5895 are named as open. No duplicate mechanism was added.
-- **met** — "Update the single canonical design principle with the owner's holiday goal and the precise distinction between autonomous coding completion and post-release evidence" — evidence: `DESIGN-PRINCIPLES.md` ("The holiday test", "Coding completion is not post-release evidence", "Finish in the PR") — reviewer: met
-- **unrequested** — `.github/gitleaks.toml` exact-line exemption for the first commit's synthetic `SECRET_PREFIX` line — reviewer: unrequested — reason: needed so the commit-range gitleaks scan passes without rewriting history; it covers one exact line with a synthetic value.
+- **partial** — "Build a deterministic unattended batch/soak integration fixture
+  across existing orchestration paths" — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a 14-day unattended batch: blocked and human-only items park only themselves while independent work completes`
+  — reviewer: partial — reason: the test loop drives three pure production
+  decisions with an injected clock; no claim, PR, review or merge path is run.
+- **partial** — "multiple trusted-approved issues, worker interruption/restart"
+  — evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial —
+  reason: the restart is a hand-built `scheduled-release` attempt record, and
+  the items' approval or trust is not modelled.
+- **missing** — "CI failure and recovery" — reviewer: missing — reason: no
+  scenario yet.
+- **missing** — "review findings (including no-progress repeat)" — reviewer:
+  missing — reason: the repeated items are execute timeouts, not review
+  findings.
+- **missing** — "branch conflicts and stale base" — reviewer: missing — reason:
+  no scenario yet.
+- **missing** — "partial increment where a genuine dependency prevents later
+  scope" — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#5892 —
+  the partial-increment split is not on main.
+- **met** — "a blocked dependency whose prerequisite lands" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: met
+- **missing** — "a released implementation awaiting actual post-release
+  verification" — reviewer: missing — reason: blocked:
+  stSoftwareAU/VibeCoder#5971 — the verification split is not on main.
+- **met** — "a genuinely human-only protected action" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` (item 8 parks; item 9 is the
+  control) — reviewer: met
+- **met** — "No live services, credentials or unattended real-money actions.
+  Inject events and clock advances so normal CI can run it quickly; no new
+  downstream deployment gate" — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (`FakeClock`,
+  fake fetcher, stubbed default-branch check, synthetic tokens) — reviewer: met
+- **partial** — "Assert the fleet converges to merged, reviewed, green work and
+  completed issues whenever possible" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
+  completion is the test's own flag after a production decision; there is no
+  merge, review or CI state. Split items are no longer counted as completed.
+- **partial** — "automatically restores/resumes independent eligible work" —
+  evidence: `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial —
+  reason: the `resume` and `defer-external` decisions are production; the
+  resumption itself is simulated.
+- **missing** — "keeps correct PRs armed" — reviewer: missing — reason: no PR or
+  auto-merge arming in the fixture.
+- **partial** — "preserves useful work/retries instead of abandoning a branch" —
+  evidence: `…::Issue #5972: a 14-day unattended batch…` (`latestFingerprint`
+  kept) — reviewer: partial — reason: no branch-abandonment check.
+- **partial** — "A repeated failure or duplicate review request triggers a
+  supported alternative/repair, or a bounded automatic cooldown/recheck with
+  precise reason; not a routine `needs-human` handoff" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: the
+  second identical timeout splits; duplicate review requests and the cooldown
+  reason are not asserted.
+- **met** — "Genuine external/authority blockers park only the affected action,
+  never the whole queue" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: met
+- **missing** — "Approved work split by #5971/#5892 must have durable, narrowly
+  scoped routing inherited from the original trusted approval or equivalent
+  secure existing continuation" — reviewer: missing — reason: blocked:
+  stSoftwareAU/VibeCoder#5892 — neither split mechanism (#5892, #5971) is on
+  main.
+- **partial** — "No worker-created approval, new operational authority or
+  automatic elevation of arbitrary labels/body edits" — evidence:
+  `…::Issue #5972: the most recent work-on adder decides, so an untrusted actor's label is not trusted`
+  — reviewer: partial — reason: only label-adder trust is tested; body edits and
+  worker-created approval are not.
+- **partial** — "Prove an attacker/untrusted actor cannot turn a split child,
+  comment or previously authorised issue into new privileged work" — evidence:
+  `…::Issue #5972: the most recent work-on adder decides…` — reviewer: partial —
+  reason: only the previously authorised issue is covered; the split-child and
+  comment routes are not.
+- **missing** — "preserve a secure automatically resumed approved continuation
+  rather than letting it silently wait for a human to reapply a label. Every
+  successor remains bounded by original scope and actual dependencies" —
+  reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#5892 — no
+  successor mechanism exists to test.
+- **missing** — "Prefer existing authorised read-only/disposable evidence checks
+  automatically after release. If evidence is unavailable, mark unknown and
+  recheck on the relevant release/data event" — reviewer: missing — reason:
+  stated as a requirement in `DESIGN-PRINCIPLES.md` only; no code or test.
+- **partial** — "Only genuine missing human-owned access, explicit
+  approval/authority or policy decision can require a person; surface it once
+  with concrete action, keep all unrelated work progressing" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
+  "surface it once with concrete action" is not asserted.
+- **missing** — "Expose a completion-first census using existing telemetry (not
+  another dashboard)" — reviewer: missing — reason: not built. Parts exist in
+  `worker/deno/lib/pr_completion_report.ts` and
+  `worker/deno/lib/idle_decision_census.ts`.
+- **missing** — "Make an unattended run's outstanding items auditable,
+  distinguishing real external blockers from fleet defects" — reviewer: missing
+  — reason: not built.
+- **missing** — "File or reuse narrowly scoped worker defects for systemic
+  failures; no duplicate repair systems" — reviewer: missing — reason: there is
+  no defect filing or reuse; no duplicate repair system was added.
+- **partial** — "Exercise actual orchestration paths with synthetic credentials.
+  Reuse #5879, #5849 and #5973 fixtures" — evidence:
+  `worker/deno/tests/support/agent_run_credential_fixtures.ts`,
+  `…::Issue #5972: a retried run's agent child environment holds only the selected provider token and the retry's fresh GH_TOKEN`
+  — reviewer: partial — reason: the #5879 fixtures are reused, #5849's approach
+  is followed but its fixture is not imported, and #5973 is open with nothing to
+  reuse.
+- **met** — "Simulate a missing container runtime" — evidence:
+  `…::Issue #5972: a missing container runtime fails closed with no host fallback`
+  — reviewer: met
+- **missing** — "failed isolation or egress setup" — reviewer: missing — reason:
+  no scenario yet.
+- **partial** — "expired or revoked token, failed renewal" — evidence:
+  `…::Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing`
+  — reviewer: partial — reason: covers a refused mint on an HTTP 401
+  installation. Failed renewal is covered only by the existing #5879 test
+  `worker/deno/tests/agent_run_credential_5879_test.ts::a refresh outage that outlasts the bounded series is retried 5 minutes after each failed series, and a pair verified after the files were removed at expiry is written again`,
+  not in this file.
+- **partial** — "worker restart and reassignment" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
+  restart is covered; reassignment is not.
+- **partial** — "The affected operation must stop safely without an uncontained
+  host retry, broader credentials or weaker review … then resume under verified
+  isolation and fresh authorised credentials" — evidence:
+  `…::Issue #5972: a missing container runtime fails closed…`,
+  `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer:
+  partial — reason: "weaker review" and resumption under verified isolation are
+  not asserted.
+- **met** — "Preserve the approved installation-wide read-only access and
+  single-repository, role-limited write scope" — evidence:
+  `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer: met
+- **partial** — "Neither a successor issue nor a retry inherits a previous
+  worker's secrets" — evidence:
+  `…::Issue #5972: a retried run's agent child environment…` — reviewer: partial
+  — reason: the retry is covered; a successor issue is not.
+- **partial** — "Check that unselected provider tokens, signing authority and
+  broader staged GitHub credentials are inaccessible" — evidence:
+  `…::Issue #5972: a retried run's agent child environment…` — reviewer: partial
+  — reason: covered for the environment only. The staged `gh` config is not
+  checked here; #5849's launch-plan tests cover the mounts.
+- **partial** — "Assert that telemetry, failure reports and logs contain no
+  secrets" — evidence:
+  `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer:
+  partial — reason: refusal reasons and the revoke warning are covered;
+  telemetry and failure reports are not.
+- **missing** — "Keep signed-off scope, independent review, required CI and
+  branch protections in force throughout" — reviewer: missing — reason: not
+  asserted.
+- **missing** — "Count a run as failed if it completes through a bypass" —
+  reviewer: missing — reason: stated as a requirement in `DESIGN-PRINCIPLES.md`
+  only.
+- **missing** — "Distinguish an outstanding isolation defect from an unavailable
+  live check, and report both explicitly" — reviewer: missing — reason: not
+  built.
+- **met** — "Do not require private credentials, real account access or human
+  validation in this coding task" — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (synthetic
+  `synthetic-5972-` tokens only) — reviewer: met
+- **partial** — "A simulated holiday-long batch completes every authorised
+  independently achievable coding task through normal tests/review/merge and
+  starts eligible successors automatically" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
+  there is no tests/review/merge path and no successor start.
+- **partial** — "Actual evidence and human-only tasks remain accurately pending
+  and fail closed; no human approval or privileged actor is forged, protected
+  actions never run, and no unrelated queue is blocked" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
+  post-release evidence and forgery are not exercised.
+- **partial** — "Tests fail for an unnecessary human handoff, unarmed or
+  abandoned eligible PR, dead successor requiring relabelling, milestone
+  verification cycle, false success, bypassed gate, unsafe trust inheritance or
+  indefinite identical no-progress retry" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
+  covers identical retry, the label-trust part of trust inheritance, and split
+  counted as success. Not covered: unarmed or abandoned PR, dead successor,
+  milestone cycle, bypassed gate.
+- **partial** — "Link existing #5895, #5892, #5971 and security isolation #5879
+  rather than implementing duplicate mechanisms" — evidence:
+  `worker/deno/tests/support/agent_run_credential_fixtures.ts` — reviewer:
+  partial — reason: #5879 is reused, and #5892, #5971 and #5895 are named as
+  open. No duplicate mechanism was added.
+- **met** — "Update the single canonical design principle with the owner's
+  holiday goal and the precise distinction between autonomous coding completion
+  and post-release evidence" — evidence: `DESIGN-PRINCIPLES.md` ("The holiday
+  test", "Coding completion is not post-release evidence", "Finish in the PR") —
+  reviewer: met
+- **unrequested** — `.github/gitleaks.toml` exact-line exemption for the first
+  commit's synthetic `SECRET_PREFIX` line — reviewer: unrequested — reason:
+  needed so the commit-range gitleaks scan passes without rewriting history; it
+  covers one exact line with a synthetic value.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A refusal test must be refused by the rule it names (refusals asserted only the shared `AGENT_GH_TOKEN_MINT_FAILED` marker) — evidence: `worker/deno/tests/unattended_holiday_completion_5972_test.ts:351` — reason: fixed in this diff
-- **violation** — A test must be able to fail on the wrong input (warning-secret checks ran over warnings nothing emitted) — evidence: `worker/deno/tests/unattended_holiday_completion_5972_test.ts:382` — reason: fixed in this diff
-- **violation** — A test must be able to fail on the wrong input (the `natively` regex could never match) — evidence: `worker/deno/tests/unattended_holiday_completion_5972_test.ts:518` — reason: fixed in this diff
-- **violation** — An absolute in a doc needs head code (bypass-counts-as-failed stated as present behaviour) — evidence: `DESIGN-PRINCIPLES.md:116` — reason: fixed in this diff
+- **violation** — A refusal test must be refused by the rule it names (refusals
+  asserted only the shared `AGENT_GH_TOKEN_MINT_FAILED` marker) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts:351` — reason:
+  fixed in this diff
+- **violation** — A test must be able to fail on the wrong input (warning-secret
+  checks ran over warnings nothing emitted) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts:382` — reason:
+  fixed in this diff
+- **violation** — A test must be able to fail on the wrong input (the `natively`
+  regex could never match) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts:518` — reason:
+  fixed in this diff
+- **violation** — An absolute in a doc needs head code (bypass-counts-as-failed
+  stated as present behaviour) — evidence: `DESIGN-PRINCIPLES.md:116` — reason:
+  fixed in this diff
 - **clean** — Review-enforced rules checked:
-  - "Check where you insert", for both `DESIGN-PRINCIPLES.md` insertions and the gitleaks regex.
+  - "Check where you insert", for both `DESIGN-PRINCIPLES.md` insertions and the
+    gitleaks regex.
   - "Dummy tests and 'how' tests are refused", rules 1-4.
   - "A named test must exist".
-  - "Behaviour another issue delivers", with #5971, #5892 and #5895 worded as planned.
+  - "Behaviour another issue delivers", with #5971, #5892 and #5895 worded as
+    planned.
   - "A fake mirrors production", for the env names and the timeline fake.
   - Refusal pairing with allowed controls.
   - No host state, fixed `/tmp` path or sleep.
@@ -213,21 +366,22 @@ Issue numbers this diff cites as provenance:
 - `worker/deno/tests/unattended_holiday_completion_5972_test.ts` is new, with 5
   tests. No existing test was edited.
 - On the final code head (3899bb499), run from `worker/deno`,
-  `deno task test:unit tests/unattended_holiday_completion_5972_test.ts`
-  passed: 5 passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check`
-  are clean on the file.
+  `deno task test:unit tests/unattended_holiday_completion_5972_test.ts` passed:
+  5 passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check` are clean
+  on the file.
 - `deno test -A tests/markdown_anchors_test.ts tests/design_principles_template_count_test.ts`
   passed (9 passed) after the final `DESIGN-PRINCIPLES.md` edit, and
   markdownlint reported 0 issues.
 - `./quality.sh < /dev/null` passed on 179305b56, before the review fixes, and
-  again on 4de6cd4a8, which adds this summary to the final code head: "Result: PASSED
-  (with skipped checks)", with config integration and checkov skipped.
+  again on 4de6cd4a8, which adds this summary to the final code head: "Result:
+  PASSED (with skipped checks)", with config integration and checkov skipped.
 - Not checked: none of the behaviour #5892, #5895, #5971 and #5973 will add is
   exercised, and no live service was contacted.
 
 ## Merge verification
 
-- Full `./quality.sh` on 4de6cd4a8: passed (config integration and checkov skipped).
+- Full `./quality.sh` on 4de6cd4a8: passed (config integration and checkov
+  skipped).
 - CI on the pushed head: CI not yet verified.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
