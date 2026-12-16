@@ -26,13 +26,13 @@ token is spent and another host label has budget, the run does not fall back to
 another provider: the health gate ends the launch as a quota pause, a review
 round exits 79 (80 at the Opus step-down) and the review script re-plans it with
 every subscription already tried for that model excluded, so the host stages an
-untried one, and a babysitter repair parks with its quota status. `run.sh`, `run.ps1`, the review runner and the
-babysitter remove their own container's staged copy on exit, failure and
-cancellation, and warn (naming the path) when they cannot. #5972's unattended
-suite has a relaunch and concurrent-cleanup scenario. R9 stays open, because the
-selected token is still readable inside the container. A run that ends so the
-host selects another token names its spent label in the quota-pause marker; the
-host restart-backoff keeps it in
+untried one, and a babysitter repair parks with its quota status. `run.sh`,
+`run.ps1`, the review runner and the babysitter remove their own container's
+staged copy on exit, failure and cancellation, and warn (naming the path) when
+they cannot. #5972's unattended suite has a relaunch and concurrent-cleanup
+scenario. R9 stays open, because the selected token is still readable inside the
+container. A run that ends so the host selects another token names its spent
+label in the quota-pause marker; the host restart-backoff keeps it in
 `~/.vibe-coder/run-credentials/.claude-spent.json` (outside every container
 mount), and the next launch plan records it as spent before selecting, so a
 failed budget probe does not re-select it. Because that marker directory is
@@ -199,9 +199,9 @@ sequenceDiagram
   `worker/deno/tests/host_spent_credential_5973_test.ts::Issue #5973: a spent record expires seven days after the host accepted it, however often it is read, and a nearer reset is unchanged`
   — reviewer: partial — reason: the host selects, but it reads the previous
   run's spent label from the quota-pause marker in the container-writable log
-  directory; the host clamps that reset when it accepts the marker and keeps
-  the fixed expiry with the acceptance time, so a forged marker can still hold
-  one label out of selection for up to seven days from acceptance
+  directory; the host clamps that reset when it accepts the marker and keeps the
+  fixed expiry with the acceptance time, so a forged marker can still hold one
+  label out of selection for up to seven days from acceptance
 - **met** — Preserve container isolation and egress restrictions throughout —
   evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: every runtime mounts the staged claude directory read-only without the unselected file`
@@ -262,9 +262,9 @@ sequenceDiagram
 - **unrequested** — The review-round relaunch protocol (exits 79 and 80,
   `--tried-labels`, `--start-phase step-down` and, on the last of at most eight
   re-plans in `round_job`, `--relaunched`; the plan command's
-  `--exclude-claude-labels` and `--claude-label-out`) — reviewer: unrequested —
-  reason: a round container now holds one subscription, so this is how the
-  round keeps rotation across the host pool
+  `--exclude-pool-labels` and `--pool-label-out`) — reviewer: unrequested —
+  reason: a round container now holds one subscription, so this is how the round
+  keeps rotation across the host pool
 - **unrequested** — The babysitter repair parks with exit 43 when another host
   label has budget — reviewer: unrequested — reason: the same rotation for the
   babysitter, instead of buying the paid fallback
@@ -487,7 +487,8 @@ sequenceDiagram
     `REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT`, which replaces the removed
     source-pattern parity test
     (`the runner's relaunch status matches the review round's REVIEW_ROUND_RELAUNCH_EXIT`).
-    Added `review_round_test.ts::a relaunched round never asks again for a subscription an earlier container tried, and resumes at the step-down on an untried one (Issue #5973)`
+    Added
+    `review_round_test.ts::a relaunched round never asks again for a subscription an earlier container tried, and resumes at the step-down on an untried one (Issue #5973)`
     and the production-plan
     `provider_credential_stage_5973_test.ts::Issue #5973: with budgets unchanged after a model cap, the production plan stages each untried subscription of a three-subscription pool in turn`.
   - Spent-record expiry: replaced the clamp test with

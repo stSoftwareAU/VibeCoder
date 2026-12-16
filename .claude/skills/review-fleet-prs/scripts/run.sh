@@ -226,7 +226,7 @@ round_container() {
   planfile="$2/plan"
   labelfile="$2/claude-label"
   RUNTIME="" ROUND_VOLUMES=() ROUND_EGRESS="" ROUND_CLAUDE_LABEL=""
-  [[ -n ${3:-} ]] && exclude=(--exclude-claude-labels "$3")
+  [[ -n ${3:-} ]] && exclude=(--exclude-pool-labels "$3")
   rm -f "$labelfile"
   if ! (cd "$CHECKOUT" && deno run --frozen --lock=worker/deno/deno.lock \
     --allow-env --allow-read --allow-run \
@@ -234,7 +234,7 @@ round_container() {
     --allow-write="$planfile,$planfile.Containerfile,$labelfile,$HOME/.vibe-coder/run-config,$HOME/.vibe-coder/run-credentials" \
     --allow-net=api.anthropic.com \
     worker/deno/mod.ts container-launch-plan --review-round --base-dir "$CHECKOUT" \
-    --container-name "$name" --out "$planfile" --claude-label-out "$labelfile" \
+    --container-name "$name" --out "$planfile" --pool-label-out "$labelfile" \
     ${exclude[@]+"${exclude[@]}"} </dev/null >"$errfile" \
     2>&1); then
     errors <"$errfile"

@@ -565,10 +565,10 @@ async function countPlans(home: string) {
 }
 
 // A three-subscription host pool behind the plan stub: it honours the
-// runner's --exclude-claude-labels as the host selection does (an untried
+// runner's --exclude-pool-labels as the host selection does (an untried
 // subscription first, the first one when all were tried), stages that
 // subscription's synthetic token under the round's own name and writes the
-// label to --claude-label-out. The round reads the token it was staged.
+// label to --pool-label-out. The round reads the token it was staged.
 const POOL = ["sub-a", "sub-b", "sub-c"];
 async function poolPlan(home: string) {
   const path = `${home}/bin/deno`;
@@ -577,8 +577,8 @@ async function poolPlan(home: string) {
     `case "$*" in *container-launch-plan*) cname=""; ex=""; lo=""; pv=""
   for a in "$@"; do
     [ "$pv" = "--container-name" ] && cname="$a"
-    [ "$pv" = "--exclude-claude-labels" ] && ex="$a"
-    [ "$pv" = "--claude-label-out" ] && lo="$a"
+    [ "$pv" = "--exclude-pool-labels" ] && ex="$a"
+    [ "$pv" = "--pool-label-out" ] && lo="$a"
     pv="$a"
   done
   echo "exclude=$ex" >> "$HOME/plan-excludes"

@@ -172,7 +172,7 @@ naming what it switched to. Running out of quota is never logged as an error.
    another with budget that no earlier container of the round tried for this
    model, the round exits 79 (`REVIEW_ROUND_RELAUNCH_EXIT`), or 80
    (`REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT`) for the Opus step-down. `run.sh`
-   re-plans it with `--exclude-claude-labels` naming every subscription already
+   re-plans it with `--exclude-pool-labels` naming every subscription already
    tried for that model, so the host stages an untried one, and re-runs it with
    `--tried-labels` (and `--start-phase step-down` for 80, so Fable and Astra
    are not run again). Each model keeps its own tried list, so every eligible

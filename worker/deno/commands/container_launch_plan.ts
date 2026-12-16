@@ -150,12 +150,12 @@ export async function buildLaunchPlanForCommand(
      */
     selectProviderToken?: ProviderTokenSelector;
     /**
-     * Claude subscriptions an earlier container of the same review round
+     * Pooled subscriptions an earlier container of the same review round
      * already tried for the model it is relaunched for (Issue #5973): the
      * default selection stages an untried one while one remains.
      */
     avoidClaudeLabels?: readonly string[];
-    /** Told the Claude pool label staged for the container (Issue #5973). */
+    /** Told the pool label staged for the container (Issue #5973). */
     onStagedClaudeLabel?: (label: string) => void;
   } = {},
 ): Promise<ContainerLaunchPlan> {
@@ -630,12 +630,12 @@ export const containerLaunchPlanCommand: Command = {
 
       // Issue #5973: a review round relaunched for another subscription names
       // the ones already tried, and is told which one this plan staged.
-      const avoidClaudeLabels = typeof args["exclude-claude-labels"] ===
+      const avoidClaudeLabels = typeof args["exclude-pool-labels"] ===
           "string"
-        ? parseClaudeLabelList(args["exclude-claude-labels"] as string)
+        ? parseClaudeLabelList(args["exclude-pool-labels"] as string)
         : [];
-      const labelOut = typeof args["claude-label-out"] === "string"
-        ? (args["claude-label-out"] as string)
+      const labelOut = typeof args["pool-label-out"] === "string"
+        ? (args["pool-label-out"] as string)
         : undefined;
       let stagedClaudeLabel = "";
       const plan = await buildLaunchPlanForCommand(baseDir, containerName, {
