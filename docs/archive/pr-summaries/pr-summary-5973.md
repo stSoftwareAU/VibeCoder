@@ -134,11 +134,11 @@ sequenceDiagram
   pool token's value, and does not follow symlinks or sub-directories. Every
   token-named entry is read before discovery through the bounded no-follow
   reader (a symlink, hard link, special file or one over 64 KiB refuses the
-  launch, redacted) and the selected token is staged from those validated
-  bytes, never a second dereferencing copy. A failed
-  selection or stage throws before any plan is returned, and nothing falls back
-  to the whole directory. No trivial bypass exists on the launch-plan command
-  path; the remaining exposures are the limits listed in R9.
+  launch, redacted) and the selected token is staged from those validated bytes,
+  never a second dereferencing copy. A failed selection or stage throws before
+  any plan is returned, and nothing falls back to the whole directory. No
+  trivial bypass exists on the launch-plan command path; the remaining exposures
+  are the limits listed in R9.
 - Issue numbers this diff cites:
   - #5973: Keep unselected provider credentials outside the agent container
     during launch and recovery (R9)
@@ -442,10 +442,10 @@ sequenceDiagram
     `asked === sub-c` result of the injected relaunch helper) in
     `review_round_test.ts`, whose third container is now launched on the label
     the second relaunch named, so a repeat shows in its models and completion,
-    and the read counter in
-    `claude_pool_state_5973_test.ts`. The outcomes they sat beside (exit code,
-    provider run, fallback probed) are still asserted, and the tried-label
-    exclusion is asserted in `claude_relaunch_production_wiring_5973_test.ts`.
+    and the read counter in `claude_pool_state_5973_test.ts`. The outcomes they
+    sat beside (exit code, provider run, fallback probed) are still asserted,
+    and the tried-label exclusion is asserted in
+    `claude_relaunch_production_wiring_5973_test.ts`.
 - Targeted runs with stdin from `/dev/null`, after the last code change: the
   #5973 filters of `run_sh_launcher_test.ts` (3 passed),
   `review_fleet_prs_runner_test.ts` (7 passed), `run_ps1_launcher_test.ts` (1
@@ -513,8 +513,8 @@ sequenceDiagram
 
 ## PR #5988 review round: token-file confinement
 
-- Defect class: a token-named entry that `readDir` reports as not a regular
-  file (a symlink) skipped the new required-input check, then
+- Defect class: a token-named entry that `readDir` reports as not a regular file
+  (a symlink) skipped the new required-input check, then
   `discoverProviderTokenFiles`, `checkProviderTokenFiles` and the copy followed
   it unbounded. Fixed in `worker/deno/lib/provider_credential_stage.ts` by
   `readRequiredTokenInput` (calls `readCredentialInput`, i.e.
@@ -530,8 +530,8 @@ sequenceDiagram
   with a regular in-root control, redacted refusals and the concurrent copy
   intact).
 - Checks on this head: `deno task test:unit` over
-  `provider_credential_stage_5973_test.ts`, `review_round_test.ts` (56
-  passed), then `credential_isolation_5849_test.ts`,
+  `provider_credential_stage_5973_test.ts`, `review_round_test.ts` (56 passed),
+  then `credential_isolation_5849_test.ts`,
   `container_launch_plan_command_test.ts` and
   `claude_relaunch_production_wiring_5973_test.ts` (14 passed); `deno fmt`,
   `deno lint` and `deno check` clean on the three changed files. The full
