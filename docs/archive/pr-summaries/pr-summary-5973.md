@@ -376,6 +376,6 @@ sequenceDiagram
   `container_launch_plan_command_test.ts` (47 passed). `bash -n` and
   `shellcheck` are clean on both shell scripts, and `run.ps1` parses with 0
   errors.
-- `./quality.sh < /dev/null` passed on `cfdf42eb0` (every stage PASSED; config
-  integration and checkov SKIPPED by the gate itself). It was re-run on the
-  final head; the result is in the line below.
+- `./quality.sh < /dev/null` passed on `11b3c21a7`, the head after the last
+  code change (every stage PASSED, including deno tests, semgrep, gitleaks and
+  markdownlint; config integration and checkov SKIPPED by the gate itself).
