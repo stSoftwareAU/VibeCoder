@@ -359,6 +359,21 @@ activation, switching or turning on, going live, live trading or live orders, or
 order submission, is a consequential gate and is never moved, whatever it
 verifies.
 
+**Evidence issues inside a milestone.** When every acceptance criterion of the
+issue being admitted is post-release verification (none is executable, and an
+issue carrying a consequential approval or enablement gate counts as executable
+and is never moved) and the issue sits in a milestone, the clarity phase removes
+it from the milestone (`gh issue edit --remove-milestone`), posts one comment
+saying why, leaves the body and labels unchanged, and releases the claim. The
+run ends early with reason `mixed_verification_detached: removed from milestone
+'<title>'`, and the next cycle runs the issue outside the milestone, so the
+milestone can complete without waiting on it. If the detach fails, the run fails
+with a `mixed_verification_rejected` reason and the issue stays in its
+milestone. An evidence issue held by `Requires deployment of #N` is never
+claimed, so this path does not reach it. The Issue #5725 lone-verification
+detach in `worker/deno/lib/milestone_deadlock_recovery.ts` covers that case, and
+only when it is the milestone's only open issue.
+
 The content-approval gate accepts the worker's own split. Besides the approved
 body, it also accepts the body with the split undone (`restoreSplitBody`
 in `mixed_verification_intake.ts`, used by `candidateApprovalBodies` in

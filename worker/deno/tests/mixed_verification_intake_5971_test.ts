@@ -134,6 +134,7 @@ function intakeFake(
     },
     editIssueBody: (body) =>
       client.editIssue(PHASE_REPO, PHASE_ISSUE, { body }),
+    detachFromMilestone: () => Promise.reject(new Error("must not detach")),
   };
   return {
     deps,

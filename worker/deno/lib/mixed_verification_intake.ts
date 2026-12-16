@@ -436,6 +436,8 @@ export interface MixedVerificationIntakeDeps {
   readIssueBody(issueNumber: number): Promise<string>;
   /** Replace the parent issue's body. */
   editIssueBody(body: string): Promise<void>;
+  /** Remove the issue from `milestone` and record why on the issue. */
+  detachFromMilestone(milestone: string): Promise<void>;
 }
 
 /**
@@ -472,12 +474,15 @@ export interface MixedVerificationIntakeInput {
   issueNumber: number;
   issueTitle: string;
   issueBody: string;
+  /** The issue's milestone title; absent or empty means none. */
+  milestone?: string;
 }
 
 /** What the intake did. `rejected` always carries the error or refusal text. */
 export type MixedVerificationIntakeOutcome =
   | { kind: "admitted" }
   | { kind: "split"; successor: number; action: RoutedIssueAction }
+  | { kind: "detached"; milestone: string }
   | { kind: "rejected"; cause: string };
 
 /**
@@ -523,6 +528,10 @@ async function admitOrCheckSplit(
  * Otherwise the issue is rejected. A plain code-only body never reads a
  * successor.
  *
+ * A body that is pure post-release evidence and sits in a milestone is removed
+ * from that milestone, because a milestone must not hold verification that
+ * waits on its own rollup; a failed removal rejects the issue.
+ *
  * @param input - The issue being admitted.
  * @param deps - The filing and editing effects.
  */
@@ -532,7 +541,17 @@ export async function runMixedVerificationIntake(
 ): Promise<MixedVerificationIntakeOutcome> {
   try {
     const assessment = assessMixedVerification(input.issueBody);
-    if (!assessment.mixed) return await admitOrCheckSplit(input, deps);
+    if (!assessment.mixed) {
+      const pureEvidence = assessment.evidence.length > 0 &&
+        assessment.executable.length === 0;
+      if (
+        pureEvidence && input.milestone !== undefined && input.milestone !== ""
+      ) {
+        await deps.detachFromMilestone(input.milestone);
+        return { kind: "detached", milestone: input.milestone };
+      }
+      return await admitOrCheckSplit(input, deps);
+    }
 
     const draft = buildEvidenceSuccessorDraft(
       input.issueNumber,
