@@ -48,7 +48,7 @@ the largest download, so it sits last and a Rust bump rebuilds only itself.
 
 The fetch-verify-extract toolchains in that block are **fragments**
 (Issue #1594): `COPY toolchains/*.sh` puts them in the image, then
-`RUN bash /tmp/install-toolchains.sh shellcheck,actionlint,cargo-deny,gitleaks,pwsh,bats-core,codespell,pyyaml,codegraph,rtk,floci,tokeneconomizer,aws-cli,aws-emulator`
+`RUN bash /tmp/install-toolchains.sh shellcheck,actionlint,cargo-deny,gitleaks,pwsh,bats-core,codespell,uv,pyyaml,codegraph,rtk,floci,tokeneconomizer,aws-cli,aws-emulator`
 and a separate `RUN … rust` install them, so the two layers keep the
 least-to-most-churn split while the Containerfile carries ids instead of `ARG`
 blocks. `markdownlint-cli2`, `cspell` and `graft` sit between the two runs, unchanged —
@@ -523,6 +523,17 @@ covers both architectures (nothing compiled is bundled), and the install is
 `--no-deps`, because codespell 2.4.3 declares no required runtime dependencies
 — so unlike semgrep it leaves no unverified wheel coming from the index. Its
 cost is a few megabytes rather than 350.
+
+`uv` 0.13.14 (with `uvx`) is baked in for the Deno migration's phase 0: the
+plan moves the fleet's small scripts off Deno and bash onto Python, run with
+uv. `container/toolchains/uv.sh` fetches uv's official release wheel for the
+build architecture from `files.pythonhosted.org`, verifies it against the
+per-architecture digest in `container/tools.json`, unzips only
+`uv-<version>.data/scripts/uv` and `uvx` and installs both into
+`/usr/local/bin`, with no pip and no venv. The Rust builder stage the phase also
+names is left for the first Rust port: the image already bakes the Rust
+toolchain (see [Rust toolchain](#rust-toolchain)) and this repository has no
+crate to build yet.
 
 `pyyaml` is the one wheel that is **not** installed into a venv (Issue #1628).
 Its consumer is the image's own interpreter — NEAT-AI-core's BATS suites parse
