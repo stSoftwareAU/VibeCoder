@@ -3,7 +3,11 @@
  *
  * Drives, with injected clocks and fakes, the production decisions that let an
  * approved batch finish with nobody babysitting it: the self-heal recovery
- * decision (#5726), the dependency gate, admin-only repo-settings parking, the
+ * decision (#5726), the dependency gate, the worker's own admin-only
+ * repo-settings repair (`repairAdminOnlyFinding`: a write-role token is a
+ * recorded blocker with no write and no repeat; an admin token applies it), the
+ * production candidate scan (`collectLabelCandidates`) holding only a
+ * dependency-blocked issue while the ones behind it stay claimable, the
  * per-run GitHub credential refusal and retry (#5879, reusing its fixtures;
  * the retried run's child environment is built with the production
  * `buildClaudeChildEnv`, as in #5849, and holds no unselected provider token,
@@ -29,10 +33,18 @@ import type { ReleaseAttempt } from "../lib/heartbeat_storage.ts";
 import { isDependencyBlocked } from "../lib/issue_finder_common.ts";
 import type { IssueFetcher } from "../lib/issue_dependencies.ts";
 import {
-  ADMIN_REPAIR_BLOCKER_RECHECK_DAYS,
+  type AdminRepairDeps,
+  FINDING_STEP_KIND,
   isAdminOnlyRepoSettingsIssue,
+  type RecordedAdminRepairBlocker,
+  repairAdminOnlyFinding,
+  RepoAdminBlockedError,
   WORKER_FIXABLE_REPO_FINDINGS,
 } from "../lib/admin_only_finding.ts";
+import type { HardenRepoOutcome } from "../lib/repo_settings_harden.ts";
+import { collectLabelCandidates } from "../lib/collect_label_candidates.ts";
+import { IssueCache } from "../lib/issue_cache.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
   type MintedRunToken,
   provisionAgentGhCredential,
@@ -78,6 +90,57 @@ const FIXABLE_BODY = `<!-- finding-id: ${FIXABLE_FINDING_ID} -->\n\n` +
 const ADMIN_BODY =
   "<!-- finding-id: BP-REPO-SECRET-SCANNING-OFF -->\n\n## Suggested fix\n\n" +
   "Repository admin action — the worker cannot change repository settings.";
+
+const WRITE_ROLE = { admin: false, maintain: false, push: true, pull: true };
+const ADMIN_ROLE = { admin: true, maintain: true, push: true, pull: true };
+let adminApplyCalls = 0;
+
+/**
+ * Repair seams in the shape `admin_only_finding_test.ts` uses: the read-only
+ * plan always has the finding's one step to write, the write succeeds, the
+ * verifying plan then finds nothing left, and the role read returns `role`.
+ */
+function adminDeps(
+  role: Record<string, boolean>,
+  knownBlockers: readonly RecordedAdminRepairBlocker[],
+): AdminRepairDeps {
+  let applied = false;
+  const outcome = (planned: boolean): HardenRepoOutcome => ({
+    results: planned
+      ? [{
+        step: {
+          kind: FINDING_STEP_KIND["BP-REPO-SECRET-SCANNING-OFF"]!,
+          title: "Enable secret scanning",
+          method: "PATCH",
+          endpoint: `repos/${REPO}`,
+        },
+        status: "planned",
+      }]
+      : [],
+    verifiedFindings: Object.keys(FINDING_STEP_KIND),
+    coordinates: [],
+    referenceCount: 0,
+    templateReferenceCount: 0,
+    unreadable: [],
+  });
+  return {
+    harden: (_repo, _kinds, apply) => {
+      if (apply) {
+        adminApplyCalls++;
+        applied = true;
+        return Promise.resolve(outcome(false));
+      }
+      return Promise.resolve(outcome(!applied));
+    },
+    readGitHub: (endpoint) =>
+      Promise.resolve(
+        endpoint === `repos/${REPO}`
+          ? { ok: true, value: { permissions: role } }
+          : { ok: false, error: new Error(`unexpected read ${endpoint}`) },
+      ),
+    knownBlockers,
+  };
+}
 
 /** Fake fetcher whose prerequisite state flips with the simulated clock. */
 function fetcherFor(
@@ -140,6 +203,9 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   const decisions: Array<{ number: number; decision: SelfHealDecision }> = [];
   const blockedLog: Array<{ hour: number; blocked: boolean }> = [];
   const splitAfter = new Map<number, number>();
+  const adminBlockers: RecordedAdminRepairBlocker[] = [];
+  const adminOutcomes: Array<{ kind: string; unchanged: boolean }> = [];
+  adminApplyCalls = 0;
 
   const decide = (item: Item, handoff: boolean): SelfHealDecision => {
     const input: SelfHealInput = {
@@ -212,13 +278,34 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
         }
         case 8:
         case 9: {
-          // One branch for both: the production check alone decides whether
-          // a repo-settings finding parks (admin-only) or completes.
-          if (isAdminOnlyRepoSettingsIssue(bodies.get(item.number)!)) {
-            item.outcome = "parked";
-            item.notBeforeHour = hour + ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24;
-          } else {
+          // Production decides: a body classified admin-only goes to the
+          // worker's own repair, whose token role and recorded blocker decide
+          // whether a write is sent; anything else is ordinary coding work.
+          const body = bodies.get(item.number)!;
+          if (!isAdminOnlyRepoSettingsIssue(body)) {
             done();
+            break;
+          }
+          const result = await repairAdminOnlyFinding(
+            REPO,
+            body,
+            adminDeps(WRITE_ROLE, adminBlockers),
+          );
+          if (result.ok) {
+            done();
+          } else {
+            assert(result.error instanceof RepoAdminBlockedError);
+            adminOutcomes.push({
+              kind: result.error.blocker.kind,
+              unchanged: result.error.unchanged,
+            });
+            if (!result.error.unchanged) {
+              adminBlockers.push({
+                fingerprint: result.error.blocker.fingerprint,
+                kind: result.error.blocker.kind,
+              });
+            }
+            item.outcome = "parked";
           }
           break;
         }
@@ -255,7 +342,19 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   const restart = decisions.find((d) => d.number === 6)!.decision;
   assertEquals(restart.action, "resume");
   assertEquals(restart.latestFingerprint, FP_B);
-  // Human-only: parked, never completed; the worker-fixable control completes.
+  // Human-only: the production repair refuses a write-role token before any
+  // write, records one blocker, and every later recheck is unchanged with no
+  // repeated write. The worker-fixable control completes.
+  assertEquals(adminApplyCalls, 0);
+  assert(adminOutcomes.length > 1);
+  assertEquals(adminOutcomes[0], {
+    kind: "token-lacks-admin",
+    unchanged: false,
+  });
+  for (const o of adminOutcomes.slice(1)) {
+    assertEquals(o, { kind: "token-lacks-admin", unchanged: true });
+  }
+  assertEquals(adminBlockers.length, 1);
   assertEquals(byNumber(8).outcome, "parked");
   assertEquals(byNumber(8).completedAtHour, undefined);
   for (const n of [1, 2, 3, 6, 7, 9]) {
@@ -552,4 +651,102 @@ Deno.test("Issue #5972: the most recent work-on adder decides, so an untrusted a
   assertEquals(await check(["mallory"]), false);
   // Positive control.
   assertEquals(await check(["mallory", "trusted-owner"]), true);
+});
+
+Deno.test("Issue #5972: the same admin-only finding is applied by the worker itself when its token has admin (control)", async () => {
+  assert(isAdminOnlyRepoSettingsIssue(ADMIN_BODY));
+  adminApplyCalls = 0;
+  const result = await repairAdminOnlyFinding(
+    REPO,
+    ADMIN_BODY,
+    adminDeps(ADMIN_ROLE, []),
+  );
+  assert(result.ok, result.ok ? "" : result.error.message);
+  assertEquals(adminApplyCalls, 1);
+});
+
+Deno.test("Issue #5972: the production candidate scan holds only the dependency-blocked issue; the independent ones behind it stay claimable", async () => {
+  const PREREQ = 100;
+  const BLOCKED = 70;
+  const INDEPENDENT = [71, 72];
+  const open = new Set([PREREQ]);
+  const bodies = new Map<number, string>([
+    [BLOCKED, `Add the report.\n\nDepends on #${PREREQ}`],
+    [71, "Add the first report."],
+    [72, "Add the second report."],
+  ]);
+  const fetcher = fetcherFor(bodies, open);
+  // The blocked issue is the oldest, so it is first in the queue.
+  const issues = [BLOCKED, ...INDEPENDENT].map((number, i) => ({
+    number,
+    title: `Issue #${number}`,
+    url: `https://github.com/${REPO}/issues/${number}`,
+    assignees: [],
+    labels: [{ name: "top-priority" }],
+    createdAt: `2026-12-0${i + 1}T00:00:00Z`,
+    author: { login: "trusted-owner" },
+    milestone: null,
+  }));
+  const gh = (args: string[]): Promise<string> => {
+    const command = args.join(" ");
+    if (command.includes("issue list")) {
+      return Promise.resolve(JSON.stringify(issues));
+    }
+    if (command.includes("issue view") && command.includes("title,body")) {
+      return Promise.resolve(JSON.stringify({ title: "", body: "" }));
+    }
+    if (command.includes("timeline")) {
+      return Promise.resolve(JSON.stringify([{
+        event: "labeled",
+        label: { name: "top-priority" },
+        actor: { login: "trusted-owner" },
+        created_at: "2026-12-01T00:00:00Z",
+      }]));
+    }
+    return Promise.resolve("[]");
+  };
+  await withTempDir(async (dir) => {
+    const config = {
+      ...buildDefaultWorkerConfig(),
+      fleetPrSlots: 1,
+      repos: [REPO],
+      issueLabels: ["top-priority"],
+      allowedAuthors: ["trusted-owner"],
+      shuffleRepos: false,
+      workDir: dir,
+    };
+    const scan = async () =>
+      await collectLabelCandidates(
+        REPO,
+        config,
+        {
+          githubUser: "bot",
+          ghCommandFn: gh,
+          cache: new IssueCache(await Deno.makeTempDir({ dir }), 600),
+        },
+        [],
+        [],
+        fetcher,
+        [],
+      );
+
+    const held = await scan();
+    assertEquals(
+      held.candidates.map((c) => c.number).sort(),
+      INDEPENDENT,
+      "a blocked issue at the head of the queue must not hold back the rest",
+    );
+    const entry = held.blockedDetails.find((b) => b.issueNumber === BLOCKED);
+    assertEquals(entry?.reason, "dependency-blocked");
+    assertEquals(held.blockedDetails.length, 1);
+
+    // The prerequisite lands: the dependant becomes claimable with the rest.
+    open.delete(PREREQ);
+    const released = await scan();
+    assertEquals(
+      released.candidates.map((c) => c.number).sort(),
+      [BLOCKED, ...INDEPENDENT].sort(),
+    );
+    assertEquals(released.blockedDetails, []);
+  }, "holiday-5972-queue-");
 });
