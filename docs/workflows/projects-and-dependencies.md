@@ -371,16 +371,35 @@ milestone can complete without waiting on it. If the removal fails, the issue
 stays in its milestone. If the removal succeeds but the comment fails, the issue
 is already out of the milestone. Either way the run fails with a
 `mixed_verification_rejected` reason naming the cause, and the claim is
-released. The detach is repeated, once per claim, if a person puts the issue
-back in a milestone, because the rule is that evidence issues sit outside every
-milestone; unlike the Issue #5725 detach, it records no one-attempt marker. The
-detached issue gains no `Requires deployment of #N` line (its body is left
-unchanged); a run that finds the code not yet deployed ends with the issue
-prompt's `Requires deployment of #N` blocked shape, which holds it. An evidence
-issue held by `Requires deployment of #N` is not claimed while that hold stands,
-so this path does not reach it then. The Issue #5725 lone-verification
-detach in `worker/deno/lib/milestone_deadlock_recovery.ts` covers that case, and
-only when it is the milestone's only open issue.
+released. The intake detach is repeated, once per claim, if a person puts the
+issue back in a milestone, because the rule is that evidence issues sit outside
+every milestone; unlike the Issue #5725 detach, it records no one-attempt
+marker. The detached issue gains no `Requires deployment of #N` line (its body
+is left unchanged); a run that finds the code not yet deployed ends with the
+issue prompt's `Requires deployment of #N` blocked shape, which holds it. An
+evidence issue held by `Requires deployment of #N` is not claimed while that
+hold stands, so the intake path does not reach it then (the milestone scan
+described next does). The Issue #5725 lone-verification detach in
+`worker/deno/lib/milestone_deadlock_recovery.ts` covers that case, and only when
+it is the milestone's only open issue.
+
+**Evidence issues nobody claims.** An issue the worker never claims (for
+example one labelled `needs-human`) never reaches the intake detach, so the
+milestone completion scan does the same job. Once per repository, before it
+checks the milestones for completion, the scan removes from its milestone every
+open issue in an open milestone whose acceptance criteria are all post-release
+verification, using the same classifier as the intake; an issue carrying a
+consequential approval or enablement gate counts as executable and is never
+moved. It reads the shared cached open-issue listing, and confirms each
+candidate against the milestone's own fresh listing first; if that listing
+fails, nothing in that milestone is detached. For each issue it removes the
+milestone, then posts the same comment as the intake, saying "by the milestone
+scan" instead of "at intake". A failed removal leaves the issue in its milestone
+and posts no comment; a failed comment after a removal leaves the issue out of
+the milestone. Each failure is logged as a warning with its cause, and the scan
+carries on. The body and labels are unchanged, no `Requires deployment of #N`
+line is added, and no one-attempt marker is recorded, so an issue that is
+re-attached is detached again on a later scan.
 
 The content-approval gate accepts the worker's own split. Besides the approved
 body, it also accepts the body with the split undone (`restoreSplitBody`
