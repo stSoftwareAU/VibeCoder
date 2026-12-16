@@ -20,6 +20,62 @@ import type {
   ClaudeTokenBudget,
   ClaudeTokenBudgetWindow,
 } from "./claude_token_budget.ts";
+import { readTextFileNoFollow } from "./file_utils.ts";
+
+/**
+ * The largest provider credential-directory file, pool state or host spent
+ * record the host reads (Issue #5973). Token files, `pool-state.json` and the
+ * spent record are a few hundred bytes; the cap stops a large backup or notes
+ * file in the provider directory, or a planted record, from being read whole.
+ */
+export const MAX_CREDENTIAL_INPUT_BYTES = 64 * 1024;
+
+/**
+ * Read a credential input as text within {@link MAX_CREDENTIAL_INPUT_BYTES},
+ * refusing a link and a file over the cap (Issue #5973). An absent file is
+ * null. The refusal names the path and the cap, never the contents.
+ */
+export async function readCredentialInput(
+  path: string,
+  maxBytes = MAX_CREDENTIAL_INPUT_BYTES,
+): Promise<string | null> {
+  const read = await readTextFileNoFollow(path, { maxBytes });
+  if (!read.ok) throw read.error;
+  return read.value;
+}
+
+/** The most labels a relaunch carries between containers (Issue #5973). */
+export const MAX_RELAUNCH_LABELS = 16;
+
+/**
+ * Parse a comma-separated list of pool labels a review round's relaunch
+ * carries between containers (Issue #5973). Every entry must be a pool label;
+ * duplicates collapse and the list is capped, so the state stays bounded.
+ *
+ * @throws When an entry is not a pool label or the list is over the cap.
+ */
+export function parseClaudeLabelList(value: string): string[] {
+  const labels = [
+    ...new Set(
+      value.split(",").map((label) => label.trim()).filter((l) => l !== ""),
+    ),
+  ];
+  for (const label of labels) {
+    if (!POOL_LABEL_PATTERN.test(label)) {
+      throw new Error(
+        `Refusing Claude label ${JSON.stringify(label)}: not a credential ` +
+          `file stem (Issue #5973).`,
+      );
+    }
+  }
+  if (labels.length > MAX_RELAUNCH_LABELS) {
+    throw new Error(
+      `Refusing ${labels.length} Claude labels: at most ` +
+        `${MAX_RELAUNCH_LABELS} are carried between containers (Issue #5973).`,
+    );
+  }
+  return labels;
+}
 
 /** The file name the host writes in the staged `claude` sub-directory. */
 export const CLAUDE_POOL_STATE_FILE = "pool-state.json";
@@ -175,20 +231,21 @@ export async function readClaudePoolState(
   log: (message: string) => void = () => {},
 ): Promise<ClaudePoolState | null> {
   const path = `${subdirPath}/${CLAUDE_POOL_STATE_FILE}`;
-  let text: string;
+  let text: string | null;
   try {
-    text = await Deno.readTextFile(path);
+    text = await readCredentialInput(path);
   } catch (error) {
-    // Absent is the normal case: a single-token host, or a plan with no pool.
-    if (error instanceof Deno.errors.NotFound) return null;
     log(
-      `claude-pool-state: ${path} unreadable, judging this container's ` +
+      `claude-pool-state: ${path} unreadable or over the ` +
+        `${MAX_CREDENTIAL_INPUT_BYTES}-byte cap, judging this container's ` +
         `token alone: ${
           error instanceof Error ? error.message : String(error)
         } (Issue #5973)`,
     );
     return null;
   }
+  // Absent is the normal case: a single-token host, or a plan with no pool.
+  if (text === null) return null;
   const state = parseClaudePoolState(text);
   if (state === null) {
     log(

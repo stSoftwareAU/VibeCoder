@@ -24,8 +24,9 @@ label and the budget figures the selection measured, never a token value. The
 weekly pace gate in the container judges the whole pool from it. When the held
 token is spent and another host label has budget, the run does not fall back to
 another provider: the health gate ends the launch as a quota pause, a review
-round exits 79 and the review script re-plans it once, and a babysitter repair
-parks with its quota status. `run.sh`, `run.ps1`, the review runner and the
+round exits 79 (80 at the Opus step-down) and the review script re-plans it with
+every subscription already tried for that model excluded, so the host stages an
+untried one, and a babysitter repair parks with its quota status. `run.sh`, `run.ps1`, the review runner and the
 babysitter remove their own container's staged copy on exit, failure and
 cancellation, and warn (naming the path) when they cannot. #5972's unattended
 suite has a relaunch and concurrent-cleanup scenario. R9 stays open, because the
@@ -36,7 +37,10 @@ host restart-backoff keeps it in
 mount), and the next launch plan records it as spent before selecting, so a
 failed budget probe does not re-select it. Because that marker directory is
 container-writable, the label must be a credential file stem and its reset is
-clamped to seven days ahead. Two criteria are partial (below). Part of #5973.
+clamped when the host accepts it, to a fixed expiry seven days out at most. The
+host reads every token file, non-token provider file, `pool-state.json` and
+spent record within 64 KiB (`MAX_CREDENTIAL_INPUT_BYTES`). Four criteria are
+partial (below). Part of #5973.
 
 ## Spec
 
@@ -91,8 +95,9 @@ clamped to seven days ahead. Two criteria are partial (below). Part of #5973.
   cannot read, so the spent label travels through the quota-pause marker in the
   host-shared log directory. That directory is container-writable, so the
   marker's label is accepted only as a credential file stem and its reset is
-  clamped to seven days; a forged one can hold at most one label out of the
-  host's selection for at most seven days, and never stage more than one token.
+  clamped when the host accepts it, with the acceptance time kept; a forged one
+  can hold at most one label out of the host's selection for at most seven days
+  from acceptance, and never stage more than one token.
 
 ## Evidence
 
@@ -162,30 +167,41 @@ sequenceDiagram
   enabled providers' single fallback credentials (Codex, Gemini, DeepSeek) are
   still mounted whole, and the token is selected per container, so concurrent
   runs in one container share it; both limits are recorded in R9
-- **met** — Exclude unselected credentials and other runs' state from all
+- **partial** — Exclude unselected credentials and other runs' state from all
   agent-visible mounts and launch inputs — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: concurrent stagings are independent and restaging replaces`,
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: a credential kept under a non-token name is not staged, judged by content`
-  — reviewer: met — reason: the reviewer noted that other enabled providers'
-  single fallback credentials are still mounted whole (documented in R9)
-- **met** — Preserve the owner's subscription login model and supported
+  — reviewer: partial — reason: unselected Claude pool tokens are excluded, but
+  other enabled providers' sub-directories (Codex, Gemini and DeepSeek single
+  fallback credentials) are still mounted whole, and concurrent runs within one
+  container share its one selected token and account; both limits are recorded
+  in R9 and `docs/CONTAINMENT.md`
+- **partial** — Preserve the owner's subscription login model and supported
   rotation, fallback, retry and recovery paths — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: the launch-plan command leaves out the label the last run found spent when every budget probe fails`,
   `worker/deno/tests/host_spent_credential_5973_test.ts::Issue #5973: the restart-backoff keeps the spent label a quota pause names on the host, outside every container's staged directory`,
   `worker/deno/tests/run_core_test.ts::run_core - a spent held credential with another host pool token in budget ends the launch as a quota pause, not a fallback (Issue #5973)`,
-  `worker/deno/tests/review_fleet_prs_runner_test.ts::run.sh relaunches a round at most once, and fails one that asks again (Issue #5973)`,
+  `worker/deno/tests/review_fleet_prs_runner_test.ts::run.sh relaunches a capped round on each untried subscription in a three-subscription pool until one completes it (Issue #5973)`,
+  `worker/deno/tests/review_fleet_prs_runner_test.ts::run.sh relaunches at the step-down with that model's own tried list (Issue #5973)`,
+  `worker/deno/tests/review_round_test.ts::a relaunched round never asks again for a subscription an earlier container tried, and resumes at the step-down on an untried one (Issue #5973)`,
+  `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: with budgets unchanged after a model cap, the production plan stages each untried subscription of a three-subscription pool in turn`,
   `worker/deno/tests/claude_relaunch_production_wiring_5973_test.ts::Issue #5973: the production run-core deps relaunch for another host pool label with budget, and not when every other label is spent`
-  — reviewer: met — reason: the reviewer noted no test drives the
+  — reviewer: partial — reason: rotation now runs across launches rather than
+  inside one container. A review round carries its tried subscriptions per
+  model, so it tries every eligible one for Fable and for Opus before the
+  fallback chain (bounded at eight relaunches). A worker run hands the host only
+  the most recent spent label, so with several spent tokens and failing budget
+  probes an earlier spent one can be selected again. No test drives the
   `run_worker.ts` step that copies `spentCredential` into the marker, though
-  both sides of it are tested
+  both sides of it are tested. Not exercised on a live fleet host
 - **partial** — Keep provider selection with trusted orchestration — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: without an injected selector the launch-plan command stages the pool token the budget probe ranks first`,
-  `worker/deno/tests/host_spent_credential_5973_test.ts::Issue #5973: a spent record's reset is clamped to seven days out and a nearer one is unchanged`
+  `worker/deno/tests/host_spent_credential_5973_test.ts::Issue #5973: a spent record expires seven days after the host accepted it, however often it is read, and a nearer reset is unchanged`
   — reviewer: partial — reason: the host selects, but it reads the previous
   run's spent label from the quota-pause marker in the container-writable log
-  directory; this diff clamps that record's reset to seven days (the reviewer
-  found it unbounded), so a forged marker can still hold one label out of
-  selection for up to seven days
+  directory; the host clamps that reset when it accepts the marker and keeps
+  the fixed expiry with the acceptance time, so a forged marker can still hold
+  one label out of selection for up to seven days from acceptance
 - **met** — Preserve container isolation and egress restrictions throughout —
   evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: every runtime mounts the staged claude directory read-only without the unselected file`
@@ -243,10 +259,12 @@ sequenceDiagram
 - **met** — Coordinate unattended regression coverage with #5972 — evidence:
   `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a relaunch after the held Claude pool token is spent mounts only the newly selected token, and ending one launch leaves a concurrent one's credentials (Issue #5973)`
   — reviewer: met
-- **unrequested** — The review-round relaunch protocol (exit 79, `--relaunched`,
-  one re-plan in `round_job`) — reviewer: unrequested — reason: a round
-  container now holds one subscription, so this is how the round keeps rotation
-  across the host pool
+- **unrequested** — The review-round relaunch protocol (exits 79 and 80,
+  `--tried-labels`, `--start-phase step-down` and, on the last of at most eight
+  re-plans in `round_job`, `--relaunched`; the plan command's
+  `--exclude-claude-labels` and `--claude-label-out`) — reviewer: unrequested —
+  reason: a round container now holds one subscription, so this is how the
+  round keeps rotation across the host pool
 - **unrequested** — The babysitter repair parks with exit 43 when another host
   label has budget — reviewer: unrequested — reason: the same rotation for the
   babysitter, instead of buying the paid fallback
@@ -458,3 +476,29 @@ sequenceDiagram
 - `./quality.sh < /dev/null` passed on `fb5127e721`, the final code head (every
   stage PASSED, including deno tests, semgrep, gitleaks and markdownlint; config
   integration and checkov SKIPPED by the gate itself).
+- After fleet review 6378462402:
+  - Review-round rotation: replaced the runner's relaunch tests (once, at most
+    once) with
+    `review_fleet_prs_runner_test.ts::run.sh relaunches a capped round on each untried subscription in a three-subscription pool until one completes it (Issue #5973)`,
+    `...::run.sh relaunches at the step-down with that model's own tried list (Issue #5973)`
+    and
+    `...::run.sh bounds a round's relaunches and runs the last with --relaunched, failing one that still asks (Issue #5973)`.
+    Their round stubs exit with the imported `REVIEW_ROUND_RELAUNCH_EXIT` and
+    `REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT`, which replaces the removed
+    source-pattern parity test
+    (`the runner's relaunch status matches the review round's REVIEW_ROUND_RELAUNCH_EXIT`).
+    Added `review_round_test.ts::a relaunched round never asks again for a subscription an earlier container tried, and resumes at the step-down on an untried one (Issue #5973)`
+    and the production-plan
+    `provider_credential_stage_5973_test.ts::Issue #5973: with budgets unchanged after a model cap, the production plan stages each untried subscription of a three-subscription pool in turn`.
+  - Spent-record expiry: replaced the clamp test with
+    `host_spent_credential_5973_test.ts::Issue #5973: a spent record expires seven days after the host accepted it, however often it is read, and a nearer reset is unchanged`,
+    and added a record without an acceptance time (refused) and an over-cap
+    record (refused) with an at-cap control.
+  - Bounded reads: added to `provider_credential_stage_5973_test.ts` an
+    oversized non-token file (left on the host) with an at-cap control, an
+    oversized token file (redacted refusal, staged copy removed) with a
+    within-cap control, and an over-cap `pool-state.json` (judged absent) with
+    an at-cap control.
+  - Removed the `credentialCalls` count assertions from
+    `babysitter_provider_choice_4738_test.ts::a spent held Claude token defers for reselection instead of buying DeepSeek when another host pool label has budget (Issue #5973)`;
+    the deferral and the DeepSeek choice are still asserted.

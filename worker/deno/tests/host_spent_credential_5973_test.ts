@@ -18,6 +18,7 @@ import {
 } from "../lib/quota_pause.ts";
 import {
   HOST_SPENT_CREDENTIAL_FILE,
+  MAX_CREDENTIAL_INPUT_BYTES,
   providerCredentialStageRoot,
   readHostSpentCredential,
   recordHostSpentCredential,
@@ -118,27 +119,95 @@ Deno.test("Issue #5973: a quota-pause marker's spent label is carried only when 
   }
 });
 
-Deno.test("Issue #5973: a spent record's reset is clamped to seven days out and a nearer one is unchanged", async () => {
+Deno.test("Issue #5973: a spent record expires seven days after the host accepted it, however often it is read, and a nearer reset is unchanged", async () => {
   const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-clamp-" });
-  const nowMs = 1_800_000_000_000;
+  const acceptedMs = 1_800_000_000_000;
   const day = 24 * 3_600_000;
   try {
+    // An overlong reset from the container-writable marker, accepted once and
+    // never rewritten.
     await recordHostSpentCredential(stageRoot, {
       label: "provider",
-      resetEpochMs: nowMs + 30 * day,
-    });
-    assertEquals(await readHostSpentCredential(stageRoot, nowMs), {
-      label: "provider",
-      resetEpochMs: nowMs + 7 * day,
-    });
+      resetEpochMs: acceptedMs + 30 * day,
+    }, acceptedMs);
+    // Launch after launch reads the same record: the expiry stays at the
+    // acceptance time plus seven days, never each read's own now plus seven.
+    for (
+      const readAt of [acceptedMs, acceptedMs + 3 * day, acceptedMs + 6 * day]
+    ) {
+      assertEquals(await readHostSpentCredential(stageRoot, readAt), {
+        label: "provider",
+        resetEpochMs: acceptedMs + 7 * day,
+      });
+    }
+    assertEquals(
+      await readHostSpentCredential(stageRoot, acceptedMs + 7 * day),
+      null,
+    );
+    assertEquals(
+      await readHostSpentCredential(stageRoot, acceptedMs + 8 * day),
+      null,
+    );
+
+    // A nearer valid reset is kept as it is, and expires at that reset.
     await recordHostSpentCredential(stageRoot, {
-      label: "provider",
-      resetEpochMs: nowMs + 3_600_000,
+      label: "provider-2",
+      resetEpochMs: acceptedMs + 3_600_000,
+    }, acceptedMs);
+    assertEquals(await readHostSpentCredential(stageRoot, acceptedMs), {
+      label: "provider-2",
+      resetEpochMs: acceptedMs + 3_600_000,
     });
-    assertEquals(await readHostSpentCredential(stageRoot, nowMs), {
-      label: "provider",
-      resetEpochMs: nowMs + 3_600_000,
-    });
+    assertEquals(
+      await readHostSpentCredential(stageRoot, acceptedMs + 3_600_000),
+      null,
+    );
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a spent record without the host's acceptance time is refused, so an unbounded record cannot be planted", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-noaccept-" });
+  try {
+    await Deno.writeTextFile(
+      `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`,
+      JSON.stringify({
+        label: "provider",
+        resetEpochMs: Date.now() + 3_600_000,
+      }),
+    );
+    assertEquals(await readHostSpentCredential(stageRoot, Date.now()), null);
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a spent record over the read cap answers null, and one within it is read", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-cap-" });
+  const nowMs = Date.now();
+  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
+  const record = JSON.stringify({
+    label: "provider",
+    resetEpochMs: nowMs + 3_600_000,
+    recordedEpochMs: nowMs,
+  });
+  try {
+    // Control: padded to exactly the cap, still read.
+    await Deno.writeTextFile(
+      path,
+      record.padEnd(MAX_CREDENTIAL_INPUT_BYTES, " "),
+    );
+    assertEquals(
+      (await readHostSpentCredential(stageRoot, nowMs))?.label,
+      "provider",
+    );
+    // One byte over: refused before it is parsed.
+    await Deno.writeTextFile(
+      path,
+      record.padEnd(MAX_CREDENTIAL_INPUT_BYTES + 1, " "),
+    );
+    assertEquals(await readHostSpentCredential(stageRoot, nowMs), null);
   } finally {
     await Deno.remove(stageRoot, { recursive: true });
   }

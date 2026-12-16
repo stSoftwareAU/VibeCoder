@@ -1197,8 +1197,10 @@ host restart backoff copies it to `~/.vibe-coder/run-credentials/.claude-spent.j
 (outside every container mount) and the next launch records that label as spent
 before selecting, so a failed probe does not re-select it. The marker directory
 is container-writable, so the label is accepted only as a credential file stem
-and its reset time is capped at seven days ahead: a forged marker can at most
-hold one label out of selection for up to seven days, and can
+and its reset time is capped, when the host accepts it, at seven days from
+then. That fixed expiry is what is kept, so a forged marker can at most hold one
+label out of selection for up to seven days however many launches read it, and
+can
 never stage more than one token. Claude is still
 drained before any fallback provider: when the staged token is spent and
 `pool-state.json` shows another pool token with budget on **both** its

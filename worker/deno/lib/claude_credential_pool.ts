@@ -163,6 +163,15 @@ export interface ClaudeCredentialPoolOptions {
    * exactly what discovery finds, as before.
    */
   readPoolState?: () => Promise<ClaudePoolState | null>;
+  /**
+   * Labels the start-up selection leaves out while an untried candidate
+   * remains (Issue #5973): subscriptions an earlier container of the same
+   * review round already tried for the model it is relaunched for. Ranking
+   * alone would stage the same winner again, because a model-specific cap
+   * need not move the five-hour or seven-day figures. Discovery and the pool
+   * state stay whole; only the start-up choice changes.
+   */
+  avoidLabels?: readonly string[];
 }
 
 /** The pool's operations. One instance serves a whole worker process. */
@@ -468,13 +477,18 @@ export function createClaudeCredentialPool(
       // unmeasured"; that is how a start re-exported a weekly-spent
       // subscription and re-armed an 80-hour pause.
       const startable = withoutRecordedSpent(pool, now);
-      const ranking = await rankPool(startable, now);
+      // Issue #5973: an untried subscription first; when every candidate was
+      // tried, the ranking chooses among them all, as before.
+      const avoid = options.avoidLabels ?? [];
+      const untried = startable.filter((token) => !avoid.includes(token.label));
+      const offered = untried.length > 0 ? untried : startable;
+      const ranking = await rankPool(offered, now);
       // A start never refuses: the gate is logged as the reason, not applied
       // as a filter. Ranking drops nothing, so a pool of two always has a
       // winner.
       return ranking.winner === null
         ? null
-        : startable[ranking.winner.index] ?? null;
+        : offered[ranking.winner.index] ?? null;
     },
 
     applySelection(token, setEnv) {

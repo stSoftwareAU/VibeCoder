@@ -11,11 +11,17 @@ import {
   renderCodexStreamLine,
   renderStreamLine,
   REVIEW_ROUND_RELAUNCH_EXIT,
+  REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT,
   type ReviewRoundDeps,
   type ReviewRunRecord,
   runCodexCli,
   runReviewRound,
 } from "../lib/review_round.ts";
+import {
+  type ClaudePoolState,
+  relaunchLabelWithBudget,
+} from "../lib/claude_pool_state.ts";
+import type { ClaudeTokenBudget } from "../lib/claude_token_budget.ts";
 
 const USAGE_LIMIT = "You've hit your usage limit · resets 1:50pm (UTC)";
 
@@ -1014,4 +1020,104 @@ Deno.test("runReviewRound takes its fallback chain on a relaunched round, and wh
       variant,
     );
   }
+});
+
+// The host pool behind a sequence of one-token containers (Issue #5973). Every
+// subscription's measured budget is unchanged by a model cap, so the host's
+// pool state still shows headroom on all three after Fable refuses each.
+function poolStateOf(labels: string[], held: string): ClaudePoolState {
+  const now = Date.now();
+  const budget = (label: string): ClaudeTokenBudget => ({
+    known: true,
+    label,
+    remainingFraction: 0.6,
+    resetAt: now + 3_600_000,
+    window: "five_hour",
+    windows: [
+      { window: "five_hour", remainingFraction: 0.6, resetAt: now + 3_600_000 },
+    ],
+  });
+  return {
+    version: 1,
+    held,
+    tokens: labels.map((label) => ({ label, budget: budget(label) })),
+  };
+}
+
+Deno.test("a relaunched round never asks again for a subscription an earlier container tried, and resumes at the step-down on an untried one (Issue #5973)", async () => {
+  const pool = ["sub-a", "sub-b", "sub-c"];
+  // Fable is capped on every subscription, Astra is out of quota, and only
+  // sub-a still has Opus: the review must end on Opus with sub-a.
+  const container = (held: string) => {
+    const { deps, completedBy } = quotaProviders({
+      labels: [held],
+      claudeQuota: ["claude-opus-5-5:sub-a"],
+      codex: "quota",
+    });
+    const models: string[] = [];
+    const runClaude = deps.runClaude;
+    deps.runClaude = (args, env, stream) => {
+      models.push(`${argAfter(args, "--model")}:${held}`);
+      return runClaude(args, env, stream);
+    };
+    deps.relaunchCredential = (tried) =>
+      Promise.resolve(
+        relaunchLabelWithBudget(poolStateOf(pool, held), {
+          exclude: [held, ...tried],
+          now: Date.now(),
+        }),
+      );
+    return { deps, completedBy, models };
+  };
+
+  const first = container("sub-a");
+  assertEquals(
+    await runReviewRound("p", FABLE_ARGS, first.deps, ROUND_OPTIONS),
+    REVIEW_ROUND_RELAUNCH_EXIT,
+  );
+  assertEquals(first.models, ["claude-fable-5-2:sub-a"]);
+
+  // Told sub-a was tried for Fable, sub-b asks for sub-c, never sub-a.
+  const second = container("sub-b");
+  let asked: string | null = null;
+  const relaunch = second.deps.relaunchCredential!;
+  second.deps.relaunchCredential = async (tried) =>
+    asked = await relaunch(tried);
+  assertEquals(
+    await runReviewRound("p", FABLE_ARGS, second.deps, {
+      ...ROUND_OPTIONS,
+      triedLabels: ["sub-a"],
+    }),
+    REVIEW_ROUND_RELAUNCH_EXIT,
+  );
+  assertEquals(asked, "sub-c");
+
+  // sub-c: Fable is tried on every subscription, then Astra, then Opus on
+  // sub-c, which is capped; sub-a and sub-b are untried for Opus.
+  const third = container("sub-c");
+  assertEquals(
+    await runReviewRound("p", FABLE_ARGS, third.deps, {
+      ...ROUND_OPTIONS,
+      triedLabels: ["sub-a", "sub-b"],
+    }),
+    REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT,
+  );
+  assertEquals(third.models, [
+    "claude-fable-5-2:sub-c",
+    "claude-opus-5-5:sub-c",
+  ]);
+
+  // The host stages sub-a, untried for Opus: the round starts at Opus, runs
+  // neither Fable nor Astra again, and sub-a completes the review.
+  const fourth = container("sub-a");
+  assertEquals(
+    await runReviewRound("p", FABLE_ARGS, fourth.deps, {
+      ...ROUND_OPTIONS,
+      triedLabels: ["sub-c"],
+      startPhase: "step-down",
+    }),
+    0,
+  );
+  assertEquals(fourth.models, ["claude-opus-5-5:sub-a"]);
+  assertEquals(fourth.completedBy(), ["claude:claude-opus-5-5"]);
 });

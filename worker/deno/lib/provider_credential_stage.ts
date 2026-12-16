@@ -16,8 +16,12 @@ import type { AgentProviderDescriptor } from "./agent_provider.ts";
 import {
   CLAUDE_POOL_STATE_FILE,
   type ClaudePoolState,
+  MAX_CREDENTIAL_INPUT_BYTES,
   POOL_LABEL_PATTERN,
+  readCredentialInput,
 } from "./claude_pool_state.ts";
+
+export { MAX_CREDENTIAL_INPUT_BYTES, readCredentialInput };
 import {
   checkProviderTokenFiles,
   type CredentialFailure,
@@ -117,6 +121,8 @@ export async function stageSelectedProviderCredentials(options: {
     provider: AgentProviderDescriptor,
     selectedLabel: string,
   ) => Promise<ClaudePoolState | null>;
+  /** Told each pooled provider's staged label, after it is copied. */
+  onSelected?: (provider: AgentProviderDescriptor, label: string) => void;
   log?: (message: string) => void;
 }): Promise<Record<string, string>> {
   const log = options.log ?? (() => {});
@@ -149,6 +155,23 @@ export async function stageSelectedProviderCredentials(options: {
           `Cannot launch: ${sourceDir} is not a directory. Run ./setup.sh ` +
             `to provision the ${provider.id} credentials.`,
         );
+      }
+
+      // A token file is a required input: one over the cap refuses the
+      // launch before anything reads it whole (Issue #5973).
+      for await (const entry of Deno.readDir(sourceDir)) {
+        const isTokenName = entry.name === provider.credentials.file ||
+          pool.fileMatch.test(entry.name);
+        if (!isTokenName || !entry.isFile) continue;
+        const size = (await Deno.stat(`${sourceDir}/${entry.name}`)).size;
+        if (size > MAX_CREDENTIAL_INPUT_BYTES) {
+          throw new Error(
+            `Refusing to launch: the ${provider.id} credential file ` +
+              `${sourceDir}/${entry.name} is ${size} bytes, over the ` +
+              `${MAX_CREDENTIAL_INPUT_BYTES}-byte cap for a token file ` +
+              `(Issue #5973).`,
+          );
+        }
       }
 
       // The worker's preflight inside the container sees only the staged
@@ -201,8 +224,22 @@ export async function stageSelectedProviderCredentials(options: {
           continue;
         }
         // A credential kept under a non-token name (`provider.env.bak`) is
-        // still a second credential: judged by content, never staged.
-        const text = await Deno.readTextFile(`${sourceDir}/${entry.name}`);
+        // still a second credential: judged by content, never staged. Read
+        // within the cap: a larger file (a backup or notes) is left on the
+        // host rather than read whole (Issue #5973).
+        let text: string | null;
+        try {
+          text = await readCredentialInput(`${sourceDir}/${entry.name}`);
+        } catch (error) {
+          log(
+            `skipping ${provider.id} credential entry ${entry.name}: not ` +
+              `read within the ${MAX_CREDENTIAL_INPUT_BYTES}-byte cap: ${
+                error instanceof Error ? error.message : String(error)
+              } (Issue #5973)`,
+          );
+          continue;
+        }
+        if (text === null) continue;
         const holdsCredential =
           parseProviderCredentialEntries(text, provider.credentials.envVars)
               .length > 0 ||
@@ -233,6 +270,7 @@ export async function stageSelectedProviderCredentials(options: {
         if (Deno.build.os !== "windows") await Deno.chmod(statePath, 0o600);
       }
 
+      if (selectedPath !== null) options.onSelected?.(provider, selectedLabel);
       const left = tokens.filter((token) => token.path !== selectedPath)
         .length;
       log(
@@ -267,6 +305,16 @@ export interface HostSpentCredential {
   resetEpochMs: number;
 }
 
+/**
+ * The record as persisted: the reset already clamped, and when the host
+ * accepted it, so the seven-day bound is fixed at acceptance rather than
+ * sliding with each read (Issue #5973).
+ */
+interface PersistedHostSpentCredential extends HostSpentCredential {
+  /** When the host accepted the marker, in epoch milliseconds. */
+  recordedEpochMs: number;
+}
+
 /** The longest a spent window can run: Claude's seven-day usage window. */
 const HOST_SPENT_MAX_RESET_MS = 7 * 24 * 3_600_000;
 
@@ -275,10 +323,15 @@ const HOST_SPENT_MAX_RESET_MS = 7 * 24 * 3_600_000;
  * the run's usage-limit signal lives in the work volume, which the host
  * cannot read, so the host launcher's restart-backoff writes this from the
  * quota-pause marker and the next launch plan reads it before selecting.
+ *
+ * The marker is container-writable, so its reset is clamped here, at
+ * acceptance, to seven days past `nowMs`, and that fixed expiry is what is
+ * persisted with the acceptance time: no later read can extend it.
  */
 export async function recordHostSpentCredential(
   stageRoot: string,
   spent: HostSpentCredential,
+  nowMs: number = Date.now(),
 ): Promise<void> {
   if (!POOL_LABEL_PATTERN.test(spent.label)) {
     throw new Error(
@@ -289,10 +342,12 @@ export async function recordHostSpentCredential(
   }
   await makePrivateDir(stageRoot);
   const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
-  await Deno.writeTextFile(
-    path,
-    JSON.stringify({ label: spent.label, resetEpochMs: spent.resetEpochMs }),
-  );
+  const record: PersistedHostSpentCredential = {
+    label: spent.label,
+    resetEpochMs: Math.min(spent.resetEpochMs, nowMs + HOST_SPENT_MAX_RESET_MS),
+    recordedEpochMs: nowMs,
+  };
+  await Deno.writeTextFile(path, JSON.stringify(record));
   if (Deno.build.os !== "windows") await Deno.chmod(path, 0o600);
 }
 
@@ -301,30 +356,34 @@ export async function recordHostSpentCredential(
  * (Issue #5973). An absent file, or an expired record, answers null silently;
  * an unreadable file or a malformed record writes one warning line to stderr
  * (path and error kind only, never contents) and answers null. Selection then
- * runs on the budget probe alone, as before. The reset is clamped to seven
- * days past `nowMs`, so a forged record cannot exclude a label indefinitely.
+ * runs on the budget probe alone, as before. The record expires at its
+ * reset or seven days after the host accepted it, whichever is sooner, so a
+ * forged or overlong reset cannot exclude a label beyond that bound however
+ * often it is read. The read is capped at
+ * {@link MAX_CREDENTIAL_INPUT_BYTES}.
  */
 export async function readHostSpentCredential(
   stageRoot: string,
   nowMs: number,
 ): Promise<HostSpentCredential | null> {
   const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
-  let text: string;
+  let text: string | null;
   try {
-    text = await Deno.readTextFile(path);
+    text = await readCredentialInput(path);
   } catch (error) {
-    if (error instanceof Deno.errors.NotFound) return null;
     console.error(
-      `host-spent-credential: ${path} unreadable, selecting on the budget ` +
+      `host-spent-credential: ${path} unreadable or over the ` +
+        `${MAX_CREDENTIAL_INPUT_BYTES}-byte cap, selecting on the budget ` +
         `probe alone: ${
           error instanceof Error ? error.name : "unknown error"
         } (Issue #5973)`,
     );
     return null;
   }
-  let parsed: Partial<HostSpentCredential>;
+  if (text === null) return null;
+  let parsed: Partial<PersistedHostSpentCredential>;
   try {
-    parsed = JSON.parse(text) as Partial<HostSpentCredential>;
+    parsed = JSON.parse(text) as Partial<PersistedHostSpentCredential>;
   } catch (error) {
     console.error(
       `host-spent-credential: ${path} is not valid JSON, selecting on the ` +
@@ -339,7 +398,9 @@ export async function readHostSpentCredential(
     typeof parsed.label !== "string" ||
     !POOL_LABEL_PATTERN.test(parsed.label) ||
     typeof parsed.resetEpochMs !== "number" ||
-    !Number.isFinite(parsed.resetEpochMs)
+    !Number.isFinite(parsed.resetEpochMs) ||
+    typeof parsed.recordedEpochMs !== "number" ||
+    !Number.isFinite(parsed.recordedEpochMs)
   ) {
     console.error(
       `host-spent-credential: ${path} is not a valid spent record, ` +
@@ -347,12 +408,10 @@ export async function readHostSpentCredential(
     );
     return null;
   }
-  if (parsed.resetEpochMs <= nowMs) return null;
-  return {
-    label: parsed.label,
-    resetEpochMs: Math.min(
-      parsed.resetEpochMs,
-      nowMs + HOST_SPENT_MAX_RESET_MS,
-    ),
-  };
+  const expiresAt = Math.min(
+    parsed.resetEpochMs,
+    parsed.recordedEpochMs + HOST_SPENT_MAX_RESET_MS,
+  );
+  if (expiresAt <= nowMs) return null;
+  return { label: parsed.label, resetEpochMs: expiresAt };
 }

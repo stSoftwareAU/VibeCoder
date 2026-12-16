@@ -62,7 +62,10 @@ import {
   createClaudeCredentialPool,
   exhaustedWindowFor,
 } from "../lib/claude_credential_pool.ts";
-import type { ClaudePoolState } from "../lib/claude_pool_state.ts";
+import {
+  type ClaudePoolState,
+  parseClaudeLabelList,
+} from "../lib/claude_pool_state.ts";
 import type { ProviderTokenSelector } from "../lib/credential_preflight.ts";
 import {
   providerCredentialStageRoot,
@@ -146,6 +149,14 @@ export async function buildLaunchPlanForCommand(
      * worker used inside the container.
      */
     selectProviderToken?: ProviderTokenSelector;
+    /**
+     * Claude subscriptions an earlier container of the same review round
+     * already tried for the model it is relaunched for (Issue #5973): the
+     * default selection stages an untried one while one remains.
+     */
+    avoidClaudeLabels?: readonly string[];
+    /** Told the Claude pool label staged for the container (Issue #5973). */
+    onStagedClaudeLabel?: (label: string) => void;
   } = {},
 ): Promise<ContainerLaunchPlan> {
   const env = options.env ?? ((name: string) => Deno.env.get(name));
@@ -437,6 +448,9 @@ export async function buildLaunchPlanForCommand(
   const hostClaudePool = createClaudeCredentialPool({
     provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
     env,
+    ...(options.avoidClaudeLabels && options.avoidClaudeLabels.length > 0
+      ? { avoidLabels: options.avoidClaudeLabels }
+      : {}),
     log: (message) => console.error(`container-launch-plan: ${message}`),
   });
   const stageRoot = providerCredentialStageRoot(hostPaths.homeDir);
@@ -488,6 +502,11 @@ export async function buildLaunchPlanForCommand(
       providers,
       selectToken,
       ...(poolState ? { poolState } : {}),
+      onSelected: (provider, label) => {
+        if (provider.id === CLAUDE_PROVIDER_ID) {
+          options.onStagedClaudeLabel?.(label);
+        }
+      },
       log: (message) => console.error(`container-launch-plan: ${message}`),
     });
 
@@ -609,12 +628,29 @@ export const containerLaunchPlanCommand: Command = {
         );
       }
 
+      // Issue #5973: a review round relaunched for another subscription names
+      // the ones already tried, and is told which one this plan staged.
+      const avoidClaudeLabels = typeof args["exclude-claude-labels"] ===
+          "string"
+        ? parseClaudeLabelList(args["exclude-claude-labels"] as string)
+        : [];
+      const labelOut = typeof args["claude-label-out"] === "string"
+        ? (args["claude-label-out"] as string)
+        : undefined;
+      let stagedClaudeLabel = "";
       const plan = await buildLaunchPlanForCommand(baseDir, containerName, {
         strippedContainerfile: `${out}${STRIPPED_CONTAINERFILE_SUFFIX}`,
         reviewRound: args["review-round"] === true,
+        avoidClaudeLabels,
+        onStagedClaudeLabel: (label) => {
+          stagedClaudeLabel = label;
+        },
       });
       if (args["review-round"] === true) await ensureReviewImage(plan);
       await Deno.writeTextFile(out, renderContainerLaunchPlan(plan));
+      if (labelOut !== undefined) {
+        await Deno.writeTextFile(labelOut, stagedClaudeLabel);
+      }
 
       return {
         success: true,

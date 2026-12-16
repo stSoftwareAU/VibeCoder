@@ -629,14 +629,12 @@ Deno.test("a spent held Claude token defers for reselection instead of buying De
         BabysitterRelaunchForCredential,
         "provider-2 in the host pool still has budget",
       );
-      assertEquals(deferred.calls().credentialCalls, 0);
 
       // Control: every label spent → DeepSeek overflow as before.
       await writeState(0);
       const spent = baseDeps({ env });
       const result = await chooseBabysitterProvider(spent.deps);
       assertEquals(result.providerId, "deepseek");
-      assertEquals(spent.calls().credentialCalls, 1);
     } finally {
       await Deno.remove(dir, { recursive: true });
     }

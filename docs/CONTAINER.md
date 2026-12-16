@@ -2621,7 +2621,7 @@ selector (it probes each token's budget at `api.anthropic.com` and ranks them,
 gated on the five-hour window; the previous run's spent pool label, handed over by the
 host restart backoff outside every container mount, is recorded as spent first,
 so a failed probe does not re-select it; the label is accepted only as a
-credential file stem with its reset capped at seven days ahead), and mounts only that token file (a staged
+credential file stem with its reset capped at seven days from when the host accepted it, a fixed expiry no later read extends), and mounts only that token file (a staged
 copy, Issue #5973) beside the sub-directory's non-token files, so exactly that
 one is readable inside the container and exported into the run's environment.
 

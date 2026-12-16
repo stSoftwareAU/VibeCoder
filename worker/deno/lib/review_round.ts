@@ -111,11 +111,22 @@ export const CODEX_ROUND_NOTE = [
 /** Options for {@link runReviewRound}. */
 export interface ReviewRoundOptions {
   /**
-   * The runner already relaunched this round once for another subscription
-   * (Issue #5973), so it must not ask for a relaunch again: the fallback
-   * chain runs instead.
+   * The runner's last relaunch of this round (Issue #5973): the round must
+   * not ask for another, so the fallback chain runs instead.
    */
   relaunched?: boolean;
+  /**
+   * Claude subscriptions earlier containers of this round already tried for
+   * the model it starts at (Issue #5973). Never offered for a relaunch again,
+   * so every eligible subscription is tried once before the fallback chain.
+   */
+  triedLabels?: readonly string[];
+  /**
+   * Where a relaunched round resumes (Issue #5973). `step-down` means the
+   * requested model and Codex were already tried in an earlier container, so
+   * the round starts at the step-down model on this container's subscription.
+   */
+  startPhase?: "primary" | "step-down";
   /**
    * The round's own directory. When set, each attempt is recorded in its
    * {@link REVIEW_RUN_FILE} and streams to its own file there.
@@ -153,11 +164,19 @@ interface AttemptIdentity {
 
 /**
  * The exit status of a round that ended so the runner relaunches it on
- * another host pool subscription (Issue #5973). The review runner
- * (`.claude/skills/review-fleet-prs/scripts/run.sh`, `round_job`) re-plans the
- * round once on this status; the re-plan's host selection picks afresh.
+ * another host pool subscription for the requested model (Issue #5973). The
+ * review runner (`.claude/skills/review-fleet-prs/scripts/run.sh`,
+ * `round_job`) re-plans the round with every subscription tried for that
+ * model excluded, so the host stages an untried one.
  */
 export const REVIEW_ROUND_RELAUNCH_EXIT = 79;
+
+/**
+ * As {@link REVIEW_ROUND_RELAUNCH_EXIT}, for the step-down model: the round
+ * is relaunched at the step-down, with the subscriptions already tried for
+ * that model excluded (Issue #5973).
+ */
+export const REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT = 80;
 
 /** The round's seams; production uses {@link createReviewRoundDeps}. */
 export interface ReviewRoundDeps {
@@ -312,19 +331,23 @@ export async function runReviewRound(
 
   /** A host pool subscription to relaunch the round on (Issue #5973). */
   let relaunchFor: string | null = null;
+  /** The status that asks the runner for that relaunch, by model. */
+  let relaunchExit = REVIEW_ROUND_RELAUNCH_EXIT;
   let held = await deps.exportStartCredential(setEnv);
   if (held !== undefined) {
     deps.log(`round on Claude subscription ${held}`);
   }
   const runClaudePool = async (
     modelArgs: string[],
+    triedBefore: readonly string[],
   ): Promise<ReviewRoundAttempt> => {
     let result = await runAttempt(
       claudeIdentity(modelArgs),
       (stream) => deps.runClaude(modelArgs, env, stream),
     );
-    // Refusals are scoped to this model, so Fable cannot exhaust Opus.
-    const tried = new Set<string>();
+    // Refusals are scoped to this model, so Fable cannot exhaust Opus. The
+    // subscriptions earlier containers tried for this model count as tried.
+    const tried = new Set<string>(triedBefore);
     while (result.code !== 0 && held !== undefined && usageLimited(result)) {
       tried.add(held);
       deps.log(
@@ -358,89 +381,117 @@ export async function runReviewRound(
     }
     return result;
   };
-  let attempt = await runClaudePool(args);
-  if (relaunchFor !== null) return REVIEW_ROUND_RELAUNCH_EXIT;
-  // Prefer Astra before the Opus step-down when Fable is spent. Run Codex
-  // with the same prompt. Codex is another vendor's subscription, so a refusal
-  // from it that is not a usage limit ends the round here, before DeepSeek.
-  if (attempt.code !== 0 && usageLimited(attempt)) {
-    const codex = await deps.exportCodexCredential();
-    if (codex !== null) {
-      deps.log(
-        `INFO: round fell back to provider ${CODEX_PROVIDER_ID} ` +
-          `(model ${REVIEW_CODEX_MODEL})`,
-      );
-      const codexArgs = buildCodexArgs({
-        prompt: "",
-        systemPrompt: CODEX_ROUND_NOTE,
-        orchestrationRole: "reviewer",
-        model: REVIEW_CODEX_MODEL,
-        effort: REVIEW_CODEX_EFFORT,
-        promptViaStdin: true,
-        // The round's --allowedTools limits, enforced on Codex by a
-        // PreToolUse hook: Codex runs with its own sandbox bypassed.
-        settingsJson: reviewRoundGuardSettings(
-          reviewRoundToolPolicy(args),
-          Deno.execPath(),
-          resolveGuardModulePath(REVIEW_ROUND_GUARD_MODULE, import.meta.url),
-        ),
-      });
-      const codexStdin = composeCodexPrompt({
-        prompt,
-        systemPrompt: CODEX_ROUND_NOTE,
-      });
-      attempt = await runAttempt(
-        {
-          provider: CODEX_PROVIDER_ID,
+  const requested = argValue(args, "--model") ?? "";
+  const stepDownArgs = withEffort(
+    withModel(args, REVIEW_STEP_DOWN_MODEL),
+    REVIEW_STEP_DOWN_EFFORT,
+  );
+  const triedBefore = options.triedLabels ?? [];
+  let attempt: ReviewRoundAttempt;
+  if (options.startPhase === "step-down") {
+    // Issue #5973: an earlier container already tried the requested model on
+    // every subscription with budget, and Codex, so neither runs again.
+    deps.log(
+      `INFO: round relaunched at the ${REVIEW_STEP_DOWN_MODEL} step-down on ` +
+        `another subscription`,
+    );
+    attempt = await runClaudePool(stepDownArgs, triedBefore);
+    if (relaunchFor !== null) return REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT;
+  } else {
+    attempt = await runPrimaryAndStepDown();
+    if (relaunchFor !== null) return relaunchExit;
+  }
+  return await runFallback(attempt);
+
+  async function runPrimaryAndStepDown(): Promise<ReviewRoundAttempt> {
+    let attempt = await runClaudePool(args, triedBefore);
+    if (relaunchFor !== null) return attempt;
+    // Prefer Astra before the Opus step-down when Fable is spent. Run Codex
+    // with the same prompt. Codex is another vendor's subscription, so a refusal
+    // from it that is not a usage limit ends the round here, before DeepSeek.
+    if (attempt.code !== 0 && usageLimited(attempt)) {
+      const codex = await deps.exportCodexCredential();
+      if (codex !== null) {
+        deps.log(
+          `INFO: round fell back to provider ${CODEX_PROVIDER_ID} ` +
+            `(model ${REVIEW_CODEX_MODEL})`,
+        );
+        const codexArgs = buildCodexArgs({
+          prompt: "",
+          systemPrompt: CODEX_ROUND_NOTE,
+          orchestrationRole: "reviewer",
           model: REVIEW_CODEX_MODEL,
           effort: REVIEW_CODEX_EFFORT,
-        },
-        (stream) => deps.runCodex(codexArgs, codexStdin, codex.env, stream),
-      );
-    } else {
-      deps.log("no Codex credential; skipping the codex fallback");
+          promptViaStdin: true,
+          // The round's --allowedTools limits, enforced on Codex by a
+          // PreToolUse hook: Codex runs with its own sandbox bypassed.
+          settingsJson: reviewRoundGuardSettings(
+            reviewRoundToolPolicy(args),
+            Deno.execPath(),
+            resolveGuardModulePath(REVIEW_ROUND_GUARD_MODULE, import.meta.url),
+          ),
+        });
+        const codexStdin = composeCodexPrompt({
+          prompt,
+          systemPrompt: CODEX_ROUND_NOTE,
+        });
+        attempt = await runAttempt(
+          {
+            provider: CODEX_PROVIDER_ID,
+            model: REVIEW_CODEX_MODEL,
+            effort: REVIEW_CODEX_EFFORT,
+          },
+          (stream) => deps.runCodex(codexArgs, codexStdin, codex.env, stream),
+        );
+      } else {
+        deps.log("no Codex credential; skipping the codex fallback");
+      }
     }
-  }
-  // Fable's model cap does not exhaust Opus on any Claude subscription.
-  const requested = argValue(args, "--model") ?? "";
-  if (
-    attempt.code !== 0 && /^(claude-)?fable/.test(requested) &&
-    (usageLimited(attempt) || attempt.unavailable === true)
-  ) {
-    deps.log(
-      `INFO: round hit a usage limit on ${requested}; stepping down to ` +
-        `${REVIEW_STEP_DOWN_MODEL} on the same subscription`,
-    );
-    const stepDownArgs = withEffort(
-      withModel(args, REVIEW_STEP_DOWN_MODEL),
-      REVIEW_STEP_DOWN_EFFORT,
-    );
-    attempt = await runClaudePool(stepDownArgs);
-    if (relaunchFor !== null) return REVIEW_ROUND_RELAUNCH_EXIT;
-  }
-  // Issue #3632: when every link above is spent — no held label to rotate, no
-  // subscription with budget, the rotated retry hit the limit too, or there is
-  // no Codex credential — or Codex itself hit its limit, the round runs once
-  // more on the fallback provider. A provider switch is a different class of
-  // decision, so it is announced as such and runs in the fallback's own
-  // child environment, never the Claude one.
-  if (
-    attempt.code !== 0 &&
-    (usageLimited(attempt) || attempt.unavailable === true)
-  ) {
-    const fallback = await deps.exportFallbackCredential(setEnv);
-    if (fallback !== null) {
-      deps.log(`INFO: round fell back to provider ${fallback.providerId}`);
-      const fallbackArgs = withModel(args, REVIEW_FALLBACK_MODEL);
-      attempt = await runAttempt(
-        { ...claudeIdentity(fallbackArgs), provider: fallback.providerId },
-        (stream) => deps.runClaude(fallbackArgs, fallback.env, stream),
+    // Fable's model cap does not exhaust Opus on any Claude subscription.
+    if (
+      attempt.code !== 0 && /^(claude-)?fable/.test(requested) &&
+      (usageLimited(attempt) || attempt.unavailable === true)
+    ) {
+      deps.log(
+        `INFO: round hit a usage limit on ${requested}; stepping down to ` +
+          `${REVIEW_STEP_DOWN_MODEL} on the same subscription`,
       );
-    } else {
-      deps.log("no other subscription has budget; the round stays failed");
+      attempt = await runClaudePool(stepDownArgs, []);
+      if (relaunchFor !== null) {
+        relaunchExit = REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT;
+        return attempt;
+      }
     }
+    return attempt;
   }
-  return attempt.code;
+
+  async function runFallback(
+    attempt: ReviewRoundAttempt,
+  ): Promise<number> {
+    // Issue #3632: when every link above is spent — no held label to rotate, no
+    // subscription with budget, the rotated retry hit the limit too, or there is
+    // no Codex credential — or Codex itself hit its limit, the round runs once
+    // more on the fallback provider. A provider switch is a different class of
+    // decision, so it is announced as such and runs in the fallback's own
+    // child environment, never the Claude one.
+    if (
+      attempt.code !== 0 &&
+      (usageLimited(attempt) || attempt.unavailable === true)
+    ) {
+      const fallback = await deps.exportFallbackCredential(setEnv);
+      if (fallback !== null) {
+        deps.log(`INFO: round fell back to provider ${fallback.providerId}`);
+        const fallbackArgs = withModel(args, REVIEW_FALLBACK_MODEL);
+        attempt = await runAttempt(
+          { ...claudeIdentity(fallbackArgs), provider: fallback.providerId },
+          (stream) => deps.runClaude(fallbackArgs, fallback.env, stream),
+        );
+      } else {
+        deps.log("no other subscription has budget; the round stays failed");
+      }
+    }
+    return attempt.code;
+  }
 }
 
 /**

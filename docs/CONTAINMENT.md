@@ -120,12 +120,17 @@ _enabled_ coding-agent provider:
   launch-plan command selects one token from a provider's token pool with the
   same selector and budget probe the worker used in the container, run on the
   host at launch (primed with the previous run's spent pool label, a file stem
-  only, with its reset capped at seven days), copies only that token
+  only, with its reset capped at seven days from when the host accepted it,
+  however often it is read), copies only that token
   file plus the sub-directory's non-token regular files to
   `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
   `0700`, files `0600`) and mounts that copy read-only at the provider's
   credential target, instead of the whole sub-directory. Unselected pool files
-  are not mounted. A launch whose selection or staging fails is refused (the
+  are not mounted. The host reads each of these inputs within 64 KiB
+  (`MAX_CREDENTIAL_INPUT_BYTES`): a token file over the cap refuses the launch
+  and removes its staged copy, a larger non-token file stays on the host and is
+  logged by name, and an over-cap `pool-state.json` or spent record is treated
+  as absent. A launch whose selection or staging fails is refused (the
   plan exits non-zero, the launcher loop retries and the work stays in the named
   volumes). Each launcher removes its own container's staged copy on exit; a
   `SIGKILL`ed launcher leaves it behind, like its plan file. Rotation across the

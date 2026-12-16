@@ -20,6 +20,7 @@ import {
   type ProviderTokenSelector,
 } from "../lib/credential_preflight.ts";
 import {
+  MAX_CREDENTIAL_INPUT_BYTES,
   providerCredentialStageDir,
   providerCredentialStageRoot,
   recordHostSpentCredential,
@@ -605,5 +606,210 @@ Deno.test("Issue #5973: the launch-plan command stages only the selected token o
         await Deno.remove(home, { recursive: true });
       }
     }
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Review-round relaunch across a three-subscription pool (Issue #5973)
+// ---------------------------------------------------------------------------
+
+const TOKEN_C = "synthetic-5973-c";
+
+/** Every token reports the same healthy budget, before and after a cap. */
+function unchangedBudgetFetch(): typeof fetch {
+  const reset = String(Math.floor(Date.now() / 1000) + 3600);
+  return ((input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== CLAUDE_BUDGET_PROBE_URL) {
+      throw new Error(`unexpected non-probe fetch: ${url}`);
+    }
+    return Promise.resolve(
+      new Response("{}", {
+        status: 200,
+        headers: {
+          "anthropic-ratelimit-unified-5h-utilization": "0.4",
+          "anthropic-ratelimit-unified-5h-reset": reset,
+          "anthropic-ratelimit-unified-7d-utilization": "0.4",
+          "anthropic-ratelimit-unified-7d-reset": reset,
+          "anthropic-ratelimit-unified-representative-claim": "five_hour",
+        },
+      }),
+    );
+  }) as typeof fetch;
+}
+
+Deno.test("Issue #5973: with budgets unchanged after a model cap, the production plan stages each untried subscription of a three-subscription pool in turn", async () => {
+  const { home, credentialDir } = await makeHome();
+  await Deno.writeTextFile(
+    `${credentialDir}/claude/provider-3.env`,
+    `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_C}\n`,
+  );
+  await Deno.chmod(`${credentialDir}/claude/provider-3.env`, 0o600);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = unchangedBudgetFetch();
+  // One launch per relaunch, as the review runner re-plans: the staged token
+  // file's contents are the credential the round would complete with.
+  const launch = async (avoid: string[]) => {
+    let label = "";
+    const plan = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      `vibe-relaunch-${avoid.length}`,
+      {
+        ...launchEnv(home, credentialDir),
+        avoidClaudeLabels: avoid,
+        onStagedClaudeLabel: (staged) => {
+          label = staged;
+        },
+      },
+    );
+    const mount = plan.mounts.find((m) => m.target.endsWith("/claude"))!;
+    const tokens = (await names(mount.source)).filter((n) =>
+      n.endsWith(".env")
+    );
+    assertEquals(tokens.length, 1, `one token staged: ${tokens}`);
+    const text = await Deno.readTextFile(`${mount.source}/${tokens[0]}`);
+    // The pool state still names the whole pool, tried labels included.
+    const state = await readClaudePoolState(mount.source);
+    assertEquals(state?.tokens.map((t) => t.label).sort(), [
+      "provider",
+      "provider-2",
+      "provider-3",
+    ]);
+    return { label, text };
+  };
+  try {
+    // Control: with nothing excluded, ranking alone picks the same winner
+    // every time, which is why a relaunch needs the exclusion.
+    const first = await launch([]);
+    assertEquals(first, await launch([]));
+    const second = await launch([first.label]);
+    const third = await launch([first.label, second.label]);
+    const staged = [first, second, third];
+    assertEquals(
+      new Set(staged.map((s) => s.label)).size,
+      3,
+      `each relaunch stages an untried subscription: ${
+        staged.map((s) => s.label)
+      }`,
+    );
+    assertEquals(
+      new Set(staged.map((s) => s.text)),
+      new Set(
+        [TOKEN_A, TOKEN_B, TOKEN_C].map((t) =>
+          `CLAUDE_CODE_OAUTH_TOKEN=${t}\n`
+        ),
+      ),
+    );
+    // Every subscription tried: the plan still stages one, so the round's
+    // fallback chain can run.
+    const exhausted = await launch(["provider", "provider-2", "provider-3"]);
+    assert(exhausted.label !== "");
+  } finally {
+    globalThis.fetch = realFetch;
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Bounded credential inputs (Issue #5973)
+// ---------------------------------------------------------------------------
+
+Deno.test("Issue #5973: the plan leaves an oversized non-token provider file on the host and stages an allowed-size one", async () => {
+  const { home, credentialDir } = await makeHome();
+  const logged: string[] = [];
+  try {
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/notes.txt`,
+      "n".repeat(MAX_CREDENTIAL_INPUT_BYTES),
+    );
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/backup.tar`,
+      "b".repeat(MAX_CREDENTIAL_INPUT_BYTES + 1),
+    );
+    const staged = await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot: providerCredentialStageRoot(home),
+      containerName: "vibe-bounded",
+      providers: [claude],
+      selectToken: pick("provider"),
+      log: (message) => logged.push(message),
+    });
+    assertEquals(await names(staged["claude"]!), ["notes.txt", "provider.env"]);
+    assert(
+      logged.some((line) =>
+        line.includes("backup.tar") &&
+        line.includes(`${MAX_CREDENTIAL_INPUT_BYTES}-byte cap`)
+      ),
+      logged.join("\n"),
+    );
+    assert(!logged.join("\n").includes("bbbb"), "no file contents logged");
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: an oversized token file refuses the launch without its contents and removes this launch's staged material", async () => {
+  const { home, credentialDir } = await makeHome();
+  const stageRoot = providerCredentialStageRoot(home);
+  try {
+    // Control: within the cap the launch stages.
+    await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot,
+      containerName: "vibe-token-cap",
+      providers: [claude],
+      selectToken: pick("provider"),
+    });
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/provider-2.env`,
+      `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n` +
+        "#".repeat(MAX_CREDENTIAL_INPUT_BYTES),
+    );
+    const error = await assertRejects(() =>
+      stageSelectedProviderCredentials({
+        credentialDir,
+        stageRoot,
+        containerName: "vibe-token-cap",
+        providers: [claude],
+        selectToken: pick("provider"),
+      })
+    );
+    const message = (error as Error).message;
+    assert(message.includes("provider-2.env"), message);
+    assert(message.includes(`${MAX_CREDENTIAL_INPUT_BYTES}-byte cap`));
+    assert(!message.includes(TOKEN_B), "the refusal is redacted");
+    await assertRejects(() =>
+      Deno.stat(providerCredentialStageDir(stageRoot, "vibe-token-cap"))
+    );
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a pool state over the read cap is judged as absent, and one within it is read", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "vibe-5973-state-cap-" });
+  const logged: string[] = [];
+  try {
+    const state = JSON.stringify({
+      version: 1,
+      held: "provider",
+      tokens: [{ label: "provider", budget: null }],
+    });
+    await Deno.writeTextFile(
+      `${dir}/pool-state.json`,
+      state.padEnd(MAX_CREDENTIAL_INPUT_BYTES, " "),
+    );
+    assertEquals((await readClaudePoolState(dir))?.held, "provider");
+    await Deno.writeTextFile(
+      `${dir}/pool-state.json`,
+      state.padEnd(MAX_CREDENTIAL_INPUT_BYTES + 1, " "),
+    );
+    assertEquals(
+      await readClaudePoolState(dir, (m) => logged.push(m)),
+      null,
+    );
+    assert(logged.some((line) => line.includes("cap")), logged.join("\n"));
+  } finally {
+    await Deno.remove(dir, { recursive: true });
   }
 });

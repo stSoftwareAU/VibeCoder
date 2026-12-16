@@ -51,10 +51,16 @@ ROUND_TIMEOUT=${REVIEW_FLEET_PRS_ROUND_TIMEOUT:-3000}
 # The longest lease claim.ts accepts (its MAX_CLAIM_SECONDS), so a longer round
 # timeout still claims: the lease is the smaller of the two (Issue #4398).
 MAX_CLAIM_TTL=7200
-# The round's exit status asking for one relaunch on another Claude
-# subscription in the host pool: REVIEW_ROUND_RELAUNCH_EXIT in
-# worker/deno/lib/review_round.ts (Issue #5973).
+# The round's exit statuses asking for a relaunch on another Claude
+# subscription in the host pool, for the requested model and for the
+# step-down model: REVIEW_ROUND_RELAUNCH_EXIT and
+# REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT in worker/deno/lib/review_round.ts
+# (Issue #5973).
 REVIEW_ROUND_RELAUNCH_EXIT=79
+REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT=80
+# The most relaunches one round makes; the last is run with --relaunched so
+# it takes the fallback chain rather than asking again (Issue #5973).
+MAX_ROUND_RELAUNCHES=8
 LABEL="au.com.stsoftware.review-fleet-prs"
 # The shell commands a headless round may run, and the git subcommands that
 # only read (owner, 2026-10-29): without them about two commands a round were
@@ -199,7 +205,9 @@ EOF
 # executes), so the round gets the worker image, its credential mounts and the
 # entrypoint's staging. The round container holds only the one Claude token
 # the host plan selected from the pool (Issue #5973; the plan probes budgets,
-# so it is granted --allow-net=api.anthropic.com only). Two changes to the worker's run:
+# so it is granted --allow-net=api.anthropic.com only). $3, when set, is the
+# comma-separated labels a relaunch excludes; the label staged is left in
+# ROUND_CLAUDE_LABEL. Two changes to the worker's run:
 # its named volumes are left out, because the worker's container may hold
 # them and a round needs none of its durable state; and the reviewer App token
 # is passed by name alone (`--env GH_TOKEN`), so its value is never on a
@@ -213,17 +221,21 @@ EOF
 # inside it) and ROUND_EGRESS. Returns non-zero, with LAST_ERROR set, when the
 # plan or the image is not usable.
 round_container() {
-  local name=$1 planfile token key value arg enforced="" proxy=""
-  local exists_args=() ensure_dirs=() run_args=()
+  local name=$1 planfile labelfile token key value arg enforced="" proxy=""
+  local exists_args=() ensure_dirs=() run_args=() exclude=()
   planfile="$2/plan"
-  RUNTIME="" ROUND_VOLUMES=() ROUND_EGRESS=""
+  labelfile="$2/claude-label"
+  RUNTIME="" ROUND_VOLUMES=() ROUND_EGRESS="" ROUND_CLAUDE_LABEL=""
+  [[ -n ${3:-} ]] && exclude=(--exclude-claude-labels "$3")
+  rm -f "$labelfile"
   if ! (cd "$CHECKOUT" && deno run --frozen --lock=worker/deno/deno.lock \
     --allow-env --allow-read --allow-run \
     --allow-sys=hostname,systemMemoryInfo \
-    --allow-write="$planfile,$planfile.Containerfile,$HOME/.vibe-coder/run-config,$HOME/.vibe-coder/run-credentials" \
+    --allow-write="$planfile,$planfile.Containerfile,$labelfile,$HOME/.vibe-coder/run-config,$HOME/.vibe-coder/run-credentials" \
     --allow-net=api.anthropic.com \
     worker/deno/mod.ts container-launch-plan --review-round --base-dir "$CHECKOUT" \
-    --container-name "$name" --out "$planfile" </dev/null >"$errfile" \
+    --container-name "$name" --out "$planfile" --claude-label-out "$labelfile" \
+    ${exclude[@]+"${exclude[@]}"} </dev/null >"$errfile" \
     2>&1); then
     errors <"$errfile"
     LAST_ERROR="worker container plan failed: $(last_error_line "$errfile")"
@@ -242,6 +254,10 @@ round_container() {
     proxy-name) proxy=$value ;;
     esac
   done <"$planfile"
+  # Read before any container of this round starts. Only a pool label is
+  # kept; anything else leaves the round without one (Issue #5973).
+  ROUND_CLAUDE_LABEL=$(head -c 64 "$labelfile" 2>/dev/null || true)
+  [[ $ROUND_CLAUDE_LABEL =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || ROUND_CLAUDE_LABEL=""
   if [[ -z $RUNTIME || ${#run_args[@]} -eq 0 || ${#exists_args[@]} -eq 0 ]]; then
     LAST_ERROR="worker container plan is incomplete"
     return 1
@@ -355,8 +371,8 @@ stop_egress() {
 # alarm is the round's only limit; it kills the runtime's client, so the
 # container itself is then killed by name.
 run_round() {
-  local log=$1 tag=$2 relaunched=${3:-} rc claude_args model effort
-  local extra=()
+  local log=$1 tag=$2 phase=${3:-} tried=${4:-} final=${5:-}
+  local rc claude_args model effort extra=()
   # The round's model and effort come from `review_model` and `review_effort`
   # in .config.json (review_model_setting, review_effort_setting). They reach
   # the round's argv, so each is checked against an allow-list first.
@@ -379,9 +395,12 @@ run_round() {
     "--verbose", "--add-dir", "/tmp", "--add-dir", $dir,
     "--permission-mode", "acceptEdits", "--allowedTools", "Agent",
     "Read", "Grep", "Glob", $edit] + $bash')
-  # The one re-run after a relaunch request says so, so the round never asks
-  # twice and takes its fallback chain instead (Issue #5973).
-  [[ -n $relaunched ]] && extra=(--relaunched)
+  # A relaunch says where the round resumes and which subscriptions earlier
+  # containers tried for that model; the last one never asks again and takes
+  # its fallback chain instead (Issue #5973).
+  [[ $phase == step-down ]] && extra+=(--start-phase step-down)
+  [[ -n $tried ]] && extra+=(--tried-labels "$tried")
+  [[ -n $final ]] && extra+=(--relaunched)
   perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' \
     "$ROUND_TIMEOUT" "$RUNTIME" "${ROUND_ARGS[@]}" review-round \
     --prompt-file "$C_DIR/prompt.md" --claude-args "$claude_args" \
@@ -508,14 +527,27 @@ round_job() {
     rc=$?
     stop_egress
     # The round's container holds one Claude subscription (Issue #5973). When
-    # it is spent and another in the host pool still has budget, the round
-    # exits REVIEW_ROUND_RELAUNCH_EXIT rather than leave Claude, and is
-    # re-planned once here: the new plan's host selection picks afresh.
-    if [[ $rc -eq $REVIEW_ROUND_RELAUNCH_EXIT ]]; then
-      log "$key: round's Claude subscription is spent and another in the host pool has budget; relaunching once"
+    # it is spent for a model and another in the host pool still has budget,
+    # the round exits a relaunch status rather than leave Claude. It is
+    # re-planned with every subscription tried for that model excluded, so the
+    # host stages an untried one, and resumes at that model. A new model
+    # starts its own tried list. Bounded by MAX_ROUND_RELAUNCHES.
+    local phase="" next tried="" relaunches=0 final
+    while [[ $rc -eq $REVIEW_ROUND_RELAUNCH_EXIT || $rc -eq $REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT ]]; do
+      next=primary
+      [[ $rc -eq $REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT ]] && next=step-down
+      [[ $next != "$phase" ]] && tried=""
+      phase=$next
+      if [[ -n $ROUND_CLAUDE_LABEL && ,$tried, != *",$ROUND_CLAUDE_LABEL,"* ]]; then
+        tried=${tried:+$tried,}$ROUND_CLAUDE_LABEL
+      fi
+      relaunches=$((relaunches + 1))
+      final=""
+      [[ $relaunches -ge $MAX_ROUND_RELAUNCHES ]] && final=1
+      log "$key: round's Claude subscription is spent for the $phase model and another in the host pool has budget; relaunching (tried: ${tried:-none})"
       remove_round_credentials "$ROUND_NAME"
-      if round_container "$ROUND_NAME" "$dir" && round_egress "$job" "$dir"; then
-        run_round "$dir/claude.log" "$key" relaunched
+      if round_container "$ROUND_NAME" "$dir" "$tried" && round_egress "$job" "$dir"; then
+        run_round "$dir/claude.log" "$key" "$phase" "$tried" "$final"
         rc=$?
         stop_egress
       else
@@ -523,7 +555,8 @@ round_job() {
         log "$key: round not relaunched: $LAST_ERROR"
         echo "$LAST_ERROR" >>"$dir/claude.log"
       fi
-    fi
+      [[ -n $final ]] && break
+    done
   else
     rc=1
     log "$key: $LAST_ERROR"
