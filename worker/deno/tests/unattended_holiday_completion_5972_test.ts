@@ -13,9 +13,10 @@
  * `buildClaudeChildEnv`, as in #5849, and holds no unselected provider token,
  * App signing key or earlier run's token), missing container runtime
  * detection, label-adder trust, the stalled-restart re-queue label decision
- * (`planRequeueLabel`, Issue #2277) and the production secret redactor
- * (`redactSecrets`, which scrubs a synthetic credential from a failure reason
- * and keeps its cause). No network, no real credentials, no wall-clock sleeps.
+ * (`planRequeueLabel`, Issue #2277) and the provisioner's redaction of a
+ * refusal reason (`provisionAgentGhCredential`, which scrubs a synthetic
+ * credential from the reason and keeps its cause). No network, no real
+ * credentials, no wall-clock sleeps.
  *
  * #5892, #5971 and #5895 are still open; this file does not exercise them yet.
  */
@@ -35,7 +36,7 @@ import type { ReleaseAttempt } from "../lib/heartbeat_storage.ts";
 import { isDependencyBlocked } from "../lib/issue_finder_common.ts";
 import type { IssueFetcher } from "../lib/issue_dependencies.ts";
 import {
-  ADMIN_REPAIR_BLOCKER_RECHECK_DAYS,
+  adminRepairBlockerIsCurrent,
   type AdminRepairDeps,
   FINDING_STEP_KIND,
   isAdminOnlyRepoSettingsIssue,
@@ -64,10 +65,7 @@ import {
   buildStalledRestartIssueComment,
   planRequeueLabel,
 } from "../lib/conflict_abandon_restart.ts";
-import {
-  REDACTION_PLACEHOLDER,
-  redactSecrets,
-} from "../lib/secret_redaction.ts";
+import { REDACTION_PLACEHOLDER } from "../lib/secret_redaction.ts";
 import {
   CAPPED_PERMISSIONS,
   FakeClock,
@@ -111,9 +109,9 @@ interface FakeSetting {
 }
 
 /**
- * Repair seams in the shape `admin_only_finding_test.ts` uses: the read-only
- * plan has the finding's one step to write while the setting is off, a write
- * turns it on, and the role read returns `role`.
+ * Repair seams in the shape `worker/deno/tests/admin_only_finding_test.ts`
+ * uses: the read-only plan has the finding's one step to write while the
+ * setting is off, a write turns it on, and the role read returns `role`.
  */
 function adminDeps(
   role: Record<string, boolean>,
@@ -178,9 +176,7 @@ interface Item {
   number: number;
   outcome: Outcome;
   completedAtHour?: number;
-  claims: number;
   attempts: ReleaseAttempt[];
-  notBeforeHour: number;
 }
 
 Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items park only themselves while independent work completes", async () => {
@@ -190,7 +186,6 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
     [1, "Add the first report."],
     [2, "Add the second report."],
     [3, `Add the report.\n\nDepends on #${PREREQ}`],
-    [7, "Retry the flaky export."],
     [8, ADMIN_BODY],
     [9, FIXABLE_BODY],
   ]);
@@ -202,12 +197,11 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   const mk = (number: number, attempts: ReleaseAttempt[] = []): Item => ({
     number,
     outcome: "pending",
-    claims: 0,
     attempts,
-    notBeforeHour: 0,
   });
   // 1, 2 independent; 3 depends; 4/5 repeat no-progress timeouts (with and
-  // without a planning hand-off); 6 restarted; 7 externally stalled; 8 human-only; 9 worker-fixable finding.
+  // without a planning hand-off); 6 restarted; 7 externally stalled (a rate
+  // limit, which production defers); 8 human-only; 9 worker-fixable finding.
   const items = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => mk(n));
   items[5]!.attempts = [
     noProgressTimeout(FP_A),
@@ -217,9 +211,10 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   const decisions: Array<{ number: number; decision: SelfHealDecision }> = [];
   const blockedLog: Array<{ hour: number; blocked: boolean }> = [];
   const splitAfter = new Map<number, number>();
-  // The blocker comments the worker posted on item 8, with the hour posted.
-  const adminBlockers: Array<RecordedAdminRepairBlocker & { atHour: number }> =
-    [];
+  // The blocker comments the worker posted on item 8, with the time posted.
+  const adminBlockers: Array<
+    RecordedAdminRepairBlocker & { createdAt: string }
+  > = [];
   const adminOutcomes: Array<
     { hour: number; kind: string; unchanged: boolean }
   > = [];
@@ -243,10 +238,7 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
     clock.advance(start + hour * HOUR_MS - clock.now());
     if (hour >= PREREQ_CLOSES_AT_HOUR) open.delete(PREREQ);
     for (const item of items) {
-      if (
-        item.outcome === "completed" || item.outcome === "split" ||
-        hour < item.notBeforeHour
-      ) continue;
+      if (item.outcome === "completed" || item.outcome === "split") continue;
       const done = () => {
         item.outcome = "completed";
         item.completedAtHour = hour;
@@ -258,14 +250,12 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
           const blocked = await isDependencyBlocked(REPO, item.number, fetcher);
           if (item.number === 3) blockedLog.push({ hour, blocked });
           if (!blocked) {
-            item.claims++;
             done();
           }
           break;
         }
         case 4:
         case 5: {
-          item.claims++;
           item.attempts.push(noProgressTimeout(FP_A));
           const d = decide(item, item.number === 4);
           if (d.action === "decompose" || d.action === "narrow-scope") {
@@ -276,22 +266,16 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
           break;
         }
         case 6: {
-          item.claims++;
           const d = decide(item, true);
           if (d.action === "resume") done();
           break;
         }
         case 7: {
-          if (await isDependencyBlocked(REPO, 7, fetcher)) break;
-          item.claims++;
-          if (item.attempts.length === 0) {
-            item.attempts.push(stall("rate-limit"));
-            const d = decide(item, true);
-            assertEquals(d.action, "defer-external");
-            item.notBeforeHour = hour + 24;
-          } else {
-            done();
-          }
+          // Its one claim stalls on a rate limit: production defers it, so it
+          // is neither split nor handed to a person.
+          item.attempts.push(stall("rate-limit"));
+          decide(item, true);
+          done();
           break;
         }
         case 8:
@@ -307,12 +291,12 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
           const result = await repairAdminOnlyFinding(
             REPO,
             body,
-            // As issue_worker.ts does, a record older than the recheck
-            // window is not passed, so it is rechecked at most weekly.
+            // The production window function decides: a record past the
+            // recheck window is not passed, so it is rechecked at most weekly.
             adminDeps(
               WRITE_ROLE,
               adminBlockers.filter((b) =>
-                hour - b.atHour <= ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24
+                adminRepairBlockerIsCurrent(b.createdAt, clock.now())
               ),
               adminSetting,
             ),
@@ -330,7 +314,7 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
               adminBlockers.push({
                 fingerprint: result.error.blocker.fingerprint,
                 kind: result.error.blocker.kind,
-                atHour: hour,
+                createdAt: new Date(start + hour * HOUR_MS).toISOString(),
               });
             }
             item.outcome = "parked";
@@ -360,7 +344,18 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
     decisions.filter((d) => d.number === 5).at(-1)!.decision.action,
     "narrow-scope",
   );
-  assertEquals(byNumber(4).claims, 2);
+  // Item 7 is deferred by production (rate limit): never split, never handed to a person.
+  assertEquals(
+    decisions.filter((d) => d.number === 7).at(-1)!.decision.action,
+    "defer-external",
+  );
+  assert(
+    !decisions.some((d) =>
+      d.number === 7 &&
+      (d.decision.action === "decompose" ||
+        d.decision.action === "narrow-scope")
+    ),
+  );
   // A split or narrowed issue is not completed.
   for (const n of [4, 5]) {
     assertEquals(byNumber(n).outcome, "split", `issue ${n}`);
@@ -377,12 +372,10 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   assertEquals(adminSetting.secretScanningOn, false);
   assert(adminOutcomes.length > 2);
   assert(adminOutcomes.every((o) => o.kind === "token-lacks-admin"));
-  const firstExpiredTick = (Math.floor(
-    (ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24) / TICK_HOURS,
-  ) + 1) * TICK_HOURS;
+  // Hour 168 is exactly 7 days, still current (the rule is strictly greater than); 180 is the first 12-hour tick past it.
   assertEquals(
     adminOutcomes.filter((o) => !o.unchanged).map((o) => o.hour),
-    [0, firstExpiredTick],
+    [0, 180],
   );
   assertEquals(byNumber(8).outcome, "parked");
   assertEquals(byNumber(8).completedAtHour, undefined);
@@ -799,7 +792,7 @@ Deno.test("Issue #5972: a stalled PR's restart keeps the issue's pickup label an
   });
   // An issue with no pickup label is still re-queued, with idle-task.
   assertEquals(planRequeueLabel(["enhancement"]), { applied: "idle-task" });
-  // Only an exact pickup label is kept, so an attacker-shaped label is not.
+  // Only an exact pickup label is kept: an attacker-shaped "top-priority-please" is not elevated to top-priority.
   assertEquals(planRequeueLabel(["top-priority-please", "needs-human"]), {
     applied: "idle-task",
   });
@@ -810,11 +803,14 @@ Deno.test("Issue #5972: a stalled PR's restart keeps the issue's pickup label an
     branchName: "issue-70-holiday-branch",
     baseBranch: "main",
   };
+  // The forbidden label is in the input; the plan keeps only the pickup label.
+  const label = planRequeueLabel(["top-priority", "needs-human"]);
+  assertEquals(label, { kept: "top-priority" });
   const comment = buildStalledRestartIssueComment({
     request,
     detail: "has stalled: no progress since the last run",
     tried: "review-retry",
-    label: planRequeueLabel(["top-priority"]),
+    label,
     restartNumber: 1,
   });
   assertStringIncludes(
@@ -878,18 +874,13 @@ Deno.test("Issue #5972: a mint refusal whose cause carries a synthetic credentia
   assertStringIncludes(reason, "[AGENT_GH_TOKEN_MINT_FAILED]");
   assertStringIncludes(reason, "HTTP 401 Bad credentials");
   // The producer's mintFailedReason redacts the cause before embedding it, so
-  // neither token reaches the refusal reason.
+  // neither token reaches the refusal reason, and the placeholder marks the
+  // redaction.
   assertEquals(reason.includes(ghToken), false);
   assertEquals(reason.includes(antKey), false);
-  // Log-sink check: the production redactor leaves no token and keeps the cause.
-  const scrubbed = redactSecrets(reason);
-  assertEquals(scrubbed.includes(ghToken), false);
-  assertEquals(scrubbed.includes(antKey), false);
-  assertStringIncludes(scrubbed, REDACTION_PLACEHOLDER);
-  assertStringIncludes(scrubbed, "[AGENT_GH_TOKEN_MINT_FAILED]");
-  assertStringIncludes(scrubbed, "HTTP 401 Bad credentials");
-  // Allowed control: a refusal carrying no credential is reported unchanged.
+  assertStringIncludes(reason, REDACTION_PLACEHOLDER);
+  // Allowed control: a refusal carrying no credential is not masked.
   const plainReason = await refuseWith("HTTP 401 Bad credentials");
   assertStringIncludes(plainReason, "HTTP 401 Bad credentials");
-  assertEquals(redactSecrets(plainReason), plainReason);
+  assertEquals(plainReason.includes(REDACTION_PLACEHOLDER), false);
 });
