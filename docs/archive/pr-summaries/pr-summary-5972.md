@@ -7,7 +7,10 @@ records the owner's holiday goal in the canonical design principle. The new test
 file drives real production decisions with an injected clock and synthetic
 credentials. It covers:
 
-- a simulated 14-day batch;
+- a simulated 14-day batch, with its admin-only item decided by the worker's own
+  repair (`repairAdminOnlyFinding`);
+- the production candidate scan (`collectLabelCandidates`) with a
+  dependency-blocked issue at the head of the queue;
 - refused and over-wide run-credential mints, each with a fresh retry;
 - the retried run's agent child environment;
 - a missing container runtime;
@@ -33,10 +36,10 @@ scenarios (see Acceptance Criteria). Part of #5972.
   recovery mechanism.
 - Each scenario calls the production owner of its rule:
   `decideSelfHealRecovery`, `isDependencyBlocked`,
-  `isAdminOnlyRepoSettingsIssue`, `provisionAgentGhCredential`,
-  `buildClaudeChildEnv`, `detectContainerRuntimeForCommand` and
-  `wasLabelAddedByAllowedAuthor`. A regression in any of them turns the test
-  red.
+  `isAdminOnlyRepoSettingsIssue`, `repairAdminOnlyFinding`,
+  `collectLabelCandidates`, `provisionAgentGhCredential`, `buildClaudeChildEnv`,
+  `detectContainerRuntimeForCommand` and `wasLabelAddedByAllowedAuthor`. A
+  regression in any of them turns the test red.
 
 ### Essential Design Decisions
 
@@ -46,9 +49,17 @@ scenarios (see Acceptance Criteria). Part of #5972.
   `completed`: a split issue's work continues elsewhere, so counting it as done
   would be the false success the issue forbids.
 - Item 9 is a control for item 8. It is a worker-fixable repo-settings finding
-  (`BP-REPO-SECURITY-POLICY-MISSING`) and goes through the same branch. There,
-  `isAdminOnlyRepoSettingsIssue` alone decides whether an item parks or
-  completes.
+  (`BP-REPO-SECURITY-POLICY-MISSING`) and goes through the same branch.
+  `isAdminOnlyRepoSettingsIssue` only classifies the body. For the admin-only
+  item, the production `repairAdminOnlyFinding` decides the outcome. It runs
+  with fake `harden`/`readGitHub` seams in the shape
+  `admin_only_finding_test.ts` uses and a write-role token. The item parks only
+  when that repair returns a `RepoAdminBlockedError`. A separate test runs the
+  same body with an admin-role token as the allowed control: the worker applies
+  the setting itself with one write.
+- The batch loop is the test's own scheduler. The "never the whole queue"
+  property is therefore asserted separately, through the production
+  `collectLabelCandidates` scan.
 - Credential scenarios reuse the #5879 fixtures and build the child environment
   with the production `buildClaudeChildEnv`, which is the #5849 approach.
   - Every synthetic token starts with `synthetic-5972-`.
@@ -82,8 +93,11 @@ flowchart LR
     S -->|resume / defer-external| R[retry later, work kept]
     S -->|decompose / narrow-scope| X[split after 2 identical timeouts<br/>recorded as split, not completed]
     I[items 8 and 9] --> A{isAdminOnlyRepoSettingsIssue}
-    A -->|true| P[parked, rechecked]
+    A -->|true| RP{repairAdminOnlyFinding<br/>write-role token}
+    RP -->|token-lacks-admin, no write| P[parked; rechecks unchanged, no repeat write]
     A -->|false| OK[completed]
+    Q[collectLabelCandidates] -->|#70 depends on open #100| B[only #70 held]
+    Q --> C2[#71, #72 still candidates]
 ```
 
 Each test lives in
@@ -98,8 +112,22 @@ Each test lives in
     with no completion time.
   - A restart resumes with the preserved work fingerprint, and a `rate-limit`
     stall gives `defer-external`.
-  - The admin-only item is parked and never completed. The worker-fixable
-    control completes.
+  - The admin-only item goes through the production `repairAdminOnlyFinding`
+    with a write-role token. The first claim is a `token-lacks-admin` blocker,
+    and every later recheck is the same blocker with `unchanged: true`. No apply
+    call is ever made, and one blocker is recorded. The item is parked and never
+    completed. The worker-fixable control completes.
+- **`…::Issue #5972: the same admin-only finding is applied by the worker itself when its token has admin (control)`**
+  - The same body with an admin-role token returns `ok` after exactly one write.
+- **`…::Issue #5972: the production candidate scan holds only the dependency-blocked issue; the independent ones behind it stay claimable`**
+  - `collectLabelCandidates` scans three trusted `top-priority` issues. The
+    oldest, #70, depends on open #100.
+  - Only #70 is in `blockedDetails` (`dependency-blocked`), and #71 and #72 are
+    candidates. Once #100 closes, all three are candidates.
+- Red check: two temporary production mutations were each caught and then
+  reverted. Changing the dependency-block `continue` to `break` in
+  `collect_label_candidates.ts` failed the scan test. Disabling the role check
+  in `repairAdminOnlyFinding` failed the batch test.
 - **`…::Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing`**
   - Each refusal reports `AGENT_GH_TOKEN_MINT_FAILED` together with its
     production cause:
@@ -164,13 +192,20 @@ Issue numbers this diff cites as provenance:
   scope" — reviewer: missing — reason: blocked: stSoftwareAU/VibeCoder#5892 —
   the partial-increment split is not on main.
 - **met** — "a blocked dependency whose prerequisite lands" — evidence:
-  `…::Issue #5972: a 14-day unattended batch…` — reviewer: met
+  `…::Issue #5972: a 14-day unattended batch…`,
+  `…::Issue #5972: the production candidate scan holds only the dependency-blocked issue; the independent ones behind it stay claimable`
+  — reviewer: met
 - **missing** — "a released implementation awaiting actual post-release
   verification" — reviewer: missing — reason: blocked:
   stSoftwareAU/VibeCoder#5971 — the verification split is not on main.
-- **met** — "a genuinely human-only protected action" — evidence:
-  `…::Issue #5972: a 14-day unattended batch…` (item 8 parks; item 9 is the
-  control) — reviewer: met
+- **partial** — "a genuinely human-only protected action" — evidence:
+  `…::Issue #5972: a 14-day unattended batch…` (item 8 goes through the
+  production `repairAdminOnlyFinding`),
+  `…::Issue #5972: the same admin-only
+  finding is applied by the worker itself when its token has admin (control)`
+  — reviewer: partial — reason: item 8 is an authority blocker that depends on
+  the token's scope, not an action protected for every token. The fixture has no
+  truly human-only action, such as a release approval or a policy decision.
 - **met** — "No live services, credentials or unattended real-money actions.
   Inject events and clock advances so normal CI can run it quickly; no new
   downstream deployment gate" — evidence:
@@ -196,9 +231,14 @@ Issue numbers this diff cites as provenance:
   `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: the
   second identical timeout splits; duplicate review requests and the cooldown
   reason are not asserted.
-- **met** — "Genuine external/authority blockers park only the affected action,
-  never the whole queue" — evidence:
-  `…::Issue #5972: a 14-day unattended batch…` — reviewer: met
+- **partial** — "Genuine external/authority blockers park only the affected
+  action, never the whole queue" — evidence:
+  `…::Issue #5972: the production candidate scan holds only the dependency-blocked issue; the independent ones behind it stay claimable`
+  — reviewer: partial — reason: for dependency blockers, the production
+  `collectLabelCandidates` scan decides it. For the admin-only authority
+  blocker, production returns only the `RepoAdminBlockedError`. Carrying on with
+  the rest of the queue is the test's own loop, and the `issue_worker.ts` skip
+  and next-claim path is not driven.
 - **missing** — "Approved work split by #5971/#5892 must have durable, narrowly
   scoped routing inherited from the original trusted approval or equivalent
   secure existing continuation" — reviewer: missing — reason: blocked:
@@ -226,8 +266,11 @@ Issue numbers this diff cites as provenance:
 - **partial** — "Only genuine missing human-owned access, explicit
   approval/authority or policy decision can require a person; surface it once
   with concrete action, keep all unrelated work progressing" — evidence:
-  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
-  "surface it once with concrete action" is not asserted.
+  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason: the
+  production repair sends no write on a write-role token and is `unchanged` on
+  recheck. But recording the blocker once is the test's own bookkeeping,
+  `adminRepairBlockerComment` is never posted, and the concrete action is not
+  asserted.
 - **missing** — "Expose a completion-first census using existing telemetry (not
   another dashboard)" — reviewer: missing — reason: not built. Parts exist in
   `worker/deno/lib/pr_completion_report.ts` and
@@ -266,9 +309,12 @@ Issue numbers this diff cites as provenance:
   `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer:
   partial — reason: "weaker review" and resumption under verified isolation are
   not asserted.
-- **met** — "Preserve the approved installation-wide read-only access and
+- **partial** — "Preserve the approved installation-wide read-only access and
   single-repository, role-limited write scope" — evidence:
-  `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer: met
+  `…::Issue #5972: a retry after a failed or over-wide mint…` — reviewer:
+  partial — reason: the single-repository, role-limited write scope is asserted
+  through production. The breadth of the installation-wide read token is not:
+  the fake read mint has no repository field.
 - **partial** — "Neither a successor issue nor a retry inherits a previous
   worker's secrets" — evidence:
   `…::Issue #5972: a retried run's agent child environment…` — reviewer: partial
@@ -304,8 +350,11 @@ Issue numbers this diff cites as provenance:
 - **partial** — "Actual evidence and human-only tasks remain accurately pending
   and fail closed; no human approval or privileged actor is forged, protected
   actions never run, and no unrelated queue is blocked" — evidence:
-  `…::Issue #5972: a 14-day unattended batch…` — reviewer: partial — reason:
-  post-release evidence and forgery are not exercised.
+  `…::Issue #5972: a 14-day unattended batch…`,
+  `…::Issue #5972: the production candidate scan…` — reviewer: partial — reason:
+  the production paths fail closed: no write without admin, and refused mints.
+  Post-release evidence staying pending is not exercised. "No unrelated queue
+  blocked" is proven in production only for dependency blockers.
 - **partial** — "Tests fail for an unnecessary human handoff, unarmed or
   abandoned eligible PR, dead successor requiring relabelling, milestone
   verification cycle, false success, bypassed gate, unsafe trust inheritance or
@@ -363,9 +412,13 @@ Issue numbers this diff cites as provenance:
 
 ## Test Plan
 
-- `worker/deno/tests/unattended_holiday_completion_5972_test.ts` is new, with 5
+- `worker/deno/tests/unattended_holiday_completion_5972_test.ts` is new, with 7
   tests. No existing test was edited.
-- On the final code head (3899bb499), run from `worker/deno`,
+- On 33b5b83fe, run from `worker/deno`,
+  `deno test -A tests/unattended_holiday_completion_5972_test.ts < /dev/null`
+  passed: 7 passed, 0 failed. `deno fmt`, `deno lint` and `deno check` are clean
+  on the file.
+- On the earlier code head (3899bb499), run from `worker/deno`,
   `deno task test:unit tests/unattended_holiday_completion_5972_test.ts` passed:
   5 passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check` are clean
   on the file.
@@ -381,7 +434,7 @@ Issue numbers this diff cites as provenance:
 ## Merge verification
 
 - Full `./quality.sh` on 4de6cd4a8: passed (config integration and checkov
-  skipped).
+  skipped). It has not been re-run here on 33b5b83fe; the worker re-runs it.
 - CI on the pushed head: CI not yet verified.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
