@@ -786,7 +786,10 @@ Deno.test("Containerfile - the credential root ~/.vibe-coder is created before t
     `the mkdir before the chown must create /home/vibe/.vibe-coder: ${mkdirCommand}`,
   );
   assert(chmod >= 0, "chmod 0700 of /home/vibe/.vibe-coder is gone");
-  assert(chmod > chown, "chmod 0700 of /home/vibe/.vibe-coder must run after the chown");
+  assert(
+    chmod > chown,
+    "chmod 0700 of /home/vibe/.vibe-coder must run after the chown",
+  );
   // Nothing later in the file may change the credential root's owner, group
   // or mode, so the 0700 set above is the one that stands.
   const after = text.slice(text.indexOf(run) + run.length);
