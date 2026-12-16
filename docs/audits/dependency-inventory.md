@@ -62,6 +62,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | semgrep | toolchain | 1.182.1 | amd64: bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40<br>arm64: 3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3 | exact version + SHA-256 verified |
 | shellcheck | toolchain | 0.11.0 | amd64: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198<br>arm64: 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 | exact version + SHA-256 verified |
 | tokeneconomizer | toolchain | 0.1.0 | noarch: 4ace6dc1c945e79841163279d0d54a58fab71cbcab08569e6941b63c26154f9a | exact version + SHA-256 verified |
+| uv | toolchain | 0.13.14 | amd64: 85c4e2d5f0523ada5960ac12795462083e0b5a28a32498637563704d7bff4632<br>arm64: 98ca7cfb83b47c85dd565ff4f208d35abdfaca98c62ed71a49262108ee51b63d | exact version + SHA-256 verified |
 
 ## Worker Deno dependencies
 

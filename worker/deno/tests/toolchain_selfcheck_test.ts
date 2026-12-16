@@ -295,6 +295,12 @@ const REAL_IMAGE_OUTPUT: Record<
   pwsh: { command: "PowerShell 7.6.8\n" },
   "bats-core": { command: "Bats 1.14.0\n" },
   codespell: { command: "2.4.3\n" },
+  // `uv --version` prints "uv <version> (<commit> <date>)" (Deno migration
+  // phase 0). Not yet captured from a built image: the downloaded binary was
+  // not run where this was written, so only the leading token the fragment
+  // itself checks is recorded, built from the committed entry so a bump
+  // cannot leave it stale. The image build's own probe checks the real output.
+  uv: { command: `uv ${String(committedToolchain("uv")["version"])}\n` },
   node: { command: "v24.22.1\n" },
   npm: { command: "12.2.1\n" },
   "markdownlint-cli2": {
