@@ -119,7 +119,8 @@ _enabled_ coding-agent provider:
 - **The launch plan stages one token per provider pool (Issue #5973).** The host
   launch-plan command selects one token from a provider's token pool with the
   same selector and budget probe the worker used in the container, run on the
-  host at launch without the container's usage-limit signal, copies only that token
+  host at launch (primed with the previous run's spent pool label, a file stem
+  only, with its reset capped at seven days), copies only that token
   file plus the sub-directory's non-token regular files to
   `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
   `0700`, files `0600`) and mounts that copy read-only at the provider's

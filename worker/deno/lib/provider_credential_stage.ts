@@ -16,6 +16,7 @@ import type { AgentProviderDescriptor } from "./agent_provider.ts";
 import {
   CLAUDE_POOL_STATE_FILE,
   type ClaudePoolState,
+  POOL_LABEL_PATTERN,
 } from "./claude_pool_state.ts";
 import {
   checkProviderTokenFiles,
@@ -266,7 +267,8 @@ export interface HostSpentCredential {
   resetEpochMs: number;
 }
 
-const HOST_SPENT_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+/** The longest a spent window can run: Claude's seven-day usage window. */
+const HOST_SPENT_MAX_RESET_MS = 7 * 24 * 3_600_000;
 
 /**
  * Record on the host the pool label a run ended on as spent (Issue #5973):
@@ -278,7 +280,7 @@ export async function recordHostSpentCredential(
   stageRoot: string,
   spent: HostSpentCredential,
 ): Promise<void> {
-  if (!HOST_SPENT_LABEL_PATTERN.test(spent.label)) {
+  if (!POOL_LABEL_PATTERN.test(spent.label)) {
     throw new Error(
       `Refusing to record spent credential label ` +
         `${JSON.stringify(spent.label)}: not a credential file stem ` +
@@ -296,34 +298,61 @@ export async function recordHostSpentCredential(
 
 /**
  * The spent pool label the host recorded, while its window is still closed
- * (Issue #5973). Absent, expired or malformed answers null — selection then
- * runs on the budget probe alone, as before.
+ * (Issue #5973). An absent file, or an expired record, answers null silently;
+ * an unreadable file or a malformed record writes one warning line to stderr
+ * (path and error kind only, never contents) and answers null. Selection then
+ * runs on the budget probe alone, as before. The reset is clamped to seven
+ * days past `nowMs`, so a forged record cannot exclude a label indefinitely.
  */
 export async function readHostSpentCredential(
   stageRoot: string,
   nowMs: number,
 ): Promise<HostSpentCredential | null> {
+  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
   let text: string;
   try {
-    text = await Deno.readTextFile(
-      `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`,
+    text = await Deno.readTextFile(path);
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return null;
+    console.error(
+      `host-spent-credential: ${path} unreadable, selecting on the budget ` +
+        `probe alone: ${
+          error instanceof Error ? error.name : "unknown error"
+        } (Issue #5973)`,
     );
-  } catch {
     return null;
   }
+  let parsed: Partial<HostSpentCredential>;
   try {
-    const parsed = JSON.parse(text) as Partial<HostSpentCredential>;
-    if (
-      typeof parsed.label !== "string" ||
-      !HOST_SPENT_LABEL_PATTERN.test(parsed.label) ||
-      typeof parsed.resetEpochMs !== "number" ||
-      !Number.isFinite(parsed.resetEpochMs) ||
-      parsed.resetEpochMs <= nowMs
-    ) {
-      return null;
-    }
-    return { label: parsed.label, resetEpochMs: parsed.resetEpochMs };
-  } catch {
+    parsed = JSON.parse(text) as Partial<HostSpentCredential>;
+  } catch (error) {
+    console.error(
+      `host-spent-credential: ${path} is not valid JSON, selecting on the ` +
+        `budget probe alone: ${
+          error instanceof Error ? error.name : "unknown error"
+        } (Issue #5973)`,
+    );
     return null;
   }
+  if (
+    typeof parsed !== "object" || parsed === null ||
+    typeof parsed.label !== "string" ||
+    !POOL_LABEL_PATTERN.test(parsed.label) ||
+    typeof parsed.resetEpochMs !== "number" ||
+    !Number.isFinite(parsed.resetEpochMs)
+  ) {
+    console.error(
+      `host-spent-credential: ${path} is not a valid spent record, ` +
+        `selecting on the budget probe alone (Issue #5973)`,
+    );
+    return null;
+  }
+  if (parsed.resetEpochMs <= nowMs) return null;
+  return {
+    label: parsed.label,
+    resetEpochMs: Math.min(
+      parsed.resetEpochMs,
+      nowMs + HOST_SPENT_MAX_RESET_MS,
+    ),
+  };
 }

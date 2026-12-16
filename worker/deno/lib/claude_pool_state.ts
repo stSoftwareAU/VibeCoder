@@ -41,7 +41,8 @@ export interface ClaudePoolState {
   readonly tokens: readonly ClaudePoolStateToken[];
 }
 
-const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+/** A pool label is a credential file stem: `provider`, `provider-2`, … */
+export const POOL_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const WINDOW_NAMES: readonly ClaudeBudgetWindowName[] = [
   "five_hour",
   "seven_day",
@@ -54,7 +55,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isLabel(value: unknown): value is string {
-  return typeof value === "string" && LABEL_PATTERN.test(value) &&
+  return typeof value === "string" && POOL_LABEL_PATTERN.test(value) &&
     value !== "." && value !== "..";
 }
 
@@ -124,9 +125,10 @@ function parseBudget(value: unknown, label: string): ClaudeTokenBudget | null {
 }
 
 /**
- * Parse the host's pool state, strictly. Anything unexpected — an unsafe
- * label, a duplicate, a malformed budget, extra shape — answers null, so a
- * damaged file is treated exactly like an absent one.
+ * Parse the host's pool state, strictly. A missing or wrongly typed required
+ * field, an unsafe label, a duplicate or a malformed budget answers null, so a
+ * damaged file is treated exactly like an absent one. Unknown keys are
+ * ignored.
  *
  * @param text - The file's contents.
  * @returns The state, or null when it is not a valid one.

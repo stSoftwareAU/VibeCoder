@@ -278,8 +278,9 @@ export function createContainerRestartBackoffCommand(
         terminated,
         // Issue #919 follow-up: asked ONLY when the outcome is a quota pause,
         // and only ever answers "is another subscription worth restarting for".
-        // It chooses nothing — selection stays at worker start, so the run's
-        // environment still carries exactly one subscription's credential.
+        // It chooses nothing — the host launch plan selects the pool token at
+        // each launch, so a run's environment still carries exactly one
+        // subscription's credential.
         poolHasAnotherTokenWithBudget: async () => {
           try {
             // Claude is the only provider with a token pool (Issue #919), so

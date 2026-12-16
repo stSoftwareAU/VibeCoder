@@ -1191,10 +1191,15 @@ run cannot switch to another Claude subscription itself. Beside the token the
 launcher stages `pool-state.json`: every pool token's label and the budget
 figures measured at launch, never a token value. The weekly pace gate judges
 the whole pool from it, as it did before.
-The host pool is not primed from the usage-limit signal the previous run
-recorded (that signal lives in the work volume), so a token recorded as spent
-whose probe fails is not excluded as the container did; a failed probe leaves
-the budget unknown and the ranking falls back to its order. Claude is still
+A run that ends in a quota pause names its spent pool label (a credential file
+stem, never a value) in the quota-pause marker in the host log directory; the
+host restart backoff copies it to `~/.vibe-coder/run-credentials/.claude-spent.json`
+(outside every container mount) and the next launch records that label as spent
+before selecting, so a failed probe does not re-select it. The marker directory
+is container-writable, so the label is accepted only as a credential file stem
+and its reset time is capped at seven days ahead: a forged marker can at most
+hold one label out of selection for up to seven days, and can
+never stage more than one token. Claude is still
 drained before any fallback provider: when the staged token is spent and
 `pool-state.json` shows another pool token with budget on **both** its
 five-hour window and its weekly limit, the health gate ends the launch as a

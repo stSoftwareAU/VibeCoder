@@ -8,7 +8,7 @@
  * (`provider_credential_stage_5973_test.ts`).
  */
 
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects } from "@std/assert";
 import { createContainerRestartBackoffCommand } from "../commands/container_restart_backoff.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
@@ -20,6 +20,7 @@ import {
   HOST_SPENT_CREDENTIAL_FILE,
   providerCredentialStageRoot,
   readHostSpentCredential,
+  recordHostSpentCredential,
 } from "../lib/provider_credential_stage.ts";
 
 async function recordOutcome(home: string, logDir: string): Promise<void> {
@@ -114,5 +115,67 @@ Deno.test("Issue #5973: a quota-pause marker's spent label is carried only when 
     assertEquals(marker?.spentCredential, undefined);
   } finally {
     await Deno.remove(logDir, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a spent record's reset is clamped to seven days out and a nearer one is unchanged", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-clamp-" });
+  const nowMs = 1_800_000_000_000;
+  const day = 24 * 3_600_000;
+  try {
+    await recordHostSpentCredential(stageRoot, {
+      label: "provider",
+      resetEpochMs: nowMs + 30 * day,
+    });
+    assertEquals(await readHostSpentCredential(stageRoot, nowMs), {
+      label: "provider",
+      resetEpochMs: nowMs + 7 * day,
+    });
+    await recordHostSpentCredential(stageRoot, {
+      label: "provider",
+      resetEpochMs: nowMs + 3_600_000,
+    });
+    assertEquals(await readHostSpentCredential(stageRoot, nowMs), {
+      label: "provider",
+      resetEpochMs: nowMs + 3_600_000,
+    });
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a malformed spent record answers null without throwing", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-bad-" });
+  try {
+    await Deno.writeTextFile(
+      `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`,
+      "{not json",
+    );
+    assertEquals(await readHostSpentCredential(stageRoot, Date.now()), null);
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a 65-character spent label is refused and a 64-character one is accepted", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-len-" });
+  const resetEpochMs = Date.now() + 3_600_000;
+  try {
+    await assertRejects(() =>
+      recordHostSpentCredential(stageRoot, {
+        label: "a".repeat(65),
+        resetEpochMs,
+      })
+    );
+    await recordHostSpentCredential(stageRoot, {
+      label: "a".repeat(64),
+      resetEpochMs,
+    });
+    assertEquals(
+      (await readHostSpentCredential(stageRoot, Date.now()))?.label,
+      "a".repeat(64),
+    );
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
   }
 });

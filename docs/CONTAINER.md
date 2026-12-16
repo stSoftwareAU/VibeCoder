@@ -2618,9 +2618,10 @@ may hold hand-written `claude/provider-2.env`, `provider-3.env` … files as
 well ([Several Claude tokens](SETUP.md#several-claude-tokens)). The launch-plan
 command selects one token at launch with the Claude credential pool's start-up
 selector (it probes each token's budget at `api.anthropic.com` and ranks them,
-gated on the five-hour window; the host pool is not primed from the previous
-run's usage-limit signal, and a failed probe leaves the budget unknown so the
-ranking falls back to its order), and mounts only that token file (a staged
+gated on the five-hour window; the previous run's spent pool label, handed over by the
+host restart backoff outside every container mount, is recorded as spent first,
+so a failed probe does not re-select it; the label is accepted only as a
+credential file stem with its reset capped at seven days ahead), and mounts only that token file (a staged
 copy, Issue #5973) beside the sub-directory's non-token files, so exactly that
 one is readable inside the container and exported into the run's environment.
 

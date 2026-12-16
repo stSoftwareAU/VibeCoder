@@ -114,6 +114,7 @@ Deno.test("Issue #5973: the pool state rejects unsafe labels and malformed shape
     {},
     { ...raw([{ label: "provider", budget: null }]), version: 2 },
     raw([{ label: "../provider", budget: null }], "../provider"),
+    raw([{ label: "a".repeat(65), budget: null }], "a".repeat(65)),
     raw([{ label: "provider", budget: null }, {
       label: "provider",
       budget: null,
