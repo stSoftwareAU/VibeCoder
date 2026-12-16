@@ -6,7 +6,8 @@
  * token. Mounting the whole sub-directory made every unselected token readable
  * inside the container. The host launch-plan command therefore selects one
  * token at launch and mounts a per-container staged copy of the sub-directory
- * holding only that token file (plus any non-token provider files), so the
+ * holding only that token file (plus the provider's non-token files that pass
+ * the copy checks), so the
  * unselected pool files never leave the host.
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
@@ -136,7 +137,8 @@ function refusalForFailures(
 
 /**
  * Stage, per pooled provider, a copy of its credential sub-directory holding
- * only the selected token file and the provider's non-token regular files.
+ * only the selected token file and those of the provider's non-token regular
+ * files that pass the copy checks (size cap, not a credential by content).
  *
  * @returns Provider `credentials.subdir` to staged host directory, for
  *   providers with a token pool only; other providers keep their own mount.

@@ -379,27 +379,28 @@ sequenceDiagram
 
 ## Test Plan
 
-- Added `worker/deno/tests/provider_credential_stage_5973_test.ts` (11 tests):
-  the launch-plan command with an injected and with the default budget-ranked
-  selector, every runtime and host platform with changing providers, concurrent
-  and restaged containers, fail-closed refusals
+- Added `worker/deno/tests/provider_credential_stage_5973_test.ts` (18 tests at
+  the head): the launch-plan command with an injected and with the default
+  budget-ranked selector, every runtime and host platform with changing
+  providers, concurrent and restaged containers, fail-closed refusals
   (`credential-permissions-too-open`, `provider-token-file-unrecognised`, an
   empty selection) each with an allowed control, the path-segment allow-list,
   and non-token files judged by content.
-- Added `worker/deno/tests/claude_pool_state_5973_test.ts` (8 tests): strict
-  parsing through `readClaudePoolState`, an old-shape file carrying
-  `observedAtMs`, `relaunchLabelWithBudget`, a pool over a staged one-token
-  directory with and without state, a failing injected read, and the
+- Added `worker/deno/tests/claude_pool_state_5973_test.ts` (8 tests at the
+  head): strict parsing through `readClaudePoolState`, an old-shape file
+  carrying `observedAtMs`, `relaunchLabelWithBudget`, a pool over a staged
+  one-token directory with and without state, a failing injected read, and the
   review-round command's exit 79 then fallback with `--relaunched`.
-- Added `worker/deno/tests/host_spent_credential_5973_test.ts` (2 tests): the
-  restart-backoff command writes the host record from a marker naming a spent
-  label (control: a marker naming none writes nothing), and an unsafe label in
-  the marker is dropped. It passes the host home through
-  `createContainerRestartBackoffCommand(env)`, the command's injected env lookup
-  (production defaults it to the real environment), so it changes no
-  process-wide state and `worker/deno/tests/parallel_safety_cap_test.ts` passes.
-  Added to `provider_credential_stage_5973_test.ts` a plan whose every budget
-  probe fails: with the record it stages `provider-2`, without it (control)
+- Added `worker/deno/tests/host_spent_credential_5973_test.ts` (7 tests at the
+  head, 2 when first added): the restart-backoff command writes the host record
+  from a marker naming a spent label (control: a marker naming none writes
+  nothing), and an unsafe label in the marker is dropped. It passes the host
+  home through `createContainerRestartBackoffCommand(env)`, the command's
+  injected env lookup (production defaults it to the real environment), so it
+  changes no process-wide state and
+  `worker/deno/tests/parallel_safety_cap_test.ts` passes. Added to
+  `provider_credential_stage_5973_test.ts` a plan whose every budget probe
+  fails: with the record it stages `provider-2`, without it (control)
   `provider`. `run_core_test.ts`'s relaunch test now asserts the result's
   `spentCredential`.
 - Added `worker/deno/tests/claude_relaunch_production_wiring_5973_test.ts` (2
@@ -446,16 +447,17 @@ sequenceDiagram
     sat beside (exit code, provider run, fallback probed) are still asserted,
     and the tried-label exclusion is asserted in
     `claude_relaunch_production_wiring_5973_test.ts`.
-- Targeted runs with stdin from `/dev/null`, after the last code change: the
-  #5973 filters of `run_sh_launcher_test.ts` (3 passed),
+- Targeted runs with stdin from `/dev/null`, recounted at the head: the #5973
+  filters of `run_sh_launcher_test.ts` (4 passed),
   `review_fleet_prs_runner_test.ts` (7 passed), `run_ps1_launcher_test.ts` (1
-  passed), `review_round_test.ts` with `provider_credential_stage_5973_test.ts`
-  (13 passed), `fleet_babysitter_container_4738_test.ts` (1 passed),
-  `run_core_test.ts` (2 passed) and
-  `claude_relaunch_production_wiring_5973_test.ts` (2 passed); the whole of
-  `claude_pool_state_5973_test.ts`, `babysitter_provider_choice_4738_test.ts`,
+  passed), the #5973 filter of `review_round_test.ts` (3 passed) with the whole
+  of `provider_credential_stage_5973_test.ts` (18 passed),
+  `fleet_babysitter_container_4738_test.ts` (1 passed), `run_core_test.ts` (2
+  passed) and `claude_relaunch_production_wiring_5973_test.ts` (2 passed); the
+  whole of `claude_pool_state_5973_test.ts`,
+  `babysitter_provider_choice_4738_test.ts`,
   `provider_credential_stage_5973_test.ts` and
-  `container_launch_plan_command_test.ts` (47 passed). `bash -n` and
+  `container_launch_plan_command_test.ts` (54 passed). `bash -n` and
   `shellcheck` are clean on both shell scripts, and `run.ps1` parses with 0
   errors.
 - After the spent-label change, with stdin from `/dev/null`:
