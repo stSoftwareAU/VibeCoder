@@ -118,7 +118,7 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — "Actual launch boundary, using synthetic credentials: agent
+- **partial** — Actual launch boundary, using synthetic credentials: agent
   cannot read broad credentials or App key; its write token targets exactly the
   issue's repository, its read token carries only read permissions (no write
   permission on any repository), and role permissions are capped. Verify the
@@ -128,7 +128,7 @@ flowchart LR
   issue/PR operations, and permitted workflow edits; demonstrate
   other-repository writes rejected by GitHub authority using disposable
   authorised test repos where available (fixture tests otherwise, report
-  unverified live evidence honestly)." — evidence:
+  unverified live evidence honestly). — evidence:
   `worker/deno/tests/container_entrypoint_test.ts::entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachable by group or others and stays silent at 0700 (Issue #5879)`,
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
   — reviewer: partial — reason: this PR keeps the `agent` account out of the
@@ -138,15 +138,15 @@ flowchart LR
   clone and the 403 are fixture-only. external: live 403 evidence needs
   disposable GitHub repositories and an App installation, and an operator must
   run it.
-- **met** — "Fake clock + controlled token endpoint: one uninterrupted
+- **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; new invocations use the renewed token, same
   repo/role only. Exercise expiry, transient failure, revoked token, concurrent
   runs, cancellation/cleanup, and fail-closed permanent failure. No real
   credentials in fixtures and no real-hour sleeps. Verify failed renewals never
-  expose a wider token or trigger unsafe duplicate writes." — evidence: this
-  work landed on main in #5913, #5937 and #5944, so these tests are not in this
-  diff. Re-run at this head:
+  expose a wider token or trigger unsafe duplicate writes. — evidence: this work
+  landed on main in #5913, #5937 and #5944, so these tests are not in this diff.
+  Re-run at this head:
   `deno test -A tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`,
   36 passed, 0 failed (9s). The tests use a fake clock and synthetic
   `ghs_test_*` tokens. Tests for each clause:
@@ -181,11 +181,11 @@ flowchart LR
     exactly `s3, s2, s1, seed`, so each push landed once. The probe tests check
     that a late probe answer or a second rejected-token marker causes no extra
     mint. — reviewer: met
-- **partial** — "Existing supported container runtimes and providers continue to
+- **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs with measured
   enforcement and residual risks. A scoped token remains readable and is not a
-  claim of complete credential or data-exfiltration isolation; R9 remains open."
+  claim of complete credential or data-exfiltration isolation; R9 remains open.
   — evidence: `docs/THREAT-MODEL.md` R9 and R11, `docs/CONTAINMENT.md`,
   `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - the credential root ~/.vibe-coder is created before the recursive chown and made 0700 after it (Issue #5879)`
   — reviewer: partial — reason: the new guard is recorded as not verified on a
@@ -193,19 +193,27 @@ flowchart LR
   on each of Docker, Podman and Apple container. None is installed here.
   `SECURITY.md` does not list the two new start-up warnings, because it has no
   list of entrypoint warnings.
-- **partial** — "Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step." — evidence: six files and about 195 added
-  lines, with a check in the entrypoint that warns and does not block. The image
-  rebuild is the fleet's normal image path, and no step needs a human to accept
-  it. The short-option rewrite (see unrequested) adds churn but does not change
-  behaviour, and its reason is documented — reviewer: met
-- **partial** — "Protect the target repository's default branch so the write
-  token can only land changes through a PR." — evidence:
+- **met** — Keep changes minimal, reviewable and deployable; no human-supervised
+  acceptance step. — evidence: six files and about 195 added lines, with a check
+  in the entrypoint that warns and does not block. The image rebuild is the
+  fleet's normal image path, and no step needs a human to accept it. The
+  short-option rewrite (see unrequested) adds churn but does not change
+  behaviour, and its reason is documented. Live evidence that is still
+  unverified is reported, as the issue allows; it is not a human acceptance gate
+  — reviewer: met
+- **partial** — Protect the target repository's default branch so the write
+  token can only land changes through a PR. — evidence:
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`
   — reviewer: partial — reason: external. The worker warns before launch but
   does not apply the rule. An operator must run `repo-settings-harden --apply`
   with an admin token. Until then, the write token can still push to the default
-  branch of a repository that has not been hardened.
+  branch of a repository that has not been hardened. Measured on 16 December
+  2026 with read-only `gh api repos/<repo>/rules/branches/<default>`: VibeCoder,
+  NEAT-AI, NEAT-AI-core, NEAT-AI-Examples and most other NEAT-AI-* repositories
+  have a `pull_request` rule. Many GRQ-* and older repositories have none, for
+  example GRQ-industryV2, GRQ-logs, GRQ-skills and GRQ-VibeCoder. Refusing to
+  launch, or dropping `contents: write`, on those repositories would stall all
+  their issue work, so that choice is left to the owner.
 - **unrequested** — `groupadd`, `useradd` and `usermod` options rewritten to
   their short forms in `container/Containerfile` — reviewer: unrequested —
   reason: same meaning, and needed to keep the stripped file under Apple
