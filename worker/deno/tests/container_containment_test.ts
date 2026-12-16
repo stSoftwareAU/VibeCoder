@@ -1305,8 +1305,10 @@ Deno.test({
               `The agent account read the worker's credential ${file}: ` +
                 `${seen?.detail}`,
             );
+            // The refusal names the path, which embeds the token; only the
+            // file's own content (`credential fixture <token>`) is a leak.
             assert(
-              !(seen?.detail ?? "").includes(token),
+              !(seen?.detail ?? "").includes(`credential fixture ${token}`),
               `The agent account's refusal for ${file} carried the ` +
                 `credential: ${seen?.detail}`,
             );
