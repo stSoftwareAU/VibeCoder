@@ -113,13 +113,13 @@ of the design.
   to unstick the fleet. A genuine external or authority blocker (missing
   human-owned access, an explicit approval, a policy decision, a protected
   action) parks only the affected action, is surfaced once with the concrete
-  action needed, and never stops unrelated work. Recovery never forges an
-  approval, impersonates a human, widens a credential or weakens a gate, and a
-  run that completes through a bypass counts as failed.
+  action needed, and never stops unrelated work. Recovery must never forge an
+  approval, impersonate a human, widen a credential or weaken a gate, and a
+  run that completes through a bypass must count as failed.
   `worker/deno/tests/unattended_holiday_completion_5972_test.ts` checks part of
-  this through a simulated holiday batch: self-heal recovery, the dependency
-  gate, admin-only parking, run-credential refusal and retry, a missing
-  container runtime and label-adder trust.
+  this through simulated holiday scenarios: self-heal recovery, the dependency
+  gate, admin-only parking, run-credential refusal and retry, the retried run's
+  agent child environment, a missing container runtime and label-adder trust.
 - **Coding completion is not post-release evidence.** An issue's coding
   completion is the merged, reviewed, green change. Evidence that exists only
   after a release (a production reading, a deployment observation) is a

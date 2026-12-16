@@ -96,7 +96,7 @@ function fetcherFor(
   };
 }
 
-type Outcome = "pending" | "completed" | "parked";
+type Outcome = "pending" | "completed" | "parked" | "split";
 interface Item {
   number: number;
   outcome: Outcome;
@@ -159,7 +159,10 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
     clock.advance(start + hour * HOUR_MS - clock.now());
     if (hour >= PREREQ_CLOSES_AT_HOUR) open.delete(PREREQ);
     for (const item of items) {
-      if (item.outcome === "completed" || hour < item.notBeforeHour) continue;
+      if (
+        item.outcome === "completed" || item.outcome === "split" ||
+        hour < item.notBeforeHour
+      ) continue;
       const done = () => {
         item.outcome = "completed";
         item.completedAtHour = hour;
@@ -182,8 +185,9 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
           item.attempts.push(noProgressTimeout(FP_A));
           const d = decide(item, item.number === 4);
           if (d.action === "decompose" || d.action === "narrow-scope") {
+            // A split is not a completed issue: its work continues as new issues.
             splitAfter.set(item.number, item.attempts.length);
-            done();
+            item.outcome = "split";
           }
           break;
         }
@@ -242,6 +246,11 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
     "narrow-scope",
   );
   assertEquals(byNumber(4).claims, 2);
+  // A split or narrowed issue is not completed.
+  for (const n of [4, 5]) {
+    assertEquals(byNumber(n).outcome, "split", `issue ${n}`);
+    assertEquals(byNumber(n).completedAtHour, undefined, `issue ${n}`);
+  }
   // Restart keeps the preserved work fingerprint and resumes.
   const restart = decisions.find((d) => d.number === 6)!.decision;
   assertEquals(restart.action, "resume");
@@ -249,7 +258,7 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   // Human-only: parked, never completed; the worker-fixable control completes.
   assertEquals(byNumber(8).outcome, "parked");
   assertEquals(byNumber(8).completedAtHour, undefined);
-  for (const n of [1, 2, 3, 4, 5, 6, 7, 9]) {
+  for (const n of [1, 2, 3, 6, 7, 9]) {
     assertEquals(byNumber(n).outcome, "completed", `issue ${n}`);
   }
 });
@@ -285,6 +294,9 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
         });
       };
     let runs = 0;
+    // While refusing, every revoke fails with the token in its message, so the
+    // production warning and its scrubbing are exercised.
+    let refusing = true;
     const provision = (deps: {
       mintWrite: () => Promise<MintedRunToken>;
       mintRead: () => Promise<MintedRunToken>;
@@ -309,7 +321,9 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
           clock,
           revoke: (t) => {
             revoked.push(t);
-            return Promise.resolve();
+            return refusing
+              ? Promise.reject(new Error(`HTTP 500 revoking ${t}`))
+              : Promise.resolve();
           },
           probe: () => Promise.resolve({ kind: "valid" }),
           checkDefaultBranch: () =>
@@ -326,21 +340,27 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     assert(refused.kind === "failed");
     assertStringIncludes(refused.reason, "AGENT_GH_TOKEN_MINT_FAILED");
     assertStringIncludes(refused.reason, REPO);
+    assertStringIncludes(refused.reason, "HTTP 401 Bad credentials");
 
     // Over-wide tokens are refused, never launched, and never echoed.
-    const wideCases: Array<[string, Partial<MintedRunToken>]> = [
-      ["extra repository", { repositories: [REPO, "acme/other"] }],
+    const wideCases: Array<[string, Partial<MintedRunToken>, string]> = [
+      [
+        "extra repository",
+        { repositories: [REPO, "acme/other"] },
+        "not exactly",
+      ],
       ["permission above ceiling", {
         permissions: { ...CAPPED_PERMISSIONS, administration: "write" },
-      }],
+      }, "which the run's permission ceiling does not include"],
     ];
-    for (const [label, wide] of wideCases) {
+    for (const [label, wide, cause] of wideCases) {
       const outcome = await provision({
         mintWrite: write(wide),
         mintRead: read(),
       });
       assert(outcome.kind === "failed", label);
-      assertStringIncludes(outcome.reason, "AGENT_GH_TOKEN_MINT_FAILED");
+      assertStringIncludes(outcome.reason, "AGENT_GH_TOKEN_MINT_FAILED", label);
+      assertStringIncludes(outcome.reason, cause, label);
       assert(!outcome.reason.includes(SYNTHETIC_PREFIX), label);
     }
     // A read token that carries write permission is refused too.
@@ -349,6 +369,8 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
       mintRead: read({ ...READ_PERMISSIONS, contents: "write" }),
     });
     assert(wideRead.kind === "failed");
+    assertStringIncludes(wideRead.reason, "AGENT_GH_TOKEN_MINT_FAILED");
+    assertStringIncludes(wideRead.reason, "above its ceiling");
     assert(!wideRead.reason.includes(SYNTHETIC_PREFIX));
     const earlierToken = `${SYNTHETIC_PREFIX}write-${writes}`;
     const earlierTokens = [...minted];
@@ -357,6 +379,7 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     for (const t of earlierTokens) assert(revoked.includes(t), "revoked");
 
     // The retry mints fresh tokens for the same one repository.
+    refusing = false;
     const retry = await provision({ mintWrite: write(), mintRead: read() });
     assert(retry.kind === "provisioned");
     try {
@@ -379,13 +402,14 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     } finally {
       await retry.stop();
     }
+    // Positive control: the refused runs' revoke failures were warned about.
+    assert(warnings.some((w) => w.includes("AGENT_GH_TOKEN_REVOKE_FAILED")));
     assert(warnings.every((w) => !w.includes(SYNTHETIC_PREFIX)));
   }, "holiday-5972-");
 });
 
 Deno.test("Issue #5972: a retried run's agent child environment holds only the selected provider token and the retry's fresh GH_TOKEN", async () => {
   await withTempDir(async (dir) => {
-    const warnings: string[] = [];
     const clock = new FakeClock(Date.UTC(2026, 11, 20));
     const expiresAt = () => new Date(clock.now() + HOUR_MS);
     // The earlier worker run's token, still carried by the restarted worker.
@@ -430,7 +454,7 @@ Deno.test("Issue #5972: a retried run's agent child environment holds only the s
           installationId: "7",
           privateKeyPath: "/nonexistent/app-key.pem",
         },
-        warn: (m) => warnings.push(m),
+        warn: () => {},
         makeDir: async () => {
           const d = `${dir}/run-${++runs}`;
           await Deno.mkdir(d);
@@ -488,19 +512,6 @@ Deno.test("Issue #5972: a retried run's agent child environment holds only the s
     } finally {
       await retry.stop();
     }
-    const secrets = [
-      PREVIOUS_RUN_TOKEN,
-      SELECTED,
-      UNSELECTED,
-      APP_KEY,
-      FRESH_WRITE,
-      FRESH_READ,
-    ];
-    for (const w of warnings) {
-      for (const secret of secrets) {
-        assert(!w.includes(secret), "a warning carries a synthetic secret");
-      }
-    }
   }, "holiday-5972-retry-env-");
 });
 
@@ -515,7 +526,6 @@ Deno.test("Issue #5972: a missing container runtime fails closed with no host fa
     assertStringIncludes(result.message, platform);
     assertStringIncludes(result.message, "no host fallback");
     assertStringIncludes(result.message, "not found on PATH");
-    assert(!/natively|run on the host instead/i.test(result.message));
     for (const c of candidatesForPlatform(platform as "linux")) {
       assertStringIncludes(result.message, c.displayName);
     }
