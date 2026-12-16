@@ -9,7 +9,7 @@
  */
 
 import { assertEquals } from "@std/assert";
-import { containerRestartBackoffCommand } from "../commands/container_restart_backoff.ts";
+import { createContainerRestartBackoffCommand } from "../commands/container_restart_backoff.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import {
   consumeQuotaPauseMarker,
@@ -23,21 +23,17 @@ import {
 } from "../lib/provider_credential_stage.ts";
 
 async function recordOutcome(home: string, logDir: string): Promise<void> {
-  const previousHome = Deno.env.get("HOME");
-  Deno.env.set("HOME", home);
-  try {
-    await containerRestartBackoffCommand.execute({
-      "exit-status": QUOTA_PAUSE_EXIT_STATUS,
-      "work-dir": `${home}/work`,
-      "log-dir": logDir,
-      "state-dir": `${home}/state`,
-      "termination-file": `${home}/termination.json`,
-      "phase-file": `${home}/phase`,
-    }, buildDefaultWorkerConfig());
-  } finally {
-    if (previousHome === undefined) Deno.env.delete("HOME");
-    else Deno.env.set("HOME", previousHome);
-  }
+  // The host home is injected, so no process-wide state is touched.
+  await createContainerRestartBackoffCommand((name) =>
+    name === "HOME" ? home : undefined
+  ).execute({
+    "exit-status": QUOTA_PAUSE_EXIT_STATUS,
+    "work-dir": `${home}/work`,
+    "log-dir": logDir,
+    "state-dir": `${home}/state`,
+    "termination-file": `${home}/termination.json`,
+    "phase-file": `${home}/phase`,
+  }, buildDefaultWorkerConfig());
 }
 
 Deno.test({
