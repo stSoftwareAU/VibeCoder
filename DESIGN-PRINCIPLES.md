@@ -112,8 +112,9 @@ of the design.
   successors started automatically, not a heap of half-finished PRs or requests
   to unstick the fleet. A genuine external or authority blocker (missing
   human-owned access, an explicit approval, a policy decision, a protected
-  action) parks only the affected action, is surfaced with the concrete action
-  needed at most once per recheck window, and never stops unrelated work.
+  action) must park only the affected action, must be surfaced with the
+  concrete action needed rather than re-requested on every retry, and must
+  never stop unrelated work.
   Recovery must never forge an approval, impersonate a human, widen a
   credential or weaken a gate, and a run that completes through a bypass must
   count as failed.

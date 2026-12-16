@@ -171,7 +171,7 @@ function fetcherFor(
   };
 }
 
-type Outcome = "pending" | "completed" | "parked" | "split";
+type Outcome = "pending" | "completed" | "parked" | "split" | "deferred";
 interface Item {
   number: number;
   outcome: Outcome;
@@ -201,7 +201,8 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   });
   // 1, 2 independent; 3 depends; 4/5 repeat no-progress timeouts (with and
   // without a planning hand-off); 6 restarted; 7 externally stalled (a rate
-  // limit, which production defers); 8 human-only; 9 worker-fixable finding.
+  // limit, which production defers: it stays deferred and is not completed by
+  // this test); 8 human-only; 9 worker-fixable finding.
   const items = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => mk(n));
   items[5]!.attempts = [
     noProgressTimeout(FP_A),
@@ -238,7 +239,12 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
     clock.advance(start + hour * HOUR_MS - clock.now());
     if (hour >= PREREQ_CLOSES_AT_HOUR) open.delete(PREREQ);
     for (const item of items) {
-      if (item.outcome === "completed" || item.outcome === "split") continue;
+      if (
+        item.outcome === "completed" || item.outcome === "split" ||
+        item.outcome === "deferred"
+      ) {
+        continue;
+      }
       const done = () => {
         item.outcome = "completed";
         item.completedAtHour = hour;
@@ -274,8 +280,9 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
           // Its one claim stalls on a rate limit: production defers it, so it
           // is neither split nor handed to a person.
           item.attempts.push(stall("rate-limit"));
-          decide(item, true);
-          done();
+          const d = decide(item, true);
+          // Not completed: a deferred item is left for its external stall to clear.
+          if (d.action === "defer-external") item.outcome = "deferred";
           break;
         }
         case 8:
@@ -349,13 +356,9 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
     decisions.filter((d) => d.number === 7).at(-1)!.decision.action,
     "defer-external",
   );
-  assert(
-    !decisions.some((d) =>
-      d.number === 7 &&
-      (d.decision.action === "decompose" ||
-        d.decision.action === "narrow-scope")
-    ),
-  );
+  // The external stall defers only item 7: it is neither split nor handed to a person, and its completion is not claimed by this test.
+  assertEquals(byNumber(7).outcome, "deferred");
+  assertEquals(byNumber(7).completedAtHour, undefined);
   // A split or narrowed issue is not completed.
   for (const n of [4, 5]) {
     assertEquals(byNumber(n).outcome, "split", `issue ${n}`);
@@ -379,7 +382,7 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   );
   assertEquals(byNumber(8).outcome, "parked");
   assertEquals(byNumber(8).completedAtHour, undefined);
-  for (const n of [1, 2, 3, 6, 7, 9]) {
+  for (const n of [1, 2, 3, 6, 9]) {
     assertEquals(byNumber(n).outcome, "completed", `issue ${n}`);
   }
 });
@@ -418,12 +421,15 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     // While refusing, every revoke fails with the token in its message, so the
     // production warning and its scrubbing are exercised.
     let refusing = true;
-    const provision = (deps: {
-      mintWrite: () => Promise<MintedRunToken>;
-      mintRead: () => Promise<MintedRunToken>;
-    }) =>
+    const provision = (
+      deps: {
+        mintWrite: () => Promise<MintedRunToken>;
+        mintRead: () => Promise<MintedRunToken>;
+      },
+      baseEnv: Record<string, string> = {},
+    ) =>
       provisionAgentGhCredential({
-        baseEnv: {},
+        baseEnv,
         repository: REPO,
         phase: undefined,
         appConfig: {
@@ -499,14 +505,20 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     assert(earlierTokens.length > 0);
     for (const t of earlierTokens) assert(revoked.includes(t), "revoked");
 
-    // The retry mints fresh tokens for the same one repository.
+    // The retry mints fresh tokens for the same one repository. Its base
+    // environment carries the refused run's token, as a restarted worker's would.
     refusing = false;
-    const retry = await provision({ mintWrite: write(), mintRead: read() });
+    const retry = await provision(
+      { mintWrite: write(), mintRead: read() },
+      { GH_TOKEN: earlierToken, GITHUB_TOKEN: earlierToken },
+    );
     assert(retry.kind === "provisioned");
     try {
       const fresh = retry.env["GH_TOKEN"]!;
       assertStringIncludes(fresh, SYNTHETIC_PREFIX);
       assertNotEquals(fresh, earlierToken);
+      // GITHUB_TOKEN was in the base environment, so production overwrites it with the fresh token.
+      assertEquals(retry.env["GITHUB_TOKEN"], fresh);
       assertEquals((await Deno.readTextFile(retry.tokenFile)).trim(), fresh);
       const readToken = (await Deno.readTextFile(retry.readTokenFile)).trim();
       assertNotEquals(readToken, fresh);
