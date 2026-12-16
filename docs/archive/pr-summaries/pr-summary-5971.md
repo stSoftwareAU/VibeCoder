@@ -151,3 +151,11 @@ human verification tasks at intake; split before implementation").
   `docs/audits/lib-sweep-coverage/top-up-5971.json`. After that,
   `lib_sweep_coverage_test.ts` passed (39 passed) and `deno task check:manifests`
   passed (852 passed).
+- `./quality.sh < /dev/null` was re-run on the head and gave "Result: PASSED
+  (with skipped checks)": completeness checks and deno tests passed. The gate
+  skipped config integration (no `.config.json`) and checkov (not installed on
+  this host; the CI checkov job still runs it).
+
+Not done or not checked: no live milestone scan was run against a real
+repository; only the fake-`gh` tests above. The four criteria above remain
+open.
