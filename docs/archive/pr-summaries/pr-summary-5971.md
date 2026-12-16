@@ -10,8 +10,8 @@ milestone can then complete without waiting for verification of its own rollup.
 `DESIGN-PRINCIPLES.md` no longer says the intake split is undelivered. The
 operator doc describes the new path, including both of its failure outcomes.
 
-The #5892 PR-stage path, the PR-gate fixtures and an "ask the one unresolved
-choice" path are still open. Part of #5971.
+The #5892 PR-stage path, a code-PR merge-gate fixture and an "ask the one
+unresolved choice" path are still open. Part of #5971.
 
 ## Spec
 
@@ -127,30 +127,31 @@ Issue numbers cited in the diff:
   — reviewer: partial — reason: the detached issue gains no deployment
   prerequisite until its own run reports one. The detach happens only when the
   issue is claimed, so an unclaimed evidence issue with no deployment line still
-  waits in its milestone.
+  waits in its milestone (one held by `Requires deployment` is never claimed).
 - **partial** — If an existing PR is correct but mixed acceptance was missed at
   intake, use #5892's existing incremental split path … No duplicate successor
   on repeated scans, no lost acceptance — evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts` — reviewer: partial
   — reason: blocked: stSoftwareAU/VibeCoder#5892 — the PR-stage path does not
   exist on main yet; repeated scans already reuse one successor.
-- **partial** — 1. Mixed Rust/PWA task with automated tests + actual IBKR
+- **met** — 1. Mixed Rust/PWA task with automated tests + actual IBKR
   observation after deploy: admission/planning refuses mixed form, splits into a
   work issue and standalone verification issue — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue files an unlabelled, unmilestoned successor, splits the parent and releases the claim`
+  (now also asserts nothing is closed or commented as done),
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - mixed Rust/PWA fixture splits the IBKR line only`
-  — reviewer: partial — reason: no test asserts "no false success of human
-  verification" directly.
+  — reviewer: met
 - **met** — 2. Real ChatGPT connector login after deployed metadata: a code-only
   issue is actionable, actual-client check is a separate dependent issue —
   evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - real ChatGPT connector fixture is mixed`
   — reviewer: met
-- **partial** — 3. A milestone with only its own post-release validation
-  outstanding must roll up after coding passes; evidence is outside milestone,
-  not a circular dependency — evidence:
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - a pure-evidence issue is removed from its milestone so the milestone can roll up`
-  (the milestone's own open listing is empty afterwards) — reviewer: partial —
-  reason: no test drives the rollup itself, and the detach waits for a claim.
+- **met** — 3. A milestone with only its own post-release validation outstanding
+  must roll up after coding passes; evidence is outside milestone, not a
+  circular dependency — evidence:
+  `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - after the detach the milestone's summary PR may merge; an evidence issue kept in it blocks the rollup`
+  (the real `decideSummaryPrMerge` blocks while the evidence issue is kept, and
+  allows the merge after the detach) — reviewer: met
 - **met** — 4. A pure coding or pure evidence task is not split. A
   security-mandated approval or real-account capability gate for enabling
   dangerous/live behaviour is not bypassed — evidence:
@@ -159,11 +160,12 @@ Issue numbers cited in the diff:
 - **partial** — 5. Verify with hermetic fixtures of intake, dependency/phase
   routing, milestone and PR gate paths … Update the canonical design principles
   and workflow docs — evidence:
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts`,
-  `DESIGN-PRINCIPLES.md`, `docs/workflows/projects-and-dependencies.md` —
-  reviewer: partial — reason: PR-gate path fixtures do not exist; the milestone
-  removal is a second hand-written detach beside #5725 (scoped differently, see
-  Essential Design Decisions).
+  `worker/deno/tests/mixed_verification_milestone_5971_test.ts` (including the
+  summary-PR merge-gate rollup test), `DESIGN-PRINCIPLES.md`,
+  `docs/workflows/projects-and-dependencies.md` — reviewer: partial — reason:
+  intake, phase and milestone-rollup fixtures exist, but no code-PR merge-gate
+  fixture does; the milestone removal is a second hand-written detach beside
+  #5725 (scoped differently, see Essential Design Decisions).
 
 ## Merge verification
 
@@ -224,10 +226,10 @@ Issue numbers cited in the diff:
     members from the same store, blocks the summary PR on the evidence issue
     while it is kept in the milestone (coding issue closed) and allows it
     (`no-open-children`) after the detach. The evidence issue stays open.
-- `worker/deno/tests/mixed_verification_intake_5971_test.ts`: the mixed
-  Rust/PWA phase test also asserts no false success: the run exits early, and
-  the work issue and the verification issue are both open with no comment on
-  the work issue.
+- `worker/deno/tests/mixed_verification_intake_5971_test.ts`: the mixed Rust/PWA
+  phase test also asserts no false success: the run exits early, and the work
+  issue and the verification issue are both open with no comment on the work
+  issue.
 - Three existing test files gain a rejecting `detachFromMilestone` fake:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts`,
   `worker/deno/tests/content_approval_evidence_split_5971_test.ts` and
@@ -250,7 +252,7 @@ Issue numbers cited in the diff:
 
 ### Not done
 
-- The #5892 PR-stage path (still open), the PR-gate fixtures, and an "ask the
-  one unresolved choice" path.
+- The #5892 PR-stage path (still open), a code-PR merge-gate fixture, and an
+  "ask the one unresolved choice" path.
 - A deployment prerequisite added to a detached issue, and a detach for an
   evidence issue that is never claimed.
