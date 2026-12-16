@@ -9,5 +9,5 @@
     "worker/deno/lib/claude_pool_state.ts",
     "worker/deno/lib/provider_credential_stage.ts"
   ],
-  "sweptAt": "98623f21a1ae5a109644df1b03343a7abc27c6a7"
+  "sweptAt": "bb819eb4e48e4e85a86c319ddbf98534bc77de38"
 }
