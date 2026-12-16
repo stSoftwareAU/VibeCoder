@@ -136,9 +136,9 @@ export async function buildLaunchPlanForCommand(
     platform?: string;
     /**
      * Picks the one token per pooled provider that is staged for the
-     * container (Issue #5973). Injectable for tests; the default is the Claude
-     * credential pool's start-up selector, the same ranking the worker used
-     * inside the container.
+     * container (Issue #5973). Injectable for tests; the default is the pooled
+     * provider's credential-pool start-up selector, the same ranking the
+     * worker used inside the container.
      */
     selectProviderToken?: ProviderTokenSelector;
   } = {},
