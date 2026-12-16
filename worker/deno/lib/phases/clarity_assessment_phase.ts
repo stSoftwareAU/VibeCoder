@@ -33,6 +33,7 @@ import {
   runMixedVerificationIntake,
 } from "../mixed_verification_intake.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
+import { MIXED_VERIFICATION_REJECTED_MARKER } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
 
 /**
@@ -114,7 +115,11 @@ export function buildProductionIntakeDeps(
         "--json",
         "body",
       ]);
-      return (JSON.parse(output) as { body?: string }).body ?? "";
+      const parsed = JSON.parse(output) as { body?: unknown } | null;
+      if (typeof parsed?.body !== "string") {
+        throw new Error(`gh issue view #${number} returned no "body" field`);
+      }
+      return parsed.body;
     },
     editIssueBody: async (body) => {
       const ghClient = deps.github.createClient(logger);
@@ -224,7 +229,7 @@ export async function workOnIssueClarityPhase(
       cause: intake.cause,
     });
     await releaseClaimForRouting(ctx, deps, "mixed_verification_rejected");
-    const reason = `mixed_verification_rejected: ${intake.cause}`;
+    const reason = `${MIXED_VERIFICATION_REJECTED_MARKER} ${intake.cause}`;
     return {
       status: "failure",
       category: "internal_error",

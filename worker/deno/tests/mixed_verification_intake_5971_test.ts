@@ -9,7 +9,12 @@
  * Uses Australian English throughout (behaviour, recognised, organisation, etc.).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { extractAcceptanceCriteria } from "../lib/acceptance_criteria_gate.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
 import { extractDependencyReferences } from "../lib/issue_dependencies.ts";
@@ -161,6 +166,21 @@ Deno.test("classifyCriterion - hostile whitespace run finishes and classifies de
 Deno.test("classifyCriterion - hostile run in the optional real-client word finishes and stays executable", () => {
   const hostile = "verify a real " + "a".repeat(50_000) + " thing";
   assertEquals(classifyCriterion(hostile), "executable");
+});
+
+Deno.test("classifyCriterion - hostile run before the activation gate's `to` is not a gate and stays evidence", () => {
+  const hostile = `verify after deployment prior${" ".repeat(50_000)}x`;
+  assertEquals(classifyCriterion(hostile), "post_release_evidence");
+});
+
+Deno.test("classifyCriterion - hostile run inside the consequential gate's two-word forms is not a gate and stays evidence", () => {
+  const hostile = `verify after deployment sign${"\t".repeat(50_000)}x`;
+  assertEquals(classifyCriterion(hostile), "post_release_evidence");
+});
+
+Deno.test("classifyCriterion - hostile run inside the automated-check words is not an automated check and stays evidence", () => {
+  const hostile = `verify after deployment unit${" ".repeat(50_000)}x`;
+  assertEquals(classifyCriterion(hostile), "post_release_evidence");
 });
 
 Deno.test("classifyCriterion - a real client without a verification term is executable", () => {
@@ -471,6 +491,52 @@ Deno.test("runMixedVerificationIntake - a split body is admitted on the next sca
   );
   assertEquals(outcome, { kind: "admitted" });
   assertEquals(fake.drafts.length, 0);
+});
+
+/** A mixed body whose prose quotes the split marker on a line of its own. */
+const QUOTED_MARKER_BODY = [
+  "## Summary",
+  "The worker records a split with this marker:",
+  "```",
+  '<!-- vibe-evidence-split successor="#5" at="1:1" -->',
+  "```",
+  "",
+  "## Acceptance Criteria",
+  "- [ ] Unit tests cover the order-size calculation",
+  `- [ ] ${IBKR_EVIDENCE}`,
+].join("\n");
+
+Deno.test("restoreSplitBody - a body that quotes the split marker is restored exactly, using the worker's own marker", () => {
+  const split = splitCriteriaFromBody(QUOTED_MARKER_BODY, [IBKR_EVIDENCE], 77);
+  assert(split !== null, "the split must succeed on the fixture");
+  assertEquals(restoreSplitBody(split), QUOTED_MARKER_BODY);
+});
+
+Deno.test("runMixedVerificationIntake - a split body that quotes the split marker is admitted when its successor is genuine", async () => {
+  const split = splitCriteriaFromBody(QUOTED_MARKER_BODY, [IBKR_EVIDENCE], 77);
+  assert(split !== null, "the split must succeed on the fixture");
+  const fake = fakeIntakeDeps(
+    { action: "reused", number: 77 },
+    buildEvidenceSuccessorDraft(5800, "Show the margin column", [
+      IBKR_EVIDENCE,
+    ]).body,
+  );
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(split),
+    fake.deps,
+  );
+  assertEquals(outcome, { kind: "admitted" });
+  assertEquals(fake.drafts.length, 0);
+});
+
+Deno.test("restoreSplitBody - hostile digit run in the marker's position list finishes and is not a split", () => {
+  const hostile = [
+    "## Summary",
+    `<!-- vibe-evidence-split successor="#5" at="1:1,${
+      "1".repeat(50_000)
+    }x" -->`,
+  ].join("\n");
+  assertEquals(restoreSplitBody(hostile), null);
 });
 
 /** The split body for successor 88, and a fake whose read gives `successorBody`. */
@@ -1103,6 +1169,26 @@ Deno.test("buildProductionIntakeDeps - readIssueBody reads the issue body throug
     gh.ghCommandFn,
   );
   assertEquals(await intake.readIssueBody(PHASE_ISSUE), RUST_PWA_BODY);
+});
+
+Deno.test("buildProductionIntakeDeps - readIssueBody rejects a response with no body field and returns an empty body", async () => {
+  const respond = (json: string) =>
+    buildProductionIntakeDeps(
+      makePhaseContext(""),
+      createMockDeps(),
+      () => Promise.resolve(json),
+    );
+  await assertRejects(
+    () => respond("{}").readIssueBody(PHASE_ISSUE),
+    Error,
+    `gh issue view #${PHASE_ISSUE} returned no "body" field`,
+  );
+  await assertRejects(
+    () => respond('{"body":null}').readIssueBody(PHASE_ISSUE),
+    Error,
+    `returned no "body" field`,
+  );
+  assertEquals(await respond('{"body":""}').readIssueBody(PHASE_ISSUE), "");
 });
 
 // ---------------------------------------------------------------------------

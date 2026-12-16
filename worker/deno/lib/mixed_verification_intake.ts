@@ -259,6 +259,17 @@ const SPLIT_MARKER_RE =
   /^<!-- vibe-evidence-split successor="#(\d{1,9})" at="(\d{1,6}:\d{1,4}(?:,\d{1,6}:\d{1,4}){0,99})" -->\r?$/gm;
 
 /**
+ * The split marker the worker wrote: the LAST match. The worker appends the
+ * note after the body, so an earlier match is text the issue itself quotes (for
+ * example a code span describing this feature). The byte-for-byte re-split in
+ * {@link restoreSplitBody} still decides whether the body is a genuine split.
+ */
+function lastSplitMarker(body: string): RegExpMatchArray | null {
+  const markers = [...body.matchAll(SPLIT_MARKER_RE)];
+  return markers.at(-1) ?? null;
+}
+
+/**
  * Move the evidence criteria out of an issue body and onto a successor note.
  *
  * The split is byte-preserving and exactly invertible (see
@@ -360,10 +371,10 @@ function splitStrippedBody(
  * @param body - A body with machine-owned record blocks already stripped.
  */
 export function restoreSplitBody(body: string): string | null {
-  const markers = [...body.matchAll(SPLIT_MARKER_RE)];
-  if (markers.length !== 1) return null;
-  const successorNumber = Number(markers[0]![1]);
-  const at = markers[0]![2]!;
+  const marker = lastSplitMarker(body);
+  if (marker === null) return null;
+  const successorNumber = Number(marker[1]);
+  const at = marker[2]!;
 
   const head = splitNoteHead(successorNumber, at);
   const headAt = body.indexOf(head);
@@ -480,7 +491,7 @@ async function admitOrCheckSplit(
   const stripped = stripWorkerRecordBlocks(input.issueBody);
   const restored = restoreSplitBody(stripped);
   if (restored === null) return { kind: "admitted" };
-  const marker = [...stripped.matchAll(SPLIT_MARKER_RE)][0]!;
+  const marker = lastSplitMarker(stripped)!;
   const successor = Number(marker[1]);
   const gap = reusedSuccessorGap(
     await deps.readIssueBody(successor),
