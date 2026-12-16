@@ -631,6 +631,64 @@ Deno.test("run.sh - removes its own staged provider credential after a failed ru
   }
 });
 
+Deno.test("run.sh - removes its own staged provider credential when the launch is cancelled with SIGTERM, and leaves a concurrent launch's copy (Issue #5973)", async () => {
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "0",
+    STUB_RUN_SLEEP: "60",
+    STUB_RUN_SIGNAL_EXIT: "143",
+  });
+  try {
+    // A concurrent launch's staged copy, which this launch must never touch.
+    const concurrentDir =
+      `${harness.tmpDir}/home/.vibe-coder/run-credentials/vibe-coder-concurrent`;
+    const concurrentFile = `${concurrentDir}/${PROVIDER_SUBDIR}/provider.env`;
+    const concurrentContent = "CLAUDE_CODE_OAUTH_TOKEN=synthetic-concurrent\n";
+    await Deno.mkdir(`${concurrentDir}/${PROVIDER_SUBDIR}`, {
+      recursive: true,
+    });
+    await Deno.writeTextFile(concurrentFile, concurrentContent);
+
+    const child = spawnLauncher(harness);
+    assert(
+      await waitForRecord(harness, "run"),
+      "the container never started",
+    );
+
+    // Positive control: while running, the launch's own staged copy exists.
+    const args = await recorded(harness, "run");
+    assert(args, "no container run was recorded");
+    const suffix = `:${TARGETS.credentials}/${PROVIDER_SUBDIR}:ro`;
+    const mount = mountValues(args).find((m) => m.endsWith(suffix));
+    assert(mount, "the provider credential mount was not recorded");
+    const source = mount.slice(0, -suffix.length);
+    const stagedRoot = `${harness.tmpDir}/home/.vibe-coder/run-credentials/`;
+    assert(source.startsWith(stagedRoot), `unexpected source: ${source}`);
+    assert(!source.startsWith(`${concurrentDir}/`), "used the concurrent copy");
+    assert((await Deno.stat(source)).isDirectory, "staged copy is missing");
+    assert(
+      (await Deno.stat(`${source}/provider.env`)).isFile,
+      "staged provider.env is missing",
+    );
+
+    child.kill("SIGTERM");
+    const output = await child.output();
+    assertEquals(
+      output.code,
+      143,
+      new TextDecoder().decode(output.stderr),
+    );
+
+    // Its own staged container directory is gone after the cancelled run.
+    const ownDir = source.slice(0, source.lastIndexOf("/"));
+    await assertRejects(() => Deno.stat(ownDir), Deno.errors.NotFound);
+
+    // The concurrent launch's copy is untouched.
+    assertEquals(await Deno.readTextFile(concurrentFile), concurrentContent);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 // ---------------------------------------------------------------------------
 // The outer watchdog (Issue #4173)
 // ---------------------------------------------------------------------------

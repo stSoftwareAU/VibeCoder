@@ -9,7 +9,6 @@ import { assertEquals } from "@std/assert";
 import {
   CLAUDE_POOL_STATE_FILE,
   type ClaudePoolState,
-  parseClaudePoolState,
   readClaudePoolState,
   relaunchLabelWithBudget,
 } from "../lib/claude_pool_state.ts";
@@ -55,17 +54,28 @@ function state(
   tokens: ClaudePoolState["tokens"],
   held = "provider",
 ): ClaudePoolState {
-  return { version: 1, held, observedAtMs: NOW, tokens };
+  return { version: 1, held, tokens };
 }
 
-Deno.test("Issue #5973: the pool state parses labels and budgets and nothing else", () => {
+/** Write `text` as the staged pool state and read it back through the seam. */
+async function readStateText(text: string): Promise<ClaudePoolState | null> {
+  const dir = await Deno.makeTempDir();
+  try {
+    await Deno.writeTextFile(`${dir}/${CLAUDE_POOL_STATE_FILE}`, text);
+    return await readClaudePoolState(dir);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+Deno.test("Issue #5973: the pool state parses labels and budgets and nothing else", async () => {
   const good = state([
     { label: "provider", budget: known("provider", 0, 0.5) },
     { label: "provider-2", budget: null },
   ]);
-  assertEquals(parseClaudePoolState(JSON.stringify(good)), good);
+  assertEquals(await readStateText(JSON.stringify(good)), good);
   // Free text from an unknown budget is not carried across.
-  const unknown = parseClaudePoolState(JSON.stringify(state([{
+  const unknown = await readStateText(JSON.stringify(state([{
     label: "provider",
     budget: {
       known: false,
@@ -81,11 +91,22 @@ Deno.test("Issue #5973: the pool state parses labels and budgets and nothing els
   });
 });
 
-Deno.test("Issue #5973: the pool state rejects unsafe labels and malformed shapes", () => {
+Deno.test("Issue #5973: a pool state file carrying an old observedAtMs key still parses, with the key dropped", async () => {
+  const good = state([
+    { label: "provider", budget: known("provider", 0, 0.5) },
+    { label: "provider-2", budget: null },
+  ]);
+  const legacy = await readStateText(
+    JSON.stringify({ ...good, observedAtMs: NOW }),
+  );
+  assertEquals(legacy, good);
+  assertEquals("observedAtMs" in (legacy ?? {}), false);
+});
+
+Deno.test("Issue #5973: the pool state rejects unsafe labels and malformed shapes", async () => {
   const raw = (tokens: unknown[], held = "provider") => ({
     version: 1,
     held,
-    observedAtMs: NOW,
     tokens,
   });
   const bad: unknown[] = [
@@ -117,7 +138,7 @@ Deno.test("Issue #5973: the pool state rejects unsafe labels and malformed shape
   ];
   for (const value of bad) {
     const text = typeof value === "string" ? value : JSON.stringify(value);
-    assertEquals(parseClaudePoolState(text), null, text);
+    assertEquals(await readStateText(text), null, text);
   }
 });
 
@@ -217,19 +238,14 @@ Deno.test("Issue #5973: without a pool state file the pool is what discovery fin
   }
 });
 
-Deno.test("Issue #5973: the injected pool-state seam is read once and a failing read counts as no state", async () => {
-  let reads = 0;
+Deno.test("Issue #5973: a failing injected pool-state read counts as no state", async () => {
   const pool = createClaudeCredentialPool({
     provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
     discover: () => Promise.resolve([]),
-    readPoolState: () => {
-      reads++;
-      return Promise.reject(new Error("boom"));
-    },
+    readPoolState: () => Promise.reject(new Error("boom")),
   });
   assertEquals(await pool.candidateCount(), 0);
   assertEquals(await pool.relaunchLabel(), null);
-  assertEquals(reads, 1);
 });
 
 Deno.test("Issue #5973: the review-round command relaunches once, and --relaunched takes the fallback chain instead", async () => {

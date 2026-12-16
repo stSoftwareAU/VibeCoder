@@ -457,7 +457,6 @@ export async function buildLaunchPlanForCommand(
     return {
       version: 1,
       held: selectedLabel,
-      observedAtMs,
       tokens: budgets.map((budget) => ({ label: budget.label, budget })),
     };
   };

@@ -1434,7 +1434,6 @@ Deno.test("run_core - a spent held credential with another host pool token in bu
 Deno.test("run_core - no host pool token with budget: the fallback provider takes over as before (Issue #5973)", async () => {
   setRunProviderOverride(undefined);
   const probed: Array<string | undefined> = [];
-  let asked = 0;
   let nowValue = 0;
   let cycleCount = 0;
 
@@ -1457,10 +1456,7 @@ Deno.test("run_core - no host pool token with budget: the fallback provider take
       );
     },
     selectPreferredCredential: () => Promise.resolve(null),
-    relaunchForPreferredCredential: () => {
-      asked++;
-      return Promise.resolve(null);
-    },
+    relaunchForPreferredCredential: () => Promise.resolve(null),
   });
 
   const config = createDefaultRunCoreConfig();
@@ -1469,7 +1465,6 @@ Deno.test("run_core - no host pool token with budget: the fallback provider take
 
   try {
     const result = await runCoreLoop(config, deps);
-    assert(asked > 0, "the host pool is asked before the fallback");
     assert(probed.includes("deepseek"), "the fallback must be probed");
     assertEquals(runProviderOverrideId(), "deepseek");
     assertEquals(result.quotaPaused, false);

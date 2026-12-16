@@ -607,7 +607,6 @@ Deno.test("a spent held Claude token defers for reselection instead of buying De
           JSON.stringify({
             version: 1,
             held: "provider",
-            observedAtMs: NOW,
             tokens: [
               { label: "provider", budget: budget("provider", 0) },
               {

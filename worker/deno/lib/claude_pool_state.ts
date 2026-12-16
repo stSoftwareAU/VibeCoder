@@ -37,8 +37,6 @@ export interface ClaudePoolState {
   readonly version: 1;
   /** The label of the token staged into this container. */
   readonly held: string;
-  /** When the figures were measured, in epoch milliseconds. */
-  readonly observedAtMs: number;
   /** Every pool member, the held one included. */
   readonly tokens: readonly ClaudePoolStateToken[];
 }
@@ -133,7 +131,7 @@ function parseBudget(value: unknown, label: string): ClaudeTokenBudget | null {
  * @param text - The file's contents.
  * @returns The state, or null when it is not a valid one.
  */
-export function parseClaudePoolState(text: string): ClaudePoolState | null {
+function parseClaudePoolState(text: string): ClaudePoolState | null {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -142,7 +140,6 @@ export function parseClaudePoolState(text: string): ClaudePoolState | null {
   }
   if (!isRecord(raw) || raw.version !== 1) return null;
   if (!isLabel(raw.held)) return null;
-  if (!isFiniteNumber(raw.observedAtMs)) return null;
   if (!Array.isArray(raw.tokens) || raw.tokens.length === 0) return null;
   const tokens: ClaudePoolStateToken[] = [];
   const seen = new Set<string>();
@@ -161,7 +158,6 @@ export function parseClaudePoolState(text: string): ClaudePoolState | null {
   return {
     version: 1,
     held: raw.held,
-    observedAtMs: raw.observedAtMs,
     tokens,
   };
 }

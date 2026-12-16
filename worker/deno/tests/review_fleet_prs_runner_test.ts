@@ -611,6 +611,58 @@ Deno.test("run.sh does not relaunch a round that fails for another reason (Issue
   assertEquals((await recorded(home, "plans"))!.trim().split("\n").length, 1);
 });
 
+// Issue #5973: the plan stages the selected provider token in the round's own
+// run-credentials directory. This prepends that to the plan stub: it records the
+// container name and writes a synthetic token under that name.
+async function stageCredentials(home: string) {
+  const path = `${home}/bin/deno`;
+  const body = await Deno.readTextFile(path);
+  const stage =
+    'case "$*" in *container-launch-plan*) cname=""; pv=""; for arg in "$@"; do [ "$pv" = "--container-name" ] && cname="$arg"; pv="$arg"; done; echo "$cname" >> "$HOME/plan-names"; mkdir -p "$HOME/.vibe-coder/run-credentials/$cname/claude" && echo "CLAUDE_CODE_OAUTH_TOKEN=synthetic" > "$HOME/.vibe-coder/run-credentials/$cname/claude/provider.env" ;; esac';
+  await Deno.writeTextFile(
+    path,
+    body.replace("#!/bin/sh\n", () => `#!/bin/sh\n${stage}\n`),
+  );
+}
+
+Deno.test("run.sh removes a stopped round's staged provider credential and leaves a concurrent launch's copy (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await stageCredentials(home);
+  const concurrent =
+    `${home}/.vibe-coder/run-credentials/vibe-coder-concurrent/claude`;
+  await Deno.mkdir(concurrent, { recursive: true });
+  await Deno.writeTextFile(
+    `${concurrent}/provider.env`,
+    "CLAUDE_CODE_OAUTH_TOKEN=concurrent\n",
+  );
+  await claudeStub(home, "exec sleep 30");
+  await runFor(home, 2000, { REVIEW_FLEET_PRS_INTERVAL: "300" });
+  // The plan ran for this round, so a copy was staged under its name.
+  const name = (await recorded(home, "plan-names"))!.trim();
+  assert(name.startsWith("review-fleet-prs-"), name);
+  // Stopping the runner removed that round's staged copy...
+  await assertRejects(() =>
+    Deno.stat(`${home}/.vibe-coder/run-credentials/${name}`)
+  );
+  // ...and left the concurrent launch's copy as it was.
+  assertEquals(
+    await Deno.readTextFile(`${concurrent}/provider.env`),
+    "CLAUDE_CODE_OAUTH_TOKEN=concurrent\n",
+  );
+});
+
+Deno.test("run.sh removes a finished round's staged provider credential (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await stageCredentials(home);
+  const { code, output } = await run(home, "--once");
+  assertEquals(code, 0, output);
+  const name = (await recorded(home, "plan-names"))!.trim();
+  assert(name.startsWith("review-fleet-prs-"), name);
+  await assertRejects(() =>
+    Deno.stat(`${home}/.vibe-coder/run-credentials/${name}`)
+  );
+});
+
 Deno.test("run.sh fails a round whose container runtime is not on PATH, rather than reporting it done", async () => {
   const home = await fixture(READY);
   await claudeStub(home, null);
