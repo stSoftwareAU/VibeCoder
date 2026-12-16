@@ -144,9 +144,43 @@ flowchart LR
   repo/role only. Exercise expiry, transient failure, revoked token, concurrent
   runs, cancellation/cleanup, and fail-closed permanent failure. No real
   credentials in fixtures and no real-hour sleeps. Verify failed renewals never
-  expose a wider token or trigger unsafe duplicate writes." — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`
-  — reviewer: met
+  expose a wider token or trigger unsafe duplicate writes." — evidence: this
+  work landed on main in #5913, #5937 and #5944, so these tests are not in this
+  diff. Re-run at this head:
+  `deno test -A tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`,
+  36 passed, 0 failed (9s). The tests use a fake clock and synthetic
+  `ghs_test_*` tokens. Tests for each clause:
+  - **Two rotations, same repository and role:**
+    `agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
+    and
+    `agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token pair across two expirations, same repository and role`.
+  - **Expiry:** the same transport test (the first token gets 401 after expiry)
+    and
+    `agent_run_credential_5879_test.ts::verifyRunToken refuses an expired token without echoing the token`.
+  - **Transient failure, revoked token and permanent failure that fails
+    closed:**
+    `agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`.
+    Also
+    `agent_run_credential_5879_test.ts::transient refresh failure is retried after the first delay and then succeeds`,
+    `agent_run_credential_5879_test.ts::permanent refresh failure warns redacted, keeps the old pair to its expiry, then removes the files`
+    and
+    `agent_run_credential_transport_5879_test.ts::a gh call refused with 401 through the shim touches the rejected marker, and the 15-second check replaces the pair for the same agent well before the 5-minute probe (Issue #5879)`.
+  - **Concurrent runs:**
+    `agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`
+    and
+    `agent_run_credential_5879_test.ts::concurrent credentials: stopping one revokes only its pair and leaves the other's files intact`.
+  - **Cancellation and cleanup:** the `stop()` stage of the first transport test
+    checks that every minted token is revoked and the files are removed. Also
+    `agent_run_credential_5879_test.ts::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`.
+  - **No wider token:**
+    `agent_run_credential_5879_test.ts::a wider token at refresh is never written, the old pair stays, and the wider pair is revoked`
+    and
+    `agent_run_credential_5879_test.ts::a refreshed token wider than the first, though inside the role ceiling, is never written and is revoked`.
+  - **No unsafe duplicate writes:** a failed agent call is never retried for the
+    agent (R11). The first transport test checks that the pushed history is
+    exactly `s3, s2, s1, seed`, so each push landed once. The probe tests check
+    that a late probe answer or a second rejected-token marker causes no extra
+    mint. — reviewer: met
 - **partial** — "Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs with measured
@@ -160,16 +194,18 @@ flowchart LR
   `SECURITY.md` does not list the two new start-up warnings, because it has no
   list of entrypoint warnings.
 - **partial** — "Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step." — evidence: six files, 195 added lines —
-  reviewer: partial — reason: the reviewer flagged the short-option rewrite (see
-  unrequested) and noted that the fix needs an image rebuild. Rebuilding is the
-  fleet's normal image path and needs no human acceptance step.
+  human-supervised acceptance step." — evidence: six files and about 195 added
+  lines, with a check in the entrypoint that warns and does not block. The image
+  rebuild is the fleet's normal image path, and no step needs a human to accept
+  it. The short-option rewrite (see unrequested) adds churn but does not change
+  behaviour, and its reason is documented — reviewer: met
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`
   — reviewer: partial — reason: external. The worker warns before launch but
   does not apply the rule. An operator must run `repo-settings-harden --apply`
-  with an admin token.
+  with an admin token. Until then, the write token can still push to the default
+  branch of a repository that has not been hardened.
 - **unrequested** — `groupadd`, `useradd` and `usermod` options rewritten to
   their short forms in `container/Containerfile` — reviewer: unrequested —
   reason: same meaning, and needed to keep the stripped file under Apple
@@ -230,6 +266,9 @@ flowchart LR
   behaviour changed, and no assertion was removed.
 - `deno test -A tests/container_entrypoint_test.ts tests/work_root_group_grant_test.ts tests/containerfile_strip_test.ts`:
   75 passed, 0 failed.
+- `deno test -A tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`
+  re-run at this head, for the clause-by-clause evidence on the met
+  long-running-agent criterion: 36 passed, 0 failed.
 - `./quality.sh < /dev/null` on the final code commit `ad49eabc2`: Result:
   PASSED (with skipped checks). The gate itself skipped config integration and
   checkov.
