@@ -335,7 +335,11 @@ sequenceDiagram
 - Added `worker/deno/tests/host_spent_credential_5973_test.ts` (2 tests): the
   restart-backoff command writes the host record from a marker naming a spent
   label (control: a marker naming none writes nothing), and an unsafe label in
-  the marker is dropped. Added to `provider_credential_stage_5973_test.ts` a
+  the marker is dropped. It passes the host home through
+  `createContainerRestartBackoffCommand(env)`, the command's injected env
+  lookup (production defaults it to the real environment), so it changes no
+  process-wide state and `worker/deno/tests/parallel_safety_cap_test.ts`
+  passes. Added to `provider_credential_stage_5973_test.ts` a
   plan whose every budget probe fails: with the record it stages `provider-2`,
   without it (control) `provider`. `run_core_test.ts`'s relaunch test now
   asserts the result's `spentCredential`.
