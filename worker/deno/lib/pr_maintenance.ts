@@ -116,6 +116,7 @@ import { repoCheckoutPath } from "./repo_checkout_path.ts";
 import { readWorkflowFiles } from "./workflow_scan_common.ts";
 import {
   classifyRedChecks,
+  readRunJobsOfCheck,
   RED_CHECK_CONCLUSIONS,
   rerunFailedJobsOfCheck,
   rerunInfrastructureChecks,
@@ -127,7 +128,10 @@ import {
   type JobNeedsMap,
 } from "./workflow_job_needs.ts";
 import { parseJsonArrayPages } from "./json_array_pages.ts";
-import { dropDraftByDesignFailures } from "./draft_ci_by_design.ts";
+import {
+  dropDraftByDesignFailures,
+  dropSkippedRunFailures,
+} from "./draft_ci_by_design.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import { fetchAllIssues } from "./issue_query.ts";
 import type { FilterableIssue } from "./issue_filter.ts";
@@ -1827,8 +1831,12 @@ export async function findFailedPrChecks(
  * The clone sits on the repo's default branch, not the PR head, so the
  * topology is an approximation; the processor re-checks it against the
  * branch it actually checked out.
+ *
+ * The fleet PR babysitter reads the same topology through this function, so
+ * both repair lanes judge a skipped-run failure on the same `needs:`
+ * evidence (Issue #5966).
  */
-async function readJobNeedsFromClone(
+export async function readJobNeedsFromClone(
   workDir: string | undefined,
   repo: string,
   logger: Logger,
@@ -2622,7 +2630,7 @@ export async function findFailedCiChecks(
       } = pr;
 
       const lookedUpRedChecks = await getRedChecks(pr);
-      const redChecks = pr.isDraft === true
+      const afterDraftStage = pr.isDraft === true
         ? await dropDraftByDesignFailures(
           lookedUpRedChecks,
           jobNeeds,
@@ -2637,13 +2645,28 @@ export async function findFailedCiChecks(
             ),
         )
         : lookedUpRedChecks;
-      if (redChecks.length < lookedUpRedChecks.length) {
+      if (afterDraftStage.length < lookedUpRedChecks.length) {
         logger.skipReason(
           "draft-by-design-ci",
           `${repo}#${prNumber}: a draft's failing ${
-            lookedUpRedChecks.filter((c) => !redChecks.includes(c))
+            lookedUpRedChecks.filter((c) => !afterDraftStage.includes(c))
               .map((c) => c.name).join(", ")
           } cannot pass while its jobs are skipped; no CI-fix agent (Issue #4951)`,
+        );
+      }
+      // Issue #5966: judge each failure by its own run, on any PR.
+      const redChecks = await dropSkippedRunFailures(
+        afterDraftStage,
+        jobNeeds,
+        (check) => readRunJobsOfCheck(repo, check.id, ghCommandFn),
+      );
+      if (redChecks.length < afterDraftStage.length) {
+        logger.skipReason(
+          "draft-state-run-ci",
+          `${repo}#${prNumber}: failing ${
+            afterDraftStage.filter((c) => !redChecks.includes(c))
+              .map((c) => c.name).join(", ")
+          } came from a run that skipped every job it needs (a draft-state run); a re-run replays the draft event and cannot pass, so no CI-fix agent and no re-run (Issue #5966)`,
         );
       }
 

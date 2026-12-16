@@ -3034,6 +3034,12 @@ route is never taken on a guess.
    with no needs, no topology, or an unreadable skipped list is kept; a job that
    ran and failed on a draft still goes to the fixer. The skip reason is
    `draft-by-design-ci`.
+   On any PR, ready or draft, a red `gate` (or a check whose `needs:` were all
+   skipped) is judged by its own workflow run: when that run skipped every
+   job it depends on, it is a draft-state run whose re-run replays the draft
+   event, so the scan drops it and never re-runs it. The skip reason is
+   `draft-state-run-ci`. A failure in a run whose jobs ran still goes to the
+   fixer (Issue #5966).
 3. Filters for failed checks, **excluding** the ones the spelling route
    claims — a check is excluded only when its failing *step* is a spelling
    tool (see [Routing by failed step](#routing-by-failed-step-issue-1579)),
