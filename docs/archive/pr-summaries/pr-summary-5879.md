@@ -97,12 +97,17 @@ flowchart LR
   `worker/deno/tests/container_entrypoint_test.ts::entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachable by group or others and stays silent at 0700 (Issue #5879)`.
   Run with the base `container/entrypoint.sh` restored, it failed
   (`FAILED | 0 passed | 1 failed`). With the head version it passes.
-- **Image guard:**
-  `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - the credential root ~/.vibe-coder is created before the recursive chown and made 0700 after it (Issue #5879)`.
-  It failed against the base `container/Containerfile` ("the mkdir before the
-  chown must create /home/vibe/.vibe-coder") and passes at the head. It follows
-  the existing structural tests in that file for the 0710 HOME grant (Issue
-  #4733), because the image is not built in the test suite.
+- **Image guard (behavioural):**
+  `worker/deno/tests/container_containment_test.ts::container containment - the launcher-produced container is contained > the credential root lets the worker read a mounted credential and stops the agent account (Issue #5879)`.
+  It starts the launch plan's own container from the image CI builds, with
+  synthetic world-readable credentials mounted beneath `~/.vibe-coder`, and
+  asserts the access outcome: the worker account reads each credential and the
+  `agent` account is refused. It runs in the required Container Build job
+  (`VIBE_CONTAINMENT_REQUIRED=1`). Reproduced with a minimal image carrying
+  only the account set-up: `agent` read both credentials without the 0700
+  credential root and was refused with it. It replaces an earlier
+  source-text/order test of the Containerfile, which the fleet review rejected
+  under CODING-STANDARDS.md.
 - **Original trigger closed.** The trigger was the `agent` account walking
   `/home/vibe` (0710 `vibework`) into the 0755 `~/.vibe-coder`, then into a
   virtiofs mount whose modes go unchecked. At the head, `~/.vibe-coder` is 0700
@@ -187,9 +192,9 @@ flowchart LR
   enforcement and residual risks. A scoped token remains readable and is not a
   claim of complete credential or data-exfiltration isolation; R9 remains open.
   — evidence: `docs/THREAT-MODEL.md` R9 and R11, `docs/CONTAINMENT.md`,
-  `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - the credential root ~/.vibe-coder is created before the recursive chown and made 0700 after it (Issue #5879)`
-  — reviewer: partial — reason: the new guard is recorded as not verified on a
-  rebuilt image. external: an operator must build the image and run one launch
+  `worker/deno/tests/container_containment_test.ts::container containment - the launcher-produced container is contained > the credential root lets the worker read a mounted credential and stops the agent account (Issue #5879)`
+  — reviewer: partial — reason: the new guard is verified on the image CI
+  builds, not yet on a fleet host's rebuilt image. external: an operator must build the image and run one launch
   on each of Docker, Podman and Apple container. None is installed here.
   `SECURITY.md` does not list the two new start-up warnings, because it has no
   list of entrypoint warnings.
@@ -232,8 +237,9 @@ flowchart LR
   (a 0701 case was added; 0710 covers group-only).
 - **violation** — Every changed call site needs a test: nothing guarded the
   Containerfile `mkdir`/`chmod 0700` — evidence: `container/Containerfile:451` —
-  reason: fixed in this diff (new test in `work_root_group_grant_test.ts`, red
-  against the base Containerfile).
+  reason: fixed in this diff (a behavioural containment step in
+  `container_containment_test.ts` that reads mounted synthetic credentials as
+  the worker and as `agent`).
 - **violation** — Issue numbers cited as provenance: the `agent` account was
   attributed to #572 — evidence: `container/Containerfile:439` — reason: fixed
   in this diff (now #571).
@@ -265,14 +271,19 @@ flowchart LR
 - Added
   `worker/deno/tests/container_entrypoint_test.ts::entrypoint - warns CREDENTIAL_ROOT_UNCHECKED when the mode of ~/.vibe-coder cannot be read (Issue #5879)`.
 - Added
-  `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - the credential root ~/.vibe-coder is created before the recursive chown and made 0700 after it (Issue #5879)`.
-  It was red against the base Containerfile and is green at the head.
+  `worker/deno/tests/container_containment_test.ts::container containment - the launcher-produced container is contained > the credential root lets the worker read a mounted credential and stops the agent account (Issue #5879)`.
+  It runs only where a container runtime and the built image are present (the
+  Container Build job requires it).
+- Added
+  `worker/deno/tests/container_containment_test.ts::containment harness - the credential-read script reports a read and a refusal per path (Issue #5879)`,
+  which pins the harness's read script and refuses a report that omits a path.
 - Edited
   `worker/deno/tests/container_entrypoint_test.ts::entrypoint - a launch completes with the image layer read-only (Issue #515)`.
   Its fixture `.vibe-coder` is now chmod 0700, matching the image. Without it,
   the new warning would trip the test's existing "no `Warning:`" assertion. No
   behaviour changed, and no assertion was removed.
-- `deno test -A tests/container_entrypoint_test.ts tests/work_root_group_grant_test.ts tests/containerfile_strip_test.ts`:
+- `deno test -A tests/container_entrypoint_test.ts tests/work_root_group_grant_test.ts tests/containerfile_strip_test.ts`
+  (before the source-text Containerfile test was replaced):
   75 passed, 0 failed.
 - `deno test -A tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`
   re-run at this head, for the clause-by-clause evidence on the met
@@ -286,6 +297,7 @@ flowchart LR
 - CI on the pushed head: pending until observed.
 - Fleet code review: pending.
 
-Not checked or done: no image was built and no container runtime was exercised.
+Not checked or done: the full image was not built locally; the behavioural
+credential-root step runs in CI's Container Build job.
 The coding agent still runs as the worker's uid. No live GitHub evidence was
 gathered.

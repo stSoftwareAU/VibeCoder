@@ -124,7 +124,10 @@ _enabled_ coding-agent provider:
   0700, so the kernel stops `agent` there. The entrypoint warns
   `[SECURITY] [CREDENTIAL_ROOT_SHARED]` when group or other execute is set on
   it, and `[SECURITY] [CREDENTIAL_ROOT_UNCHECKED]` when its mode cannot be
-  read. Not verified on a rebuilt image.
+  read. The Container Build job's containment test starts the launch plan's
+  container from the built image and checks that the worker reads a mounted
+  synthetic credential and `agent` is refused; a fleet host's rebuilt image has
+  not been checked.
 - **Custom prompt directories are mounted only when configured, and only
   read-only** (Issue #850). `custom_label_prompts` names prompt templates that
   live on the host, and the container sees the workspace rather than the host —
