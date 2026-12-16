@@ -215,7 +215,7 @@ round_container() {
   if ! (cd "$CHECKOUT" && deno run --frozen --lock=worker/deno/deno.lock \
     --allow-env --allow-read --allow-run \
     --allow-sys=hostname,systemMemoryInfo \
-    --allow-write="$planfile,$planfile.Containerfile,$HOME/.vibe-coder/run-config" \
+    --allow-write="$planfile,$planfile.Containerfile,$HOME/.vibe-coder/run-config,$HOME/.vibe-coder/run-credentials" \
     worker/deno/mod.ts container-launch-plan --review-round --base-dir "$CHECKOUT" \
     --container-name "$name" --out "$planfile" </dev/null >"$errfile" \
     2>&1); then
@@ -522,6 +522,14 @@ round_job() {
   return "$rc"
 }
 
+# Removes the selected provider token the round's plan staged for its container
+# (Issue #5973). Only that container's own directory, and only for a plain name.
+remove_round_credentials() {
+  local name=${1:-}
+  [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && $name != . && $name != .. ]] || return 0
+  rm -rf "$HOME/.vibe-coder/run-credentials/$name" || true
+}
+
 # Starts the round whose container, directory and prompt are ready.
 launch() {
   local key=$1 dir=$2 kind=$3
@@ -547,6 +555,7 @@ reap() {
       continue
     fi
     wait "${POOL_PIDS[i]}" 2>/dev/null
+    remove_round_credentials "${POOL_NAMES[i]}"
     rc=$(cat "${POOL_DIRS[i]}/rc" 2>/dev/null || echo 1)
     if [[ $rc == 0 ]]; then
       REAPED_OK=$((REAPED_OK + 1))
@@ -568,6 +577,7 @@ stop_rounds() {
   for ((i = 0; i < ${#POOL_PIDS[@]}; i++)); do
     kill "${POOL_PIDS[i]}" 2>/dev/null
     [[ -n ${RUNTIME:-} ]] && "$RUNTIME" kill "${POOL_NAMES[i]}" >/dev/null 2>&1
+    remove_round_credentials "${POOL_NAMES[i]}"
   done
   # A round stopped here never reaches its own release (Issue #4398).
   for ((i = 0; i < ${#POOL_KEYS[@]}; i++)); do

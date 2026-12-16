@@ -403,6 +403,16 @@ function Remove-EgressSidecar {
     }
 }
 
+function Remove-StagedCredentials {
+    # StrictMode throws on a name not yet assigned; this runs from early exits.
+    if (-not (Test-Path variable:CredentialStageDir) -or -not (Test-Path variable:ContainerName)) { return }
+    if ($CredentialStageDir -and $ContainerName -and
+        $ContainerName -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -and
+        $ContainerName -ne '.' -and $ContainerName -ne '..') {
+        Remove-Item -LiteralPath (Join-Path $CredentialStageDir $ContainerName) -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Exit-Launcher {
     param([Parameter(Mandatory = $true)][int] $Code)
 
@@ -414,6 +424,8 @@ function Exit-Launcher {
         Remove-Item -LiteralPath $PlanFile -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath "$PlanFile.Containerfile" -Force -ErrorAction SilentlyContinue
     }
+    # Only this launcher's own staged provider token (Issue #5973).
+    Remove-StagedCredentials
     # Removed after the record, never before it: the recorder quotes this
     # capture as the refused start's evidence, and deleting it first is what
     # left Issue #711 reporting a start it could say nothing about (Issue #720).
@@ -805,12 +817,14 @@ try {
     # console secret redaction (Issue #3661) would mangle a mount value that
     # looks like a credential; --allow-write is scoped to that file plus the
     # read-only config staging directory the plan mounts (Apple container
-    # cannot mount a single file, so the command stages a copy there).
+    # cannot mount a single file, so the command stages a copy there) plus the
+    # credential staging directory for the selected provider token (Issue #5973).
     $ConfigStageDir = Join-Path $HomeDir_ ".vibe-coder/run-config"
+    $CredentialStageDir = Join-Path $HomeDir_ ".vibe-coder/run-credentials"
     $plan = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
         "run",
         "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
-        "--allow-env", "--allow-read", "--allow-run", "--allow-sys=hostname,systemMemoryInfo", "--allow-write=$PlanFile,$PlanFile.Containerfile,$ConfigStageDir",
+        "--allow-env", "--allow-read", "--allow-run", "--allow-sys=hostname,systemMemoryInfo", "--allow-write=$PlanFile,$PlanFile.Containerfile,$ConfigStageDir,$CredentialStageDir",
         "$BaseDir/worker/deno/mod.ts", "container-launch-plan",
         "--base-dir", $BaseDir,
         "--container-name", $ContainerName,

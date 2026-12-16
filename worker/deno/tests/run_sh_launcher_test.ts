@@ -84,6 +84,16 @@ const MANIFEST = parseContainerManifest(
   await Deno.readTextFile(`${REPO_ROOT}/container/tools.json`),
 );
 const TARGETS = containerTargetPaths(MANIFEST);
+/** The staged credential directory is named for the launcher's container. */
+function stagedMounts(mounts: string[]): string[] {
+  return mounts.map((m) =>
+    m.replace(
+      /\/run-credentials\/vibe-coder-\d+\//,
+      "/run-credentials/<container>/",
+    )
+  );
+}
+
 const PROVIDER_SUBDIR = activeAgentProvider().credentials.subdir;
 const IMAGE = await resolveContainerImageReference(REPO_ROOT);
 
@@ -170,7 +180,7 @@ Deno.test("run.sh - launches the container with exactly the permitted mounts", a
     assert(args, `no container run was recorded: ${outcome.stderr}`);
     assertEquals(args[0], "run");
 
-    assertEquals(mountValues(args), [
+    assertEquals(stagedMounts(mountValues(args)), [
       // The checkout is read-only (Issue #514): the worker never modifies
       // the code it is running.
       `${REPO_ROOT}:${TARGETS.base}:ro`,
@@ -185,7 +195,8 @@ Deno.test("run.sh - launches the container with exactly the permitted mounts", a
       // Issue #4067: only the worker's `gh` material and the active
       // provider's credential sub-directory are exposed.
       `${harness.tmpDir}/credentials/gh:${TARGETS.credentials}/gh:ro`,
-      `${harness.tmpDir}/credentials/${PROVIDER_SUBDIR}:` +
+      // The selected provider token is a per-container staged copy (Issue #5973).
+      `${harness.tmpDir}/home/.vibe-coder/run-credentials/<container>/${PROVIDER_SUBDIR}:` +
       `${TARGETS.credentials}/${PROVIDER_SUBDIR}:ro`,
     ]);
 

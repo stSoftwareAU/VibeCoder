@@ -1118,14 +1118,15 @@ key or token — behaves exactly as it always has.
 What that guarantee does and does not cover: the coding agent's environment
 carries the selected token and no other, and a suffixed or indexed variant of
 an accepted variable name (`CLAUDE_CODE_OAUTH_TOKEN_2`) is refused rather than
-inherited. It is an **environment** guarantee. The whole `claude/`
-sub-directory is mounted read-only into the container, so a process with
-filesystem read access inside the container can read every token file there,
-selected or not — recorded as residual risk R9 in
+inherited. It is an **environment** guarantee. Since Issue #5973 the
+launch-plan command selects one token on the host and mounts only that token
+file (a staged copy under `~/.vibe-coder/run-credentials/`, removed on exit),
+so the unselected token files are not mounted, but a process with filesystem
+read access inside the container can still read the selected one — recorded as residual risk R9 in
 [the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks), where it is an open
 gap: the container's outbound network is not restricted, so a token read there
 can leave the container until egress is default-deny (#3698). Add a second
-subscription knowing that every token file in `claude/` carries that exposure,
+subscription knowing that the token the run selects carries that exposure,
 whatever the environment policy selected.
 
 **Writing the files is your own step.** `setup.sh` provisions
@@ -1440,9 +1441,9 @@ full rules are in
 [Weekly Claude quota pace gate](workflows/issue-processing.md#-weekly-claude-quota-pace-gate-tiers-3-and-4).
 
 **What the choice isolates.** Selection decides what the run's *environment*
-carries — one token file's variables, and no other subscription's. It decides
-nothing about the credential *mount*, which still exposes every token file in
-`claude/` to the container. That boundary, and the residual risk R9 that
+carries — one token file's variables, and no other subscription's. Since Issue #5973 the
+same host-side selection also decides the credential *mount*: only the selected
+token file is staged and mounted, and the unselected ones stay on the host. That boundary, and the residual risk R9 that
 records the part of it which is not closed, are stated under
 [Several Claude tokens](#several-claude-tokens) above and in
 [the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks).

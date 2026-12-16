@@ -54,8 +54,17 @@ import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { resolveContainerImageReference } from "../lib/container_image_hash.ts";
 import {
   agentProvidersBuildValue,
+  CLAUDE_PROVIDER_ID,
+  resolveAgentProvider,
   reviewImageAgentProviders,
 } from "../lib/agent_provider.ts";
+import { createClaudeCredentialPool } from "../lib/claude_credential_pool.ts";
+import type { ProviderTokenSelector } from "../lib/credential_preflight.ts";
+import {
+  providerCredentialStageRoot,
+  removeStagedProviderCredentials,
+  stageSelectedProviderCredentials,
+} from "../lib/provider_credential_stage.ts";
 import { readConfiguredAgentProviderSet } from "../lib/agent_provider_config.ts";
 import { resolveEgressAllowlist } from "../lib/egress_allowlist.ts";
 import { readImgbbApiKeyFromEnv } from "../lib/imgbb_upload.ts";
@@ -125,6 +134,13 @@ export async function buildLaunchPlanForCommand(
     probe?: ContainerRuntimeProbe;
     /** Host platform the runtime is resolved for. Defaults to `Deno.build.os`; injectable for tests (Issue #5088). */
     platform?: string;
+    /**
+     * Picks the one token per pooled provider that is staged for the
+     * container (Issue #5973). Injectable for tests; the default is the Claude
+     * credential pool's start-up selector, the same ranking the worker used
+     * inside the container.
+     */
+    selectProviderToken?: ProviderTokenSelector;
   } = {},
 ): Promise<ContainerLaunchPlan> {
   const env = options.env ?? ((name: string) => Deno.env.get(name));
@@ -410,47 +426,72 @@ export async function buildLaunchPlanForCommand(
     containerfile = options.strippedContainerfile;
   }
 
-  const plan = buildContainerLaunchPlan({
-    claimFloors,
-    descriptor,
-    manifest,
-    image,
-    containerName,
-    watchdogSeconds,
-    hostPaths,
-    agentProviders: providers,
-    imageAgentProviders: imageProviders,
-    buildCommit,
-    ...(customPromptPaths.length > 0 ? { customPromptPaths } : {}),
-    ...(containerToolsSpecJson ? { containerToolsSpecJson } : {}),
-    ...(hostId ? { hostId } : {}),
-    ...(hostDisk ? { hostDisk } : {}),
-    ...(runCap ? { runCap } : {}),
-    planEpochSeconds: Math.floor(now() / 1000),
-    resources,
-    repoRoot: baseDir,
-    runtimeVersion,
-    egressAllowHosts,
-    ...(containerfile ? { containerfile } : {}),
-    ...(extension ? { containerExtension: extension } : {}),
-  });
+  // Only the selected token of each pooled provider is mounted (Issue #5973):
+  // the host selects now and stages a per-container copy, so the unselected
+  // pool files stay on the host.
+  const selectToken = options.selectProviderToken ??
+    createClaudeCredentialPool({
+      provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
+      env,
+      log: (message) => console.error(`container-launch-plan: ${message}`),
+    }).selectToken;
+  const stageRoot = providerCredentialStageRoot(hostPaths.homeDir);
+  try {
+    const providerCredentialSources = await stageSelectedProviderCredentials({
+      credentialDir: hostPaths.credentialDir,
+      stageRoot,
+      containerName,
+      providers,
+      selectToken,
+      log: (message) => console.error(`container-launch-plan: ${message}`),
+    });
 
-  // Every read-only mount must exist on the host: a runtime asked to bind a
-  // missing path invents an empty root-owned directory, which would surface
-  // later as a confusing credential failure inside the container. Driven off
-  // the plan itself, so the credential sub-directories the enabled providers
-  // need are checked without naming any provider here (Issues #4067, #4108).
-  for (const mount of plan.mounts) {
-    if (!mount.readOnly) continue;
-    await assertPresent(
-      mount.source,
-      "directory",
-      "Run ./setup.sh to provision the Vibe credentials (Issue #4064), or " +
-        "set VIBE_CREDENTIAL_DIR.",
-    );
+    const plan = buildContainerLaunchPlan({
+      claimFloors,
+      descriptor,
+      manifest,
+      image,
+      containerName,
+      watchdogSeconds,
+      hostPaths,
+      providerCredentialSources,
+      agentProviders: providers,
+      imageAgentProviders: imageProviders,
+      buildCommit,
+      ...(customPromptPaths.length > 0 ? { customPromptPaths } : {}),
+      ...(containerToolsSpecJson ? { containerToolsSpecJson } : {}),
+      ...(hostId ? { hostId } : {}),
+      ...(hostDisk ? { hostDisk } : {}),
+      ...(runCap ? { runCap } : {}),
+      planEpochSeconds: Math.floor(now() / 1000),
+      resources,
+      repoRoot: baseDir,
+      runtimeVersion,
+      egressAllowHosts,
+      ...(containerfile ? { containerfile } : {}),
+      ...(extension ? { containerExtension: extension } : {}),
+    });
+
+    // Every read-only mount must exist on the host: a runtime asked to bind a
+    // missing path invents an empty root-owned directory, which would surface
+    // later as a confusing credential failure inside the container. Driven off
+    // the plan itself, so the credential sub-directories the enabled providers
+    // need are checked without naming any provider here (Issues #4067, #4108).
+    for (const mount of plan.mounts) {
+      if (!mount.readOnly) continue;
+      await assertPresent(
+        mount.source,
+        "directory",
+        "Run ./setup.sh to provision the Vibe credentials (Issue #4064), or " +
+          "set VIBE_CREDENTIAL_DIR.",
+      );
+    }
+
+    return plan;
+  } catch (error) {
+    await removeStagedProviderCredentials(stageRoot, containerName);
+    throw error;
   }
-
-  return plan;
 }
 
 /** Build a missing review image using the launcher's exact pinned build plan. */

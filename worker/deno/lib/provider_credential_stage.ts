@@ -1,0 +1,183 @@
+/**
+ * Per-container staging of the selected provider credential (Issue #5973).
+ *
+ * A provider's credential sub-directory can hold a whole token pool
+ * (`provider.env`, `provider-2.env`, ...), yet the worker exports exactly one
+ * token. Mounting the whole sub-directory made every unselected token readable
+ * inside the container. The host launch-plan command therefore selects one
+ * token at launch and mounts a per-container staged copy of the sub-directory
+ * holding only that token file (plus any non-token provider files), so the
+ * unselected pool files never leave the host.
+ *
+ * Australian English spelling used throughout (behaviour, colour, etc.).
+ */
+
+import type { AgentProviderDescriptor } from "./agent_provider.ts";
+import {
+  discoverProviderTokenFiles,
+  type ProviderTokenSelector,
+} from "./credential_preflight.ts";
+
+/** Where the staged copies live, relative to the host home directory. */
+export const PROVIDER_CREDENTIAL_STAGE_SUFFIX = ".vibe-coder/run-credentials";
+
+/** The staging root under a host home directory. */
+export function providerCredentialStageRoot(homeDir: string): string {
+  return `${homeDir}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}`;
+}
+
+/**
+ * One container's staging directory. The name becomes a path segment, so it is
+ * checked against an allow-list rather than sanitised.
+ */
+export function providerCredentialStageDir(
+  stageRoot: string,
+  containerName: string,
+): string {
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(containerName) ||
+    containerName === "." || containerName === ".."
+  ) {
+    throw new Error(
+      `Refusing to stage credentials: container name ` +
+        `${JSON.stringify(containerName)} is not a safe path segment ` +
+        `(Issue #5973).`,
+    );
+  }
+  return `${stageRoot}/${containerName}`;
+}
+
+/** Remove one container's staged credentials; an absent directory is fine. */
+export async function removeStagedProviderCredentials(
+  stageRoot: string,
+  containerName: string,
+): Promise<void> {
+  try {
+    await Deno.remove(providerCredentialStageDir(stageRoot, containerName), {
+      recursive: true,
+    });
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return;
+    throw error;
+  }
+}
+
+async function makePrivateDir(path: string): Promise<void> {
+  await Deno.mkdir(path, { recursive: true });
+  if (Deno.build.os !== "windows") await Deno.chmod(path, 0o700);
+}
+
+async function copyPrivateFile(from: string, to: string): Promise<void> {
+  await Deno.copyFile(from, to);
+  if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
+}
+
+/**
+ * Stage, per pooled provider, a copy of its credential sub-directory holding
+ * only the selected token file and the provider's non-token regular files.
+ *
+ * @returns Provider `credentials.subdir` to staged host directory, for
+ *   providers with a token pool only; other providers keep their own mount.
+ */
+export async function stageSelectedProviderCredentials(options: {
+  credentialDir: string;
+  stageRoot: string;
+  containerName: string;
+  providers: readonly AgentProviderDescriptor[];
+  selectToken: ProviderTokenSelector;
+  log?: (message: string) => void;
+}): Promise<Record<string, string>> {
+  const log = options.log ?? (() => {});
+  const containerDir = providerCredentialStageDir(
+    options.stageRoot,
+    options.containerName,
+  );
+  const staged: Record<string, string> = {};
+
+  await removeStagedProviderCredentials(
+    options.stageRoot,
+    options.containerName,
+  );
+  await Deno.mkdir(options.stageRoot, { recursive: true });
+  try {
+    await makePrivateDir(containerDir);
+    for (const provider of options.providers) {
+      const pool = provider.credentials.tokenPool;
+      if (!pool) continue;
+      const subdir = provider.credentials.subdir;
+      const sourceDir = `${options.credentialDir}/${subdir}`;
+      let isDirectory = false;
+      try {
+        isDirectory = (await Deno.stat(sourceDir)).isDirectory;
+      } catch {
+        isDirectory = false;
+      }
+      if (!isDirectory) {
+        throw new Error(
+          `Cannot launch: ${sourceDir} is not a directory. Run ./setup.sh ` +
+            `to provision the ${provider.id} credentials.`,
+        );
+      }
+
+      const tokens = await discoverProviderTokenFiles(
+        options.credentialDir,
+        provider,
+      );
+      const usable = tokens.some((token) => token.name !== null);
+      let selectedPath: string | null = null;
+      let selectedLabel = "";
+      if (usable) {
+        const selected = await options.selectToken(tokens, provider);
+        if (selected === null) {
+          throw new Error(
+            `Refusing to launch: no ${provider.id} credential could be ` +
+              `selected from ${
+                tokens.map((token) => token.label).join(", ")
+              } (Issue #5973)`,
+          );
+        }
+        selectedPath = selected.path;
+        selectedLabel = selected.label;
+      }
+
+      const stagedSub = `${containerDir}/${subdir}`;
+      await makePrivateDir(stagedSub);
+      if (selectedPath !== null) {
+        const base = selectedPath.split(/[\\/]/).pop()!;
+        await copyPrivateFile(selectedPath, `${stagedSub}/${base}`);
+      }
+
+      for await (const entry of Deno.readDir(sourceDir)) {
+        const isTokenName = entry.name === provider.credentials.file ||
+          pool.fileMatch.test(entry.name);
+        if (isTokenName) continue;
+        if (!entry.isFile) {
+          log(
+            `skipping ${provider.id} credential entry ${entry.name}: not a ` +
+              `regular file`,
+          );
+          continue;
+        }
+        await copyPrivateFile(
+          `${sourceDir}/${entry.name}`,
+          `${stagedSub}/${entry.name}`,
+        );
+      }
+
+      const left = tokens.filter((token) => token.path !== selectedPath)
+        .length;
+      log(
+        `${provider.id}: staged ${selectedLabel || "no token"}; ${left} pool ` +
+          `file(s) left on the host (Issue #5973)`,
+      );
+      staged[subdir] = stagedSub;
+    }
+  } catch (error) {
+    await removeStagedProviderCredentials(
+      options.stageRoot,
+      options.containerName,
+    );
+    throw error;
+  }
+  return staged;
+}

@@ -10,10 +10,12 @@
  *     by `buildClaudeChildEnv`. It holds only the selected provider token and
  *     the run's `GH_TOKEN`; the unselected pool token and the GitHub App
  *     signing key are absent (enforced, control C20).
- *   - Filesystem reach: the mount set of the production launch plan
- *     (`buildContainerLaunchPlan`) decides whether the unselected provider
- *     token file is inside what the container, and so the coding agent, is
- *     given. For `gh`, the mounted hosts file is checked the same way.
+ *   - Filesystem reach: the R9 half drives the production launch-plan
+ *     command (`buildLaunchPlanForCommand`), which stages only the selected
+ *     token (#5973), and checks by content whether the unselected provider
+ *     token is inside what the container, and so the coding agent, is given.
+ *     For `gh`, the mounted hosts file is checked from the plan builder's
+ *     mount set the same way.
  *   - GitHub App signing key: a key kept under any host directory the plan
  *     mounts would reach the container (positive controls: the gh
  *     sub-directory and every other host mount source). Only the credential
@@ -65,6 +67,8 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
+import { buildLaunchPlanForCommand } from "../commands/container_launch_plan.ts";
+import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
 import {
   buildContainerLaunchPlan,
   containerTargetPaths,
@@ -94,6 +98,7 @@ import {
   DEFAULT_CREDENTIAL_DIR_SUFFIX,
   GH_CREDENTIAL_SUBDIR,
   GH_HOSTS_FILE,
+  selectFirstProviderToken,
 } from "../lib/credential_preflight.ts";
 import {
   asUntrustedUser,
@@ -124,6 +129,28 @@ const APP_KEY = "synthetic-5849-app-signing-key";
 
 /** The marker the THREAT-MODEL rows carry when the exposure is measured. */
 const MEASURED_MARKER = "measured readable (#5849)";
+
+/** The marker R9 carries once the production plan stops mounting the pool. */
+const UNSELECTED_NOT_MOUNTED_MARKER =
+  "unselected pool files not mounted (#5973)";
+
+/** Text of every regular file at or under the given mount sources. */
+async function readMountedFiles(sources: string[]): Promise<string[]> {
+  const texts: string[] = [];
+  const visit = async (path: string): Promise<void> => {
+    const stat = await Deno.lstat(path).catch(() => undefined);
+    if (!stat) return;
+    if (stat.isFile) {
+      texts.push(await Deno.readTextFile(path));
+    } else if (stat.isDirectory) {
+      for await (const entry of Deno.readDir(path)) {
+        await visit(`${path}/${entry.name}`);
+      }
+    }
+  };
+  for (const source of sources) await visit(source);
+  return texts;
+}
 
 const covers = (source: string, file: string) =>
   file === source || file.startsWith(source + "/");
@@ -291,59 +318,103 @@ Deno.test("Issue #5849: the threat model records what the coding agent identity 
   const fixture = await buildFixture();
   try {
     const credentialsDir = `${fixture.home}/${DEFAULT_CREDENTIAL_DIR_SUFFIX}`;
-    const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
-    const hostMounts = plan.mounts.filter((mount) => !mount.volume);
+    // R9 is driven through the production entry point (Issue #5973): the
+    // launch-plan command selects one token on the host and stages only that
+    // file, so the plan it returns is what the container is given.
+    const configFile = `${fixture.root}/config-5973.json`;
+    await Deno.writeTextFile(configFile, "{}");
+    const environment: Record<string, string> = {
+      HOME: fixture.home,
+      VIBE_CREDENTIAL_DIR: credentialsDir,
+      CONFIG_PATH: configFile,
+      WORK_DIR: `${fixture.root}/work`,
+    };
+    const launchPlan = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "vibe-5849-tripwire",
+      {
+        env: (name) => environment[name],
+        probe: (candidate) =>
+          Promise.resolve({
+            available: true,
+            path: `/usr/bin/${candidate.executable}`,
+          }),
+        selectProviderToken: selectFirstProviderToken,
+      },
+    );
+    try {
+      const hostMounts = launchPlan.mounts.filter((mount) => !mount.volume);
+      const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
+      const ghHostMounts = plan.mounts.filter((mount) => !mount.volume);
 
-    // The container runs everything, worker and coding agent, as the manifest
-    // user (the agent is spawned without a uid change; only repository
-    // commands use `asUntrustedUser`). Anything under a mount the plan gives
-    // the container is therefore within the coding agent's reach. Mounting
-    // only the selected token's file would flip this to false.
-    const providerPoolReadable = hostMounts.some((mount) =>
-      covers(mount.source, fixture.unselectedFile)
-    );
-    // The permitted operation (model calls) keeps its credential.
-    assert(
-      hostMounts.some((mount) => covers(mount.source, fixture.selectedFile)),
-      "the launch plan must mount the selected provider token",
-    );
+      // The container runs everything, worker and coding agent, as the
+      // manifest user (the agent is spawned without a uid change; only
+      // repository commands use `asUntrustedUser`). Anything under a mount
+      // the plan gives the container is therefore within the coding agent's
+      // reach. Since #5973 the launch-plan command mounts only the selected
+      // token's file, so the unselected token is not under any mount; the
+      // selected token still is (R9 stays open).
+      // The worker checkout is mounted too (and holds this very file), so
+      // only the credential mounts are read.
+      const mountedContents = await readMountedFiles(
+        hostMounts
+          .filter((mount) => mount.target.includes("/.vibe-coder/credentials/"))
+          .map((mount) => mount.source),
+      );
+      const providerPoolReadable = mountedContents.some((text) =>
+        text.includes(UNSELECTED)
+      );
+      // The permitted operation (model calls) keeps its credential.
+      assert(
+        mountedContents.some((text) => text.includes(SELECTED)),
+        "the launch plan must mount the selected provider token",
+      );
 
-    const ghMountedReadable = hostMounts.some((mount) =>
-      covers(mount.source, fixture.mountedHosts)
-    );
-    // The production launch plan mounts a source covering the gh credential
-    // directory. That mount is what #5879 or a broker would remove.
-    const ghReadable = ghMountedReadable;
+      const ghReadable = ghHostMounts.some((mount) =>
+        covers(mount.source, fixture.mountedHosts)
+      );
 
-    const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
-    const lines = section(threatModel, "Residual risks").split("\n");
-    const r9 = lines.find((line) => line.includes("**R9**")) ?? "";
-    const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
-    assert(r9.length > 0, "the threat model must carry R9");
-    assert(r11.length > 0, "the threat model must carry R11");
+      const threatModel = await readRepoDoc("docs/THREAT-MODEL.md");
+      const lines = section(threatModel, "Residual risks").split("\n");
+      const r9 = lines.find((line) => line.includes("**R9**")) ?? "";
+      const r11 = lines.find((line) => line.includes("**R11**")) ?? "";
+      assert(r9.length > 0, "the threat model must carry R9");
+      assert(r11.length > 0, "the threat model must carry R11");
 
-    assertEquals(
-      r9.includes(MEASURED_MARKER),
-      providerPoolReadable,
-      providerPoolReadable
-        ? "the production launch plan mounts the unselected synthetic " +
-          `provider token but R9 does not record \`${MEASURED_MARKER}\`; ` +
-          "update the R9 row to match the measurement"
-        : "the production launch plan no longer mounts the unselected " +
-          "synthetic provider token, so R9 must stop recording it as " +
-          "readable and record the new evidence",
-    );
-    assertEquals(
-      r11.includes(MEASURED_MARKER),
-      ghReadable,
-      ghReadable
-        ? "the production launch plan mounts the broad synthetic gh " +
-          `credential but R11 does not record \`${MEASURED_MARKER}\`; ` +
-          "update the R11 row to match the measurement"
-        : "the production launch plan no longer mounts the broad synthetic " +
-          "gh credential, so R11 must stop recording it as readable and " +
-          "record the new evidence",
-    );
+      assertEquals(
+        r9.includes(MEASURED_MARKER),
+        providerPoolReadable,
+        providerPoolReadable
+          ? "the production launch plan mounts the unselected synthetic " +
+            `provider token but R9 does not record \`${MEASURED_MARKER}\`; ` +
+            "update the R9 row to match the measurement"
+          : "the production launch plan no longer mounts the unselected " +
+            "synthetic provider token, so R9 must stop recording it as " +
+            "readable and record the new evidence",
+      );
+      assertEquals(
+        r9.includes(UNSELECTED_NOT_MOUNTED_MARKER),
+        !providerPoolReadable,
+        `R9 must record \`${UNSELECTED_NOT_MOUNTED_MARKER}\` exactly when ` +
+          "the production launch plan does not mount the unselected token",
+      );
+      assertEquals(
+        r11.includes(MEASURED_MARKER),
+        ghReadable,
+        ghReadable
+          ? "the production launch plan mounts the broad synthetic gh " +
+            `credential but R11 does not record \`${MEASURED_MARKER}\`; ` +
+            "update the R11 row to match the measurement"
+          : "the production launch plan no longer mounts the broad synthetic " +
+            "gh credential, so R11 must stop recording it as readable and " +
+            "record the new evidence",
+      );
+    } finally {
+      await Deno.remove(
+        `${fixture.home}/.vibe-coder/run-credentials/vibe-5849-tripwire`,
+        { recursive: true },
+      ).catch(() => {});
+    }
   } finally {
     await Deno.remove(fixture.root, { recursive: true });
   }

@@ -102,7 +102,28 @@ Deno.test("review launch plan installs Claude and Codex without mounting worker 
       review.image !== worker.image,
       "a Claude-only cache must not satisfy a review image",
     );
-    assertEquals(review.mounts, worker.mounts);
+    // The staged Claude source is per container name (Issue #5973), so the
+    // sources are compared for every other mount.
+    assertEquals(
+      review.mounts.map((m) => ({
+        target: m.target,
+        readOnly: m.readOnly,
+        volume: m.volume,
+      })),
+      worker.mounts.map((m) => ({
+        target: m.target,
+        readOnly: m.readOnly,
+        volume: m.volume,
+      })),
+    );
+    assertEquals(
+      review.mounts.filter((m) => !m.target.endsWith("/claude")).map((m) =>
+        m.source
+      ),
+      worker.mounts.filter((m) => !m.target.endsWith("/claude")).map((m) =>
+        m.source
+      ),
+    );
     assert(!review.mounts.some((m) => m.source.endsWith("/codex")));
     const allowedHosts = review.proxyRunArgs
       .filter((arg) => arg.startsWith("VIBE_EGRESS_ALLOW_HOSTS="))

@@ -1148,8 +1148,10 @@ export async function createProductionRunCoreDeps(
     );
     if (token === null) {
       logger.info(
-        `[provider-fallback] every Claude credential is exhausted on its ` +
-          `five-hour window or weekly limit (Issue #2637)`,
+        `[provider-fallback] no other Claude credential with budget is ` +
+          `available to this launch — the container holds only the token ` +
+          `the host launcher selected, and the launcher selects again from ` +
+          `the pool at the next launch (Issues #2637, #5973)`,
       );
       return null;
     }

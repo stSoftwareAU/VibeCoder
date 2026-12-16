@@ -422,6 +422,13 @@ on_exit() {
   if [[ -n "${PLAN_FILE}" ]]; then
     rm -f "${PLAN_FILE}" "${PLAN_FILE}.Containerfile"
   fi
+  # Removes only this launcher's own staged provider token (the container name
+  # is vibe-coder-$$), never another concurrent launch's (Issue #5973).
+  if [[ -n "${CREDENTIAL_STAGE_DIR:-}" && -n "${CONTAINER_NAME:-}" &&
+    "${CONTAINER_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
+    "${CONTAINER_NAME}" != "." && "${CONTAINER_NAME}" != ".." ]]; then
+    rm -rf "${CREDENTIAL_STAGE_DIR:?}/${CONTAINER_NAME:?}" || true
+  fi
   if [[ -n "${WEDGE_MARKER}" ]]; then
     rm -f "${WEDGE_MARKER}"
   fi
@@ -784,16 +791,18 @@ rm -f "${release_notice_err}"
 # console secret redaction (Issue #3661) would mangle a mount value that
 # looks like a credential; --allow-write is scoped to that file plus the
 # read-only config staging directory the plan mounts (Apple container cannot
-# mount a single file, so the command stages a copy there).
+# mount a single file, so the command stages a copy there) plus the credential
+# staging directory, where it stages the selected provider token (Issue #5973).
 PLAN_FILE="$(mktemp "${TMPDIR:-/tmp}/vibe-launch-plan.XXXXXX")"
 CONFIG_STAGE_DIR="${HOME}/.vibe-coder/run-config"
+CREDENTIAL_STAGE_DIR="${HOME}/.vibe-coder/run-credentials"
 # --allow-sys=hostname: the plan resolves the host identity it passes into
 # the container as VIBE_HOST_ID (fleet telemetry). Without it Deno.hostname()
 # throws and heartbeats silently report the ephemeral container name.
 if ! "${DENO_CMD}" run \
   --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
   --allow-env --allow-read --allow-run --allow-sys=hostname,systemMemoryInfo \
-  --allow-write="${PLAN_FILE},${PLAN_FILE}.Containerfile,${CONFIG_STAGE_DIR}" \
+  --allow-write="${PLAN_FILE},${PLAN_FILE}.Containerfile,${CONFIG_STAGE_DIR},${CREDENTIAL_STAGE_DIR}" \
   "${BASE_DIR}/worker/deno/mod.ts" container-launch-plan \
   --base-dir "${BASE_DIR}" \
   --container-name "${CONTAINER_NAME}" \
