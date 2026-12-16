@@ -480,7 +480,7 @@ if [[ -d "${CRED_ROOT}" ]]; then
     CRED_ROOT_GROUP_X="${CRED_ROOT_PERM:6:1}"
     CRED_ROOT_OTHER_X="${CRED_ROOT_PERM:9:1}"
     if [[ "${CRED_ROOT_GROUP_X}" == [xst] || "${CRED_ROOT_OTHER_X}" == [xst] ]]; then
-      echo "Warning: [SECURITY] [CREDENTIAL_ROOT_SHARED] ${CRED_ROOT} is mode ${CRED_ROOT_PERM}: the agent account can reach the worker's credential mounts beneath it; rebuild the image so it is 0700 (Issue #5879)" >&2
+      echo "Warning: [SECURITY] [CREDENTIAL_ROOT_SHARED] ${CRED_ROOT} is mode ${CRED_ROOT_PERM}, not owner-only, so the agent account may reach the worker's credential mounts beneath it; rebuild the image so it is 0700 (Issue #5879)" >&2
     fi
   fi
 fi
