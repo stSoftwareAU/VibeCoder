@@ -81,7 +81,7 @@ async function runPhase(
       author: "owner",
       labels: ["work-on"],
       assignees: ["stservice"],
-      milestone: milestone ?? null,
+      milestone: milestone || null,
     },
   ]);
   const gh = routingFakeGh(store, hooks);
@@ -203,5 +203,36 @@ Deno.test("milestone intake - a failed milestone removal fails the run, keeps th
   assertStringIncludes(run.result.reason, "HTTP 502");
   assertEquals(run.issue.milestone, MILESTONE);
   assertEquals(run.issue.assignees, []);
+  assertEquals(run.issue.comments, []);
+});
+
+Deno.test("milestone intake - a comment failure after the removal fails the run loudly; the issue is already out of the milestone", async () => {
+  const run = await runPhase(EVIDENCE_BODY, MILESTONE, {
+    failWhen: (args) =>
+      args[0] === "issue" && args[1] === "comment"
+        ? new Error("gh: HTTP 502")
+        : undefined,
+  });
+  assertEquals(run.result.status, "failure");
+  if (run.result.status !== "failure") return;
+  assert(
+    run.result.reason.startsWith("mixed_verification_rejected"),
+    `reason was: ${run.result.reason}`,
+  );
+  assertStringIncludes(run.result.reason, "HTTP 502");
+  assertEquals(run.issue.milestone, null);
+  assertEquals(run.issue.assignees, []);
+  assertEquals(run.issue.comments, []);
+  assertEquals(
+    await listOpenMilestoneIssueNumbers(REPO, MILESTONE, run.gh.ghCommandFn),
+    [],
+  );
+});
+
+Deno.test("milestone intake - an empty-string milestone title is treated as no milestone", async () => {
+  const run = await runPhase(EVIDENCE_BODY, "");
+  assertEquals(run.result, { status: "continue" });
+  assertEquals(run.issue.milestone, null);
+  assertEquals(run.issue.assignees, ["stservice"]);
   assertEquals(run.issue.comments, []);
 });

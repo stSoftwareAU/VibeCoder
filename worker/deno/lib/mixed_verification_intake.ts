@@ -11,7 +11,9 @@
  * `deployment_prerequisites.ts`), and releases the claim so the next cycle
  * implements the now code-only issue.
  *
- * Pure-code and pure-evidence issues are never split. A criterion phrased as a
+ * Pure-code and pure-evidence issues are never split. A pure post-release
+ * evidence issue that sits in a milestone is instead removed from it (outcome
+ * `detached`), so the milestone can roll up without it. A criterion phrased as a
  * precondition (`before activating`, `prior to switching on`, `until the owner
  * approves`, `unless`) or as an enablement gate (`stays disabled`, `disabled by
  * default`) gates a consequential step, so it stays in the code issue whatever
@@ -530,10 +532,11 @@ async function admitOrCheckSplit(
  *
  * A body that is pure post-release evidence and sits in a milestone is removed
  * from that milestone, because a milestone must not hold verification that
- * waits on its own rollup; a failed removal rejects the issue.
+ * waits on its own rollup; a failure of the removal or of its comment rejects
+ * the issue.
  *
  * @param input - The issue being admitted.
- * @param deps - The filing and editing effects.
+ * @param deps - The filing, editing and milestone removal effects.
  */
 export async function runMixedVerificationIntake(
   input: MixedVerificationIntakeInput,
