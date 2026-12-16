@@ -1399,6 +1399,7 @@ Deno.test("run_core - a spent held credential with another host pool token in bu
     },
     selectPreferredCredential: () => Promise.resolve(null),
     relaunchForPreferredCredential: () => Promise.resolve("provider-2"),
+    heldPreferredCredentialLabel: () => "provider",
     runCycleCallback: (cycle) => {
       endReasons.push(cycle.endReason);
       return Promise.resolve();
@@ -1418,6 +1419,13 @@ Deno.test("run_core - a spent held credential with another host pool token in bu
     );
     assertEquals(runProviderOverrideId(), undefined);
     assertEquals(result.quotaPaused, true);
+    // The spent label and its reset go to the host, which leaves it out of
+    // the next launch's selection (Issue #5973).
+    assertEquals(result.spentCredential?.label, "provider");
+    assert(
+      (result.spentCredential?.resetEpochMs ?? 0) > 0,
+      "the spent credential carries when it reopens",
+    );
     assert(endReasons.includes("quota_paused"), endReasons.join(","));
     assert(
       logs.some((l) =>

@@ -2673,6 +2673,10 @@ export async function createProductionRunCoreDeps(
     selectPreferredCredential: ({ excludeHeld }) =>
       selectPreferredClaudeCredential(excludeHeld),
     relaunchForPreferredCredential: relaunchForPreferredClaudeCredential,
+    heldPreferredCredentialLabel: () =>
+      providerFallback.preferred === CLAUDE_PROVIDER_ID
+        ? heldProviderCredentialLabel(CLAUDE_PROVIDER_ID)
+        : undefined,
     async tryModelAdaptation() {
       const provider = activeAgentProvider({ env });
       const failedModel = provider.resolveModel("health", env);

@@ -450,6 +450,12 @@ export interface RunCoreResult {
    */
   quotaResetEpochMs?: number;
   /**
+   * Issue #5973: the pool credential the run held and found spent, when it
+   * ended so the host launcher selects another, with when its window reopens
+   * in epoch milliseconds. Only set alongside `quotaPaused`.
+   */
+  spentCredential?: { label: string; resetEpochMs: number };
+  /**
    * Issue #3179: the container's root filesystem (its scratch or a state
    * volume) stopped being writable, so the run ended at the top of the cycle
    * for the launcher to start a fresh container. A host fault — never an
@@ -710,6 +716,13 @@ export interface RunCoreDeps {
    * probe runs as before.
    */
   relaunchForPreferredCredential?: () => Promise<string | null>;
+  /**
+   * The label of the preferred provider's pool credential this container
+   * holds (Issue #5973). Read when the run ends to relaunch, so the quota
+   * pause names the spent label and the host leaves it out of its next
+   * selection. Absent or undefined names nothing.
+   */
+  heldPreferredCredentialLabel?: () => string | undefined;
   /**
    * How a candidate fallback provider is billed (Issue #1923).
    *
@@ -6357,6 +6370,8 @@ export async function runCoreLoop(
   let quotaPaused = false;
   /** Issue #5973: the run ended so the launcher can select another token. */
   let relaunchedForCredential = false;
+  /** Issue #5973: the held credential that run found spent, for the host. */
+  let spentCredential: { label: string; resetEpochMs: number } | undefined;
   /** Reset the quota pause was waiting on, in Unix seconds (Issue #342). */
   let quotaResetEpochSeconds = 0;
   /** Set when the root filesystem stopped being writable (Issue #3179). */
@@ -6554,6 +6569,7 @@ export async function runCoreLoop(
       ...(quotaPaused && quotaResetEpochSeconds > 0
         ? { quotaResetEpochMs: quotaResetEpochSeconds * 1000 }
         : {}),
+      ...(quotaPaused && spentCredential ? { spentCredential } : {}),
       ...(rootFilesystemFault ? { rootFilesystemFault } : {}),
       lastHealthCheckPassed,
     };
@@ -7158,6 +7174,14 @@ export async function runCoreLoop(
                 );
                 quotaPaused = true;
                 relaunchedForCredential = true;
+                const spentLabel = deps.heldPreferredCredentialLabel?.();
+                if (spentLabel) {
+                  spentCredential = {
+                    label: spentLabel,
+                    resetEpochMs: deps.now() +
+                      claudeHealth.value.pauseSeconds * 1000,
+                  };
+                }
                 await fireCycleCallback("quota_paused", true);
                 break;
               }

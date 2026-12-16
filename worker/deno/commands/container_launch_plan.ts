@@ -58,11 +58,15 @@ import {
   resolveAgentProvider,
   reviewImageAgentProviders,
 } from "../lib/agent_provider.ts";
-import { createClaudeCredentialPool } from "../lib/claude_credential_pool.ts";
+import {
+  createClaudeCredentialPool,
+  exhaustedWindowFor,
+} from "../lib/claude_credential_pool.ts";
 import type { ClaudePoolState } from "../lib/claude_pool_state.ts";
 import type { ProviderTokenSelector } from "../lib/credential_preflight.ts";
 import {
   providerCredentialStageRoot,
+  readHostSpentCredential,
   removeStagedProviderCredentials,
   stageSelectedProviderCredentials,
 } from "../lib/provider_credential_stage.ts";
@@ -435,6 +439,22 @@ export async function buildLaunchPlanForCommand(
     env,
     log: (message) => console.error(`container-launch-plan: ${message}`),
   });
+  const stageRoot = providerCredentialStageRoot(hostPaths.homeDir);
+  // The last run's usage-limit signal lives in the work volume, which the
+  // host cannot read, so the restart-backoff recorded the label it ended on
+  // as spent. Recorded in the pool before ranking, that label is left out of
+  // this selection while another candidate exists, even when every budget
+  // probe fails (Issues #2002, #5973).
+  const spent = await readHostSpentCredential(stageRoot, now());
+  if (spent !== null) {
+    hostClaudePool.recordExhaustion(spent.label, [
+      exhaustedWindowFor(spent.resetEpochMs, now()),
+    ]);
+    console.error(
+      `container-launch-plan: the last run found ${spent.label} spent — ` +
+        `leaving it out of this selection (Issue #5973)`,
+    );
+  }
   const selectToken = options.selectProviderToken ??
     hostClaudePool.selectToken;
   // The container holds one token, so it is told the rest of the pool by
@@ -460,7 +480,6 @@ export async function buildLaunchPlanForCommand(
       tokens: budgets.map((budget) => ({ label: budget.label, budget })),
     };
   };
-  const stageRoot = providerCredentialStageRoot(hostPaths.homeDir);
   try {
     const providerCredentialSources = await stageSelectedProviderCredentials({
       credentialDir: hostPaths.credentialDir,

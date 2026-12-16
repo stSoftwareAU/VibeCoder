@@ -249,3 +249,81 @@ export async function stageSelectedProviderCredentials(options: {
   }
   return staged;
 }
+
+/**
+ * The host-only record of the Claude pool label the last run found spent
+ * (Issue #5973). It lives in the staging root, never in a per-container
+ * directory, so no container mounts it. Its name starts with a dot, which no
+ * container name accepted by {@link providerCredentialStageDir} can.
+ */
+export const HOST_SPENT_CREDENTIAL_FILE = ".claude-spent.json";
+
+/** A pool label the host leaves out of its next selection until it reopens. */
+export interface HostSpentCredential {
+  /** The token's file stem, never its value. */
+  label: string;
+  /** When its spent window reopens, in epoch milliseconds. */
+  resetEpochMs: number;
+}
+
+const HOST_SPENT_LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+
+/**
+ * Record on the host the pool label a run ended on as spent (Issue #5973):
+ * the run's usage-limit signal lives in the work volume, which the host
+ * cannot read, so the host launcher's restart-backoff writes this from the
+ * quota-pause marker and the next launch plan reads it before selecting.
+ */
+export async function recordHostSpentCredential(
+  stageRoot: string,
+  spent: HostSpentCredential,
+): Promise<void> {
+  if (!HOST_SPENT_LABEL_PATTERN.test(spent.label)) {
+    throw new Error(
+      `Refusing to record spent credential label ` +
+        `${JSON.stringify(spent.label)}: not a credential file stem ` +
+        `(Issue #5973).`,
+    );
+  }
+  await makePrivateDir(stageRoot);
+  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
+  await Deno.writeTextFile(
+    path,
+    JSON.stringify({ label: spent.label, resetEpochMs: spent.resetEpochMs }),
+  );
+  if (Deno.build.os !== "windows") await Deno.chmod(path, 0o600);
+}
+
+/**
+ * The spent pool label the host recorded, while its window is still closed
+ * (Issue #5973). Absent, expired or malformed answers null — selection then
+ * runs on the budget probe alone, as before.
+ */
+export async function readHostSpentCredential(
+  stageRoot: string,
+  nowMs: number,
+): Promise<HostSpentCredential | null> {
+  let text: string;
+  try {
+    text = await Deno.readTextFile(
+      `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`,
+    );
+  } catch {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(text) as Partial<HostSpentCredential>;
+    if (
+      typeof parsed.label !== "string" ||
+      !HOST_SPENT_LABEL_PATTERN.test(parsed.label) ||
+      typeof parsed.resetEpochMs !== "number" ||
+      !Number.isFinite(parsed.resetEpochMs) ||
+      parsed.resetEpochMs <= nowMs
+    ) {
+      return null;
+    }
+    return { label: parsed.label, resetEpochMs: parsed.resetEpochMs };
+  } catch {
+    return null;
+  }
+}

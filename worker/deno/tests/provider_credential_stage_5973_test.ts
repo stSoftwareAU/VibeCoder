@@ -21,6 +21,8 @@ import {
 } from "../lib/credential_preflight.ts";
 import {
   providerCredentialStageDir,
+  providerCredentialStageRoot,
+  recordHostSpentCredential,
   removeStagedProviderCredentials,
   stageSelectedProviderCredentials,
 } from "../lib/provider_credential_stage.ts";
@@ -378,6 +380,50 @@ Deno.test("Issue #5973: without an injected selector the launch-plan command sta
   } finally {
     globalThis.fetch = realFetch;
     await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: the launch-plan command leaves out the label the last run found spent when every budget probe fails", async () => {
+  // The last run's usage-limit signal lives in the work volume, which the
+  // host cannot read; the restart-backoff keeps the spent label on the host
+  // and the next plan must not select it again on a failed probe.
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== CLAUDE_BUDGET_PROBE_URL) {
+      throw new Error(`unexpected non-probe fetch: ${url}`);
+    }
+    return Promise.resolve(new Response("down", { status: 503 }));
+  }) as typeof fetch;
+  const stagedToken = async (home: string, credentialDir: string) => {
+    const plan = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "vibe-test-5973-primed",
+      launchEnv(home, credentialDir),
+    );
+    const mount = plan.mounts.find((m) => m.target.endsWith("/claude"))!;
+    return (await names(mount.source)).filter((name) => name.endsWith(".env"));
+  };
+  const control = await makeHome();
+  const primed = await makeHome();
+  try {
+    // Control: with no record, an unmeasured pool stages the first label.
+    assertEquals(
+      await stagedToken(control.home, control.credentialDir),
+      ["provider.env"],
+    );
+    await recordHostSpentCredential(
+      providerCredentialStageRoot(primed.home),
+      { label: "provider", resetEpochMs: Date.now() + 3_600_000 },
+    );
+    assertEquals(
+      await stagedToken(primed.home, primed.credentialDir),
+      ["provider-2.env"],
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+    await Deno.remove(control.home, { recursive: true });
+    await Deno.remove(primed.home, { recursive: true });
   }
 });
 

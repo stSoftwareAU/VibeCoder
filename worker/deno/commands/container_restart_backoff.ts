@@ -62,6 +62,11 @@ import { pathStyleFor } from "../lib/host_path_style.ts";
 import { readConfiguredLogDirSync, resolveLogDir } from "../lib/log_dir.ts";
 import { resolveHostConfigPath } from "../lib/host_config_path.ts";
 import { readHostFailureHook } from "../lib/host_failure_hook.ts";
+import { resolveContainerLaunchHostPaths } from "../lib/container_launch.ts";
+import {
+  providerCredentialStageRoot,
+  recordHostSpentCredential,
+} from "../lib/provider_credential_stage.ts";
 
 function optionalString(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
@@ -191,6 +196,32 @@ export const containerRestartBackoffCommand: Command = {
     const quotaPause = await consumeQuotaPauseMarker(
       optionalString(args["log-dir"]) ?? logDir(),
     );
+    // Issue #5973: a run that ended so the host selects another pool token
+    // named the one it found spent. Its usage-limit signal lives in the work
+    // volume, which the next launch plan cannot read, so the label is kept on
+    // the host, outside every container mount, for that plan's selection.
+    if (quotaPause?.spentCredential) {
+      try {
+        await recordHostSpentCredential(
+          // The launch plan's own home resolution, so both name one root.
+          providerCredentialStageRoot(
+            resolveContainerLaunchHostPaths(
+              Deno.cwd(),
+              (name) => Deno.env.get(name),
+            ).homeDir,
+          ),
+          quotaPause.spentCredential,
+        );
+      } catch (error: unknown) {
+        console.error(
+          `[container-restart] could not record the spent credential ` +
+            `${quotaPause.spentCredential.label} for the next launch ` +
+            `(Issue #5973): ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+        );
+      }
+    }
 
     // Consumed for the same reason (Issue #1072): the launcher declares that
     // it forwarded a termination signal, because the exit status it reports is

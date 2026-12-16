@@ -696,10 +696,22 @@ export function exhaustionFromUsageSignal(
   const resetAt = signal.resetEpochMs ??
     (signal.timestamp + signal.waitSeconds) * 1000;
   if (!Number.isFinite(resetAt) || resetAt <= nowMs) return null;
+  return { label, windows: [exhaustedWindowFor(resetAt, nowMs)] };
+}
+
+/**
+ * The window a spent credential's reset names: a five-hour window cannot
+ * reopen more than five hours away, so a later reset is the weekly one
+ * (Issues #2002, #5973).
+ */
+export function exhaustedWindowFor(
+  resetAt: number,
+  nowMs: number,
+): ClaudeExhaustedWindow {
   const window: ClaudeBudgetWindowName = resetAt - nowMs > FIVE_HOURS_MS
     ? "seven_day"
     : "five_hour";
-  return { label, windows: [{ window, resetAt }] };
+  return { window, resetAt };
 }
 
 /**
