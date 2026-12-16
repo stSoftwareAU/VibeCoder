@@ -29,8 +29,13 @@ parks with its quota status. `run.sh`, `run.ps1`, the review runner and the
 babysitter remove their own container's staged copy on exit, failure and
 cancellation, and warn (naming the path) when they cannot. #5972's unattended
 suite has a relaunch and concurrent-cleanup scenario. R9 stays open, because the
-selected token is still readable inside the container. Two criteria are partial
-(below). Part of #5973.
+selected token is still readable inside the container. A run that ends so the
+host selects another token names its spent label in the quota-pause marker; the
+host restart-backoff keeps it in
+`~/.vibe-coder/run-credentials/.claude-spent.json` (outside every container
+mount), and the next launch plan records it as spent before selecting, so a
+failed budget probe does not re-select it. One criterion is partial (below).
+Part of #5973.
 
 ## Spec
 
@@ -81,8 +86,11 @@ selected token is still readable inside the container. Two criteria are partial
   is merged into this branch.
 - No container was started and no live credential was read. All evidence comes
   from the production launch-plan command and launchers with synthetic tokens.
-- The host selection is not primed with the previous run's usage-limit signal,
-  because that signal lives in the work volume, which the host cannot read.
+- The previous run's usage-limit signal lives in the work volume, which the host
+  cannot read, so the spent label travels through the quota-pause marker in the
+  host-shared log directory. That directory is container-writable, so the
+  marker's label is accepted only as a credential file stem; a forged one can
+  only move one label down the host's ranking, never stage more.
 
 ## Evidence
 
@@ -155,14 +163,16 @@ sequenceDiagram
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: a credential kept under a non-token name is not staged, judged by content`
   — reviewer: met — reason: the reviewer noted that other enabled providers'
   single fallback credentials are still mounted whole (documented in R9)
-- **partial** — Preserve the owner's subscription login model and supported
+- **met** — Preserve the owner's subscription login model and supported
   rotation, fallback, retry and recovery paths — evidence:
+  `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: the launch-plan command leaves out the label the last run found spent when every budget probe fails`,
+  `worker/deno/tests/host_spent_credential_5973_test.ts::Issue #5973: the restart-backoff keeps the spent label a quota pause names on the host, outside every container's staged directory`,
   `worker/deno/tests/run_core_test.ts::run_core - a spent held credential with another host pool token in budget ends the launch as a quota pause, not a fallback (Issue #5973)`,
   `worker/deno/tests/review_fleet_prs_runner_test.ts::run.sh relaunches a round at most once, and fails one that asks again (Issue #5973)`,
   `worker/deno/tests/claude_relaunch_production_wiring_5973_test.ts::Issue #5973: the production run-core deps relaunch for another host pool label with budget, and not when every other label is spent`
-  — reviewer: partial — reason: the host selection is not primed with the last
-  run's usage-limit signal (it lives in the work volume), so when the budget
-  probe fails a token the last run found spent can be selected again
+  — reviewer: met — reason: the reviewer noted no test drives the
+  `run_worker.ts` step that copies `spentCredential` into the marker, though
+  both sides of it are tested
 - **met** — Keep provider selection with trusted orchestration — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: without an injected selector the launch-plan command stages the pool token the budget probe ranks first`
   — reviewer: met
@@ -322,6 +332,13 @@ sequenceDiagram
   `observedAtMs`, `relaunchLabelWithBudget`, a pool over a staged one-token
   directory with and without state, a failing injected read, and the
   review-round command's exit 79 then fallback with `--relaunched`.
+- Added `worker/deno/tests/host_spent_credential_5973_test.ts` (2 tests): the
+  restart-backoff command writes the host record from a marker naming a spent
+  label (control: a marker naming none writes nothing), and an unsafe label in
+  the marker is dropped. Added to `provider_credential_stage_5973_test.ts` a
+  plan whose every budget probe fails: with the record it stages `provider-2`,
+  without it (control) `provider`. `run_core_test.ts`'s relaunch test now
+  asserts the result's `spentCredential`.
 - Added `worker/deno/tests/claude_relaunch_production_wiring_5973_test.ts` (2
   tests): `createProductionRunCoreDeps` and `createReviewRoundDeps` over a
   synthetic staged pool name `provider-2`, with spent and already-tried controls
@@ -375,6 +392,14 @@ sequenceDiagram
   `container_launch_plan_command_test.ts` (47 passed). `bash -n` and
   `shellcheck` are clean on both shell scripts, and `run.ps1` parses with 0
   errors.
-- `./quality.sh < /dev/null` passed on `11b3c21a7`, the head after the last code
-  change (every stage PASSED, including deno tests, semgrep, gitleaks and
-  markdownlint; config integration and checkov SKIPPED by the gate itself).
+- After the spent-label change, with stdin from `/dev/null`:
+  `host_spent_credential_5973_test.ts`, `provider_credential_stage_5973_test.ts`
+  and `quota_pause_test.ts` (22 passed); the #5973 filters of `run_core_test.ts`
+  and `claude_relaunch_production_wiring_5973_test.ts` (4 passed);
+  `container_restart_backoff_test.ts`, `claude_credential_pool_test.ts` and
+  `container_launch_plan_command_test.ts` (127 passed). The worker re-runs the
+  quality gate over this head.
+- `./quality.sh < /dev/null` passed on `11b3c21a7`, the head before the
+  spent-label change (every stage PASSED, including deno tests, semgrep,
+  gitleaks and markdownlint; config integration and checkov SKIPPED by the gate
+  itself).
