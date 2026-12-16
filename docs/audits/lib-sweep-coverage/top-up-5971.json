@@ -1,0 +1,12 @@
+{
+  "issue": 5971,
+  "chunk": "top-up-5971",
+  "title": "top-up: mixed_verification_intake",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5971",
+  "definition": "Intake module mixed_verification_intake.ts",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/mixed_verification_intake.ts"
+  ],
+  "sweptAt": "9437d101e5c02247ac1aa8abd4c8be35ff5387e2"
+}

@@ -433,6 +433,20 @@ export const AGENT_GH_TOKEN_MINT_FAILED_RE = new RegExp(
 );
 
 /**
+ * The worker-written head of the reason the clarity phase returns when mixed
+ * verification intake rejects an issue (Issue #5971). The cause quotes text
+ * the worker did not write (an issue's criterion text, a `gh` error such as
+ * `rate limit` or `timed out`), so it is matched with `startsWith` ahead of
+ * the free-text rules. It is an `internal_error`, as it was before the marker:
+ * the claim is released and the issue is neither blamed nor retried in-run.
+ * Deliberately NOT registered in {@link WORKER_GATE_MARKERS}: that registry
+ * maps a marker to its own agent-outcome category, and this refusal is not an
+ * agent outcome.
+ */
+export const MIXED_VERIFICATION_REJECTED_MARKER =
+  "mixed_verification_rejected:";
+
+/**
  * The worker-written head of a posted failure record: the `## …` heading line
  * followed by the `**Category:** \`…\`` line `markIssueAsFailedOnce` writes
  * straight after it. Anchored to the start of the
@@ -542,6 +556,12 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
   // a timeout or rate limit the quoted git text happens to mention.
   if (failureMessage.startsWith(PRE_PUSH_LOOKUP_FAILED_MARKER)) {
     return "push_failure";
+  }
+
+  // Mixed verification intake rejected the issue (Issue #5971): the quoted
+  // cause (criterion text, a gh error) must not select a rate limit or timeout.
+  if (failureMessage.startsWith(MIXED_VERIFICATION_REJECTED_MARKER)) {
+    return "internal_error";
   }
 
   // The worker could not mint the agent's GitHub tokens: a worker-side fault

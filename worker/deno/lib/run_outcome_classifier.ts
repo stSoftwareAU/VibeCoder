@@ -39,6 +39,7 @@ import {
   type FailureCategory,
   isOutOfCreditMessage,
   isWorkerGateCategory,
+  MIXED_VERIFICATION_REJECTED_MARKER,
 } from "./failure_diagnosis.ts";
 import { isSecondaryRateLimitMessage } from "./secondary_rate_limit.ts";
 
@@ -524,6 +525,23 @@ export function classifyRunFailure(
         "The worker could not mint the agent's per-run GitHub App token, so " +
         "the agent never started (Issue #5879) — a host credential or GitHub " +
         "fault, not the issue's.",
+    };
+  }
+
+  // Mixed verification intake refused to split or admit the issue (Issue
+  // #5971). The worker wrote the marker but the cause quotes text it did not
+  // write (criterion text, gh errors), so no message rule below may read it.
+  if (
+    category === "internal_error" &&
+    (failureMessage ?? "").startsWith(MIXED_VERIFICATION_REJECTED_MARKER)
+  ) {
+    return {
+      fixability: "code_fixable",
+      failureClass: "worker-crash",
+      rationale:
+        "Mixed verification intake refused to split or admit the issue " +
+        "(Issue #5971) — a worker-side refusal whose quoted cause must not " +
+        "pick a class.",
     };
   }
 

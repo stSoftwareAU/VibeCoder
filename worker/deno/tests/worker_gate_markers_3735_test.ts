@@ -426,6 +426,52 @@ Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is retried in-proc
   );
 });
 
+const { MIXED_VERIFICATION_REJECTED_MARKER } = failureDiagnosis;
+
+Deno.test("MIXED_VERIFICATION_REJECTED_MARKER - a rejected intake is internal_error, not the category its quoted cause names (Issue #5971)", () => {
+  // Deliberately not registered: it is not an agent outcome.
+  assertEquals(workerGateCategoryOf(MIXED_VERIFICATION_REJECTED_MARKER), null);
+  for (const quote of QUOTES_UNDER_TEST) {
+    const reason = `${MIXED_VERIFICATION_REJECTED_MARKER} ${quote}`;
+    assertEquals(detectFailureCategory(reason), "internal_error", quote);
+  }
+  // The quoted rate limit and timeout do not steer the run classification.
+  for (const quote of [RATE_LIMIT_QUOTE, TIMEOUT_QUOTE]) {
+    const reason = `${MIXED_VERIFICATION_REJECTED_MARKER} ${quote}`;
+    assertEquals(
+      classifyRunFailure("internal_error", reason, true).failureClass,
+      classifyRunFailure("internal_error", "x", true).failureClass,
+      quote,
+    );
+  }
+  // Quoted text that the message rules would otherwise read as a disk-full or
+  // secondary rate limit still classifies as a worker-side refusal.
+  const ENOSPC_QUOTE =
+    'reused evidence successor #9 lacks "disk full: ENOSPC no space left on device"';
+  const SECONDARY_QUOTE =
+    'gh said "You have exceeded a secondary rate limit" for successor #9';
+  for (const quote of [ENOSPC_QUOTE, SECONDARY_QUOTE]) {
+    assertEquals(
+      classifyRunFailure(
+        "internal_error",
+        `${MIXED_VERIFICATION_REJECTED_MARKER} ${quote}`,
+        true,
+      ).failureClass,
+      "worker-crash",
+      quote,
+    );
+  }
+  // Control: without the marker the same text is read by the message rules.
+  assertEquals(
+    classifyRunFailure("internal_error", ENOSPC_QUOTE, true).failureClass,
+    "disk-full",
+  );
+  // Control: the same quotation without the worker-written marker is read by
+  // the free-text rules.
+  assertEquals(detectFailureCategory(RATE_LIMIT_QUOTE), "rate_limit");
+  assertEquals(detectFailureCategory(TIMEOUT_QUOTE), "timeout");
+});
+
 Deno.test("WORKER_GATE_MARKERS - markers and categories are distinct, and no marker is a prefix of another (Issue #3735)", () => {
   const markers = WORKER_GATE_MARKERS.map((entry) => entry.marker);
   const categories = WORKER_GATE_MARKERS.map((entry) => entry.category);

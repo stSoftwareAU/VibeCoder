@@ -96,16 +96,16 @@ const DEFINITION_OF_DONE_HEADING_RE =
   /^\s{0,3}#{1,6}\s+definition\s+of\s+done\s*(?::\s*)?$/i;
 
 // Any markdown heading — used as the section boundary.
-const ANY_HEADING_RE = /^\s{0,3}#{1,6}\s+/;
+export const ANY_HEADING_RE = /^\s{0,3}#{1,6}\s+/;
 
 // A top-level markdown list item: "- x", "* x", "1. x", optionally a checkbox.
 // The text is `([^\n]*)` with no `$`, not `(.*)$`: `.` stops at a lone `\r`,
 // and a failing tail split a padded item's spaces between `\s+` and `(.*)` in
 // every possible way — quadratic in the run (Issue #3186).
-const LIST_ITEM_RE = /^\s{0,1}(?:[-*+]|\d+[.)])\s+([^\n]*)/;
+export const LIST_ITEM_RE = /^\s{0,1}(?:[-*+]|\d+[.)])\s+([^\n]*)/;
 
 // The leading checkbox of a task-list item, stripped from the criterion text.
-const CHECKBOX_RE = /^\[[ xX~]?\]\s*/;
+export const CHECKBOX_RE = /^\[[ xX~]?\]\s*/;
 
 /**
  * Extract a section body from a markdown document — by default the
