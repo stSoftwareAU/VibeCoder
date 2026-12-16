@@ -268,6 +268,16 @@ const BLOCKER_KINDS: readonly AdminRepairBlockerKind[] = [
  */
 export const ADMIN_REPAIR_BLOCKER_RECHECK_DAYS = 7;
 
+/** Whether a recorded admin-repair blocker posted at `createdAt` is still inside the recheck window at `nowMs`; an undated or unparseable record is not (Issue #5972 moved this from issue_worker.ts). */
+export function adminRepairBlockerIsCurrent(
+  createdAt: string | undefined,
+  nowMs: number,
+): boolean {
+  const postedAt = Date.parse(createdAt ?? "");
+  if (Number.isNaN(postedAt)) return false;
+  return nowMs - postedAt <= ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 86_400_000;
+}
+
 /** A diagnosed reason the worker cannot apply a finding's setting. */
 export interface AdminRepairBlocker {
   kind: AdminRepairBlockerKind;
