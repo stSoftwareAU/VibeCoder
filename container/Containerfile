@@ -470,7 +470,7 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*; \
     printf 'vibe ALL=(agent) NOPASSWD: ALL\n' > /etc/sudoers.d/vibe-agent; \
     chmod 0440 /etc/sudoers.d/vibe-agent; \
-    visudo --check --file=/etc/sudoers.d/vibe-agent
+    visudo -cf /etc/sudoers.d/vibe-agent
 
 # Issue #5109: the helper repository tests run the emulator through. The smoke
 # proves, on each built architecture, that the agent account can run a
