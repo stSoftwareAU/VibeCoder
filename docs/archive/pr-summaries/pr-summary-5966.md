@@ -37,7 +37,7 @@ jobs ran is handled as before. Closes #5966.
   `config.workDir`), once per repo in `pass`, and threads it to `reason`
   through `fix` and `finishBabysitterRepair` (`jobNeeds` in their deps). With no
   clone it is `null` in both lanes.
-- When `needs:` are known (CI-fix scan with a clone), every need must be a
+- When `needs:` are known (either lane, with a clone), every need must be a
   skipped job of the same run. Without them, only `gate` qualifies, and only
   when its run has other jobs and all of them were skipped. A non-`gate` check
   with no known needs is never dropped.

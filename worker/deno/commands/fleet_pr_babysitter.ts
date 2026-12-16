@@ -1549,7 +1549,8 @@ export async function validateAndCommit(
 /**
  * True when the rollup has a real CI failure, ignoring skipped-run failures
  * (Issue #5966). `jobNeeds` is the `needs:` topology the CI-fix scan reads from
- * the same clone; `null` (no clone) keeps every failure but a lone-`gate` one.
+ * the same clone; `null` (no clone) keeps every failure except a `gate` whose
+ * run has other jobs that were all skipped.
  */
 export function hasRealCiFailure(
   rollup: NonNullable<Pr["statusCheckRollup"]>,
