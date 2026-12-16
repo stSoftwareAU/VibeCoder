@@ -134,6 +134,7 @@ function intakeFake(
     },
     editIssueBody: (body) =>
       client.editIssue(PHASE_REPO, PHASE_ISSUE, { body }),
+    detachFromMilestone: () => Promise.reject(new Error("must not detach")),
   };
   return {
     deps,
@@ -759,6 +760,11 @@ Deno.test("workOnIssueClarityPhase - mixed issue files an unlabelled, unmileston
   );
   assertEquals(run.parent.labels, ["work-on"]);
   assertEquals(run.parent.assignees, []);
+  // No false success: the run exits early rather than succeeding, and neither
+  // the work issue nor the verification issue is closed or commented as done.
+  assertEquals(run.parent.closedAt, null);
+  assertEquals(successor.closedAt, null);
+  assertEquals(run.parent.comments, []);
 });
 
 Deno.test("workOnIssueClarityPhase - pure code issue continues without filing and keeps the claim", async () => {
