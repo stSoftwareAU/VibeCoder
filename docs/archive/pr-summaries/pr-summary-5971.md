@@ -12,7 +12,8 @@ branch and fixes its open review findings:
   worker's own edit no longer escalates the issue to `needs-human`.
 - Approval, authorisation, sign-off and activation criteria are never moved.
 - Intake checks the successor named by an issue that is already split.
-- The mock-interaction test is replaced by an outcome test.
+- Mock-interaction tests are replaced by outcome tests over a stateful fake
+  issue store.
 
 Milestone placement, the #5892 PR-stage path and the PR-gate fixtures remain
 open. Part of #5971.
@@ -127,7 +128,7 @@ Issue numbers cited in the diff:
 - **partial** — At grill/planning, direct work-on/top-priority and retry intake,
   classify acceptance criteria … Reject mixed-form tickets from direct
   implementation until safely split or clarified — evidence:
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue exits early and releases the claim`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue files an unlabelled, unmilestoned successor, splits the parent and releases the claim`,
   `prompts/planning/prompt.md`, `prompts/grill-me/prompt.md` — reviewer: partial
   — reason: there is no "ask only the specific unresolved choice" path. A reused
   successor that lacks a criterion added later is rejected on every cycle until
@@ -135,7 +136,7 @@ Issue numbers cited in the diff:
 - **partial** — A milestone must not contain post-release verification that
   waits on its own rollup. Place evidence successors outside the milestone —
   evidence:
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts::buildProductionIntakeDeps - fileSuccessor files an unlabelled, unmilestoned successor`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue files an unlabelled, unmilestoned successor, splits the parent and releases the claim`,
   `CONSEQUENTIAL_GATE_RE` — reviewer: partial — reason: new successors are filed
   outside milestones with `Requires deployment of #N`, but evidence children
   already inside a milestone are not moved out.
@@ -218,6 +219,15 @@ Issue numbers cited in the diff:
   this diff
   (`worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts`
   drives the real integrity entry point)
+- **violation** — dummy tests and "how" tests are refused; fake the external
+  service, do not assert the request — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts` — reason: fixed in
+  this diff (review 6375268952). The intake and phase tests asserted fake call
+  records (edited bodies, filed drafts, `unassignIssue` calls, `gh issue create`
+  flags). They now read the outcome back from the stateful issue store in
+  `worker/deno/tests/support/routing_fake_gh.ts`: the parent's body and
+  assignees, and the successor's body, labels and milestone. Two wiring tests
+  the phase test now covers were removed.
 - **clean** — named tests exist; no stub of another repository's binary; no
   workflow change; no fixed `/tmp` write; no dummy or "how" tests (the
   `successorReads` mock-interaction assertions were removed); literal expected
@@ -228,7 +238,7 @@ Issue numbers cited in the diff:
 
 ## Test Plan
 
-- `worker/deno/tests/mixed_verification_intake_5971_test.ts` (75 tests):
+- `worker/deno/tests/mixed_verification_intake_5971_test.ts` (73 tests):
   - Classifier fixtures, including the sign-off gate worded without
     before/until/unless and a plain real-account observation control.
   - Round trips through `restoreSplitBody` for LF, CRLF, multi-line,
@@ -237,7 +247,16 @@ Issue numbers cited in the diff:
     marker.
   - A quoted marker restores exactly.
   - Successor verification: genuine, unrelated, read failure, and a plain body
-    that reads nothing.
+    admitted even when no successor can be read.
+  - GitHub is a stateful fake issue store (`routing_fake_gh.ts`, extended with
+    milestones, assignees, `gh` short flags and `storeGitHubClient`, a
+    `GitHubClient` over the same store). Every intake and phase test asserts
+    what the store holds afterwards, never which calls were made.
+  - The three phase tests drive `workOnIssueClarityPhase` with
+    `buildProductionIntakeDeps` over that store. The mixed case reads back an
+    unlabelled, unmilestoned successor, the split parent body and the released
+    claim; the pure-code case keeps the claim; the rejected case leaves the
+    parent unchanged and releases the claim.
   - `readIssueBody` with a missing `body` field.
   - Hostile-input cases for each regex.
 - Edited expectations in that file:
@@ -247,8 +266,17 @@ Issue numbers cited in the diff:
   - The continuation-line absence is checked before the note heading.
   - "A split body is admitted on the next scan" now uses a genuine successor
     body, because an unrelated successor is now rejected.
-  - "Created successor is not re-read" asserted only a fake's call record. It
-    now asserts the `split` outcome and the parent's criteria.
+  - "Created successor is not re-read" asserted only a fake's call record. It is
+    now "a created successor splits the parent even when the successor cannot be
+    read back", and asserts the `split` outcome and the stored parent's
+    criteria.
+  - Review 6375268952: two wiring tests were removed. The `fileSuccessor` test
+    asserted `gh issue create` flags, and the `editIssueBody` test asserted a
+    call record. The mixed phase test reads the same outcomes from the store.
+    Each rewritten test was checked against a broken implementation: a client
+    that accepts the edit but leaves the body, a production edit or claim
+    release removed, and a successor filed with `-l` or `--milestone`. Each
+    fails at least one test.
 - `worker/deno/tests/content_approval_evidence_split_5971_test.ts` (5 tests):
   two unchanged cases (with and without a record block) and three changed cases.
   With the base `candidateApprovalBodies` it gave `0 passed | 5 failed`; at the
@@ -262,6 +290,8 @@ Issue numbers cited in the diff:
   (`rate limit`, `timeout`, `ENOSPC`, secondary rate limit) classify as
   `internal_error` / `worker-crash`. The unmarked `ENOSPC` control stays
   `disk-full`.
+- Review 6375268952 fix: the four #5971 test files plus every suite that uses
+  `routing_fake_gh.ts`: `ok | 287 passed | 0 failed | 1 ignored`.
 - Affected suites at the head (acceptance gate, clarity, content approval,
   content integrity, deployment prerequisites, lib sweep, record block, gate
   markers, run outcome classifier, failure diagnosis):
