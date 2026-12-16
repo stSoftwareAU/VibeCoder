@@ -71,6 +71,12 @@ Splitting is the judgement the whole plan rests on. Over-splitting produces sub-
 </example>
 
 <example>
+<situation>An issue asks for a Rust change to the margin calculator, a PWA panel that shows its result, and the acceptance criterion "observe the margin figure on the live IBKR account after deploy".</situation>
+<action>Draft two coding sub-issues: the Rust calculator change with its tests, then the PWA panel. Draft one separate verification issue with `Requires deployment of: <working title of the Rust sub-issue>` in its body, whose only criterion is the live-account observation. Leave the verification issue out of every milestone, and keep the observation out of both coding sub-issues' acceptance criteria.</action>
+<reason>The live-account reading needs the deployed code and an operator's account, so no coding run can meet it. The coding sub-issues close on the merged change, its tests, CI and review. The verification issue holds until deployment evidence contains the Rust revision, then records the result; it holds no code change, and a failed reading is fixed by a separate, narrowly scoped code issue. The code issue never depends on its own verification issue.</reason>
+</example>
+
+<example>
 <situation>An issue asks for structured JSON logging and for a log-rotation policy. The `gh issue list` output above shows open issue, "Add size-based log rotation", covering the rotation ask.</situation>
 <action>Draft one sub-issue for structured JSON logging. For rotation, reference in the draft's summary and in the logging sub-issue's `## Context` instead of drafting a second sub-issue.</action>
 <reason>An ask already tracked by an open issue is referenced, not recreated — a duplicate sub-issue splits the discussion and gets worked twice.</reason>
@@ -149,6 +155,8 @@ End the draft with a `## Milestones` grouping — one line per group giving the 
 - **options trading: lambdas** — `lambdas/` — "Add the pricing handler"
 - **—** — `pwa/` — "Add the trading screen"
 ```
+
+A verification sub-issue (one that carries `Requires deployment of: <working title>`) never goes in a milestone and is never listed in a group: a milestone must never contain post-release verification that waits on its own rollup.
 
 <examples>
 <example>
