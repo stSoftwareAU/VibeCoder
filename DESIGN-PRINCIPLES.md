@@ -78,6 +78,10 @@ to complete that issue; nothing more from a person is needed or wanted.
   queued until it is done. An issue stuck in that loop is a Vibe Coder defect
   to fix, not an issue to give up on.
 
+### Code and its post-release verification are separate issues
+
+A coding issue must have a merge or closure criterion the Vibe Coder can meet alone: the implementation, automated verification, normal review and CI, and deployable code. Any actual-account, owner or operator, production-read, real-client or other post-release check of that code is a separate linked evidence issue (Issue #5971). It carries `Requires deployment of #N` for the code issue, waits for the deployed code, holds no code change, and sits outside every milestone, because a milestone holding verification that waits on its own rollup could never close. The code issue never depends on its own evidence issue. A failed check is recorded on the evidence issue with its limitations, and a narrowly scoped code issue carries the fix, after which the evidence is taken again. Security, approval and enablement gates are not verification: disabled-by-default wiring merges with synthetic tests, and enablement stays separately gated. Genuine pre-merge security, approval and CI gates still apply. The worker splits a mixed acceptance list at intake, byte-preserving and invertible, and never moves a criterion that is a precondition or concerns approval, authorisation, sign-off, enablement, going live or live trading. The content-approval gate accepts that exact split (and only that) as the approved content, so the worker's own edit does not escalate to `needs-human`. The operator rules are in [projects and dependencies](docs/workflows/projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
+
 ### Fully unattended operation and self-healing
 
 **VibeCoder must run fully automatically on unattended machines and self-heal
@@ -3340,7 +3344,9 @@ A blocked run is now **deferred**:
   block is ignored only while every line inside it matches
   `Depends on [owner/repo]#N` or (Issue #2873) `Deferred until
   YYYY-MM-DDTHH:MM:SSZ` — the line the time-gated deferral below writes — so
-  nothing else can be smuggled past the gate,
+  nothing else can be smuggled past the gate (the one other exemption, Issue
+  #5971, accepts only the exact undone evidence split of the approved body and
+  hides no text),
   and a compromised agent running as the worker's own login gains nothing;
 - the claim is released with the outcome `deferred: depends on owner/repo#N`
   (`deferred: requires deployment of #N` when the run declared a deployment

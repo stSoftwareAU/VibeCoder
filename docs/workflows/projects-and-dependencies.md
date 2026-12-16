@@ -312,6 +312,80 @@ flowchart TD
   style Resume fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
 ```
 
+### 🧪 Verification issues split from coding issues
+
+A coding issue must be closable by the Vibe Coder alone: the implementation,
+automated verification, normal review and CI, and deployable code. Any
+actual-account, owner or operator, production-read, real-client or post-release
+check of that code is a separate linked **evidence issue** (Issue #5971):
+
+- It carries `Requires deployment of #N`, where #N is the coding issue, and
+  holds until successful production deployment evidence contains #N's delivered
+  revision (see deployment prerequisites above).
+- It holds no code change. A failed check is recorded on the evidence issue with
+  its result and limitations; a separate, narrowly scoped code issue carries the
+  fix, and the evidence is then taken again.
+- It sits outside every milestone. A milestone must never contain post-release
+  verification, because that verification waits on its own rollup and the
+  milestone could never close.
+- The code issue never depends on its own evidence issue.
+- Security, approval and enablement gates for consequential live behaviour are
+  not verification. Disabled-by-default wiring merges with synthetic tests, and
+  enablement stays separately gated. Genuine pre-merge security, approval and CI
+  gates still apply.
+
+**Intake split.** The clarity phase splits a mixed issue before it is
+implemented (`worker/deno/lib/mixed_verification_intake.ts`, wired in
+`worker/deno/lib/phases/clarity_assessment_phase.ts`). When an issue's
+acceptance-criteria list (the same list the closure gate reads) mixes code
+criteria with post-release verification criteria, the worker files a
+verification issue, or reuses one with the same title through
+`fileRoutedIssue`. That issue carries no reserved label and no milestone. A
+reused issue is read back first: unless it already carries
+`Requires deployment of #N` for the code issue and every criterion being moved,
+the split is rejected and the code issue is left unchanged. The worker moves
+those criteria into a `## Post-release verification (split out to #M)` section,
+marked not verified, releases the claim, and implements the code-only issue on
+the next cycle. The split is byte-preserving and invertible: the moved list
+items are copied verbatim (original line endings), and the section's marker
+`<!-- vibe-evidence-split successor="#M" at="start:count,..." -->` records each
+moved item's original line position and line count. Machine-owned worker record
+blocks are kept after the section; if a record block is not at the end of the
+body, the split is rejected and the issue is left unchanged. A criterion phrased
+as a precondition (`before`, `prior to`, `until`, `unless`, precondition,
+enablement) or as an enablement gate (`stays disabled`, `disabled by default`),
+or one that concerns approval, authorisation, sign-off, enablement or
+activation, switching or turning on, going live, live trading or live orders, or
+order submission, is a consequential gate and is never moved, whatever it
+verifies.
+
+The content-approval gate accepts the worker's own split. Besides the approved
+body, it also accepts the body with the split undone (`restoreSplitBody`
+in `mixed_verification_intake.ts`, used by `candidateApprovalBodies` in
+`content_approval_tracker.ts`). The exemption is author-blind and scoped to
+the edit, not the editor, and it applies only when re-splitting the restored
+body reproduces the current body byte for byte and the classifier still picks
+exactly the moved items as post-release verification. The next scan or pickup
+therefore does not read the split as an untrusted modification, while any
+other edit (to a kept criterion, to the moved text, or a forged note moving
+a code criterion) is still a content change judged by the existing editor
+check. Because that exact split is accepted whoever made it, intake does not
+simply admit an already-split issue: it reads the successor the marker names
+and admits the issue only when that successor carries `Requires deployment
+of #N` for the issue and every moved criterion (the same check as a reused
+successor). Otherwise the run fails with a `mixed_verification_rejected`
+reason, so a split pointing at a missing or wrong successor never leaves the
+moved criteria owed by nobody. If the classifier changes between the split
+and the check, the restore fails closed to the ordinary editor check.
+
+An issue with no acceptance-criteria list, or whose criteria are all code or all
+verification, is not split. If filing, the reuse check or the body edit fails,
+the run fails with a `mixed_verification_rejected` reason naming the cause, and
+the next claim tries again.
+
+Not yet: #5892 will add the incremental split path for a PR whose mixed
+acceptance was missed at intake; until it lands, no such path exists.
+
 ### 🏷️ Workflow labels
 
 All workflow labels (e.g. `failed-once`, `failed`, `needs-human`,
