@@ -20,6 +20,7 @@
 import type { Result } from "../types.ts";
 import { atomicWrite } from "./file_utils.ts";
 import { stripWorkerRecordBlocks } from "./worker_record_block.ts";
+import { restoreSplitBody } from "./mixed_verification_intake.ts";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -1028,13 +1029,22 @@ export async function reEncodeContentSnapshot(
 
 /**
  * The body forms a stored digest may legitimately have been computed over
- * (Issue #1631): the body as it stands, and the body with the worker's
- * machine-owned record block stripped. Identical when there is no block, in
- * which case only one hash is computed.
+ * (Issue #1631, Issue #5971): the body as it stands, the body with the worker's
+ * machine-owned record block stripped, and the body a mixed-verification split
+ * was made from. The last is the stripped body with the evidence split note
+ * inverted (`restoreSplitBody`); it is offered only when re-splitting it
+ * reproduces the stripped body byte for byte, so the intake's own parent edit
+ * is accepted by content, never by editor, and any other edit is not. Each
+ * form appears once, so identical forms cost one hash.
  */
 function candidateApprovalBodies(body: string): string[] {
   const stripped = stripWorkerRecordBlocks(body);
-  return stripped === body ? [body] : [body, stripped];
+  const candidates = stripped === body ? [body] : [body, stripped];
+  const restored = restoreSplitBody(stripped);
+  if (restored !== null && !candidates.includes(restored)) {
+    candidates.push(restored);
+  }
+  return candidates;
 }
 
 /**

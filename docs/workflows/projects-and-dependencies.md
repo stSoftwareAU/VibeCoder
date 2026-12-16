@@ -345,20 +345,43 @@ reused issue is read back first: unless it already carries
 `Requires deployment of #N` for the code issue and every criterion being moved,
 the split is rejected and the code issue is left unchanged. The worker moves
 those criteria into a `## Post-release verification (split out to #M)` section,
-preserved and marked not verified, releases the claim, and implements the
-code-only issue on the next cycle. A criterion phrased as a precondition
-(`before activating`, `prior to`, `until`, `unless`) or as an enablement gate
-(`stays disabled`, `disabled by default`) is never moved, whatever it verifies.
+marked not verified, releases the claim, and implements the code-only issue on
+the next cycle. The split is byte-preserving and invertible: the moved list
+items are copied verbatim (original line endings), and the section's marker
+`<!-- vibe-evidence-split successor="#M" at="start:count,..." -->` records each
+moved item's original line position and line count. Machine-owned worker record
+blocks are kept after the section; if a record block is not at the end of the
+body, the split is rejected and the issue is left unchanged. A criterion phrased
+as a precondition (`before`, `prior to`, `until`, `unless`, precondition,
+enablement) or as an enablement gate (`stays disabled`, `disabled by default`),
+or one that concerns approval, authorisation, sign-off, enablement or
+activation, switching or turning on, going live, live trading or live orders, or
+order submission, is a consequential gate and is never moved, whatever it
+verifies.
+
+The content-approval gate accepts the worker's own split. Besides the approved
+body, it also accepts the body with the split undone (`restoreSplitBody`
+in `mixed_verification_intake.ts`, used by `candidateApprovalBodies` in
+`content_approval_tracker.ts`). The exemption is author-blind and scoped to
+the edit, not the editor, and it applies only when re-splitting the restored
+body reproduces the current body byte for byte and the classifier still picks
+exactly the moved items as post-release verification. The next scan or pickup
+therefore does not read the split as an untrusted modification, while any
+other edit (to a kept criterion, to the moved text, or a forged note moving
+a code criterion) is still a content change judged by the existing editor
+check. Because that exact split is accepted whoever made it, intake does not
+simply admit an already-split issue: it reads the successor the marker names
+and admits the issue only when that successor carries `Requires deployment
+of #N` for the issue and every moved criterion (the same check as a reused
+successor). Otherwise the run fails with a `mixed_verification_rejected`
+reason, so a split pointing at a missing or wrong successor never leaves the
+moved criteria owed by nobody. If the classifier changes between the split
+and the check, the restore fails closed to the ordinary editor check.
+
 An issue with no acceptance-criteria list, or whose criteria are all code or all
 verification, is not split. If filing, the reuse check or the body edit fails,
 the run fails with a `mixed_verification_rejected` reason naming the cause, and
 the next claim tries again.
-
-Known gap (Part of #5971): the split edit is made by the fleet login outside the
-worker record block. On a `work-on` issue that already has a content-approval
-baseline, the next scan's content-integrity gate therefore treats the edit as an
-untrusted modification and adds `needs-human`; the code-only issue is picked up
-only after a trusted author reviews the edit and removes `needs-human`.
 
 Not yet: #5892 will add the incremental split path for a PR whose mixed
 acceptance was missed at intake; until it lands, no such path exists.

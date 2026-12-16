@@ -27,6 +27,12 @@
  *   three are denials, never a path to processing unapproved content — the
  *   direction the gate already fails in.
  *
+ * Separately, `content_approval_tracker.ts` also accepts the exact undone
+ * evidence split (Issue #5971, see `restoreSplitBody` in
+ * `mixed_verification_intake.ts`). That hides no text: it only re-orders the
+ * approved body's own lines, and is accepted only when it is the deterministic
+ * split of the approved body.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 

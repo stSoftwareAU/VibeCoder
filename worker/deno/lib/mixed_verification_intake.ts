@@ -16,7 +16,17 @@
  * approves`, `unless`) or as an enablement gate (`stays disabled`, `disabled by
  * default`) gates a consequential step, so it stays in the code issue whatever
  * it verifies: the classifier never decides that a gate can wait for
- * deployment.
+ * deployment. A criterion that names approval, authorisation, sign-off,
+ * enabling, activating or live trading is treated as a gate even without
+ * precondition wording, so it fails closed to the code issue.
+ *
+ * The split is byte-preserving and exactly invertible
+ * ({@link restoreSplitBody}), so the content-approval gate can recognise the
+ * edited parent by its content rather than by who made the edit.
+ *
+ * An already-split body is admitted only when the successor it names is real:
+ * intake reads that successor back and applies the same check as for a reused
+ * one, so a hand-applied split with a bogus successor number is rejected.
  *
  * A reused successor is trusted only when its body already carries the
  * parent's `Requires deployment of #N` and every criterion being moved;
@@ -36,6 +46,7 @@ import {
 } from "./acceptance_criteria_gate.ts";
 import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import type { RoutedIssueAction } from "./issue_routing_filing.ts";
+import { stripWorkerRecordBlocks } from "./worker_record_block.ts";
 
 /** How a single acceptance criterion is classified at intake. */
 export type CriterionClass = "executable" | "post_release_evidence";
@@ -77,6 +88,16 @@ const POST_RELEASE_CONTEXT_RE = new RegExp(
 const ACTIVATION_GATE_RE =
   /\b(?:before|prior[ \t]+to|until|unless|pre-?conditions?|enablement)\b|\bstays?[ \t]+disabled\b|\bdisabled[ \t]+by[ \t]+default\b/i;
 
+// A consequential approval or activation gate, whatever its wording (PR #5974
+// review, second finding). "Live trading requires owner sign-off on the real
+// broker account" gates an activation without saying before/until/unless, so
+// the classifier fails closed: a criterion naming approval, authorisation,
+// sign-off, enabling, activating, going live or live order flow is a gate and
+// stays in the code issue. Literal alternations with at most one bounded
+// `[ \t]+` run per alternative, so the pattern is ReDoS safe.
+const CONSEQUENTIAL_GATE_RE =
+  /\b(?:approv(?:al|e|es|ed)|authori[sz](?:ation|e|es|ed)|sign-?off|sign[ \t]+off|signs[ \t]+off|signed[ \t]+off|enabl(?:e|es|ed|ement)|activat(?:e|es|ed|ion)|switch(?:es|ed)?[ \t]+on|turn(?:s|ed)?[ \t]+on|go(?:es)?[ \t]+live|live[ \t]+(?:trading|orders)|order[ \t]+submission)\b/i;
+
 // Automated or hermetic checks. These run in CI and stay executable.
 const AUTOMATED_CHECK_RE =
   /\b(?:automated[ \t]+tests?|unit[ \t]+tests?|regression[ \t]+tests?|hermetic|fixtures?|synthetic|in[ \t]+ci)\b/i;
@@ -86,8 +107,10 @@ const AUTOMATED_CHECK_RE =
  *
  * A criterion is post-release evidence only when it names a verification term
  * AND a post-release or real-world context, AND it is neither a precondition
- * or activation gate nor an automated check. Everything else stays executable, so the rule
- * fails towards keeping work in the code issue.
+ * or activation gate (worded before/until/unless, or naming approval,
+ * authorisation, sign-off, enabling, activating or live trading at all) nor an
+ * automated check. Everything else stays executable, so the rule fails towards
+ * keeping work in the code issue.
  *
  * @param text - One checkbox-stripped criterion, as `extractAcceptanceCriteria` returns it.
  */
@@ -95,6 +118,7 @@ export function classifyCriterion(text: string): CriterionClass {
   const evidence = VERIFICATION_TERM_RE.test(text) &&
     POST_RELEASE_CONTEXT_RE.test(text) &&
     !ACTIVATION_GATE_RE.test(text) &&
+    !CONSEQUENTIAL_GATE_RE.test(text) &&
     !AUTOMATED_CHECK_RE.test(text);
   return evidence ? "post_release_evidence" : "executable";
 }
@@ -203,14 +227,52 @@ function readListItem(
   return { text, end };
 }
 
+/** Split text into lines that keep their terminators (`\n` or `\r\n`). */
+function splitKeepingTerminators(text: string): string[] {
+  return text === "" ? [] : text.split(/(?<=\n)/);
+}
+
+/** A line without its terminator. */
+function lineContent(line: string): string {
+  return line.replace(/\r?\n$/, "");
+}
+
+/** The prose sentence that follows the marker in the split note. */
+function splitNoteProse(successorNumber: number): string {
+  return `These criteria verify the deployed code and moved to #${successorNumber}, which waits for this issue's deployment. They are not this issue's merge or closure criteria, and none of them is verified yet.`;
+}
+
+/**
+ * The exact head of the split note, up to and including the blank line that
+ * precedes the moved criteria. `at` is `S1:C1,S2:C2`: the 0-based original line
+ * index each moved group started at and its line count.
+ */
+function splitNoteHead(successorNumber: number, at: string): string {
+  return `## Post-release verification (split out to #${successorNumber})\n\n` +
+    `<!-- vibe-evidence-split successor="#${successorNumber}" at="${at}" -->\n` +
+    `${splitNoteProse(successorNumber)}\n\n`;
+}
+
+// The split marker line. Anchored, with bounded digit runs and a bounded group
+// count, so the pattern is ReDoS safe.
+const SPLIT_MARKER_RE =
+  /^<!-- vibe-evidence-split successor="#(\d{1,9})" at="(\d{1,6}:\d{1,4}(?:,\d{1,6}:\d{1,4}){0,99})" -->\r?$/gm;
+
 /**
  * Move the evidence criteria out of an issue body and onto a successor note.
  *
- * Removes each top-level list item (with its continuation lines) whose text
- * equals an evidence criterion, first occurrence each, then appends the
- * criteria under a marked section naming the successor. Fails closed: returns
- * `null` when an evidence criterion is not found, or when the criteria the body
- * still carries are not exactly the executable ones in their original order.
+ * The split is byte-preserving and exactly invertible (see
+ * {@link restoreSplitBody}). Each top-level list item (with its continuation
+ * lines) whose text equals an evidence criterion, first occurrence each, is
+ * removed verbatim, terminators included. The result is the remaining text,
+ * then `\n\n`, then a marked note naming the successor and the original
+ * position of each group, then the removed groups verbatim in ascending
+ * original position. Machine-owned worker record blocks are not part of the
+ * split: the split operates on the body without them and the block is kept
+ * after the note. Fails closed: returns `null` when an evidence criterion is
+ * not found, when the criteria the body still carries are not exactly the
+ * executable ones in their original order, when there is nothing to move, or
+ * when the record blocks are not a pure tail of the body.
  *
  * @param body - The raw issue body.
  * @param evidence - The post-release criteria to move, as extracted.
@@ -221,41 +283,56 @@ export function splitCriteriaFromBody(
   evidence: readonly string[],
   successorNumber: number,
 ): string | null {
+  const stripped = stripWorkerRecordBlocks(body);
+  if (!body.startsWith(stripped)) return null;
+  const split = splitStrippedBody(stripped, evidence, successorNumber);
+  if (split === null) return null;
+  return split + body.slice(stripped.length);
+}
+
+/** {@link splitCriteriaFromBody} over a body with no machine-owned blocks. */
+function splitStrippedBody(
+  body: string,
+  evidence: readonly string[],
+  successorNumber: number,
+): string | null {
+  if (evidence.length === 0) return null;
   const expected = extractAcceptanceCriteria(body);
   for (const criterion of evidence) {
     const at = expected.indexOf(criterion);
     if (at >= 0) expected.splice(at, 1);
   }
 
-  const lines = body.split(/\r?\n/);
+  const raw = splitKeepingTerminators(body);
+  const lines = raw.map(lineContent);
   const pending = [...evidence];
   const kept: string[] = [];
+  const groups: Array<{ start: number; count: number; raw: string }> = [];
   for (let i = 0; i < lines.length; i++) {
     if (!LIST_ITEM_RE.test(lines[i]!)) {
-      kept.push(lines[i]!);
+      kept.push(raw[i]!);
       continue;
     }
     const item = readListItem(lines, i);
     const at = pending.indexOf(item.text);
     if (at >= 0) {
       pending.splice(at, 1);
+      groups.push({
+        start: i,
+        count: item.end - i,
+        raw: raw.slice(i, item.end).join(""),
+      });
       i = item.end - 1;
       continue;
     }
-    kept.push(lines[i]!);
+    kept.push(raw[i]!);
   }
   if (pending.length > 0) return null;
 
-  const remaining = kept.join("\n").trimEnd();
-  const note = [
-    `## Post-release verification (split out to #${successorNumber})`,
-    "",
-    `<!-- vibe-evidence-split successor="#${successorNumber}" -->`,
-    `These criteria verify the deployed code and moved to #${successorNumber}, which waits for this issue's deployment. They are not this issue's merge or closure criteria, and none of them is verified yet.`,
-    "",
-    ...evidence.map((criterion) => `- ${criterion}`),
-  ].join("\n");
-  const result = remaining === "" ? note : `${remaining}\n\n${note}`;
+  const position = groups.map((g) => `${g.start}:${g.count}`).join(",");
+  const result = `${kept.join("")}\n\n${
+    splitNoteHead(successorNumber, position)
+  }${groups.map((g) => g.raw).join("")}`;
 
   const actual = extractAcceptanceCriteria(result);
   if (actual.length !== expected.length) return null;
@@ -263,6 +340,79 @@ export function splitCriteriaFromBody(
     return null;
   }
   return result;
+}
+
+/**
+ * The inverse of {@link splitCriteriaFromBody}: the body a split was made from,
+ * or `null` when `body` is not exactly a split this module would have produced.
+ *
+ * This is the only text the content-approval gate lets differ from the approved
+ * body (`content_approval_tracker.ts`). It is accepted by content, never by who
+ * edited it: the accepted body is a deterministic function of the approved body
+ * and the successor number. The note is parsed back into the original body,
+ * then every step is verified: the restored body is still mixed, the criteria
+ * the classifier calls evidence are exactly the moved groups in order, and
+ * re-splitting the restored body reproduces `body` byte for byte. Moving an
+ * executable criterion into a forged note, or editing anything else, fails that
+ * last check. A classifier change between the split and the verification makes
+ * the check fail closed, so the ordinary editor check applies.
+ *
+ * @param body - A body with machine-owned record blocks already stripped.
+ */
+export function restoreSplitBody(body: string): string | null {
+  const markers = [...body.matchAll(SPLIT_MARKER_RE)];
+  if (markers.length !== 1) return null;
+  const successorNumber = Number(markers[0]![1]);
+  const at = markers[0]![2]!;
+
+  const head = splitNoteHead(successorNumber, at);
+  const headAt = body.indexOf(head);
+  if (headAt < 2 || body.slice(headAt - 2, headAt) !== "\n\n") return null;
+  const remaining = body.slice(0, headAt - 2);
+  const tailLines = splitKeepingTerminators(body.slice(headAt + head.length));
+
+  const groups: Array<{ start: number; lines: string[] }> = [];
+  let consumed = 0;
+  let previousEnd = 0;
+  for (const part of at.split(",")) {
+    const [startText, countText] = part.split(":");
+    const start = Number(startText);
+    const count = Number(countText);
+    if (count < 1 || start < previousEnd) return null;
+    if (consumed + count > tailLines.length) return null;
+    groups.push({ start, lines: tailLines.slice(consumed, consumed + count) });
+    consumed += count;
+    previousEnd = start + count;
+  }
+  if (consumed !== tailLines.length) return null;
+
+  const restored = splitKeepingTerminators(remaining);
+  for (const group of groups) {
+    if (group.start > restored.length) return null;
+    restored.splice(group.start, 0, ...group.lines);
+  }
+  const original = restored.join("");
+
+  const movedTexts: string[] = [];
+  for (const group of groups) {
+    const contents = group.lines.map(lineContent);
+    if (!LIST_ITEM_RE.test(contents[0]!)) return null;
+    movedTexts.push(readListItem(contents, 0).text);
+  }
+  const assessment = assessMixedVerification(original);
+  if (!assessment.mixed) return null;
+  if (
+    assessment.evidence.length !== movedTexts.length ||
+    assessment.evidence.some((text, index) => text !== movedTexts[index])
+  ) {
+    return null;
+  }
+  const resplit = splitCriteriaFromBody(
+    original,
+    assessment.evidence,
+    successorNumber,
+  );
+  return resplit === body ? original : null;
 }
 
 /** Injected effects for {@link runMixedVerificationIntake}. */
@@ -320,6 +470,32 @@ export type MixedVerificationIntakeOutcome =
   | { kind: "rejected"; cause: string };
 
 /**
+ * Admit a body that is not mixed, after checking that a split body names a real
+ * successor. A throw from `readIssueBody` propagates to the caller's handler.
+ */
+async function admitOrCheckSplit(
+  input: MixedVerificationIntakeInput,
+  deps: MixedVerificationIntakeDeps,
+): Promise<MixedVerificationIntakeOutcome> {
+  const stripped = stripWorkerRecordBlocks(input.issueBody);
+  const restored = restoreSplitBody(stripped);
+  if (restored === null) return { kind: "admitted" };
+  const marker = [...stripped.matchAll(SPLIT_MARKER_RE)][0]!;
+  const successor = Number(marker[1]);
+  const gap = reusedSuccessorGap(
+    await deps.readIssueBody(successor),
+    input.issueNumber,
+    assessMixedVerification(restored).evidence,
+  );
+  if (gap === null) return { kind: "admitted" };
+  return {
+    kind: "rejected",
+    cause: `split evidence successor #${successor} ${gap}; ` +
+      `the moved criteria are owed by no verified successor`,
+  };
+}
+
+/**
  * Split a mixed issue at intake, or admit it unchanged.
  *
  * Order matters: the successor is filed before the parent is edited, so a
@@ -327,6 +503,14 @@ export type MixedVerificationIntakeOutcome =
  * parent whose criteria were moved to nothing. A reused successor is read
  * back first, and the parent is edited only when it already carries every
  * criterion being moved and the parent's deployment prerequisite.
+ *
+ * A body that is not mixed is admitted, unless it is exactly the split of a
+ * mixed body ({@link restoreSplitBody}). Anyone with edit rights can apply that
+ * split by hand with a bogus successor number, which would leave the moved
+ * criteria owed by no real issue, so the named successor is read back and must
+ * carry the parent's `Requires deployment of #N` and every moved criterion.
+ * Otherwise the issue is rejected. A plain code-only body never reads a
+ * successor.
  *
  * @param input - The issue being admitted.
  * @param deps - The filing and editing effects.
@@ -337,7 +521,7 @@ export async function runMixedVerificationIntake(
 ): Promise<MixedVerificationIntakeOutcome> {
   try {
     const assessment = assessMixedVerification(input.issueBody);
-    if (!assessment.mixed) return { kind: "admitted" };
+    if (!assessment.mixed) return await admitOrCheckSplit(input, deps);
 
     const draft = buildEvidenceSuccessorDraft(
       input.issueNumber,

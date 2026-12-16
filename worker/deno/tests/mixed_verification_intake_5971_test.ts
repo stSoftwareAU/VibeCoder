@@ -23,6 +23,7 @@ import {
   classifyCriterion,
   type MixedVerificationIntakeDeps,
   type MixedVerificationIntakeInput,
+  restoreSplitBody,
   runMixedVerificationIntake,
   splitCriteriaFromBody,
 } from "../lib/mixed_verification_intake.ts";
@@ -34,6 +35,11 @@ import {
   createMockDeps,
   mockGitHubClient,
 } from "../lib/issue_worker_wiring.ts";
+import {
+  buildWorkerRecordBlock,
+  stripWorkerRecordBlocks,
+  upsertWorkerRecordLine,
+} from "../lib/worker_record_block.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import {
@@ -63,27 +69,22 @@ function fakeIntakeDeps(
   deps: MixedVerificationIntakeDeps;
   drafts: Array<{ title: string; body: string }>;
   editedBodies: string[];
-  successorReads: number[];
 } {
   const drafts: Array<{ title: string; body: string }> = [];
   const editedBodies: string[] = [];
-  const successorReads: number[] = [];
   const deps: MixedVerificationIntakeDeps = {
     fileSuccessor: (draft) => {
       drafts.push(draft);
       if (fileResult instanceof Error) return Promise.reject(fileResult);
       return Promise.resolve(fileResult);
     },
-    readIssueBody: (issueNumber) => {
-      successorReads.push(issueNumber);
-      return Promise.resolve(successorBody);
-    },
+    readIssueBody: () => Promise.resolve(successorBody),
     editIssueBody: (body) => {
       editedBodies.push(body);
       return Promise.resolve();
     },
   };
-  return { deps, drafts, editedBodies, successorReads };
+  return { deps, drafts, editedBodies };
 }
 
 function intakeInput(issueBody: string): MixedVerificationIntakeInput {
@@ -336,10 +337,19 @@ Deno.test("splitCriteriaFromBody - moves checkbox and continuation evidence out 
     result,
     "## Post-release verification (split out to #77)",
   );
-  assertStringIncludes(result, '<!-- vibe-evidence-split successor="#77" -->');
-  assertStringIncludes(result, `- ${evidence[0]}`);
+  assertStringIncludes(
+    result,
+    '<!-- vibe-evidence-split successor="#77" at="5:2" -->',
+  );
+  // The moved item is kept verbatim, checkbox and continuation line included,
+  // after the note head.
+  assertStringIncludes(
+    result,
+    "\n\n- [ ] Owner confirms the margin figure on the live IBKR account after deployment\n  with the broker statement attached\n",
+  );
   assert(
-    !result.includes("  with the broker statement attached"),
+    !result.slice(0, result.indexOf("## Post-release verification"))
+      .includes("with the broker statement attached"),
     "the continuation line must leave the criteria list",
   );
   assertStringIncludes(result, "Trailing text.");
@@ -449,13 +459,105 @@ Deno.test("runMixedVerificationIntake - pure evidence issue is admitted, not spl
 Deno.test("runMixedVerificationIntake - a split body is admitted on the next scan", async () => {
   const split = splitCriteriaFromBody(RUST_PWA_BODY, [IBKR_EVIDENCE], 77);
   assert(split !== null, "the split must succeed on the fixture");
-  const fake = fakeIntakeDeps({ action: "reused", number: 77 });
+  const fake = fakeIntakeDeps(
+    { action: "reused", number: 77 },
+    buildEvidenceSuccessorDraft(5800, "Show the margin column", [
+      IBKR_EVIDENCE,
+    ]).body,
+  );
   const outcome = await runMixedVerificationIntake(
     intakeInput(split),
     fake.deps,
   );
   assertEquals(outcome, { kind: "admitted" });
   assertEquals(fake.drafts.length, 0);
+});
+
+/** The split body for successor 88, and a fake whose read gives `successorBody`. */
+function splitIntakeFixture(successorBody: string | Error) {
+  const split = splitCriteriaFromBody(RUST_PWA_BODY, [IBKR_EVIDENCE], 88);
+  assert(split !== null, "the split must succeed on the fixture");
+  const editedBodies: string[] = [];
+  const deps: MixedVerificationIntakeDeps = {
+    fileSuccessor: () => Promise.reject(new Error("must not file")),
+    readIssueBody: () =>
+      successorBody instanceof Error
+        ? Promise.reject(successorBody)
+        : Promise.resolve(successorBody),
+    editIssueBody: (body) => {
+      editedBodies.push(body);
+      return Promise.resolve();
+    },
+  };
+  return { split, deps, editedBodies };
+}
+
+Deno.test("runMixedVerificationIntake - a split body whose successor carries the criteria is admitted", async () => {
+  const fixture = splitIntakeFixture(
+    buildEvidenceSuccessorDraft(5800, "Show the margin column", [
+      IBKR_EVIDENCE,
+    ]).body,
+  );
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(fixture.split),
+    fixture.deps,
+  );
+  assertEquals(outcome, { kind: "admitted" });
+  assertEquals(fixture.editedBodies, []);
+});
+
+Deno.test("runMixedVerificationIntake - a hand-applied split naming an unrelated successor is rejected", async () => {
+  const fixture = splitIntakeFixture(
+    [
+      "Some unrelated issue.",
+      "",
+      "Requires deployment of #5800",
+      "",
+      "## Acceptance Criteria",
+      "- Something else entirely",
+    ].join("\n"),
+  );
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(fixture.split),
+    fixture.deps,
+  );
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind === "rejected") {
+    assertStringIncludes(outcome.cause, "#88");
+    assertStringIncludes(outcome.cause, "lacks");
+  }
+  assertEquals(fixture.editedBodies, []);
+});
+
+Deno.test("runMixedVerificationIntake - a failed successor read on a split body is rejected with the cause", async () => {
+  const fixture = splitIntakeFixture(new Error("gh failed: not found"));
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(fixture.split),
+    fixture.deps,
+  );
+  assertEquals(outcome, { kind: "rejected", cause: "gh failed: not found" });
+  assertEquals(fixture.editedBodies, []);
+});
+
+Deno.test("runMixedVerificationIntake - a plain code-only body never reads a successor", async () => {
+  const editedBodies: string[] = [];
+  const outcome = await runMixedVerificationIntake(
+    intakeInput([
+      "## Acceptance Criteria",
+      "- Unit tests cover the order-size calculation",
+      "- PWA shows the new margin column",
+    ].join("\n")),
+    {
+      fileSuccessor: () => Promise.reject(new Error("must not file")),
+      readIssueBody: () => Promise.reject(new Error("must not read")),
+      editIssueBody: (body) => {
+        editedBodies.push(body);
+        return Promise.resolve();
+      },
+    },
+  );
+  assertEquals(outcome, { kind: "admitted" });
+  assertEquals(editedBodies, []);
 });
 
 // ---------------------------------------------------------------------------
@@ -801,7 +903,6 @@ Deno.test("runMixedVerificationIntake - reused successor missing a moved criteri
   if (outcome.kind !== "rejected") return;
   assertStringIncludes(outcome.cause, "#77");
   assertStringIncludes(outcome.cause, IBKR_EVIDENCE);
-  assertEquals(fake.successorReads, [77]);
   assertEquals(fake.editedBodies, []);
 });
 
@@ -825,10 +926,23 @@ Deno.test("runMixedVerificationIntake - reused successor without the parent's de
   assertEquals(fake.editedBodies, []);
 });
 
-Deno.test("runMixedVerificationIntake - created successor is not re-read", async () => {
-  const fake = fakeIntakeDeps({ action: "created", number: 77 });
-  await runMixedVerificationIntake(intakeInput(RUST_PWA_BODY), fake.deps);
-  assertEquals(fake.successorReads, []);
+Deno.test("runMixedVerificationIntake - a created successor splits the parent without reading the successor back", async () => {
+  const edited: string[] = [];
+  const outcome = await runMixedVerificationIntake(intakeInput(RUST_PWA_BODY), {
+    fileSuccessor: () => Promise.resolve({ action: "created", number: 77 }),
+    readIssueBody: () =>
+      Promise.reject(new Error("a created successor must not be re-read")),
+    editIssueBody: (body) => {
+      edited.push(body);
+      return Promise.resolve();
+    },
+  });
+  assertEquals(outcome, { kind: "split", successor: 77, action: "created" });
+  assertEquals(edited.length, 1);
+  assertEquals(extractAcceptanceCriteria(edited[0]!), [
+    "Unit tests cover the order-size calculation",
+    "PWA shows the new margin column",
+  ]);
 });
 
 /** The parent issue as the persistent store holds it. */
@@ -989,4 +1103,258 @@ Deno.test("buildProductionIntakeDeps - readIssueBody reads the issue body throug
     gh.ghCommandFn,
   );
   assertEquals(await intake.readIssueBody(PHASE_ISSUE), RUST_PWA_BODY);
+});
+
+// ---------------------------------------------------------------------------
+// A consequential gate stays with the code however it is worded (PR #5974 review)
+// ---------------------------------------------------------------------------
+
+const SIGN_OFF_GATE =
+  "Live trading requires owner sign-off on the real broker account";
+
+const SIGN_OFF_BODY = [
+  "## Acceptance Criteria",
+  "- [ ] Activate live order submission in the order router",
+  `- [ ] ${SIGN_OFF_GATE}`,
+].join("\n");
+
+Deno.test("classifyCriterion - a sign-off gate worded without before/until/unless stays executable", () => {
+  assertEquals(classifyCriterion(SIGN_OFF_GATE), "executable");
+  assertEquals(
+    classifyCriterion(
+      "Verify the owner approval is recorded for the real broker account in production",
+    ),
+    "executable",
+  );
+  assertEquals(
+    classifyCriterion(
+      "Owner signed off the live account after deployment",
+    ),
+    "executable",
+  );
+});
+
+Deno.test("classifyCriterion - observing a figure on the real broker account is still evidence", () => {
+  assertEquals(
+    classifyCriterion(
+      "Observe the margin figure on the real broker account after deploy",
+    ),
+    "post_release_evidence",
+  );
+});
+
+Deno.test("assessMixedVerification - a sign-off gate beside a code criterion is not mixed", () => {
+  const assessment = assessMixedVerification(SIGN_OFF_BODY);
+  assertEquals(assessment.mixed, false);
+  assertEquals(assessment.executable, [
+    "Activate live order submission in the order router",
+    SIGN_OFF_GATE,
+  ]);
+  assertEquals(assessment.evidence, []);
+});
+
+Deno.test("runMixedVerificationIntake - a sign-off gate beside a code criterion is admitted and the parent is not edited", async () => {
+  const fake = fakeIntakeDeps({ action: "created", number: 77 });
+  const outcome = await runMixedVerificationIntake(
+    intakeInput(SIGN_OFF_BODY),
+    fake.deps,
+  );
+  assertEquals(outcome, { kind: "admitted" });
+  assertEquals(fake.drafts.length, 0);
+  assertEquals(fake.editedBodies, []);
+});
+
+// ---------------------------------------------------------------------------
+// restoreSplitBody inverts the split exactly (PR #5974 review)
+// ---------------------------------------------------------------------------
+
+const EVIDENCE_LINE = `- [ ] ${IBKR_EVIDENCE}`;
+
+/** Split `body` over its own assessment, failing the test when it cannot. */
+function splitOf(body: string, successor = 77): string {
+  const assessment = assessMixedVerification(body);
+  assertEquals(assessment.mixed, true);
+  const split = splitCriteriaFromBody(body, assessment.evidence, successor);
+  assert(split !== null, "the split must succeed");
+  return split;
+}
+
+Deno.test("restoreSplitBody - an LF body round-trips byte for byte", () => {
+  const split = splitOf(RUST_PWA_BODY);
+  assertEquals(restoreSplitBody(split), RUST_PWA_BODY);
+});
+
+Deno.test("restoreSplitBody - a CRLF body round-trips byte for byte", () => {
+  const body = [
+    "## Summary",
+    "Prose.",
+    "",
+    "## Acceptance Criteria",
+    "- [ ] Unit tests cover the order-size calculation",
+    EVIDENCE_LINE,
+    "- [ ] PWA shows the new margin column",
+    "",
+    "## Notes",
+    "Trailing.",
+    "",
+  ].join("\r\n");
+  const split = splitOf(body);
+  assertStringIncludes(split, `${EVIDENCE_LINE}\r\n`);
+  assertEquals(restoreSplitBody(split), body);
+});
+
+Deno.test("restoreSplitBody - a multi-line evidence item round-trips", () => {
+  const split = splitOf(SPLIT_BODY);
+  assertEquals(restoreSplitBody(split), SPLIT_BODY);
+});
+
+Deno.test("restoreSplitBody - an evidence item on the last line without a newline round-trips", () => {
+  const body = [
+    "## Acceptance Criteria",
+    "- [ ] Unit tests cover the order-size calculation",
+    EVIDENCE_LINE,
+  ].join("\n");
+  assert(!body.endsWith("\n"));
+  const split = splitOf(body);
+  assertEquals(restoreSplitBody(split), body);
+});
+
+Deno.test("restoreSplitBody - two separated evidence items round-trip", () => {
+  const body = [
+    "## Acceptance Criteria",
+    EVIDENCE_LINE,
+    "- [ ] Unit tests cover the order-size calculation",
+    "- [ ] Operator observes the first live order in production",
+    "- [ ] PWA shows the new margin column",
+    "",
+  ].join("\n");
+  const split = splitOf(body);
+  assertStringIncludes(split, 'at="1:1,3:1"');
+  assertEquals(restoreSplitBody(split), body);
+});
+
+Deno.test("restoreSplitBody - a machine-owned record block stays after the note and is stripped before the inverse", () => {
+  const withBlock = upsertWorkerRecordLine(RUST_PWA_BODY, "Depends on #12");
+  assertEquals(
+    withBlock,
+    `${RUST_PWA_BODY}\n\n${buildWorkerRecordBlock(["Depends on #12"])}`,
+  );
+  const split = splitOf(withBlock);
+  assertEquals(
+    split.endsWith(`\n\n${buildWorkerRecordBlock(["Depends on #12"])}`),
+    true,
+  );
+  assertEquals(
+    stripWorkerRecordBlocks(split).includes("Depends on #12"),
+    false,
+  );
+  assertEquals(
+    restoreSplitBody(stripWorkerRecordBlocks(split)),
+    stripWorkerRecordBlocks(withBlock),
+  );
+  assertEquals(
+    restoreSplitBody(stripWorkerRecordBlocks(split)),
+    RUST_PWA_BODY,
+  );
+});
+
+Deno.test("splitCriteriaFromBody - a record block that is not a pure tail leaves the parent unchanged", () => {
+  const block = buildWorkerRecordBlock(["Depends on #12"]);
+  const body = [
+    "## Acceptance Criteria",
+    "- [ ] Unit tests cover the order-size calculation",
+    "",
+    block,
+    "",
+    "## Notes",
+    EVIDENCE_LINE,
+  ].join("\n");
+  assertEquals(splitCriteriaFromBody(body, [IBKR_EVIDENCE], 77), null);
+});
+
+Deno.test("restoreSplitBody - a body with no marker is not a split", () => {
+  assertEquals(restoreSplitBody(RUST_PWA_BODY), null);
+});
+
+Deno.test("restoreSplitBody - two markers are not a split", () => {
+  const split = splitOf(RUST_PWA_BODY);
+  const marker = split.split("\n").find((line) =>
+    line.startsWith("<!-- vibe-evidence-split")
+  )!;
+  assertEquals(restoreSplitBody(`${split}\n${marker}\n`), null);
+});
+
+Deno.test("restoreSplitBody - a forged note that moves an executable criterion is refused", () => {
+  const forged = [
+    "## Acceptance Criteria",
+    `- [ ] ${IBKR_EVIDENCE}`,
+    "",
+    "",
+    "## Post-release verification (split out to #77)",
+    "",
+    '<!-- vibe-evidence-split successor="#77" at="1:1" -->',
+    "These criteria verify the deployed code and moved to #77, which waits for this issue's deployment. They are not this issue's merge or closure criteria, and none of them is verified yet.",
+    "",
+    "- [ ] Unit tests cover the order-size calculation",
+    "",
+  ].join("\n");
+  assertEquals(restoreSplitBody(forged), null);
+});
+
+// An edit to a kept or moved criterion is itself a well-formed split of an
+// edited original, so the inverse returns that edited original. It is the
+// approval digest, comparing it with the approved body, that reports the edit;
+// `content_approval_evidence_split_5971_test.ts` pins that end to end.
+Deno.test("restoreSplitBody - an edit to a kept criterion restores the edited body, never the approved one", () => {
+  const split = splitOf(RUST_PWA_BODY);
+  assertEquals(restoreSplitBody(split), RUST_PWA_BODY);
+  const edited = split.replace(
+    "PWA shows the new margin column",
+    "PWA deletes the margin column",
+  );
+  assertEquals(
+    restoreSplitBody(edited),
+    RUST_PWA_BODY.replace(
+      "PWA shows the new margin column",
+      "PWA deletes the margin column",
+    ),
+  );
+});
+
+Deno.test("restoreSplitBody - an edit to a moved criterion inside the note restores the edited body, never the approved one", () => {
+  const split = splitOf(RUST_PWA_BODY);
+  const edited = split.replace(
+    IBKR_EVIDENCE,
+    "Owner confirms nothing on the live IBKR account after deployment",
+  );
+  assertEquals(
+    restoreSplitBody(edited),
+    RUST_PWA_BODY.replace(
+      IBKR_EVIDENCE,
+      "Owner confirms nothing on the live IBKR account after deployment",
+    ),
+  );
+});
+
+Deno.test("restoreSplitBody - an edit to the note prose is refused", () => {
+  const split = splitOf(RUST_PWA_BODY);
+  assertEquals(
+    restoreSplitBody(
+      split.replace("none of them is verified yet", "all of them are verified"),
+    ),
+    null,
+  );
+});
+
+Deno.test("restoreSplitBody - an edit that turns a moved item into a non-evidence line is refused", () => {
+  const split = splitOf(RUST_PWA_BODY);
+  assertEquals(
+    restoreSplitBody(
+      split.replace(
+        IBKR_EVIDENCE,
+        "Unit tests cover the margin figure on the live IBKR account",
+      ),
+    ),
+    null,
+  );
 });
