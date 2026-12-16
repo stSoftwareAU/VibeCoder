@@ -113,12 +113,15 @@ Each test lives in
   - A restart resumes with the preserved work fingerprint, and a `rate-limit`
     stall gives `defer-external`.
   - The admin-only item goes through the production `repairAdminOnlyFinding`
-    with a write-role token. The first claim is a `token-lacks-admin` blocker,
-    and every later recheck is the same blocker with `unchanged: true`. No apply
-    call is ever made, and one blocker is recorded. The item is parked and never
-    completed. The worker-fixable control completes.
+    with a write-role token. As `issue_worker.ts` does, a blocker record older
+    than `ADMIN_REPAIR_BLOCKER_RECHECK_DAYS` is not passed back. Every result is
+    `token-lacks-admin`. Only hour 0 and hour 180, the first tick past the 7-day
+    window, are fresh diagnoses. Every other recheck is `unchanged`. The fake
+    repository setting is never written. The item is parked and never completed.
+    The worker-fixable control completes.
 - **`…::Issue #5972: the same admin-only finding is applied by the worker itself when its token has admin (control)`**
-  - The same body with an admin-role token returns `ok` after exactly one write.
+  - The same body with an admin-role token returns `ok`, and the fake repository
+    setting is now on.
 - **`…::Issue #5972: the production candidate scan holds only the dependency-blocked issue; the independent ones behind it stay claimable`**
   - `collectLabelCandidates` scans three trusted `top-priority` issues. The
     oldest, #70, depends on open #100.
@@ -397,6 +400,16 @@ Issue numbers this diff cites as provenance:
 - **violation** — An absolute in a doc needs head code (bypass-counts-as-failed
   stated as present behaviour) — evidence: `DESIGN-PRINCIPLES.md:116` — reason:
   fixed in this diff
+- **violation** — A fake mirrors production (the batch re-implemented the
+  caller's blocker bookkeeping without the 7-day record expiry `issue_worker.ts`
+  applies) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (item 8/9
+  branch) — reason: fixed in this diff
+- **violation** — "How" tests are refused (the admin scenarios asserted the fake
+  hardener's apply-call count) — evidence:
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts` (admin control
+  and batch assertions) — reason: fixed in this diff; the tests now assert the
+  fake repository setting's state
 - **clean** — Review-enforced rules checked:
   - "Check where you insert", for both `DESIGN-PRINCIPLES.md` insertions and the
     gitleaks regex.
@@ -409,12 +422,15 @@ Issue numbers this diff cites as provenance:
   - No host state, fixed `/tmp` path or sleep.
   - Exact-line gitleaks exemption.
   - Australian English.
+  - The new production-driven scenarios: real `repairAdminOnlyFinding` and
+    `collectLabelCandidates` with fakes only at the gh and GitHub boundary, and
+    refusals paired with allowed controls.
 
 ## Test Plan
 
 - `worker/deno/tests/unattended_holiday_completion_5972_test.ts` is new, with 7
   tests. No existing test was edited.
-- On 33b5b83fe, run from `worker/deno`,
+- On the final code head, run from `worker/deno`,
   `deno test -A tests/unattended_holiday_completion_5972_test.ts < /dev/null`
   passed: 7 passed, 0 failed. `deno fmt`, `deno lint` and `deno check` are clean
   on the file.
@@ -434,7 +450,8 @@ Issue numbers this diff cites as provenance:
 ## Merge verification
 
 - Full `./quality.sh` on 4de6cd4a8: passed (config integration and checkov
-  skipped). It has not been re-run here on 33b5b83fe; the worker re-runs it.
+  skipped). It has not been re-run on the final code head; the worker re-runs
+  it.
 - CI on the pushed head: CI not yet verified.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)

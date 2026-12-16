@@ -33,6 +33,7 @@ import type { ReleaseAttempt } from "../lib/heartbeat_storage.ts";
 import { isDependencyBlocked } from "../lib/issue_finder_common.ts";
 import type { IssueFetcher } from "../lib/issue_dependencies.ts";
 import {
+  ADMIN_REPAIR_BLOCKER_RECHECK_DAYS,
   type AdminRepairDeps,
   FINDING_STEP_KIND,
   isAdminOnlyRepoSettingsIssue,
@@ -93,18 +94,21 @@ const ADMIN_BODY =
 
 const WRITE_ROLE = { admin: false, maintain: false, push: true, pull: true };
 const ADMIN_ROLE = { admin: true, maintain: true, push: true, pull: true };
-let adminApplyCalls = 0;
+/** The fake repository's setting, which only a sent write turns on. */
+interface FakeSetting {
+  secretScanningOn: boolean;
+}
 
 /**
  * Repair seams in the shape `admin_only_finding_test.ts` uses: the read-only
- * plan always has the finding's one step to write, the write succeeds, the
- * verifying plan then finds nothing left, and the role read returns `role`.
+ * plan has the finding's one step to write while the setting is off, a write
+ * turns it on, and the role read returns `role`.
  */
 function adminDeps(
   role: Record<string, boolean>,
   knownBlockers: readonly RecordedAdminRepairBlocker[],
+  setting: FakeSetting,
 ): AdminRepairDeps {
-  let applied = false;
   const outcome = (planned: boolean): HardenRepoOutcome => ({
     results: planned
       ? [{
@@ -126,11 +130,10 @@ function adminDeps(
   return {
     harden: (_repo, _kinds, apply) => {
       if (apply) {
-        adminApplyCalls++;
-        applied = true;
+        setting.secretScanningOn = true;
         return Promise.resolve(outcome(false));
       }
-      return Promise.resolve(outcome(!applied));
+      return Promise.resolve(outcome(!setting.secretScanningOn));
     },
     readGitHub: (endpoint) =>
       Promise.resolve(
@@ -203,9 +206,13 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   const decisions: Array<{ number: number; decision: SelfHealDecision }> = [];
   const blockedLog: Array<{ hour: number; blocked: boolean }> = [];
   const splitAfter = new Map<number, number>();
-  const adminBlockers: RecordedAdminRepairBlocker[] = [];
-  const adminOutcomes: Array<{ kind: string; unchanged: boolean }> = [];
-  adminApplyCalls = 0;
+  // The blocker comments the worker posted on item 8, with the hour posted.
+  const adminBlockers: Array<RecordedAdminRepairBlocker & { atHour: number }> =
+    [];
+  const adminOutcomes: Array<
+    { hour: number; kind: string; unchanged: boolean }
+  > = [];
+  const adminSetting: FakeSetting = { secretScanningOn: false };
 
   const decide = (item: Item, handoff: boolean): SelfHealDecision => {
     const input: SelfHealInput = {
@@ -289,13 +296,22 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
           const result = await repairAdminOnlyFinding(
             REPO,
             body,
-            adminDeps(WRITE_ROLE, adminBlockers),
+            // As issue_worker.ts does, a record older than the recheck
+            // window is not passed, so it is rechecked at most weekly.
+            adminDeps(
+              WRITE_ROLE,
+              adminBlockers.filter((b) =>
+                hour - b.atHour <= ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24
+              ),
+              adminSetting,
+            ),
           );
           if (result.ok) {
             done();
           } else {
             assert(result.error instanceof RepoAdminBlockedError);
             adminOutcomes.push({
+              hour,
               kind: result.error.blocker.kind,
               unchanged: result.error.unchanged,
             });
@@ -303,6 +319,7 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
               adminBlockers.push({
                 fingerprint: result.error.blocker.fingerprint,
                 kind: result.error.blocker.kind,
+                atHour: hour,
               });
             }
             item.outcome = "parked";
@@ -343,18 +360,19 @@ Deno.test("Issue #5972: a 14-day unattended batch: blocked and human-only items 
   assertEquals(restart.action, "resume");
   assertEquals(restart.latestFingerprint, FP_B);
   // Human-only: the production repair refuses a write-role token before any
-  // write, records one blocker, and every later recheck is unchanged with no
-  // repeated write. The worker-fixable control completes.
-  assertEquals(adminApplyCalls, 0);
-  assert(adminOutcomes.length > 1);
-  assertEquals(adminOutcomes[0], {
-    kind: "token-lacks-admin",
-    unchanged: false,
-  });
-  for (const o of adminOutcomes.slice(1)) {
-    assertEquals(o, { kind: "token-lacks-admin", unchanged: true });
-  }
-  assertEquals(adminBlockers.length, 1);
+  // write. The setting is never written; a recheck within the window is the
+  // recorded blocker, unchanged, and a record past the window is diagnosed
+  // afresh (still with no write). The worker-fixable control completes.
+  assertEquals(adminSetting.secretScanningOn, false);
+  assert(adminOutcomes.length > 2);
+  assert(adminOutcomes.every((o) => o.kind === "token-lacks-admin"));
+  const firstExpiredTick = (Math.floor(
+    (ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 24) / TICK_HOURS,
+  ) + 1) * TICK_HOURS;
+  assertEquals(
+    adminOutcomes.filter((o) => !o.unchanged).map((o) => o.hour),
+    [0, firstExpiredTick],
+  );
   assertEquals(byNumber(8).outcome, "parked");
   assertEquals(byNumber(8).completedAtHour, undefined);
   for (const n of [1, 2, 3, 6, 7, 9]) {
@@ -655,14 +673,14 @@ Deno.test("Issue #5972: the most recent work-on adder decides, so an untrusted a
 
 Deno.test("Issue #5972: the same admin-only finding is applied by the worker itself when its token has admin (control)", async () => {
   assert(isAdminOnlyRepoSettingsIssue(ADMIN_BODY));
-  adminApplyCalls = 0;
+  const setting: FakeSetting = { secretScanningOn: false };
   const result = await repairAdminOnlyFinding(
     REPO,
     ADMIN_BODY,
-    adminDeps(ADMIN_ROLE, []),
+    adminDeps(ADMIN_ROLE, [], setting),
   );
   assert(result.ok, result.ok ? "" : result.error.message);
-  assertEquals(adminApplyCalls, 1);
+  assertEquals(setting.secretScanningOn, true);
 });
 
 Deno.test("Issue #5972: the production candidate scan holds only the dependency-blocked issue; the independent ones behind it stay claimable", async () => {
