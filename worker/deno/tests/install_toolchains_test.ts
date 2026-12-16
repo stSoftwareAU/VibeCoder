@@ -2020,3 +2020,258 @@ Deno.test("container/toolchains/tokeneconomizer.sh - a relative symlink that sta
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+// ---------------------------------------------------------------------------
+// uv — the Python toolchain the Deno migration's scripts run on (phase 0)
+// ---------------------------------------------------------------------------
+
+const UV_FRAGMENT = `${REPO_ROOT}/container/toolchains/uv.sh`;
+
+/** The committed `uv` entry, loosely typed as the manifest is. */
+async function committedUv(): Promise<Record<string, unknown>> {
+  const entry = (await readCommittedManifest()).toolchains.find((t) =>
+    t.id === "uv"
+  );
+  assert(entry !== undefined, "container/tools.json must pin uv");
+  return entry;
+}
+
+/**
+ * A wheel shaped like uv's release wheel: `uv` and `uvx` under
+ * `uv-<version>.data/scripts/`. Each script answers any argument with
+ * `reported`, standing in for `uv --version` without running a real uv.
+ * Built with the real interpreter's zipfile, so no `zip` binary is assumed.
+ */
+async function buildUvWheel(
+  dir: string,
+  options: { version: string; reported: string; scripts?: string[] },
+): Promise<{ wheel: string; sha256: string }> {
+  const wheel = `${dir}/uv.whl`;
+  const members: string[] = [`uv/__init__.py`, ""];
+  for (const name of options.scripts ?? ["uv", "uvx"]) {
+    members.push(
+      `uv-${options.version}.data/scripts/${name}`,
+      `#!/bin/sh\necho "${options.reported}"\n`,
+    );
+  }
+  const built = await new Deno.Command(await realPython(), {
+    args: [
+      "-I",
+      "-c",
+      "import sys, zipfile\n" +
+      "with zipfile.ZipFile(sys.argv[1], 'w') as z:\n" +
+      "    for name, body in zip(sys.argv[2::2], sys.argv[3::2]):\n" +
+      "        z.writestr(name, body)\n",
+      wheel,
+      ...members,
+    ],
+    stdout: "piped",
+    stderr: "piped",
+    stdin: "null",
+  }).output();
+  assertEquals(built.code, 0, new TextDecoder().decode(built.stderr));
+  return { wheel, sha256: await sha256Hex(await Deno.readFile(wheel)) };
+}
+
+/** The committed manifest with both uv digests replaced, so a fixture can verify. */
+async function manifestWithUvChecksum(
+  dir: string,
+  sha256: string,
+): Promise<string> {
+  const manifest = await readCommittedManifest();
+  const entry = manifest.toolchains.find((t) => t.id === "uv");
+  assert(entry !== undefined, "container/tools.json must pin uv");
+  entry.sha256 = { amd64: sha256, arm64: sha256 };
+  const path = `${dir}/tools.json`;
+  await Deno.writeTextFile(path, JSON.stringify(manifest));
+  return path;
+}
+
+/** Run the real uv fragment; its bin directory is `${dir}/prefix/bin`. */
+async function runUv(dir: string, manifest: string): Promise<TeRun> {
+  const result = await new Deno.Command("bash", {
+    args: [UV_FRAGMENT],
+    env: {
+      PATH: await containerPath(dir),
+      TOOLCHAIN_MANIFEST: manifest,
+      CURL_RETRY: "",
+      UV_TOOLCHAIN_BIN_DIR: `${dir}/prefix/bin`,
+    },
+    stdout: "piped",
+    stderr: "piped",
+    stdin: "null",
+  }).output();
+  return {
+    code: result.code,
+    stdout: new TextDecoder().decode(result.stdout),
+    stderr: new TextDecoder().decode(result.stderr),
+  };
+}
+
+Deno.test("container/tools.json - pins uv as a fragment that puts uv and uvx on the PATH, one digest per architecture", async () => {
+  // The release wheel carries a native binary, so each architecture has its
+  // own digest; uvx is a second command on the PATH beside uv.
+  const uv = await committedUv();
+  assertEquals(uv.fragment, "toolchains/uv.sh");
+  assertEquals(uv.commands, ["uv", "uvx"]);
+  assertEquals(uv.versionCommand, "uv");
+  const sha256 = uv.sha256 as Record<string, string>;
+  assertEquals(Object.keys(sha256).sort(), ["amd64", "arm64"]);
+  for (const [arch, digest] of Object.entries(sha256)) {
+    assert(
+      /^[0-9a-f]{64}$/.test(digest),
+      `the uv ${arch} digest is not a sha256: ${digest}`,
+    );
+  }
+});
+
+Deno.test("container/toolchains/uv.sh - a missing pin aborts before downloading", async () => {
+  const run = await runFragmentWithBrokenManifest("uv.sh", (manifest) => {
+    const uv = manifest.toolchains.find((t) => t.id === "uv");
+    assert(uv !== undefined, "container/tools.json must pin uv");
+    uv.sha256 = {};
+  });
+
+  assert(run.code !== 0, "an unpinned checksum must fail the build");
+  assertStringIncludes(run.stderr, "the sha256 pin for");
+  assert(
+    !run.downloaded,
+    "the fragment downloaded before resolving its pin — a missing digest " +
+      "must stop it at the lookup",
+  );
+});
+
+Deno.test("container/toolchains/uv.sh - an unsupported architecture aborts before downloading, naming it", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "vibe-fragment-" });
+  try {
+    await Deno.mkdir(`${dir}/bin`);
+    await Deno.writeTextFile(`${dir}/bin/uname`, `#!/bin/sh\necho mips64\n`);
+    await Deno.chmod(`${dir}/bin/uname`, 0o755);
+    await Deno.writeTextFile(
+      `${dir}/bin/curl`,
+      `#!/bin/sh\necho called >> "${dir}/curl.log"\nexit 0\n`,
+    );
+    await Deno.chmod(`${dir}/bin/curl`, 0o755);
+
+    const run = await runUv(dir, `${REPO_ROOT}/container/tools.json`);
+
+    assert(run.code !== 0, "an unsupported architecture must fail the build");
+    assertStringIncludes(run.stderr, "Unsupported build architecture: mips64");
+    assert(
+      !(await pathExists(`${dir}/curl.log`)),
+      "the fragment fetched a wheel for an architecture the manifest pins " +
+        "no digest for",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("container/toolchains/uv.sh - a tampered download aborts before unpacking", async () => {
+  // The committed digests cannot match these bytes, so the fragment must stop
+  // at `sha256sum -c -` and never unpack or install them.
+  const dir = await Deno.makeTempDir({ prefix: "vibe-fragment-" });
+  try {
+    const tampered = `${dir}/tampered.whl`;
+    await Deno.writeTextFile(tampered, "tampered\n");
+    await stubCurl(dir, tampered);
+    await Deno.writeTextFile(
+      `${dir}/bin/unzip`,
+      `#!/bin/sh\necho "$@" >> "${dir}/unzip.log"\nexit 0\n`,
+    );
+    await Deno.chmod(`${dir}/bin/unzip`, 0o755);
+
+    const run = await runUv(dir, `${REPO_ROOT}/container/tools.json`);
+
+    assert(run.code !== 0, "a checksum mismatch must fail the build");
+    assertStringIncludes(run.stderr, "did NOT match");
+    assert(
+      !(await pathExists(`${dir}/unzip.log`)),
+      "the fragment unpacked bytes that failed verification",
+    );
+    assert(
+      !(await pathExists(`${dir}/prefix/bin/uv`)),
+      "the fragment installed bytes that failed verification",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("container/toolchains/uv.sh - a verified wheel without uv's scripts aborts before installing", async () => {
+  // A wheel layout that changed upstream must fail loud rather than leave the
+  // image without uv, or with uv but no uvx.
+  const dir = await Deno.makeTempDir({ prefix: "vibe-fragment-" });
+  try {
+    const version = (await committedUv()).version as string;
+    const fixture = await buildUvWheel(dir, {
+      version,
+      reported: `uv ${version}`,
+      scripts: ["uv"],
+    });
+    await stubCurl(dir, fixture.wheel);
+    const manifest = await manifestWithUvChecksum(dir, fixture.sha256);
+
+    const run = await runUv(dir, manifest);
+
+    assert(run.code !== 0, "a wheel without uvx must fail the build");
+    assertStringIncludes(
+      run.stderr,
+      `Wheel does not carry uv-${version}.data/scripts/uv and uvx`,
+    );
+    assert(
+      !(await pathExists(`${dir}/prefix/bin/uv`)),
+      "the fragment installed uv from an incomplete wheel",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("container/toolchains/uv.sh - a verified wheel installs uv and uvx, and the probe reports the pin", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "vibe-fragment-" });
+  try {
+    const version = (await committedUv()).version as string;
+    const fixture = await buildUvWheel(dir, {
+      version,
+      reported: `uv ${version} (fixture 2026-01-01)`,
+    });
+    await stubCurl(dir, fixture.wheel);
+    const manifest = await manifestWithUvChecksum(dir, fixture.sha256);
+
+    const run = await runUv(dir, manifest);
+
+    assertEquals(run.code, 0, run.stderr);
+    for (const command of ["uv", "uvx"]) {
+      const info = await Deno.stat(`${dir}/prefix/bin/${command}`);
+      assertEquals(
+        (info.mode ?? 0) & 0o777,
+        0o755,
+        `${command} must be installed executable by every account`,
+      );
+    }
+    assertStringIncludes(run.stdout, `[uv] Installed uv ${version}`);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("container/toolchains/uv.sh - a binary that reports another version aborts", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "vibe-fragment-" });
+  try {
+    const version = (await committedUv()).version as string;
+    const fixture = await buildUvWheel(dir, {
+      version,
+      reported: "uv 0.0.1",
+    });
+    await stubCurl(dir, fixture.wheel);
+    const manifest = await manifestWithUvChecksum(dir, fixture.sha256);
+
+    const run = await runUv(dir, manifest);
+
+    assert(run.code !== 0, "a drifted binary must fail the build");
+    assertStringIncludes(run.stderr, `expected ${version}`);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

@@ -223,6 +223,20 @@
       "notes": "The spelling checker NEAT-AI-core's gate skips with a warning and NEAT-AI-scorer's scripts/spell-check.sh preflight exits 1 without, so that gate fails outright in an image lacking it (Issue #1595). A pure-Python console script with no standalone binary, so it follows the semgrep pattern: the pinned py3-none-any wheel installed by the pinned pip into its own /opt/codespell virtualenv, off the PEP 668 externally-managed system interpreter. codespell 2.4.3 declares no required runtime dependencies (chardet and tomli are extras only), so --no-deps gives a fully pinned install with no unverified wheel from the index — unlike semgrep, which still resolves its own dependencies there. One noarch checksum covers both architectures."
     },
     {
+      "id": "uv",
+      "version": "0.13.14",
+      "fragment": "toolchains/uv.sh",
+      "commands": ["uv", "uvx"],
+      "versionCommand": "uv",
+      "source": "https://pypi.org/project/uv",
+      "sha256": {
+        "amd64": "85c4e2d5f0523ada5960ac12795462083e0b5a28a32498637563704d7bff4632",
+        "arm64": "98ca7cfb83b47c85dd565ff4f208d35abdfaca98c62ed71a49262108ee51b63d"
+      },
+      "repos": ["stSoftwareAU/VibeCoder"],
+      "notes": "The Python package and project manager the Deno migration's phase 0 bakes in: under the migration plan the fleet's small scripts move off Deno and bash onto Python, and uv runs them, so the image carries it rather than fetching it at run time. 0.13.14 is the version the GRQ hosts pin. Both digests are PyPI's own sha256 for the release wheels uv-0.13.14-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl and uv-0.13.14-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl (https://pypi.org/pypi/uv/0.13.14/json). Each wheel is a zip carrying native uv and uvx binaries under uv-0.13.14.data/scripts/; the fragment unpacks only those two into /usr/local/bin, so nothing is installed with pip and the system interpreter is untouched. No monitored repository's gate invokes it yet, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list."
+    },
+    {
       "id": "node",
       "version": "24.22.1",
       "versionArg": "NODE_VERSION",
