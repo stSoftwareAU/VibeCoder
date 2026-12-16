@@ -11,7 +11,9 @@ milestone can then complete without waiting for verification of its own rollup.
 operator doc describes the new path, including both of its failure outcomes.
 
 The #5892 PR-stage path, a code-PR merge-gate fixture and an "ask the one
-unresolved choice" path are still open. Part of #5971.
+unresolved choice" path are still open. Criterion 3 (milestone rollup) is
+delivered only for an issue that is claimed; an unclaimable evidence issue with
+no deployment prerequisite stays in its milestone. Part of #5971.
 
 ## Spec
 
@@ -146,12 +148,20 @@ Issue numbers cited in the diff:
   evidence:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - real ChatGPT connector fixture is mixed`
   — reviewer: met
-- **met** — 3. A milestone with only its own post-release validation outstanding
-  must roll up after coding passes; evidence is outside milestone, not a
-  circular dependency — evidence:
+- **partial** — 3. A milestone with only its own post-release validation
+  outstanding must roll up after coding passes; evidence is outside milestone,
+  not a circular dependency — evidence:
   `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - after the detach the milestone's summary PR may merge; an evidence issue kept in it blocks the rollup`
   (the real `decideSummaryPrMerge` blocks while the evidence issue is kept, and
-  allows the merge after the detach) — reviewer: met
+  allows the merge after the detach) — reviewer: partial — reason: the test
+  proves only the claimed-issue case, where the detach runs inside
+  `workOnIssueClarityPhase`. A pure evidence issue that is never claimed (for
+  example `needs-human`, excluded by `issue_filter.ts`, with no
+  `Requires deployment` line) never reaches that phase, so it stays in the
+  milestone. `milestone_deadlock.ts` recovery needs a declared
+  dependency/deployment edge and does not cover it, and
+  `milestone_children_gate.ts` still reports `open-children`. That milestone can
+  still be held. Left open under #5971.
 - **met** — 4. A pure coding or pure evidence task is not split. A
   security-mandated approval or real-account capability gate for enabling
   dangerous/live behaviour is not bypassed — evidence:
@@ -255,4 +265,7 @@ Issue numbers cited in the diff:
 - The #5892 PR-stage path (still open), a code-PR merge-gate fixture, and an
   "ask the one unresolved choice" path.
 - A deployment prerequisite added to a detached issue, and a detach for an
-  evidence issue that is never claimed.
+  evidence issue that is never claimed (for example `needs-human` with no
+  `Requires deployment` line). Regression criterion 3 is therefore partial: such
+  an issue stays in its milestone and `milestone_children_gate.ts` still reports
+  `open-children`.
