@@ -14,6 +14,8 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
+import { createMilestoneBranchName } from "../lib/git_branch.ts";
+import { decideSummaryPrMerge } from "../lib/milestone_children_gate.ts";
 import { listOpenMilestoneIssueNumbers } from "../lib/milestone_deadlock_recovery.ts";
 import {
   buildProductionIntakeDeps,
@@ -23,6 +25,7 @@ import {
   type FakeGh,
   type FakeGhHooks,
   type FakeIssue,
+  type FakeStore,
   fakeStore,
   routingFakeGh,
   storeGitHubClient,
@@ -144,6 +147,85 @@ Deno.test("milestone intake - a pure-evidence issue is removed from its mileston
     await listOpenMilestoneIssueNumbers(REPO, MILESTONE, run.gh.ghCommandFn),
     [],
   );
+});
+
+const MILESTONE_NUMBER = 7;
+const SUMMARY_PR = 6000;
+
+/**
+ * Answer the summary-PR merge gate's reads from the store, so the rollup is
+ * decided by the milestone membership the intake left behind: the summary PR
+ * heads the milestone branch, the milestone is open, and no other PR targets
+ * the branch.
+ */
+function rollupGh(store: FakeStore) {
+  const asRest = (i: FakeIssue) => ({
+    number: i.number,
+    title: i.title,
+    body: i.body,
+    user: { login: i.author },
+  });
+  return (args: string[]): Promise<string> => {
+    if (args[0] === "pr" && args[1] === "view") {
+      return Promise.resolve(
+        JSON.stringify({ headRefName: createMilestoneBranchName(MILESTONE) }),
+      );
+    }
+    if (args[0] === "pr" && args[1] === "list") return Promise.resolve("[]");
+    const path = args[0] === "api" ? args[args.length - 1]! : "";
+    if (path.startsWith(`repos/${REPO}/milestones?`)) {
+      return Promise.resolve(
+        JSON.stringify([{ number: MILESTONE_NUMBER, title: MILESTONE }]),
+      );
+    }
+    if (
+      path.startsWith(`repos/${REPO}/issues?milestone=${MILESTONE_NUMBER}&`)
+    ) {
+      const openOnly = path.includes("state=open");
+      return Promise.resolve(JSON.stringify(
+        store.issues
+          .filter((i) => i.milestone === MILESTONE)
+          .filter((i) => !openOnly || i.closedAt === null)
+          .map(asRest),
+      ));
+    }
+    return Promise.reject(new Error(`unexpected gh call: ${args.join(" ")}`));
+  };
+}
+
+/** Ask the summary-PR merge gate whether the milestone may roll up. */
+function decideRollup(store: FakeStore) {
+  return decideSummaryPrMerge({
+    repo: REPO,
+    prNumber: SUMMARY_PR,
+    ghCommandFn: rollupGh(store),
+  });
+}
+
+Deno.test("milestone intake - after the detach the milestone's summary PR may merge; an evidence issue kept in it blocks the rollup", async () => {
+  // The coding issue #5799 is closed. Only the evidence issue is outstanding.
+  const kept = await runPhase(EVIDENCE_BODY, MILESTONE, {
+    failWhen: (args) =>
+      args[0] === "issue" && args[1] === "edit"
+        ? new Error("gh: HTTP 502")
+        : undefined,
+  });
+  const blocked = await decideRollup(kept.gh.store);
+  assertEquals(blocked.decision, "block");
+  if (blocked.decision !== "block" || blocked.reason !== "open-children") {
+    throw new Error(`expected open-children, got ${JSON.stringify(blocked)}`);
+  }
+  assertEquals(blocked.children.map((c) => c.number), [ISSUE]);
+
+  const detached = await runPhase(EVIDENCE_BODY, MILESTONE);
+  assertEquals(detached.result.status, "early_exit");
+  assertEquals(await decideRollup(detached.gh.store), {
+    decision: "allow",
+    reason: "no-open-children",
+  });
+  // The evidence issue stays open outside the milestone: nothing is closed
+  // and no verification is reported as done.
+  assertEquals(detached.issue.closedAt, null);
 });
 
 Deno.test("milestone intake - a pure-evidence issue with no milestone continues untouched", async () => {

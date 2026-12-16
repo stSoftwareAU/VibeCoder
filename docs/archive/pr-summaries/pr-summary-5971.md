@@ -92,8 +92,11 @@ Issue numbers cited in the diff:
   admitted unchanged and kept its milestone, so the milestone waited on
   verification of its own rollup.
 - **status** — `verified` — the base `mixed_verification_intake.ts` and
-  `clarity_assessment_phase.ts` were restored with the new test kept. The detach
-  and failure tests failed (`3 passed | 2 failed`). At the head all 7 pass.
+  `clarity_assessment_phase.ts` were restored with the final test file kept, and
+  `deno test -A --no-check tests/mixed_verification_milestone_5971_test.ts` gave
+  `FAILED | 4 passed | 4 failed`. The red tests are the detach, the rollup
+  through the summary-PR merge gate, the failed removal and the comment failure.
+  At the head all 8 pass.
 - **regression test** —
   `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - a pure-evidence issue is removed from its milestone so the milestone can roll up`
 
@@ -203,7 +206,7 @@ Issue numbers cited in the diff:
 
 ## Test Plan
 
-- `worker/deno/tests/mixed_verification_milestone_5971_test.ts` (new, 7 tests),
+- `worker/deno/tests/mixed_verification_milestone_5971_test.ts` (new, 8 tests),
   driving `workOnIssueClarityPhase` with `buildProductionIntakeDeps` over the
   fake store in `worker/deno/tests/support/routing_fake_gh.ts`. That fake now
   models `issue edit --remove-milestone` and `issue list --milestone`.
@@ -217,7 +220,15 @@ Issue numbers cited in the diff:
   - A failed removal keeps the milestone and fails with
     `mixed_verification_rejected` naming `HTTP 502`.
   - A comment failure after the removal fails loud with the issue already out.
-- Three existing test files gain only a rejecting `detachFromMilestone` fake:
+  - The milestone rolls up: `decideSummaryPrMerge`, reading the milestone's
+    members from the same store, blocks the summary PR on the evidence issue
+    while it is kept in the milestone (coding issue closed) and allows it
+    (`no-open-children`) after the detach. The evidence issue stays open.
+- `worker/deno/tests/mixed_verification_intake_5971_test.ts`: the mixed
+  Rust/PWA phase test also asserts no false success: the run exits early, and
+  the work issue and the verification issue are both open with no comment on
+  the work issue.
+- Three existing test files gain a rejecting `detachFromMilestone` fake:
   `worker/deno/tests/mixed_verification_intake_5971_test.ts`,
   `worker/deno/tests/content_approval_evidence_split_5971_test.ts` and
   `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts`. No
@@ -225,7 +236,8 @@ Issue numbers cited in the diff:
   the split.
 - Every test file importing the fake or the intake (11 files):
   `ok | 267 passed | 0 failed | 1 ignored` before the review-fix commit. After
-  it, the two intake test files gave 80 passed, 0 failed.
+  it, the two intake test files gave 80 passed, 0 failed. With the rollup and
+  no-false-success tests added: `ok | 81 passed | 0 failed`.
 - Full gate: `./quality.sh < /dev/null` at `8780c83e65`:
   `Result: PASSED (with
   skipped checks)`. The config integration and checkov
