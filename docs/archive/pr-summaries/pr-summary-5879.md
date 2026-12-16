@@ -3,21 +3,22 @@
 ## Summary
 
 The `agent` account (uid 1001) can no longer reach the worker's credential
-mounts, and the container warns at start-up when that path is open.
-Repository commands already run as this account (Issue #571).
+mounts, and the container warns at start-up when that path is open. Repository
+commands already run as this account (Issue #571).
 
 In this run's fleet container, the credential mounts under `~/.vibe-coder` are
 virtiofs and ignore their guest file modes:
 
-- `credentials/gh/hosts.yml` is 0600 `vibe:vibe`, yet `sudo -n -u agent` read it.
-- `credentials/claude` and `run-config` are 0700 `vibe:vibe`, yet `agent`
-  listed both.
+- `credentials/gh/hosts.yml` is 0600 `vibe:vibe`, yet `sudo -n -u agent` read
+  it.
+- `credentials/claude` and `run-config` are 0700 `vibe:vibe`, yet `agent` listed
+  both.
 - Their parent `~/.vibe-coder` was a root-owned 0755 directory that the runtime
   created on the local disk.
 
 The image now creates `/home/vibe/.vibe-coder` owned by the worker with mode
-0700. That directory is on local disk, so the kernel stops `agent` there,
-before it reaches any mount beneath it. `container/entrypoint.sh` logs
+0700. That directory is on local disk, so the kernel stops `agent` there, before
+it reaches any mount beneath it. `container/entrypoint.sh` logs
 `[SECURITY] [CREDENTIAL_ROOT_SHARED]` when the directory grants group or other
 execute. It logs `[SECURITY] [CREDENTIAL_ROOT_UNCHECKED]` when its mode cannot
 be read. Both are warnings, and the launch continues. R9, R11 and CONTAINMENT
@@ -34,40 +35,40 @@ in-repository work. Part of #5879.
 - The guest kernel enforces permissions on a local directory even where a
   virtiofs mount below it does not. So a 0700 parent is the one control that
   holds on every runtime, and it needs no change to the mounts themselves.
-- The check lives in the image: the entrypoint runs as uid 1000 and cannot
-  chmod the root-owned directory the runtime creates. The entrypoint warning
-  reports a host still on an older image instead of failing silently.
+- The check lives in the image: the entrypoint runs as uid 1000 and cannot chmod
+  the root-owned directory the runtime creates. The entrypoint warning reports a
+  host still on an older image instead of failing silently.
 
 ### Essential Design Decisions
 
-- The entrypoint only warns, and the launch continues. A host on an older
-  image is exactly as exposed as before this change, and refusing to start
-  would stop unrelated work.
+- The entrypoint only warns, and the launch continues. A host on an older image
+  is exactly as exposed as before this change, and refusing to start would stop
+  unrelated work.
 - To stay inside Apple container's Containerfile request-size cap
   (`containerfile_strip_test.ts`; head had 5 bytes of escaped-request room), the
   same `RUN` block's `groupadd`, `useradd` and `usermod` calls now use their
-  short options, which mean the same. The planned build-time `runuser`
-  assertion was dropped for the same reason.
+  short options, which mean the same. The planned build-time `runuser` assertion
+  was dropped for the same reason.
 - Running the coding agent as `agent` is a separate change:
   - `sudo -n --preserve-env=NAMES -u agent` carries the environment without
-    putting secrets in argv. In this container, a SIGTERM to the `sudo`
-    process reached the command.
+    putting secrets in argv. In this container, a SIGTERM to the `sudo` process
+    reached the command.
   - A SIGKILL to `sudo` left the agent-owned child running, and the worker got
     `EPERM` killing it. Only `sudo -u agent pkill` removed it.
   - So the kill path, the spawn-tag reapers (which read `/proc/<pid>/environ`),
-    the write grants on the worktree and agent state, and the token-file
-    grants must all move with the agent. That is more than one run can verify.
+    the write grants on the worktree and agent state, and the token-file grants
+    must all move with the agent. That is more than one run can verify.
 
 ### Undiscoverable Facts
 
 - Intent revalidation, first line of the record: "Intent revalidation:
   unverified — reviewed main@bb819eb4e48e — since 2026-12-09T07:07:21Z (issue
   opened) — NOT verified: `hosts.yml` is named without a directory and is not a
-  file at the root of main, so it was not checked". Classification:
-  **partially superseded**. PRs #5938, #5944, #5962, #5970 and #5979 already
-  delivered the token pair, renewal, revocation, failing closed and the docs.
-  `hosts.yml` is the staged file under `GH_CONFIG_DIR`, and nothing on main
-  contradicts the issue. The worker's check was unverified.
+  file at the root of main, so it was not checked". Classification: **partially
+  superseded**. PRs #5938, #5944, #5962, #5970 and #5979 already delivered the
+  token pair, renewal, revocation, failing closed and the docs. `hosts.yml` is
+  the staged file under `GH_CONFIG_DIR`, and nothing on main contradicts the
+  issue. The worker's check was unverified.
 - Measured in this container, with no file contents printed:
   - `agent` read the virtiofs `credentials/gh/hosts.yml` (READ-OK) and listed
     `credentials/claude` and `run-config`.
@@ -104,11 +105,11 @@ flowchart LR
   #4733), because the image is not built in the test suite.
 - **Original trigger closed.** The trigger was the `agent` account walking
   `/home/vibe` (0710 `vibework`) into the 0755 `~/.vibe-coder`, then into a
-  virtiofs mount whose modes go unchecked. At the head, `~/.vibe-coder` is
-  0700 and owned by uid 1000. Every mount the launch plan makes for the worker's
+  virtiofs mount whose modes go unchecked. At the head, `~/.vibe-coder` is 0700
+  and owned by uid 1000. Every mount the launch plan makes for the worker's
   credentials sits below it (`container_launch.ts`: `credentials/<provider>`,
-  `run-config`), so `agent` has no other path to them. No other directory
-  above them grants `agent` access.
+  `run-config`), so `agent` has no other path to them. No other directory above
+  them grants `agent` access.
 - Provenance cited in the diff: #571: The coding agent runs as the worker's own
   uid, so file permissions separate nothing: an agent can read every credential
   the worker holds.
@@ -160,9 +161,9 @@ flowchart LR
   list of entrypoint warnings.
 - **partial** — "Keep changes minimal, reviewable and deployable; no
   human-supervised acceptance step." — evidence: six files, 195 added lines —
-  reviewer: partial — reason: the reviewer flagged the short-option rewrite
-  (see unrequested) and noted that the fix needs an image rebuild. Rebuilding is
-  the fleet's normal image path and needs no human acceptance step.
+  reviewer: partial — reason: the reviewer flagged the short-option rewrite (see
+  unrequested) and noted that the fix needs an image rebuild. Rebuilding is the
+  fleet's normal image path and needs no human acceptance step.
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`
@@ -186,9 +187,9 @@ flowchart LR
   reason — evidence: `container/entrypoint.sh:482` — reason: fixed in this diff
   (a 0701 case was added; 0710 covers group-only).
 - **violation** — Every changed call site needs a test: nothing guarded the
-  Containerfile `mkdir`/`chmod 0700` — evidence: `container/Containerfile:451`
-  — reason: fixed in this diff (new test in `work_root_group_grant_test.ts`,
-  red against the base Containerfile).
+  Containerfile `mkdir`/`chmod 0700` — evidence: `container/Containerfile:451` —
+  reason: fixed in this diff (new test in `work_root_group_grant_test.ts`, red
+  against the base Containerfile).
 - **violation** — Issue numbers cited as provenance: the `agent` account was
   attributed to #572 — evidence: `container/Containerfile:439` — reason: fixed
   in this diff (now #571).
@@ -215,15 +216,15 @@ flowchart LR
 - Added
   `worker/deno/tests/container_entrypoint_test.ts::entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachable by group or others and stays silent at 0700 (Issue #5879)`.
   It covers 0755 (warns, reports `drwxr-xr-x`), 0710 (group only), 0701 (other
-  only) and 0700 (silent, with the staged copy and the driver launch as
-  positive controls). It was red against the base entrypoint and is green at
-  the head.
+  only) and 0700 (silent, with the staged copy and the driver launch as positive
+  controls). It was red against the base entrypoint and is green at the head.
 - Added
   `worker/deno/tests/container_entrypoint_test.ts::entrypoint - warns CREDENTIAL_ROOT_UNCHECKED when the mode of ~/.vibe-coder cannot be read (Issue #5879)`.
 - Added
   `worker/deno/tests/work_root_group_grant_test.ts::Containerfile - the credential root ~/.vibe-coder is created before the recursive chown and made 0700 after it (Issue #5879)`.
   It was red against the base Containerfile and is green at the head.
-- Edited `worker/deno/tests/container_entrypoint_test.ts::entrypoint - a launch completes with the image layer read-only (Issue #515)`.
+- Edited
+  `worker/deno/tests/container_entrypoint_test.ts::entrypoint - a launch completes with the image layer read-only (Issue #515)`.
   Its fixture `.vibe-coder` is now chmod 0700, matching the image. Without it,
   the new warning would trip the test's existing "no `Warning:`" assertion. No
   behaviour changed, and no assertion was removed.
@@ -238,6 +239,6 @@ flowchart LR
 - CI on the pushed head: pending until observed.
 - Fleet code review: pending.
 
-Not checked or done: no image was built and no container runtime was
-exercised. The coding agent still runs as the worker's uid. No live GitHub
-evidence was gathered.
+Not checked or done: no image was built and no container runtime was exercised.
+The coding agent still runs as the worker's uid. No live GitHub evidence was
+gathered.
