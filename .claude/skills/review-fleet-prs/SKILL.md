@@ -72,23 +72,70 @@ escalation.
      (other than `GITHUB_TOKEN`);
    - an added network command (`curl`, `wget`, `nc`, `iwr` and the like) or
      interpreter network API to a host outside the package hosts of
-     `egress_allowlist.ts` (loopback aside), or to an unreadable host (no
-     literal host fails closed);
+     `egress_allowlist.ts` (loopback aside), or to an unreadable host. A host is
+     read from a URL under any scheme except `file://`, or from a quoted string
+     literal that is an argument of a function call (it sits inside the call's
+     parentheses, for example `FTP('evil.example')` or
+     `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
+     argument such as `grep "foo.bar"` is not a call). A literal whose quotes are
+     backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts
+     when it is an argument of a call opened on its own row or on an earlier code row
+     of the same hunk: a comment or blank row carries the open call, and a
+     non-code row such as a metadata key (`name:`) ends it. A literal also
+     counts when it is assigned to a variable (`h = 'evil.example'`, or
+     `h := ...`) when the name before the `=` ends in a word character or `]`;
+     a single `=` whose left side is quoted (`[ "$X" = "a.example" ]`) is a
+     comparison, not an assignment, and so are `==`, `!=`, `<=` and `>=`. The
+     host-only tools `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`, `dig` and
+     `nslookup` are network commands too, and a row that runs one fails closed
+     whatever URLs it also names. A `)` with no opener in the hunk is taken to
+     close a call opened above it, so the literals before it count. Not read: a
+     host built at run time (concatenated, read from a file, or an `env:`
+     value) and passed to a program the scan does not list. The quoted literal's
+     whole content must be a host name, a bare or bracketed IPv6 address
+     (`[2001:db8::1]:443`; eight groups of one to four hex digits, or fewer
+     around one `::`, so a clock time such as `08:00:00` is not one) or an IPv4
+     address, with an optional port and one optional trailing dot. A literal
+     whose last label is one of a fixed list of
+     file extensions (`FILE_EXTENSIONS` in
+     `worker/deno/lib/fleet_review_secret_scan.ts`: `.json`, `.yaml`, `.html`
+     and others, each three or more letters) is read as a file name, not a
+     host. A last label of two or more letters, or a punycode `xn--` label,
+     that is not listed is read as a host, so `"x.sh"`, `"x.zip"` and
+     `"evil.xn--p1ai"` fire (fail closed); a last label with a digit or hyphen
+     (`x.mp4`, `x.7z`) or a single letter (`main.c`) is not read as a host. The
+     first
+     literal of `require(`, `import(`, `__import__(` or
+     `importlib.import_module(` is a module specifier and is not read. A
+     host-shaped dotted call argument that is not a host, such as a config key
+     (`core.getInput('node.version')`), fires too, because the scan cannot tell
+     the two apart (fail closed). A quoted literal, or a host read from a URL
+     under a scheme other than http(s), can add a finding but never clears one:
+     a network command or interpreter network API whose target cannot be read
+     still fails closed, even when a package host or loopback literal or
+     non-http URL also appears on the row. Only a URL whose scheme ends in
+     `http` or `https` (`https`, `git+https`) on a package or loopback host is
+     taken as such a call's target, as before;
    - an added shell or script row (`run:`, `script:`, or a line of a block
-     scalar whose owner is `run`/`script` or not visible in the hunk) naming
-     an `http(s)://` URL to a host outside the package hosts (loopback aside,
-     as above), unless every command on the row is `echo` or `printf`
-     (`echo https://evil.example | sh` is blocked). A line of a block scalar
-     under another key (`body: |`, an `env:` variable) is not shell;
+     scalar whose owner is `run`/`script` or not visible in the hunk) that names
+     a URL under any scheme except `file://`, or a call-argument host literal,
+     to a host outside the package hosts (loopback aside, as above), unless every
+     command on the row is `echo` or `printf` (`echo https://evil.example | sh`
+     is blocked; a row naming no command, such as a bare `HOST="x"` assignment,
+     is still judged). Value rows (`name:`, an `env:` or `with:` value) are not
+     judged. A line of a block scalar under another key (`body: |`, an `env:`
+     variable) is not shell;
    - in a deployment workflow (file name matches deploy, release or publish,
      or its hunks show an `environment:` key), an added `push` trigger on a
-     branch other than `main` or `master` (block, inline, one-row
-     flow-mapping or multi-line flow-sequence form, `on` quoted or not), a
-     `push` with `branches-ignore` or with no `branches`/`tags` filter, a
+     branch other than the repository's default branch (block, inline,
+     one-row flow-mapping or multi-line flow-sequence form, `on` quoted or not),
+     a `push` with `branches-ignore` or with no `branches`/`tags` filter, a
      `push` list item under `on:` (`- push`), or an added list item naming
-     another branch whose parent key is outside the diff context (fail
-     closed). A branch moved between keys (for example from `pull_request` to
-     `push`) counts as added;
+     another branch whose parent key is outside the diff context (fail closed).
+     The gate scans only pull requests into the repository's default branch,
+     and passes that name; the scan compares it exactly (case-sensitive), and
+     called with no default branch it flags every named branch. A branch moved
+     between keys (for example from `pull_request` to `push`) counts as added;
    - an added repository or organisation secret write: `gh secret set`
      without `--env` or with `--org` (`--user` is not judged); a `gh api`
      write (effective method PUT or POST, read as `gh` reads it) to an

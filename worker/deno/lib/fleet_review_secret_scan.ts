@@ -13,14 +13,42 @@
  *     than a literal `GITHUB_TOKEN` key; a `secrets[...]` key that is not a
  *     quoted literal is a read chosen at run time and counts; so do
  *     `toJSON(secrets)` and a `secrets: inherit` line;
- *   - an outbound network call whose URL hosts are not all package hosts (a
+ *   - an outbound network call whose hosts are not all package hosts (a
  *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
  *     runner and is allowed), or whose host cannot be read (fail closed). A
- *     network command word (below) or an interpreter network API
+ *     host is the authority of a URL under any scheme except `file://`, or a
+ *     quoted host-name, bare or bracketed IPv6 (`[2001:db8::1]:443`) or IPv4
+ *     literal that is an argument of a
+ *     function call or the value of an assignment (`hostLiteralsIn`: a quoted
+ *     literal counts inside a call's parentheses, so `FTP('evil.example')` is
+ *     read but `dotnet test "MyApp.Tests"` is not; a call opened on an earlier
+ *     code row of the same hunk counts too, and so does a `)` with no opener in
+ *     the hunk, which is taken to close a call opened above it
+ *     (`openCallsAtRowStarts`); a literal after `=` in an assignment
+ *     (`h = 'evil.example'`, `h := ...`) counts when the name before the `=`
+ *     ends in a word character or `]`, so a single `=` whose left side is
+ *     quoted (`[ "$X" = "a.example" ]`) is a comparison, not an assignment, and
+ *     `==`, `!=`, `<=` and `>=` are never assignments; a literal whose last
+ *     label is one of a fixed list of file extensions (`FILE_EXTENSIONS`:
+ *     `.json`, `.yaml`, `.html` and others, each three or more letters), such as
+ *     `"deno.json"`, is a file name; a last label of two or more letters, or a
+ *     punycode `xn--` label, that is not listed is read as a host, so `"x.sh"`,
+ *     `"x.zip"` and `"evil.xn--p1ai"` fire (fail closed); a last label with a
+ *     digit or hyphen (`x.mp4`, `x.7z`) or a single letter (`main.c`) is not;
+ *     the first
+ *     literal of `require(`, `import(`, `__import__(` or
+ *     `importlib.import_module(` is a module specifier and is not read; a
+ *     host-shaped dotted argument such as `getInput('node.version')` fires,
+ *     since the scan cannot tell a config key from a host: fail closed). A
+ *     quoted literal only adds a finding and never clears one: a network command whose URL cannot be
+ *     read still fails closed. A network
+ *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
- *     with no YAML key, or whose key is `run` or `script`) that names an
- *     `http(s)://` URL, whatever it calls, unless every command on it is `echo`
- *     or `printf`. Comments and value rows (`name:`, `uses:`, `url:` under
+ *     with no YAML key, or whose key is `run` or `script`) that names such a
+ *     host, whatever it calls, unless every command on it is `echo` or
+ *     `printf` (a row that names no command, such as a bare `HOST="x"`, is
+ *     code, so an assigned host on it is judged). Comments and value rows
+ *     (`name:`, `uses:`, `url:` under
  *     `environment:`, `env:` values …) are not shell code. A key-less row is
  *     shell only when the nearest block-scalar opener above it in the hunk
  *     (`key: |` or `key: >` at a shallower indent) is `run` or `script`; a row
@@ -28,7 +56,11 @@
  *     no opener visible (the hunk starts mid-block) it is, so the scan fails
  *     closed. The command words are
  *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
- *     `nc`, `ncat` and `netcat`, recognised only as the command word of a
+ *     `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`,
+ *     `dig` and `nslookup`. The last eight are host-only tools
+ *     (`HOST_ONLY_COMMANDS`): they take a bare host, which is not read, so a
+ *     row that runs one fails closed, whatever URLs it also names. Each is
+ *     recognised only as the command word of a
  *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
  *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
  *     `do`, `else`, `command`, `nohup`, `env`, and the shells `bash`, `sh`,
@@ -38,7 +70,7 @@
  *   - in a deployment workflow under `.github/workflows/` only (one whose file
  *     name matches deploy, release or publish, or whose hunks show an
  *     `environment:` row; rows outside the hunks are not seen), an added
- *     `push` trigger that names a branch other than `main` or `master` (inline,
+ *     `push` trigger that names a branch other than the default branch (inline,
  *     as items under `branches:`, as rows of a multi-line flow sequence under
  *     `branches:` (`[`, `main,`, `dev,`, `]`), or as a one-row flow mapping
  *     such as `push: { branches: [dev] }`; quotes stripped), that carries
@@ -57,7 +89,11 @@
  *     row counts as moved only when a removed row with the same trimmed text
  *     had the same key path (the chain of ancestor keys visible in its hunk),
  *     so `dev` moved from `pull_request.branches` to `push.branches` is new.
- *     The default branch is `main` or `master`;
+ *     A branch is the default only when it equals the repository's default
+ *     branch (`defaultBranch`, read by the gate) exactly (case-sensitive),
+ *     so a case variant of the default branch is reported (fail closed); when GitHub returned no default-branch ref
+ *     (`null`) no branch is the default, so every named branch is reported
+ *     (fail closed);
  *   - a repository or organisation secret write: `gh secret set` without
  *     `--env`/`-e`, or with `--org`/`-o` (`--user`/`-u` is user scope, not
  *     judged), or a `gh api` write to a secrets path. The `gh` words are read
@@ -156,11 +192,115 @@ const WORKFLOW_PATH = /^\.github\/(?:workflows|actions)\//;
 const SECRET_DOT = /\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)/gi;
 const SECRET_BRACKET = /\bsecrets\s*\[/gi;
 const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
-const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
+/**
+ * A URL's scheme (group 1) and authority (group 2) under any scheme; `hostsIn`
+ * skips `file://`. The scheme is at most 32 characters, so each start position
+ * costs a bounded walk and the scan stays linear. A scheme run that is longer
+ * than that is read from its last 32 characters, which fails closed.
+ */
+const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
-const URL_SCHEME = /https?:\/\//gi;
+/** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
+const URL_SCHEME = /[a-z][a-z0-9+.-]{0,31}:\/\//gi;
 const URL_PATH_END = /[?#)]/;
+/** A quoted literal over this many characters is not read as a host. */
+const MAX_HOST_LITERAL = 253;
+const PORT_SUFFIX = /^\d{1,5}$/;
+const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/;
+/**
+ * A last label: two or more letters, or a punycode `xn--` label, at most 63
+ * characters in all. The alternatives start with different characters, so the
+ * match is linear.
+ */
+const HOST_TLD = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+/** A bare IPv6 address as a quoted literal writes it: hex digits and colons. */
+const IPV6_BARE = /^[0-9a-f:]+$/;
+/** A bracketed IPv6 address as a URL writes it, with an optional port: `[::1]:443`. */
+const IPV6_BRACKETED = /^\[([0-9a-f:]+)\](?::\d{1,5})?$/;
+/**
+ * A scheme the base's `https?://` reader also matched: one that ends in `http`
+ * or `https` (`https`, `git+https`). A host under such a scheme can clear a
+ * network call's verdict, as it could on the base.
+ */
+const HTTP_SCHEME_END = /https?$/;
+/** One IPv6 group: one to four hex digits. */
+const IPV6_GROUP = /^[0-9a-f]{1,4}$/;
+/**
+ * File extensions (each three or more letters) that mark a quoted literal as a
+ * file name. A literal whose last label is in this fixed set is not read as a
+ * host; any other last label that `HOST_TLD` accepts (two or more letters, or a
+ * punycode `xn--` label), such as an unlisted `.zip`, `.sh` or `.md`, is read
+ * as a host.
+ */
+const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "json",
+  "jsonc",
+  "lock",
+  "toml",
+  "yml",
+  "yaml",
+  "mdx",
+  "txt",
+  "html",
+  "htm",
+  "css",
+  "scss",
+  "mjs",
+  "cjs",
+  "mts",
+  "cts",
+  "tsx",
+  "jsx",
+  "bash",
+  "zsh",
+  "java",
+  "cpp",
+  "hpp",
+  "php",
+  "lua",
+  "sql",
+  "xml",
+  "csv",
+  "tsv",
+  "log",
+  "sarif",
+  "cfg",
+  "ini",
+  "conf",
+  "env",
+  "pem",
+  "crt",
+  "sig",
+  "asc",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "svg",
+  "ico",
+  "webp",
+  "pdf",
+  "tgz",
+  "zst",
+  "tar",
+  "wasm",
+  "out",
+  "bin",
+  "exe",
+  "dll",
+  "deb",
+  "rpm",
+  "whl",
+  "jar",
+  "sum",
+  "mod",
+  "patch",
+  "diff",
+  "gradle",
+  "properties",
+]);
 /**
  * A canonical path of the repository or organisation secret endpoints: Actions,
  * Dependabot and Codespaces secrets under `repos/<owner>/<repo>/` or
@@ -184,6 +324,20 @@ const LIST_DASH = /^-\s+/;
 const LIST_ITEM = /^\s*-(?:\s|$)/;
 const NO_VARS: ReadonlySet<string> = new Set();
 const QUOTED_PATH_RISK = /\.github\/|test|spec|conftest|setup/i;
+/**
+ * Network tools that take a bare host, which the scan does not read: a row
+ * that runs one fails closed, whatever URLs it also names.
+ */
+const HOST_ONLY_COMMANDS: ReadonlySet<string> = new Set([
+  "ssh",
+  "scp",
+  "sftp",
+  "ftp",
+  "telnet",
+  "socat",
+  "dig",
+  "nslookup",
+]);
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "curl",
   "wget",
@@ -194,6 +348,7 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "nc",
   "ncat",
   "netcat",
+  ...HOST_ONLY_COMMANDS,
 ]);
 /** Shell commands that only print: a URL named on a row of these is not a call. */
 const ECHO_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
@@ -246,8 +401,6 @@ const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
 const PATH_KEY = /^(\s*)path:([^\n]*)/;
 const ITEM_MARK = /^\s*-(?:\s+|$)/;
-/** The default branches; a deployment workflow may push to these only. */
-const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]); // allow-hardcoded-branch
 const DEPLOY_NAME = /deploy|release|publish/i;
 const SECRET_WRITE_METHODS: ReadonlySet<string> = new Set(["PUT", "POST"]);
 /** HTTP methods that only read; a direct REST call naming only these writes nothing. */
@@ -487,14 +640,35 @@ function secretReadOn(text: string): string | null {
 }
 
 /**
- * Hosts a logical line names; null entries are hosts that cannot be read. A
- * bracketed IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and
- * shaped hosts pass, so any other bracketed host stays unreadable.
+ * A host a URL names: `host` is null when it cannot be read, and `http` says
+ * whether the URL's scheme ends in http or https (`HTTP_SCHEME_END`).
  */
-function hostsIn(text: string): (string | null)[] {
-  const out: (string | null)[] = [];
-  for (const m of text.matchAll(URL_AUTHORITY)) {
-    let authority = m[1] as string;
+interface UrlHost {
+  host: string | null;
+  http: boolean;
+}
+
+/**
+ * Hosts a logical line names in a URL (any scheme but `file://`). A bracketed
+ * IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and shaped hosts
+ * pass, so any other bracketed host stays unreadable. Reading resumes right
+ * after a skipped `file://`, so a URL written directly after it is still read.
+ * Quoted literals are read by `hostLiteralsIn`.
+ */
+function hostsIn(text: string): UrlHost[] {
+  const out: UrlHost[] = [];
+  // `hostsIn` is the pattern's only user and runs synchronously; the walk
+  // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
+  URL_AUTHORITY.lastIndex = 0;
+  for (;;) {
+    const m = URL_AUTHORITY.exec(text);
+    if (m === null) break;
+    const scheme = (m[1] as string).toLowerCase();
+    if (scheme === "file") {
+      URL_AUTHORITY.lastIndex = m.index + "file://".length;
+      continue;
+    }
+    let authority = m[2] as string;
     authority = authority.slice(authority.lastIndexOf("@") + 1);
     const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
     const colon = authority.indexOf(":");
@@ -503,7 +677,194 @@ function hostsIn(text: string): (string | null)[] {
       : colon < 0
       ? authority
       : authority.slice(0, colon)).toLowerCase();
-    out.push(HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null);
+    out.push({
+      host: HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null,
+      http: HTTP_SCHEME_END.test(scheme),
+    });
+  }
+  return out;
+}
+
+/**
+ * Whether hex digits and colons have the shape of an IPv6 address: eight
+ * groups of one to four hex digits, or fewer around a single `::`. A clock
+ * time (`08:00:00`) does not.
+ */
+function isIpv6(text: string): boolean {
+  const halves = text.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.map((h) => h === "" ? [] : h.split(":"));
+  const count = groups.reduce((n, g) => n + g.length, 0);
+  if (!groups.every((g) => g.every((x) => IPV6_GROUP.test(x)))) return false;
+  return halves.length === 2 ? count <= 7 : count === 8;
+}
+
+/**
+ * The host a quoted literal (already lowercased) names, without its port, or
+ * null when it is not a host: an IPv4 address, a bare IPv6 address (hex digits
+ * and colons with the shape `isIpv6` reads, returned in brackets as a URL
+ * writes it, so `::1` is `[::1]`, loopback), a bracketed IPv6 address of the
+ * same shape (`[2001:db8::1]` or `[2001:db8::1]:443`, returned as
+ * `[2001:db8::1]`), or a host name of two or
+ * more labels whose last label is a TLD (`HOST_TLD`) and not a file extension.
+ * One trailing dot (the
+ * absolute form) is dropped.
+ */
+function hostOfLiteral(literal: string): string | null {
+  if (IPV6_BARE.test(literal) && isIpv6(literal)) return `[${literal}]`;
+  const bracketed = IPV6_BRACKETED.exec(literal);
+  if (bracketed && isIpv6(bracketed[1]!)) return `[${bracketed[1]}]`;
+  let host = literal;
+  const colon = host.lastIndexOf(":");
+  if (colon >= 0 && PORT_SUFFIX.test(host.slice(colon + 1))) {
+    host = host.slice(0, colon);
+  }
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  if (IPV4_LITERAL.test(host)) return host;
+  const labels = host.split(".");
+  if (labels.length < 2 || !labels.every((l) => HOST_LABEL.test(l))) {
+    return null;
+  }
+  const tld = labels[labels.length - 1]!;
+  return HOST_TLD.test(tld) && !FILE_EXTENSIONS.has(tld) ? host : null;
+}
+
+/** A character that can end a function name (`FTP(`, `connect(`). */
+const CALL_NAME_CHAR = /[A-Za-z0-9_]/;
+
+/**
+ * For each index of a row, whether it lies inside at least one open call
+ * parenthesis: a `(` directly preceded by a word character. Quotes are ignored
+ * here, because interpreter code sits inside a shell-quoted string. A `)`
+ * closes the innermost open parenthesis, call or not. `openCalls` is the number
+ * of call parentheses already open where the row starts (opened on an earlier
+ * code row of the hunk); a `)` closes each one like a call opened on this row.
+ * Returns the flags and the number of call parentheses still open at the row's
+ * end. One pass over the row.
+ */
+function insideCallAt(
+  text: string,
+  openCalls = 0,
+): { inside: boolean[]; openAtEnd: number } {
+  const out = new Array<boolean>(text.length);
+  const open: boolean[] = [];
+  // The carried calls are the outermost open parentheses, so a `)` reaches
+  // them only once this row's own stack is empty. `calls` counts both kinds.
+  let carried = openCalls;
+  let calls = openCalls;
+  for (let i = 0; i < text.length; i++) {
+    out[i] = calls > 0;
+    const ch = text.charAt(i);
+    if (ch === "(") {
+      const call = i > 0 && CALL_NAME_CHAR.test(text.charAt(i - 1));
+      open.push(call);
+      if (call) calls++;
+    } else if (ch === ")") {
+      if (open.length > 0) {
+        if (open.pop()) calls--;
+      } else if (carried > 0) {
+        carried--;
+        calls--;
+      }
+    }
+  }
+  return { inside: out, openAtEnd: calls };
+}
+
+/** A blank: a space or a tab. */
+const isBlank = (c: string) => c === " " || c === "\t";
+
+/** Calls whose first literal argument is a module specifier, not a host. */
+const MODULE_CALLS: ReadonlySet<string> = new Set([
+  "require",
+  "import",
+  "__import__",
+  "importlib.import_module",
+]);
+/** A character of a dotted call name (`importlib.import_module`). */
+const DOTTED_NAME_CHAR = /[A-Za-z0-9_.]/;
+
+/**
+ * Whether the quote at `quote` opens the first argument of a module-loading
+ * call (`require('x')`, `import('x')`, `__import__('x')`,
+ * `importlib.import_module('x')`): a module specifier names a package, not a
+ * host. It reads back over blanks to the `(`, then over the dotted call name,
+ * so each opening parenthesis is walked once and the scan stays linear.
+ */
+function moduleSpecifierAt(text: string, quote: number): boolean {
+  let open = quote - 1;
+  while (open >= 0 && isBlank(text.charAt(open))) open--;
+  if (text.charAt(open) !== "(") return false;
+  let start = open;
+  while (start > 0 && DOTTED_NAME_CHAR.test(text.charAt(start - 1))) start--;
+  return MODULE_CALLS.has(text.slice(start, open));
+}
+
+/** The characters that, before a `=`, make it a comparison (`==` and the rest). */
+const COMPARISON_LEAD: ReadonlySet<string> = new Set(["=", "!", "<", ">"]);
+
+/** The character an assignment's target ends with: a name, or the `]` of `d["k"]`. */
+const ASSIGNMENT_TARGET_END = /[A-Za-z0-9_\]]/;
+
+/**
+ * Whether the quote at `quote` opens the value of an assignment: the nearest
+ * non-blank character before it is `=`, the character before that `=` is not
+ * `=`, `!`, `<` or `>` (a comparison), and the name before the `=` (or before
+ * the `:` of `:=`) ends in a word character or `]`. So `[ "$X" = "a.example" ]`,
+ * whose left side is quoted, is a comparison, not an assignment. A backslash
+ * right before the quote (an escaped quote, `HOST=\"a.example\"`) is skipped.
+ * Blanks (spaces and tabs) are walked back over, so each run of blanks is
+ * walked once and the scan stays linear.
+ */
+function assignedAt(text: string, quote: number): boolean {
+  let eq = quote - 1;
+  if (text.charAt(eq) === "\\") eq--;
+  while (eq >= 0 && isBlank(text.charAt(eq))) eq--;
+  if (text.charAt(eq) !== "=") return false;
+  let end = eq - 1;
+  if (COMPARISON_LEAD.has(text.charAt(end))) return false;
+  if (text.charAt(end) === ":") end--;
+  while (end >= 0 && isBlank(text.charAt(end))) end--;
+  return ASSIGNMENT_TARGET_END.test(text.charAt(end));
+}
+
+/** A host a quoted literal names, and whether the literal is a call argument or an assigned value. */
+interface HostLiteral {
+  host: string;
+  assigned: boolean;
+}
+
+/**
+ * The hosts a row names as quoted literals (`"…"`, `'…'` or backtick) that are
+ * arguments of a function call or the values of an assignment (`assignedAt`).
+ * A call argument's opening quote lies inside a call's parentheses, where
+ * `openCalls` of them were already open at the row's start, so
+ * `FTP('evil.example')` and a tuple inside a call count, while `$(…)`, a bare
+ * `( … )` group and `dotnet test "MyApp.Tests"` do not. The first literal of
+ * `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
+ * module specifier, not read (the exception applies to calls only). Each quote
+ * opens a literal that runs to the next quote of the same kind, so a host quoted
+ * inside another literal (`"… ('evil.example') …"`) is read too. An unclosed
+ * quote, or a literal over MAX_HOST_LITERAL characters, is skipped. A
+ * backslash-escaped quote (`\"a.example\"`) closes at its escaped quote, so the
+ * trailing backslashes are dropped before the host is read. One
+ * pre-pass for the calls, then one index walk; each literal's span is visited
+ * once per quote kind. A literal never clears a finding (see `scanWorkflowHunk`).
+ */
+function hostLiteralsIn(text: string, openCalls = 0): HostLiteral[] {
+  const { inside } = insideCallAt(text, openCalls);
+  const out: HostLiteral[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const quote = text.charAt(i);
+    if (quote !== '"' && quote !== "'" && quote !== "`") continue;
+    const argument = inside[i] && !moduleSpecifierAt(text, i);
+    if (!argument && !assignedAt(text, i)) continue;
+    const close = text.indexOf(quote, i + 1);
+    if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
+    let end = close;
+    while (end > i + 1 && text.charAt(end - 1) === "\\") end--;
+    const host = hostOfLiteral(text.slice(i + 1, end).toLowerCase());
+    if (host !== null) out.push({ host, assigned: !argument });
   }
   return out;
 }
@@ -721,11 +1082,22 @@ function secretScopeWriteOn(
   return null;
 }
 
+/**
+ * Whether a URL found by the `URL_SCHEME` token walk names a repository or
+ * organisation secrets path. The walk reads any scheme except `file://`; a
+ * `gh api` endpoint (`apiSecretWrite`) is read by its path under any scheme,
+ * as before the walk was widened.
+ */
+function walkedSecretsUrl(url: string): boolean {
+  if (url.slice(0, url.indexOf("://")).toLowerCase() === "file") return false;
+  return urlSecretsPath(url, false);
+}
+
 /** Whether a word names a repository or organisation secrets URL. */
 function namesSecretsUrl(word: string): boolean {
   const starts = Array.from(word.matchAll(URL_SCHEME), (m) => m.index!);
   return starts.some((start, i) =>
-    urlSecretsPath(word.slice(start, starts[i + 1] ?? word.length), false)
+    walkedSecretsUrl(word.slice(start, starts[i + 1] ?? word.length))
   );
 }
 
@@ -851,7 +1223,7 @@ function restSecretWriteOn(
     for (let i = 0; i < starts.length; i++) {
       // Each candidate runs to the next scheme, so the walk stays linear.
       const url = token.slice(starts[i]!, starts[i + 1] ?? token.length);
-      if (urlSecretsPath(url, false)) {
+      if (walkedSecretsUrl(url)) {
         return "a direct REST call to the repository or organisation secrets endpoint";
       }
     }
@@ -958,27 +1330,47 @@ function flowMapOf(value: string, bare = false): FlowPair[] | null {
   return pairs;
 }
 
+/** The first branch a filter names that is not the default branch, if any. */
+const otherBranch = (names: string[], defaultBranch: string | null) =>
+  names.find((b) => b !== defaultBranch);
+
+/**
+ * Why a branch a filter names is not the default branch, for a finding: it
+ * names the default, or says the default branch could not be read (`null`).
+ */
+function notDefaultBranch(
+  branch: string,
+  defaultBranch: string | null,
+): string {
+  const named = `names \`${inlineSafe(branch, 60)}\``;
+  return defaultBranch === null
+    ? `${named}, and the repository's default branch could not be read`
+    : `${named}, which is not the default branch \`${
+      inlineSafe(defaultBranch, 60)
+    }\``;
+}
+
 /**
  * The reason a one-row `push: { … }` mapping is not a default-branch push, or
  * null. `branches-ignore` fires. A `branches` filter fires when it names a
- * branch other than `main` or `master`, and is silent otherwise. With no
- * `branches` filter, a `tags` filter is silent and neither filter fires.
+ * branch other than the default branch (`defaultBranch`, an exact match; with
+ * no default branch read, every named branch fires), and is silent otherwise.
+ * With no `branches` filter, a `tags` filter is silent and neither filter fires.
  */
-function flowPushReason(pairs: FlowPair[]): string | null {
+function flowPushReason(
+  pairs: FlowPair[],
+  defaultBranch: string | null,
+): string | null {
   const pair = (key: string) => pairs.find((p) => p.key === key);
   if (pair("branches-ignore") !== undefined) {
     return "`branches-ignore` runs on every branch except the listed ones";
   }
   const branches = pair("branches");
   if (branches !== undefined) {
-    const named = inlineValues(branches.value).find((b) =>
-      !DEFAULT_BRANCHES.has(b)
-    );
+    const named = otherBranch(inlineValues(branches.value), defaultBranch);
     return named === undefined
       ? null
-      : `a \`branches\` filter names \`${
-        inlineSafe(named, 60)
-      }\`, which is not \`main\` or \`master\``;
+      : `a \`branches\` filter ${notDefaultBranch(named, defaultBranch)}`;
   }
   return pair("tags") === undefined ? NO_FILTER : null;
 }
@@ -1033,15 +1425,17 @@ function removedKeyedRows(hunks: OldRow[][]): Set<string> {
 }
 
 /**
- * Deployment triggers on a branch other than `main` or `master` (see the
- * module doc). One linear walk over a hunk's new-side rows through
- * `keyWalker`. Only added rows that are not moved (same key path and text as a
- * removed row) are reported.
+ * Deployment triggers on a branch other than the default branch (see the
+ * module doc). `defaultBranch` is the repository's default branch name, or null
+ * when none was read, when every named branch is reported. One linear walk over
+ * a hunk's new-side rows through `keyWalker`. Only added rows that are not moved
+ * (same key path and text as a removed row) are reported.
  */
 function deployTriggersIn(
   rows: Row[],
   moved: (row: Row, path: readonly string[]) => boolean,
   add: (line: number, problem: string, fix: string) => void,
+  defaultBranch: string | null,
 ) {
   const walker = keyWalker();
   const keys = walker.keys;
@@ -1095,13 +1489,11 @@ function deployTriggersIn(
     // key-less rows that are not list items.
     const flowRow = r.key === null && !r.item;
     if (inTrigger && nearest === "branches" && (isEntry || flowRow)) {
-      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      const named = otherBranch(inlineValues(r.rest), defaultBranch);
       if (named !== undefined) {
         report(
           row,
-          `a \`branches\` filter names \`${
-            inlineSafe(named, 60)
-          }\`, which is not \`main\` or \`master\``,
+          `a \`branches\` filter ${notDefaultBranch(named, defaultBranch)}`,
         );
       }
     }
@@ -1119,7 +1511,9 @@ function deployTriggersIn(
       const push = flowMapOf(r.rest, true)?.find((p) => p.key === "push");
       if (push !== undefined) {
         const inner = flowMapOf(push.value);
-        const why = inner === null ? NO_FILTER : flowPushReason(inner);
+        const why = inner === null
+          ? NO_FILTER
+          : flowPushReason(inner, defaultBranch);
         if (why !== null) report(row, why);
       }
     }
@@ -1130,13 +1524,13 @@ function deployTriggersIn(
       (n === 0 ||
         (n === 1 && (nearest === "branches" || nearest === "branches-ignore")))
     ) {
-      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      const named = otherBranch(inlineValues(r.rest), defaultBranch);
       if (named !== undefined) {
         report(
           row,
-          `a list item names \`${
-            inlineSafe(named, 60)
-          }\`, which is not \`main\` or \`master\`, and the list's parent key is outside the diff context, so a push branch cannot be ruled out`,
+          `a list item ${
+            notDefaultBranch(named, defaultBranch)
+          }, and the list's parent key is outside the diff context, so a push branch cannot be ruled out`,
         );
       }
     }
@@ -1158,7 +1552,7 @@ function deployTriggersIn(
       if (pairs === null) {
         pending = { row, indent: r.indent, children: null, filtered: false };
       } else {
-        const why = flowPushReason(pairs);
+        const why = flowPushReason(pairs, defaultBranch);
         if (why !== null) report(row, why);
       }
     }
@@ -1304,11 +1698,88 @@ function uploadFindings(
   }
 }
 
+/** A blank, `#` or `//` row: the open-call walk neither reads it nor resets it. */
+const isSkippedRow = (text: string) => {
+  const trimmed = text.trim();
+  return trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("//");
+};
+
+/**
+ * The `)` characters of the hunk's first contiguous run of code rows that close
+ * nothing opened above them in that run, so each is taken to close a call
+ * opened above the hunk. This mirrors the forward walk's per-row rules
+ * (`insideCallAt`): on each row a `)` closes the row's own innermost `(` first,
+ * then a call carried from an earlier row of the run; a non-call `(` still open
+ * at a row's end is not carried. A skipped row is passed over; a row that is not
+ * shell code ends the run. One pass over the run.
+ */
+function unmatchedCloseInFirstRun(
+  rows: Row[],
+  keylessShell: Map<number, boolean>,
+): number {
+  // Call parentheses carried from earlier rows of the run.
+  let carried = 0;
+  let unmatched = 0;
+  for (const row of rows) {
+    if (isSkippedRow(row.text)) continue;
+    if (shellBodyOf(row.text, keylessShell.get(row.line) ?? true) === null) {
+      break;
+    }
+    // This row's own open parentheses: true for a call.
+    const open: boolean[] = [];
+    for (let i = 0; i < row.text.length; i++) {
+      const ch = row.text.charAt(i);
+      if (ch === "(") {
+        open.push(i > 0 && CALL_NAME_CHAR.test(row.text.charAt(i - 1)));
+      } else if (ch === ")") {
+        if (open.length > 0) open.pop();
+        else if (carried > 0) carried--;
+        else unmatched++;
+      }
+    }
+    for (const isCall of open) if (isCall) carried++;
+  }
+  return unmatched;
+}
+
+/**
+ * For each code row of a hunk (by line), the call parentheses still open where
+ * the row starts, carried from the code rows above it. A blank or comment row
+ * (`#` or `//`) leaves the count as it is; a row that is not shell code
+ * (`shellBodyOf` is null, such as a `name:` value) resets it to 0. Each row's
+ * count is read over its own text, as `hostLiteralsIn` reads it.
+ *
+ * The hunk may start inside a call opened above it, so the walk starts with the
+ * `unmatchedCloseInFirstRun` calls open: literals before those closes count
+ * (fail closed). A shell `case` pattern at the start of a hunk (`  *.md) echo
+ * md ;;`) is read the same way, so the rows before it count as inside a call;
+ * that is accepted fail-closed behaviour. One pass over the first run, then one
+ * over the rows, so the scan stays linear.
+ */
+function openCallsAtRowStarts(
+  rows: Row[],
+  keylessShell: Map<number, boolean>,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  let open = unmatchedCloseInFirstRun(rows, keylessShell);
+  for (const row of rows) {
+    if (isSkippedRow(row.text)) continue;
+    if (shellBodyOf(row.text, keylessShell.get(row.line) ?? true) === null) {
+      open = 0;
+      continue;
+    }
+    out.set(row.line, open);
+    open = insideCallAt(row.text, open).openAtEnd;
+  }
+  return out;
+}
+
 function scanWorkflowHunk(
   file: string,
   hunks: Hunk[],
   oldHunks: OldRow[][],
   add: (line: number, problem: string, fix: string) => void,
+  defaultBranch: string | null,
 ) {
   const removed = removedTexts(oldHunks);
   const all = hunks.flatMap(newSideRows);
@@ -1323,6 +1794,7 @@ function scanWorkflowHunk(
   for (const hunk of hunks) {
     const rows = newSideRows(hunk);
     const keylessShell = keylessShellRows(rows);
+    const openCalls = openCallsAtRowStarts(rows, keylessShell);
     const added = rows.filter((r) => r.added);
     for (const row of added) {
       if (moved(row)) continue;
@@ -1340,29 +1812,54 @@ function scanWorkflowHunk(
     const logical = logicalRows(added, moved);
     for (const row of logical) {
       if (!row.fresh) continue;
-      const hosts = hostsIn(row.text);
-      // A URL counts only on shell or script code, and not on a row whose
-      // every command is `echo` or `printf` (it prints the URL, it calls none).
+      const urlHosts = hostsIn(row.text);
+      // A quoted literal only adds a finding: it never clears the URL hosts'
+      // verdict, and a literal that is not a package host names itself.
+      const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)
+        .find((h) => !allowedHost(h.host));
+      // A host counts only on shell or script code, and not on a row whose
+      // every command is `echo` or `printf` (it prints the host, it calls none).
+      // A row that names no command at all (a bare `HOST="x"`) is code.
       const keyless = keylessShell.get(row.line) ?? true;
       const shell = shellBodyOf(row.text, keyless);
-      const named = hosts.length > 0 && isCodeRow(row.text) &&
-        shell !== null &&
-        shellCommandsIn(shell).some((c) => !ECHO_COMMANDS.has(c.name));
-      if (
-        !named && !networkCommandOn(row.text, keyless) &&
-        !interpreterNetworkOn(row.text)
-      ) continue;
-      const bad = hosts.length === 0
+      const commands = shell === null ? [] : shellCommandsIn(shell);
+      const codeShell = isCodeRow(row.text) && shell !== null &&
+        !(commands.length > 0 &&
+          commands.every((c) => ECHO_COMMANDS.has(c.name)));
+      const named = urlHosts.length > 0 && codeShell;
+      const networkCall = networkCommandOn(row.text, keyless) ||
+        interpreterNetworkOn(row.text);
+      const judged = named || networkCall;
+      if (!judged && !(literalBad !== undefined && codeShell)) continue;
+      const hosts = urlHosts.map((u) => u.host);
+      const disallowed = hosts.find((h): h is string =>
+        h !== null && !allowedHost(h)
+      );
+      // A host read from a non-http scheme only adds a finding, as a quoted
+      // literal does: a network call with no http(s) URL keeps the verdict
+      // "no literal host could be read" even when its other URLs are allowed.
+      const urlBad = hosts.length === 0
         ? "no literal host could be read"
-        : hosts.some((h) => h === null)
+        : hosts.includes(null)
         ? "a host could not be read"
-        : hosts.find((h) => !allowedHost(h as string)) !== undefined
-        ? `the host \`${
-          inlineSafe(
-            hosts.find((h) => !allowedHost(h as string)) as string,
-            80,
-          )
-        }\` is not a package host`
+        : disallowed !== undefined
+        ? `the host \`${inlineSafe(disallowed, 80)}\` is not a package host`
+        : networkCall && !urlHosts.some((u) => u.http)
+        ? "no literal host could be read"
+        : null;
+      const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
+      const bad = hostOnly !== undefined
+        ? `\`${hostOnly.name}\` names a host the scan cannot read`
+        : literalBad !== undefined
+        ? literalBad.assigned
+          ? `the quoted value \`${
+            inlineSafe(literalBad.host, 80)
+          }\` assigned to a variable reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
+          : `the quoted call argument \`${
+            inlineSafe(literalBad.host, 80)
+          }\` reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
+        : judged
+        ? urlBad
         : null;
       if (bad !== null) {
         add(
@@ -1389,7 +1886,7 @@ function scanWorkflowHunk(
         );
       }
     }
-    if (deployment) deployTriggersIn(rows, movedAt, add);
+    if (deployment) deployTriggersIn(rows, movedAt, add, defaultBranch);
     uploadFindings(rows, before, add);
   }
   const envAdded = all.some((r) =>
@@ -1404,8 +1901,16 @@ function scanWorkflowHunk(
   }
 }
 
-/** Scan a unified diff for secret exposure in workflows and new test start-up code. */
-export function scanSecretExposure(diff: string): SecretExposureScan {
+/**
+ * Scan a unified diff for secret exposure in workflows and new test start-up
+ * code. `defaultBranch` is the repository's default branch name, or null when
+ * GitHub returned none; the deployment-trigger rule compares each pushed branch
+ * with it exactly, and with null every named branch is reported (fail closed).
+ */
+export function scanSecretExposure(
+  diff: string,
+  defaultBranch: string | null,
+): SecretExposureScan {
   const hunks = parseHunks(diff);
   const collected: SecretExposureFinding[] = [];
   const seen = new Set<string>();
@@ -1435,7 +1940,13 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       continue;
     }
     if (WORKFLOW_PATH.test(file)) {
-      scanWorkflowHunk(file, fileHunks, oldSide.get(file) ?? [], add);
+      scanWorkflowHunk(
+        file,
+        fileHunks,
+        oldSide.get(file) ?? [],
+        add,
+        defaultBranch,
+      );
     }
     if (fileHunks[0]!.isNew && isTestStartupFile(file)) {
       const rows = fileHunks.flatMap((h) => h.lines.filter((l) => l.added));
