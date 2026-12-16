@@ -42,6 +42,7 @@ import {
   type JobNeedsMap,
 } from "./workflow_job_needs.ts";
 import type { Logger } from "../types.ts";
+import type { RunJob } from "./draft_ci_by_design.ts";
 import { parseCheckSuiteId } from "./github_actions_log_fetcher.ts";
 
 /** Red conclusions the CI-fix scan reads, beyond the historical `failure` only. */
@@ -83,6 +84,40 @@ async function lookupActionsJob(
       ? parsed.run_id as number
       : null;
     return { runId, steps: parsed.steps };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The latest-attempt jobs of the workflow run behind a check id, or null when
+ * the run cannot be read (Issue #5966). Malformed output is not "no jobs".
+ */
+export async function readRunJobsOfCheck(
+  repo: string,
+  checkId: number,
+  ghCommandFn: (args: string[]) => Promise<string>,
+): Promise<RunJob[] | null> {
+  try {
+    const job = await lookupActionsJob(repo, checkId, ghCommandFn);
+    if (job?.runId == null) return null;
+    const raw = await ghCommandFn([
+      "api",
+      `repos/${repo}/actions/runs/${job.runId}/jobs?filter=latest&per_page=100`,
+    ]);
+    const parsed = JSON.parse(raw) as { jobs?: unknown };
+    if (!Array.isArray(parsed.jobs)) return null;
+    const jobs: RunJob[] = [];
+    for (const entry of parsed.jobs as Record<string, unknown>[]) {
+      if (typeof entry?.name !== "string") continue;
+      jobs.push({
+        name: entry.name,
+        conclusion: typeof entry.conclusion === "string"
+          ? entry.conclusion
+          : null,
+      });
+    }
+    return jobs;
   } catch {
     return null;
   }

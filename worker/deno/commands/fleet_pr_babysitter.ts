@@ -50,6 +50,7 @@ import { journalBabysitterAttempt } from "../lib/babysitter_attempt_audit.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
+import { isSkippedRunFailure } from "../lib/draft_ci_by_design.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import {
   assessRepairDelta,
@@ -195,7 +196,13 @@ interface Pr {
   mergeStateStatus: string;
   reviewDecision: string | null;
   statusCheckRollup:
-    | { state?: string; status?: string; conclusion?: string }[]
+    | {
+      state?: string;
+      status?: string;
+      conclusion?: string;
+      name?: string;
+      detailsUrl?: string;
+    }[]
     | null;
   labels?: { name: string }[];
   /** Non-null once auto-merge is armed on the PR. */
@@ -1537,6 +1544,33 @@ export async function validateAndCommit(
       : `Fix PR #${number} quality issues`,
   ], dir);
 }
+/** True when the rollup has a real CI failure, ignoring skipped-run failures (Issue #5966). */
+export function hasRealCiFailure(
+  rollup: NonNullable<Pr["statusCheckRollup"]>,
+): boolean {
+  const runOf = (c: { detailsUrl?: string }): string | null =>
+    c.detailsUrl?.match(/\/actions\/runs\/(\d+)\/job\/\d+/)?.[1] ?? null;
+  const byRun = new Map<
+    string,
+    { name: string; conclusion: string | null }[]
+  >();
+  for (const c of rollup) {
+    const run = runOf(c);
+    if (run === null || typeof c.name !== "string") continue;
+    const jobs = byRun.get(run) ?? [];
+    jobs.push({ name: c.name, conclusion: c.conclusion ?? null });
+    byRun.set(run, jobs);
+  }
+  return rollup.some((c) => {
+    if (c.state === "FAILURE" || c.state === "ERROR") return true;
+    if (c.conclusion !== "FAILURE") return false;
+    const run = runOf(c);
+    if (run === null || typeof c.name !== "string") return true;
+    const siblings = byRun.get(run)!;
+    const others = siblings.filter((j) => j.name !== c.name);
+    return !isSkippedRunFailure(c.name, others, null);
+  });
+}
 export function reason(pr: Pr): string | null {
   if (
     pr.state !== "OPEN" || pr.isDraft || pr.isCrossRepository ||
@@ -1550,11 +1584,7 @@ export function reason(pr: Pr): string | null {
       ? "requested review changes"
       : "merge conflict";
   }
-  if (
-    pr.statusCheckRollup.some((c) =>
-      c.conclusion === "FAILURE" || c.state === "FAILURE" || c.state === "ERROR"
-    )
-  ) return "failed CI";
+  if (hasRealCiFailure(pr.statusCheckRollup)) return "failed CI";
   if (pr.reviewDecision === "CHANGES_REQUESTED") {
     return "requested review changes";
   }

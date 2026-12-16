@@ -56,6 +56,10 @@ such as an unrelated marker-less PR or an already-current description, do not
 block dismissal. GitHub CI then runs the repository's quality and regression
 checks on the updated branch.
 
+A failed check from a draft-state run (a run that skipped every job it
+depends on, such as the leftover `gate` failure from before the PR was ready)
+is not counted as failed CI (Issue #5966).
+
 When a repository keeps a per-PR summary that CI checks, the repair
 prompt names the PR's own `docs/archive/pr-summaries/pr-summary-<N>.md`
 from its `issue-<N>` head branch and tells the agent to rewrite it so every
