@@ -51,6 +51,10 @@ ROUND_TIMEOUT=${REVIEW_FLEET_PRS_ROUND_TIMEOUT:-3000}
 # The longest lease claim.ts accepts (its MAX_CLAIM_SECONDS), so a longer round
 # timeout still claims: the lease is the smaller of the two (Issue #4398).
 MAX_CLAIM_TTL=7200
+# The round's exit status asking for one relaunch on another Claude
+# subscription in the host pool: REVIEW_ROUND_RELAUNCH_EXIT in
+# worker/deno/lib/review_round.ts (Issue #5973).
+REVIEW_ROUND_RELAUNCH_EXIT=79
 LABEL="au.com.stsoftware.review-fleet-prs"
 # The shell commands a headless round may run, and the git subcommands that
 # only read (owner, 2026-10-29): without them about two commands a round were
@@ -351,7 +355,8 @@ stop_egress() {
 # alarm is the round's only limit; it kills the runtime's client, so the
 # container itself is then killed by name.
 run_round() {
-  local log=$1 tag=$2 rc claude_args model effort
+  local log=$1 tag=$2 relaunched=${3:-} rc claude_args model effort
+  local extra=()
   # The round's model and effort come from `review_model` and `review_effort`
   # in .config.json (review_model_setting, review_effort_setting). They reach
   # the round's argv, so each is checked against an allow-list first.
@@ -374,10 +379,13 @@ run_round() {
     "--verbose", "--add-dir", "/tmp", "--add-dir", $dir,
     "--permission-mode", "acceptEdits", "--allowedTools", "Agent",
     "Read", "Grep", "Glob", $edit] + $bash')
+  # The one re-run after a relaunch request says so, so the round never asks
+  # twice and takes its fallback chain instead (Issue #5973).
+  [[ -n $relaunched ]] && extra=(--relaunched)
   perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' \
     "$ROUND_TIMEOUT" "$RUNTIME" "${ROUND_ARGS[@]}" review-round \
     --prompt-file "$C_DIR/prompt.md" --claude-args "$claude_args" \
-    2>&1 | tee -a "$log" |
+    ${extra[@]+"${extra[@]}"} 2>&1 | tee -a "$log" |
     TAG=$tag perl -ne '$|=1; print "[$ENV{TAG}] $_"' | tee -a "$LOG"
   # The round's own status, not tee's: a killed or failed round is a failed
   # pass, so escalate_result counts it rather than seeing an ok. Rounds run
@@ -491,12 +499,31 @@ in_flight() {
 # outcome in its directory for reap. $3 is "review" or "learn".
 round_job() {
   local dir=$1 key=$2 kind=$3 rc err="" job
+  # round_container's error file: this round's own, as rounds run side by side.
+  local errfile="$dir/plan-error"
   # This job's own PID: macOS's bash 3.2 has no BASHPID.
   job=$(sh -c 'echo $PPID')
   if round_egress "$job" "$dir"; then
     run_round "$dir/claude.log" "$key"
     rc=$?
     stop_egress
+    # The round's container holds one Claude subscription (Issue #5973). When
+    # it is spent and another in the host pool still has budget, the round
+    # exits REVIEW_ROUND_RELAUNCH_EXIT rather than leave Claude, and is
+    # re-planned once here: the new plan's host selection picks afresh.
+    if [[ $rc -eq $REVIEW_ROUND_RELAUNCH_EXIT ]]; then
+      log "$key: round's Claude subscription is spent and another in the host pool has budget; relaunching once"
+      remove_round_credentials "$ROUND_NAME"
+      if round_container "$ROUND_NAME" "$dir" && round_egress "$job" "$dir"; then
+        run_round "$dir/claude.log" "$key" relaunched
+        rc=$?
+        stop_egress
+      else
+        rc=1
+        log "$key: round not relaunched: $LAST_ERROR"
+        echo "$LAST_ERROR" >>"$dir/claude.log"
+      fi
+    fi
   else
     rc=1
     log "$key: $LAST_ERROR"

@@ -128,10 +128,11 @@ _enabled_ coding-agent provider:
   plan exits non-zero, the launcher loop retries and the work stays in the named
   volumes). Each launcher removes its own container's staged copy on exit; a
   `SIGKILL`ed launcher leaves it behind, like its plan file. Rotation across the
-  pool now happens per launch: inside the container the pool is one token, so a
-  spent token takes the configured provider fallback if one is set and otherwise
-  ends the run as a quota pause, and the host restart backoff restarts sooner
-  when another pool token has budget, after which the next launch selects again. Limits: the selected token is
+  pool now happens per launch: the container holds one token plus a non-secret
+  `pool-state.json` (labels and launch-time budgets), so a spent token ends the
+  run as a quota pause while another pool token has budget, ahead of any
+  provider fallback, and the host restart backoff restarts sooner, after which
+  the next launch selects again. Limits: the selected token is
   still readable by the container's single account, which the coding agent
   shares; other enabled providers' sub-directories (single credentials kept for
   provider fallback) are still mounted whole; concurrent runs in one container

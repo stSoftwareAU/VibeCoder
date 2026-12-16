@@ -14,7 +14,14 @@
 
 import type { AgentProviderDescriptor } from "./agent_provider.ts";
 import {
+  CLAUDE_POOL_STATE_FILE,
+  type ClaudePoolState,
+} from "./claude_pool_state.ts";
+import {
+  checkProviderTokenFiles,
+  type CredentialFailure,
   discoverProviderTokenFiles,
+  parseProviderCredentialEntries,
   type ProviderTokenSelector,
 } from "./credential_preflight.ts";
 
@@ -73,6 +80,21 @@ async function copyPrivateFile(from: string, to: string): Promise<void> {
 }
 
 /**
+ * The refusal for a pool that fails the preflight's token-file rule. Names
+ * each failure's code and path, never a credential value.
+ */
+function refusalForFailures(
+  providerId: string,
+  failures: readonly CredentialFailure[],
+): string {
+  return [
+    `Refusing to launch: the ${providerId} credential pool fails the ` +
+    `credential preflight on the host (Issue #5973):`,
+    ...failures.map((failure) => `  - [${failure.code}] ${failure.message}`),
+  ].join("\n");
+}
+
+/**
  * Stage, per pooled provider, a copy of its credential sub-directory holding
  * only the selected token file and the provider's non-token regular files.
  *
@@ -85,6 +107,15 @@ export async function stageSelectedProviderCredentials(options: {
   containerName: string;
   providers: readonly AgentProviderDescriptor[];
   selectToken: ProviderTokenSelector;
+  /**
+   * The non-secret pool state (labels and budget figures, never a value) to
+   * write beside the selected token, so in-container code that judges the
+   * whole pool still can (Issue #5973). Null or absent writes nothing.
+   */
+  poolState?: (
+    provider: AgentProviderDescriptor,
+    selectedLabel: string,
+  ) => Promise<ClaudePoolState | null>;
   log?: (message: string) => void;
 }): Promise<Record<string, string>> {
   const log = options.log ?? (() => {});
@@ -119,6 +150,16 @@ export async function stageSelectedProviderCredentials(options: {
         );
       }
 
+      // The worker's preflight inside the container sees only the staged
+      // copy, forced to owner-only, so the host judges the whole pool with
+      // the preflight's own rule before anything is copied.
+      const checked = await checkProviderTokenFiles(
+        options.credentialDir,
+        provider,
+      );
+      if (checked.failures.length > 0) {
+        throw new Error(refusalForFailures(provider.id, checked.failures));
+      }
       const tokens = await discoverProviderTokenFiles(
         options.credentialDir,
         provider,
@@ -158,10 +199,37 @@ export async function stageSelectedProviderCredentials(options: {
           );
           continue;
         }
+        // A credential kept under a non-token name (`provider.env.bak`) is
+        // still a second credential: judged by content, never staged.
+        const text = await Deno.readTextFile(`${sourceDir}/${entry.name}`);
+        const holdsCredential =
+          parseProviderCredentialEntries(text, provider.credentials.envVars)
+              .length > 0 ||
+          tokens.some((token) =>
+            (token.value ?? "").trim().length > 0 &&
+            text.includes(token.value!.trim())
+          );
+        if (holdsCredential) {
+          log(
+            `skipping ${provider.id} credential entry ${entry.name}: it ` +
+              `holds a credential under a non-token name (Issue #5973)`,
+          );
+          continue;
+        }
         await copyPrivateFile(
           `${sourceDir}/${entry.name}`,
           `${stagedSub}/${entry.name}`,
         );
+      }
+
+      // Written last, so a host file of the same name is never what lands.
+      const state = selectedPath !== null && options.poolState
+        ? await options.poolState(provider, selectedLabel)
+        : null;
+      if (state !== null) {
+        const statePath = `${stagedSub}/${CLAUDE_POOL_STATE_FILE}`;
+        await Deno.writeTextFile(statePath, JSON.stringify(state));
+        if (Deno.build.os !== "windows") await Deno.chmod(statePath, 0o600);
       }
 
       const left = tokens.filter((token) => token.path !== selectedPath)

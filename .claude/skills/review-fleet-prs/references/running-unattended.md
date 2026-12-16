@@ -166,7 +166,12 @@ naming what it switched to. Running out of quota is never logged as an error.
 
 1. **The configured model.** Fable 5.2 at `high` by default.
 2. **Pool rotation.** Try every other available Claude subscription once
-   before switching models. Labels are logged, never tokens. The observed
+   before switching models. Labels are logged, never tokens. The round's
+   container holds only the subscription the host plan selected (Issue #5973),
+   so when that one is spent and the plan's non-secret `pool-state.json` shows
+   another with budget, the round exits 79 (`REVIEW_ROUND_RELAUNCH_EXIT`) and
+   `run.sh` re-plans and re-runs it once with `--relaunched`; the host selects
+   afresh, and the re-run takes the chain below rather than asking again. The observed
    `You've reached your Fable limit. Switch to another model to continue.`
    refusal counts as a model cap, even when the subscription has other quota.
 3. **Astra via Codex.** When a Codex credential reaches the round (see _Which Codex

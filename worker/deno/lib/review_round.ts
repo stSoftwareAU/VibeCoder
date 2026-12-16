@@ -111,6 +111,12 @@ export const CODEX_ROUND_NOTE = [
 /** Options for {@link runReviewRound}. */
 export interface ReviewRoundOptions {
   /**
+   * The runner already relaunched this round once for another subscription
+   * (Issue #5973), so it must not ask for a relaunch again: the fallback
+   * chain runs instead.
+   */
+  relaunched?: boolean;
+  /**
    * The round's own directory. When set, each attempt is recorded in its
    * {@link REVIEW_RUN_FILE} and streams to its own file there.
    */
@@ -144,6 +150,14 @@ interface AttemptIdentity {
   model: string | null;
   effort: string | null;
 }
+
+/**
+ * The exit status of a round that ended so the runner relaunches it on
+ * another host pool subscription (Issue #5973). The review runner
+ * (`.claude/skills/review-fleet-prs/scripts/run.sh`, `round_job`) re-plans the
+ * round once on this status; the re-plan's host selection picks afresh.
+ */
+export const REVIEW_ROUND_RELAUNCH_EXIT = 79;
 
 /** The round's seams; production uses {@link createReviewRoundDeps}. */
 export interface ReviewRoundDeps {
@@ -201,6 +215,16 @@ export interface ReviewRoundDeps {
     env: Record<string, string>,
     streamFile?: string,
   ): Promise<ReviewRoundAttempt>;
+  /**
+   * Another Claude subscription in the host pool that this container does not
+   * hold but that had budget when the host launched the round (Issue #5973),
+   * or null. The container holds one pool token, so `switchCredential` finds
+   * nothing; a label here ends the round with
+   * {@link REVIEW_ROUND_RELAUNCH_EXIT} so the runner re-plans the round and
+   * the host selects that subscription, before any Codex, Opus or DeepSeek
+   * fallback. Absent → the fallback chain runs as before.
+   */
+  relaunchCredential?(tried: readonly string[]): Promise<string | null>;
   /** Save the round's attempt log in its directory. */
   recordRun?(roundDir: string, record: ReviewRunRecord): Promise<void>;
   /** Where the round's own lines go. */
@@ -286,6 +310,8 @@ export async function runReviewRound(
     return result;
   };
 
+  /** A host pool subscription to relaunch the round on (Issue #5973). */
+  let relaunchFor: string | null = null;
   let held = await deps.exportStartCredential(setEnv);
   if (held !== undefined) {
     deps.log(`round on Claude subscription ${held}`);
@@ -306,6 +332,20 @@ export async function runReviewRound(
       );
       const next = await deps.switchCredential(held, setEnv, [...tried]);
       if (next === null || tried.has(next)) {
+        // Issue #5973: the host pool may hold a subscription this container
+        // does not; relaunch for it rather than leave Claude.
+        const relaunch = options.relaunched === true
+          ? null
+          : await deps.relaunchCredential?.([...tried]) ?? null;
+        if (relaunch !== null) {
+          relaunchFor = relaunch;
+          deps.log(
+            `INFO: subscription ${relaunch} in the host pool still has ` +
+              `budget; ending the round so the runner relaunches it on that ` +
+              `subscription (Issue #5973)`,
+          );
+          break;
+        }
         deps.log("no other subscription has budget");
         break;
       }
@@ -319,6 +359,7 @@ export async function runReviewRound(
     return result;
   };
   let attempt = await runClaudePool(args);
+  if (relaunchFor !== null) return REVIEW_ROUND_RELAUNCH_EXIT;
   // Prefer Astra before the Opus step-down when Fable is spent. Run Codex
   // with the same prompt. Codex is another vendor's subscription, so a refusal
   // from it that is not a usage limit ends the round here, before DeepSeek.
@@ -375,6 +416,7 @@ export async function runReviewRound(
       REVIEW_STEP_DOWN_EFFORT,
     );
     attempt = await runClaudePool(stepDownArgs);
+    if (relaunchFor !== null) return REVIEW_ROUND_RELAUNCH_EXIT;
   }
   // Issue #3632: when every link above is spent — no held label to rotate, no
   // subscription with budget, the rotated retry hit the limit too, or there is
@@ -909,6 +951,7 @@ export function createReviewRoundDeps(
       });
       return heldProviderCredentialLabel(CLAUDE_PROVIDER_ID);
     },
+    relaunchCredential: (tried) => pool.relaunchLabel({ excludeLabels: tried }),
     switchCredential: async (exclude, setEnv, tried = [exclude]) => {
       const token = await pool.selectAvailable({
         excludeLabels: tried,

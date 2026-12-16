@@ -59,6 +59,7 @@ import {
   reviewImageAgentProviders,
 } from "../lib/agent_provider.ts";
 import { createClaudeCredentialPool } from "../lib/claude_credential_pool.ts";
+import type { ClaudePoolState } from "../lib/claude_pool_state.ts";
 import type { ProviderTokenSelector } from "../lib/credential_preflight.ts";
 import {
   providerCredentialStageRoot,
@@ -429,12 +430,37 @@ export async function buildLaunchPlanForCommand(
   // Only the selected token of each pooled provider is mounted (Issue #5973):
   // the host selects now and stages a per-container copy, so the unselected
   // pool files stay on the host.
+  const hostClaudePool = createClaudeCredentialPool({
+    provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
+    env,
+    log: (message) => console.error(`container-launch-plan: ${message}`),
+  });
   const selectToken = options.selectProviderToken ??
-    createClaudeCredentialPool({
-      provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
-      env,
-      log: (message) => console.error(`container-launch-plan: ${message}`),
-    }).selectToken;
+    hostClaudePool.selectToken;
+  // The container holds one token, so it is told the rest of the pool by
+  // label and budget only (Issue #5973): the pace gate judges the whole pool,
+  // and a spent token ends the launch for reselection rather than falling
+  // back while another subscription has budget. The figures are the ones the
+  // default selection just measured, so nothing is probed twice; an injected
+  // selector measured nothing, so no state is written and nothing is probed.
+  const poolState = options.selectProviderToken ? undefined : async (
+    provider: { id: string },
+    selectedLabel: string,
+  ): Promise<ClaudePoolState | null> => {
+    if (provider.id !== CLAUDE_PROVIDER_ID) return null;
+    const observedAtMs = now();
+    const budgets = await hostClaudePool.readPoolBudgets(observedAtMs);
+    if (budgets === null) return null;
+    if (!budgets.some((budget) => budget.label === selectedLabel)) {
+      return null;
+    }
+    return {
+      version: 1,
+      held: selectedLabel,
+      observedAtMs,
+      tokens: budgets.map((budget) => ({ label: budget.label, budget })),
+    };
+  };
   const stageRoot = providerCredentialStageRoot(hostPaths.homeDir);
   try {
     const providerCredentialSources = await stageSelectedProviderCredentials({
@@ -443,6 +469,7 @@ export async function buildLaunchPlanForCommand(
       containerName,
       providers,
       selectToken,
+      ...(poolState ? { poolState } : {}),
       log: (message) => console.error(`container-launch-plan: ${message}`),
     });
 

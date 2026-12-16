@@ -82,6 +82,12 @@ import {
   probeClaudeTokenBudget,
 } from "./claude_token_budget.ts";
 import {
+  type ClaudePoolState,
+  hasBudgetLeft,
+  readClaudePoolState,
+  relaunchLabelWithBudget,
+} from "./claude_pool_state.ts";
+import {
   formatClaudeTokenSelectionLog,
   rankClaudeTokenBudgets,
 } from "./claude_token_selection.ts";
@@ -150,6 +156,13 @@ export interface ClaudeCredentialPoolOptions {
   discover?: () => Promise<readonly ProviderTokenFile[]>;
   /** Selector used at start-up when there is nothing to choose between. */
   fallback?: ProviderTokenSelector;
+  /**
+   * Reads the host's non-secret pool state staged beside this container's
+   * one token (Issue #5973); defaults to the `pool-state.json` file in the
+   * provider's credential sub-directory. Null means no state: the pool is
+   * exactly what discovery finds, as before.
+   */
+  readPoolState?: () => Promise<ClaudePoolState | null>;
 }
 
 /** The pool's operations. One instance serves a whole worker process. */
@@ -237,6 +250,19 @@ export interface ClaudeCredentialPool {
    */
   candidateCount(): Promise<number>;
 
+  /**
+   * Another host pool label worth relaunching for (Issue #5973): a label the
+   * host launcher holds but this container does not, measured at launch with
+   * budget left on every window. Null when there is no host pool state or no
+   * such label. The container cannot switch to it — it holds one token — so
+   * a caller ends the launch and the launcher selects afresh.
+   *
+   * @param options.excludeLabels - Labels never to name.
+   */
+  relaunchLabel(
+    options?: { excludeLabels?: readonly string[] },
+  ): Promise<string | null>;
+
   /** The start-up selector: the ranking winner, with no gate filter. */
   readonly selectToken: ProviderTokenSelector;
 
@@ -283,27 +309,6 @@ function exhaustedBudget(
 }
 
 /**
- * Whether a measured budget still has headroom on every window it reports
- * (Issue #2637).
- *
- * Exhausted means a window at zero whose reset is still ahead — the five-hour
- * window and the weekly limit alike. A window whose reset has passed has
- * reopened, whatever the snapshot last said. An unknown budget is not
- * evidence of headroom.
- */
-function hasBudgetLeft(budget: ClaudeTokenBudget, now: number): boolean {
-  if (!budget.known) return false;
-  const windows = budget.windows.length > 0 ? budget.windows : [{
-    window: budget.window,
-    remainingFraction: budget.remainingFraction,
-    resetAt: budget.resetAt,
-  }];
-  return windows.every((window) =>
-    window.remainingFraction > 0 || window.resetAt <= now
-  );
-}
-
-/**
  * Create a Claude credential pool.
  *
  * The instance is built **once per worker process** (`run_worker.ts` builds
@@ -330,6 +335,8 @@ export function createClaudeCredentialPool(
   let discovered: Promise<ProviderTokenFile[]> | null = null;
   /** The provider descriptor, resolved on first use rather than at build. */
   let provider: AgentProviderDescriptor | null = null;
+  /** The host's staged pool state, read at most once (Issue #5973). */
+  let poolState: Promise<ClaudePoolState | null> | null = null;
 
   return {
     recordBudget(label, budget, observedAtMs) {
@@ -404,13 +411,39 @@ export function createClaudeCredentialPool(
 
     async readPoolBudgets(now = clock()) {
       const pool = await candidates();
+      // Issue #5973: the host's labels this container does not hold, judged
+      // on the figures the host measured at launch.
+      const hostOnly = await hostOnlyTokens(pool);
       // A single token is judged on its own, as it always was.
-      if (pool.length < 2) return null;
-      return await Promise.all(pool.map((token) => budgetFor(token, now)));
+      if (pool.length + hostOnly.length < 2) return null;
+      const local = await Promise.all(
+        pool.map((token) => budgetFor(token, now)),
+      );
+      return [
+        ...local,
+        ...hostOnly.map((token) =>
+          token.budget ?? {
+            known: false as const,
+            label: token.label,
+            reason: "missing-token" as const,
+          }
+        ),
+      ];
     },
 
     async candidateCount() {
-      return (await candidates()).length;
+      const pool = await candidates();
+      return pool.length + (await hostOnlyTokens(pool)).length;
+    },
+
+    async relaunchLabel(selection = {}) {
+      const state = await hostPoolState();
+      if (state === null) return null;
+      const local = (await candidates()).map((token) => token.label);
+      return relaunchLabelWithBudget(state, {
+        exclude: [...local, ...(selection.excludeLabels ?? [])],
+        now: clock(),
+      });
     },
 
     selectToken: async (tokens, provider) => {
@@ -504,6 +537,36 @@ export function createClaudeCredentialPool(
       );
     }
     return pool.filter((token) => !spent.includes(token));
+  }
+
+  /** The host's pool state, read at most once (Issue #5973). */
+  function hostPoolState(): Promise<ClaudePoolState | null> {
+    poolState ??= (options.readPoolState ?? (() =>
+      readClaudePoolState(
+        `${
+          options.dir ?? resolveCredentialDir(options.env)
+        }/${poolProvider().credentials.subdir}`,
+        log,
+      )))().catch((error) => {
+        log(
+          `${LOG_PREFIX}: host pool state unreadable, judging this ` +
+            `container's token alone: ${
+              error instanceof Error ? error.message : String(error)
+            } (Issue #5973)`,
+        );
+        return null;
+      });
+    return poolState;
+  }
+
+  /** Host pool members this container's discovery did not find. */
+  async function hostOnlyTokens(
+    pool: readonly ProviderTokenFile[],
+  ): Promise<ClaudePoolState["tokens"]> {
+    const state = await hostPoolState();
+    if (state === null) return [];
+    const local = new Set(pool.map((token) => token.label));
+    return state.tokens.filter((token) => !local.has(token.label));
   }
 
   /** The pool candidates for this host, discovered at most once. */

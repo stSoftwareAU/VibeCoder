@@ -701,6 +701,11 @@ instruction and the babysitter logs that the repair runs without RTK.
   chooser then refuses overflow with `refusing paid DeepSeek overflow: no
   subscription credential is loaded`, and the repair fails as a host capability
   fault instead of spending money.
+- The repair container holds only the Claude pool token its launch plan
+  selected (Issue #5973). When routing pauses but the staged
+  `claude/pool-state.json` shows another host pool token with budget, the
+  chooser defers instead of buying overflow. `babysitter-repair` exits with the
+  quota park status (43), and the next launch's plan selects that token.
 - Only when routing pauses because no subscription has budget does the repair
   use DeepSeek as paid overflow. The chooser logs
   `[quota] babysitter paid overflow

@@ -609,7 +609,11 @@ async function writeProviderCredential(
   subdir: string,
   bytes: string,
 ): Promise<void> {
-  await Deno.writeTextFile(`${d.credentialDir}/${subdir}/provider.env`, bytes);
+  const path = `${d.credentialDir}/${subdir}/provider.env`;
+  await Deno.writeTextFile(path, bytes);
+  // Owner-only, as ./setup.sh writes it: the launch plan refuses a wider
+  // provider token file before staging it (Issue #5973).
+  if (Deno.build.os !== "windows") await Deno.chmod(path, 0o600);
 }
 
 /** The launch log the launcher leaves in the configured log directory. */

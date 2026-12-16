@@ -10,6 +10,7 @@ import {
   CODEX_ROUND_NOTE,
   renderCodexStreamLine,
   renderStreamLine,
+  REVIEW_ROUND_RELAUNCH_EXIT,
   type ReviewRoundDeps,
   type ReviewRunRecord,
   runCodexCli,
@@ -969,4 +970,57 @@ Deno.test("Opus tries other Claude subscriptions before paid DeepSeek (Issue #51
     0,
   );
   assertEquals(completedBy(), ["claude:claude-opus-5-5"]);
+});
+
+// ---------------------------------------------------------------------------
+// Issue #5973: the round's container holds one host pool subscription
+// ---------------------------------------------------------------------------
+
+Deno.test("runReviewRound asks the runner to relaunch on a host pool subscription before any Codex, Opus or DeepSeek fallback (Issue #5973)", async () => {
+  const { deps, calls, log } = fakeDeps(
+    [{ code: 1, output: USAGE_LIMIT }],
+    { next: null, codex: CODEX_CREDENTIAL },
+  );
+  const asked: string[][] = [];
+  deps.relaunchCredential = (tried) => {
+    asked.push([...tried]);
+    return Promise.resolve("provider-2");
+  };
+  const code = await runReviewRound(
+    "p",
+    ["--model", "claude-fable-5-2"],
+    deps,
+  );
+  assertEquals(code, REVIEW_ROUND_RELAUNCH_EXIT);
+  assertEquals(calls.length, 1, "no fallback attempt runs");
+  assertEquals(asked, [["provider"]]);
+  assertStringIncludes(
+    log.join("\n"),
+    "subscription provider-2 in the host pool still has budget",
+  );
+});
+
+Deno.test("runReviewRound takes its fallback chain on a relaunched round, and when no host pool subscription has budget (Issue #5973)", async () => {
+  for (const variant of ["relaunched", "no-budget"] as const) {
+    const { deps, calls } = fakeDeps(
+      [{ code: 1, output: USAGE_LIMIT }, { code: 0, output: "done" }],
+      { next: null },
+    );
+    let asked = 0;
+    deps.relaunchCredential = () => {
+      asked++;
+      return Promise.resolve(variant === "relaunched" ? "provider-2" : null);
+    };
+    const code = await runReviewRound("p", ["--model", "m"], deps, {
+      ...(variant === "relaunched" ? { relaunched: true } : {}),
+    });
+    assertEquals(code, 0, variant);
+    assertEquals(calls.length, 2, variant);
+    assertEquals(
+      calls[1]!.env["ANTHROPIC_BASE_URL"],
+      "https://api.deepseek.com/anthropic",
+      variant,
+    );
+    assertEquals(asked, variant === "relaunched" ? 0 : 1, variant);
+  }
 });

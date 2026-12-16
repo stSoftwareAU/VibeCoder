@@ -1368,6 +1368,116 @@ Deno.test("run_core - every Claude credential exhausted: the fallback provider t
   }
 });
 
+Deno.test("run_core - a spent held credential with another host pool token in budget ends the launch as a quota pause, not a fallback (Issue #5973)", async () => {
+  // The container holds one pool token (Issue #5973), so rotation inside it
+  // finds nothing; the host's staged pool state names provider-2 with budget.
+  setRunProviderOverride(undefined);
+  const probed: Array<string | undefined> = [];
+  const logs: string[] = [];
+  const endReasons: string[] = [];
+  let nowValue = 0;
+
+  const deps = createMockDeps({
+    now: () => nowValue,
+    sleep: () => {
+      nowValue += 700 * 1000;
+      return Promise.resolve();
+    },
+    log: (msg: string) => {
+      logs.push(msg);
+    },
+    checkClaudeHealth: (provider?: AgentProviderSelector) => {
+      probed.push(typeof provider === "string" ? provider : provider?.id);
+      return Promise.resolve({
+        ok: true,
+        value: {
+          healthy: provider !== undefined,
+          exitCode: 3,
+          pauseSeconds: 600,
+        },
+      });
+    },
+    selectPreferredCredential: () => Promise.resolve(null),
+    relaunchForPreferredCredential: () => Promise.resolve("provider-2"),
+    runCycleCallback: (cycle) => {
+      endReasons.push(cycle.endReason);
+      return Promise.resolve();
+    },
+  });
+
+  const config = createDefaultRunCoreConfig();
+  config.runDurationSeconds = 3600;
+  config.agentProviderFallback = ["deepseek"];
+
+  try {
+    const result = await runCoreLoop(config, deps);
+    assertEquals(
+      probed.includes("deepseek"),
+      false,
+      "the fallback is not probed while a host pool token has budget",
+    );
+    assertEquals(runProviderOverrideId(), undefined);
+    assertEquals(result.quotaPaused, true);
+    assert(endReasons.includes("quota_paused"), endReasons.join(","));
+    assert(
+      logs.some((l) =>
+        l.includes("provider-2 in the host pool still has budget") &&
+        l.includes("#5973")
+      ),
+      `expected a relaunch line, got: ${logs.join(" | ")}`,
+    );
+  } finally {
+    setRunProviderOverride(undefined);
+  }
+});
+
+Deno.test("run_core - no host pool token with budget: the fallback provider takes over as before (Issue #5973)", async () => {
+  setRunProviderOverride(undefined);
+  const probed: Array<string | undefined> = [];
+  let asked = 0;
+  let nowValue = 0;
+  let cycleCount = 0;
+
+  const deps = createMockDeps({
+    now: () => nowValue,
+    sleep: () => {
+      cycleCount++;
+      if (cycleCount >= 2) nowValue += 4000 * 1000;
+      return Promise.resolve();
+    },
+    checkClaudeHealth: (provider?: AgentProviderSelector) => {
+      probed.push(typeof provider === "string" ? provider : provider?.id);
+      return Promise.resolve(
+        provider === undefined
+          ? {
+            ok: true,
+            value: { healthy: false, exitCode: 3, pauseSeconds: 600 },
+          }
+          : { ok: true, value: { healthy: true } },
+      );
+    },
+    selectPreferredCredential: () => Promise.resolve(null),
+    relaunchForPreferredCredential: () => {
+      asked++;
+      return Promise.resolve(null);
+    },
+  });
+
+  const config = createDefaultRunCoreConfig();
+  config.runDurationSeconds = 3600;
+  config.agentProviderFallback = ["deepseek"];
+
+  try {
+    const result = await runCoreLoop(config, deps);
+    assert(asked > 0, "the host pool is asked before the fallback");
+    assert(probed.includes("deepseek"), "the fallback must be probed");
+    assertEquals(runProviderOverrideId(), "deepseek");
+    assertEquals(result.quotaPaused, false);
+  } finally {
+    setRunProviderOverride(undefined);
+  }
+});
+
 Deno.test("run_core - once a Claude credential's window resets the run switches back from the fallback (Issue #2637)", async () => {
   // An earlier test's switch must not leak into this one — neither the run
   // override nor the configured provider the fallback switch also sets.

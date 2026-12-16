@@ -17,6 +17,7 @@ import {
   TEST_POLICY_CONFIG_KEYS,
   testModeFor,
 } from "../../../.claude/skills/review-fleet-prs/scripts/test_change_policy.ts";
+import { REVIEW_ROUND_RELAUNCH_EXIT } from "../lib/review_round.ts";
 const fromFileUrl = (u: URL) => decodeURIComponent(u.pathname);
 
 const RUNNER = fromFileUrl(
@@ -541,6 +542,73 @@ Deno.test("run.sh fails and escalates a Claude round that exits non-zero", async
   const args = await recorded(home, "escalate-args");
   assertStringIncludes(args!, "--result=fail");
   assertStringIncludes(args!, "model overloaded");
+});
+
+// Issue #5973: the round's container holds one Claude subscription. A round
+// that exits REVIEW_ROUND_RELAUNCH_EXIT (79) — its subscription is spent and
+// another in the host pool has budget — is re-planned once, so the host
+// selects afresh, and re-run with --relaunched so it cannot ask again.
+async function countPlans(home: string) {
+  const path = `${home}/bin/deno`;
+  const body = await Deno.readTextFile(path);
+  await Deno.writeTextFile(
+    path,
+    body.replace(
+      "#!/bin/sh\n",
+      '#!/bin/sh\ncase "$*" in *container-launch-plan*) echo plan >> "$HOME/plans" ;; esac\n',
+    ),
+  );
+}
+
+Deno.test("run.sh re-plans and re-runs a round once when it asks to relaunch on another subscription (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await countPlans(home);
+  await claudeStub(
+    home,
+    'grep -qx -- --relaunched "$HOME/claude-args" && exit 0; exit 79',
+  );
+  const { code, output } = await run(home, "--once");
+  assertEquals(code, 0, output);
+  const log = await runnerLog(home);
+  assertStringIncludes(
+    log,
+    "another in the host pool has budget; relaunching once",
+  );
+  assertStringIncludes(log, "round done");
+  assertEquals((await recorded(home, "plans"))!.trim().split("\n").length, 2);
+  assertEquals(
+    (await recorded(home, "order"))!.split("\n").filter((l) => l === "round")
+      .length,
+    2,
+  );
+  assertStringIncludes((await claudeArgs(home))!, "\n--relaunched\n");
+  assertStringIncludes((await recorded(home, "escalate-args"))!, "--result=ok");
+});
+
+Deno.test("run.sh relaunches a round at most once, and fails one that asks again (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await countPlans(home);
+  await claudeStub(home, "exit 79");
+  const { code } = await run(home, "--once");
+  assertEquals(code, 1);
+  const log = await runnerLog(home);
+  assertStringIncludes(log, "round failed (exit 79)");
+  assertEquals((await recorded(home, "plans"))!.trim().split("\n").length, 2);
+  assertEquals(
+    (await recorded(home, "order"))!.split("\n").filter((l) => l === "round")
+      .length,
+    2,
+  );
+});
+
+Deno.test("run.sh does not relaunch a round that fails for another reason (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await countPlans(home);
+  await claudeStub(home, "exit 3");
+  const { code } = await run(home, "--once");
+  assertEquals(code, 1);
+  assert(!(await runnerLog(home)).includes("relaunching once"));
+  assertEquals((await recorded(home, "plans"))!.trim().split("\n").length, 1);
 });
 
 Deno.test("run.sh fails a round whose container runtime is not on PATH, rather than reporting it done", async () => {
@@ -1560,4 +1628,13 @@ Deno.test("run.sh starts no round when the test-change policy cannot be snapshot
   const released = await recorded(home, "release-args");
   assert(released, "the claim was released");
   assertStringIncludes(released, "--number=7");
+});
+
+Deno.test("the runner's relaunch status matches the review round's REVIEW_ROUND_RELAUNCH_EXIT (Issue #5973)", async () => {
+  // run.sh cannot import the TypeScript constant, so the two copies are
+  // pinned to each other here.
+  const script = await Deno.readTextFile(RUNNER);
+  const declared = script.match(/^REVIEW_ROUND_RELAUNCH_EXIT=(\d+)$/m);
+  assert(declared !== null, "run.sh declares REVIEW_ROUND_RELAUNCH_EXIT");
+  assertEquals(Number(declared[1]), REVIEW_ROUND_RELAUNCH_EXIT);
 });

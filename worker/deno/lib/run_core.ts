@@ -700,6 +700,17 @@ export interface RunCoreDeps {
     options: { excludeHeld: boolean },
   ) => Promise<string | null>;
   /**
+   * Another credential of the preferred provider's host pool that this
+   * container does not hold but that had budget when the launcher measured
+   * it (Issue #5973). The container holds one pool token, so rotation inside
+   * it finds nothing; asked only after `selectPreferredCredential` returns
+   * null on an exhausted credential. A label ends the run as a quota pause so
+   * the host launcher selects that token at the next launch, instead of
+   * switching to `agent_provider_fallback`. Absent or null → the fallback
+   * probe runs as before.
+   */
+  relaunchForPreferredCredential?: () => Promise<string | null>;
+  /**
    * How a candidate fallback provider is billed (Issue #1923).
    *
    * The health-gate fallback is a provider switch no human authorises at the
@@ -6344,6 +6355,8 @@ export async function runCoreLoop(
    * re-probes on its own fixed cadence.
    */
   let quotaPaused = false;
+  /** Issue #5973: the run ended so the launcher can select another token. */
+  let relaunchedForCredential = false;
   /** Reset the quota pause was waiting on, in Unix seconds (Issue #342). */
   let quotaResetEpochSeconds = 0;
   /** Set when the root filesystem stopped being writable (Issue #3179). */
@@ -7133,6 +7146,20 @@ export async function runCoreLoop(
                     `switching provider (Issue #2637)`,
                 );
                 continue;
+              }
+              const relaunchLabel = await deps
+                .relaunchForPreferredCredential?.();
+              if (relaunchLabel) {
+                deps.log(
+                  `[provider-fallback] the held credential is exhausted but ` +
+                    `${relaunchLabel} in the host pool still has budget — ` +
+                    `ending this launch as a quota pause so the launcher ` +
+                    `selects it (Issues #2637, #5973)`,
+                );
+                quotaPaused = true;
+                relaunchedForCredential = true;
+                await fireCycleCallback("quota_paused", true);
+                break;
               }
             }
             const fallbackId = exitCode === 3
@@ -7946,6 +7973,8 @@ export async function runCoreLoop(
         ? "Consecutive failure threshold reached"
         : spendCeilingReached
         ? "Daily spend ceiling reached"
+        : relaunchedForCredential
+        ? "Held Claude credential exhausted — relaunching to select another"
         : shutdownRequested
         ? "Shutdown signal received"
         : "Run duration expired",

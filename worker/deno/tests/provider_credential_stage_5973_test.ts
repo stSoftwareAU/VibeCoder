@@ -30,6 +30,7 @@ import {
 } from "./support/container_launch_fixture.ts";
 import { CLAUDE_BUDGET_PROBE_URL } from "../lib/claude_token_budget.ts";
 import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
+import { readClaudePoolState } from "../lib/claude_pool_state.ts";
 
 const TOKEN_A = "synthetic-5973-a";
 const TOKEN_B = "synthetic-5973-b";
@@ -52,6 +53,10 @@ async function makeHome(): Promise<{ home: string; credentialDir: string }> {
     `${credentialDir}/claude/provider-2.env`,
     `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`,
   );
+  // Owner-only, as ./setup.sh writes them: the host check refuses anything
+  // wider (Issue #5973).
+  await Deno.chmod(`${credentialDir}/claude/provider.env`, 0o600);
+  await Deno.chmod(`${credentialDir}/claude/provider-2.env`, 0o600);
   return { home, credentialDir };
 }
 
@@ -338,11 +343,32 @@ Deno.test("Issue #5973: without an injected selector the launch-plan command sta
       launchEnv(home, credentialDir),
     );
     const mount = plan.mounts.find((m) => m.target.endsWith("/claude"))!;
-    assertEquals(await names(mount.source), ["provider-2.env"]);
+    assertEquals(await names(mount.source), [
+      "pool-state.json",
+      "provider-2.env",
+    ]);
     assertEquals(
       await Deno.readTextFile(`${mount.source}/provider-2.env`),
       `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`,
     );
+    // The container is told the rest of the pool by label and budget only,
+    // with the figures the selection measured (Issue #5973).
+    const state = await readClaudePoolState(mount.source);
+    assert(state !== null);
+    assertEquals(state.held, "provider-2");
+    assertEquals(state.tokens.map((token) => token.label).sort(), [
+      "provider",
+      "provider-2",
+    ]);
+    const spent = state.tokens.find((token) => token.label === "provider")!;
+    assert(spent.budget?.known === true);
+    assertEquals(spent.budget.remainingFraction, 0);
+    if (Deno.build.os !== "windows") {
+      assertEquals(
+        (await Deno.stat(`${mount.source}/pool-state.json`)).mode! & 0o777,
+        0o600,
+      );
+    }
     for (const m of plan.mounts) {
       if (m.volume || m.source === REPO_ROOT) continue;
       for (const [path, text] of await readAll(m.source)) {
@@ -352,5 +378,185 @@ Deno.test("Issue #5973: without an injected selector the launch-plan command sta
   } finally {
     globalThis.fetch = realFetch;
     await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test({
+  name:
+    "Issue #5973: the launch-plan command refuses a pool token file that is not owner-only, naming credential-permissions-too-open",
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    // The worker's preflight inside the container sees only the staged copy,
+    // forced to 0600, so the host must catch a wide pool file before staging.
+    const { home, credentialDir } = await makeHome();
+    try {
+      // Control: owner-only files launch.
+      const plan = await buildLaunchPlanForCommand(REPO_ROOT, "vibe-ok-5973", {
+        ...launchEnv(home, credentialDir),
+        selectProviderToken: pick("provider"),
+      });
+      assert(plan.mounts.some((m) => m.target.endsWith("/claude")));
+
+      // The UNSELECTED file is the wide one: it never reaches the container,
+      // yet the fault must still be reported.
+      await Deno.chmod(`${credentialDir}/claude/provider-2.env`, 0o644);
+      const error = await assertRejects(
+        () =>
+          buildLaunchPlanForCommand(REPO_ROOT, "vibe-wide-5973", {
+            ...launchEnv(home, credentialDir),
+            selectProviderToken: pick("provider"),
+          }),
+        Error,
+      );
+      assert(error.message.includes("Refusing to launch"));
+      assert(error.message.includes("[credential-permissions-too-open]"));
+      assert(error.message.includes(`${credentialDir}/claude/provider-2.env`));
+      assert(!error.message.includes(TOKEN_A));
+      assert(!error.message.includes(TOKEN_B));
+      await assertRejects(() =>
+        Deno.stat(`${home}/.vibe-coder/run-credentials/vibe-wide-5973`)
+      );
+    } finally {
+      await Deno.remove(home, { recursive: true });
+    }
+  },
+});
+
+Deno.test("Issue #5973: the launch-plan command refuses a pool file with an unrecognised variable, naming provider-token-file-unrecognised", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    const typo = `${credentialDir}/claude/provider-3.env`;
+    await Deno.writeTextFile(typo, `CLAUDE_OAUTH_TOKN=${TOKEN_B}\n`);
+    await Deno.chmod(typo, 0o600);
+    const error = await assertRejects(
+      () =>
+        buildLaunchPlanForCommand(REPO_ROOT, "vibe-typo-5973", {
+          ...launchEnv(home, credentialDir),
+          selectProviderToken: pick("provider"),
+        }),
+      Error,
+    );
+    assert(error.message.includes("Refusing to launch"));
+    assert(error.message.includes("[provider-token-file-unrecognised]"));
+    assert(error.message.includes(typo));
+    assert(!error.message.includes(TOKEN_B));
+    await assertRejects(() =>
+      Deno.stat(`${home}/.vibe-coder/run-credentials/vibe-typo-5973`)
+    );
+
+    // Control: with the typo fixed the same pool launches.
+    await Deno.writeTextFile(typo, `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`);
+    const plan = await buildLaunchPlanForCommand(REPO_ROOT, "vibe-typo-5973", {
+      ...launchEnv(home, credentialDir),
+      selectProviderToken: pick("provider"),
+    });
+    assert(plan.mounts.some((m) => m.target.endsWith("/claude")));
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a credential kept under a non-token name is not staged, judged by content", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    // A renamed backup of the unselected token, and a file quoting its value.
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/provider.env.bak`,
+      `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`,
+    );
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/old-notes.txt`,
+      `kept ${TOKEN_B} here\n`,
+    );
+    await Deno.writeTextFile(`${credentialDir}/claude/notes.txt`, "hello");
+    const logged: string[] = [];
+    const staged = await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot: `${home}/stage`,
+      containerName: "vibe-backup",
+      providers: [claude],
+      selectToken: pick("provider"),
+      log: (m) => logged.push(m),
+    });
+    // The harmless non-token file is still staged (control).
+    assertEquals(await names(staged.claude!), ["notes.txt", "provider.env"]);
+    for (const [path, text] of await readAll(staged.claude!)) {
+      assert(!text.includes(TOKEN_B), `${path} holds the unselected token`);
+    }
+    assert(logged.some((line) => line.includes("provider.env.bak")));
+    assert(!logged.some((line) => line.includes(TOKEN_B)));
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: the launch-plan command stages only the selected token on every host platform's runtime and when the enabled providers change", async () => {
+  // Synthetic single credentials for the other providers, so enabling them
+  // has something to mount.
+  // Each platform with each runtime it supports, the probe finding only that
+  // one, so the production command resolves every supported runtime.
+  for (
+    const [platform, runtime] of [
+      ["linux", "docker"],
+      ["linux", "podman"],
+      ["darwin", "container"],
+      ["windows", "docker"],
+      ["windows", "podman"],
+    ]
+  ) {
+    for (
+      const providers of [["claude"], ["claude", "codex"]]
+    ) {
+      const { home, credentialDir } = await makeHome();
+      try {
+        const launch = launchEnv(home, credentialDir);
+        Deno.writeTextFileSync(
+          `${home}/config.json`,
+          JSON.stringify({ agent_providers: providers }),
+        );
+        await Deno.writeTextFile(
+          `${credentialDir}/codex/provider.env`,
+          "CODEX_API_KEY=synthetic-5973-codex\n",
+        );
+        await Deno.chmod(`${credentialDir}/codex/provider.env`, 0o600);
+        const name = `vibe-${platform}-${runtime}-${providers.length}`;
+        const plan = await buildLaunchPlanForCommand(REPO_ROOT, name, {
+          ...launch,
+          probe: (candidate: { executable: string }) =>
+            Promise.resolve(
+              candidate.executable === runtime
+                ? { available: true, path: `/usr/bin/${runtime}` }
+                : { available: false },
+            ),
+          platform,
+          selectProviderToken: pick("provider-2"),
+        });
+        const where = `${platform} ${runtime} ${providers.join(",")}`;
+        assertEquals(plan.runtime, `/usr/bin/${runtime}`, where);
+        const claudeMount = plan.mounts.find((m) =>
+          m.target.endsWith("/claude")
+        )!;
+        assert(claudeMount.readOnly, where);
+        assert(
+          claudeMount.source.includes(`/run-credentials/${name}/`),
+          where,
+        );
+        const contents: string[] = [];
+        for (const m of plan.mounts) {
+          if (m.volume || m.source === REPO_ROOT) continue;
+          contents.push(...(await readAll(m.source)).values());
+        }
+        assert(contents.some((v) => v.includes(TOKEN_B)), where);
+        assert(!contents.some((v) => v.includes(TOKEN_A)), where);
+        // A provider change mounts the newly enabled provider, and only then.
+        assertEquals(
+          plan.mounts.some((m) => m.target.endsWith("/codex")),
+          providers.includes("codex"),
+          where,
+        );
+      } finally {
+        await Deno.remove(home, { recursive: true });
+      }
+    }
   }
 });

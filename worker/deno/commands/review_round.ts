@@ -82,6 +82,11 @@ export async function runReviewRoundCommand(
     // The prompt sits in the round's own directory, which also holds the
     // round's attempt log and each attempt's stream.
     {
+      // Issue #5973: the runner passes --relaunched on the one re-run it makes
+      // after REVIEW_ROUND_RELAUNCH_EXIT, so a round never asks twice.
+      ...(args["relaunched"] === true || args["relaunched"] === "true"
+        ? { relaunched: true }
+        : {}),
       roundDir: promptFile.includes("/")
         ? promptFile.replace(/\/[^/]*$/, "") || "/"
         : ".",

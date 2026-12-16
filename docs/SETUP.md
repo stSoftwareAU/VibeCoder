@@ -1187,20 +1187,28 @@ window refills first.
 launch-plan command selects one token from the pool with the start-up selector
 above (it probes each token's budget at `api.anthropic.com` and ranks them),
 and only that token file is staged and mounted, so inside the container the
-pool is one token and the run does not rotate between Claude subscriptions.
+run cannot switch to another Claude subscription itself. Beside the token the
+launcher stages `pool-state.json`: every pool token's label and the budget
+figures measured at launch, never a token value. The weekly pace gate judges
+the whole pool from it, as it did before.
 The host pool is not primed from the usage-limit signal the previous run
 recorded (that signal lives in the work volume), so a token recorded as spent
 whose probe fails is not excluded as the container did; a failed probe leaves
-the budget unknown and the ranking falls back to its order. When the staged
-token is spent, the run takes the configured `agent_provider_fallback`
-provider if one is set and otherwise ends as a quota pause. The host restart
-backoff restarts sooner when another pool token has budget, and the next
-launch selects again. While a fallback stands in, the gate re-checks at most
-once every ten minutes and switches back as soon as the window has reopened.
-The log names each step:
+the budget unknown and the ranking falls back to its order. Claude is still
+drained before any fallback provider: when the staged token is spent and
+`pool-state.json` shows another pool token with budget on **both** its
+five-hour window and its weekly limit, the health gate ends the launch as a
+quota pause rather than probing `agent_provider_fallback`. The host restart
+backoff restarts sooner because another pool token has budget, and the next
+launch selects it. A token whose budget could not be measured is not relaunched
+for. Only once no other pool token has budget does the run take the configured
+`agent_provider_fallback` provider, or else end as a quota pause. While a
+fallback stands in, the gate re-checks at most once every ten minutes and
+switches back as soon as the window has reopened. The log names each step:
 
 ```text
-[provider-fallback] no other Claude credential with budget is available to this launch — the container holds only the token the host launcher selected, and the launcher selects again from the pool at the next launch (Issues #2637, #5973)
+[provider-fallback] the held credential is exhausted but provider-3 in the host pool still has budget — ending this launch as a quota pause so the launcher selects it (Issues #2637, #5973)
+[provider-fallback] every Claude credential in this container is exhausted on its five-hour window or weekly limit (Issues #2637, #5973)
 [provider-fallback] claude/provider has budget again — switching back from the fallback provider (Issue #2637)
 ```
 
