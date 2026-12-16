@@ -407,16 +407,20 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
         ...extra,
       });
     };
-    const read =
-      (permissions: Record<string, string> = READ_PERMISSIONS) => () => {
-        const token = `${SYNTHETIC_PREFIX}read-${writes}`;
-        minted.push(token);
-        return Promise.resolve<MintedRunToken>({
-          token,
-          expiresAt: expiresAt(),
-          permissions,
-        });
-      };
+    const read = (
+      permissions: Record<string, string> = READ_PERMISSIONS,
+      extra?: Partial<MintedRunToken>,
+    ) =>
+    () => {
+      const token = `${SYNTHETIC_PREFIX}read-${writes}`;
+      minted.push(token);
+      return Promise.resolve<MintedRunToken>({
+        token,
+        expiresAt: expiresAt(),
+        permissions,
+        ...extra,
+      });
+    };
     let runs = 0;
     // While refusing, every revoke fails with the token in its message, so the
     // production warning and its scrubbing are exercised.
@@ -499,6 +503,19 @@ Deno.test("Issue #5972: a retry after a failed or over-wide mint gets a fresh si
     assertStringIncludes(wideRead.reason, "AGENT_GH_TOKEN_MINT_FAILED");
     assertStringIncludes(wideRead.reason, "above its ceiling");
     assert(!wideRead.reason.includes(SYNTHETIC_PREFIX));
+    // The read token must stay installation-wide: one narrowed to a repository
+    // list is refused, so a retry cannot quietly lose the approved read scope.
+    const narrowedRead = await provision({
+      mintWrite: write(),
+      mintRead: read(READ_PERMISSIONS, { repositories: [REPO] }),
+    });
+    assert(narrowedRead.kind === "failed");
+    assertStringIncludes(narrowedRead.reason, "AGENT_GH_TOKEN_MINT_FAILED");
+    assertStringIncludes(
+      narrowedRead.reason,
+      "instead of covering the whole installation",
+    );
+    assert(!narrowedRead.reason.includes(SYNTHETIC_PREFIX));
     const earlierToken = `${SYNTHETIC_PREFIX}write-${writes}`;
     const earlierTokens = [...minted];
     // Every token minted by a refused run was revoked, never left live.
@@ -794,7 +811,7 @@ Deno.test("Issue #5972: the production candidate scan holds only the dependency-
   }, "holiday-5972-queue-");
 });
 
-Deno.test("Issue #5972: a stalled PR's restart keeps the issue's pickup label and its branch, so the successor needs no relabelling or person", () => {
+Deno.test("Issue #5972: the stalled-restart re-queue label decision keeps the pickup label, and the restart comment's wording says the branch is kept and names no needs-human", () => {
   // Kept labels are the canonical pickup spellings, not the repository's text.
   assertEquals(planRequeueLabel(["enhancement", "top-priority"]), {
     kept: "top-priority",

@@ -122,8 +122,8 @@ of the design.
   this through simulated holiday scenarios: self-heal recovery, the dependency
   gate, admin-only parking, run-credential refusal and retry, the retried run's
   agent child environment, redaction of a refused run's failure reason, a
-  missing container runtime, label-adder trust, and a stalled PR's restart
-  keeping its pickup label and branch.
+  missing container runtime, label-adder trust, and the stalled-restart
+  re-queue label decision and the restart comment's wording.
 - **Coding completion is not post-release evidence.** An issue's coding
   completion is the merged, reviewed, green change. Evidence that exists only
   after a release (a production reading, a deployment observation) is a

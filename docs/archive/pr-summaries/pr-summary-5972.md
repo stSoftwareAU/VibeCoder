@@ -13,8 +13,9 @@ directory into the shared temp directory), and adds two scenarios.
   a 14-day batch, the production candidate scan with a dependency-blocked head
   of queue, admin-only parking, refused and over-wide run-credential mints with
   a fresh retry, the retried run's agent child environment, a missing container
-  runtime, label-adder trust, a stalled PR's restart keeping its pickup label
-  and branch, and redaction of a refused run's failure reason.
+  runtime, label-adder trust, the stalled-restart re-queue label decision and
+  the restart comment's wording, and redaction of a refused run's failure
+  reason.
 - `DESIGN-PRINCIPLES.md` gains "The holiday test" and "Coding completion is not
   post-release evidence", and "Finish in the PR" now says it never requires a
   human verification that cannot happen before merge.
@@ -106,13 +107,14 @@ All tests are in `worker/deno/tests/unattended_holiday_completion_5972_test.ts`:
 - **`…::Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing`**
   — each refusal names its production cause (`HTTP 401 Bad credentials`,
   `not exactly`, `which the run's permission ceiling does not include`,
-  `above its ceiling`); every refused token is revoked; the retry is seeded with
-  the earlier token in `GH_TOKEN`/`GITHUB_TOKEN` and still carries only fresh
-  tokens.
+  `above its ceiling`, and `instead of covering the whole installation` for a
+  read token narrowed to a repository list); every refused token is revoked; the
+  retry is seeded with the earlier token in `GH_TOKEN`/`GITHUB_TOKEN` and still
+  carries only fresh tokens.
 - **`…::Issue #5972: a retried run's agent child environment holds only the selected provider token and the retry's fresh GH_TOKEN`**.
 - **`…::Issue #5972: a missing container runtime fails closed with no host fallback`**.
 - **`…::Issue #5972: the most recent work-on adder decides, so an untrusted actor's label is not trusted`**.
-- **`…::Issue #5972: a stalled PR's restart keeps the issue's pickup label and its branch, so the successor needs no relabelling or person`**
+- **`…::Issue #5972: the stalled-restart re-queue label decision keeps the pickup label, and the restart comment's wording says the branch is kept and names no needs-human`**
   — `planRequeueLabel` keeps `top-priority` over `needs-human`, canonicalises
   `Work-On`, does not elevate `top-priority-please`, and the restart comment
   says the branch is kept and never names `needs-human`.
@@ -185,17 +187,21 @@ Issue numbers this diff cites as provenance:
   auto-merge arming assertion
 - **partial** — "preserves useful work/retries instead of abandoning a branch" —
   evidence:
-  `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a stalled PR's restart keeps the issue's pickup label and its branch, so the successor needs no relabelling or person`
-  — reviewer: partial — reason: branch preservation is asserted on the
-  production restart comment, not on the abandon path
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: the stalled-restart re-queue label decision keeps the pickup label, and the restart comment's wording says the branch is kept and names no needs-human`
+  — reviewer: partial — reason: only the re-queue label decision and the restart
+  comment's wording are asserted; the abandon path's branch state is not driven
+  here
 - **partial** — "A repeated failure or duplicate review request triggers a
   supported alternative/repair, or a bounded automatic cooldown/recheck with
   precise reason; not a routine `needs-human` handoff" — evidence: batch items 4
   and 5 split on the second identical timeout — reviewer: partial — reason: no
   duplicate review request; the cooldown is not exercised
-- **met** — "Genuine external/authority blockers park only the affected action,
-  never the whole queue" — evidence: batch item 8 parked while the others
-  proceed, and the candidate-scan test — reviewer: met
+- **partial** — "Genuine external/authority blockers park only the affected
+  action, never the whole queue" — evidence: batch item 8 (the admin-only write
+  is never sent) and the candidate-scan test (a dependency-blocked head of queue
+  does not hold the independent issues) — reviewer: partial — reason: the batch
+  test's own loop handles each item in its own arm, so no production queue or
+  claim path is driven with an authority-blocked or externally deferred item
 - **missing** — "Approved work split by #5971/#5892 must have durable, narrowly
   scoped routing inherited from the original trusted approval or equivalent
   secure existing continuation" — reviewer: missing — reason: blocked:
@@ -259,16 +265,19 @@ Issue numbers this diff cites as provenance:
 - **met** — "Preserve the approved installation-wide read-only access and
   single-repository, role-limited write scope" — evidence:
   `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a retry after a failed or over-wide mint gets a fresh single-repository token and leaks nothing`
-  — reviewer: met
+  (over-wide write tokens, a write-carrying read token and a read token narrowed
+  to a repository list are all refused) — reviewer: met
 - **partial** — "Neither a successor issue nor a retry inherits a previous
   worker's secrets" — evidence: the retry test seeds the earlier token and
   asserts only fresh tokens — reviewer: partial — reason: the successor-issue
   case is not covered
-- **met** — "Check that unselected provider tokens, signing authority and
+- **partial** — "Check that unselected provider tokens, signing authority and
   broader staged GitHub credentials are inaccessible" — evidence:
   `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a retried run's agent child environment holds only the selected provider token and the retry's fresh GH_TOKEN`
-  — reviewer: met — reason: covers the agent child environment only; file-level
-  access is #5973's
+  — reviewer: partial — reason: blocked: stSoftwareAU/VibeCoder#5973 — only
+  environment names and values are asserted; file-level readability of
+  unselected provider token files, the App signing key and the staged
+  `hosts.yml` is not checked, and the fixture stages no `GH_CONFIG_DIR`
 - **partial** — "Assert that telemetry, failure reports and logs contain no
   secrets" — evidence:
   `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a mint refusal whose cause carries a synthetic credential is redacted by the production provisioner, and its cause survives`
@@ -375,12 +384,15 @@ Issue numbers this diff cites as provenance:
   `worker/deno/tests/issue_worker_test.ts` (dated blocker comments through
   `workOnIssue`), `ok | 132 passed | 0 failed`;
   `worker/deno/tests/admin_only_finding_test.ts`, `ok | 47 passed | 0 failed`.
+- The narrowed read-token case was red-checked: with `repositories: [REPO]`
+  removed from its fixture the run provisions and the test fails
+  (`FAILED | 8 passed | 1 failed`); restored, `ok | 9 passed | 0 failed`.
 - No existing test was edited.
 - `gitleaks detect --no-git` on the new test file: no leaks found.
 - `./quality.sh < /dev/null` ran once at commit `1af309dd8` and passed (config
   integration and checkov skipped by the gate itself). The final commit changed
-  only the new test file and one `DESIGN-PRINCIPLES.md` sentence; the targeted
-  test, lint, fmt, check, gitleaks and markdownlint runs passed on it.
+  only the new test file and `DESIGN-PRINCIPLES.md` sentences; the targeted
+  test, lint, fmt and check runs passed on the final head.
 
 ## Merge verification
 
