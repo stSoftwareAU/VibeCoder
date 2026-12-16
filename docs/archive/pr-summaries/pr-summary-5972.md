@@ -219,17 +219,15 @@ Issue numbers this diff cites as provenance:
 - `deno test -A tests/markdown_anchors_test.ts tests/design_principles_template_count_test.ts`
   passed (9 passed) after the final `DESIGN-PRINCIPLES.md` edit, and
   markdownlint reported 0 issues.
-- `./quality.sh < /dev/null` passed on 179305b56, which precedes the review
-  fixes, with "Result: PASSED (with skipped checks)". Config integration and
-  checkov were skipped. Its result on the final head is under Merge
-  verification.
+- `./quality.sh < /dev/null` passed on 179305b56, before the review fixes, and
+  again on 4de6cd4a8, which adds this summary to the final code head: "Result: PASSED
+  (with skipped checks)", with config integration and checkov skipped.
 - Not checked: none of the behaviour #5892, #5895, #5971 and #5973 will add is
   exercised, and no live service was contacted.
 
 ## Merge verification
 
-- Full `./quality.sh` on the final head: run before raising; result recorded in
-  the run's final message.
+- Full `./quality.sh` on 4de6cd4a8: passed (config integration and checkov skipped).
 - CI on the pushed head: CI not yet verified.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
