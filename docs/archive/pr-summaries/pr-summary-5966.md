@@ -2,14 +2,14 @@
 
 ## Summary
 
-A PR pushed as a draft and then marked ready keeps the draft-state run's
-failed `gate` on its head. That run skipped every other job. The CI-fix scan
-and the fleet PR babysitter read this leftover failure as red CI. The CI-fix
-no-change re-run then replayed the draft event, and the head turned red again.
-Both lanes now judge a failing check by its own workflow run, through one
-shared helper, `isSkippedRunFailure` in `worker/deno/lib/draft_ci_by_design.ts`.
-A failure from a run that skipped every job it depends on is dropped. A failure
-in a run whose jobs ran is handled as before. Closes #5966.
+A PR pushed as a draft and then marked ready keeps the draft-state run's failed
+`gate` on its head. That run skipped every other job. The CI-fix scan and the
+fleet PR babysitter read this leftover failure as red CI. The CI-fix no-change
+re-run then replayed the draft event, and the head turned red again. Both lanes
+now judge a failing check by its own workflow run, through one shared helper,
+`isSkippedRunFailure` in `worker/deno/lib/draft_ci_by_design.ts`. A failure from
+a run that skipped every job it depends on is dropped. A failure in a run whose
+jobs ran is handled as before. Closes #5966.
 
 ## Spec
 
@@ -35,8 +35,8 @@ in a run whose jobs ran is handled as before. Closes #5966.
   when its run has other jobs and all of them were skipped. A non-`gate` check
   with no known needs is never dropped.
 - Fail open: an unreadable run, a malformed `jobs` field, an entry with no
-  parseable run id, or a status context (not a check run) keeps the failure.
-  A failed read never hides a red check.
+  parseable run id, or a status context (not a check run) keeps the failure. A
+  failed read never hides a red check.
 - The #4951 draft stage (`dropDraftByDesignFailures`) and its
   `draft-by-design-ci` log are unchanged. The new stage runs after it on every
   PR and logs `draft-state-run-ci`.
@@ -111,8 +111,8 @@ draft rule, already cited on the base branch).
   config integration (no `.config.json`) and checkov (not on PATH; the CI
   checkov job stays authoritative).
 
-Not done or not checked: other `statusCheckRollup` readers were not changed.
-For example, `classifyBaseRedFailures` runs only after `reason` has returned
+Not done or not checked: other `statusCheckRollup` readers were not changed. For
+example, `classifyBaseRedFailures` runs only after `reason` has returned
 `failed CI`, and it still receives the whole rollup. The issue does not name
-those readers. A CI-fix task queued before this change deploys is not
-re-checked before its re-run.
+those readers. A CI-fix task queued before this change deploys is not re-checked
+before its re-run.
