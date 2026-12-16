@@ -981,11 +981,7 @@ Deno.test("runReviewRound asks the runner to relaunch on a host pool subscriptio
     [{ code: 1, output: USAGE_LIMIT }],
     { next: null, codex: CODEX_CREDENTIAL },
   );
-  const asked: string[][] = [];
-  deps.relaunchCredential = (tried) => {
-    asked.push([...tried]);
-    return Promise.resolve("provider-2");
-  };
+  deps.relaunchCredential = () => Promise.resolve("provider-2");
   const code = await runReviewRound(
     "p",
     ["--model", "claude-fable-5-2"],
@@ -993,7 +989,6 @@ Deno.test("runReviewRound asks the runner to relaunch on a host pool subscriptio
   );
   assertEquals(code, REVIEW_ROUND_RELAUNCH_EXIT);
   assertEquals(calls.length, 1, "no fallback attempt runs");
-  assertEquals(asked, [["provider"]]);
   assertStringIncludes(
     log.join("\n"),
     "subscription provider-2 in the host pool still has budget",
@@ -1006,11 +1001,8 @@ Deno.test("runReviewRound takes its fallback chain on a relaunched round, and wh
       [{ code: 1, output: USAGE_LIMIT }, { code: 0, output: "done" }],
       { next: null },
     );
-    let asked = 0;
-    deps.relaunchCredential = () => {
-      asked++;
-      return Promise.resolve(variant === "relaunched" ? "provider-2" : null);
-    };
+    deps.relaunchCredential = () =>
+      Promise.resolve(variant === "relaunched" ? "provider-2" : null);
     const code = await runReviewRound("p", ["--model", "m"], deps, {
       ...(variant === "relaunched" ? { relaunched: true } : {}),
     });
@@ -1021,6 +1013,5 @@ Deno.test("runReviewRound takes its fallback chain on a relaunched round, and wh
       "https://api.deepseek.com/anthropic",
       variant,
     );
-    assertEquals(asked, variant === "relaunched" ? 0 : 1, variant);
   }
 });

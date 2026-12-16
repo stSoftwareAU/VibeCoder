@@ -1120,9 +1120,9 @@ carries the selected token and no other, and a suffixed or indexed variant of
 an accepted variable name (`CLAUDE_CODE_OAUTH_TOKEN_2`) is refused rather than
 inherited. It is an **environment** guarantee. Since Issue #5973 the
 launch-plan command selects one token on the host and mounts only that token
-file (a staged copy under `~/.vibe-coder/run-credentials/`, removed on exit),
-so the unselected token files are not mounted, but a process with filesystem
-read access inside the container can still read the selected one — recorded as residual risk R9 in
+file (a staged copy under `~/.vibe-coder/run-credentials/`, removed on exit; a
+`SIGKILL`ed launcher leaves it behind), so the unselected token files are not
+mounted, but a process with filesystem read access inside the container can still read the selected one — recorded as residual risk R9 in
 [the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks), where it is an open
 gap: the container's outbound network is not restricted, so a token read there
 can leave the container until egress is default-deny (#3698). Add a second
@@ -1511,9 +1511,12 @@ most left.
 **The remaining gap: a spawn is not yet quota-gated.** The runner now has a
 route back to the decision — the credential pool above re-ranks on demand,
 records an exhausted window from a usage-limit result without a probe, and
-switches the run's token in one call (in-container rotation is now limited to
-the one token staged per launch, Issue #5973) — but nothing consults it
-*before* an agent spawn yet. So a subscription that runs out mid-run still takes the retry
+switches the run's token in one call when the container's credential directory
+holds more than one pool token (a launch plan built without staging, for
+example the tabletop runner); a staged launch holds one token and relaunches
+instead (Issue #5973, see
+[Which Claude token a run uses](#which-claude-token-a-run-uses)) — but nothing
+consults it *before* an agent spawn yet. So a subscription that runs out mid-run still takes the retry
 ladder (two retries, roughly five then ten minutes) and then fails the run,
 even when another token in the pool is untouched. The next worker start
 reselects, ranks the spent token last and picks a fresh one, so the fleet

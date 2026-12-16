@@ -384,6 +384,7 @@ Deno.test("Issue #5973: without an injected selector the launch-plan command sta
 Deno.test({
   name:
     "Issue #5973: the launch-plan command refuses a pool token file that is not owner-only, naming credential-permissions-too-open",
+  // Widens a file with Deno.chmod(0o644); Windows has no POSIX mode bits.
   ignore: Deno.build.os === "windows",
   fn: async () => {
     // The worker's preflight inside the container sees only the staged copy,

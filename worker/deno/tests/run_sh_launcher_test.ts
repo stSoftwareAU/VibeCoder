@@ -689,6 +689,51 @@ Deno.test("run.sh - removes its own staged provider credential when the launch i
   }
 });
 
+Deno.test({
+  name:
+    "run.sh - refuses the launch with a redacted diagnostic when the host credential pool fails its check, starts no container and leaves no staged copy (Issue #5973)",
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+    try {
+      // An unselected pool file that is not owner-only: it would never reach
+      // the container, yet the host must still refuse the launch.
+      const secret = "synthetic-5973-unselected-value";
+      const wideFile = `${harness.tmpDir}/credentials/claude/provider-2.env`;
+      await Deno.writeTextFile(wideFile, `CLAUDE_CODE_OAUTH_TOKEN=${secret}\n`);
+      await Deno.chmod(wideFile, 0o644);
+      const stageRoot = `${harness.tmpDir}/home/.vibe-coder/run-credentials`;
+
+      const outcome = await runLauncher(harness);
+      const output = `${outcome.stdout}\n${outcome.stderr}`;
+      assert(outcome.code !== 0, `the launch was not refused: ${output}`);
+      assertStringIncludes(output, "credential-permissions-too-open");
+      assert(!output.includes(secret), "the token value was not redacted");
+      assertEquals(await recorded(harness, "run"), null);
+      let staged: string[] = [];
+      try {
+        staged = await Array.fromAsync(Deno.readDir(stageRoot), (e) => e.name);
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+      assertEquals(staged, [], "a staged credential copy was left behind");
+
+      // Positive control: the same harness without the wide file launches.
+      // A two-token pool would make the default selector probe the network
+      // budget endpoint, so the control drops the second file instead.
+      await Deno.remove(wideFile);
+      const control = await runLauncher(harness);
+      assertEquals(control.code, 0, control.stderr);
+      assert(
+        await recorded(harness, "run"),
+        `no container run was recorded: ${control.stderr}`,
+      );
+    } finally {
+      await harness.cleanup();
+    }
+  },
+});
+
 // ---------------------------------------------------------------------------
 // The outer watchdog (Issue #4173)
 // ---------------------------------------------------------------------------

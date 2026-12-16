@@ -427,7 +427,8 @@ on_exit() {
   if [[ -n "${CREDENTIAL_STAGE_DIR:-}" && -n "${CONTAINER_NAME:-}" &&
     "${CONTAINER_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
     "${CONTAINER_NAME}" != "." && "${CONTAINER_NAME}" != ".." ]]; then
-    rm -rf "${CREDENTIAL_STAGE_DIR:?}/${CONTAINER_NAME:?}" || true
+    rm -rf "${CREDENTIAL_STAGE_DIR:?}/${CONTAINER_NAME:?}" ||
+      echo "[run.sh] warning: could not remove the staged provider credentials at ${CREDENTIAL_STAGE_DIR}/${CONTAINER_NAME} (Issue #5973)" >&2
   fi
   if [[ -n "${WEDGE_MARKER}" ]]; then
     rm -f "${WEDGE_MARKER}"

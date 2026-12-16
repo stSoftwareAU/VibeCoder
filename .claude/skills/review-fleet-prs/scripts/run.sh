@@ -553,10 +553,17 @@ round_job() {
 
 # Removes the selected provider token the round's plan staged for its container
 # (Issue #5973). Only that container's own directory, and only for a plain name.
+# A name it refuses or a directory it cannot remove is logged, not fatal.
 remove_round_credentials() {
-  local name=${1:-}
-  [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && $name != . && $name != .. ]] || return 0
-  rm -rf "$HOME/.vibe-coder/run-credentials/$name" || true
+  local name=${1:-} path
+  if ! [[ $name =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && $name != . && $name != .. ]]; then
+    log "warning: staged provider credentials not removed: unsafe container name '$name' (Issue #5973)"
+    return 0
+  fi
+  path="$HOME/.vibe-coder/run-credentials/$name"
+  rm -rf "$path" ||
+    log "warning: could not remove the staged provider credentials at $path (Issue #5973)"
+  return 0
 }
 
 # Starts the round whose container, directory and prompt are ready.

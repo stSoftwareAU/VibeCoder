@@ -409,7 +409,20 @@ function Remove-StagedCredentials {
     if ($CredentialStageDir -and $ContainerName -and
         $ContainerName -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -and
         $ContainerName -ne '.' -and $ContainerName -ne '..') {
-        Remove-Item -LiteralPath (Join-Path $CredentialStageDir $ContainerName) -Recurse -Force -ErrorAction SilentlyContinue
+        $stagedCopy = Join-Path $CredentialStageDir $ContainerName
+        # An absent copy is the normal case; a copy that will not go away is
+        # a credential left on disk and must be reported (path only, never
+        # contents), without throwing out of Exit-Launcher (Issue #5973).
+        if (-not (Test-Path -LiteralPath $stagedCopy)) { return }
+        try {
+            Remove-Item -LiteralPath $stagedCopy -Recurse -Force -ErrorAction Stop
+        } catch {
+            # Fall through to the leftover check below.
+        }
+        if (Test-Path -LiteralPath $stagedCopy) {
+            [Console]::Error.WriteLine(
+                "[run.ps1] warning: could not remove staged provider credential copy $stagedCopy - remove it by hand (Issue #5973)")
+        }
     }
 }
 

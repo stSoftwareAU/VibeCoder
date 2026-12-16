@@ -18,6 +18,7 @@ import {
   testModeFor,
 } from "../../../.claude/skills/review-fleet-prs/scripts/test_change_policy.ts";
 import { REVIEW_ROUND_RELAUNCH_EXIT } from "../lib/review_round.ts";
+import { PROVIDER_CREDENTIAL_STAGE_SUFFIX } from "../lib/provider_credential_stage.ts";
 const fromFileUrl = (u: URL) => decodeURIComponent(u.pathname);
 
 const RUNNER = fromFileUrl(
@@ -613,12 +614,15 @@ Deno.test("run.sh does not relaunch a round that fails for another reason (Issue
 
 // Issue #5973: the plan stages the selected provider token in the round's own
 // run-credentials directory. This prepends that to the plan stub: it records the
-// container name and writes a synthetic token under that name.
+// container name and writes a synthetic token under that name. The staging root
+// is the TS owner's PROVIDER_CREDENTIAL_STAGE_SUFFIX, so a runner whose literal
+// path drifts from it leaves the copy behind and the cleanup tests fail.
 async function stageCredentials(home: string) {
   const path = `${home}/bin/deno`;
   const body = await Deno.readTextFile(path);
+  const staged = `"$HOME/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/$cname/claude"`;
   const stage =
-    'case "$*" in *container-launch-plan*) cname=""; pv=""; for arg in "$@"; do [ "$pv" = "--container-name" ] && cname="$arg"; pv="$arg"; done; echo "$cname" >> "$HOME/plan-names"; mkdir -p "$HOME/.vibe-coder/run-credentials/$cname/claude" && echo "CLAUDE_CODE_OAUTH_TOKEN=synthetic" > "$HOME/.vibe-coder/run-credentials/$cname/claude/provider.env" ;; esac';
+    `case "$*" in *container-launch-plan*) cname=""; pv=""; for arg in "$@"; do [ "$pv" = "--container-name" ] && cname="$arg"; pv="$arg"; done; echo "$cname" >> "$HOME/plan-names"; mkdir -p ${staged} && echo "CLAUDE_CODE_OAUTH_TOKEN=synthetic" > ${staged}/provider.env ;; esac`;
   await Deno.writeTextFile(
     path,
     body.replace("#!/bin/sh\n", () => `#!/bin/sh\n${stage}\n`),
@@ -629,7 +633,7 @@ Deno.test("run.sh removes a stopped round's staged provider credential and leave
   const home = await fixture(READY);
   await stageCredentials(home);
   const concurrent =
-    `${home}/.vibe-coder/run-credentials/vibe-coder-concurrent/claude`;
+    `${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/vibe-coder-concurrent/claude`;
   await Deno.mkdir(concurrent, { recursive: true });
   await Deno.writeTextFile(
     `${concurrent}/provider.env`,
@@ -642,7 +646,7 @@ Deno.test("run.sh removes a stopped round's staged provider credential and leave
   assert(name.startsWith("review-fleet-prs-"), name);
   // Stopping the runner removed that round's staged copy...
   await assertRejects(() =>
-    Deno.stat(`${home}/.vibe-coder/run-credentials/${name}`)
+    Deno.stat(`${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${name}`)
   );
   // ...and left the concurrent launch's copy as it was.
   assertEquals(
@@ -659,7 +663,35 @@ Deno.test("run.sh removes a finished round's staged provider credential (Issue #
   const name = (await recorded(home, "plan-names"))!.trim();
   assert(name.startsWith("review-fleet-prs-"), name);
   await assertRejects(() =>
-    Deno.stat(`${home}/.vibe-coder/run-credentials/${name}`)
+    Deno.stat(`${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${name}`)
+  );
+});
+
+Deno.test("run.sh fails a round whose relaunch cannot be re-planned, and removes the first plan's staged credential (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await stageCredentials(home);
+  // Prepended ahead of the staging branch: the second plan call fails before
+  // it stages anything, as a refused plan would.
+  const path = `${home}/bin/deno`;
+  const body = await Deno.readTextFile(path);
+  await Deno.writeTextFile(
+    path,
+    body.replace(
+      "#!/bin/sh\n",
+      () =>
+        '#!/bin/sh\ncase "$*" in *container-launch-plan*) [ -f "$HOME/planned" ] && { echo "Cannot launch: no config" >&2; exit 1; }; : > "$HOME/planned" ;; esac\n',
+    ),
+  );
+  await claudeStub(home, "exit 79");
+  const { code } = await run(home, "--once");
+  assertEquals(code, 1);
+  assertStringIncludes(await runnerLog(home), "round not relaunched");
+  // The first plan ran and staged a copy under the round's name...
+  const name = (await recorded(home, "plan-names"))!.trim();
+  assert(name.startsWith("review-fleet-prs-"), name);
+  // ...which is gone although the relaunch never got a plan.
+  await assertRejects(() =>
+    Deno.stat(`${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${name}`)
   );
 });
 
