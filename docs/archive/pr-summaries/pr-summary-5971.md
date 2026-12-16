@@ -2,11 +2,11 @@
 
 ## Summary
 
-PRs #5985 and #5991 (both merged) split mixed code and post-release
-verification issues at intake. They also remove a pure-evidence issue from its
-milestone, but only when a worker claims it. An evidence issue nobody claims
-(for example one labelled `needs-human`, or one with no pickup label) stayed in
-its milestone and kept the milestone from completing.
+PRs #5985 and #5991 (both merged) split mixed code and post-release verification
+issues at intake. They also remove a pure-evidence issue from its milestone, but
+only when a worker claims it. An evidence issue nobody claims (for example one
+labelled `needs-human`, or one with no pickup label) stayed in its milestone and
+kept the milestone from completing.
 
 This PR closes that gap. Once per repository, the milestone completion scan now
 removes every open issue whose acceptance criteria are all post-release
@@ -21,11 +21,11 @@ unresolved choice" path are still open (see Acceptance Criteria). Part of #5971.
 
 ### Intent and Rationale
 
-- The owner rule is that evidence issues sit outside every milestone. The
-  intake detach runs only inside `workOnIssueClarityPhase`, which an unclaimed
-  issue never reaches. The scan in `processRepoMilestones` reaches every open
-  milestone on every cycle, so it is the smallest place that covers every
-  issue, claimed or not.
+- The owner rule is that evidence issues sit outside every milestone. The intake
+  detach runs only inside `workOnIssueClarityPhase`, which an unclaimed issue
+  never reaches. The scan in `processRepoMilestones` reaches every open
+  milestone on every cycle, so it is the smallest place that covers every issue,
+  claimed or not.
 - The rule has one owner: `isPureEvidence` in
   `worker/deno/lib/mixed_verification_intake.ts`. The intake and the new scan
   both call it, and both post the comment from `renderEvidenceDetachComment`.
@@ -60,8 +60,8 @@ unresolved choice" path are still open (see Acceptance Criteria). Part of #5971.
   (278c98897b) and #5991 (fab8c98bb6) already deliver the intake split and the
   claimed-issue milestone detach. This PR implements the unclaimed-issue
   remainder of criterion 3.
-- #5892 is still open (checked with `gh issue view 5892`), so the PR-stage
-  path it owns does not exist on main.
+- #5892 is still open (checked with `gh issue view 5892`), so the PR-stage path
+  it owns does not exist on main.
 
 ## Evidence
 
@@ -78,8 +78,9 @@ flowchart LR
     R --> I[invalidate issues_all] --> X[milestone completes without it]
 ```
 
-Issue numbers the diff cites: #5971 (this issue: "Reject mixed coding/post-release
-human verification tasks at intake; split before implementation").
+Issue numbers the diff cites: #5971 (this issue: "Reject mixed
+coding/post-release human verification tasks at intake; split before
+implementation").
 
 ## Reproduction
 
@@ -115,26 +116,27 @@ human verification tasks at intake; split before implementation").
 
 - Added `worker/deno/tests/milestone_evidence_detach_5971_test.ts` (8 tests). A
   fake `gh` answers by its arguments and records every call:
-  - an unclaimed `needs-human` evidence issue is removed and then commented,
-    in that order, with the "by the milestone scan" comment;
+  - an unclaimed `needs-human` evidence issue is removed and then commented, in
+    that order, with the "by the milestone scan" comment;
   - mixed, code-only and consequential-gate (owner sign-off on live trading)
     issues are left alone;
-  - an evidence issue outside the open milestones, or with no milestone, is
-    left alone;
+  - an evidence issue outside the open milestones, or with no milestone, is left
+    alone;
   - an issue missing from the fresh milestone listing is skipped;
   - a failed listing detaches nothing and the warning quotes the cause;
   - a failed removal posts no comment, the warning quotes the cause, and the
     issue is not reported as detached;
   - a failed comment after a removal still reports the issue as detached, and
     the warning quotes the cause;
-  - wiring: `checkAndHandleMilestoneCompletions` issues `--remove-milestone`
-    for the evidence issue only.
+  - wiring: `checkAndHandleMilestoneCompletions` issues `--remove-milestone` for
+    the evidence issue only.
 - Red before the fix: with the call in `processRepoMilestones` stubbed out, the
-  wiring test failed (`FAILED | 7 passed | 1 failed`). The unit tests failed
-  to type-check while the module did not exist.
+  wiring test failed (`FAILED | 7 passed | 1 failed`). The unit tests failed to
+  type-check while the module did not exist.
 - Existing regression tests passed unedited:
   - `worker/deno/tests/mixed_verification_intake_5971_test.ts` (the intake
-    comment is now rendered by `renderEvidenceDetachComment(milestone, "at intake")`)
+    comment is now rendered by
+    `renderEvidenceDetachComment(milestone, "at intake")`)
   - `worker/deno/tests/mixed_verification_milestone_5971_test.ts`
   - `worker/deno/tests/content_approval_evidence_split_5971_test.ts`
   - `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts`
@@ -149,13 +151,12 @@ human verification tasks at intake; split before implementation").
   `worker/deno/lib/milestone_evidence_detach.ts`, and every other test passed
   (39454 passed, 1 failed). It is now registered in
   `docs/audits/lib-sweep-coverage/top-up-5971.json`. After that,
-  `lib_sweep_coverage_test.ts` passed (39 passed) and `deno task check:manifests`
-  passed (852 passed).
+  `lib_sweep_coverage_test.ts` passed (39 passed) and
+  `deno task check:manifests` passed (852 passed).
 - `./quality.sh < /dev/null` was re-run on the head and gave "Result: PASSED
   (with skipped checks)": completeness checks and deno tests passed. The gate
   skipped config integration (no `.config.json`) and checkov (not installed on
   this host; the CI checkov job still runs it).
 
 Not done or not checked: no live milestone scan was run against a real
-repository; only the fake-`gh` tests above. The four criteria above remain
-open.
+repository; only the fake-`gh` tests above. The four criteria above remain open.
