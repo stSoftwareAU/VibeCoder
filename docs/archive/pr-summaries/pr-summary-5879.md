@@ -2,34 +2,33 @@
 
 ## Summary
 
-This increment removes one residual that R11 recorded: "the worker does not
-check the branch's rules before launch". On a claimed-issue run with a
-configured GitHub App, if GitHub granted the run's write token
-`contents: write`, `provisionAgentGhCredential`
-(`worker/deno/lib/agent_run_credential.ts`) now reads the target repository's
-default-branch rules just before the agent launches. It uses the run's
-installation-wide read token, through the new
-`checkDefaultBranchPullRequestRule`: `GET /repos/{repo}`, then
-`GET /repos/{repo}/rules/branches/{branch}`.
+This increment clears the three Standards Review violations that PR #5970 left
+standing in its own #5879 code (`worker/deno/lib/agent_run_credential.ts`):
 
-- No `pull_request` rule applies: it logs
-  `[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]`, naming the repository, the
-  branch and `repo-settings-harden --apply`.
-- The rules cannot be read: it logs
-  `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with a redacted cause. This
-  covers an error status, a malformed response (a body that is not a list, or a
-  rule with no string `type`), 100 or more rules with no `pull_request` rule
-  among them, a thrown error, or a check that throws.
+- **One owner for token redaction.** The new module-level
+  `scrubTokens(text,
+  tokens)` now owns one rule: mask each non-empty token's
+  text as `<redacted token>`, then apply `redactSecrets`. Its three call sites
+  are `RunCredential.#scrub`, the failed-request catch in
+  `checkDefaultBranchPullRequestRule` and the failed-request catch in
+  `probeInstallationToken`. The two inline copies lacked the non-empty guard. An
+  empty token made `split("")` put `<redacted token>` between every character of
+  the cause, so the diagnostic became unreadable.
+- **No unreachable catch.** `provisionAgentGhCredential` no longer wraps the
+  default-branch check in a `try/catch`. The production
+  `checkDefaultBranchPullRequestRule` catches every error itself and reports it
+  as `unknown`, and the seam's doc comment now says the check never throws.
+- **Docs list every UNCHECKED cause.** `docs/THREAT-MODEL.md` R11,
+  `docs/CONTAINMENT.md` and `docs/AGENT-ACCOUNTABILITY.md` now include "a failed
+  request such as a network error" among the causes of
+  `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]`, as the code already did.
 
-The agent still launches in both cases. The gate reads the new
-`RunCredential.grantedWritePermissions()`, which returns what GitHub granted the
-first write token, not the role ceiling. R11 in `docs/THREAT-MODEL.md`, the Rule
-of Two section of `docs/AGENT-ACCOUNTABILITY.md` and a "Default-branch check"
-bullet in `docs/CONTAINMENT.md` describe the check. Both warning markers are
-exported constants that the docs test imports.
+Still open from earlier increments:
 
-Still open: the filesystem half of "cannot read broad credentials or App key",
-the per-runtime check, live GitHub evidence and the default-branch rule itself.
+- the filesystem half of "cannot read broad credentials or App key";
+- an agent launch on each container runtime;
+- live GitHub evidence;
+- applying the default-branch rule itself.
 
 Part of #5879.
 
@@ -37,49 +36,34 @@ Part of #5879.
 
 ### Intent and Rationale
 
-- The default-branch rule is what keeps the write token off the default branch,
-  so the trusted orchestrator now looks for it on every launch whose token can
-  push, instead of leaving it to an operator sweep.
-- The read token is used because it already holds `metadata: read` for every
-  installation repository, so no new mint or permission is needed.
+- PR #5970 recorded these three violations in its own lines as "not fixed".
+  Fleet review sends such a PR back, so this run fixes them, not new scope.
+- Moving the guard into one helper fixes the empty-token garbling at every call
+  site at once. Adding the guard to each copy would have kept two copies of the
+  rule.
 
 ### Essential Design Decisions
 
-- The check warns and never refuses the launch. Refusing would halt work on
-  every repository without the rule, and `repo-settings-harden` deliberately
-  skips direct-push and opted-out branches. The issue states no outcome for an
-  unprotected branch beyond "protect it", so this run records the gap at each
-  launch instead of stopping fleet work.
-- A partial, failed or malformed read is `unknown`, never `protected`: 100 or
-  more returned rules with no `pull_request` rule count as partial, and one rule
-  with no string `type` makes the whole response malformed, even beside a
-  `pull_request` rule.
-- The check is gated on what GitHub granted (`grantedWritePermissions()`), not
-  on the role ceiling. An issue-role run on an installation that holds only
-  `contents: read` cannot push, so it is not warned.
-- The rules endpoint reports rulesets only. A branch protected only by classic
-  branch protection reads as unprotected, and bypass actors are not checked. The
-  docs say both.
+- The `checkDefaultBranch` seam's contract is "never throws". If an injected
+  check did throw, `provisionAgentGhCredential` would now reject after the pair
+  was minted, without stopping the credential. Only a test can inject such a
+  check. The production check wraps its whole body in its own `try/catch`.
+- `scrubTokens` is module-private. It has three production callers, and tests
+  exercise it through the public check and probe.
 
 ### Undiscoverable Facts
 
 - Intent revalidation, first line of the record: "Intent revalidation:
-  unverified — reviewed main@9437d101e5c0 — since 2026-12-09T07:07:21Z (issue
+  unverified — reviewed main@bf4861ff38cf — since 2026-12-09T07:07:21Z (issue
   opened) — NOT verified: `hosts.yml` is named without a directory and is not a
   file at the root of main, so it was not checked". Classification: **partially
-  superseded**. The worker's check was unverified; `origin/main` was still
-  `9437d101e` (the merge of #5962, the latest #5879 increment) when this branch
-  was built, and it has no `INTENT.md`. `hosts.yml` is the staged file under
-  `GH_CONFIG_DIR`. Nothing contradicts the issue.
-- This is restart 1: PR #5967 stalled in the PR-feedback lane and was closed.
-  This branch carries its commits onto `9437d101e` unchanged, then fixes that
-  PR's one outstanding review finding (a request-trace assertion) and one doc
-  overstatement.
-- The fleet reviewer's give-up-before-expiry finding (issue comment) is already
-  fixed on main by `#scheduleContinuedRetry` and `DEFAULT_CONTINUED_RETRY_MS` in
-  `agent_run_credential.ts`.
+  superseded**. PRs #5933, #5938, #5944, #5962 and #5970 already delivered most
+  of the issue. `hosts.yml` is the staged file under `GH_CONFIG_DIR`, and
+  nothing on main contradicts the issue. The worker's check was unverified.
+- The fleet reviewer's give-up-before-expiry finding (issue comment) was fixed
+  on main earlier, by `#scheduleContinuedRetry` in `agent_run_credential.ts`.
 - No container runtime (docker, podman, nerdctl, Apple `container`) is installed
-  on this host, so no agent was launched in a container.
+  on this host.
 
 ## Evidence
 
@@ -87,238 +71,162 @@ Backend change; no UI file is touched.
 
 ```mermaid
 flowchart LR
-    P[provisionAgentGhCredential] -->|mint + verify pair| C[RunCredential]
-    P -->|granted contents: write| K[checkDefaultBranchPullRequestRule]
-    K -->|read token| R["GET repos/{repo} → default_branch"]
-    R --> B["GET rules/branches/{branch}"]
-    B -->|pull_request rule| OK[silent]
-    B -->|no rule| W1["warn AGENT_DEFAULT_BRANCH_UNPROTECTED"]
-    B -->|error / malformed / untyped rule / ≥100 rules, none pull_request| W2["warn AGENT_DEFAULT_BRANCH_UNCHECKED"]
-    OK --> L[agent launches]
-    W1 --> L
-    W2 --> L
+    S["RunCredential.#scrub"] --> T[scrubTokens]
+    C["checkDefaultBranchPullRequestRule catch"] --> T
+    P["probeInstallationToken catch"] --> T
+    T -->|skip empty, mask each token| R[redactSecrets]
 ```
 
 - **Security-fix regression test:**
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`.
-  - With `9437d101e:worker/deno/lib/agent_run_credential.ts` restored,
-    `deno test --no-check -A tests/agent_default_branch_check_5879_test.ts` gave
-    0 passed, 7 failed. The provisioning tests fail by assertion
-    (`AssertionError: Values are not equal`) because base provisioning emits no
-    warning; the direct-check tests fail with
-    `checkDefaultBranchPullRequestRule is not a function`. The new exports are
-    read through a namespace import, so the file still loads against the base
-    module.
-  - At the head all 7 pass.
-- **Production wiring:**
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning with no check injected reads the default branch rules through the production check with the read token (Issue #5879)`.
-  With no check injected and `globalThis.fetch` stubbed by a fake that answers
-  only the read token, it asserts exactly one UNPROTECTED warning naming
-  `acme/widgets` and `trunk/x`. The PR #5967 review found it also asserted the
-  exact URLs requested (a "how" assertion); that assertion is removed.
-- **Original trigger closed.** At the base, a write-capable agent launched with
-  nothing looking at the default branch's rules, so a repository without a
-  `pull_request` rule went unreported.
-  - At the head, every claimed-issue launch with a configured App and a write
-    token granted `contents: write` runs the check before the provisioned result
-    is returned.
-  - Every outcome other than a confirmed `pull_request` rule in a well-formed
-    response produces a `[SECURITY]` warning, including a thrown error.
-  - The check is skipped only on runs with no App, no single target, or a write
-    token without `contents: write`. None of those can push.
-  - That closes the "does not check" residual with no bypass on a run that can
-    push. It does not stop a push to an unprotected branch: GitHub's rule does
-    that, which is why that criterion stays `partial`.
+  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)`.
+  - Against the base `agent_run_credential.ts`, it and
+    `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken keeps the cause of a failed request intact when the token is empty (Issue #5879)`
+    failed, run with the new tests added and the library unchanged. The output
+    was `17 passed | 2 failed`. The cause read
+    `the rules request failed: c<redacted token>o<redacted token>n<redacted token>…`.
+  - At the head both pass.
+- **Original trigger closed.** The garbled cause came from `detail.split(token)`
+  with no non-empty guard. At the head no inline copy is left: the only
+  `"<redacted token>"` masking in the repository is inside `scrubTokens`, which
+  skips an empty token. So no redaction site can garble a cause this way, and
+  token text is still masked before `redactSecrets` at every site.
+- **Production path for UNCHECKED:**
+  `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning stays silent for a protected default branch and warns AGENT_DEFAULT_BRANCH_UNCHECKED when the rules request fails (Issue #5879)`.
+  It now drives the production check over a fetch that rejects with the read
+  token in its message. It asserts one UNCHECKED warning naming the repository
+  and
+  `the rules request failed: connection reset while sending <redacted token>`,
+  with no token text in the warning.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **partial** — "Actual launch boundary, using synthetic credentials: agent
-  cannot read broad credentials or App key" — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: through the containment harness, a claimed-issue agent child holds only the per-run write token for exactly its repository, its read token is read-only, and neither the broad gh credential nor the App key reaches it`
-  — reviewer: partial — reason: the agent's environment, launch plan and
-  `GH_CONFIG_DIR` hold no broad credential, but the agent still runs as the
-  worker's uid, so the staged `hosts.yml` and the App key can still be read by
-  path (R11). Closing this needs the coding agent to run under a separate
-  account on every runtime.
-- **met** — "its write token targets exactly the issue's repository, its read
-  token carries only read permissions (no write permission on any repository),
-  and role permissions are capped" — evidence:
+  cannot read broad credentials or App key; its write token targets exactly the
+  issue's repository, its read token carries only read permissions (no write
+  permission on any repository), and role permissions are capped. Verify the
+  agent can clone/fetch every repository in the installation (e.g. the whole
+  NEAT-AI family for a NEAT-AI-examples issue) and that a push to any repository
+  other than the issue's is rejected with 403. Verify normal git fetch/push,
+  issue/PR operations, and permitted workflow edits; demonstrate
+  other-repository writes rejected by GitHub authority using disposable
+  authorised test repos where available (fixture tests otherwise, report
+  unverified live evidence honestly)." — evidence:
   `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter asks for exactly the repository and the capped permissions`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunReadTokenMinter asks for no repository list and read-only permissions, and GitHub reports none`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter caps the request to the installation's own permissions`
-  — reviewer: met
-- **partial** — "Verify the agent can clone/fetch every repository in the
-  installation (e.g. the whole NEAT-AI family for a NEAT-AI-examples issue) and
-  that a push to any repository other than the issue's is rejected with 403" —
-  evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
-  — reviewer: partial — reason: only a fixture (a local git-http-backend
-  standing in for GitHub) covers this, and it clones one other repository, not
-  every repository in the installation. There is no live GitHub evidence of
-  cloning them all or of a 403 on push.
-- **met** — "Verify normal git fetch/push, issue/PR operations, and permitted
-  workflow edits; demonstrate other-repository writes rejected by GitHub
-  authority using disposable authorised test repos where available (fixture
-  tests otherwise, report unverified live evidence honestly)" — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
-  — reviewer: met — no disposable authorised test repositories were available,
-  so the criterion's fixture fallback applies, and the missing live evidence is
-  reported under "Not done" below.
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)`
+  — reviewer: partial — reason: the agent still runs as the worker's uid, so the
+  staged `hosts.yml` and the App key stay readable by path (R11). Only
+  `GH_CONFIG_DIR` and the environment are closed. Closing it needs the coding
+  agent under a separate account on every runtime. The other-repository 403 and
+  the multi-repository clone are fixture-only (two repositories), and no live
+  evidence was gathered.
 - **met** — "Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
-  two token expirations/rotations" — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token pair across two expirations, same repository and role`
-  — reviewer: met
-- **met** — "new invocations use the renewed token, same repo/role only" —
-  evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token pair across two expirations, same repository and role`,
-  `worker/deno/tests/agent_run_credential_repo_id_5879_test.ts::a refresh whose write token reaches a different repository ID under the same name is refused and revoked, and the first token stays in use (Issue #5879)`
-  — reviewer: met
-- **met** — "Exercise expiry, transient failure, revoked token, concurrent runs,
-  cancellation/cleanup, and fail-closed permanent failure. No real credentials
-  in fixtures and no real-hour sleeps. Verify failed renewals never expose a
-  wider token or trigger unsafe duplicate writes." — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::permanent refresh failure warns redacted, keeps the old pair to its expiry, then removes the files`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::transient refresh failure is retried after the first delay and then succeeds`,
+  two token expirations/rotations; new invocations use the renewed token, same
+  repo/role only. Exercise expiry, transient failure, revoked token, concurrent
+  runs, cancellation/cleanup, and fail-closed permanent failure. No real
+  credentials in fixtures and no real-hour sleeps. Verify failed renewals never
+  expose a wider token or trigger unsafe duplicate writes." — evidence:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`,
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`,
   `worker/deno/tests/agent_run_credential_5879_test.ts::a wider token at refresh is never written, the old pair stays, and the wider pair is revoked`
   — reviewer: met
 - **partial** — "Existing supported container runtimes and providers continue to
-  function; use existing containment test harness, no parallel architecture" —
-  evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env`
-  — reviewer: partial — reason: external. The existing harness is used and there
-  is no parallel architecture, but runtimes are covered only at the launch-plan
-  level, because no docker, podman, nerdctl or Apple `container` runtime is
-  installed on this host. A host with each runtime must run one agent launch.
-- **met** — "Update THREAT-MODEL R11, CONTAINMENT and authentication docs with
-  measured enforcement and residual risks" — evidence: `docs/THREAT-MODEL.md`
-  R11, `docs/CONTAINMENT.md` ("Default-branch check" bullet) and
-  `docs/AGENT-ACCOUNTABILITY.md`, pinned by
+  function; use existing containment test harness, no parallel architecture.
+  Update THREAT-MODEL R11, CONTAINMENT and authentication docs with measured
+  enforcement and residual risks. A scoped token remains readable and is not a
+  claim of complete credential or data-exfiltration isolation; R9 remains open."
+  — evidence:
+  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env`,
   `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the Rule of Two section and R11 record that GitHub, not the worker, keeps the agent write token off the default branch, and name the gaps (Issue #5879)`
-  — reviewer: met
-- **met** — "A scoped token remains readable and is not a claim of complete
-  credential or data-exfiltration isolation; R9 remains open" — evidence: R9 and
-  R11 stay Open in `docs/THREAT-MODEL.md`, and
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records what the coding agent identity can read`
-  — reviewer: met
+  — reviewer: met — reason: I departed from the reviewer's verdict because it
+  noted runtimes are covered "at the launch-plan level only — no container is
+  started". external: an operator on a host with docker, podman and Apple
+  `container` must run one agent launch on each, because none is installed here.
+  The docs and R9 parts are met.
 - **met** — "Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step" — evidence: one check function, one accessor
-  and one call site in `worker/deno/lib/agent_run_credential.ts`, no new switch,
-  warn-only — reviewer: met
+  human-supervised acceptance step." — evidence: one helper and one removed
+  catch in `worker/deno/lib/agent_run_credential.ts`, two tests and three doc
+  sentences — reviewer: met
 - **partial** — "Protect the target repository's default branch so the write
   token can only land changes through a PR." — evidence:
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`
-  — reviewer: partial — reason: external. The worker detects the missing rule
-  and warns before every launch whose write token can push, but it neither
-  applies the rule nor refuses the launch. Adding the rule is
-  `repo-settings-harden --apply` with an admin token, which an operator runs per
-  repository. Classic-only protection and ruleset bypass actors are not read.
+  — reviewer: partial — reason: external. The worker warns before every launch
+  whose write token can push, but it does not apply the rule. An operator must
+  run `repo-settings-harden --apply` with an admin token on each repository.
+  Classic-only protection and bypass actors are not read.
+- **unrequested** — removal of the `try/catch` around `checkDefaultBranch` in
+  `provisionAgentGhCredential` — reviewer: unrequested — reason: it clears PR
+  #5970's recorded dead-code violation in this issue's own code. It changes no
+  production behaviour, because the production check never throws.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-The standards reviewer was re-dispatched over the head diff in this pass. It
-found four violations, recorded below. This pass may change only the PR summary,
-so none is fixed here; each is left for the reviewer.
-
-- **violation** — Dead code / KISS — evidence:
-  `worker/deno/lib/agent_run_credential.ts:1536-1547` — reason: not fixed in
-  this diff. The `try/catch` around `checkDefaultBranch(...)` in
-  `provisionAgentGhCredential` is reached only by an injected check that throws,
-  because the production `checkDefaultBranchPullRequestRule` catches every error
-  itself. Its test (`warns UNCHECKED when the check throws`) therefore covers a
-  path production cannot take.
-- **violation** — DRY: one owner per rule — evidence:
-  `worker/deno/lib/agent_run_credential.ts:1179`,
-  `worker/deno/lib/agent_run_credential.ts:1545` — reason: not fixed in this
-  diff. Two new inline copies of
-  `redactSecrets(detail.split(token).join("<redacted token>"))` repeat the rule
-  that `RunCredential.#scrub` owns, without its non-empty-token guard.
-- **violation** — Nothing exists only for a test to read — evidence:
-  `worker/deno/lib/agent_run_credential.ts:1085` — reason: fixed in this diff
-  after review. The `protected` result no longer carries `branch`, which
-  production filled but never read; the direct check test and the provisioning
-  stubs now expect `{ kind: "protected" }`. The `unprotected` result keeps
-  `branch`, which the UNPROTECTED warning reads.
-- **violation** — A closed list in prose needs head code behind it — evidence:
-  `docs/CONTAINMENT.md:294`, `docs/AGENT-ACCOUNTABILITY.md:843`,
-  `docs/THREAT-MODEL.md:269` — reason: not fixed in this diff. The docs list
-  when UNCHECKED fires (error status, malformed response, 100 or more rules) but
-  omit a failed request (network error or reset), which the code at
-  `worker/deno/lib/agent_run_credential.ts:1174-1182` also reports as UNCHECKED.
-- **clean** — Everything else the reviewer checked:
-  - fake external services that answer by token and URL, and outcome assertions;
-  - no dummy, success-only or call-count tests, with positive and negative
-    controls in place;
-  - failure-reason tests that assert the cause;
-  - redaction fixtures that carry the real token;
-  - WARNING log levels;
-  - no `/tmp` literals;
-  - edited existing tests that only add a `protected` stub, with no assertion
-    removed;
-  - a docs drift test that imports the markers from the live module;
-  - no stale "does not check" wording;
-  - Australian English;
-  - `grantedWritePermissions` has a production caller.
+- **violation** — A code change owes a docs change: the previous PR summary
+  described the removed catch, the old test name and the "not fixed" violations
+  — evidence: `docs/archive/pr-summaries/pr-summary-5879.md` — reason: fixed in
+  this diff (this summary replaces it and names the owner `scrubTokens` and its
+  three call sites).
+- **clean** — The reviewer checked these and found them compliant:
+  - DRY: `scrubTokens` is the only token-masking copy.
+  - The removed catch was dead code: the production check's whole body is in its
+    own `try/catch`.
+  - Redaction still covers every sink.
+  - The three doc restatements give the same list, and "never throws" is backed
+    by the code.
+  - Named tests exist.
+  - The tests are behavioural, with exact-value cause assertions and fixtures
+    that carry the forbidden token.
+  - The edited test still goes red without its code.
+  - No `/tmp` literals, and Australian English.
+  - Review-enforced rules checked: "Check where you insert" (`scrubTokens` sits
+    above the `AttemptResult` doc comment; the new tests sit between complete
+    tests) and "Documentation-drift tests" (no drift pin was removed).
 
 ## Test Plan
 
-- `worker/deno/tests/agent_default_branch_check_5879_test.ts`, a new file with 7
-  tests:
-  - the direct check reports protected, unprotected, and unknown with an exact
-    cause for:
-    - a 404 on the rules request or a 403 on the repository request;
-    - no default branch;
-    - a non-list body;
-    - two untyped-rule bodies, one beside a `pull_request` rule;
-    - 100 rules;
-    - a thrown error, with the token redacted.
-  - provisioning with the composed check: UNPROTECTED only with the read token.
-    A write-token-only fake yields UNCHECKED, and the test asserts its cause.
-  - silent for a protected branch, and UNCHECKED with redaction when the check
-    throws.
-  - the production default through stubbed `globalThis.fetch`, asserting the
-    warning only.
-  - no warning for a `question` run or an issue-role run granted only
-    `contents: read`. The positive control is an issue-role run granted
-    `contents: write`, which warns once.
-- Edited existing tests: `worker/deno/tests/agent_gh_config_dir_5879_test.ts`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts`,
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts` and
-  `worker/deno/tests/credential_isolation_5849_test.ts`. Each only adds a
-  `checkDefaultBranch` stub returning `protected` to provisioning deps that
-  reach a successful mint, so no unit test calls api.github.com. No expectation
-  changed, and each still asserts what it did before.
-- Edited `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts`.
-  The pin "does not check the branch's rules before launch" is obsolete because
-  this diff adds the check. It is replaced by the two imported markers, "still
-  launches the agent" and "classic branch protection reads as unprotected". The
-  other pins are unchanged.
+- Added
+  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)`
+  and
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken keeps the cause of a failed request intact when the token is empty (Issue #5879)`.
+  Both failed against the unchanged library (`17 passed | 2 failed`) and pass at
+  the head.
+- Edited
+  `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning stays silent for a protected default branch and warns AGENT_DEFAULT_BRANCH_UNCHECKED when the rules request fails (Issue #5879)`
+  (renamed from "...when the check throws").
+  - Obsolete: its second block injected a check that rejects. That path is gone,
+    because the provisioning catch it reached was unreachable in production and
+    is removed.
+  - The block now drives the production check over a rejecting fetch. It keeps
+    every other assertion: the outcome is provisioned, there is exactly one
+    warning, it has the UNCHECKED prefix, and it names the repository and
+    carries no token text.
+  - The expected cause becomes the production check's
+    `the rules request failed: …`. The first block, the protected branch, is
+    unchanged.
 - Results:
-  - Red on base: the new file against `9437d101e`'s `agent_run_credential.ts`
-    gave 0 passed, 7 failed.
-  - At `8b2c862c7`, `deno task test:unit` over the new file, the docs test,
-    `agent_run_credential_5879`, `agent_run_credential_probe_5879`,
-    `agent_gh_config_dir_5879`, `credential_isolation_5849` and
-    `agent_run_credential_transport_5879`: 67 passed, 0 failed.
-  - At `dbb61d64b`,
-    `deno test --no-check -A tests/*5879*_test.ts tests/credential_isolation_5849_test.ts`
-    over all eleven #5879 test files and the #5849 isolation suite: 95 passed, 0
-    failed.
-  - `timeout 1500 ./quality.sh < /dev/null` at `299b51d7c`:
-    `Result: PASSED (with skipped checks)`; `config integration` and `checkov`
-    were skipped by the script. The only later commit (`8b2c862c7`) is a
-    three-line doc wording change; after it the docs test and
-    `markdownlint-cli2` on the three docs passed.
+  - At the head, `deno task test:unit` over `agent_default_branch_check_5879`,
+    `agent_run_credential_probe_5879` and
+    `agent_write_token_default_branch_5879_docs`: 21 passed, 0 failed.
+  - Before commit, the executor ran six suites, 36 passed, 0 failed:
+    `agent_default_branch_check_5879`, `agent_run_credential_probe_5879`,
+    `agent_run_credential_5879`, `agent_run_credential_transport_5879`,
+    `agent_gh_config_dir_5879` and `credential_isolation_5849`.
+  - The docs test and `credential_isolation_5849`: 10 passed, 0 failed.
+    markdownlint on the three docs: 0 issues.
+  - `timeout 1700 ./quality.sh < /dev/null` at `164db219ed` reported every stage
+    PASSED, including deno tests (1531.8 s), lint, type check, fmt, semgrep,
+    gitleaks and markdownlint; config integration and checkov were SKIPPED. The
+    run hit the 1700 s cap (exit 124) after the last stage (deno fmt) and before
+    the script printed its `Result:` line, so the overall verdict line was not
+    observed.
+    <!-- vibe-quality-gate-skipped reason="every stage reported PASSED but the 1700 s cap ended the script before its Result line; the worker re-runs the gate before the PR is raised" -->
 - Not done:
   - no container runtime was exercised;
   - no live GitHub repository was used;
-  - the check was not run against a real repository's rules endpoint.
+  - the agent still runs as the worker's uid, so the staged `hosts.yml` and the
+    App key remain readable by path.

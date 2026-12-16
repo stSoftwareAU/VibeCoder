@@ -206,6 +206,14 @@ Deno.test("checkDefaultBranchPullRequestRule reports unprotected when only other
   );
 });
 
+Deno.test("checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)", async () => {
+  const fake: FetchFn = () => Promise.reject(new Error("connection reset"));
+  assertEquals(await checkDefaultBranchPullRequestRule(REPO, "", fake), {
+    kind: "unknown",
+    cause: "the rules request failed: connection reset",
+  });
+});
+
 Deno.test("checkDefaultBranchPullRequestRule reports unknown, never protected, when the rules cannot be read or the response is malformed (Issue #5879)", async () => {
   const repoAnswer: Record<string, Answer> = {
     [REPO_URL]: { status: 200, body: { default_branch: "trunk/x" } },
@@ -364,7 +372,7 @@ Deno.test("provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the che
   });
 });
 
-Deno.test("provisioning stays silent for a protected default branch and warns AGENT_DEFAULT_BRANCH_UNCHECKED when the check throws (Issue #5879)", async () => {
+Deno.test("provisioning stays silent for a protected default branch and warns AGENT_DEFAULT_BRANCH_UNCHECKED when the rules request fails (Issue #5879)", async () => {
   await withTempDir(async (root) => {
     const warnings: string[] = [];
     let outcome: AgentGhCredentialOutcome | undefined;
@@ -394,10 +402,11 @@ Deno.test("provisioning stays silent for a protected default branch and warns AG
       outcome = await provision(
         root,
         undefined,
-        () =>
+        checkWith(() =>
           Promise.reject(
             new Error(`connection reset while sending ${READ_TOKEN}`),
-          ),
+          )
+        ),
         warnings,
         ISSUE_ROLE_GRANT,
       );
@@ -410,7 +419,7 @@ Deno.test("provisioning stays silent for a protected default branch and warns AG
       assertStringIncludes(warnings[0]!, REPO);
       assertStringIncludes(
         warnings[0]!,
-        "the check failed: connection reset while sending <redacted token>",
+        "the rules request failed: connection reset while sending <redacted token>",
       );
       assert(
         !warnings[0]!.includes(READ_TOKEN),

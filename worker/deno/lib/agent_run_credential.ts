@@ -449,6 +449,15 @@ export async function writeTokenFileAtomic(
   }
 }
 
+/** Mask each non-empty token's text as `<redacted token>`, then apply `redactSecrets`. */
+function scrubTokens(text: string, tokens: Iterable<string>): string {
+  let out = text;
+  for (const token of tokens) {
+    if (token.length > 0) out = out.split(token).join("<redacted token>");
+  }
+  return redactSecrets(out);
+}
+
 /** Outcome of one mint-verify-write attempt. */
 type AttemptResult = { ok: true } | { ok: false; cause: string };
 
@@ -1014,11 +1023,7 @@ export class RunCredential {
 
   /** Mask known token text, then the repository's generic secret shapes. */
   #scrub(text: string): string {
-    let out = text;
-    for (const token of this.#minted) {
-      if (token.length > 0) out = out.split(token).join("<redacted token>");
-    }
-    return redactSecrets(out);
+    return scrubTokens(text, this.#minted);
   }
 }
 
@@ -1175,9 +1180,7 @@ export async function checkDefaultBranchPullRequestRule(
     const detail = err instanceof Error ? err.message || err.name : String(err);
     return {
       kind: "unknown",
-      cause: `the rules request failed: ${
-        redactSecrets(detail.split(token).join("<redacted token>"))
-      }`,
+      cause: `the rules request failed: ${scrubTokens(detail, [token])}`,
     };
   }
 }
@@ -1210,9 +1213,7 @@ export async function probeInstallationToken(
     const detail = err instanceof Error ? err.message || err.name : String(err);
     return {
       kind: "unknown",
-      cause: `the check request failed: ${
-        redactSecrets(detail.split(token).join("<redacted token>"))
-      }`,
+      cause: `the check request failed: ${scrubTokens(detail, [token])}`,
     };
   }
   await response.text().catch(() => "");
@@ -1443,7 +1444,11 @@ export async function provisionAgentGhCredential(input: {
       >
     >
     & {
-      /** Reads the default branch's rules with the read token; defaults to the production check. */
+      /**
+       * Reads the default branch's rules with the read token; defaults to the
+       * production check. It never throws: a failed or partial read is
+       * `unknown` with a redacted cause.
+       */
       checkDefaultBranch?: (
         repository: string,
         readToken: string,
@@ -1534,18 +1539,7 @@ export async function provisionAgentGhCredential(input: {
   // deliberately skips opted-out branches, so refusing the launch here would
   // stop work on them.
   if (credential.grantedWritePermissions()?.contents === "write") {
-    let rule: DefaultBranchRuleResult;
-    try {
-      rule = await checkDefaultBranch(repository, readToken);
-    } catch (err) {
-      const detail = err instanceof Error ? err.message : String(err);
-      rule = {
-        kind: "unknown",
-        cause: `the check failed: ${
-          redactSecrets(detail.split(readToken).join("<redacted token>"))
-        }`,
-      };
-    }
+    const rule = await checkDefaultBranch(repository, readToken);
     if (rule.kind === "unprotected") {
       input.warn(
         `${AGENT_DEFAULT_BRANCH_UNPROTECTED_MARKER} ${repository}'s default branch ${rule.branch} has no pull_request rule, so this run's write token (contents: write) can push to it directly; run \`repo-settings-harden --apply\` with an admin token to add one (Issue #5879)`,
