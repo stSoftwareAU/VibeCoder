@@ -93,4 +93,6 @@ sequenceDiagram
 - Targeted run at head: 198 + 14 passed, 0 failed, across the 12 container, credential and docs suites. The new file: 7 passed. The filtered provider, parity and sweep tests passed after the gate fixes.
 - `./quality.sh < /dev/null` on commit `98623f21a1`: `Result: FAILED`. The failures were completeness checks (sweep coverage), gitleaks (the synthetic `TOKEN_A`/`TOKEN_B`), and 3 of 39356 deno tests (`agent_provider_test`, `launcher_parity_test`, `lib_sweep_coverage_test`). All five were fixed in `52cec540c8` and pass on targeted re-runs, and the gitleaks range scan is clean.
 
-<!-- vibe-quality-gate-skipped reason="full ./quality.sh was not re-run after the gate fixes in 52cec540c8 for budget (one full run takes about 26 minutes); its five failures were re-run individually and pass" -->
+- The `./quality.sh < /dev/null` re-run on the final head had its run budget expire during the deno test stage. Every stage before it passed, including completeness checks, markdownlint, semgrep and gitleaks. Its overall `Result:` line was not observed.
+
+<!-- vibe-quality-gate-skipped reason="the final-head ./quality.sh re-run ran out of run budget in the deno test stage after every earlier stage passed (completeness, markdownlint, semgrep, gitleaks); the five earlier failures were re-run individually and pass" -->
