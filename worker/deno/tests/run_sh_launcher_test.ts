@@ -734,6 +734,54 @@ Deno.test({
   },
 });
 
+// Covers the "pause, retain work and retry safely" path of a refused launch.
+Deno.test({
+  name:
+    "run.sh - a launch refused for a failing host credential pool records its failure for the self-heal backoff, keeps the work volumes, and the next launch retries once the pool passes (Issue #5973)",
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    const harness = await setupHarness(
+      { STUB_IMAGE_INSPECT_EXIT: "0" },
+      { denoStub: true },
+    );
+    try {
+      const secret = "synthetic-5973-retry-value";
+      const wideFile = `${harness.tmpDir}/credentials/claude/provider-2.env`;
+      await Deno.writeTextFile(wideFile, `CLAUDE_CODE_OAUTH_TOKEN=${secret}\n`);
+      await Deno.chmod(wideFile, 0o644);
+
+      const refused = await runLauncher(harness);
+      const output = `${refused.stdout}\n${refused.stderr}`;
+      assert(refused.code !== 0, `the launch was not refused: ${output}`);
+      assertStringIncludes(output, "credential-permissions-too-open");
+      assert(!output.includes(secret), "the token value was not redacted");
+      assertEquals(await recorded(harness, "run"), null);
+      assertEquals(await removedVolumes(harness), []);
+      const failed = await recorded(harness, "container-restart-backoff");
+      assert(failed, "the refusal was not recorded for the self-heal backoff");
+      assertEquals(
+        failed[failed.indexOf("--exit-status") + 1],
+        String(refused.code),
+      );
+
+      // Once the pool passes, the next launch retries and records success.
+      await Deno.remove(wideFile);
+      const retry = await runLauncher(harness);
+      assertEquals(retry.code, 0, retry.stderr);
+      assert(
+        await recorded(harness, "run"),
+        `no container run was recorded: ${retry.stderr}`,
+      );
+      const succeeded = await recorded(harness, "container-restart-backoff");
+      assert(succeeded, "the retry did not record its outcome");
+      assertEquals(succeeded[succeeded.indexOf("--exit-status") + 1], "0");
+      assertEquals(await removedVolumes(harness), []);
+    } finally {
+      await harness.cleanup();
+    }
+  },
+});
+
 // ---------------------------------------------------------------------------
 // The outer watchdog (Issue #4173)
 // ---------------------------------------------------------------------------
