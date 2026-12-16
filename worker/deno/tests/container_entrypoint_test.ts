@@ -740,6 +740,64 @@ Deno.test("entrypoint - exports GH_CONFIG_DIR so raw scripts inherit gh auth (Is
   }
 });
 
+Deno.test("entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachable by group or others and stays silent at 0700 (Issue #5879)", async () => {
+  // The credential mounts beneath ~/.vibe-coder ignore their guest modes on
+  // Apple container, so the directory's own mode is what stops the agent
+  // account. Any group or other execute bit is reported; the launch proceeds.
+  const dir = await Deno.makeTempDir({ prefix: "vibe-entrypoint-" });
+  try {
+    const argvFile = await stubDeno(dir);
+    await fakeRepo(dir);
+    const home = `${dir}/home`;
+    const root = `${home}/.vibe-coder`;
+    await Deno.mkdir(`${root}/credentials/gh`, { recursive: true });
+    await Deno.writeTextFile(
+      `${root}/credentials/gh/hosts.yml`,
+      "github.com:\n",
+    );
+    const run = () =>
+      runEntrypoint({
+        dir,
+        path: `${dir}/bin:/usr/bin:/bin`,
+        env: { VIBE_BASE_DIR: `${dir}/repo`, HOME: home },
+      });
+
+    // World-readable: the agent account reaches the credentials.
+    await Deno.chmod(root, 0o755);
+    const open = await run();
+    assertEquals(open.code, 0, open.stderr);
+    assertStringIncludes(open.stderr, "[SECURITY] [CREDENTIAL_ROOT_SHARED]");
+    assertStringIncludes(open.stderr, root);
+
+    // Group execute alone still lets the agent group (vibework) traverse.
+    await Deno.chmod(root, 0o710);
+    const group = await run();
+    assertEquals(group.code, 0, group.stderr);
+    assertStringIncludes(group.stderr, "[SECURITY] [CREDENTIAL_ROOT_SHARED]");
+    assertStringIncludes(group.stderr, root);
+
+    // Owner only: nothing to report, and the launch still ran.
+    await Deno.chmod(root, 0o700);
+    const closed = await run();
+    assertEquals(closed.code, 0, closed.stderr);
+    assert(
+      !closed.stderr.includes("CREDENTIAL_ROOT_SHARED"),
+      `0700 must not warn: ${closed.stderr}`,
+    );
+    assert(
+      !closed.stderr.includes("CREDENTIAL_ROOT_UNCHECKED"),
+      `0700 must be readable, not unchecked: ${closed.stderr}`,
+    );
+    assertEquals(
+      await Deno.readTextFile(`${stateRoot(dir)}/gh/hosts.yml`),
+      "github.com:\n",
+    );
+    assert((await Deno.readTextFile(argvFile)).includes("run-entrypoint"));
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("entrypoint - leaves GH_CONFIG_DIR unset when no credential is mounted (Issue #4220)", async () => {
   const dir = await Deno.makeTempDir({ prefix: "vibe-entrypoint-" });
   try {
@@ -1826,6 +1884,9 @@ Deno.test("entrypoint - a launch completes with the image layer read-only (Issue
     // volume and the read-only credential directory.
     await Deno.mkdir(`${home}/auto-issue-work`, { recursive: true });
     await Deno.mkdir(`${home}/.vibe-coder/credentials/gh`, { recursive: true });
+    // The image makes the credential root 0700 (Issue #5879); a 0755 fixture
+    // would be reported as CREDENTIAL_ROOT_SHARED, which this case forbids.
+    await Deno.chmod(`${home}/.vibe-coder`, 0o700);
     await Deno.writeTextFile(
       `${home}/.vibe-coder/credentials/gh/hosts.yml`,
       "github.com:\n    user: vibe-bot\n",
