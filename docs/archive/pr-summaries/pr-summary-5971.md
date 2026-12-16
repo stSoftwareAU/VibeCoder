@@ -44,9 +44,9 @@ open. Part of #5971.
   criterion is therefore refused. If the classifier changes between the split
   and the check, the restore fails closed to the ordinary editor check, so a
   hand-off is possible but nothing is bypassed.
-- Because the exact split is accepted whoever made it, an editor could hand-apply
-  it with a made-up successor number. Intake therefore reads the named successor.
-  It admits the issue only when that successor carries
+- Because the exact split is accepted whoever made it, an editor could
+  hand-apply it with a made-up successor number. Intake therefore reads the
+  named successor. It admits the issue only when that successor carries
   `Requires deployment of #N` and every moved criterion; otherwise it rejects
   with `mixed_verification_rejected:`.
 - A criterion that names approval, authorisation, sign-off, enabling,
@@ -115,17 +115,74 @@ Issue numbers cited in the diff:
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — A coding issue must have an independently achievable merge/closure criterion … Any actual-account, owner/operator, production-read, real-client or post-release empirical verification of that implementation MUST be a separate linked issue — evidence: `worker/deno/lib/mixed_verification_intake.ts`, `DESIGN-PRINCIPLES.md`, `docs/workflows/projects-and-dependencies.md` — reviewer: partial — reason: enforced only where the wording classifier matches; a verification criterion worded without a verification term and a post-release context is still admitted unchanged.
-- **partial** — At grill/planning, direct work-on/top-priority and retry intake, classify acceptance criteria … Reject mixed-form tickets from direct implementation until safely split or clarified — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue exits early and releases the claim`, `prompts/planning/prompt.md`, `prompts/grill-me/prompt.md` — reviewer: partial — reason: there is no "ask only the specific unresolved choice" path. A reused successor that lacks a criterion added later is rejected on every cycle until the successor is corrected.
-- **partial** — A milestone must not contain post-release verification that waits on its own rollup. Place evidence successors outside the milestone — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts::buildProductionIntakeDeps - fileSuccessor files an unlabelled, unmilestoned successor`, `CONSEQUENTIAL_GATE_RE` — reviewer: partial — reason: new successors are filed outside milestones with `Requires deployment of #N`, but evidence children already inside a milestone are not moved out.
-- **partial** — If an existing PR is correct but mixed acceptance was missed at intake, use #5892's existing incremental split path … No duplicate successor on repeated scans, no lost acceptance — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - a hand-applied split naming an unrelated successor is rejected` — reviewer: partial — reason: blocked: stSoftwareAU/VibeCoder#5892 — the PR-stage path does not exist on main yet; repeated scans reuse one successor and lose no criterion.
-- **met** — 1. Mixed Rust/PWA task with automated tests + actual IBKR observation after deploy: admission/planning refuses mixed form, splits into a work issue and standalone verification issue — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - mixed Rust/PWA fixture splits the IBKR line only`, `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts` — reviewer: met
-- **met** — 2. Real ChatGPT connector login after deployed metadata: a code-only issue is actionable, actual-client check is a separate dependent issue — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - real ChatGPT connector fixture is mixed` — reviewer: met
-- **partial** — 3. A milestone with only its own post-release validation outstanding must roll up after coding passes; evidence is outside milestone, not a circular dependency — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - split body declares no dependency on the successor` — reviewer: partial — reason: no test drives the milestone rollup path, and existing in-milestone evidence is not moved out.
-- **partial** — 4. A pure coding or pure evidence task is not split. A security-mandated approval or real-account capability gate for enabling dangerous/live behaviour is not bypassed — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - a sign-off gate beside a code criterion is admitted and the parent is not edited` — reviewer: partial — reason: gates are recognised by wording, so a gate worded with none of the listed terms can still be moved.
-- **partial** — 5. Verify with hermetic fixtures of intake, dependency/phase routing, milestone and PR gate paths … Update the canonical design principles and workflow docs — evidence: `worker/deno/tests/mixed_verification_intake_5971_test.ts`, `worker/deno/tests/content_approval_evidence_split_5971_test.ts`, `DESIGN-PRINCIPLES.md` — reviewer: partial — reason: intake, phase and integrity fixtures exist; milestone and PR-gate path fixtures do not.
-- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5971.json` claims the new module for a sweep slice — reviewer: unrequested — reason: the lib-sweep coverage test requires every lib module to be claimed.
-- **unrequested** — the intake runs before the documentation-label bypass, so documentation issues are checked too — reviewer: unrequested — reason: a mixed documentation issue would otherwise be admitted unchanged, which the invariant forbids.
+- **partial** — A coding issue must have an independently achievable
+  merge/closure criterion … Any actual-account, owner/operator, production-read,
+  real-client or post-release empirical verification of that implementation MUST
+  be a separate linked issue — evidence:
+  `worker/deno/lib/mixed_verification_intake.ts`, `DESIGN-PRINCIPLES.md`,
+  `docs/workflows/projects-and-dependencies.md` — reviewer: partial — reason:
+  enforced only where the wording classifier matches; a verification criterion
+  worded without a verification term and a post-release context is still
+  admitted unchanged.
+- **partial** — At grill/planning, direct work-on/top-priority and retry intake,
+  classify acceptance criteria … Reject mixed-form tickets from direct
+  implementation until safely split or clarified — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue exits early and releases the claim`,
+  `prompts/planning/prompt.md`, `prompts/grill-me/prompt.md` — reviewer: partial
+  — reason: there is no "ask only the specific unresolved choice" path. A reused
+  successor that lacks a criterion added later is rejected on every cycle until
+  the successor is corrected.
+- **partial** — A milestone must not contain post-release verification that
+  waits on its own rollup. Place evidence successors outside the milestone —
+  evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::buildProductionIntakeDeps - fileSuccessor files an unlabelled, unmilestoned successor`,
+  `CONSEQUENTIAL_GATE_RE` — reviewer: partial — reason: new successors are filed
+  outside milestones with `Requires deployment of #N`, but evidence children
+  already inside a milestone are not moved out.
+- **partial** — If an existing PR is correct but mixed acceptance was missed at
+  intake, use #5892's existing incremental split path … No duplicate successor
+  on repeated scans, no lost acceptance — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - a hand-applied split naming an unrelated successor is rejected`
+  — reviewer: partial — reason: blocked: stSoftwareAU/VibeCoder#5892 — the
+  PR-stage path does not exist on main yet; repeated scans reuse one successor
+  and lose no criterion.
+- **met** — 1. Mixed Rust/PWA task with automated tests + actual IBKR
+  observation after deploy: admission/planning refuses mixed form, splits into a
+  work issue and standalone verification issue — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - mixed Rust/PWA fixture splits the IBKR line only`,
+  `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts` —
+  reviewer: met
+- **met** — 2. Real ChatGPT connector login after deployed metadata: a code-only
+  issue is actionable, actual-client check is a separate dependent issue —
+  evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - real ChatGPT connector fixture is mixed`
+  — reviewer: met
+- **partial** — 3. A milestone with only its own post-release validation
+  outstanding must roll up after coding passes; evidence is outside milestone,
+  not a circular dependency — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - split body declares no dependency on the successor`
+  — reviewer: partial — reason: no test drives the milestone rollup path, and
+  existing in-milestone evidence is not moved out.
+- **partial** — 4. A pure coding or pure evidence task is not split. A
+  security-mandated approval or real-account capability gate for enabling
+  dangerous/live behaviour is not bypassed — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - a sign-off gate beside a code criterion is admitted and the parent is not edited`
+  — reviewer: partial — reason: gates are recognised by wording, so a gate
+  worded with none of the listed terms can still be moved.
+- **partial** — 5. Verify with hermetic fixtures of intake, dependency/phase
+  routing, milestone and PR gate paths … Update the canonical design principles
+  and workflow docs — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts`,
+  `worker/deno/tests/content_approval_evidence_split_5971_test.ts`,
+  `DESIGN-PRINCIPLES.md` — reviewer: partial — reason: intake, phase and
+  integrity fixtures exist; milestone and PR-gate path fixtures do not.
+- **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5971.json` claims the
+  new module for a sweep slice — reviewer: unrequested — reason: the lib-sweep
+  coverage test requires every lib module to be claimed.
+- **unrequested** — the intake runs before the documentation-label bypass, so
+  documentation issues are checked too — reviewer: unrequested — reason: a mixed
+  documentation issue would otherwise be admitted unchanged, which the invariant
+  forbids.
 
 ## Merge verification
 
@@ -136,21 +193,46 @@ Issue numbers cited in the diff:
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — a summary that contradicts the diff (stale known-gap text, test counts, gate word list) — evidence: `docs/archive/pr-summaries/pr-summary-5971.md` — reason: fixed in this diff
-- **violation** — a failure reason quoting text the worker did not write opens with a worker marker — evidence: `worker/deno/lib/phases/clarity_assessment_phase.ts` — reason: fixed in this diff (`MIXED_VERIFICATION_REJECTED_MARKER` matched first in `detectFailureCategory` and `classifyRunFailure`). It is not added to `WORKER_GATE_MARKERS`, because that registry maps agent-outcome categories.
-- **violation** — a missing key is a malformed response — evidence: `worker/deno/lib/phases/clarity_assessment_phase.ts` — reason: fixed in this diff (`readIssueBody` throws when `body` is missing)
-- **violation** — vet every regex on untrusted text, one hostile case per pattern — evidence: `worker/deno/lib/mixed_verification_intake.ts` — reason: fixed in this diff (hostile cases for `ACTIVATION_GATE_RE`, `CONSEQUENTIAL_GATE_RE`, `AUTOMATED_CHECK_RE` and `SPLIT_MARKER_RE`)
-- **violation** — a gate over text reads the worker's marker only where the worker writes it — evidence: `worker/deno/lib/mixed_verification_intake.ts` — reason: fixed in this diff (the last marker is read, then validated by an exact re-split; a quoted marker is tested)
-- **violation** — changing what a shared helper finds changes every caller — evidence: `worker/deno/lib/content_approval_tracker.ts` — reason: fixed in this diff (`worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts` drives the real integrity entry point)
-- **clean** — named tests exist; no stub of another repository's binary; no workflow change; no fixed `/tmp` write; no dummy or "how" tests (the `successorReads` mock-interaction assertions were removed); literal expected values; failure-reason tests assert the cause; Australian English; DRY (closure-gate regexes imported). No rule in `CODING-STANDARDS.md` is marked review-only. Optional, not chased: the THREAT-MODEL C10 module column does not list the new module.
+- **violation** — a summary that contradicts the diff (stale known-gap text,
+  test counts, gate word list) — evidence:
+  `docs/archive/pr-summaries/pr-summary-5971.md` — reason: fixed in this diff
+- **violation** — a failure reason quoting text the worker did not write opens
+  with a worker marker — evidence:
+  `worker/deno/lib/phases/clarity_assessment_phase.ts` — reason: fixed in this
+  diff (`MIXED_VERIFICATION_REJECTED_MARKER` matched first in
+  `detectFailureCategory` and `classifyRunFailure`). It is not added to
+  `WORKER_GATE_MARKERS`, because that registry maps agent-outcome categories.
+- **violation** — a missing key is a malformed response — evidence:
+  `worker/deno/lib/phases/clarity_assessment_phase.ts` — reason: fixed in this
+  diff (`readIssueBody` throws when `body` is missing)
+- **violation** — vet every regex on untrusted text, one hostile case per
+  pattern — evidence: `worker/deno/lib/mixed_verification_intake.ts` — reason:
+  fixed in this diff (hostile cases for `ACTIVATION_GATE_RE`,
+  `CONSEQUENTIAL_GATE_RE`, `AUTOMATED_CHECK_RE` and `SPLIT_MARKER_RE`)
+- **violation** — a gate over text reads the worker's marker only where the
+  worker writes it — evidence: `worker/deno/lib/mixed_verification_intake.ts` —
+  reason: fixed in this diff (the last marker is read, then validated by an
+  exact re-split; a quoted marker is tested)
+- **violation** — changing what a shared helper finds changes every caller —
+  evidence: `worker/deno/lib/content_approval_tracker.ts` — reason: fixed in
+  this diff
+  (`worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts`
+  drives the real integrity entry point)
+- **clean** — named tests exist; no stub of another repository's binary; no
+  workflow change; no fixed `/tmp` write; no dummy or "how" tests (the
+  `successorReads` mock-interaction assertions were removed); literal expected
+  values; failure-reason tests assert the cause; Australian English; DRY
+  (closure-gate regexes imported). No rule in `CODING-STANDARDS.md` is marked
+  review-only. Optional, not chased: the THREAT-MODEL C10 module column does not
+  list the new module.
 
 ## Test Plan
 
 - `worker/deno/tests/mixed_verification_intake_5971_test.ts` (75 tests):
   - Classifier fixtures, including the sign-off gate worded without
     before/until/unless and a plain real-account observation control.
-  - Round trips through `restoreSplitBody` for LF, CRLF, multi-line, unterminated
-    last-line and record-block bodies.
+  - Round trips through `restoreSplitBody` for LF, CRLF, multi-line,
+    unterminated last-line and record-block bodies.
   - Refusals: forged note, edited prose, a moved item made non-evidence, and no
     marker.
   - A quoted marker restores exactly.
@@ -165,14 +247,14 @@ Issue numbers cited in the diff:
   - The continuation-line absence is checked before the note heading.
   - "A split body is admitted on the next scan" now uses a genuine successor
     body, because an unrelated successor is now rejected.
-  - "Created successor is not re-read" asserted only a fake's call record. It now
-    asserts the `split` outcome and the parent's criteria.
+  - "Created successor is not re-read" asserted only a fake's call record. It
+    now asserts the `split` outcome and the parent's criteria.
 - `worker/deno/tests/content_approval_evidence_split_5971_test.ts` (5 tests):
-  two unchanged cases (with and without a record block) and three changed
-  cases. With the base `candidateApprovalBodies` it gave `0 passed | 5 failed`;
-  at the head all 5 pass.
-- `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts`
-  (2 tests): an untrusted fleet editor's split proceeds through
+  two unchanged cases (with and without a record block) and three changed cases.
+  With the base `candidateApprovalBodies` it gave `0 passed | 5 failed`; at the
+  head all 5 pass.
+- `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts` (2
+  tests): an untrusted fleet editor's split proceeds through
   `verifyWorkOnContentIntegrityDetailed` without `needs-human`, and an unrelated
   edit is still blocked with `content-modified-after-approval`. The proceed case
   was red with the base `candidateApprovalBodies`.
@@ -182,7 +264,8 @@ Issue numbers cited in the diff:
   `disk-full`.
 - Affected suites at the head (acceptance gate, clarity, content approval,
   content integrity, deployment prerequisites, lib sweep, record block, gate
-  markers, run outcome classifier, failure diagnosis): `ok | 698 passed |
+  markers, run outcome classifier, failure diagnosis):
+  `ok | 698 passed |
   0 failed`.
 - Full gate: `./quality.sh < /dev/null` at commit 21df302f49. Every stage up to
   and including the release-tag ruleset passed. It was then stopped by a
