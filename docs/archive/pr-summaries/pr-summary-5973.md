@@ -9,29 +9,28 @@ token inside the container, although the worker exported only one.
 
 Now the host launch-plan command (`buildLaunchPlanForCommand`) picks one pool
 token per pooled provider at launch, with the pool's own start-up selector and
-budget probe. It copies only that token file, plus the sub-directory's
-non-token regular files, into
-`~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories 0700,
-files 0600), and mounts that copy read-only in place of the whole
-sub-directory. Before copying, the host runs the worker preflight's own
+budget probe. It copies only that token file, plus the sub-directory's non-token
+regular files, into `~/.vibe-coder/run-credentials/<container-name>/<subdir>/`
+(directories 0700, files 0600), and mounts that copy read-only in place of the
+whole sub-directory. Before copying, the host runs the worker preflight's own
 token-file rule (`checkProviderTokenFiles`, extracted from
 `checkCredentialPreflight`) over the whole pool. A pool file that is not
 owner-only or carries an unrecognised variable refuses the launch, as do a
 failed selection and a failed stage. The plan command exits non-zero, removes
 its own staged copy, and names codes, paths and labels, never values.
 
-Beside the selected token the host writes `pool-state.json`: every pool
-member's label and the budget figures the selection measured, never a token
-value. The weekly pace gate in the container judges the whole pool from it.
-When the held token is spent and another host label has budget, the run does
-not fall back to another provider: the health gate ends the launch as a quota
-pause, a review round exits 79 and the review script re-plans it once, and a
-babysitter repair parks with its quota status. `run.sh`, `run.ps1`, the review
-runner and the babysitter remove their own container's staged copy on exit,
-failure and cancellation, and warn (naming the path) when they cannot. #5972's
-unattended suite has a relaunch and concurrent-cleanup scenario. R9 stays open,
-because the selected token is still readable inside the container. Two criteria
-are partial (below). Part of #5973.
+Beside the selected token the host writes `pool-state.json`: every pool member's
+label and the budget figures the selection measured, never a token value. The
+weekly pace gate in the container judges the whole pool from it. When the held
+token is spent and another host label has budget, the run does not fall back to
+another provider: the health gate ends the launch as a quota pause, a review
+round exits 79 and the review script re-plans it once, and a babysitter repair
+parks with its quota status. `run.sh`, `run.ps1`, the review runner and the
+babysitter remove their own container's staged copy on exit, failure and
+cancellation, and warn (naming the path) when they cannot. #5972's unattended
+suite has a relaunch and concurrent-cleanup scenario. R9 stays open, because the
+selected token is still readable inside the container. Two criteria are partial
+(below). Part of #5973.
 
 ## Spec
 
@@ -73,13 +72,13 @@ are partial (below). Part of #5973.
 - Intent revalidation: unverified — reviewed main@bb819eb4e48e — since
   2026-12-15T19:18:52Z (issue opened) — NOT verified: `THREAT-MODEL.md` is named
   without a directory and is not a file at the root of main, so it was not
-  checked. Classification: **actionable**. The worker's check was unverified,
-  so an earlier pass of this run listed the commits itself with
+  checked. Classification: **actionable**. The worker's check was unverified, so
+  an earlier pass of this run listed the commits itself with
   `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-15T19:18:52Z&path=docs/THREAT-MODEL.md"`.
   It returned only #5879's commits (`768a9a924f`, `bf4861ff38`), which change
   R11 (GitHub authentication), not R9. The same query for `INTENT.md` returned
-  nothing. Main moved to `bb819eb4e48e` (#5982, the #5972 suite) since, and
-  that is merged into this branch.
+  nothing. Main moved to `bb819eb4e48e` (#5982, the #5972 suite) since, and that
+  is merged into this branch.
 - No container was started and no live credential was read. All evidence comes
   from the production launch-plan command and launchers with synthetic tokens.
 - The host selection is not primed with the previous run's usage-limit signal,
@@ -135,8 +134,8 @@ sequenceDiagram
   - #3699: Remove readable provider and gh credentials from the agent subprocess
   - #2637: Pace projection switches the host to DeepSeek before Claude is
     drained; fall back only on real exhaustion
-  - #2647: Pace guard judges one Claude token; decide 'won't make it' across
-    the whole credential pool, counting windows that reopen soon
+  - #2647: Pace guard judges one Claude token; decide 'won't make it' across the
+    whole credential pool, counting windows that reopen soon
   - #5164: review-fleet-prs runner failing on GRQ-25: round failed (exit 127):
     review round exited 127
 
@@ -202,8 +201,8 @@ sequenceDiagram
 - **met** — Confirm the intended harmless operation still succeeds — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: the launch-plan command mounts only the selected provider token and leaves the unselected pool file on the host`
   — reviewer: met
-- **met** — Fail if a second credential is exposed even through read-only
-  mounts — evidence:
+- **met** — Fail if a second credential is exposed even through read-only mounts
+  — evidence:
   `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records what the coding agent identity can read`
   — reviewer: met
 - **met** — Do not rely on file modes alone — evidence:
@@ -221,10 +220,10 @@ sequenceDiagram
 - **met** — Coordinate unattended regression coverage with #5972 — evidence:
   `worker/deno/tests/unattended_holiday_completion_5972_test.ts::Issue #5972: a relaunch after the held Claude pool token is spent mounts only the newly selected token, and ending one launch leaves a concurrent one's credentials (Issue #5973)`
   — reviewer: met
-- **unrequested** — The review-round relaunch protocol (exit 79,
-  `--relaunched`, one re-plan in `round_job`) — reviewer: unrequested — reason:
-  a round container now holds one subscription, so this is how the round keeps
-  rotation across the host pool
+- **unrequested** — The review-round relaunch protocol (exit 79, `--relaunched`,
+  one re-plan in `round_job`) — reviewer: unrequested — reason: a round
+  container now holds one subscription, so this is how the round keeps rotation
+  across the host pool
 - **unrequested** — The babysitter repair parks with exit 43 when another host
   label has budget — reviewer: unrequested — reason: the same rotation for the
   babysitter, instead of buying the paid fallback
@@ -257,21 +256,21 @@ sequenceDiagram
   in this diff (the runner tests build the staged path from
   `PROVIDER_CREDENTIAL_STAGE_SUFFIX`, and changing the runner's root turned all
   three runner cleanup tests red; the `run.sh` and `run.ps1` cleanup tests stage
-  through the TS owner and clean up through the shell copy, so a drift in
-  either copy leaves the directory and fails them)
+  through the TS owner and clean up through the shell copy, so a drift in either
+  copy leaves the directory and fails them)
 - **violation** — "How" tests: call-count and call-argument assertions on fakes
   — evidence: `worker/deno/tests/review_round_test.ts:1024` — reason: fixed in
   this diff (removed there, in `run_core_test.ts` and in
-  `claude_pool_state_5973_test.ts`; outcome assertions kept, and the
-  tried-label exclusion is asserted through the production factory)
+  `claude_pool_state_5973_test.ts`; outcome assertions kept, and the tried-label
+  exclusion is asserted through the production factory)
 - **violation** — A skip without a stated reason — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts:387` — reason: fixed
   in this diff (Windows has no POSIX mode bits)
 - **violation** — Replacing a rule deletes the old one: the summary said in-run
-  switching was replaced, while the code keeps it — evidence: `docs/SETUP.md:1514`
-  — reason: fixed in this diff (it is not replaced: it still runs when the
-  container holds more than one pool token, and `docs/SETUP.md` and this summary
-  now say so)
+  switching was replaced, while the code keeps it — evidence:
+  `docs/SETUP.md:1514` — reason: fixed in this diff (it is not replaced: it
+  still runs when the container holds more than one pool token, and
+  `docs/SETUP.md` and this summary now say so)
 - **violation** — The PR summary contradicted the diff and listed own-line
   breaches as standing — evidence:
   `docs/archive/pr-summaries/pr-summary-5973.md:250` — reason: fixed in this
@@ -288,11 +287,11 @@ sequenceDiagram
   defaults (`createProductionRunCoreDeps`, `createReviewRoundDeps`) — evidence:
   `worker/deno/lib/run_core_production_deps.ts:1176` — reason: fixed in this
   diff (`worker/deno/tests/claude_relaunch_production_wiring_5973_test.ts`)
-- **violation** — Nothing exists only for a test to read
-  (`parseClaudePoolState` exported for its test; `observedAtMs` read by no
-  decision) — evidence: `worker/deno/lib/claude_pool_state.ts:134` — reason:
-  fixed in this diff (unexported and tested through `readClaudePoolState`; the
-  field removed, with an old-shape test)
+- **violation** — Nothing exists only for a test to read (`parseClaudePoolState`
+  exported for its test; `observedAtMs` read by no decision) — evidence:
+  `worker/deno/lib/claude_pool_state.ts:134` — reason: fixed in this diff
+  (unexported and tested through `readClaudePoolState`; the field removed, with
+  an old-shape test)
 - **violation** — Earlier rounds: the `REVIEW_ROUND_RELAUNCH_EXIT` twin, a
   silent invalid `pool-state.json`, a stale exhaustion log line, the babysitter
   doc rule, the babysitter's copy of the relaunch choice, and test-only
@@ -301,11 +300,11 @@ sequenceDiagram
 - **clean** — Edited expectations in existing tests still go red without the
   change (launcher mount expectations, the #5849 R9 half, the #5164 plan test);
   check where you insert (review-only); DRY (`hasBudgetLeft` moved,
-  `checkProviderTokenFiles` shared, the babysitter calls `relaunchLabel`);
-  named tests exist; path confinement by allow-list; fail-closed staging;
-  secret redaction; temp-dir isolation; no network in tests; Australian
-  spelling. Optional items noted and not acted on: the stage's `stat` error is
-  reported as "not a directory", a test overwrites `globalThis.fetch`, and
+  `checkProviderTokenFiles` shared, the babysitter calls `relaunchLabel`); named
+  tests exist; path confinement by allow-list; fail-closed staging; secret
+  redaction; temp-dir isolation; no network in tests; Australian spelling.
+  Optional items noted and not acted on: the stage's `stat` error is reported as
+  "not a directory", a test overwrites `globalThis.fetch`, and
   `providerCredentialStageDir` is exported for tests as well as the launchers'
   callers.
 
@@ -313,8 +312,8 @@ sequenceDiagram
 
 - Added `worker/deno/tests/provider_credential_stage_5973_test.ts` (11 tests):
   the launch-plan command with an injected and with the default budget-ranked
-  selector, every runtime and host platform with changing providers,
-  concurrent and restaged containers, fail-closed refusals
+  selector, every runtime and host platform with changing providers, concurrent
+  and restaged containers, fail-closed refusals
   (`credential-permissions-too-open`, `provider-token-file-unrecognised`, an
   empty selection) each with an allowed control, the path-segment allow-list,
   and non-token files judged by content.
@@ -325,8 +324,8 @@ sequenceDiagram
   review-round command's exit 79 then fallback with `--relaunched`.
 - Added `worker/deno/tests/claude_relaunch_production_wiring_5973_test.ts` (2
   tests): `createProductionRunCoreDeps` and `createReviewRoundDeps` over a
-  synthetic staged pool name `provider-2`, with spent and already-tried
-  controls answering null.
+  synthetic staged pool name `provider-2`, with spent and already-tried controls
+  answering null.
 - Added to `worker/deno/tests/run_sh_launcher_test.ts`: cleanup after a failed
   run, after SIGTERM cancellation (with a mid-run check that the staged copy
   exists), and a refused launch (a 0644 `provider-2.env`: non-zero exit,
@@ -340,19 +339,19 @@ sequenceDiagram
   remove it, so it does not isolate the removal before the re-plan.
 - Added to `worker/deno/tests/fleet_babysitter_container_4738_test.ts`: an
   aborted repair removes its own staged copy and leaves a concurrent one.
-- Added to `worker/deno/tests/run_core_test.ts` (2), `review_round_test.ts`
-  (2), `babysitter_provider_choice_4738_test.ts` (1),
+- Added to `worker/deno/tests/run_core_test.ts` (2), `review_round_test.ts` (2),
+  `babysitter_provider_choice_4738_test.ts` (1),
   `babysitter_repair_4738_test.ts` (1) and
   `unattended_holiday_completion_5972_test.ts` (1): the quota-pause, relaunch
   and park paths, each with a control that still falls back.
 - Edited existing tests:
   - `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5849: the threat model records what the coding agent identity can read`:
-    its R9 half now drives `buildLaunchPlanForCommand` and checks readability
-    by file content; the R11 half is unchanged.
+    its R9 half now drives `buildLaunchPlanForCommand` and checks readability by
+    file content; the R11 half is unchanged.
   - `worker/deno/tests/container_launch_plan_command_test.ts::review launch plan installs Claude and Codex without mounting worker Codex credentials (Issue #5164)`:
     the whole-mount equality became targets and flags plus every non-claude
-    source, because the claude source is per container; the `/codex` absence
-    and build-argument checks still protect #5164.
+    source, because the claude source is per container; the `/codex` absence and
+    build-argument checks still protect #5164.
   - `run_sh_launcher_test.ts`, `run_ps1_launcher_test.ts` and
     `launcher_parity_test.ts`: the expected claude mount source is the staged
     path, with the container name normalised; every other assertion is kept.
@@ -369,13 +368,13 @@ sequenceDiagram
   `review_fleet_prs_runner_test.ts` (7 passed), `run_ps1_launcher_test.ts` (1
   passed), `review_round_test.ts` with `provider_credential_stage_5973_test.ts`
   (13 passed), `fleet_babysitter_container_4738_test.ts` (1 passed),
-  `run_core_test.ts` (2 passed) and `claude_relaunch_production_wiring_5973_test.ts`
-  (2 passed); the whole of `claude_pool_state_5973_test.ts`,
-  `babysitter_provider_choice_4738_test.ts`,
+  `run_core_test.ts` (2 passed) and
+  `claude_relaunch_production_wiring_5973_test.ts` (2 passed); the whole of
+  `claude_pool_state_5973_test.ts`, `babysitter_provider_choice_4738_test.ts`,
   `provider_credential_stage_5973_test.ts` and
   `container_launch_plan_command_test.ts` (47 passed). `bash -n` and
   `shellcheck` are clean on both shell scripts, and `run.ps1` parses with 0
   errors.
-- `./quality.sh < /dev/null` passed on `11b3c21a7`, the head after the last
-  code change (every stage PASSED, including deno tests, semgrep, gitleaks and
+- `./quality.sh < /dev/null` passed on `11b3c21a7`, the head after the last code
+  change (every stage PASSED, including deno tests, semgrep, gitleaks and
   markdownlint; config integration and checkov SKIPPED by the gate itself).
