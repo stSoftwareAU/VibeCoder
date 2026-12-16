@@ -84,6 +84,41 @@ async function copyPrivateFile(from: string, to: string): Promise<void> {
   if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
 }
 
+async function writePrivateFile(to: string, text: string): Promise<void> {
+  await Deno.writeTextFile(to, text);
+  if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
+}
+
+/**
+ * Read one required token file within {@link MAX_CREDENTIAL_INPUT_BYTES},
+ * refusing a link or non-regular file and an oversized one. The refusal names
+ * the path and the cap, never the contents (Issue #5973).
+ */
+async function readRequiredTokenInput(
+  providerId: string,
+  path: string,
+): Promise<string> {
+  let text: string | null;
+  try {
+    text = await readCredentialInput(path);
+  } catch (error) {
+    throw new Error(
+      `Refusing to launch: the ${providerId} credential file ${path} is not ` +
+        `a regular file within the ${MAX_CREDENTIAL_INPUT_BYTES}-byte cap ` +
+        `for a token file: ${
+          error instanceof Error ? error.message : String(error)
+        } (Issue #5973)`,
+    );
+  }
+  if (text === null) {
+    throw new Error(
+      `Refusing to launch: the ${providerId} credential file ${path} ` +
+        `vanished while staging (Issue #5973).`,
+    );
+  }
+  return text;
+}
+
 /**
  * The refusal for a pool that fails the preflight's token-file rule. Names
  * each failure's code and path, never a credential value.
@@ -157,21 +192,19 @@ export async function stageSelectedProviderCredentials(options: {
         );
       }
 
-      // A token file is a required input: one over the cap refuses the
-      // launch before anything reads it whole (Issue #5973).
+      // A token file is a required input. Every token-named entry that is not
+      // a directory is read through the bounded no-follow reader before
+      // discovery or the preflight touch it, so a symlink, a hard link, a
+      // special file or one over the cap refuses the launch rather than being
+      // dereferenced into the stage (Issue #5973).
       for await (const entry of Deno.readDir(sourceDir)) {
         const isTokenName = entry.name === provider.credentials.file ||
           pool.fileMatch.test(entry.name);
-        if (!isTokenName || !entry.isFile) continue;
-        const size = (await Deno.stat(`${sourceDir}/${entry.name}`)).size;
-        if (size > MAX_CREDENTIAL_INPUT_BYTES) {
-          throw new Error(
-            `Refusing to launch: the ${provider.id} credential file ` +
-              `${sourceDir}/${entry.name} is ${size} bytes, over the ` +
-              `${MAX_CREDENTIAL_INPUT_BYTES}-byte cap for a token file ` +
-              `(Issue #5973).`,
-          );
-        }
+        if (!isTokenName || entry.isDirectory) continue;
+        await readRequiredTokenInput(
+          provider.id,
+          `${sourceDir}/${entry.name}`,
+        );
       }
 
       // The worker's preflight inside the container sees only the staged
@@ -209,7 +242,10 @@ export async function stageSelectedProviderCredentials(options: {
       await makePrivateDir(stagedSub);
       if (selectedPath !== null) {
         const base = selectedPath.split(/[\\/]/).pop()!;
-        await copyPrivateFile(selectedPath, `${stagedSub}/${base}`);
+        // Staged from the bytes the bounded no-follow reader returns, never a
+        // second dereferencing copy of the path.
+        const bytes = await readRequiredTokenInput(provider.id, selectedPath);
+        await writePrivateFile(`${stagedSub}/${base}`, bytes);
       }
 
       for await (const entry of Deno.readDir(sourceDir)) {

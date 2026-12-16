@@ -786,6 +786,143 @@ Deno.test("Issue #5973: an oversized token file refuses the launch without its c
   }
 });
 
+Deno.test("Issue #5973: the production plan refuses an oversized token file, keeps a concurrent launch's staged copy, and launches at the cap", async () => {
+  const { home, credentialDir } = await makeHome();
+  const staged = (name: string) =>
+    `${home}/.vibe-coder/run-credentials/${name}`;
+  try {
+    const concurrent = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "vibe-concurrent-cap",
+      {
+        ...launchEnv(home, credentialDir),
+        selectProviderToken: pick("provider"),
+      },
+    );
+    const concurrentMount = concurrent.mounts.find((m) =>
+      m.target.endsWith("/claude")
+    )!;
+
+    const body = `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`;
+    const bigPath = `${credentialDir}/claude/provider-2.env`;
+    await Deno.writeTextFile(
+      bigPath,
+      body + "#".repeat(MAX_CREDENTIAL_INPUT_BYTES - body.length + 1),
+    );
+    await Deno.chmod(bigPath, 0o600);
+    const error = await assertRejects(
+      () =>
+        buildLaunchPlanForCommand(REPO_ROOT, "vibe-over-cap", {
+          ...launchEnv(home, credentialDir),
+          selectProviderToken: pick("provider"),
+        }),
+      Error,
+      "Refusing to launch",
+    );
+    assert(error.message.includes(bigPath), error.message);
+    assert(error.message.includes(`${MAX_CREDENTIAL_INPUT_BYTES}-byte cap`));
+    assert(
+      !error.message.includes(TOKEN_A) && !error.message.includes(TOKEN_B),
+    );
+    await assertRejects(() => Deno.stat(staged("vibe-over-cap")));
+    // Only this launch's material is removed: the concurrent copy survives.
+    assertEquals(await names(concurrentMount.source), ["provider.env"]);
+
+    // Control: the same file at exactly the cap launches and stages.
+    await Deno.writeTextFile(
+      bigPath,
+      body + "#".repeat(MAX_CREDENTIAL_INPUT_BYTES - body.length),
+    );
+    const plan = await buildLaunchPlanForCommand(REPO_ROOT, "vibe-at-cap", {
+      ...launchEnv(home, credentialDir),
+      selectProviderToken: pick("provider-2"),
+    });
+    const mount = plan.mounts.find((m) => m.target.endsWith("/claude"))!;
+    assertEquals(await names(mount.source), ["provider-2.env"]);
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test({
+  name:
+    "Issue #5973: the production plan refuses a token-named symlink to a file outside the provider root and never stages its contents",
+  // Creating a symlink needs privileges Windows hosts do not always grant.
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    const { home, credentialDir } = await makeHome();
+    const OUTSIDE = "synthetic-5973-outside-root";
+    const staged = (name: string) =>
+      `${home}/.vibe-coder/run-credentials/${name}`;
+    try {
+      const concurrent = await buildLaunchPlanForCommand(
+        REPO_ROOT,
+        "vibe-concurrent-link",
+        {
+          ...launchEnv(home, credentialDir),
+          selectProviderToken: pick("provider"),
+        },
+      );
+      const concurrentMount = concurrent.mounts.find((m) =>
+        m.target.endsWith("/claude")
+      )!;
+
+      // An owner-only credential outside the configured provider root, and
+      // the primary and a pool file both linked to it.
+      const outside = `${home}/outside-root.env`;
+      await Deno.writeTextFile(
+        outside,
+        `CLAUDE_CODE_OAUTH_TOKEN=${OUTSIDE}\n`,
+      );
+      await Deno.chmod(outside, 0o600);
+      const primary = `${credentialDir}/claude/provider.env`;
+      const pooled = `${credentialDir}/claude/provider-2.env`;
+      for (const link of [primary, pooled]) {
+        const original = await Deno.readTextFile(link);
+        await Deno.remove(link);
+        await Deno.symlink(outside, link);
+        const error = await assertRejects(
+          () =>
+            buildLaunchPlanForCommand(REPO_ROOT, "vibe-linked", {
+              ...launchEnv(home, credentialDir),
+              selectProviderToken: pick("provider"),
+            }),
+          Error,
+          "Refusing to launch",
+        );
+        assert(error.message.includes(link), error.message);
+        assert(error.message.includes("symlink"), error.message);
+        assert(!error.message.includes(OUTSIDE), "the refusal is redacted");
+        await assertRejects(() => Deno.stat(staged("vibe-linked")));
+        // Only this launch's material is removed: the concurrent copy stays.
+        assertEquals(await names(concurrentMount.source), ["provider.env"]);
+        for (const [, text] of await readAll(concurrentMount.source)) {
+          assert(!text.includes(OUTSIDE));
+        }
+        // Control: the same file as a regular in-root file launches.
+        await Deno.remove(link);
+        await Deno.writeTextFile(link, original);
+        await Deno.chmod(link, 0o600);
+        const plan = await buildLaunchPlanForCommand(REPO_ROOT, "vibe-linked", {
+          ...launchEnv(home, credentialDir),
+          selectProviderToken: pick("provider"),
+        });
+        const mount = plan.mounts.find((m) => m.target.endsWith("/claude"))!;
+        assertEquals(await names(mount.source), ["provider.env"]);
+        for (const [, text] of await readAll(mount.source)) {
+          assert(!text.includes(OUTSIDE));
+        }
+        await removeStagedProviderCredentials(
+          providerCredentialStageRoot(home),
+          "vibe-linked",
+        );
+      }
+    } finally {
+      await Deno.remove(home, { recursive: true });
+    }
+  },
+});
+
 Deno.test("Issue #5973: a pool state over the read cap is judged as absent, and one within it is read", async () => {
   const dir = await Deno.makeTempDir({ prefix: "vibe-5973-state-cap-" });
   const logged: string[] = [];

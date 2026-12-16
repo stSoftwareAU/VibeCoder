@@ -131,7 +131,11 @@ sequenceDiagram
   receives an unselected token file. The copy loop skips every name equal to
   `credentials.file` or matching `tokenPool.fileMatch` except the selected path,
   and any other file whose content holds a provider credential variable or a
-  pool token's value, and does not follow symlinks or sub-directories. A failed
+  pool token's value, and does not follow symlinks or sub-directories. Every
+  token-named entry is read before discovery through the bounded no-follow
+  reader (a symlink, hard link, special file or one over 64 KiB refuses the
+  launch, redacted) and the selected token is staged from those validated
+  bytes, never a second dereferencing copy. A failed
   selection or stage throws before any plan is returned, and nothing falls back
   to the whole directory. No trivial bypass exists on the launch-plan command
   path; the remaining exposures are the limits listed in R9.
@@ -434,8 +438,11 @@ sequenceDiagram
   - `fixtures/launcher_harness.ts` and `recovery_authority_4417_test.ts` write
     `provider.env` owner-only, as `./setup.sh` does.
   - Removed assertions, all "how" assertions on fakes: the `asked` counter in
-    `run_core_test.ts`, the `asked` count and arguments in
-    `review_round_test.ts`, and the read counter in
+    `run_core_test.ts`, the `asked` count and arguments (and the later
+    `asked === sub-c` result of the injected relaunch helper) in
+    `review_round_test.ts`, whose third container is now launched on the label
+    the second relaunch named, so a repeat shows in its models and completion,
+    and the read counter in
     `claude_pool_state_5973_test.ts`. The outcomes they sat beside (exit code,
     provider run, fallback probed) are still asserted, and the tried-label
     exclusion is asserted in `claude_relaunch_production_wiring_5973_test.ts`.
@@ -503,3 +510,29 @@ sequenceDiagram
   - Removed the `credentialCalls` count assertions from
     `babysitter_provider_choice_4738_test.ts::a spent held Claude token defers for reselection instead of buying DeepSeek when another host pool label has budget (Issue #5973)`;
     the deferral and the DeepSeek choice are still asserted.
+
+## PR #5988 review round: token-file confinement
+
+- Defect class: a token-named entry that `readDir` reports as not a regular
+  file (a symlink) skipped the new required-input check, then
+  `discoverProviderTokenFiles`, `checkProviderTokenFiles` and the copy followed
+  it unbounded. Fixed in `worker/deno/lib/provider_credential_stage.ts` by
+  `readRequiredTokenInput` (calls `readCredentialInput`, i.e.
+  `readTextFileNoFollow` with the 64 KiB cap) on every non-directory token-named
+  entry before discovery, and on the selected path at copy time.
+- Added `worker/deno/tests/provider_credential_stage_5973_test.ts`: the
+  production-plan tests "the production plan refuses an oversized token file,
+  keeps a concurrent launch's staged copy, and launches at the cap" (green on
+  the base size check; it pins the production-plan path with a concurrent copy)
+  and "the production plan refuses a token-named symlink to a file outside the
+  provider root and never stages its contents" (failed before the fix with
+  "Expected function to reject", for both the primary and a pool file; passes
+  with a regular in-root control, redacted refusals and the concurrent copy
+  intact).
+- Checks on this head: `deno task test:unit` over
+  `provider_credential_stage_5973_test.ts`, `review_round_test.ts` (56
+  passed), then `credential_isolation_5849_test.ts`,
+  `container_launch_plan_command_test.ts` and
+  `claude_relaunch_production_wiring_5973_test.ts` (14 passed); `deno fmt`,
+  `deno lint` and `deno check` clean on the three changed files. The full
+  quality gate was not run in this pass.

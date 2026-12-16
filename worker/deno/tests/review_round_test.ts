@@ -1077,12 +1077,14 @@ Deno.test("a relaunched round never asks again for a subscription an earlier con
   );
   assertEquals(first.models, ["claude-fable-5-2:sub-a"]);
 
-  // Told sub-a was tried for Fable, sub-b asks for sub-c, never sub-a.
+  // Told sub-a was tried for Fable, sub-b's relaunch answers the label the
+  // host stages next: the third container is launched on whatever it named,
+  // so a repeat of sub-a would show as sub-a's models and completion below.
+  let stagedNext: string | null = null;
   const second = container("sub-b");
-  let asked: string | null = null;
   const relaunch = second.deps.relaunchCredential!;
   second.deps.relaunchCredential = async (tried) =>
-    asked = await relaunch(tried);
+    stagedNext = await relaunch(tried);
   assertEquals(
     await runReviewRound("p", FABLE_ARGS, second.deps, {
       ...ROUND_OPTIONS,
@@ -1090,11 +1092,11 @@ Deno.test("a relaunched round never asks again for a subscription an earlier con
     }),
     REVIEW_ROUND_RELAUNCH_EXIT,
   );
-  assertEquals(asked, "sub-c");
 
-  // sub-c: Fable is tried on every subscription, then Astra, then Opus on
-  // sub-c, which is capped; sub-a and sub-b are untried for Opus.
-  const third = container("sub-c");
+  // The host stages that label: Fable is tried on every subscription, then
+  // Astra, then Opus on sub-c, which is capped; sub-a and sub-b are untried
+  // for Opus.
+  const third = container(stagedNext ?? "no-label-staged");
   assertEquals(
     await runReviewRound("p", FABLE_ARGS, third.deps, {
       ...ROUND_OPTIONS,
