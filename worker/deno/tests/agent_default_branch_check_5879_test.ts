@@ -206,7 +206,7 @@ Deno.test("checkDefaultBranchPullRequestRule reports unprotected when only other
   );
 });
 
-Deno.test("checkDefaultBranchPullRequestRule names a failed request's cause intact when the token is empty (Issue #5879)", async () => {
+Deno.test("checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)", async () => {
   const fake: FetchFn = () => Promise.reject(new Error("connection reset"));
   assertEquals(await checkDefaultBranchPullRequestRule(REPO, "", fake), {
     kind: "unknown",

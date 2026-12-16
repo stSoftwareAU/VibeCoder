@@ -78,9 +78,9 @@ flowchart LR
 ```
 
 - **Security-fix regression test:**
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule names a failed request's cause intact when the token is empty (Issue #5879)`.
+  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)`.
   - Against the base `agent_run_credential.ts`, it and
-    `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken names a failed request's cause intact when the token is empty (Issue #5879)`
+    `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken keeps the cause of a failed request intact when the token is empty (Issue #5879)`
     failed, run with the new tests added and the library unchanged. The output
     was `17 passed | 2 failed`. The cause read
     `the rules request failed: c<redacted token>o<redacted token>n<redacted token>…`.
@@ -190,9 +190,9 @@ flowchart LR
 ## Test Plan
 
 - Added
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule names a failed request's cause intact when the token is empty (Issue #5879)`
+  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)`
   and
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken names a failed request's cause intact when the token is empty (Issue #5879)`.
+  `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken keeps the cause of a failed request intact when the token is empty (Issue #5879)`.
   Both failed against the unchanged library (`17 passed | 2 failed`) and pass at
   the head.
 - Edited
