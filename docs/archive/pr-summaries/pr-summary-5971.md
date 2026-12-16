@@ -14,7 +14,10 @@ verification from its open milestone. It uses the same classifier and the same
 comment as the intake. The milestone can then complete without waiting for
 verification of its own rollup.
 
-The #5892 PR-stage path, a code-PR merge-gate fixture and an "ask the one
+A new hermetic fixture chains the intake split, the deployment-prerequisite
+dependency routing and the PR acceptance gate. It shows the evidence successor
+waits for the parent's deployed revision, and the code PR closes on its
+executable criteria alone. The #5892 PR-stage path and an "ask the one
 unresolved choice" path are still open (see Acceptance Criteria). Part of #5971.
 
 ## Spec
@@ -95,25 +98,51 @@ implementation").
 
 ## Acceptance Criteria
 
-- **missing** — If an existing PR is correct but mixed acceptance was missed at
-  intake, use #5892's existing incremental split path — reason: blocked:
-  stSoftwareAU/VibeCoder#5892 — the PR-stage split path does not exist on main
-  yet.
-- **missing** — If splitting requires a trusted decision, ask only the specific
-  unresolved choice — reason: no such question path exists yet; a reused
-  successor that lacks a criterion is rejected on each cycle until it is
-  corrected.
-- **missing** — Verify with hermetic fixtures of intake, dependency/phase
-  routing, milestone and PR gate paths — reason: intake, phase, milestone-scan
-  and summary-PR rollup fixtures exist; there is still no code-PR merge-gate
-  fixture showing verification cannot hold its own deploy.
-- **missing** — Dependency must be on the code's landed/released revision —
-  reason: a detached evidence issue gains no `Requires deployment of #N` line,
-  because an issue sitting in a milestone names no code issue the worker could
-  choose without guessing.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — If an existing PR is correct but mixed acceptance was missed at
+  intake, use #5892's existing incremental split path — evidence:
+  `worker/deno/lib/mixed_verification_intake.ts` — reviewer: partial — reason:
+  blocked: stSoftwareAU/VibeCoder#5892 is still open, so its PR-stage split
+  handler does not exist on main; only the intake split on a later claim
+  separates the evidence.
+- **partial** — If splitting requires a trusted decision, ask only the specific
+  unresolved choice — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts` — reviewer: partial
+  — reason: routine split work is never marked `needs-human`, but no path yet
+  asks the one unresolved choice; a refused split only fails the run as
+  `mixed_verification_rejected`.
+- **met** — Verify with hermetic fixtures of intake, dependency/phase routing,
+  milestone and PR gate paths — evidence:
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::failure check: a mixed issue admitted unsplit puts post-release verification on the code PR gate`,
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::the evidence successor is held until the parent's revision is deployed, not merely closed`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts`,
+  `worker/deno/tests/mixed_verification_milestone_5971_test.ts`,
+  `worker/deno/tests/milestone_evidence_detach_5971_test.ts` — reviewer: met
+- **met** — Dependency must be on the code's landed/released revision —
+  evidence:
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::the evidence successor is held until the parent's revision is deployed, not merely closed`,
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::the code PR closes the split parent with only the executable criteria met`
+  — reviewer: met
 
 ## Test Plan
 
+- Added `worker/deno/tests/mixed_verification_gates_5971_test.ts` (6 tests, no
+  lib change). One mixed Rust/PWA + IBKR fixture is run through the real
+  functions:
+  - the intake classifies it as mixed with one evidence criterion;
+  - the successor declares `Requires deployment of #5971` and keeps every
+    evidence criterion;
+  - `isDependencyBlocked` holds the successor while the parent is open, and
+    while it is closed and landed but not deployed; it releases only once
+    deployed (the landed/deployed answers are stubbed through `MilestoneScope`);
+  - the split code parent carries no deployment prerequisite and is no longer
+    mixed;
+  - `validateAcceptanceClosure` accepts a PR summary marking only the executable
+    criteria `met` against the split parent;
+  - failure check: the same summary against the unsplit body is invalid.
+  - Result: `ok | 6 passed | 0 failed`. Red check: pointing the closure test at
+    the unsplit body gave `FAILED | 5 passed | 1 failed`.
 - Added `worker/deno/tests/milestone_evidence_detach_5971_test.ts` (8 tests). A
   fake `gh` answers by its arguments and records every call:
   - an unclaimed `needs-human` evidence issue is removed and then commented, in
@@ -159,4 +188,4 @@ implementation").
   this host; the CI checkov job still runs it).
 
 Not done or not checked: no live milestone scan was run against a real
-repository; only the fake-`gh` tests above. The four criteria above remain open.
+repository; only the fake-`gh` tests above. Two criteria above remain partial.
