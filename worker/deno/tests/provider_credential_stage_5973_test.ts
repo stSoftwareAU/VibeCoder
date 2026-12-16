@@ -28,6 +28,7 @@ import {
   descriptorFor,
   launchInputs,
 } from "./support/container_launch_fixture.ts";
+import { CLAUDE_BUDGET_PROBE_URL } from "../lib/claude_token_budget.ts";
 import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
 
 const TOKEN_A = "synthetic-5973-a";
@@ -294,6 +295,62 @@ Deno.test("Issue #5973: non-token regular files are staged and directories are n
       (await discoverProviderTokenFiles(credentialDir, claude)).length === 2,
     );
   } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: without an injected selector the launch-plan command stages the pool token the budget probe ranks first", async () => {
+  const { home, credentialDir } = await makeHome();
+  const realFetch = globalThis.fetch;
+  const reset = String(Math.floor(Date.now() / 1000) + 3600);
+  // Utilisation per token: provider is spent, provider-2 is healthy.
+  const utilisation: Record<string, string> = {
+    [TOKEN_A]: "1.0",
+    [TOKEN_B]: "0.1",
+  };
+  globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== CLAUDE_BUDGET_PROBE_URL) {
+      throw new Error(`unexpected non-probe fetch: ${url}`);
+    }
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    const util = utilisation[auth.replace("Bearer ", "")];
+    if (util === undefined) {
+      return Promise.resolve(new Response("nope", { status: 401 }));
+    }
+    return Promise.resolve(
+      new Response("{}", {
+        status: 200,
+        headers: {
+          "anthropic-ratelimit-unified-5h-utilization": util,
+          "anthropic-ratelimit-unified-5h-reset": reset,
+          "anthropic-ratelimit-unified-7d-utilization": "0.1",
+          "anthropic-ratelimit-unified-7d-reset": reset,
+          "anthropic-ratelimit-unified-representative-claim": "five_hour",
+        },
+      }),
+    );
+  }) as typeof fetch;
+  try {
+    const plan = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "vibe-test-5973-ranked",
+      launchEnv(home, credentialDir),
+    );
+    const mount = plan.mounts.find((m) => m.target.endsWith("/claude"))!;
+    assertEquals(await names(mount.source), ["provider-2.env"]);
+    assertEquals(
+      await Deno.readTextFile(`${mount.source}/provider-2.env`),
+      `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`,
+    );
+    for (const m of plan.mounts) {
+      if (m.volume || m.source === REPO_ROOT) continue;
+      for (const [path, text] of await readAll(m.source)) {
+        assert(!text.includes(TOKEN_A), `${path} holds the spent token`);
+      }
+    }
+  } finally {
+    globalThis.fetch = realFetch;
     await Deno.remove(home, { recursive: true });
   }
 });
