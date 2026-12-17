@@ -188,16 +188,30 @@ export async function readyOrphanedDraftPr(
           info(
             `${base}: already promoted; next action: none (Issue #5996)`,
           );
-        } else if (decision.action === "stale-head") {
-          log(
-            `${base}: record head ${decision.recordHead} is stale (live head ${decision.liveHead}); next action: none until the ` +
-              "next completion run records the current head (Issue #5996)",
-          );
         } else {
+          // A stale-head or exhausted record is a stranded draft: surface its
+          // age, cause and next action in fleet telemetry, not only the log.
+          const nextAction = decision.action === "stale-head"
+            ? `none until the next completion run of the issue records live ` +
+              `head ${decision.liveHead || "unknown"}`
+            : "the next completion run of the issue retries";
           log(
-            `${base}: retries exhausted; next action: the next completion ` +
-              "run retries (Issue #5996)",
+            `${base}: ${
+              decision.action === "stale-head"
+                ? `record head ${decision.recordHead} is stale`
+                : "retries exhausted"
+            }; next action: ${nextAction} (Issue #5996)`,
           );
+          await emitEvent(promotionTelemetry(
+            {
+              ...found.record,
+              ...(decision.action === "exhausted"
+                ? { status: "exhausted" as const }
+                : {}),
+            },
+            now(),
+            nextAction,
+          ));
         }
         return false;
       }

@@ -210,9 +210,18 @@ Deno.test("#5996 - stale head: record for SHA_A, live head SHA_B is not promoted
   seedRecord(s);
   s.pr.headRefOid = SHA_B;
   const before = s.comments[0]!.body;
-  assertEquals(await heal(s, minutes(31), []), false);
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
   assertEquals(readyCalls(s).length, 0);
   assertEquals(s.comments[0]!.body, before);
+  // The stranded draft is surfaced in telemetry with age, cause and next action.
+  assertEquals(events.length, 1);
+  assertEquals(events[0]!.result, "failed");
+  const details = events[0]!.details as Record<string, unknown>;
+  assertEquals(details.head, SHA_A);
+  assertEquals(typeof details.ageHours, "number");
+  assertEquals(details.cause, latest(s)?.cause);
+  assertStringIncludes(String(details.nextAction), SHA_B);
 });
 
 Deno.test("#5996 - race: head moves between the sweep read and the ready call", async () => {
@@ -250,8 +259,16 @@ Deno.test("#5996 - failed retry counts attempts, emits telemetry and exhausts af
   assertEquals(latest(s)?.status, "exhausted");
   const calls = readyCalls(s).length;
   assertEquals(calls, 5);
+  const emitted = events.length;
   assertEquals(await heal(s, minutes(31 + 10 * 600), events), false);
   assertEquals(readyCalls(s).length, calls);
+  // An exhausted draft is not silent: the pass reports it as stranded.
+  assertEquals(events.length, emitted + 1);
+  assertStringIncludes(String(events.at(-1)!.reason), "exhausted");
+  assertStringIncludes(
+    String((events.at(-1)!.details as Record<string, unknown>).nextAction),
+    "next completion run",
+  );
 });
 
 Deno.test("#5996 - intentional hold with no record is never readied or commented on", async () => {

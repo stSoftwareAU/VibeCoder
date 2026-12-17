@@ -95,8 +95,9 @@ sequenceDiagram
   (`markDraftReadyAndAwaitCi` returns `headRefOid`, `error`, `headMoved` and
   takes `expectedHead`).
 - Telemetry: each sweep attempt emits a `draft_promotion` / `ready_retry`
-  self-heal event with age, cause, attempts and next action. Skip decisions are
-  logged with the same fields.
+  self-heal event with age, cause, attempts and next action. A stranded record
+  (stale head or exhausted) also emits that event on every pass, so it is never
+  silent. A waiting record is logged with the same fields.
 - Docs: `docs/workflows/issue-processing.md`, `docs/MERGE.md`,
   `docs/GH-API-OPTIMISATION.md` (one extra REST comments read per pass for each
   held draft).
@@ -136,8 +137,8 @@ sequenceDiagram
   diagnostics, not indefinite silent WIP occupation. — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts` — reviewer: partial —
   reason: required review state is not re-read before marking ready (GitHub
-  enforces it at merge), and the wait, stale-head and exhausted states are
-  logged but emit no telemetry event
+  enforces it at merge); stale-head and exhausted records now emit a telemetry
+  event, and only the short backoff wait is log-only
 - **partial** — When an increment is independently reviewable but original
   acceptance is incomplete, preserve `Part of #N` and remaining scope; never
   invent completion or approval. If truly unfinished, resume its implementation.
@@ -157,9 +158,10 @@ sequenceDiagram
   and next action for stranded drafts; prefer finishing them over starting more
   work when WIP capacity is full. — evidence: `promotionTelemetry` in
   `worker/deno/lib/ready_promotion_record.ts` — reviewer: partial — reason:
-  events go to the self-heal events log rather than the PR completion snapshot,
-  and nothing changes WIP-capacity scheduling (the sweep already runs before
-  issue work each cycle)
+  stale-head and exhausted drafts now emit an event with age, cause and next
+  action, but it goes to the self-heal events log rather than completion
+  telemetry, and nothing changes WIP-capacity scheduling (the sweep already runs
+  before issue work each cycle)
 - **met** — Deterministic regression exercises a completed continuation with
   failed ready command, worker release/restart, stale-head race, fresh CI
   triggering and safe arming; another fixture preserves intentional hold and
@@ -225,10 +227,10 @@ sequenceDiagram
   is armed; a later successful ready marks the record promoted; a successful
   ready writes no record.
 - Added `worker/deno/tests/draft_promotion_resume_5996_test.ts`, eight scenarios
-  plus two `sweepAutoMerge` tests: convergence after release/restart, stale
-  head, head race, failed retry up to exhausted, intentional hold, untrusted
-  record, live claim, unreadable comments, and arming only after ready and CI
-  start.
+  plus two `sweepAutoMerge` tests: convergence after release/restart, stale head
+  (with its stranded telemetry event), head race, failed retry up to exhausted
+  (with the exhausted event), intentional hold, untrusted record, live claim,
+  unreadable comments, and arming only after ready and CI start.
 - Edited `worker/deno/tests/draft_ready_ci_4160_test.ts`: added `expectedHead`
   and error-text tests.
 - Edited `worker/deno/tests/completion_draft_ready_4952_test.ts`: two expected
@@ -244,6 +246,9 @@ sequenceDiagram
   The review-fix run then passed 94 of 94 over the 8 promotion files.
   `tests/issue_worker_test.ts` passed 132 of 132, and
   `deno task check:manifests` passed.
+- Retry pass: the stranded-telemetry tests failed on the previous head (2
+  failed) and passed with the fix. The 4 promotion and self-heal files passed 57
+  of 57.
 - `deno fmt --check`, `deno lint` and `deno check` on the edited files passed.
 
 <!-- vibe-quality-gate-skipped reason="./quality.sh timed out twice (900 s and 1700 s bounds) in its full test stage; every stage it printed passed (completeness, semgrep, gitleaks, markdownlint, mermaid); targeted tests, fmt, lint and check passed" -->
