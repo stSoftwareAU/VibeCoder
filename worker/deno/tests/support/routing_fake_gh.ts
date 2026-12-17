@@ -37,6 +37,11 @@ export interface FakeIssue {
   isPullRequest: boolean;
   labels: string[];
   comments: string[];
+  /**
+   * Login per comment index. A comment with no entry was posted by
+   * FLEET_LOGIN, as every `gh issue comment` through this fake is the worker's.
+   */
+  commentAuthors?: string[];
   stateReason?: string;
   /** Logins assigned to the issue; absent reads as none. */
   assignees?: string[];
@@ -264,7 +269,10 @@ function issueFields(issue: FakeIssue): Record<string, unknown> {
     state: issue.closedAt === null ? "OPEN" : "CLOSED",
     url: `https://github.com/${issue.repo}/issues/${issue.number}`,
     author: { login: issue.author },
-    comments: issue.comments.map((body) => ({ body })),
+    comments: issue.comments.map((body, i) => ({
+      body,
+      author: { login: issue.commentAuthors?.[i] ?? FLEET_LOGIN },
+    })),
   };
 }
 

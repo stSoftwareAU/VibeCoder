@@ -102,6 +102,7 @@ async function approveThenSplit(
         return Promise.resolve();
       },
       detachFromMilestone: () => Promise.reject(new Error("must not detach")),
+      askDecision: () => Promise.reject(new Error("must not ask")),
     },
   );
   assertEquals(outcome, { kind: "split", successor: 88, action: "created" });
