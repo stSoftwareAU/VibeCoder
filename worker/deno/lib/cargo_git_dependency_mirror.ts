@@ -181,7 +181,7 @@ export async function prepareCargoGitMirrors(
   for (const source of sources) {
     const mirror = `${mirrorRoot}/${source.repo}.git`;
     const held = await git(
-      ["-C", mirror, "cat-file", "-e", `${source.rev}^{commit}`],
+      [`--git-dir=${mirror}`, "cat-file", "-e", `${source.rev}^{commit}`],
       {},
     );
     if (!held.success) {
@@ -199,8 +199,7 @@ export async function prepareCargoGitMirrors(
       }
       const fetched = await git(
         [
-          "-C",
-          mirror,
+          `--git-dir=${mirror}`,
           "fetch",
           "--no-tags",
           "--quiet",

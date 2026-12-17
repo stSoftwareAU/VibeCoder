@@ -343,3 +343,40 @@ Deno.test("prepareCargoGitMirrors - another owner's locked source gets no mirror
     assertEquals(mirrorsExist, false);
   });
 });
+
+Deno.test("prepareCargoGitMirrors - a plain directory at the mirror path is not read as the checkout's repository (Issue #5994)", async () => {
+  await withTmp(async (tmp) => {
+    const { first } = await makeRemote(tmp);
+    const clone = await makeClone(tmp, first);
+    // The checkout's own repository holds the locked commit.
+    await git([
+      "-C",
+      clone,
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      `file://${tmp}/remote/stSoftwareAU/Dep`,
+      `+${first}:refs/commit/${first}`,
+    ]);
+    await git(["-C", clone, "cat-file", "-e", `${first}^{commit}`]);
+    // A plain, non-repository directory sits at the mirror path.
+    const mirror = `${clone}/.git/vibe/cargo-git-mirrors/stSoftwareAU/Dep.git`;
+    await Deno.mkdir(mirror, { recursive: true });
+    const result = await prepareCargoGitMirrors(clone, {
+      fetchBase: `file://${tmp}/remote/`,
+    });
+    // No entry for the source: the checkout's repository must not answer for
+    // the mirror, so the real fetch into the plain directory is attempted and
+    // fails, and the failure is named.
+    assertEquals(result.entries, []);
+    assertEquals(result.failures.length, 1);
+    assertStringIncludes(result.failures[0] ?? "", "stSoftwareAU/Dep");
+    let mirrorInitialised = true;
+    try {
+      await Deno.stat(`${mirror}/HEAD`);
+    } catch {
+      mirrorInitialised = false;
+    }
+    assertEquals(mirrorInitialised, false);
+  });
+});
