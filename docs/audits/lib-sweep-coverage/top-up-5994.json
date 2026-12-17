@@ -1,0 +1,12 @@
+{
+  "issue": 5994,
+  "chunk": "top-up-5994",
+  "title": "top-up: cargo_git_dependency_mirror",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5994",
+  "definition": "Milestone gate module cargo_git_dependency_mirror.ts",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/cargo_git_dependency_mirror.ts"
+  ],
+  "sweptAt": "6a216fce4ae55abb732081fbb5bedf817e435b90"
+}
