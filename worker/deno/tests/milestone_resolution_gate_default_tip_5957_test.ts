@@ -19,8 +19,11 @@ import {
 import {
   RESOLUTION_GATE_BUDGET_MS,
   type ResolutionTask,
+  spawnTask,
   verifyResolvedTree,
 } from "../lib/milestone_resolution_gate.ts";
+import { runRepositoryCommand } from "../lib/untrusted_gate_spawn.ts";
+import type { runWithTimeout } from "../lib/subprocess_timeout.ts";
 import { makeAgentReachableTempDir } from "./support/gate_child_env.ts";
 
 type FakeRun = {
@@ -497,4 +500,60 @@ Deno.test("decideSharedQualityFailure - the same failing steps in two directorie
       lines: ["❌ Cypress failed: no binary in <tree>/.cypress-cache"],
     },
   );
+});
+
+Deno.test("verifyResolvedTree - the default branch tip's quality.sh gets the resolved tree's declared credentials (Issue #5957)", async () => {
+  const repoDir = await fixture(true);
+  const looked: string[] = [];
+  const spawned: { cwd: string; token: string | undefined }[] = [];
+  // Like production's source: a repository is named only by a directory in
+  // its own clone, so the tip's worktree beside the clone declares nothing.
+  const credentials = (dir: string) => {
+    looked.push(dir);
+    const declared: Record<string, string> =
+      dir === repoDir || dir.startsWith(`${repoDir}/`)
+        ? { NPM_TOKEN: "declared" }
+        : {};
+    return Promise.resolve(declared);
+  };
+  const spawn: typeof runWithTimeout = async (_exe, _args, options) => {
+    const cwd = options?.cwd ?? "";
+    spawned.push({ cwd, token: options?.env?.NPM_TOKEN });
+    return {
+      ok: true,
+      value: {
+        success: false,
+        code: 1,
+        stdout: `❌ Cypress failed: no binary in ${cwd}/.cypress-cache`,
+        stderr: "",
+        timedOut: false,
+      },
+    };
+  };
+  try {
+    const outcome = await verifyResolvedTree(
+      repoDir,
+      (task) =>
+        spawnTask(
+          task,
+          (exe, args, options) =>
+            runRepositoryCommand(exe, args, options, {
+              spawn,
+              drop: async (cmd) => [...cmd],
+              source: { PATH: "/usr/bin", HOME: "/h" },
+              trimRefused: false,
+              credentials,
+            }),
+        ),
+    );
+    assertEquals(outcome.status, "passed");
+    assertEquals(spawned.length, 2);
+    assertEquals(spawned[0]?.cwd, repoDir);
+    assertEquals(spawned[1]?.cwd === repoDir, false);
+    // Both runs ask for, and get, the resolved clone's credentials.
+    assertEquals(looked, [repoDir, repoDir]);
+    assertEquals(spawned.map((run) => run.token), ["declared", "declared"]);
+  } finally {
+    await Deno.remove(repoDir, { recursive: true });
+  }
 });

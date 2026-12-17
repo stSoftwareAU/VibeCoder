@@ -602,6 +602,34 @@ Deno.test("the repository's declared credentials reach the command and only it (
   });
 });
 
+Deno.test("a command run outside its clone takes the credentials of the checkout it names (Issue #5957)", async () => {
+  await withCheckout(async (cwd) => {
+    const { calls, spawn } = recordingSpawn();
+    const seen: string[] = [];
+    await runRepositoryCommand(
+      "deno",
+      ["task", "check"],
+      { cwd, timeoutMs: 1000, credentialDir: "/work/clone" },
+      {
+        spawn,
+        drop: identityDrop,
+        source: SOURCE,
+        trimRefused: false,
+        credentials: (dir) => {
+          seen.push(dir);
+          const declared: Record<string, string> = dir === "/work/clone"
+            ? { NPM_TOKEN: "declared" }
+            : {};
+          return Promise.resolve(declared);
+        },
+      },
+    );
+    assertEquals(seen, ["/work/clone"]);
+    assertEquals(callAt(calls, 0).options.env?.NPM_TOKEN, "declared");
+    assertEquals(callAt(calls, 0).options.cwd, cwd);
+  });
+});
+
 Deno.test("a credential source that fails stops the command from running (Issue #4659)", async () => {
   await withCheckout(async (cwd) => {
     const { calls, spawn } = recordingSpawn();

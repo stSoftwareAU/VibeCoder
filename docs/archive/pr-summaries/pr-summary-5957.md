@@ -30,6 +30,14 @@ verified nothing. Every other failure is still refused. Closes #5957.
   with the clone's mode. It is created with `core.hooksPath=/dev/null`, uses the
   same runner and the remaining budget, and is removed in `finally`. A cleanup
   failure is appended to the detail, never swallowed.
+- Both runs get the same declared `quality_credentials`. The production gate
+  credential source names a repository by the first directory below the work
+  directory, so the worktree beside the clone would declare none. The tip task
+  therefore carries `credentialDir` (the resolved tree's directory), which
+  `spawnTask` passes to `runRepositoryCommand`, and the credential lookup uses
+  it in place of `cwd`. The worktree stays beside the clone, not inside it, so
+  the tip's tools cannot pick up modules or config from the resolved tree above
+  them.
 - The worktree is new and created by this code, so removing it destroys nothing
   else. `git worktree remove` runs only when `add` succeeded, and
   `git worktree prune` always runs.
@@ -73,15 +81,15 @@ same title, for the earlier refusal in the same repository.
   on every cycle, because the default branch tip fails the same step
 - **status** — `verified` — I put the base
   `worker/deno/lib/milestone_resolution_gate.ts` back in place and kept the new
-  test. 8 of its 16 tests failed, including the accepted case, which returned
-  `failed` and not `passed`. At head, all 16 pass.
+  test. 8 of its 16 tests at the time failed, including the accepted case, which
+  returned `failed` and not `passed`. At head, all 17 pass.
 - **regression test** —
   `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts::verifyResolvedTree - a quality.sh failure the default branch tip also has is accepted (Issue #5957)`
 
 ## Test Plan
 
 - Added `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts`
-  (16 tests, real git merge commits). It covers:
+  (17 tests, real git merge commits). It covers:
   - the accepted case, which checks the tip run read the default side's file and
     the worktree was removed;
   - the refusals: tip passes, extra `❌` line, no `❌` line, different exit
@@ -89,6 +97,14 @@ same title, for the earlier refusal in the same repository.
   - a timed-out merged run keeping `check-timed-out`;
   - `failingStepLines` path masking, including a symlinked tree;
   - literal reasons from `decideSharedQualityFailure`.
+  - the credential seam: `verifyResolvedTree` driven through `spawnTask` and
+    `runRepositoryCommand`, with a credential source that, like production's,
+    declares nothing for the tip's worktree. Both runs look up the resolved
+    tree's directory and both get the declared token. With the `credentialDir`
+    hand-off removed from `runQualityScriptAtDefaultTip`, this test fails.
+- Added a test to `worker/deno/tests/untrusted_gate_spawn_test.ts`:
+  `runRepositoryCommand` with `credentialDir` looks up credentials for that
+  directory, not `cwd`. It fails when the lookup goes back to `cwd`.
 - Existing tests are unchanged. The Issue #2388 and #5731 failing-`quality.sh`
   tests run in a directory that is not a git repository, so they reach the new
   "not a merge commit" refusal and still assert `failed`, `tree-check-failed`
@@ -96,6 +112,9 @@ same title, for the earlier refusal in the same repository.
 - `deno task test:unit` over the new file and the seven gate and sync test
   files: 125 passed, 0 failed. `tests/lib_sweep_coverage_test.ts`: 39 passed.
   `deno task check:manifests`: passed.
+- After the credential fix: the new file, `untrusted_gate_spawn_test.ts` and
+  every `*resolution_gate*`, `*merge_gate*` and `*4659*` test file: 319 passed,
+  0 failed. `deno fmt` and `deno lint` are clean on the changed files.
 - `./quality.sh` ran once, on `27bb98e92`. It failed only `completeness checks`
   and `deno tests`, both on `tests/lib_sweep_coverage_test.ts` reporting the new
   module unclaimed (39473 passed, 1 failed). `1045d885d` adds

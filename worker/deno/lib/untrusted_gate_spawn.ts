@@ -265,6 +265,9 @@ function probeScript(
  *   account to be able to write the directory.
  *   Omitted or false keeps the requirement, so a caller that forgets it fails
  *   closed to CI (Issue #4782).
+ * @param options.credentialDir - The checkout whose repository's declared
+ *   credentials apply, when the command runs elsewhere: a scratch worktree of
+ *   that clone, say (Issue #5957). Omitted, the credentials are `cwd`'s.
  * @param deps - Injection seams. Production omits them.
  * @returns The spawn result of the command.
  * @throws When a manifest name is not a plain file name.
@@ -277,6 +280,7 @@ export async function runRepositoryCommand(
     timeoutMs: number;
     manifests?: readonly string[];
     readOnlyCheckout?: boolean;
+    credentialDir?: string;
   },
   deps: UntrustedGateSpawnDeps = {},
 ): ReturnType<typeof runWithTimeout> {
@@ -326,7 +330,7 @@ export async function runRepositoryCommand(
   let declared: Record<string, string>;
   try {
     declared = await (deps.credentials ?? gateCredentialSource)?.(
-      options.cwd,
+      options.credentialDir ?? options.cwd,
     ) ?? {};
   } catch (error) {
     return {

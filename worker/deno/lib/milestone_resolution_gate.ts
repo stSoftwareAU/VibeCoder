@@ -163,6 +163,12 @@ export interface ResolutionTask {
   timeoutMs: number;
   /** Set on a CI warm-up step run before the unit suite (Issue #5785). */
   warmup?: true;
+  /**
+   * The checkout whose repository's declared credentials the task gets, when
+   * `dir` is not inside it: the default branch tip's scratch worktree takes
+   * the resolved clone's (Issue #5957). Omitted, they are `dir`'s own.
+   */
+  credentialDir?: string;
 }
 
 /** How a task is spelled in a log line or an escalation. */
@@ -302,6 +308,9 @@ export const spawnTask = async (
       cwd: task.dir,
       timeoutMs: task.timeoutMs,
       manifests: await manifestsFor(task.kind, task.dir),
+      ...(task.credentialDir === undefined
+        ? {}
+        : { credentialDir: task.credentialDir }),
     },
   );
   if (!result.ok) {

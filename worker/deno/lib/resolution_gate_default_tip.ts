@@ -20,6 +20,13 @@
  * worktree beside the clone, with hooks disabled, so no hook the checked-out
  * code could have planted runs as the worker.
  *
+ * The worktree is beside the clone rather than inside it, so the tip's tools
+ * cannot resolve modules or configuration from the resolved tree above them.
+ * Beside the clone, the gate credential source cannot name its repository,
+ * so the tip run is handed the resolved tree's directory as the one its
+ * declared `quality_credentials` come from: the two runs being compared get
+ * the same credentials.
+ *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
@@ -56,7 +63,8 @@ const FAILING_STEP_MARK = "❌";
  * whatever happens (Issue #5957).
  *
  * @param repoDir - Root of the resolved clone, whose HEAD is the merge commit
- * @param step - The task to run; its `dir` is replaced by the worktree
+ * @param step - The task to run; its `dir` is replaced by the worktree, and
+ *   its credentials stay those of its own `dir` (or `credentialDir`)
  * @param timeoutMs - The budget left for the task
  * @param runner - Runs the task (the production spawner, or a test fake)
  * @returns The tip's result, or the reason no tip result could be had
@@ -119,7 +127,15 @@ export async function runQualityScriptAtDefaultTip(
     } else {
       registered = true;
       try {
-        const result = await runner({ ...step, dir: tmp, timeoutMs });
+        // The worktree sits beside the clone, where the credential source
+        // finds no repository, so the tip run takes the resolved tree's
+        // declared credentials explicitly: both runs get the same ones.
+        const result = await runner({
+          ...step,
+          dir: tmp,
+          credentialDir: step.credentialDir ?? step.dir,
+          timeoutMs,
+        });
         outcome = { ok: true, sha, dir: tmp, result };
       } catch (err) {
         outcome = {
