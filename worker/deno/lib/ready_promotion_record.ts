@@ -58,9 +58,9 @@ const CAUSE_LINE_MAX = 200;
 /**
  * Classifies a `gh pr ready` error and extracts one safe line naming the cause.
  *
- * The cause line is redacted, stripped of backticks and HTML comment
- * delimiters, whitespace-collapsed and capped, because it is tool-derived text
- * that ends up in a public comment.
+ * The cause line is redacted, stripped of backticks and angle brackets (so no
+ * HTML comment can form), whitespace-collapsed and capped, because it is
+ * tool-derived text that ends up in a public comment.
  */
 export function classifyReadyFailure(
   errorText: string,
@@ -91,7 +91,7 @@ export function classifyReadyFailure(
       lines[0] ?? "";
   const causeLine = redactGhBodyText(chosen)
     .replace(/`/g, "")
-    .replace(/<!--|-->/g, "")
+    .replace(/[<>]/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, CAUSE_LINE_MAX);

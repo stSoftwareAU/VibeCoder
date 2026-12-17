@@ -120,7 +120,7 @@ Deno.test("classifyReadyFailure - redacts tokens and strips markup", () => {
   const r = classifyReadyFailure(`timeout using ${token} \`x\` <!-- y -->`);
   assertEquals(r.cause, "network");
   assertEquals(r.causeLine.includes(token), false);
-  assertEquals(/[`]|<!--|-->/.test(r.causeLine), false);
+  assertEquals(/[`<>]/.test(r.causeLine), false);
   assertEquals(classifyReadyFailure("x".repeat(500)).causeLine.length, 200);
 });
 
