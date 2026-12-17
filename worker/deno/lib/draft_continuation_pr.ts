@@ -19,6 +19,9 @@
  * successful ready arms as before. Any failed ready fails the run, whatever the
  * draft state (the caller's rule).
  *
+ * A failed ready on a completed continuation is recorded as a promotion record
+ * the sweep resumes (Issue #5996, see `ready_promotion_record.ts`).
+ *
  * Best-effort: the branch is the deliverable that matters, so a `gh` failure
  * is reported, never thrown.
  *
@@ -119,6 +122,15 @@ export interface MarkReadyResult {
    * left it out (Issue #4952).
    */
   draft: boolean | null;
+  /** The head the `gh pr view` read returned; null when the read failed. */
+  headRefOid: string | null;
+  /** The `gh pr ready` error text when it threw, else null. */
+  error: string | null;
+  /**
+   * True only when `expectedHead` was given and the head read differs from it
+   * (a push landed since the caller decided), so `gh pr ready` was not run.
+   */
+  headMoved: boolean;
 }
 
 /** The arguments of {@link markDraftReadyAndAwaitCi}. */
@@ -130,6 +142,11 @@ interface MarkReadyArgs {
   log: (message: string) => void;
   timeoutMs?: number;
   pollMs?: number;
+  /**
+   * The head the caller decided on. When set and the read head differs, or the
+   * head cannot be read, `gh pr ready` is not called (Issue #5996).
+   */
+  expectedHead?: string;
 }
 
 /**
@@ -153,6 +170,12 @@ interface MarkReadyArgs {
  * when `ciStarted` is `false`; the sweep arms it once CI has run. `draft` is
  * what the head read said, so a caller whose draft state is unknown can apply
  * the same rule when `draft` is `true` (Issue #4952). Never throws.
+ *
+ * `headRefOid` is the head the read returned (null when it failed) and `error`
+ * the `gh pr ready` error text when it threw. With `expectedHead` set, a read
+ * head that differs returns `{ ready: false, headMoved: true }` without calling
+ * `gh pr ready`, and an unreadable head returns `ready: false` with error
+ * `head unverifiable: <read error>`, also without calling it (Issue #5996).
  */
 export async function markDraftReadyAndAwaitCi(
   args: MarkReadyArgs,
@@ -162,6 +185,8 @@ export async function markDraftReadyAndAwaitCi(
   const pollMs = args.pollMs ?? 10_000;
   const pr = String(prNumber);
   let headRefOid = "";
+  let readHead: string | null = null;
+  let readError = "";
   let draft: boolean | null = null;
   let before: Set<number> | undefined;
   const checkRuns = async () =>
@@ -186,30 +211,71 @@ export async function markDraftReadyAndAwaitCi(
       ]),
     ) as { headRefOid: string; isDraft?: unknown };
     headRefOid = view.headRefOid;
+    readHead = view.headRefOid;
     draft = typeof view.isDraft === "boolean" ? view.isDraft : null;
     // Issue #4952: already ready, so there is nothing to mark and no CI wait.
-    if (draft === false) return { ready: true, ciStarted: true, draft };
+    if (draft === false) {
+      return {
+        ready: true,
+        ciStarted: true,
+        draft,
+        headRefOid: readHead,
+        error: null,
+        headMoved: false,
+      };
+    }
     before = new Set((await checkRuns()).map((run) => run.id));
   } catch (err) {
+    readError = errText(err);
     log(
       `could not read PR #${prNumber}'s check runs, so auto-merge is not ` +
         `armed this run (Issue #4160): ${errText(err)}`,
     );
   }
+  if (args.expectedHead !== undefined) {
+    if (readHead !== null && readHead !== args.expectedHead) {
+      return {
+        ready: false,
+        ciStarted: false,
+        draft,
+        headRefOid: readHead,
+        error: null,
+        headMoved: true,
+      };
+    }
+    if (readHead === null) {
+      return {
+        ready: false,
+        ciStarted: false,
+        draft,
+        headRefOid: null,
+        error: `head unverifiable: ${readError}`,
+        headMoved: false,
+      };
+    }
+  }
   try {
     await gh(["pr", "ready", pr, "--repo", repo]);
   } catch (err) {
     log(`could not mark PR #${prNumber} ready: ${errText(err)}`);
-    return { ready: false, ciStarted: false, draft };
+    return {
+      ready: false,
+      ciStarted: false,
+      draft,
+      headRefOid: readHead,
+      error: errText(err),
+      headMoved: false,
+    };
   }
-  if (!before) return { ready: true, ciStarted: false, draft };
+  const base = { draft, headRefOid: readHead, error: null, headMoved: false };
+  if (!before) return { ready: true, ciStarted: false, ...base };
   try {
     // Checked at once, then every `pollMs` up to and including `timeoutMs`.
     for (let waited = 0;; waited += pollMs) {
       const started = (await checkRuns()).some((run) =>
         !before.has(run.id) && run.conclusion !== "skipped"
       );
-      if (started) return { ready: true, ciStarted: true, draft };
+      if (started) return { ready: true, ciStarted: true, ...base };
       if (waited >= timeoutMs) break;
       await sleep(pollMs);
     }
@@ -221,7 +287,7 @@ export async function markDraftReadyAndAwaitCi(
   } catch (err) {
     log(`could not read PR #${prNumber}'s check runs: ${errText(err)}`);
   }
-  return { ready: true, ciStarted: false, draft };
+  return { ready: true, ciStarted: false, ...base };
 }
 
 export function errText(err: unknown): string {
