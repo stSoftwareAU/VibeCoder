@@ -28,10 +28,9 @@ import {
   findMissingCriteria,
 } from "./missing_criterion_close_guard.ts";
 import {
-  blockedCriteriaDependencies,
-  withBlockedDependencies,
+  describeDependencyRecord,
+  recordBlockedCriteriaDependencies,
 } from "./blocked_criteria_dependencies.ts";
-import { formatDependencyRef } from "./blocked_outcome.ts";
 import { shouldWarnDecision } from "./decision_warn_dedup.ts";
 import {
   foreignMergedPrComment,
@@ -391,11 +390,10 @@ export async function ensureIssueClosedIfPrMerged(
       "--repo",
       repo,
       "--json",
-      "state,milestone,labels,body",
+      "state,milestone,labels",
     ]);
     const issueData = JSON.parse(issueOutput) as {
       state: string;
-      body?: string;
       milestone?: { title: string } | null;
       labels?: Array<{ name: string }>;
     };
@@ -432,52 +430,40 @@ export async function ensureIssueClosedIfPrMerged(
       }
       // Issue #5892: a criterion blocked on another issue is recorded as a
       // `Depends on` line so the dependency gate holds this issue.
-      let dependencyNote = "";
-      const blockedDeps = blockedCriteriaDependencies(prState.body ?? "");
-      const recorded = withBlockedDependencies(
-        issueData.body ?? "",
-        blockedDeps,
-        { repo, issueNumber },
+      const dependencyRecord = await recordBlockedCriteriaDependencies(
+        repo,
+        issueNumber,
+        missing,
+        ghCommandFn,
       );
-      if (recorded.added.length > 0) {
-        const refs = recorded.added.map(formatDependencyRef);
-        try {
-          await ghCommandFn([
-            "issue",
-            "edit",
-            String(issueNumber),
-            "--repo",
+      if (dependencyRecord.recorded.length > 0) {
+        logger.info(
+          "Recorded the merged PR's blocked criteria as dependencies so the gate holds the issue (Issue #5892)",
+          {
             repo,
-            "--body",
-            recorded.body,
-          ]);
-          logger.info(
-            "Recorded the merged PR's blocked criteria as dependencies so the gate holds the issue (Issue #5892)",
-            { repo, issueNumber, prNumber, dependencies: [...refs] },
-          );
-          await invalidatePostMutation(deps.cache, repo, issueNumber);
-          dependencyNote = ` — recorded Depends on ${
-            refs.join(", ")
-          } so the dependency gate holds it`;
-        } catch (error) {
-          const message = error instanceof Error
-            ? error.message
-            : String(error);
-          logger.warn(
-            "Could not record the merged PR's blocked criteria as dependencies (Issue #5892)",
-            {
-              repo,
-              issueNumber,
-              prNumber,
-              dependencies: [...refs],
-              error: message,
-            },
-          );
-          dependencyNote = ` — could not record Depends on ${
-            refs.join(", ")
-          }: ${message}`;
-        }
+            issueNumber,
+            prNumber,
+            dependencies: [...dependencyRecord.recorded],
+          },
+        );
+        await invalidatePostMutation(deps.cache, repo, issueNumber);
       }
+      if (
+        dependencyRecord.error !== undefined ||
+        dependencyRecord.unreadable.length > 0
+      ) {
+        logger.warn(
+          "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)",
+          {
+            repo,
+            issueNumber,
+            prNumber,
+            error: dependencyRecord.error,
+            unreadable: [...dependencyRecord.unreadable],
+          },
+        );
+      }
+      const dependencyNote = describeDependencyRecord(dependencyRecord);
       return {
         ok: true,
         value: {

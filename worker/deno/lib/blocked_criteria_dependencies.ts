@@ -11,46 +11,60 @@
  * `isDependencyBlocked` holds the issue until the dependency closes.
  */
 
-import { parseClosureEntries } from "./acceptance_criteria_gate.ts";
 import {
   type BlockedDependency,
   buildDependencyLine,
   formatDependencyRef,
 } from "./blocked_outcome.ts";
+import { bodyDeclaresDependency } from "./blocked_deferral.ts";
 import { fieldValue } from "./closure_entry_grammar.ts";
-import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { upsertWorkerRecordLine } from "./worker_record_block.ts";
 
-/** Anchored, linear: a reason that *starts* `blocked: [owner/repo]#N`. */
-const BLOCKED_REASON_RE =
-  /^[`*_]*blocked:\s*(?:([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}))?#(\d{1,9})(?!\d)/i;
+/** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
+const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
+const URL_REF_RE =
+  /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})\/issues\/(\d{1,9})(?!\d)/i;
+const SHORT_REF_RE =
+  /^(?:([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}))?#(\d{1,9})(?!\d)/;
+
+const UNREADABLE_CAP = 200;
 
 /**
- * The dependencies a PR body's unmet criteria say they are blocked on.
+ * The dependencies the unmet closure entries say they are blocked on.
  *
- * @param prBody - The merged PR's body.
- * @returns De-duplicated (case-insensitive) references, in body order.
+ * @param unmetEntries - Closure-entry texts that are partial or missing.
+ * @returns De-duplicated (case-insensitive) references in entry order, and the
+ *   `blocked:` reasons that name no readable issue reference.
  */
 export function blockedCriteriaDependencies(
-  prBody: string,
-): BlockedDependency[] {
-  const found: BlockedDependency[] = [];
+  unmetEntries: readonly string[],
+): { dependencies: BlockedDependency[]; unreadable: string[] } {
+  const dependencies: BlockedDependency[] = [];
+  const unreadable: string[] = [];
   const seen = new Set<string>();
-  for (const entry of parseClosureEntries(prBody)) {
-    if (entry.status !== "missing" && entry.status !== "partial") continue;
-    const reason = fieldValue(entry.text, "reason");
+  for (const text of unmetEntries) {
+    const reason = fieldValue(text, "reason");
     if (reason === null) continue;
-    const match = reason.match(BLOCKED_REASON_RE);
-    if (!match) continue;
-    const dep: BlockedDependency = match[1]
-      ? { repo: match[1], number: Number(match[2]) }
-      : { number: Number(match[2]) };
+    const prefix = reason.match(BLOCKED_PREFIX_RE);
+    if (!prefix) continue;
+    const rest = reason.slice(prefix[0].length);
+    const url = rest.match(URL_REF_RE);
+    const short = url ? null : rest.match(SHORT_REF_RE);
+    const repo = url ? url[1] : short?.[1];
+    const num = url ? url[2] : short?.[2];
+    if (num === undefined) {
+      unreadable.push(reason.slice(0, UNREADABLE_CAP));
+      continue;
+    }
+    const dep: BlockedDependency = repo
+      ? { repo, number: Number(num) }
+      : { number: Number(num) };
     const key = formatDependencyRef(dep).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    found.push(dep);
+    dependencies.push(dep);
   }
-  return found;
+  return { dependencies, unreadable };
 }
 
 /**
@@ -68,26 +82,109 @@ export function withBlockedDependencies(
   self: { repo: string; issueNumber: number },
 ): { body: string; added: BlockedDependency[] } {
   const selfRepo = self.repo.toLowerCase();
-  const keyOf = (repo: string | undefined, number: number): string => {
-    const sameRepo = repo === undefined || repo.toLowerCase() === selfRepo;
-    return `${sameRepo ? "" : repo.toLowerCase()}#${number}`;
-  };
-  const selfKey = keyOf(undefined, self.issueNumber);
-  const declared = new Set(
-    extractDependencyReferencesDetailed(body).map((ref) =>
-      keyOf(ref.repo, ref.number)
-    ),
-  );
-
   let next = body;
   const added: BlockedDependency[] = [];
+  const batch = new Set<string>();
   for (const dep of deps) {
-    if (dep.deployment) continue;
-    const key = keyOf(dep.repo, dep.number);
-    if (key === selfKey || declared.has(key)) continue;
-    declared.add(key);
+    const sameRepo = dep.repo === undefined ||
+      dep.repo.toLowerCase() === selfRepo;
+    if (sameRepo && dep.number === self.issueNumber) continue;
+    const key = formatDependencyRef(dep).toLowerCase();
+    if (batch.has(key)) continue;
+    batch.add(key);
+    if (
+      bodyDeclaresDependency(next, {
+        dependency: dep,
+        dependencies: [dep],
+        reason: "",
+      })
+    ) continue;
     next = upsertWorkerRecordLine(next, buildDependencyLine(dep));
     added.push(dep);
   }
   return { body: next, added };
+}
+
+/** Outcome of {@link recordBlockedCriteriaDependencies}. */
+export interface BlockedDependencyRecord {
+  recorded: string[];
+  unreadable: string[];
+  error?: string;
+}
+
+/**
+ * Record the unmet entries' blocked references as `Depends on` lines in the
+ * issue body. Never throws; a failure is returned in `error`.
+ */
+export async function recordBlockedCriteriaDependencies(
+  repo: string,
+  issueNumber: number,
+  unmetEntries: readonly string[],
+  ghCommandFn: (args: string[]) => Promise<string>,
+): Promise<BlockedDependencyRecord> {
+  const { dependencies, unreadable } = blockedCriteriaDependencies(
+    unmetEntries,
+  );
+  if (dependencies.length === 0) return { recorded: [], unreadable };
+  try {
+    const output = await ghCommandFn([
+      "issue",
+      "view",
+      String(issueNumber),
+      "--repo",
+      repo,
+      "--json",
+      "body",
+    ]);
+    const data = JSON.parse(output) as { body?: unknown } | null;
+    if (typeof data?.body !== "string") {
+      return {
+        recorded: [],
+        unreadable,
+        error:
+          "issue view returned no body field — not editing the issue description",
+      };
+    }
+    const next = withBlockedDependencies(data.body, dependencies, {
+      repo,
+      issueNumber,
+    });
+    if (next.added.length === 0) return { recorded: [], unreadable };
+    await ghCommandFn([
+      "issue",
+      "edit",
+      String(issueNumber),
+      "--repo",
+      repo,
+      "--body",
+      next.body,
+    ]);
+    return { recorded: next.added.map(formatDependencyRef), unreadable };
+  } catch (error) {
+    return {
+      recorded: [],
+      unreadable,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
+/** The reason suffix describing a record attempt; empty when nothing applies. */
+export function describeDependencyRecord(
+  result: BlockedDependencyRecord,
+): string {
+  let note = "";
+  if (result.error !== undefined) {
+    note += ` — could not record Depends on …: ${result.error}`;
+  } else if (result.recorded.length > 0) {
+    note += ` — recorded Depends on ${
+      result.recorded.join(", ")
+    } so the dependency gate holds it`;
+  }
+  if (result.unreadable.length > 0) {
+    note += ` — blocked reason(s) name no readable issue reference: ${
+      result.unreadable.join("; ")
+    }`;
+  }
+  return note;
 }

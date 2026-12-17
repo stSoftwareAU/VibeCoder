@@ -500,6 +500,13 @@ bash `worker/run_core.sh` conductor. It sequences:
    it. Both closers also leave the issue open, labels kept, when the merged
    body names it only as `Part of #N` and no closing keyword names it (Issue
    #5135, `namesIssueOnlyAsPartOf`); a closing keyword still wins. Both
+   closers also record each criterion whose reason starts
+   `blocked: owner/repo#N` as `Depends on owner/repo#N` in the issue body's
+   worker record block (Issue #5892,
+   [blocked_criteria_dependencies.ts](../worker/deno/lib/blocked_criteria_dependencies.ts)),
+   so the dependency gate holds the issue until that dependency closes
+   instead of re-queuing it; a `blocked:` reason with no readable issue
+   reference is named in their diagnostic output. Both
    closers record the missing criteria in their diagnostic output;
    they neither apply `needs-human` nor post repeated hand-off comments.
    `ensureIssueClosedIfPrMerged` (the sweep and recovery path) logs a
@@ -550,7 +557,7 @@ flowchart TD
     R -->|No| F{"Merge landed on the<br/>default branch? (#4396)"}
     F -->|No| Z
     F -->|Yes| M{"PR's closure block marks<br/>a criterion partial or missing? (#3177)"}
-    M -->|Yes| H["Left open and queued<br/>to finish the missing criteria"]
+    M -->|Yes| H["Left open and queued<br/>to finish the missing criteria<br/>— held by the dependency gate when a criterion is blocked on another issue"]
     M -->|No| G["Closed, naming the PR<br/>and the merge commit"]
     style G fill:#2d6a4f,stroke:#1b4332,color:#fff
     style H fill:#e9c46a,stroke:#b08900,color:#000
