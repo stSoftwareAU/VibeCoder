@@ -1,0 +1,12 @@
+{
+  "issue": 5996,
+  "chunk": "top-up-5996",
+  "title": "top-up: ready_promotion_record",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5996",
+  "definition": "Ready-for-review promotion record module ready_promotion_record.ts (#5996)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/ready_promotion_record.ts"
+  ],
+  "sweptAt": "44ba9ce6a0c73222fe95d45e6ef1e596790a106a"
+}
