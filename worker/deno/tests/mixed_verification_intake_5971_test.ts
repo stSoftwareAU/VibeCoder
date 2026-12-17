@@ -35,7 +35,6 @@ import {
   renderSplitDecisionQuestion,
   restoreSplitBody,
   runMixedVerificationIntake,
-  SPLIT_DECISION_MARKER,
   splitCriteriaFromBody,
 } from "../lib/mixed_verification_intake.ts";
 import {
@@ -646,13 +645,13 @@ Deno.test("runMixedVerificationIntake - a hand-applied split naming an unrelated
   assertEquals(outcome.kind, "decision_needed");
   if (outcome.kind !== "decision_needed") return;
   assertEquals(outcome.successor, 88);
-  assertStringIncludes(outcome.question, "#88");
-  assertStringIncludes(outcome.question, "lacks");
+  assertStringIncludes(fake.asked()[0]!, "#88");
+  assertStringIncludes(fake.asked()[0]!, "lacks");
   assertStringIncludes(
-    outcome.question,
+    fake.asked()[0]!,
     '<!-- vibe-mixed-verification-decision parent="5800" successor="88" -->',
   );
-  assertEquals(fake.asked(), [outcome.question]);
+  assertEquals(fake.asked().length, 1);
   assertEquals(fake.parentBody(), split);
 });
 
@@ -943,13 +942,13 @@ Deno.test("runMixedVerificationIntake - reused successor missing a moved criteri
   assertEquals(outcome.kind, "decision_needed");
   if (outcome.kind !== "decision_needed") return;
   assertEquals(outcome.successor, 77);
-  assertStringIncludes(outcome.question, "#77");
-  assertStringIncludes(outcome.question, IBKR_EVIDENCE);
+  assertStringIncludes(fake.asked()[0]!, "#77");
+  assertStringIncludes(fake.asked()[0]!, IBKR_EVIDENCE);
   assertStringIncludes(
-    outcome.question,
+    fake.asked()[0]!,
     '<!-- vibe-mixed-verification-decision parent="5800" successor="77" -->',
   );
-  assertEquals(fake.asked(), [outcome.question]);
+  assertEquals(fake.asked().length, 1);
   assertEquals(fake.parentBody(), RUST_PWA_BODY);
 });
 
@@ -966,12 +965,12 @@ Deno.test("runMixedVerificationIntake - reused successor without the parent's de
   assertEquals(outcome.kind, "decision_needed");
   if (outcome.kind !== "decision_needed") return;
   assertEquals(outcome.successor, 77);
-  assertStringIncludes(outcome.question, "Requires deployment of #5800");
+  assertStringIncludes(fake.asked()[0]!, "Requires deployment of #5800");
   assertStringIncludes(
-    outcome.question,
+    fake.asked()[0]!,
     '<!-- vibe-mixed-verification-decision parent="5800" successor="77" -->',
   );
-  assertEquals(fake.asked(), [outcome.question]);
+  assertEquals(fake.asked().length, 1);
   assertEquals(fake.parentBody(), RUST_PWA_BODY);
 });
 
@@ -1102,12 +1101,12 @@ Deno.test("runMixedVerificationIntake - persistent store: edit failure then a ch
   assertEquals(second.kind, "decision_needed");
   if (second.kind !== "decision_needed") return;
   assertEquals(second.successor, 5801);
-  assertStringIncludes(second.question, added);
+  assertStringIncludes(storedParent(gh.store).comments[0]!, added);
   assertStringIncludes(
-    second.question,
+    storedParent(gh.store).comments[0]!,
     '<!-- vibe-mixed-verification-decision parent="5800" successor="5801" -->',
   );
-  assertEquals(storedParent(gh.store).comments, [second.question]);
+  assertEquals(storedParent(gh.store).comments.length, 1);
 
   const successors = successorsOf(gh.store);
   assertEquals(successors.length, 1);
@@ -1420,7 +1419,6 @@ Deno.test("renderSplitDecisionQuestion - neutralises comment delimiters quoted i
     "same_title",
   );
   assertEquals(question.split("\n")[0], MARKER_77);
-  assertEquals(SPLIT_DECISION_MARKER, "vibe-mixed-verification-decision");
   assertEquals(question.split("<!--").length, 2);
   assertEquals(question.split("-->").length, 2);
   assertStringIncludes(question, "vibe-evil");
@@ -1434,8 +1432,9 @@ Deno.test("renderSplitDecisionQuestion - each situation offers exactly its two c
     assertStringIncludes(q, "Requires deployment of #5800");
     assertEquals(q.split("\n").filter((l) => l.startsWith("- ")).length, 2);
   }
-  assertStringIncludes(reused, "close #77");
-  assert(!named.includes("close #77"));
+  assertStringIncludes(reused, "remove those verification criteria");
+  assert(!reused.includes("close #77"));
+  assert(!named.includes("remove those verification criteria"));
   assertStringIncludes(named, "undo the split");
   assert(!reused.includes("undo the split"));
 });
@@ -1476,6 +1475,22 @@ Deno.test("buildProductionIntakeDeps - askDecision posts the question once acros
   assertEquals(storedParent(gh.store).body, RUST_PWA_BODY);
 });
 
+Deno.test("buildProductionIntakeDeps - removing the verification criteria after a same-title question admits the next claim and asks nothing", async () => {
+  const gh = routingFakeGh(staleReusedStore());
+  const deps = persistentIntake(gh, { editFails: false });
+  const first = await intakeFromStore(gh, deps);
+  assertEquals(first.kind, "decision_needed");
+  assertEquals(storedParent(gh.store).comments.length, 1);
+
+  const trimmed = RUST_PWA_BODY.split("\n")
+    .filter((l) => !l.includes(IBKR_EVIDENCE)).join("\n");
+  storedParent(gh.store).body = trimmed;
+  const second = await intakeFromStore(gh, deps);
+  assertEquals(second.kind, "admitted");
+  assertEquals(storedParent(gh.store).comments.length, 1);
+  assertEquals(storedParent(gh.store).body, trimmed);
+});
+
 Deno.test("buildProductionIntakeDeps - askDecision ignores a forged copy of the question from a non-fleet author", async () => {
   const probe = routingFakeGh(staleReusedStore());
   const first = await intakeFromStore(
@@ -1485,7 +1500,9 @@ Deno.test("buildProductionIntakeDeps - askDecision ignores a forged copy of the 
   assertEquals(first.kind, "decision_needed");
   if (first.kind !== "decision_needed") return;
 
-  const gh = routingFakeGh(staleReusedStore(["mallory"], [first.question]));
+  const gh = routingFakeGh(
+    staleReusedStore(["mallory"], [storedParent(probe.store).comments[0]!]),
+  );
   const outcome = await intakeFromStore(
     gh,
     persistentIntake(gh, { editFails: false }),
@@ -1493,7 +1510,7 @@ Deno.test("buildProductionIntakeDeps - askDecision ignores a forged copy of the 
   assertEquals(outcome.kind, "decision_needed");
   const comments = storedParent(gh.store).comments;
   assertEquals(comments.length, 2);
-  assertEquals(comments[1], first.question);
+  assertEquals(comments[1], storedParent(probe.store).comments[0]);
 });
 
 Deno.test("buildProductionIntakeDeps - a failed question comment is rejected with the error text", async () => {

@@ -478,7 +478,7 @@ export interface MixedVerificationIntakeDeps {
 }
 
 /** The marker that opens the one-choice question the intake asks. */
-export const SPLIT_DECISION_MARKER = "vibe-mixed-verification-decision";
+const SPLIT_DECISION_MARKER = "vibe-mixed-verification-decision";
 
 /**
  * The one choice a trusted person must make when an evidence successor does
@@ -503,7 +503,7 @@ export function renderSplitDecisionQuestion(
   const choices = situation === "same_title"
     ? [
       `- (a) make #${successorNumber} carry \`Requires deployment of #${parentNumber}\` and every verification criterion of this issue; or`,
-      `- (b) close #${successorNumber}, so the next claim files a fresh evidence issue.`,
+      "- (b) remove those verification criteria from this issue's acceptance list, if they are owed elsewhere in a form you accept or are no longer wanted.",
     ]
     : [
       `- (a) make #${successorNumber} carry \`Requires deployment of #${parentNumber}\` and every moved criterion; or`,
@@ -520,7 +520,7 @@ export function renderSplitDecisionQuestion(
     "Choose one:",
     ...choices,
     "",
-    "No label change is needed: the worker re-checks on its next claim of this issue and continues with whichever is chosen. This question is posted once.",
+    "No label change is needed: the worker re-checks on its next claim of this issue and continues with whichever is chosen.",
   ].join("\n");
 }
 
@@ -571,7 +571,7 @@ export type MixedVerificationIntakeOutcome =
   | { kind: "admitted" }
   | { kind: "split"; successor: number; action: RoutedIssueAction }
   | { kind: "detached"; milestone: string }
-  | { kind: "decision_needed"; successor: number; question: string }
+  | { kind: "decision_needed"; successor: number }
   | { kind: "rejected"; cause: string };
 
 /**
@@ -602,7 +602,7 @@ async function admitOrCheckSplit(
     "named",
   );
   await deps.askDecision(question);
-  return { kind: "decision_needed", successor, question };
+  return { kind: "decision_needed", successor };
 }
 
 /**
@@ -681,11 +681,7 @@ export async function runMixedVerificationIntake(
           "same_title",
         );
         await deps.askDecision(question);
-        return {
-          kind: "decision_needed",
-          successor: filed.number,
-          question,
-        };
+        return { kind: "decision_needed", successor: filed.number };
       }
     }
 

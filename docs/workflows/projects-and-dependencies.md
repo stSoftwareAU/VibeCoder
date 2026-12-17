@@ -431,13 +431,14 @@ opens with `<!-- vibe-mixed-verification-decision parent="N" successor="M" -->`
 and asks the one unresolved choice:
 
 - For a reused successor, make #M carry the prerequisite and every verification
-  criterion, or close #M so the next claim files a fresh one.
+  criterion, or remove those verification criteria from the code issue.
 - For the named successor of an already-split body, make #M carry them, or undo
   the split by putting the moved criteria back in the acceptance list.
 
-The comment is posted once. A later claim reads the issue's comments and posts
-nothing when a fleet-authored comment with the identical text exists. A copy by
-any other author does not count. Criteria quoted in the comment have HTML comment
+A later claim reads the issue's comments and posts nothing when a
+fleet-authored comment with the identical text exists. A copy by any other
+author does not count, and if the fleet author set cannot be resolved the
+question is posted again. Criteria quoted in the comment have HTML comment
 delimiters neutralised. The worker adds no label (not `needs-human`) and
 releases the claim. The run ends early with reason
 `mixed_verification_decision_needed: evidence successor #M needs a trusted choice`,
