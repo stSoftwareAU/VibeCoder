@@ -120,7 +120,7 @@ sequenceDiagram
 ```
 
 - **App key.**
-  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::on Linux, a provisioned run launches the agent with the App key masked, so the agent reads it empty (Issue #5879)`
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::"on Linux, a provisioned run launches the agent with the App key masked, so the agent reads it empty (Issue #5879)"`
   runs `runClaudeWithTimeout` with a stub agent, a fake GitHub and a synthetic
   App key. Against the base-branch `claude_runner.ts` it failed (`KEY=readable`
   instead of `KEY=masked`). It passes at the head.
