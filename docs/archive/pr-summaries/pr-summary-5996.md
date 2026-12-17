@@ -17,8 +17,7 @@ This PR adds a durable **promotion record**:
 - The auto-merge sweep resumes such a draft on any worker. It first re-reads the
   record (its author must be a fleet author), the live head (it must equal the
   record's head), the issue (open, no live fleet claim), the backoff (30 min
-  doubling, capped at 6 h) and the attempt bound (6 attempts, then
-  `exhausted`).
+  doubling, capped at 6 h) and the attempt bound (6 attempts, then `exhausted`).
 - It then marks the PR ready with a stale-head guard (`expectedHead`) and waits
   for ready-for-review CI on that head. Only then does the sweep's existing
   arming path run.
@@ -36,26 +35,24 @@ required-checks and CI-repair sentences. Part of #5996.
 - Neither a pushed head nor a reviewer note means ready. Only a recorded
   completion on a specific head allows the sweep to publish a held draft, so a
   deliberate hold can never be published by mistake.
-- The record lives on the PR, not on the host, so any worker can resume it
-  after a release or restart. It is written over REST because the observed
-  failure coincided with an exhausted GraphQL quota (`gh pr ready` is
-  GraphQL-only).
+- The record lives on the PR, not on the host, so any worker can resume it after
+  a release or restart. It is written over REST because the observed failure
+  coincided with an exhausted GraphQL quota (`gh pr ready` is GraphQL-only).
 
 ### Essential Design Decisions
 
-- The PR body is never rewritten. It keeps its hold marker and its
-  `Part of #N` / `Closes #N`, and the record never claims the issue complete.
-- The record is read only from its first line, and only from a fleet author.
-  An unreadable comments read keeps the draft held (fail closed).
+- The PR body is never rewritten. It keeps its hold marker and its `Part of #N`
+  / `Closes #N`, and the record never claims the issue complete.
+- The record is read only from its first line, and only from a fleet author. An
+  unreadable comments read keeps the draft held (fail closed).
 - If the head moves between the sweep's read and `gh pr ready`, nothing changes
   and no attempt is counted. A later completion run on an `exhausted` record
   starts a new bounded cycle and keeps the original `since`, so the age stays
-  honest. A successful ready on the completion path marks the record
-  `promoted`.
+  honest. A successful ready on the completion path marks the record `promoted`.
 - Review state is not read before marking ready. Marking ready approves and
   merges nothing, and GitHub still enforces review and the required checks at
-  merge through the existing arming path. The Spec reviewer counted this
-  against "re-read … required review" (see Acceptance Criteria).
+  merge through the existing arming path. The Spec reviewer counted this against
+  "re-read … required review" (see Acceptance Criteria).
 
 ### Undiscoverable Facts
 
@@ -64,8 +61,8 @@ required-checks and CI-repair sentences. Part of #5996.
   delivered by this issue. Classification: **actionable**.
 - A live read of GRQ-AutoTrader#8755 showed its body opening with the
   draft-continuation marker. The same session's `gh` calls failed with
-  `GraphQL: API rate limit already exceeded for user ID 283951956.`. This fits
-  a failed GraphQL `gh pr ready`, but it does not prove that was the original
+  `GraphQL: API rate limit already exceeded for user ID 283951956.`. This fits a
+  failed GraphQL `gh pr ready`, but it does not prove that was the original
   cause.
 
 ## Evidence
@@ -98,25 +95,25 @@ sequenceDiagram
   (`markDraftReadyAndAwaitCi` returns `headRefOid`, `error`, `headMoved` and
   takes `expectedHead`).
 - Telemetry: each sweep attempt emits a `draft_promotion` / `ready_retry`
-  self-heal event with age, cause, attempts and next action. Skip decisions
-  are logged with the same fields.
+  self-heal event with age, cause, attempts and next action. Skip decisions are
+  logged with the same fields.
 - Docs: `docs/workflows/issue-processing.md`, `docs/MERGE.md`,
   `docs/GH-API-OPTIMISATION.md` (one extra REST comments read per pass for each
   held draft).
 - Ledger: `docs/audits/lib-sweep-coverage/top-up-5996.json` claims the new
   module (required by `worker/deno/tests/lib_sweep_coverage_test.ts`).
-- Twin check: `deno task pr-summary-check` is untouched because no
-  PR-summary gate changed.
+- Twin check: `deno task pr-summary-check` is untouched because no PR-summary
+  gate changed.
 
 ## Reproduction
 
 - **symptom** — a completed draft continuation whose `gh pr ready` failed was
   never promoted by the sweep, because its body opens with the hold marker
-- **status** — `partial` — reason: the end-to-end scenario test was written
-  with the fix and was not run against the base branch, which has no
-  promotion-record module. The base-branch behaviour it replaces
-  (`readyOrphanedDraftPr` returns `false` for any body opening with the marker)
-  was read in `worker/deno/lib/draft_pr_self_heal.ts` on `main`, not run
+- **status** — `partial` — reason: the end-to-end scenario test was written with
+  the fix and was not run against the base branch, which has no promotion-record
+  module. The base-branch behaviour it replaces (`readyOrphanedDraftPr` returns
+  `false` for any body opening with the marker) was read in
+  `worker/deno/lib/draft_pr_self_heal.ts` on `main`, not run
 - **regression test** —
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::completed continuation with failed ready converges after release/restart`
 
@@ -132,58 +129,58 @@ sequenceDiagram
   reviewer: partial — reason: both completion ready paths (existing PR and the
   REST create fallback) write the record, but when the REST write itself fails
   nothing is persisted and only the failure reason and error log say so
-- **partial** — Resume verified eligible fleet-owned continuations
-  automatically on the next maintenance pass, independently of the original
-  machine or claim. Re-read trust, live claim, explicit hold, latest head,
-  current draft state and required review before changing state; bounded
-  retries with accurate diagnostics, not indefinite silent WIP occupation. —
-  evidence: `worker/deno/tests/draft_promotion_resume_5996_test.ts` —
-  reviewer: partial — reason: required review state is not re-read before
-  marking ready (GitHub enforces it at merge), and the wait, stale-head and
-  exhausted states are logged but emit no telemetry event
+- **partial** — Resume verified eligible fleet-owned continuations automatically
+  on the next maintenance pass, independently of the original machine or claim.
+  Re-read trust, live claim, explicit hold, latest head, current draft state and
+  required review before changing state; bounded retries with accurate
+  diagnostics, not indefinite silent WIP occupation. — evidence:
+  `worker/deno/tests/draft_promotion_resume_5996_test.ts` — reviewer: partial —
+  reason: required review state is not re-read before marking ready (GitHub
+  enforces it at merge), and the wait, stale-head and exhausted states are
+  logged but emit no telemetry event
 - **partial** — When an increment is independently reviewable but original
   acceptance is incomplete, preserve `Part of #N` and remaining scope; never
-  invent completion or approval. If truly unfinished, resume its
-  implementation. Keep intentionally incomplete/security-sensitive rollout
-  drafts (for example GRQ-AutoTrader#7464) held, with their real blockers and
-  resume condition. — evidence:
+  invent completion or approval. If truly unfinished, resume its implementation.
+  Keep intentionally incomplete/security-sensitive rollout drafts (for example
+  GRQ-AutoTrader#7464) held, with their real blockers and resume condition. —
+  evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::intentional hold with no record is never readied or commented on`
   — reviewer: partial — reason: holds are preserved and the body is untouched,
   but a held draft's real blockers and resume condition are not surfaced
 - **met** — Verify the ready-for-review event and fresh CI on the actual head,
   then use existing arming mechanism only when eligible. No force merge, no
-  bypass of reviews/CI/owner bootstrap gates, no weakening credential
-  isolation. Do not rerun a stale draft-state Quality failure. — evidence:
+  bypass of reviews/CI/owner bootstrap gates, no weakening credential isolation.
+  Do not rerun a stale draft-state Quality failure. — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::sweep arms a recorded draft only after it was readied and CI started`
   — reviewer: met
 - **partial** — Use existing fleet completion telemetry to surface age, reason
   and next action for stranded drafts; prefer finishing them over starting more
   work when WIP capacity is full. — evidence: `promotionTelemetry` in
   `worker/deno/lib/ready_promotion_record.ts` — reviewer: partial — reason:
-  events go to the self-heal events log rather than the PR completion
-  snapshot, and nothing changes WIP-capacity scheduling (the sweep already runs
-  before issue work each cycle)
+  events go to the self-heal events log rather than the PR completion snapshot,
+  and nothing changes WIP-capacity scheduling (the sweep already runs before
+  issue work each cycle)
 - **met** — Deterministic regression exercises a completed continuation with
   failed ready command, worker release/restart, stale-head race, fresh CI
   triggering and safe arming; another fixture preserves intentional hold and
   incomplete-scope semantics. — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts` — reviewer: met
-- **partial** — Verify an eligible draft converges without human
-  intervention, stale draft gate never causes red CI repair, and the actual
-  latest required checks remain mandatory. — evidence:
+- **partial** — Verify an eligible draft converges without human intervention,
+  stale draft gate never causes red CI repair, and the actual latest required
+  checks remain mandatory. — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts`,
   `worker/deno/tests/draft_state_run_5966_test.ts` (existing, passed on the
-  head) — reviewer: partial — reason: convergence is tested; no new test
-  asserts that the required checks stay mandatory or drives the CI-repair path
+  head) — reviewer: partial — reason: convergence is tested; no new test asserts
+  that the required checks stay mandatory or drives the CI-repair path
 - **met** — Test under existing scoped credentials/container rules, no live
-  broker or AWS actions. — evidence: in-memory `gh` fakes in all three new
-  test files — reviewer: met
+  broker or AWS actions. — evidence: in-memory `gh` fakes in all three new test
+  files — reviewer: met
 - **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5996.json` —
   reviewer: unrequested — reason: the repository's ledger test requires every
   new `lib/` module to be claimed by a sweep slice
-- **unrequested** — completion failure reason and reviewer-note wording now
-  name the cause class and the sweep retry — reviewer: unrequested — reason:
-  supports "accurate diagnostics"; the reason quotes no raw tool output
+- **unrequested** — completion failure reason and reviewer-note wording now name
+  the cause class and the sweep retry — reviewer: unrequested — reason: supports
+  "accurate diagnostics"; the reason quotes no raw tool output
 - **unrequested** — `docs/GH-API-OPTIMISATION.md` cost note — reviewer:
   unrequested — reason: records the extra REST read this change adds
 
@@ -199,9 +196,9 @@ sequenceDiagram
   — reason: fixed in this diff
 - **violation** — private `errText` copy — evidence:
   `worker/deno/lib/ready_promotion_record.ts` — reason: fixed in this diff
-- **violation** — failure reason quoted raw `gh` output without a worker
-  marker — evidence: `worker/deno/lib/phases/completion_phase.ts` — reason:
-  fixed in this diff
+- **violation** — failure reason quoted raw `gh` output without a worker marker
+  — evidence: `worker/deno/lib/phases/completion_phase.ts` — reason: fixed in
+  this diff
 - **violation** — stale-head decision fields read only by tests — evidence:
   `worker/deno/lib/draft_pr_self_heal.ts` — reason: fixed in this diff
 - **violation** — "how" assertions on fake call counts and request paths —
@@ -218,25 +215,25 @@ sequenceDiagram
 ## Test Plan
 
 - Added `worker/deno/tests/ready_promotion_record_5996_test.ts`: cause
-  classification including the observed rate-limit line, cause-line
-  redaction, backoff literals, marker round-trip and anchored parse,
-  `decidePromotion` cases, trust filter, create, increment, new head, exhausted
-  cycle restart, and the promoted body.
+  classification including the observed rate-limit line, cause-line redaction,
+  backoff literals, marker round-trip and anchored parse, `decidePromotion`
+  cases, trust filter, create, increment, new head, exhausted cycle restart, and
+  the promoted body.
 - Added `worker/deno/tests/completion_ready_promotion_5996_test.ts`: a failed
   ready writes one record before the failure returns; a second failure updates
   it to attempts 2; a failed record write is reported in the reason and nothing
   is armed; a later successful ready marks the record promoted; a successful
   ready writes no record.
-- Added `worker/deno/tests/draft_promotion_resume_5996_test.ts`, eight
-  scenarios plus two `sweepAutoMerge` tests: convergence after
-  release/restart, stale head, head race, failed retry up to exhausted,
-  intentional hold, untrusted record, live claim, unreadable comments, and
-  arming only after ready and CI start.
-- Edited `worker/deno/tests/draft_ready_ci_4160_test.ts`: added
-  `expectedHead` and error-text tests.
-- Edited `worker/deno/tests/completion_draft_ready_4952_test.ts`: two
-  expected `MarkReadyResult` objects gain the new fields. No assertion was
-  removed, and `ready`/`draft` are still asserted.
+- Added `worker/deno/tests/draft_promotion_resume_5996_test.ts`, eight scenarios
+  plus two `sweepAutoMerge` tests: convergence after release/restart, stale
+  head, head race, failed retry up to exhausted, intentional hold, untrusted
+  record, live claim, unreadable comments, and arming only after ready and CI
+  start.
+- Edited `worker/deno/tests/draft_ready_ci_4160_test.ts`: added `expectedHead`
+  and error-text tests.
+- Edited `worker/deno/tests/completion_draft_ready_4952_test.ts`: two expected
+  `MarkReadyResult` objects gain the new fields. No assertion was removed, and
+  `ready`/`draft` are still asserted.
 - Edited `worker/deno/tests/auto_merge_ensure_draft_heal_wiring_4952_test.ts`:
   only the fake's `--json` argv match gains `headRefOid`, and the
   readies-orphaned-draft outcome is unchanged.
@@ -255,6 +252,6 @@ sequenceDiagram
 
 - The full `./quality.sh` did not finish within the run budget (see the skip
   note above).
-- Partial criteria: required-review re-read, WIP-capacity preference,
-  surfacing a held draft's blockers, and tests for required checks staying
-  mandatory and for the CI-repair path.
+- Partial criteria: required-review re-read, WIP-capacity preference, surfacing
+  a held draft's blockers, and tests for required checks staying mandatory and
+  for the CI-repair path.
