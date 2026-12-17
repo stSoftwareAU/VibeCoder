@@ -538,3 +538,11 @@ sequenceDiagram
   `claude_relaunch_production_wiring_5973_test.ts` (14 passed); `deno fmt`,
   `deno lint` and `deno check` clean on the three changed files. The full
   quality gate was not run in this pass.
+
+## PR #5988 CI repair: `gate` closed by a cancelled integration job
+
+- `validate-scripts / integration tests (not a required check)` passed all 799
+  tests (19m45s) and was then cancelled by its own `timeout-minutes: 20` cap; a
+  cancelled called job closes `gate` even under `continue-on-error`. Raised the
+  cap to 30 in `.github/workflows/validate-scripts.yml`. No code or test change.
+- Checks run: none beyond reading the job log; the gate is verified by CI.
