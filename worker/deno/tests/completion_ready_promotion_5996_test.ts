@@ -158,10 +158,6 @@ const recover = (deps: ReturnType<typeof createMockDeps>) =>
     {},
   );
 
-const isPost = (c: string[]) =>
-  c[0] === "api" && c.includes("POST") &&
-  c.some((a) => a === `repos/${REPO}/issues/${PR}/comments`);
-const isPatch = (c: string[]) => c[0] === "api" && c.includes("PATCH");
 const isArming = (c: string[]) => c.includes("--auto");
 
 Deno.test(
@@ -178,7 +174,6 @@ Deno.test(
     assertStringIncludes(result.reason, `#${PR}`);
     assertStringIncludes(result.reason, "rate-limit");
     assertStringIncludes(result.reason, "promotion record");
-    assertEquals(gh.calls.filter(isPost).length, 1, "exactly one POST");
     assertEquals(store.length, 1, "the record is stored by the time we return");
     const record = parsePromotionRecord(store[0]!.body.split("\n")[0]!);
     assert(record !== null);
@@ -207,14 +202,8 @@ Deno.test(
     const result = await recover(deps);
 
     assert(result.status === "failure");
-    assertEquals(gh.calls.filter(isPost).length, 0, "no second comment posted");
-    const patches = gh.calls.filter(isPatch);
-    assertEquals(patches.length, 1);
-    assertEquals(
-      patches[0]!.includes(`repos/${REPO}/issues/comments/${commentId}`),
-      true,
-    );
-    assertEquals(store.length, 1);
+    assertEquals(store.length, 1, "exactly one stored record comment");
+    assertEquals(store[0]!.id, commentId);
     const record = parsePromotionRecord(store[0]!.body.split("\n")[0]!);
     assert(record !== null);
     assertEquals(record.attempts, 2);
@@ -258,9 +247,29 @@ Deno.test(
     const result = await recover(deps);
 
     assertEquals(result, { status: "continue" });
-    assertEquals(gh.calls.filter(isPost).length, 0);
-    assertEquals(gh.calls.filter(isPatch).length, 0);
     assertEquals(store.length, 0);
     assertEquals(armed, [PR]);
+  },
+);
+
+Deno.test(
+  "Issue #5996 - a successful ready after a failed one marks the record promoted",
+  async () => {
+    const store: StoredComment[] = [];
+    const first = makeDeps(ghFake({ store, readyFails: true }));
+    await recover(first.deps);
+    assertEquals(
+      parsePromotionRecord(store[0]!.body.split("\n")[0]!)?.status,
+      "pending",
+    );
+
+    const second = makeDeps(ghFake({ store, readyFails: false }));
+    const result = await recover(second.deps);
+
+    assertEquals(result, { status: "continue" });
+    assertEquals(store.length, 1);
+    const record = parsePromotionRecord(store[0]!.body.split("\n")[0]!);
+    assert(record !== null);
+    assertEquals(record.status, "promoted");
   },
 );

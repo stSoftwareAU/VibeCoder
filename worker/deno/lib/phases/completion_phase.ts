@@ -237,6 +237,8 @@ import type { DegradedShortfall } from "../degraded_delivery.ts";
 import { markDraftReadyAndAwaitCi } from "../draft_continuation_pr.ts";
 import {
   classifyReadyFailure,
+  markPromotionDone,
+  readLatestPromotionRecord,
   type ReadyFailureCause,
   recordFailedPromotion,
 } from "../ready_promotion_record.ts";
@@ -779,6 +781,41 @@ async function readyDraftBeforeArming(
         ciStarted,
       });
     }
+    // Issue #5996: a successful ready closes any pending/exhausted record.
+    try {
+      const latest = await readLatestPromotionRecord({
+        repo,
+        prNumber,
+        gh: deps.github.runGhCommand,
+        fleetAuthors,
+      });
+      if (
+        latest !== null && latest !== "unreadable" &&
+        latest.record.status !== "promoted"
+      ) {
+        const done = await markPromotionDone({
+          repo,
+          commentId: latest.commentId,
+          record: latest.record,
+          gh: deps.github.runGhCommand,
+        });
+        if (!done.ok) {
+          logger.error(
+            `Could not mark the ready promotion record promoted on PR #${prNumber} (Issue #5996)`,
+            { repo, prNumber, error: done.error },
+          );
+        }
+      }
+    } catch (err) {
+      logger.error(
+        `Could not clear the ready promotion record on PR #${prNumber} (Issue #5996)`,
+        {
+          repo,
+          prNumber,
+          error: err instanceof Error ? err.message : String(err),
+        },
+      );
+    }
   } else {
     // A failed ready never arms auto-merge, whatever the draft state.
     readyFailure = true;
@@ -831,12 +868,6 @@ interface StillDraft {
   recordError: string | null;
 }
 
-/** A one-line, short, backtick-free rendering of an error for a reason. */
-function shortError(text: string): string {
-  const flat = text.replace(/`/g, "").replace(/\s+/g, " ").trim();
-  return flat.length > 120 ? `${flat.slice(0, 117)}...` : flat;
-}
-
 /**
  * The run fails when `gh pr ready` failed, whether or not the draft state was
  * known (Issue #4952). The reason says "is still a draft" for a known draft
@@ -856,9 +887,7 @@ function stillDraftFailure(
     : "may still be a draft";
   const recovery = stillDraft.recordError === null
     ? "a promotion record on the PR lets the auto-merge sweep retry it, and the next run retries it"
-    : `the promotion record could not be written (${
-      shortError(stillDraft.recordError)
-    }), so only the next run retries it`;
+    : "the promotion record could not be written (see the worker's error log), so only the next run retries it";
   return {
     category: "interrupted",
     status: "failure",

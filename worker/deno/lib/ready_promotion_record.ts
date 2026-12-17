@@ -17,7 +17,8 @@
 
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { redactGhBodyText } from "./gh_body_redaction.ts";
-import { isPrimaryRateLimitMessage } from "./primary_quota_latch.ts";
+import { errText } from "./draft_continuation_pr.ts";
+import { classifyGitHubError, GitHubErrorCategory } from "./github_errors.ts";
 import { isSecondaryRateLimitMessage } from "./secondary_rate_limit.ts";
 
 /** Prefix every promotion-record marker line starts with. */
@@ -47,10 +48,6 @@ export interface PromotionRecord {
   cause: ReadyFailureCause;
 }
 
-const AUTH_RE =
-  /http 401|bad credentials|authentication|resource not accessible by integration|gh auth login/i;
-const NETWORK_RE =
-  /could not resolve host|timeout|timed out|connection reset|connection refused|eof|tls handshake|network is unreachable/i;
 const HEAD_RE = /^[0-9a-f]{40}$/;
 const MARKER_RE =
   /^<!-- vibe-ready-promotion pr="([^"]*)" head="([^"]*)" status="([^"]*)" attempts="([^"]*)" since="([^"]*)" next-after="([^"]*)" cause="([^"]*)" -->$/;
@@ -74,21 +71,24 @@ export function classifyReadyFailure(
   if (lines.length === 0) {
     return { cause: "other", causeLine: "(no error text)" };
   }
-  const isRate = (s: string) =>
-    isPrimaryRateLimitMessage(s) || isSecondaryRateLimitMessage(s);
-  let cause: ReadyFailureCause = "other";
-  let matcher: (s: string) => boolean = () => false;
-  if (isRate(errorText)) {
-    cause = "rate-limit";
-    matcher = isRate;
-  } else if (AUTH_RE.test(errorText)) {
-    cause = "auth";
-    matcher = (s) => AUTH_RE.test(s);
-  } else if (NETWORK_RE.test(errorText)) {
-    cause = "network";
-    matcher = (s) => NETWORK_RE.test(s);
-  }
-  const chosen = lines.find(matcher) ?? lines[0] ?? "";
+  const causeOf = (text: string): ReadyFailureCause => {
+    if (isSecondaryRateLimitMessage(text)) return "rate-limit";
+    switch (classifyGitHubError(text).category) {
+      case GitHubErrorCategory.RateLimit:
+        return "rate-limit";
+      case GitHubErrorCategory.Network:
+        return "network";
+      case GitHubErrorCategory.Authentication:
+      case GitHubErrorCategory.Permission:
+        return "auth";
+      default:
+        return "other";
+    }
+  };
+  const cause = causeOf(errorText);
+  const chosen =
+    (cause === "other" ? undefined : lines.find((l) => causeOf(l) === cause)) ??
+      lines[0] ?? "";
   const causeLine = redactGhBodyText(chosen)
     .replace(/`/g, "")
     .replace(/<!--|-->/g, "")
@@ -240,10 +240,6 @@ export function decidePromotion(
 
 type Gh = (args: string[]) => Promise<string>;
 
-function errText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
-}
-
 /**
  * Reads the newest fleet-authored promotion record on a PR (one REST call).
  * Returns null when there is none and "unreadable" when the read fails, so a
@@ -327,9 +323,15 @@ export async function recordFailedPromotion(args: {
       return { ok: false, error: "existing promotion record is unreadable" };
     }
     const { cause, causeLine } = classifyReadyFailure(args.errorText);
-    const continuing = existing !== null && existing.record.head === head &&
+    const sameHead = existing !== null && existing.record.head === head &&
       existing.record.status !== "promoted";
-    const attempts = continuing ? existing.record.attempts + 1 : 1;
+    // An exhausted record is only met by completion: start a new bounded
+    // cycle but keep the original `since` so the age stays honest.
+    const restarted = sameHead && existing.record.status === "exhausted";
+    const continuing = sameHead;
+    const attempts = continuing && !restarted
+      ? existing.record.attempts + 1
+      : 1;
     const record: PromotionRecord = {
       prNumber: args.prNumber,
       head,

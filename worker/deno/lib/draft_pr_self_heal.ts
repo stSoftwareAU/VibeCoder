@@ -190,7 +190,7 @@ export async function readyOrphanedDraftPr(
           );
         } else if (decision.action === "stale-head") {
           log(
-            `${base}: record head is stale; next action: none until the ` +
+            `${base}: record head ${decision.recordHead} is stale (live head ${decision.liveHead}); next action: none until the ` +
               "next completion run records the current head (Issue #5996)",
           );
         } else {

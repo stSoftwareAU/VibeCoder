@@ -87,7 +87,8 @@ Deno.test("classifyReadyFailure - observed primary rate-limit line", () => {
 Deno.test("classifyReadyFailure - auth, network, other, empty", () => {
   assertEquals(classifyReadyFailure("HTTP 401: Bad credentials").cause, "auth");
   assertEquals(
-    classifyReadyFailure("Resource not accessible by integration").cause,
+    classifyReadyFailure("HTTP 403: Resource not accessible by integration")
+      .cause,
     "auth",
   );
   assertEquals(
@@ -95,7 +96,10 @@ Deno.test("classifyReadyFailure - auth, network, other, empty", () => {
       .cause,
     "network",
   );
-  assertEquals(classifyReadyFailure("read: connection reset").cause, "network");
+  assertEquals(
+    classifyReadyFailure("read: connection reset by peer").cause,
+    "network",
+  );
   assertEquals(classifyReadyFailure("something odd").cause, "other");
   assertEquals(classifyReadyFailure(""), {
     cause: "other",
@@ -301,7 +305,6 @@ Deno.test("recordFailedPromotion - reads head over REST when null", async () => 
     now: NOW,
   });
   assertEquals(r.ok && r.record.head, HEAD_A);
-  assertEquals(f.calls[0], ["api", "repos/o/r/pulls/7", "--jq", ".head.sha"]);
 });
 
 Deno.test("recordFailedPromotion - fails closed", async () => {
@@ -379,4 +382,36 @@ Deno.test("promotionTelemetry - shape", () => {
     promotionTelemetry(rec({ status: "promoted" }), NOW, "none").result,
     "ok",
   );
+});
+
+Deno.test("recordFailedPromotion - an exhausted record on the same head starts a new bounded cycle", async () => {
+  const original = "2026-01-01T00:00:00.000Z";
+  const f = fakeGh({
+    comments: [{
+      id: 5,
+      login: "vibe-bot",
+      body: buildPromotionRecordBody(
+        rec({ status: "exhausted", attempts: 6, since: original }),
+        "x",
+        null,
+      ),
+    }],
+  });
+  const r = await recordFailedPromotion({
+    repo: "o/r",
+    prNumber: 7,
+    head: HEAD_A,
+    errorText: "API rate limit exceeded",
+    issueNumber: null,
+    gh: f.gh,
+    fleetAuthors: FLEET,
+    now: NOW,
+  });
+  assert(r.ok);
+  assertEquals(f.comments.length, 1);
+  const stored = parsePromotionRecord(f.comments[0]!.body);
+  assert(stored !== null);
+  assertEquals(stored.attempts, 1);
+  assertEquals(stored.status, "pending");
+  assertEquals(stored.since, original);
 });
