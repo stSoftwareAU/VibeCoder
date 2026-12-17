@@ -41,6 +41,12 @@ repository's code. Closes #5994.
   checkout's `safe.directory`. With no mirrors, the env and argv are exactly as
   before. Nothing is deleted or replaced: a mirror is only created or fetched
   into.
+- `runRepositoryCommand` keeps only the mirror entries whose key and value
+  `CARRIED_ENV_VALUE` accepts, as `gitSafeDirectoryEnv` already does for the
+  root entry, so `carryEnvThroughSudo` never throws on an odd path. A checkout
+  whose path holds a space gets no mirror entries and no
+  `CARGO_NET_GIT_FETCH_WITH_CLI`; cargo is still spawned and fetches as it did
+  before this change. Each dropped entry is named on a failed run's stderr.
 
 ### Undiscoverable Facts
 
@@ -102,21 +108,29 @@ sequenceDiagram
   - no mirror for another owner's source;
   - a plain directory at the mirror path. This test was red with `git -C`, and
     the clone's repository answered for the mirror.
-- `worker/deno/tests/untrusted_gate_spawn_test.ts`: 4 tests. A dropped cargo
+- `worker/deno/tests/untrusted_gate_spawn_test.ts`: 5 tests. A dropped cargo
   command gets the rewrite and `CARGO_NET_GIT_FETCH_WITH_CLI` with no token; a
   non-cargo command never prepares mirrors; a throwing mirror step returns
-  `ok: false` with its message; mirror failures reach a failed run's stderr.
+  `ok: false` with its message; mirror failures reach a failed run's stderr; a
+  sudo-dropped cargo command in a checkout whose path holds a space, given a
+  non-empty mirror result, is still spawned with no `GIT_CONFIG_*` or
+  `CARGO_NET_GIT_FETCH_WITH_CLI`, and the dropped entries are named on its
+  stderr. That last test was red before the `CARRIED_ENV_VALUE` filter
+  (`refusing to carry GIT_CONFIG_KEY_0 through sudo`).
 - `worker/deno/tests/quality_gate_phase_test.ts`: `gitSafeDirectoryEnv` extra
   entries follow the root entry in order. Existing tests are unchanged and still
   pass, so the no-mirror env is as before.
 - Targeted run of the new and edited test files plus every
   `milestone_merge_gate*` and `*resolution_gate*` test file: 269 passed and 99
   passed (serial), 0 failed. The executor's later run of the mirror file plus
-  `untrusted_gate_spawn_test.ts` (after the `--git-dir` fix): 60 passed.
-- `./quality.sh < /dev/null` on `29065afc6`:
-  `Result: PASSED (with skipped
-  checks)`. The skipped checks were config
-  integration and checkov.
+  `untrusted_gate_spawn_test.ts` (after the `--git-dir` fix): 60 passed. After
+  the `CARRIED_ENV_VALUE` filter, `untrusted_gate_spawn_test.ts`,
+  `cargo_git_dependency_mirror_5994_test.ts` and `quality_gate_phase_test.ts`:
+  164 passed, 0 failed.
+- `./quality.sh < /dev/null` on `29065afc6` (before the filter; the worker
+  re-runs the gate on the head): `Result: PASSED (with skipped
+  checks)`. The
+  skipped checks were config integration and checkov.
 
 Not checked: a real cargo run as the isolated account against a private
 dependency. A mirror under `.git/vibe/` relies on the isolated account being

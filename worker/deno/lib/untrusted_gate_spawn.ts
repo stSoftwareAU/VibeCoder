@@ -30,6 +30,7 @@
  */
 
 import {
+  CARRIED_ENV_VALUE,
   carryEnvThroughSudo,
   gitSafeDirectoryEnv,
   sudoCarriedEnv,
@@ -462,7 +463,23 @@ export async function runRepositoryCommand(
         };
       }
     }
-    const cargoNetEnv: Record<string, string> = mirrors.entries.length === 0
+    // Only a mirror entry sudo can carry in argv is kept, as for the root
+    // entry, so carryEnvThroughSudo never throws on an odd path (Issue
+    // #5994). A checkout whose path holds a space gets no mirror and falls
+    // back to the fetch it had before; a failed run still names the mirror.
+    const carried = mirrors.entries.filter(([key, value]) =>
+      CARRIED_ENV_VALUE.test(key) && CARRIED_ENV_VALUE.test(value)
+    );
+    const failures = [
+      ...mirrors.failures,
+      ...mirrors.entries.filter((entry) => !carried.includes(entry)).map((
+        [key],
+      ) =>
+        `could not pass git config ${key} to the command: it holds a ` +
+        `character that cannot be carried past sudo`
+      ),
+    ];
+    const cargoNetEnv: Record<string, string> = carried.length === 0
       ? {}
       : { CARGO_NET_GIT_FETCH_WITH_CLI: "true" };
     const env = {
@@ -470,9 +487,9 @@ export async function runRepositoryCommand(
       ...(privateTarget === undefined
         ? {}
         : { CARGO_TARGET_DIR: privateTarget }),
-      ...(mirrors.entries.length === 0
+      ...(carried.length === 0
         ? {}
-        : gitSafeDirectoryEnv(options.cwd, mirrors.entries)),
+        : gitSafeDirectoryEnv(options.cwd, carried)),
       ...cargoNetEnv,
     };
     // The placement and the egress proxy past sudo's env_reset (Issues
@@ -485,7 +502,7 @@ export async function runRepositoryCommand(
       channelled = carryCredentialsThroughSudo(
         carryEnvThroughSudo(spawnable, {
           ...sudoCarriedEnv(env),
-          ...gitSafeDirectoryEnv(options.cwd, mirrors.entries),
+          ...gitSafeDirectoryEnv(options.cwd, carried),
           ...cargoNetEnv,
         }),
         declared,
@@ -518,8 +535,8 @@ export async function runRepositoryCommand(
       };
     }
     // A failed cargo run names any mirror it could not prepare (Issue #5994).
-    if (result.ok && result.value.code !== 0 && mirrors.failures.length > 0) {
-      const notes = mirrors.failures.map((failure) =>
+    if (result.ok && result.value.code !== 0 && failures.length > 0) {
+      const notes = failures.map((failure) =>
         `cargo git dependency mirror: ${failure} (Issue #5994)\n`
       ).join("");
       const separator = result.value.stderr === "" ||

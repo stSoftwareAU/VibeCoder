@@ -1514,3 +1514,63 @@ Deno.test("cargo git mirror failures reach the stderr of a failed cargo run (Iss
     );
   });
 });
+
+Deno.test("a dropped cargo command in a checkout whose path holds a space is still spawned, without the mirror (Issue #5994)", async () => {
+  const parent = await Deno.makeTempDir({ prefix: "vibe_5994_space_" });
+  const cwd = `${parent}/my checkout`;
+  try {
+    await Deno.mkdir(`${cwd}/.git`, { recursive: true });
+    // The access probe passes; the cargo run itself fails.
+    const calls: Call[] = [];
+    const spawn: typeof runWithTimeout = async (executable, args, options) => {
+      calls.push({ executable, args: [...args], options });
+      return args.at(-1) === "check"
+        ? { ok: true, value: { ...OK, code: 101, stderr: "error: boom\n" } }
+        : { ok: true, value: OK };
+    };
+    const mirror = `${cwd}/.git/vibe/cargo-git-mirrors/stSoftwareAU/Dep.git`;
+    const result = await runRepositoryCommand(
+      "cargo",
+      ["check"],
+      { cwd, timeoutMs: 1000, manifests: ["Cargo.toml"] },
+      {
+        spawn,
+        drop: agentDrop,
+        source: SOURCE,
+        trimRefused: false,
+        cargoGitMirrors: async () => ({
+          entries: [
+            [
+              `url.file://${mirror}.insteadOf`,
+              "https://github.com/stSoftwareAU/Dep",
+            ],
+            ["safe.directory", mirror],
+          ],
+          failures: [],
+        }),
+      },
+    );
+    assert(result.ok, result.ok ? "" : result.error.message);
+    const final = callAt(calls, calls.length - 1);
+    assertEquals(final.executable, "sudo");
+    assertEquals(final.args.slice(-2), ["cargo", "check"]);
+    assert(
+      !final.args.some((arg) =>
+        arg.startsWith("GIT_CONFIG_") ||
+        arg.startsWith("CARGO_NET_GIT_FETCH_WITH_CLI=")
+      ),
+      `${final.args}`,
+    );
+    const env = final.options.env ?? {};
+    assertEquals(env.GIT_CONFIG_COUNT, undefined);
+    assertEquals(env.CARGO_NET_GIT_FETCH_WITH_CLI, undefined);
+    assertEquals(
+      result.value.stderr,
+      "error: boom\n" +
+        `cargo git dependency mirror: could not pass git config url.file://${mirror}.insteadOf to the command: it holds a character that cannot be carried past sudo (Issue #5994)\n` +
+        "cargo git dependency mirror: could not pass git config safe.directory to the command: it holds a character that cannot be carried past sudo (Issue #5994)\n",
+    );
+  } finally {
+    await Deno.remove(parent, { recursive: true });
+  }
+});
