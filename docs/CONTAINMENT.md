@@ -329,10 +329,21 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   worker logs `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause
   and launches the agent unmasked, as before: warn and continue, as
   `CREDENTIAL_ROOT_SHARED` does. Residual risks: the per-run tokens stay
-  readable by the agent by design; other concurrent runs' per-run token
-  directories (`vibe-agent-cred-*` under the system temp directory) are not
-  masked, so an agent can read another run's tokens by path at the same uid;
-  provider credentials (R9) are not masked; where the probe fails the paths
+  readable by the agent by design; each run's token directory sits inside a
+  per-account private root (`vibe-agent-creds-uid<N>` in the system temp
+  directory, created or hardened to 0700 and owner-checked; if it is not
+  private, for example owned by another uid or group or other writable,
+  provisioning fails closed with `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and
+  the agent does not launch). Where the probe passes, the namespace also covers
+  that root with a tmpfs (mode 0711) in which only the run's own directory is
+  bind-mounted back, so the agent cannot list or read other concurrent runs'
+  token directories, including runs started after it; the probe also checks
+  that only the own directory is visible there and that it stays readable.
+  Where the probe fails, on macOS, in containers and on non-App runs, an agent
+  at the same uid can read other runs' token directories by path (measured on
+  the same single Apple-container guest only, Linux 6.18, aarch64, by
+  `worker/deno/tests/agent_credential_mask_5879_test.ts`; not on Docker,
+  Podman or a native host); provider credentials (R9) are not masked; where the probe fails the paths
   stay readable; container runs get no App key, so they use the staged PAT and
   are not masked; and the mask is measured only on one Apple-container guest
   (Linux 6.18, aarch64), not yet on Docker, Podman or a native Linux host. Runs

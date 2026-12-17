@@ -21,6 +21,7 @@ import {
 } from "@std/assert";
 import {
   agentCredentialMaskPaths,
+  agentCredentialRootMask,
   maskedAgentSpawn,
   probeAgentCredentialMask,
 } from "../lib/agent_credential_mask.ts";
@@ -276,6 +277,152 @@ Deno.test({
         ownUid,
       );
       assertEquals(result.ok, true);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "the root mask hides other runs' token directories and keeps the agent's own (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    const ownUid = resolveOwnUid();
+    const probe = await probeAgentCredentialMask([], ownUid);
+    if (!probe.ok) {
+      console.warn(
+        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
+      );
+      return;
+    }
+    const dir = await Deno.makeTempDir({ prefix: "agent_root_mask_5879_" });
+    try {
+      const root = `${Deno.realPathSync(dir)}/root`;
+      const own = `${root}/own`;
+      await Deno.mkdir(own, { recursive: true });
+      await Deno.mkdir(`${root}/other-run`);
+      await Deno.writeTextFile(`${own}/token`, "own-token");
+      await Deno.writeTextFile(`${root}/other-run/token`, "other-token");
+
+      const script = [
+        `echo "other:$(cat ${root}/other-run/token 2>/dev/null || echo denied)"`,
+        `echo "listing:$(ls -A ${root} | tr '\\n' ',')"`,
+        `echo "own:$(cat ${root}/own/token)"`,
+        `echo inside > ${root}/own/written.txt`,
+      ].join("; ");
+      const masked = maskedAgentSpawn(
+        "/bin/sh",
+        ["-c", script],
+        [],
+        "unshare",
+        [
+          { root, keep: own },
+        ],
+      );
+      const out = await new Deno.Command(masked.binary, {
+        args: masked.args,
+        cwd: own,
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
+      const stdout = new TextDecoder().decode(out.stdout);
+      const stderr = new TextDecoder().decode(out.stderr);
+      assert(out.success, `the masked run failed: ${stderr}`);
+
+      assertFalse(
+        stdout.includes("other-token"),
+        `the agent read another run's token: ${stdout}`,
+      );
+      assertStringIncludes(stdout, "other:denied");
+      assertStringIncludes(stdout, "listing:own,");
+      assertStringIncludes(stdout, "own:own-token");
+      // Positive control: a write inside the kept directory reaches the real one.
+      assertEquals(
+        await Deno.readTextFile(`${own}/written.txt`),
+        "inside\n",
+      );
+      // The sibling is hidden only inside the namespace.
+      assertEquals(
+        await Deno.readTextFile(`${root}/other-run/token`),
+        "other-token",
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "agentCredentialRootMask accepts only a direct child and never hides the agent's cwd (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  fn() {
+    const realPath = (p: string) => p;
+    assertEquals(
+      agentCredentialRootMask({
+        root: "/tmp/vibe-agent-creds-u",
+        ownDir: "/tmp/vibe-agent-creds-u/run1",
+        keep: ["/work/checkout"],
+        realPath,
+      }),
+      { root: "/tmp/vibe-agent-creds-u", keep: "/tmp/vibe-agent-creds-u/run1" },
+    );
+    assertEquals(
+      agentCredentialRootMask({
+        root: "/tmp/vibe-agent-creds-u",
+        ownDir: "/tmp/vibe-agent-creds-u/run1/deeper",
+        keep: ["/work/checkout"],
+        realPath,
+      }),
+      null,
+    );
+    assertEquals(
+      agentCredentialRootMask({
+        root: "/tmp/vibe-agent-creds-u",
+        ownDir: "/elsewhere/run1",
+        keep: ["/work/checkout"],
+        realPath,
+      }),
+      null,
+    );
+    assertEquals(
+      agentCredentialRootMask({
+        root: "/tmp/vibe-agent-creds-u",
+        ownDir: "/tmp/vibe-agent-creds-u/run1",
+        keep: ["/tmp/vibe-agent-creds-u/checkout"],
+        realPath,
+      }),
+      null,
+    );
+  },
+});
+
+Deno.test({
+  name:
+    "probeAgentCredentialMask is ok with a root mask and a sibling run present (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    const ownUid = resolveOwnUid();
+    const probe = await probeAgentCredentialMask([], ownUid);
+    if (!probe.ok) {
+      console.warn(
+        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
+      );
+      return;
+    }
+    const dir = await Deno.makeTempDir({ prefix: "agent_root_probe_5879_" });
+    try {
+      const root = `${Deno.realPathSync(dir)}/root`;
+      await Deno.mkdir(`${root}/own`, { recursive: true });
+      await Deno.mkdir(`${root}/other-run`);
+      const result = await probeAgentCredentialMask([], ownUid, "unshare", [
+        { root, keep: `${root}/own` },
+      ]);
+      assertEquals(result, { ok: true });
     } finally {
       await Deno.remove(dir, { recursive: true });
     }
