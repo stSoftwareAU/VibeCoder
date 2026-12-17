@@ -53,6 +53,8 @@
 #  - agent_gh_config_dir_5879_test.ts (Issue #5879): synthetic per-run and
 #    broad `ghs_` tokens asserting the agent's per-run GH_CONFIG_DIR cannot
 #    return the staged credential.
+#  - agent_run_credential_spawn_5879_test.ts (Issue #5879): a synthetic broad
+#    `oauth_token:` planted where the host keeps its gh credential.
 #
 # None of these are real credentials. An inline `gitleaks:allow` comment
 # could not clear the findings because gitleaks scans every commit in a
@@ -241,4 +243,8 @@ paths = [
   # commit carries the literal and range scans cover it, so only a path
   # allowlist clears it.
   '''worker/deno/tests/agent_gh_config_dir_5879_test\.ts''',
+  # Synthetic broad gh credential (`oauth_token: synthetic-broad-5879`) planted
+  # at the three host credential locations to prove the launched agent cannot
+  # reach it (Issue #5879). Range scans see the commit that introduced it.
+  '''worker/deno/tests/agent_run_credential_spawn_5879_test\.ts''',
 ]
