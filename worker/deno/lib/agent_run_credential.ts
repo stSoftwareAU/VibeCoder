@@ -70,6 +70,7 @@ import {
 // tests with the base versions of the changed files, and a missing named export
 // would fail every test file before any test reported (Issue #5879).
 import * as githubAppAuth from "./github_app_auth.ts";
+import { hardenStateDir, sharedTmpStateDir } from "./private_cache_dir.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 
 /** Environment variable that names the agent's token file (Issue #5879). */
@@ -1366,9 +1367,30 @@ export type AgentGhCredentialOutcome =
   }
   | { kind: "failed"; reason: string }; // caller must refuse to launch the agent
 
-/** A fresh private directory for one run's credential. */
-async function makePrivateDir(): Promise<string> {
-  const dir = await Deno.makeTempDir({ prefix: "vibe-agent-cred-" });
+/**
+ * The shared root that holds every run's private credential directory. One
+ * root per account, so the Linux credential mask can hide it from an agent
+ * except for that agent's own child directory (Issue #5879).
+ */
+export function agentCredentialRoot(): string {
+  return sharedTmpStateDir("vibe-agent-creds");
+}
+
+/**
+ * A fresh private directory for one run's credential, created inside
+ * {@link agentCredentialRoot}. The root is hardened first and an untrusted root
+ * (wrong owner, group/other writable) throws, so the mint fails closed.
+ */
+export async function makeAgentCredentialDir(
+  root: string = agentCredentialRoot(),
+): Promise<string> {
+  const trust = await hardenStateDir(root, { create: true });
+  if (!trust.trusted) {
+    throw new Error(
+      `the agent credential root ${root} is not private: ${trust.reason}`,
+    );
+  }
+  const dir = await Deno.makeTempDir({ dir: root, prefix: "vibe-agent-cred-" });
   await Deno.chmod(dir, 0o700);
   return dir;
 }
@@ -1462,7 +1484,7 @@ export async function provisionAgentGhCredential(input: {
 
   let dir: string;
   try {
-    dir = await (input.makeDir ?? makePrivateDir)();
+    dir = await (input.makeDir ?? makeAgentCredentialDir)();
   } catch (err) {
     return { kind: "failed", reason: mintFailedReason(repository, err) };
   }
