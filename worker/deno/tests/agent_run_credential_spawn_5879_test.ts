@@ -55,6 +55,7 @@ import {
 import { capturingLogger } from "./support/claude_runner_harness.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
+import { userNamespacesAvailable } from "./support/user_namespaces.ts";
 
 /** The repository the run works on; the fake GitHub reports it under `OWNER`. */
 const RUN_REPOSITORY = `${OWNER}/target`;
@@ -127,6 +128,7 @@ Deno.test({
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                 });
                 assert(
                   result.ok,
@@ -212,6 +214,7 @@ Deno.test({
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                 });
 
                 if (result.ok) {
@@ -275,6 +278,7 @@ Deno.test({
                         killAfterSeconds: 2,
                         agentBinaryPath: stub.path,
                         env: appEnv(keyPath),
+                        agentCredentialRoot: `${dir}/creds`,
                       });
                       assert(
                         result.ok,
@@ -363,6 +367,7 @@ Deno.test({
                         killAfterSeconds: 2,
                         agentBinaryPath: stub.path,
                         env: appEnv(keyPath),
+                        agentCredentialRoot: `${dir}/creds`,
                       });
                       assert(
                         result.ok,
@@ -420,6 +425,7 @@ Deno.test({
                       killAfterSeconds: 2,
                       agentBinaryPath: stub.path,
                       env: appEnv(keyPath),
+                      agentCredentialRoot: `${dir}/creds`,
                     });
 
                     if (result.ok) {
@@ -481,6 +487,7 @@ async function writeMintBodyForPhase(
               killAfterSeconds: 2,
               agentBinaryPath: stub.path,
               env: appEnv(keyPath),
+              agentCredentialRoot: `${dir}/creds`,
               phase,
             });
             assert(
@@ -527,6 +534,7 @@ async function idleTaskWriteMintBodyForPhase(
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                   phase,
                 });
                 assert(
@@ -716,6 +724,7 @@ Deno.test({
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                 });
                 assert(
                   result.ok,
@@ -731,30 +740,6 @@ Deno.test({
     }, "agent-run-spawn-test-");
   },
 });
-
-/**
- * The prerequisite for the namespace test, checked independently of the code
- * under test: `unshare --user --map-root-user --mount true` must succeed.
- */
-async function namespacePrerequisite(): Promise<boolean> {
-  const out = await new Deno.Command("unshare", {
-    args: ["--user", "--map-root-user", "--mount", "true"],
-    stdin: "null",
-    stdout: "piped",
-    stderr: "piped",
-  }).output().catch((err: unknown) => err);
-  if (out instanceof Error || !(out as Deno.CommandOutput).success) {
-    const reason = out instanceof Error
-      ? out.message
-      : new TextDecoder().decode((out as Deno.CommandOutput).stderr)
-        .split("\n")[0];
-    console.warn(
-      `skipped: unprivileged user namespaces unavailable on this host (${reason})`,
-    );
-    return false;
-  }
-  return true;
-}
 
 /** Written by the stub: whether the App key it was pointed at read as empty. */
 const KEY_LOG = "key-mask.log";
@@ -780,7 +765,7 @@ Deno.test({
   ignore: Deno.build.os !== "linux",
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
-    if (!await namespacePrerequisite()) return;
+    if (!await userNamespacesAvailable()) return;
     const ownUid = resolveOwnUid();
     assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
 
@@ -841,7 +826,7 @@ Deno.test({
   // The mask is a Linux mount namespace; the agent stub is a bash script.
   ignore: Deno.build.os !== "linux",
   async fn() {
-    if (!await namespacePrerequisite()) return;
+    if (!await userNamespacesAvailable()) return;
     const ownUid = resolveOwnUid();
     assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
 

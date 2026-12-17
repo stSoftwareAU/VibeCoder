@@ -319,16 +319,27 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   a probe before each launch and applies only where that probe passes. The
   probe passes only when those paths are unreadable and `id -u` matches. A path
   that equals or contains the agent's checkout or per-run token directory is
-  never masked. Inside the mask, reads give "Permission denied", `umount` is
-  refused, and the worker's `/proc/<pid>/root` and `environ` are denied
-  (observed by hand on the one Apple-container guest where the mask was
-  measured, Linux 6.18, aarch64; no automated test checks this), while the agent
-  still runs as its real uid and the worker can still signal it. If the probe
-  fails (user namespaces forbidden, for example by Docker's default seccomp
-  profile or Ubuntu 24.04's AppArmor restriction; macOS has no `unshare`), the
-  worker logs `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause
-  and launches the agent unmasked, as before: warn and continue, as
-  `CREDENTIAL_ROOT_SHARED` does. Residual risks: the per-run tokens stay
+  never masked. The mask's own tools (`id`, `unshare` and `mount`) are resolved
+  on one fixed system `PATH` for both the probe and the launch, and the agent's
+  own `PATH` is restored only for the agent command, so a passing probe checks
+  the same mask tools the launch uses. Inside the mask, the App key and the
+  `gh` config stay unreadable, including after `umount` is tried on each, as
+  `worker/deno/tests/agent_credential_mask_5879_test.ts` checks (it asserts the
+  secrets are absent, not the exact error text). The worker's
+  `/proc/<pid>/root` and `environ` are denied (observed by hand only, on the one
+  Apple-container guest where the mask was measured, Linux 6.18, aarch64; no
+  automated test checks this), while the agent still runs as its real uid and
+  the worker can still signal it. If the probe fails (user namespaces forbidden,
+  for example by Docker's default seccomp profile or Ubuntu 24.04's AppArmor
+  restriction; macOS has no `unshare`), the worker logs
+  `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause and launches
+  the agent unmasked, as before: warn and continue, as `CREDENTIAL_ROOT_SHARED`
+  does. The cause is the probe's first stderr line: it names the path still
+  readable, the credential root that shows more than the run's own directory, or
+  the run's own directory that is unreadable. A failure to start gives the
+  shell's or `unshare`'s own error line; a wrong uid gives a `uid mismatch`
+  note. Residual
+  risks: the per-run tokens stay
   readable by the agent by design; each run's token directory sits inside a
   per-account private root (`vibe-agent-creds-uid<N>` in the system temp
   directory, created or hardened to 0700 and owner-checked; if it is not
@@ -340,15 +351,15 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   token directories, including runs started after it; the probe also checks
   that only the own directory is visible there and that it stays readable.
   Where the probe fails, on macOS, in containers and on non-App runs, an agent
-  at the same uid can read other runs' token directories by path (measured on
-  the same single Apple-container guest only, Linux 6.18, aarch64, by
-  `worker/deno/tests/agent_credential_mask_5879_test.ts`; not on Docker,
-  Podman or a native host); provider credentials (R9) are not masked; where the probe fails the paths
-  stay readable; container runs get no App key, so they use the staged PAT and
-  are not masked; and the mask is measured only on one Apple-container guest
-  (Linux 6.18, aarch64), not yet on Docker, Podman or a native Linux host. Runs
-  without an App are not masked, and a separate agent account remains the
-  stronger control.
+  at the same uid can read other runs' token directories by path, because file
+  modes do not separate processes of the same uid; provider credentials (R9)
+  are not masked; where the probe fails the paths stay readable; container runs
+  get no App key, so they use the staged PAT and are not masked; and the mask
+  was measured only by the repository's tests run inside one development
+  container guest (Apple container, Linux 6.18, aarch64). That is not a
+  production container run, and the mask is not yet measured on Docker, Podman
+  or a native Linux host. Runs without an App are not masked, and a separate
+  agent account remains the stronger control.
 - **Residual exposure, stated plainly.** Where the mask above does not apply,
   the agent runs as the same uid as the worker inside the container, so a
   process that reads the filesystem directly

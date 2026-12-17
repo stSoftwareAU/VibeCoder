@@ -27,31 +27,7 @@ import {
 } from "../lib/agent_credential_mask.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import { makeAgentCredentialDir } from "../lib/agent_run_credential.ts";
-
-/**
- * The prerequisite for every namespace test, checked independently of the code
- * under test: `unshare --user --map-root-user --mount true` must succeed.
- * Returns false (after a warning) where the host refuses it.
- */
-async function namespacePrerequisite(): Promise<boolean> {
-  const out = await new Deno.Command("unshare", {
-    args: ["--user", "--map-root-user", "--mount", "true"],
-    stdin: "null",
-    stdout: "piped",
-    stderr: "piped",
-  }).output().catch((err: unknown) => err);
-  if (out instanceof Error || !(out as Deno.CommandOutput).success) {
-    const reason = out instanceof Error
-      ? out.message
-      : new TextDecoder().decode((out as Deno.CommandOutput).stderr)
-        .split("\n")[0];
-    console.warn(
-      `skipped: unprivileged user namespaces unavailable on this host (${reason})`,
-    );
-    return false;
-  }
-  return true;
-}
+import { userNamespacesAvailable } from "./support/user_namespaces.ts";
 
 Deno.test({
   name:
@@ -167,7 +143,7 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
-    if (!await namespacePrerequisite()) return;
+    if (!await userNamespacesAvailable()) return;
     const ownUid = resolveOwnUid();
     assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     assert(ownUid !== null, "the probe passed, so the worker's uid is known");
@@ -282,7 +258,7 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
-    if (!await namespacePrerequisite()) return;
+    if (!await userNamespacesAvailable()) return;
     const ownUid = resolveOwnUid();
     assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     const dir = await Deno.makeTempDir({ prefix: "agent_mask_probe_5879_" });
@@ -293,6 +269,12 @@ Deno.test({
         ownUid,
       );
       assertEquals(result.ok, true);
+      // Positive control: the mask hides the file only inside the namespace, so
+      // the file still has its contents when read here.
+      assertEquals(
+        await Deno.readTextFile(`${dir}/app.pem`),
+        "ghs_test_app_key_secret\n",
+      );
     } finally {
       await Deno.remove(dir, { recursive: true });
     }
@@ -305,7 +287,7 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
-    if (!await namespacePrerequisite()) return;
+    if (!await userNamespacesAvailable()) return;
     const ownUid = resolveOwnUid();
     assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     const dir = await Deno.makeTempDir({ prefix: "agent_root_mask_5879_" });
@@ -417,7 +399,7 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
-    if (!await namespacePrerequisite()) return;
+    if (!await userNamespacesAvailable()) return;
     const ownUid = resolveOwnUid();
     assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     const dir = await Deno.makeTempDir({ prefix: "agent_root_probe_5879_" });
@@ -440,7 +422,7 @@ Deno.test({
     "probeAgentCredentialMask refuses a uid mismatch, and a root mask whose kept directory is unreadable (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
-    if (!await namespacePrerequisite()) return;
+    if (!await userNamespacesAvailable()) return;
     const ownUid = resolveOwnUid();
     assert(ownUid !== null, "the worker's uid must be known");
 
@@ -465,7 +447,14 @@ Deno.test({
       const refused = await probeAgentCredentialMask([], ownUid, "unshare", [
         { root, keep: own },
       ]);
-      assertFalse(refused.ok, "an unreadable kept directory must be refused");
+      if (refused.ok) {
+        throw new Error("an unreadable kept directory must be refused");
+      }
+      assertStringIncludes(
+        refused.reason,
+        "is unreadable inside the namespace",
+      );
+      assertStringIncludes(refused.reason, own);
     } finally {
       await Deno.chmod(own, 0o700).catch(() => {});
       await Deno.remove(dir, { recursive: true });
@@ -489,6 +478,11 @@ Deno.test({
       );
       assert(err !== null, "a 0777 root must be refused");
       assertStringIncludes(err.message, "is not private");
+      // The cause from hardenStateDir: a 0777 root is group/other accessible.
+      assertStringIncludes(
+        err.message,
+        "group/other accessible (mode 0777, expected 0700)",
+      );
 
       await Deno.chmod(good, 0o700);
       const child = await makeAgentCredentialDir(good);
@@ -500,6 +494,193 @@ Deno.test({
     } finally {
       await Deno.remove(bad, { recursive: true });
       await Deno.remove(good, { recursive: true });
+    }
+  },
+});
+
+/**
+ * Writes a stub `unshare` into `dir`. It receives `--user --map-root-user
+ * --mount -- /bin/sh -c <inner> <args>`, rewrites the inner script so every mask
+ * mount is a no-op (a file or directory mask becomes `true`, and the root's
+ * `mkdir` becomes `mkdir -p` so it tolerates the existing child), then execs the
+ * real `unshare` with the rewritten script and the same arguments. The masks
+ * therefore silently hide nothing, which is the failure the probe must catch.
+ */
+async function writeSilentMaskUnshare(dir: string): Promise<string> {
+  const stub = `${dir}/vibe-unshare-silent`;
+  await Deno.writeTextFile(
+    stub,
+    String.raw`#!/bin/sh
+while [ "$1" != "--" ]; do shift; done
+shift 3
+inner=$(printf '%s' "$1" | sed -e 's/mount -t tmpfs -o mode=[0-9]*,size=4k none/true/g' -e 's/mount --bind \/dev\/null/true/g' -e 's/mount --no-canonicalize --bind \./true ./g' -e 's/mkdir -m 700/mkdir -p -m 700/g')
+shift
+exec unshare --user --map-root-user --mount -- /bin/sh -c "$inner" "$@"
+`,
+  );
+  await Deno.chmod(stub, 0o755);
+  return stub;
+}
+
+Deno.test({
+  name:
+    "probeAgentCredentialMask refuses a file mask whose mount silently does not hide it, and the real unshare with the same mask is ok (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
+    const dir = await Deno.makeTempDir({ prefix: "agent_mask_silent_5879_" });
+    try {
+      const realDir = Deno.realPathSync(dir);
+      const app = `${realDir}/app.pem`;
+      await Deno.writeTextFile(app, "ghs_test_app_key_secret\n");
+      const stub = await writeSilentMaskUnshare(realDir);
+
+      // Control: the real unshare hides the file, so the same mask verifies.
+      assertEquals(await probeAgentCredentialMask([app], ownUid), { ok: true });
+
+      const refused = await probeAgentCredentialMask([app], ownUid, stub);
+      if (refused.ok) {
+        throw new Error("a mask that did not hide the file was reported ok");
+      }
+      assertStringIncludes(refused.reason, "masked path still readable");
+      assertStringIncludes(refused.reason, app);
+      // The file itself is untouched: the mask only ever existed in the namespace.
+      assertEquals(
+        await Deno.readTextFile(app),
+        "ghs_test_app_key_secret\n",
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "probeAgentCredentialMask refuses a root mask whose tmpfs silently does not hide the other runs (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
+    const dir = await Deno.makeTempDir({ prefix: "agent_root_silent_5879_" });
+    try {
+      const realDir = Deno.realPathSync(dir);
+      const root = `${realDir}/root`;
+      const own = `${root}/own`;
+      await Deno.mkdir(own, { recursive: true });
+      await Deno.mkdir(`${root}/other-run`);
+      const stub = await writeSilentMaskUnshare(realDir);
+      const rootMasks = [{ root, keep: own }];
+
+      // Control: the real unshare overmounts the root, so the same mask verifies.
+      assertEquals(
+        await probeAgentCredentialMask([], ownUid, "unshare", rootMasks),
+        { ok: true },
+      );
+
+      const refused = await probeAgentCredentialMask(
+        [],
+        ownUid,
+        stub,
+        rootMasks,
+      );
+      if (refused.ok) {
+        throw new Error("a root that still listed another run was reported ok");
+      }
+      assertStringIncludes(
+        refused.reason,
+        "shows more than the run's own directory",
+      );
+      assertStringIncludes(refused.reason, root);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "agentCredentialMaskPaths resolves '..' before following symlinks, using the filesystem resolver (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    const dir = await Deno.makeTempDir({ prefix: "agent_mask_dotdot_5879_" });
+    try {
+      // Expectations use the real temp dir, which may sit under a symlinked /tmp.
+      const realDir = Deno.realPathSync(dir);
+      await Deno.mkdir(`${dir}/checkout/sub`, { recursive: true });
+      // The candidate climbs from `sub` back to the checkout's ancestor, which
+      // must be dropped.
+      assertEquals(
+        agentCredentialMaskPaths({
+          workerGhConfigDir: `${dir}/checkout/sub/../..`,
+          keep: [`${dir}/checkout`],
+        }),
+        [],
+      );
+      // Control: a '..' that leaves the checkout's ancestry is kept, by its real
+      // path, even though `other/gh` does not exist.
+      assertEquals(
+        agentCredentialMaskPaths({
+          workerGhConfigDir: `${dir}/checkout/../other/gh`,
+          keep: [`${dir}/checkout`],
+        }),
+        [`${realDir}/other/gh`],
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "agentCredentialMaskPaths drops a missing-then-'..' candidate that reaches a symlink to the checkout's ancestor (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    const dir = await Deno.makeTempDir({ prefix: "agent_mask_combo_5879_" });
+    try {
+      await Deno.mkdir(`${dir}/checkout`);
+      // `link` points at the temp dir, which is an ancestor of the checkout.
+      await Deno.symlink(dir, `${dir}/link`);
+      assertEquals(
+        agentCredentialMaskPaths({
+          workerGhConfigDir: `${dir}/missing/../link`,
+          keep: [`${dir}/checkout`],
+        }),
+        [],
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "agentCredentialMaskPaths canonicalises the existing prefix of a candidate with a missing tail (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    const dir = await Deno.makeTempDir({ prefix: "agent_mask_tail_5879_" });
+    try {
+      const realDir = Deno.realPathSync(dir);
+      await Deno.mkdir(`${dir}/real/checkout`, { recursive: true });
+      // `keylink` is a symlink to a real directory, and `missing.pem` does not
+      // exist, so the mask is the canonical prefix with the tail appended.
+      await Deno.symlink(`${dir}/real`, `${dir}/keylink`);
+      assertEquals(
+        agentCredentialMaskPaths({
+          appKeyPath: `${dir}/keylink/missing.pem`,
+          keep: [`${dir}/real/checkout`],
+        }),
+        [`${realDir}/real/missing.pem`],
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
     }
   },
 });
