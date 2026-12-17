@@ -144,6 +144,18 @@ _enabled_ coding-agent provider:
   provider fallback) are still mounted whole; concurrent runs in one container
   share the one selected token; and a plan built without the staging sources
   (tests, the tabletop runner) still mounts the whole sub-directory.
+- **The container-side `/home/vibe/.vibe-coder` is a local 0700 directory
+  (Issue #5879).** That is the path inside the container, not the host's
+  `~/.vibe-coder`. In a fleet container with virtiofs credential mounts, the
+  `agent` account read `credentials/gh/hosts.yml` and listed the 0700 mounts
+  beneath the root-owned 0755 parent. The image now makes it worker-owned at
+  0700, so the kernel stops `agent` there. The entrypoint warns
+  `[SECURITY] [CREDENTIAL_ROOT_SHARED]` when group or other execute is set on
+  it, and `[SECURITY] [CREDENTIAL_ROOT_UNCHECKED]` when its mode cannot be
+  read. The Container Build job's containment test starts the launch plan's
+  container from the built image and checks that the worker reads a mounted
+  synthetic credential and `agent` is refused; a fleet host's rebuilt image has
+  not been checked.
 - **Custom prompt directories are mounted only when configured, and only
   read-only** (Issue #850). `custom_label_prompts` names prompt templates that
   live on the host, and the container sees the workspace rather than the host —

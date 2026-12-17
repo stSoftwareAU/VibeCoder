@@ -125,6 +125,32 @@ export function buildProductionIntakeDeps(
       const ghClient = deps.github.createClient(logger);
       await ghClient.editIssue(repo, issueNumber, { body });
     },
+    detachFromMilestone: async (milestone) => {
+      const { runGhCommand } = await import("../github.ts");
+      const gh = ghCommandFn ?? runGhCommand;
+      await gh([
+        "issue",
+        "edit",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--remove-milestone",
+      ]);
+      await gh([
+        "issue",
+        "comment",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        [
+          `Removed from milestone '${milestone}' at intake because every acceptance criterion verifies deployed code, and a milestone must not hold post-release verification that waits on its own rollup (Issue #5971).`,
+          "",
+          "- The issue body and criteria are unchanged.",
+          "- The issue now runs outside the milestone, and the milestone can complete without it.",
+        ].join("\n"),
+      ]);
+    },
   };
 }
 
@@ -199,11 +225,27 @@ export async function workOnIssueClarityPhase(
   // with post-release verification is split before anything else runs. The
   // verification moves to an evidence successor and the claim is released, so
   // the next cycle re-reads the body and implements the code part. Runs before
-  // the documentation bypass, so documentation issues are checked too.
+  // the documentation bypass, so documentation issues are checked too. An issue
+  // that is pure post-release verification and sits in a milestone is removed
+  // from the milestone instead, so the milestone does not wait on its own
+  // rollup; the claim is released and the issue runs outside it.
   const intake = await runMixedVerificationIntake(
-    { issueNumber, issueTitle, issueBody },
+    { issueNumber, issueTitle, issueBody, milestone: ctx.milestoneTitle },
     intakeDeps,
   );
+  if (intake.kind === "detached") {
+    logger.info(
+      "Post-release verification issue removed from its milestone (Issue #5971)",
+      { repo, issueNumber, milestone: intake.milestone },
+    );
+    await releaseClaimForRouting(ctx, deps, "mixed_verification_detached");
+    return {
+      category: "unknown",
+      status: "early_exit",
+      reason:
+        `mixed_verification_detached: removed from milestone '${intake.milestone}'`,
+    };
+  }
   if (intake.kind === "split") {
     logger.info(
       "Mixed verification criteria moved to an evidence successor (Issue #5971)",

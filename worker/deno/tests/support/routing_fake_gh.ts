@@ -8,7 +8,8 @@
  * --json` (the owned-artefact lookup), `repo view --json viewerPermission`,
  * `issue create` (prints the new issue's URL, and stores the labels, milestone
  * and assignees it was given), `issue view --json` (with the author's login),
- * `issue comment`, `issue close` and `issue edit --body`. Anything it does not
+ * `issue comment`, `issue close`, `issue edit --body` and
+ * `issue edit --remove-milestone`, and `issue list --milestone <title>`. Anything it does not
  * model throws, so a test cannot pass on an unmodelled call.
  *
  * `storeGitHubClient` is the worker's `GitHubClient` over the same store
@@ -290,6 +291,7 @@ function issueView(store: FakeStore, args: string[]): string {
 /** `gh issue list --state open [--search] --json … --limit N`, open issues only. */
 function issueList(store: FakeStore, args: string[]): string {
   const { positional, flags } = flagsOf(args, 2, new Set());
+  const milestone = one(flags, "--milestone");
   if (positional.length > 0) {
     fail(`unmodelled issue list argument ${positional[0]}`);
   }
@@ -304,6 +306,7 @@ function issueList(store: FakeStore, args: string[]): string {
     it.repo === repo &&
     !it.isPullRequest &&
     it.closedAt === null &&
+    (milestone === undefined || it.milestone === milestone) &&
     (phrase === null || containsPhrase(it.title, phrase))
   ).slice(0, limit);
   const json = one(flags, "--json") ?? "";
@@ -312,7 +315,11 @@ function issueList(store: FakeStore, args: string[]): string {
 
 function issueWrite(store: FakeStore, args: string[], hooks: FakeGhHooks) {
   const verb = args[1];
-  const { positional, flags } = flagsOf(args, 2, new Set());
+  const { positional, flags } = flagsOf(
+    args,
+    2,
+    new Set(["--remove-milestone"]),
+  );
   const repo = requireRepo(store, one(flags, "--repo"));
   requireWrite(store, repo);
   if (verb === "create") {
@@ -340,7 +347,12 @@ function issueWrite(store: FakeStore, args: string[], hooks: FakeGhHooks) {
     return "";
   }
   if (verb === "edit") {
-    issue.body = one(flags, "--body") ?? fail("--body required");
+    const body = one(flags, "--body");
+    if (body === undefined && !flags.has("--remove-milestone")) {
+      fail("edit needs --body or --remove-milestone");
+    }
+    if (body !== undefined) issue.body = body;
+    if (flags.has("--remove-milestone")) issue.milestone = null;
     return `https://github.com/${repo}/issues/${issue.number}\n`;
   }
   return fail(`unmodelled issue verb ${verb}`);
