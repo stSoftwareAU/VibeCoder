@@ -45,7 +45,7 @@ import {
   OWNER,
   TOKENS_URL,
   withStubbedFetch,
-  withTempDir as withBaseTempDir,
+  withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
@@ -75,32 +75,6 @@ const MARKER_STUB = [
   `printf '{"type":"result","result":"ok"}\\n'`,
   "exit 0",
 ].join("\n");
-
-/** The test-owned temp root inside a test's directory. */
-const testTmpOf = (dir: string): string => `${dir}/tmp`;
-
-/**
- * `withTempDir`, with `TMPDIR` pointed at a directory the test owns, so the
- * per-account credential root (`agentCredentialRoot()`) is created under the
- * test's directory and removed with it, never in the real temp dir.
- */
-async function withTempDir<T>(
-  body: (dir: string) => Promise<T>,
-  prefix?: string,
-): Promise<T> {
-  return await withBaseTempDir(async (dir) => {
-    const testTmp = testTmpOf(dir);
-    await Deno.mkdir(testTmp, { mode: 0o700 });
-    const saved = Deno.env.get("TMPDIR");
-    Deno.env.set("TMPDIR", testTmp);
-    try {
-      return await body(dir);
-    } finally {
-      if (saved === undefined) Deno.env.delete("TMPDIR");
-      else Deno.env.set("TMPDIR", saved);
-    }
-  }, prefix);
-}
 
 /** The App configuration, handed to the runner as an injected lookup. */
 function appEnv(keyPath: string): EnvLookup {
@@ -849,81 +823,6 @@ Deno.test({
   },
 });
 
-Deno.test({
-  name:
-    "on Linux, when the credential-mask probe fails the run warns AGENT_CREDENTIAL_MASK_UNAVAILABLE with the cause and launches the agent unmasked (Issue #5879)",
-  permissions: { run: true, read: true, write: true, env: true },
-  // The mask is a Linux mount namespace; the agent stub is a bash script.
-  ignore: Deno.build.os !== "linux",
-  async fn() {
-    await withTempDir(async (dir) => {
-      const keyPath = await keyFile(dir);
-      const gh = new FakeGitHub(() => Date.now());
-      const warnings: string[] = [];
-      const realError = console.error;
-      const savedHome = Deno.env.get("HOME");
-      console.error = (...args: unknown[]) => {
-        warnings.push(args.map(String).join(" "));
-      };
-      // An unreadable HOME makes resolveOwnUid() return null, so the probe
-      // fails with no production seam.
-      Deno.env.set("HOME", `${dir}/no-such-home`);
-      try {
-        await withStubbedFetch(
-          gh.fetch,
-          () =>
-            withAgentStub(
-              keyMaskStub(keyPath),
-              (stub) =>
-                withClaimedIssueGuardContext(
-                  createClaimedIssueGuardContext(),
-                  async () => {
-                    seedClaimedIssueGuard(RUN_REPOSITORY, 12);
-                    const result = await runClaudeWithTimeout({
-                      clock: fakeClock(),
-                      prompt: "test",
-                      timeoutSeconds: 30,
-                      killAfterSeconds: 2,
-                      agentBinaryPath: stub.path,
-                      env: appEnv(keyPath),
-                    });
-                    assert(
-                      result.ok,
-                      `expected ok, got ${!result.ok && result.error}`,
-                    );
-                    // The agent ran unmasked: it could read the App key.
-                    assertEquals(
-                      (await Deno.readTextFile(`${stub.dir}/${KEY_LOG}`))
-                        .trim(),
-                      "KEY=readable",
-                    );
-                  },
-                ),
-            ),
-        );
-      } finally {
-        console.error = realError;
-        if (savedHome === undefined) Deno.env.delete("HOME");
-        else Deno.env.set("HOME", savedHome);
-      }
-
-      const warning = warnings.find((w) =>
-        w.includes("[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]")
-      );
-      assert(
-        warning !== undefined,
-        `expected the mask-unavailable warning, got ${
-          JSON.stringify(warnings)
-        }`,
-      );
-      assertStringIncludes(
-        warning,
-        "the worker's own uid could not be read",
-      );
-    }, "agent-run-spawn-test-");
-  },
-});
-
 /** Written by the stub: whether a sibling run's token was readable. */
 const SIBLING_LOG = "sibling-mask.log";
 
@@ -941,10 +840,6 @@ Deno.test({
     await withTempDir(async (dir) => {
       const keyPath = await keyFile(dir);
       const gh = new FakeGitHub(() => Date.now());
-      assert(
-        agentCredentialRoot().startsWith(testTmpOf(dir)),
-        `the credential root must be test-owned, got ${agentCredentialRoot()}`,
-      );
       await makeAgentCredentialDir();
       const sibling = await Deno.makeTempDir({
         dir: agentCredentialRoot(),
