@@ -1440,22 +1440,56 @@ Deno.test("a dropped cargo command gets the worker's git mirror rewrite, with no
   });
 });
 
-Deno.test("only a cargo command prepares git mirrors (Issue #5994)", async () => {
+Deno.test("a non-cargo command returns its own result and gets no git mirror rewrite (Issue #5994)", async () => {
   await withCheckout(async (cwd) => {
-    const { calls, spawn } = recordingSpawn();
-    let prepared = 0;
-    await runRepositoryCommand("deno", ["check"], { cwd, timeoutMs: 1000 }, {
-      spawn,
-      drop: identityDrop,
-      source: SOURCE,
-      trimRefused: false,
-      cargoGitMirrors: async () => {
-        prepared++;
-        return { entries: [], failures: [] };
-      },
+    // A locked same-owner git dependency: a cargo command would get a mirror
+    // for it, so a non-cargo command carrying none shows the mirrors are
+    // cargo-only. The real mirror preparation is left in place.
+    await Deno.writeTextFile(
+      `${cwd}/Cargo.toml`,
+      '[package]\nname = "c"\nversion = "0.1.0"\n',
+    );
+    await Deno.writeTextFile(
+      `${cwd}/Cargo.lock`,
+      '[[package]]\nname = "dep"\nversion = "0.1.0"\n' +
+        'source = "git+https://github.com/stSoftwareAU/Dep?rev=abc#' +
+        "a".repeat(40) + '"\n',
+    );
+    const { calls, spawn } = recordingSpawn({
+      ok: true,
+      value: { ...OK, stdout: "checked 3 files\n" },
     });
-    assertEquals(prepared, 0);
-    assertEquals(calls.length, 1);
+    const passed = await runRepositoryCommand(
+      "deno",
+      ["check"],
+      { cwd, timeoutMs: 1000, manifests: ["Cargo.toml"] },
+      { spawn, drop: identityDrop, source: SOURCE, trimRefused: false },
+    );
+    assert(passed.ok, passed.ok ? "" : passed.error.message);
+    assertEquals(passed.value.stdout, "checked 3 files\n");
+    assertEquals(passed.value.code, 0);
+    const env = callAt(calls, 0).options.env ?? {};
+    assertEquals(env.GIT_CONFIG_COUNT, undefined);
+    assertEquals(env.CARGO_NET_GIT_FETCH_WITH_CLI, undefined);
+
+    const failing = recordingSpawn({
+      ok: true,
+      value: { ...OK, success: false, code: 3, stderr: "type error" },
+    });
+    const failed = await runRepositoryCommand(
+      "deno",
+      ["check"],
+      { cwd, timeoutMs: 1000 },
+      {
+        spawn: failing.spawn,
+        drop: identityDrop,
+        source: SOURCE,
+        trimRefused: false,
+      },
+    );
+    assert(failed.ok, failed.ok ? "" : failed.error.message);
+    assertEquals(failed.value.code, 3);
+    assertEquals(failed.value.stderr, "type error");
   });
 });
 
