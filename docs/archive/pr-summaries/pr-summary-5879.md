@@ -214,16 +214,19 @@ sequenceDiagram
   (the sibling-run spawn test, which goes red without the wiring).
 - **violation** — no test drives the probe-fails, warn-and-continue path in
   `runClaudeWithTimeout` — evidence: `worker/deno/lib/claude_runner.ts:1850` —
-  reason: fixed in this diff
-  (`on Linux, when the credential-mask probe fails the run warns AGENT_CREDENTIAL_MASK_UNAVAILABLE with the cause and launches the agent unmasked (Issue #5879)`
-  points `HOME` at a missing path so the probe refuses, then asserts the
-  warning, its cause and `KEY=readable`).
+  reason: not fixed. A test needs the probe to fail inside
+  `runClaudeWithTimeout`; the runner has no production seam for that, and
+  setting `HOME` in the test is refused by `parallel_safety_cap_test.ts`. The
+  probe's own refusals are tested in `agent_credential_mask_5879_test.ts`.
 - **violation** — tests that provision through the default helper write into the
   fixed per-account root in the shared temp directory — evidence:
-  `worker/deno/lib/agent_run_credential.ts:1385` — reason: fixed in this diff
-  (`makeAgentCredentialDir` takes a root, and every spawn test points `TMPDIR`
-  at a directory it created, so `agentCredentialRoot()` lands inside the test's
-  own directory; the sibling-run test asserts that).
+  `worker/deno/lib/agent_run_credential.ts:1385` — reason: partly fixed in this
+  diff. `makeAgentCredentialDir` takes a root, and the refusal test uses its own
+  temp root. The spawn tests still create their run directories under the
+  production per-account root, because pointing `TMPDIR` elsewhere would set
+  `Deno.env`, which `parallel_safety_cap_test.ts` refuses. Each run directory is
+  random and removed when the run stops; the sibling-run test removes its
+  sibling in `finally`.
 - **clean** — Australian English; path confinement (real paths before the keep
   checks, with symlink tests); fail loud (the mask warning carries the cause,
   and a bad root is a `failed` outcome); secret redaction of the probe cause;
@@ -240,17 +243,15 @@ sequenceDiagram
   test, `agentCredentialRootMask` cases, and the private-root refusal with its
   0700 control.
 - `worker/deno/tests/agent_run_credential_spawn_5879_test.ts`: the App-key and
-  sibling-run launch tests named under Evidence, and the probe-fails test named
-  under Standards Review. The file's existing tests keep their expectations. On
-  this host they now run with the mask engaged, and each points `TMPDIR` at its
-  own directory. After that change this file alone gave 12 passed, 0 failed.
+  sibling-run launch tests named under Evidence. The file's existing tests keep
+  their expectations; on this host they now run with the mask engaged.
 - Run on the final head, with
   `--no-check --allow-read --allow-env --allow-run --allow-write --allow-sys=hostname --allow-net`,
   against the two files above plus `credential_isolation_5849_test.ts`,
   `agent_run_credential_5879_test.ts` and
-  `agent_run_credential_transport_5879_test.ts`: 67 passed, 0 failed, and no
-  namespace test reported a skip.
-  `deno fmt`, `deno lint` and `deno check` on the changed files were clean.
+  `agent_run_credential_transport_5879_test.ts`: 66 passed, 0 failed, and no
+  namespace test reported a skip. `deno fmt`, `deno lint` and `deno check` on
+  the changed files were clean.
 - `./quality.sh < /dev/null` on `7b9f375ba` was stopped by its 1700 s bound
   (exit 124) during the full test stage. Every check before that stage had
   passed, including completeness, `tmp state dir chokepoint`, semgrep, gitleaks
@@ -266,4 +267,5 @@ Not checked or done:
 
 - no live GitHub 403 evidence;
 - no launch on Docker, Podman or a native Linux host;
+- no test of the runner's probe-fails, warn-and-continue path;
 - provider credentials (R9) are not masked.
