@@ -30,6 +30,7 @@ import { ROUTE_ISSUE_VIBECODER_REPO } from "../../commands/route_issue.ts";
 import { LABEL_DEFAULTS } from "../config_defaults.ts";
 import {
   type MixedVerificationIntakeDeps,
+  renderEvidenceDetachComment,
   runMixedVerificationIntake,
 } from "../mixed_verification_intake.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
@@ -143,12 +144,7 @@ export function buildProductionIntakeDeps(
         "--repo",
         repo,
         "--body",
-        [
-          `Removed from milestone '${milestone}' at intake because every acceptance criterion verifies deployed code, and a milestone must not hold post-release verification that waits on its own rollup (Issue #5971).`,
-          "",
-          "- The issue body and criteria are unchanged.",
-          "- The issue now runs outside the milestone, and the milestone can complete without it.",
-        ].join("\n"),
+        renderEvidenceDetachComment(milestone, "at intake"),
       ]);
     },
   };
