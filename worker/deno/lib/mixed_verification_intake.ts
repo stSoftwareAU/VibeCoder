@@ -163,6 +163,35 @@ export function assessMixedVerification(
 }
 
 /**
+ * Whether every acceptance criterion of a body verifies deployed code: at least
+ * one post-release evidence criterion and no executable one (Issue #5971).
+ *
+ * @param issueBody - The raw issue body.
+ */
+export function isPureEvidence(issueBody: string): boolean {
+  const { evidence, executable } = assessMixedVerification(issueBody);
+  return evidence.length > 0 && executable.length === 0;
+}
+
+/**
+ * The comment that records why a pure-evidence issue left its milestone.
+ *
+ * @param milestone - The milestone the issue was removed from.
+ * @param when - Where the removal happened, e.g. `at intake`.
+ */
+export function renderEvidenceDetachComment(
+  milestone: string,
+  when: string,
+): string {
+  return [
+    `Removed from milestone '${milestone}' ${when} because every acceptance criterion verifies deployed code, and a milestone must not hold post-release verification that waits on its own rollup (Issue #5971).`,
+    "",
+    "- The issue body and criteria are unchanged.",
+    "- The issue now runs outside the milestone, and the milestone can complete without it.",
+  ].join("\n");
+}
+
+/**
  * Draft the evidence successor issue for a parent's verification criteria.
  *
  * The `Requires deployment of #N` line is what holds the successor until
@@ -545,10 +574,9 @@ export async function runMixedVerificationIntake(
   try {
     const assessment = assessMixedVerification(input.issueBody);
     if (!assessment.mixed) {
-      const pureEvidence = assessment.evidence.length > 0 &&
-        assessment.executable.length === 0;
       if (
-        pureEvidence && input.milestone !== undefined && input.milestone !== ""
+        isPureEvidence(input.issueBody) && input.milestone !== undefined &&
+        input.milestone !== ""
       ) {
         await deps.detachFromMilestone(input.milestone);
         return { kind: "detached", milestone: input.milestone };
