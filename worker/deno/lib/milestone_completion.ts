@@ -84,6 +84,7 @@ import {
 } from "./milestone_not_planned_refs.ts";
 import { fetchOpenMilestonePages } from "./open_milestone_pages.ts";
 import { logAt } from "./log_sink.ts";
+import { detachMilestoneEvidenceIssues } from "./milestone_evidence_detach.ts";
 import { MILESTONE_PROVENANCE_MAX_CHILDREN } from "./governing_issue_limits.ts";
 
 // ---------------------------------------------------------------------------
@@ -2444,6 +2445,24 @@ async function processRepoMilestones(
       `could not list open milestones for ${repo} — skipping milestone check: ${message}`,
     );
     return;
+  }
+
+  // Issue #5971: a milestone must not hold post-release evidence that waits on its own rollup.
+  try {
+    await detachMilestoneEvidenceIssues({
+      repo,
+      openMilestones: milestones.map((m) => m.title),
+      ghCommandFn,
+      log,
+      ...(cache !== undefined ? { cache } : {}),
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logAt(
+      log,
+      "warn",
+      `could not detach post-release evidence issues from milestones in ${repo}: ${message} (Issue #5971)`,
+    );
   }
 
   for (const milestone of milestones) {
