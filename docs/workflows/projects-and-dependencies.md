@@ -390,9 +390,9 @@ checks the milestones for completion, the scan removes from its milestone every
 open issue in an open milestone whose acceptance criteria are all post-release
 verification, using the same classifier as the intake; an issue carrying a
 consequential approval or enablement gate counts as executable and is never
-moved. It reads the shared cached open-issue listing, and confirms each
-candidate against the milestone's own fresh listing first; if that listing
-fails, nothing in that milestone is detached. For each issue it removes the
+moved. It takes its candidates from each open milestone's own fresh
+open-issue listing, so a listed issue is a member of the milestone when it is
+detached; if that listing fails, nothing in that milestone is detached. For each issue it removes the
 milestone, then posts the same comment as the intake, saying "by the milestone
 scan" instead of "at intake". A failed removal leaves the issue in its milestone
 and posts no comment; a failed comment after a removal leaves the issue out of
