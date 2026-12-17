@@ -273,6 +273,7 @@ export type {
 } from "./claude_executor.ts";
 import {
   agentCredentialRoot,
+  makeAgentCredentialDir,
   provisionAgentGhCredential,
 } from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
@@ -881,6 +882,28 @@ export interface RunClaudeOptions {
    * other test in the process. With this it names the stub instead.
    */
   agentBinaryPath?: string;
+  /**
+   * The root holding every run's per-run GitHub token directory (Issue #5879).
+   *
+   * Omitted — every production caller — the runner uses the shared
+   * `agentCredentialRoot()` exactly as before.
+   *
+   * Supplied, the token directory is created inside that root and the
+   * credential mask hides that root, so a test can keep its credential root
+   * inside its own temporary directory instead of the production one.
+   */
+  agentCredentialRoot?: string;
+  /**
+   * The `unshare` binary the credential mask's probe and launch run (Issue #5879).
+   *
+   * Omitted — every production caller — `unshare` is resolved on the inherited
+   * `PATH`, exactly as before.
+   *
+   * Supplied, that path is run verbatim, so a test can point the mask at a
+   * binary that does not exist and exercise the mask-unavailable path without
+   * touching the process `PATH`.
+   */
+  unshareBinary?: string;
   /**
    * The durable work volume root for this invocation (Issue #960).
    *
@@ -1804,6 +1827,8 @@ async function runClaudeWithTimeoutBody(
     // SANITISED environment, never rebuilt from the worker's own.
     const appEnv: EnvLookup = options.env ?? processEnvLookup;
     const warnSink = (m: string) => (logger?.warn(m) ?? console.error(m));
+    const credentialRoot = options.agentCredentialRoot ?? agentCredentialRoot();
+    const unshareBinary = options.unshareBinary ?? "unshare";
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
       repository: agentRunTargetRepository(),
@@ -1814,6 +1839,7 @@ async function runClaudeWithTimeoutBody(
         privateKeyPath: appEnv("GITHUB_APP_PRIVATE_KEY_PATH"),
       },
       warn: warnSink,
+      makeDir: () => makeAgentCredentialDir(credentialRoot),
     });
     if (credentialOutcome.kind === "failed") {
       return {
@@ -1840,7 +1866,7 @@ async function runClaudeWithTimeoutBody(
           ],
         });
         const rootMask = agentCredentialRootMask({
-          root: agentCredentialRoot(),
+          root: credentialRoot,
           ownDir: posix.dirname(credentialOutcome.tokenFile),
           keep: [cwd ?? Deno.cwd()],
         });
@@ -1855,7 +1881,7 @@ async function runClaudeWithTimeoutBody(
           const probe = await probeAgentCredentialMask(
             masks,
             resolveOwnUid(),
-            "unshare",
+            unshareBinary,
             rootMasks,
           );
           if (probe.ok) {
@@ -2029,7 +2055,7 @@ async function runClaudeWithTimeoutBody(
         spawnBinary,
         spawnArgs,
         agentCredentialMasks,
-        "unshare",
+        unshareBinary,
         agentCredentialRootMasks,
       )
       : { binary: spawnBinary, args: spawnArgs };
