@@ -25,8 +25,8 @@ Every other refusal still fails loudly with `mixed_verification_rejected`. The
   specific unresolved choice; do not mark routine dependency or code work
   needs-human". The owner's comment adds: "do not count waiting human evidence
   as coding failure". Both successor-shortfall cases are such a decision. The
-  worker cannot tell whether the existing issue or the code issue should owe
-  the criteria, so it asks instead of failing.
+  worker cannot tell whether the existing issue or the code issue should owe the
+  criteria, so it asks instead of failing.
 - The question is a plain comment, with no label. The owner asked that no
   successor need "routine trusted-human relabelling", and that a worker never
   self-authorise a privileged label.
@@ -36,40 +36,40 @@ Every other refusal still fails loudly with `mixed_verification_rejected`. The
 - **The choices offered.** For a successor reused by title, the choices are:
   make it carry the prerequisite and every criterion, or remove those criteria
   from the code issue. "Close it" is not offered: `findRoutingDuplicates`
-  (`worker/deno/lib/issue_routing_github.ts`) still matches a same-titled
-  issue closed in the last 30 days, so the next filing would be suppressed.
-  For a successor named by a split body, the choices are: make it carry them,
-  or undo the split.
+  (`worker/deno/lib/issue_routing_github.ts`) still matches a same-titled issue
+  closed in the last 30 days, so the next filing would be suppressed. For a
+  successor named by a split body, the choices are: make it carry them, or undo
+  the split.
 - **Not posting the question twice.** Dedup matches the whole comment body
-  against fleet-authored comments only, using `selectFleetAuthoredComments`.
-  A forged copy by anyone else does not suppress the question. If the fleet
-  author set cannot be resolved, the question is posted again, so nothing
-  fails silently.
+  against fleet-authored comments only, using `selectFleetAuthoredComments`. A
+  forged copy by anyone else does not suppress the question. If the fleet author
+  set cannot be resolved, the question is posted again, so nothing fails
+  silently.
 - **Untrusted text.** Criterion text quoted in the fleet-authored comment goes
   through `neutraliseCommentDelimiters`. The marker line is built from the two
   issue numbers only.
 - **Failures that still fail the run.** A successor that cannot be read at all
-  still fails the run. So does a failure to read comments or post the
-  question, and a `gh issue view` response with no `comments` key. Those are
-  faults, not decisions.
-- **Re-claiming.** The issue keeps its pickup label, so each cycle may claim
-  it, find the same shortfall, post nothing and release it. This is the same
-  churn the old failing path had, but without the failure count.
+  still fails the run. So does a failure to read comments or post the question,
+  and a `gh issue view` response with no `comments` key. Those are faults, not
+  decisions.
+- **Re-claiming.** The issue keeps its pickup label, so each cycle may claim it,
+  find the same shortfall, post nothing and release it. This is the same churn
+  the old failing path had, but without the failure count.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed main@6a216fce4ae5 — since
   2026-12-15T19:09:20Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **partially superseded**. PRs #5985,
-  #5991 and #5995 already deliver the intake split, the milestone detach and
-  the unclaimed-evidence milestone scan. This PR implements the "ask only the
+  #5991 and #5995 already deliver the intake split, the milestone detach and the
+  unclaimed-evidence milestone scan. This PR implements the "ask only the
   specific unresolved choice" remainder.
-- #5892 is still open (checked with `gh issue view 5892`), so the PR-stage
-  split path it owns does not exist on main.
+- #5892 is still open (checked with `gh issue view 5892`), so the PR-stage split
+  path it owns does not exist on main.
 - The defined `spec-reviewer` and `standards-reviewer` agents failed with
-  `API Error: You've reached your Fable limit ... (HTTP 429)`. Both reviews
-  were run as general-purpose read-only sub-agents with the same briefs, the
-  diff and either the issue body or `CODING-STANDARDS.md`.
+  `API Error: You've reached your Fable limit ... (HTTP 429)`. Both reviews were
+  run as general-purpose read-only sub-agents with the same briefs, the diff and
+  either the issue body or `CODING-STANDARDS.md`.
 
 ## Evidence
 
@@ -139,11 +139,10 @@ verification tasks at intake; split before implementation").
   reason: blocked: stSoftwareAU/VibeCoder#5892 — still open, so its PR-stage
   split handler does not exist on main
 - **unrequested** — `buildProductionIntakeDeps` takes an optional `authors`
-  argument and passes it to `fileRoutedIssue` and the question dedup —
-  reviewer: unrequested — reason: this is a seam for the fleet-author set.
-  Production passes nothing and reads the configured fleet, the same as
-  `fileRoutedIssue` already does. The phase test needs it to reuse a seeded
-  successor.
+  argument and passes it to `fileRoutedIssue` and the question dedup — reviewer:
+  unrequested — reason: this is a seam for the fleet-author set. Production
+  passes nothing and reads the configured fleet, the same as `fileRoutedIssue`
+  already does. The phase test needs it to reuse a seeded successor.
 - **unrequested** — `commentAuthors` on the routing fake's `FakeIssue` —
   reviewer: unrequested — reason: test support only. Comments now carry an
   author, so the fleet-author dedup can be tested.
@@ -154,10 +153,10 @@ verification tasks at intake; split before implementation").
 
 - **violation** — the question offered "close #M, so the next claim files a
   fresh evidence issue". That choice does not work for 30 days, because
-  `findRoutingDuplicates` matches recently closed same-titled issues —
-  evidence: `worker/deno/lib/mixed_verification_intake.ts:506` — reason: fixed
-  in this diff (now "remove those verification criteria from this issue's
-  acceptance list"; docs updated, with a test that the next claim is admitted)
+  `findRoutingDuplicates` matches recently closed same-titled issues — evidence:
+  `worker/deno/lib/mixed_verification_intake.ts:506` — reason: fixed in this
+  diff (now "remove those verification criteria from this issue's acceptance
+  list"; docs updated, with a test that the next claim is admitted)
 - **violation** — test-only member: the `question` field on the
   `decision_needed` outcome — evidence:
   `worker/deno/lib/mixed_verification_intake.ts:574` — reason: fixed in this
@@ -174,20 +173,20 @@ verification tasks at intake; split before implementation").
   - edited existing tests that still go red without their guard;
   - early-exit category and log level matching the sibling exits.
 
-  Review-enforced rules checked: Australian English, check where you insert,
-  no over-engineering (reuses the existing neutraliser and comment parser), a
-  test named for one step reaches that step, and an edited expectation still
-  goes red without its guard.
+  Review-enforced rules checked: Australian English, check where you insert, no
+  over-engineering (reuses the existing neutraliser and comment parser), a test
+  named for one step reaches that step, and an edited expectation still goes red
+  without its guard.
 
 ## Test Plan
 
 - **Existing tests edited**, in
   `worker/deno/tests/mixed_verification_intake_5971_test.ts`. The issue
-  requirement "ask only the specific unresolved choice" makes the old
-  `rejected` expectation untrue. Each of these tests now asserts
-  `decision_needed`, the successor number, the gap text it previously asserted
-  in `cause`, the marker line, and exactly one posted question. Each keeps its
-  unchanged-parent-body assertion.
+  requirement "ask only the specific unresolved choice" makes the old `rejected`
+  expectation untrue. Each of these tests now asserts `decision_needed`, the
+  successor number, the gap text it previously asserted in `cause`, the marker
+  line, and exactly one posted question. Each keeps its unchanged-parent-body
+  assertion.
   - "a hand-applied split naming an unrelated successor asks the one choice"
   - "reused successor missing a moved criterion asks the one choice and the
     parent is unchanged"
@@ -228,13 +227,13 @@ verification tasks at intake; split before implementation").
   both (see the targeted results above).
 - **Full gate on the final head** (after merging `origin/main`):
   `timeout 2400 ./quality.sh < /dev/null` exited 0 with
-  `Result: PASSED (with skipped checks)`. Deno tests passed in 12m44s
-  (parallel) and 4m17s (serial); lint, type check, fmt, semgrep, gitleaks,
-  markdownlint, mermaid, completeness and the chokepoint scans passed. Config
-  integration and checkov were skipped, as on every run on this host (no
-  `.config.json`, no checkov). The earlier attempt's pre-push failure in
-  `deno task test:unit` did not recur: a full run on the merged head reported
-  `39503 passed | 0 failed` and `1018 passed | 0 failed`.
+  `Result: PASSED (with skipped checks)`. Deno tests passed in 12m44s (parallel)
+  and 4m17s (serial); lint, type check, fmt, semgrep, gitleaks, markdownlint,
+  mermaid, completeness and the chokepoint scans passed. Config integration and
+  checkov were skipped, as on every run on this host (no `.config.json`, no
+  checkov). The earlier attempt's pre-push failure in `deno task test:unit` did
+  not recur: a full run on the merged head reported `39503 passed | 0 failed`
+  and `1018 passed | 0 failed`.
 
 Not done or not checked: no live GitHub run of the question path was made; only
 the fake-`gh` tests above. The #5892 criterion remains missing.
