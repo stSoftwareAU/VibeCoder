@@ -76,6 +76,15 @@ import {
 import type { Logger, Result } from "../types.ts";
 import { createLogger } from "./logger.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import {
+  agentCredentialMaskPaths,
+  type AgentCredentialRootMask,
+  agentCredentialRootMask,
+  maskedAgentSpawn,
+  probeAgentCredentialMask,
+} from "./agent_credential_mask.ts";
+import { resolveOwnUid } from "./private_cache_dir.ts";
+import { posix } from "node:path";
 import { AgentTurnLimitError } from "./claude_turn_limit.ts";
 import {
   captureTimeoutDiagnostics,
@@ -159,6 +168,7 @@ import {
 import { applyJitter } from "./rate_limit_jitter.ts";
 import { writeRateLimitSignal } from "./rate_limit_signal.ts";
 import { heldProviderCredentialLabel } from "./credential_preflight.ts";
+import { mountedHostsPath } from "./gh_credential_stage.ts";
 import { recordInRunBlockedSeconds } from "./fleet_telemetry.ts";
 import { logInvocation } from "./credit_tracker.ts";
 import { extractProviderTokenUsage } from "./provider_token_usage.ts";
@@ -262,7 +272,11 @@ export type {
   ClaudeExecutionResult,
   TimeoutDiagnostics,
 } from "./claude_executor.ts";
-import { provisionAgentGhCredential } from "./agent_run_credential.ts";
+import {
+  agentCredentialRoot,
+  makeAgentCredentialDir,
+  provisionAgentGhCredential,
+} from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
 import { redactedLineTail } from "./redacted_text.ts";
@@ -869,6 +883,28 @@ export interface RunClaudeOptions {
    * other test in the process. With this it names the stub instead.
    */
   agentBinaryPath?: string;
+  /**
+   * The root holding every run's per-run GitHub token directory (Issue #5879).
+   *
+   * Omitted — every production caller — the runner uses the shared
+   * `agentCredentialRoot()` exactly as before.
+   *
+   * Supplied, the token directory is created inside that root and the
+   * credential mask hides that root, so a test can keep its credential root
+   * inside its own temporary directory instead of the production one.
+   */
+  agentCredentialRoot?: string;
+  /**
+   * The `unshare` binary the credential mask's probe and launch run (Issue #5879).
+   *
+   * Omitted — every production caller — `unshare` is resolved on the inherited
+   * `PATH`, exactly as before.
+   *
+   * Supplied, that path is run verbatim, so a test can point the mask at a
+   * binary that does not exist and exercise the mask-unavailable path without
+   * touching the process `PATH`.
+   */
+  unshareBinary?: string;
   /**
    * The durable work volume root for this invocation (Issue #960).
    *
@@ -1693,6 +1729,12 @@ async function runClaudeWithTimeoutBody(
       stop(): Promise<void>;
     }
     | undefined;
+  // Paths hidden from the agent by a verified credential mask (Issue #5879).
+  // Empty when no mask is on.
+  let agentCredentialMasks: string[] = [];
+  // Roots hidden from the agent except its own token directory, so it cannot
+  // read other concurrent runs' tokens (Issue #5879).
+  let agentCredentialRootMasks: AgentCredentialRootMask[] = [];
   let prePushHook: PrePushHook | undefined;
   // The provider's per-run settings file (Issue #5341), removed in `finally`.
   let runSettings: AgentRunSettings | undefined;
@@ -1786,6 +1828,8 @@ async function runClaudeWithTimeoutBody(
     // SANITISED environment, never rebuilt from the worker's own.
     const appEnv: EnvLookup = options.env ?? processEnvLookup;
     const warnSink = (m: string) => (logger?.warn(m) ?? console.error(m));
+    const credentialRoot = options.agentCredentialRoot ?? agentCredentialRoot();
+    const unshareBinary = options.unshareBinary ?? "unshare";
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
       repository: agentRunTargetRepository(),
@@ -1796,6 +1840,7 @@ async function runClaudeWithTimeoutBody(
         privateKeyPath: appEnv("GITHUB_APP_PRIVATE_KEY_PATH"),
       },
       warn: warnSink,
+      makeDir: () => makeAgentCredentialDir(credentialRoot),
     });
     if (credentialOutcome.kind === "failed") {
       return {
@@ -1807,6 +1852,55 @@ async function runClaudeWithTimeoutBody(
     }
     if (credentialOutcome.kind === "provisioned") {
       agentGhCredential = credentialOutcome;
+      // Hide the worker's broad credential paths from the agent (Issue #5879).
+      // Warn and continue when the mask cannot be verified, as the entrypoint
+      // does, rather than refusing the run.
+      if (Deno.build.os === "linux") {
+        const home = appEnv("HOME");
+        const masks = agentCredentialMaskPaths({
+          appKeyPath: appEnv("GITHUB_APP_PRIVATE_KEY_PATH"),
+          workerGhConfigDir: appEnv("GH_CONFIG_DIR"),
+          // The source the staged gh config is copied from (Issue #5879).
+          credentialGhDir: home
+            ? posix.dirname(mountedHostsPath(home))
+            : undefined,
+          home,
+          keep: [
+            cwd ?? Deno.cwd(),
+            posix.dirname(credentialOutcome.tokenFile),
+            posix.dirname(credentialOutcome.readTokenFile),
+          ],
+        });
+        const rootMask = agentCredentialRootMask({
+          root: credentialRoot,
+          ownDir: posix.dirname(credentialOutcome.tokenFile),
+          keep: [cwd ?? Deno.cwd()],
+        });
+        const rootMasks = rootMask ? [rootMask] : [];
+        const maskUnavailable = (cause: string) =>
+          warnSink(
+            `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE] the agent runs without the credential mask, so it can read the worker's GitHub App key and gh config by path, and other runs' token directories are readable. Cause: ${
+              redactSecrets(cause)
+            }. User namespaces must be allowed for the worker (unshare --user --mount).`,
+          );
+        if (masks.length > 0 || rootMasks.length > 0) {
+          const probe = await probeAgentCredentialMask(
+            masks,
+            resolveOwnUid(),
+            unshareBinary,
+            rootMasks,
+          );
+          if (probe.ok) {
+            agentCredentialMasks = masks;
+            agentCredentialRootMasks = rootMasks;
+            logger?.info(
+              `Agent credential mask: ${masks.length} path(s) and ${rootMasks.length} root(s) hidden from the agent (Issue #5879)`,
+            );
+          } else {
+            maskUnavailable(probe.reason);
+          }
+        }
+      }
     }
     const baseEnv = credentialOutcome.kind === "provisioned"
       ? credentialOutcome.env
@@ -1958,6 +2052,19 @@ async function runClaudeWithTimeoutBody(
     const spawnArgs = wrapped
       ? ["-n", String(agentNice), agentBinary, ...args]
       : args;
+    // With the credential mask on, every step of the wrapper `exec`s, so the
+    // child PID is still the agent's and the existing kill and reaper paths are
+    // unchanged (Issue #5879).
+    const launch = agentCredentialMasks.length > 0 ||
+        agentCredentialRootMasks.length > 0
+      ? maskedAgentSpawn(
+        spawnBinary,
+        spawnArgs,
+        agentCredentialMasks,
+        unshareBinary,
+        agentCredentialRootMasks,
+      )
+      : { binary: spawnBinary, args: spawnArgs };
 
     const finishClampNote = finishClamp?.clamped
       ? ` (clamped to finish deadline ${finishClamp.finishIso})`
@@ -2036,8 +2143,8 @@ async function runClaudeWithTimeoutBody(
       },
       clock.now(),
     );
-    const child = spawnCommandWithTimeout(spawnBinary, {
-      args: spawnArgs,
+    const child = spawnCommandWithTimeout(launch.binary, {
+      args: launch.args,
       cwd,
       clearEnv: true,
       env: prePushHook.env,

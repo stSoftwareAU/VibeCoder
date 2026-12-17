@@ -338,8 +338,62 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   unprotected default branch directly. The rules endpoint reports rulesets only,
   so a branch protected only by classic branch protection reads as unprotected,
   and bypass actors are not checked. See R11 in [THREAT-MODEL.md](THREAT-MODEL.md).
-- **Residual exposure, stated plainly.** The agent runs as the same uid as the
-  worker inside the container, so a process that reads the filesystem directly
+- **Linux mask for App-mode runs (Issue #5879).** On a claimed-issue run with a
+  configured GitHub App on Linux, the worker probes a nested user and mount
+  namespace, and the agent runs inside it with four paths masked: the GitHub
+  App private key (bind-mounted over by `/dev/null`, so it reads empty), the
+  worker's `GH_CONFIG_DIR` (the staged `hosts.yml`), the source it is staged
+  from (`~/.vibe-coder/credentials/gh`) and `$HOME/.config/gh` (each directory
+  covered by an empty mode-000 tmpfs). The mask is verified by
+  a probe before each launch and applies only where that probe passes. The
+  probe passes only when those paths are unreadable and `id -u` matches. A path
+  that equals or contains the agent's checkout or per-run token directory is
+  never masked. The mask's own tools (`id`, `unshare` and `mount`) are resolved
+  on one fixed system `PATH` for both the probe and the launch, and the agent's
+  own `PATH` is restored only for the agent command, so a passing probe checks
+  the same mask tools the launch uses. Inside the mask, the App key and the
+  `gh` config stay unreadable, including after `umount` is tried on each, as
+  `worker/deno/tests/agent_credential_mask_5879_test.ts` checks (it asserts the
+  secrets are absent, not the exact error text). The worker's
+  `/proc/<pid>/root` and `environ` are denied:
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts` launches a stub
+  agent through `runClaudeWithTimeout` and checks that it cannot read the App
+  key through `/proc/<worker pid>/root`, the worker's `environ`, or any of the
+  three copies of a synthetic `hosts.yml`, while the agent still runs as its real uid and
+  the worker can still signal it. If the probe fails (user namespaces forbidden,
+  for example by Docker's default seccomp profile or Ubuntu 24.04's AppArmor
+  restriction; macOS has no `unshare`), the worker logs
+  `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause and launches
+  the agent unmasked, as before: warn and continue, as `CREDENTIAL_ROOT_SHARED`
+  does. The cause is the probe's first stderr line: it names the path still
+  readable, the credential root that shows more than the run's own directory, or
+  the run's own directory that is unreadable. A failure to start gives the
+  shell's or `unshare`'s own error line; a wrong uid gives a `uid mismatch`
+  note. Residual
+  risks: the per-run tokens stay
+  readable by the agent by design; each run's token directory sits inside a
+  per-account private root (`vibe-agent-creds-uid<N>` in the system temp
+  directory, created or hardened to 0700 and owner-checked; if it is not
+  private, for example owned by another uid or group or other writable,
+  provisioning fails closed with `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and
+  the agent does not launch). Where the probe passes, the namespace also covers
+  that root with a tmpfs (mode 0711) in which only the run's own directory is
+  bind-mounted back, so the agent cannot list or read other concurrent runs'
+  token directories, including runs started after it; the probe also checks
+  that only the own directory is visible there and that it stays readable.
+  Where the probe fails, on macOS, in containers and on non-App runs, an agent
+  at the same uid can read other runs' token directories by path, because file
+  modes do not separate processes of the same uid; provider credentials (R9)
+  are not masked; where the probe fails the paths stay readable; container runs
+  get no App key, so they use the staged PAT and are not masked; and the mask
+  was measured only by the repository's tests run inside one development
+  container guest (Apple container, Linux 6.18, aarch64). That is not a
+  production container run, and the mask is not yet measured on Docker, Podman
+  or a native Linux host. Runs without an App are not masked, and a separate
+  agent account remains the stronger control.
+- **Residual exposure, stated plainly.** Where the mask above does not apply,
+  the agent runs as the same uid as the worker inside the container, so a
+  process that reads the filesystem directly
   can read the staged `hosts.yml`, which carries the installation's full
   reach, and the GitHub App private key; a process that sets `GH_CONFIG_DIR` back to the staged directory, or reads that file, still reaches the broad credential. On a run with a claimed issue and a
   configured GitHub App, a process that calls the real `gh` binary by absolute
@@ -375,7 +429,7 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   environment handed to the agent holds the write token. It holds no value of
   the staged credential, the read token or the App signing key. On that run `GH_CONFIG_DIR` names the
   empty per-run `gh-config` directory, and the staged `hosts.yml` stays readable
-  by path. The harness starts no
+  by path where the mask above does not apply. The harness starts no
   container, and the provisioning test was not run per runtime or provider. A
   second test in the same harness builds the production launch plan for every
   registered runtime (Docker, Podman, Apple container) and every registered

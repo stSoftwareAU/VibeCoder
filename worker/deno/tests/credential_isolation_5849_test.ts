@@ -104,6 +104,7 @@ import {
   asUntrustedUser,
   canRunAsUntrustedUser,
 } from "../lib/untrusted_command_env.ts";
+import * as agentRunCredential from "../lib/agent_run_credential.ts";
 import {
   AGENT_GH_TOKEN_FILE_ENV,
   AGENT_ISSUE_ROLE_PERMISSIONS,
@@ -833,6 +834,8 @@ Deno.test({
           baseEnv: sanitised,
           repository: `${OWNER}/target`,
           phase: undefined,
+          makeDir: () =>
+            agentRunCredential.makeAgentCredentialDir(`${fixture.root}/creds`),
           appConfig: {
             appId: APP_ID,
             installationId: INSTALLATION_ID,

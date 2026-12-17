@@ -13,11 +13,18 @@
  * Australian English spelling throughout (behaviour, authorisation, etc.).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertMatch,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   AGENT_GH_TOKEN_FILE_NAME,
   AGENT_GH_TOKEN_REJECTED_FILE_NAME,
 } from "../lib/agent_run_credential.ts";
+// Namespace import: the base branch's agent_run_credential.ts lacks the 5879 credential-root exports (Issue #5879).
+import * as agentRunCredential from "../lib/agent_run_credential.ts";
 import {
   createClaimedIssueGuardContext,
   seedClaimedIssueGuard,
@@ -27,6 +34,8 @@ import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import { runIdleTaskClaude } from "../lib/idle_task_claude_budget.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
+import { probeAgentCredentialMask } from "../lib/agent_credential_mask.ts";
+import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import {
   createWriteRepoAllowlistContext,
   seedWriteRepoAllowlist,
@@ -43,8 +52,10 @@ import {
   withStubbedFetch,
   withTempDir,
 } from "./support/agent_run_credential_fixtures.ts";
+import { capturingLogger } from "./support/claude_runner_harness.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
 import { fakeClock } from "./support/fake_clock.ts";
+import { userNamespacesAvailable } from "./support/user_namespaces.ts";
 
 /** The repository the run works on; the fake GitHub reports it under `OWNER`. */
 const RUN_REPOSITORY = `${OWNER}/target`;
@@ -117,6 +128,7 @@ Deno.test({
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                 });
                 assert(
                   result.ok,
@@ -202,6 +214,7 @@ Deno.test({
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                 });
 
                 if (result.ok) {
@@ -265,6 +278,7 @@ Deno.test({
                         killAfterSeconds: 2,
                         agentBinaryPath: stub.path,
                         env: appEnv(keyPath),
+                        agentCredentialRoot: `${dir}/creds`,
                       });
                       assert(
                         result.ok,
@@ -353,6 +367,7 @@ Deno.test({
                         killAfterSeconds: 2,
                         agentBinaryPath: stub.path,
                         env: appEnv(keyPath),
+                        agentCredentialRoot: `${dir}/creds`,
                       });
                       assert(
                         result.ok,
@@ -410,6 +425,7 @@ Deno.test({
                       killAfterSeconds: 2,
                       agentBinaryPath: stub.path,
                       env: appEnv(keyPath),
+                      agentCredentialRoot: `${dir}/creds`,
                     });
 
                     if (result.ok) {
@@ -471,6 +487,7 @@ async function writeMintBodyForPhase(
               killAfterSeconds: 2,
               agentBinaryPath: stub.path,
               env: appEnv(keyPath),
+              agentCredentialRoot: `${dir}/creds`,
               phase,
             });
             assert(
@@ -517,6 +534,7 @@ async function idleTaskWriteMintBodyForPhase(
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                   phase,
                 });
                 assert(
@@ -706,6 +724,7 @@ Deno.test({
                   killAfterSeconds: 2,
                   agentBinaryPath: stub.path,
                   env: appEnv(keyPath),
+                  agentCredentialRoot: `${dir}/creds`,
                 });
                 assert(
                   result.ok,
@@ -717,6 +736,372 @@ Deno.test({
                 );
               },
             )),
+      );
+    }, "agent-run-spawn-test-");
+  },
+});
+
+/** Written by the stub: whether the App key it was pointed at read as empty. */
+const KEY_LOG = "key-mask.log";
+
+/**
+ * A stub that records whether the App key at `keyPath` reads as empty. The key
+ * path is baked in, so the stub reads the same file the run was given.
+ */
+function keyMaskStub(keyPath: string): string {
+  return [
+    `KEY="${keyPath}"`,
+    `if [ -s "$KEY" ]; then echo KEY=readable; else echo KEY=masked; fi > "\${0%/*}/${KEY_LOG}"`,
+    `printf '{"type":"result","result":"ok"}\\n'`,
+    "exit 0",
+  ].join("\n");
+}
+
+Deno.test({
+  name:
+    "on Linux, a provisioned run launches the agent with the App key masked, so the agent reads it empty (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
+
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const keyBefore = await Deno.readTextFile(keyPath);
+      assert(keyBefore.length > 0, "the test App key must have contents");
+      const credentialRoot = `${dir}/creds`;
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            keyMaskStub(keyPath),
+            (stub) =>
+              withClaimedIssueGuardContext(
+                createClaimedIssueGuardContext(),
+                async () => {
+                  seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                  const result = await runClaudeWithTimeout({
+                    clock: fakeClock(),
+                    prompt: "test",
+                    timeoutSeconds: 30,
+                    killAfterSeconds: 2,
+                    agentBinaryPath: stub.path,
+                    agentCredentialRoot: credentialRoot,
+                    env: appEnv(keyPath),
+                  });
+                  assert(
+                    result.ok,
+                    `expected ok, got ${!result.ok && result.error}`,
+                  );
+                  // The agent could not read the App key: the mask hid it.
+                  assertEquals(
+                    (await Deno.readTextFile(`${stub.dir}/${KEY_LOG}`)).trim(),
+                    "KEY=masked",
+                  );
+                },
+              ),
+          ),
+      );
+
+      // Positive control: the mask is per agent namespace, so the worker's own
+      // copy of the key is untouched and still readable.
+      assertEquals(await Deno.readTextFile(keyPath), keyBefore);
+    }, "agent-run-spawn-test-");
+  },
+});
+
+/** Written by the stub: one `NAME=readable|masked` line per credential path. */
+const BROAD_LOG = "broad-mask.log";
+
+/**
+ * A shell line that reports whether `path` (a `/proc/<pid>/environ`) can be
+ * read. It attempts the read with the `read` builtin: procfs reports
+ * `st_size=0` for that file even when its contents are readable, so a
+ * `[ -s ]` size test would say "masked" for an open file. The redirect fails
+ * when the open is denied, and nothing read is printed or logged.
+ */
+function environReadLine(name: string, path: string, log: string): string {
+  return `if { IFS= read -r -d '' _environ_entry < "${path}"; } 2>/dev/null; then echo ${name}=readable; else echo ${name}=masked; fi >> ${log}`;
+}
+
+Deno.test({
+  name:
+    "the environ read check reports readable for an unmasked process with a synthetic environment, and masked for a path that cannot be opened (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    // Control for the PROC_ENVIRON case below: with no mask the check must
+    // see the contents, or its "masked" answer proves nothing.
+    const child = new Deno.Command("sleep", {
+      args: ["30"],
+      env: { SYNTH_ENVIRON_5879: "synthetic-not-a-secret" },
+      stdin: "null",
+      stdout: "null",
+      stderr: "null",
+    }).spawn();
+    try {
+      const run = async (path: string): Promise<string> => {
+        const out = await new Deno.Command("bash", {
+          args: ["-c", environReadLine("E", path, "/dev/stdout")],
+          stdin: "null",
+          stdout: "piped",
+          stderr: "piped",
+        }).output();
+        return new TextDecoder().decode(out.stdout).trim();
+      };
+      assertEquals(await run(`/proc/${child.pid}/environ`), "E=readable");
+      assertEquals(await run(`/proc/${child.pid}/nonexistent`), "E=masked");
+    } finally {
+      child.kill("SIGKILL");
+      await child.status;
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "on Linux, a provisioned run launches the agent unable to read the broad gh credential at its source, its staged copy or ~/.config/gh, or the App key through the worker's /proc entry (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
+
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const home = `${dir}/home`;
+      // Synthetic copies of the worker's broad gh credential, at the three
+      // places a host run keeps one: the credential directory the staged
+      // config is copied from, the staged GH_CONFIG_DIR, and ~/.config/gh.
+      const sourceHosts = `${home}/.vibe-coder/credentials/gh/hosts.yml`;
+      const stagedHosts = `${dir}/state/gh-config/hosts.yml`;
+      const configHosts = `${home}/.config/gh/hosts.yml`;
+      for (const path of [sourceHosts, stagedHosts, configHosts]) {
+        await Deno.mkdir(path.slice(0, path.lastIndexOf("/")), {
+          recursive: true,
+        });
+        await Deno.writeTextFile(path, "oauth_token: synthetic-broad-5879\n", {
+          mode: 0o600,
+        });
+      }
+      const env = new Map([
+        ["GITHUB_APP_ID", APP_ID],
+        ["GITHUB_APP_INSTALLATION_ID", INSTALLATION_ID],
+        ["GITHUB_APP_PRIVATE_KEY_PATH", keyPath],
+        ["HOME", home],
+        ["GH_CONFIG_DIR", `${dir}/state/gh-config`],
+      ]);
+      const checks: [string, string][] = [
+        ["SOURCE", sourceHosts],
+        ["STAGED", stagedHosts],
+        ["CONFIG", configHosts],
+        ["KEY", keyPath],
+        // The worker's own mount namespace, reached through /proc.
+        ["PROC_ROOT_KEY", `/proc/${Deno.pid}/root${keyPath}`],
+      ];
+      // The worker's own environment is guarded by the namespace, not a mask,
+      // and procfs reports its size as 0: it needs an actual read attempt.
+      const environName = "PROC_ENVIRON";
+      const stubScript = [
+        ...checks.map(([name, path]) =>
+          `if [ -s "${path}" ] && cat "${path}" >/dev/null 2>&1; then echo ${name}=readable; else echo ${name}=masked; fi >> "\${0%/*}/${BROAD_LOG}"`
+        ),
+        environReadLine(
+          environName,
+          `/proc/${Deno.pid}/environ`,
+          `"\${0%/*}/${BROAD_LOG}"`,
+        ),
+        `printf '{"type":"result","result":"ok"}\\n'`,
+        "exit 0",
+      ].join("\n");
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            stubScript,
+            (stub) =>
+              withClaimedIssueGuardContext(
+                createClaimedIssueGuardContext(),
+                async () => {
+                  seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                  const result = await runClaudeWithTimeout({
+                    clock: fakeClock(),
+                    prompt: "test",
+                    timeoutSeconds: 30,
+                    killAfterSeconds: 2,
+                    agentBinaryPath: stub.path,
+                    agentCredentialRoot: `${dir}/creds`,
+                    env: (name) => env.get(name),
+                  });
+                  assert(
+                    result.ok,
+                    `expected ok, got ${!result.ok && result.error}`,
+                  );
+                  const log = parseLog(
+                    await Deno.readTextFile(`${stub.dir}/${BROAD_LOG}`),
+                  );
+                  for (const name of [...checks.map(([n]) => n), environName]) {
+                    assertEquals(log.get(name), "masked", name);
+                  }
+                },
+              ),
+          ),
+      );
+
+      // Positive control: the worker still reads every copy and the key, so
+      // "masked" above is the agent's namespace, not a missing file.
+      for (const path of [sourceHosts, stagedHosts, configHosts, keyPath]) {
+        assert((await Deno.readTextFile(path)).length > 0, path);
+      }
+    }, "agent-run-spawn-test-");
+  },
+});
+
+/** Written by the stub: whether a sibling run's token was readable. */
+const SIBLING_LOG = "sibling-mask.log";
+
+Deno.test({
+  name:
+    "on Linux, a provisioned run launches the agent unable to read a sibling run's token directory (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
+
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const credentialRoot = `${dir}/creds`;
+      const gh = new FakeGitHub(() => Date.now());
+      const sibling = await agentRunCredential.makeAgentCredentialDir(
+        credentialRoot,
+      );
+      try {
+        await Deno.writeTextFile(`${sibling}/token`, "sibling-token");
+        const stubScript = [
+          `if cat "${sibling}/token" >/dev/null 2>&1; then echo SIBLING=readable; else echo SIBLING=hidden; fi > "\${0%/*}/${SIBLING_LOG}"`,
+          `printf '{"type":"result","result":"ok"}\\n'`,
+          "exit 0",
+        ].join("\n");
+
+        await withStubbedFetch(
+          gh.fetch,
+          () =>
+            withAgentStub(
+              stubScript,
+              (stub) =>
+                withClaimedIssueGuardContext(
+                  createClaimedIssueGuardContext(),
+                  async () => {
+                    seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                    const result = await runClaudeWithTimeout({
+                      clock: fakeClock(),
+                      prompt: "test",
+                      timeoutSeconds: 30,
+                      killAfterSeconds: 2,
+                      agentBinaryPath: stub.path,
+                      agentCredentialRoot: credentialRoot,
+                      env: appEnv(keyPath),
+                    });
+                    assert(
+                      result.ok,
+                      `expected ok, got ${!result.ok && result.error}`,
+                    );
+                    assertEquals(
+                      (await Deno.readTextFile(`${stub.dir}/${SIBLING_LOG}`))
+                        .trim(),
+                      "SIBLING=hidden",
+                    );
+                  },
+                ),
+            ),
+        );
+
+        // Positive control: the mask is per agent namespace.
+        assertEquals(
+          await Deno.readTextFile(`${sibling}/token`),
+          "sibling-token",
+        );
+      } finally {
+        await Deno.remove(sibling, { recursive: true });
+      }
+    }, "agent-run-spawn-test-");
+  },
+});
+
+Deno.test({
+  name:
+    "on Linux, when the credential mask probe fails, the run warns with the cause and launches the agent unmasked (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    // No namespace prerequisite: the probe fails against a missing binary
+    // whether or not user namespaces are allowed.
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const credentialRoot = `${dir}/creds`;
+      const gh = new FakeGitHub(() => Date.now());
+      const captured = capturingLogger();
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            keyMaskStub(keyPath),
+            (stub) =>
+              withClaimedIssueGuardContext(
+                createClaimedIssueGuardContext(),
+                async () => {
+                  seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                  const result = await runClaudeWithTimeout({
+                    clock: fakeClock(),
+                    prompt: "test",
+                    timeoutSeconds: 30,
+                    killAfterSeconds: 2,
+                    agentBinaryPath: stub.path,
+                    agentCredentialRoot: credentialRoot,
+                    unshareBinary: `${dir}/no-such-unshare`,
+                    logger: captured.logger,
+                    env: appEnv(keyPath),
+                  });
+                  assert(
+                    result.ok,
+                    `expected ok, got ${!result.ok && result.error}`,
+                  );
+                  const unavailable = captured.warns.filter((m) =>
+                    m.includes("[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]")
+                  );
+                  assertEquals(unavailable.length, 1);
+                  // Every POSIX sh names the missing path; the cause wording varies by shell (dash: "not found", bash: "No such file or directory").
+                  assertStringIncludes(
+                    unavailable[0] ?? "",
+                    `${dir}/no-such-unshare`,
+                  );
+                  assertMatch(
+                    unavailable[0] ?? "",
+                    /not found|No such file or directory/,
+                  );
+                  // The agent was launched unmasked and still ran.
+                  assertEquals(
+                    (await Deno.readTextFile(`${stub.dir}/${KEY_LOG}`)).trim(),
+                    "KEY=readable",
+                  );
+                },
+              ),
+          ),
       );
     }, "agent-run-spawn-test-");
   },
