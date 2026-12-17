@@ -151,7 +151,7 @@ sequenceDiagram
 - **met** — Keep changes minimal, reviewable and deployable; no
   human-supervised acceptance step. — evidence: one new module, about 50 lines
   of wiring in `claude_runner.ts`, two test files and doc updates; the full
-  gate's only failure (an unclaimed sweep slice) was fixed in `839e5ece9` —
+  gate passes on `c131a904f` —
   reviewer: partial — reason: the reviewer saw the first commit, which the gate
   could not load (`NotCapable` on `Deno.uid`) and which never engaged at
   runtime. Both were fixed in `9a5a6b8d3`, and the tests now run under the
@@ -217,11 +217,12 @@ sequenceDiagram
   as unclaimed by any sweep slice. Every other check passed: 39,464 tests,
   lint, type check, fmt, semgrep, gitleaks and markdownlint. `839e5ece9` claims
   the module. `deno task check:manifests` then gave 852 passed, 0 failed.
+- `./quality.sh < /dev/null` on `c131a904f` (the final code and summary):
+  Result: PASSED (with skipped checks). The gate skipped config integration and
+  checkov.
 
 ## Merge verification
 
-- Full `./quality.sh` on the final head: pending until observed (see the note
-  below).
 - CI on the pushed head and fleet code review: pending.
 
 Not checked or done:
