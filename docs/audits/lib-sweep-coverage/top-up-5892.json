@@ -1,0 +1,13 @@
+{
+  "issue": 5892,
+  "chunk": "top-up-5892",
+  "title": "top-up: blocked-criteria dependencies and agent-authored comments",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5892",
+  "definition": "modules added for recording a merged PR's blocked criteria as issue dependencies and telling agent-authored comments from owner direction (#5892): blocked_criteria_dependencies.ts, agent_authored_comment.ts",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/blocked_criteria_dependencies.ts",
+    "worker/deno/lib/agent_authored_comment.ts"
+  ],
+  "sweptAt": "5414f8eed31aa225e8e7f96eae532fa1952f596f"
+}
