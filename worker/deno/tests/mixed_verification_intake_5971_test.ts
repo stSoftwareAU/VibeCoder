@@ -18,6 +18,7 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "@std/assert";
+import type { AlertDedupAuthorOptions } from "../lib/alert_dedup_authors.ts";
 import { extractAcceptanceCriteria } from "../lib/acceptance_criteria_gate.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
 import { extractDependencyReferences } from "../lib/issue_dependencies.ts";
@@ -31,6 +32,7 @@ import {
   classifyCriterion,
   type MixedVerificationIntakeDeps,
   type MixedVerificationIntakeInput,
+  renderSplitDecisionQuestion,
   restoreSplitBody,
   runMixedVerificationIntake,
   splitCriteriaFromBody,
@@ -85,6 +87,8 @@ interface IntakeFake {
   parentBody(): string;
   /** Every other issue the store holds, filed or seeded. */
   successors(): FakeIssue[];
+  /** The questions the intake posted on the parent, in order. */
+  asked(): string[];
 }
 
 /**
@@ -135,6 +139,10 @@ function intakeFake(
     editIssueBody: (body) =>
       client.editIssue(PHASE_REPO, PHASE_ISSUE, { body }),
     detachFromMilestone: () => Promise.reject(new Error("must not detach")),
+    askDecision: (question) => {
+      storedParent(store).comments.push(question);
+      return Promise.resolve();
+    },
   };
   return {
     deps,
@@ -145,6 +153,7 @@ function intakeFake(
     },
     parentBody: () => storedParent(store).body,
     successors: () => store.issues.filter((i) => i.number !== PHASE_ISSUE),
+    asked: () => [...storedParent(store).comments],
   };
 }
 
@@ -621,7 +630,7 @@ Deno.test("runMixedVerificationIntake - a split body whose successor carries the
   assertEquals(fake.parentBody(), split);
 });
 
-Deno.test("runMixedVerificationIntake - a hand-applied split naming an unrelated successor is rejected", async () => {
+Deno.test("runMixedVerificationIntake - a hand-applied split naming an unrelated successor asks the one choice", async () => {
   const { split, fake } = splitIntakeFixture(
     [
       "Some unrelated issue.",
@@ -633,11 +642,16 @@ Deno.test("runMixedVerificationIntake - a hand-applied split naming an unrelated
     ].join("\n"),
   );
   const outcome = await runIntake(fake);
-  assertEquals(outcome.kind, "rejected");
-  if (outcome.kind === "rejected") {
-    assertStringIncludes(outcome.cause, "#88");
-    assertStringIncludes(outcome.cause, "lacks");
-  }
+  assertEquals(outcome.kind, "decision_needed");
+  if (outcome.kind !== "decision_needed") return;
+  assertEquals(outcome.successor, 88);
+  assertStringIncludes(fake.asked()[0]!, "#88");
+  assertStringIncludes(fake.asked()[0]!, "lacks");
+  assertStringIncludes(
+    fake.asked()[0]!,
+    '<!-- vibe-mixed-verification-decision parent="5800" successor="88" -->',
+  );
+  assertEquals(fake.asked().length, 1);
   assertEquals(fake.parentBody(), split);
 });
 
@@ -707,6 +721,7 @@ interface PhaseRun {
 async function runPhase(
   issueBody: string,
   hooks: FakeGhHooks = {},
+  opts: { seed?: Partial<FakeIssue>; authors?: AlertDedupAuthorOptions } = {},
 ): Promise<PhaseRun> {
   const store = fakeStore([{
     repo: PHASE_REPO,
@@ -716,7 +731,7 @@ async function runPhase(
     author: "owner",
     labels: ["work-on"],
     assignees: ["stservice"],
-  }]);
+  }, ...(opts.seed ? [opts.seed] : [])]);
   const gh = routingFakeGh(store, hooks);
   const deps = createMockDeps({
     github: { createClient: () => storeGitHubClient(store) },
@@ -726,7 +741,7 @@ async function runPhase(
     ctx,
     makePhaseState(),
     deps,
-    buildProductionIntakeDeps(ctx, deps, gh.ghCommandFn),
+    buildProductionIntakeDeps(ctx, deps, gh.ghCommandFn, opts.authors),
   );
   return {
     result,
@@ -914,7 +929,7 @@ Deno.test("runMixedVerificationIntake - a code issue whose only real-account cri
 // A reused successor must carry what moves (PR #5974 review)
 // ---------------------------------------------------------------------------
 
-Deno.test("runMixedVerificationIntake - reused successor missing a moved criterion is rejected and the parent is unchanged", async () => {
+Deno.test("runMixedVerificationIntake - reused successor missing a moved criterion asks the one choice and the parent is unchanged", async () => {
   const staleSuccessor = buildEvidenceSuccessorDraft(
     5800,
     "Show the margin column",
@@ -924,14 +939,20 @@ Deno.test("runMixedVerificationIntake - reused successor missing a moved criteri
     successor: { number: 77, body: staleSuccessor },
   });
   const outcome = await runIntake(fake);
-  assertEquals(outcome.kind, "rejected");
-  if (outcome.kind !== "rejected") return;
-  assertStringIncludes(outcome.cause, "#77");
-  assertStringIncludes(outcome.cause, IBKR_EVIDENCE);
+  assertEquals(outcome.kind, "decision_needed");
+  if (outcome.kind !== "decision_needed") return;
+  assertEquals(outcome.successor, 77);
+  assertStringIncludes(fake.asked()[0]!, "#77");
+  assertStringIncludes(fake.asked()[0]!, IBKR_EVIDENCE);
+  assertStringIncludes(
+    fake.asked()[0]!,
+    '<!-- vibe-mixed-verification-decision parent="5800" successor="77" -->',
+  );
+  assertEquals(fake.asked().length, 1);
   assertEquals(fake.parentBody(), RUST_PWA_BODY);
 });
 
-Deno.test("runMixedVerificationIntake - reused successor without the parent's deployment prerequisite is rejected", async () => {
+Deno.test("runMixedVerificationIntake - reused successor without the parent's deployment prerequisite asks the one choice", async () => {
   const wrongPrerequisite = buildEvidenceSuccessorDraft(
     5799,
     "Show the margin column",
@@ -941,9 +962,15 @@ Deno.test("runMixedVerificationIntake - reused successor without the parent's de
     successor: { number: 77, body: wrongPrerequisite },
   });
   const outcome = await runIntake(fake);
-  assertEquals(outcome.kind, "rejected");
-  if (outcome.kind !== "rejected") return;
-  assertStringIncludes(outcome.cause, "Requires deployment of #5800");
+  assertEquals(outcome.kind, "decision_needed");
+  if (outcome.kind !== "decision_needed") return;
+  assertEquals(outcome.successor, 77);
+  assertStringIncludes(fake.asked()[0]!, "Requires deployment of #5800");
+  assertStringIncludes(
+    fake.asked()[0]!,
+    '<!-- vibe-mixed-verification-decision parent="5800" successor="77" -->',
+  );
+  assertEquals(fake.asked().length, 1);
   assertEquals(fake.parentBody(), RUST_PWA_BODY);
 });
 
@@ -977,6 +1004,7 @@ function persistentIntake(
     makePhaseContext(""),
     createMockDeps({ github: { createClient: () => client } }),
     gh.ghCommandFn,
+    { fleetAuthors: [FLEET_LOGIN] },
   );
   return {
     ...production,
@@ -1070,9 +1098,15 @@ Deno.test("runMixedVerificationIntake - persistent store: edit failure then a ch
 
   editState.editFails = false;
   const second = await intakeFromStore(gh, deps);
-  assertEquals(second.kind, "rejected");
-  if (second.kind !== "rejected") return;
-  assertStringIncludes(second.cause, added);
+  assertEquals(second.kind, "decision_needed");
+  if (second.kind !== "decision_needed") return;
+  assertEquals(second.successor, 5801);
+  assertStringIncludes(storedParent(gh.store).comments[0]!, added);
+  assertStringIncludes(
+    storedParent(gh.store).comments[0]!,
+    '<!-- vibe-mixed-verification-decision parent="5800" successor="5801" -->',
+  );
+  assertEquals(storedParent(gh.store).comments.length, 1);
 
   const successors = successorsOf(gh.store);
   assertEquals(successors.length, 1);
@@ -1367,5 +1401,179 @@ Deno.test("restoreSplitBody - an edit that turns a moved item into a non-evidenc
       ),
     ),
     null,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// The one trusted choice (Issue #5971)
+// ---------------------------------------------------------------------------
+
+const MARKER_77 =
+  '<!-- vibe-mixed-verification-decision parent="5800" successor="77" -->';
+
+Deno.test("renderSplitDecisionQuestion - neutralises comment delimiters quoted in the gap", () => {
+  const question = renderSplitDecisionQuestion(
+    5800,
+    77,
+    'lacks "<!-- vibe-evil --> and --> too"',
+    "same_title",
+  );
+  assertEquals(question.split("\n")[0], MARKER_77);
+  assertEquals(question.split("<!--").length, 2);
+  assertEquals(question.split("-->").length, 2);
+  assertStringIncludes(question, "vibe-evil");
+});
+
+Deno.test("renderSplitDecisionQuestion - each situation offers exactly its two choices", () => {
+  const reused = renderSplitDecisionQuestion(5800, 77, "lacks x", "same_title");
+  const named = renderSplitDecisionQuestion(5800, 77, "lacks x", "named");
+  for (const q of [reused, named]) {
+    assertStringIncludes(q, "Choose one:");
+    assertStringIncludes(q, "Requires deployment of #5800");
+    assertEquals(q.split("\n").filter((l) => l.startsWith("- ")).length, 2);
+  }
+  assertStringIncludes(reused, "remove those verification criteria");
+  assert(!reused.includes("close #77"));
+  assert(!named.includes("remove those verification criteria"));
+  assertStringIncludes(named, "undo the split");
+  assert(!reused.includes("undo the split"));
+});
+
+/**
+ * A stale successor body that routed filing recognises as its own (it carries
+ * the routing marker), so `fileRoutedIssue` reuses it.
+ */
+const STALE_OWNED_BODY = `${
+  buildEvidenceSuccessorDraft(5800, "Show the margin column", [
+    "Operator observes the first live order in production",
+  ]).body
+}\n\n<!-- issue-routing -->`;
+
+/** A store whose #5801 successor is stale, so the intake asks the one choice. */
+function staleReusedStore(commentAuthors?: string[], comments?: string[]) {
+  const store = persistentStore();
+  addIssue(
+    store,
+    PHASE_REPO,
+    SUCCESSOR_TITLE,
+    STALE_OWNED_BODY,
+  );
+  const parent = storedParent(store);
+  if (comments) parent.comments = comments;
+  if (commentAuthors) parent.commentAuthors = commentAuthors;
+  return store;
+}
+
+Deno.test("buildProductionIntakeDeps - askDecision posts the question once across two runs", async () => {
+  const gh = routingFakeGh(staleReusedStore());
+  const deps = persistentIntake(gh, { editFails: false });
+  const first = await intakeFromStore(gh, deps);
+  const second = await intakeFromStore(gh, deps);
+  assertEquals(first.kind, "decision_needed");
+  assertEquals(second.kind, "decision_needed");
+  assertEquals(storedParent(gh.store).comments.length, 1);
+  assertEquals(storedParent(gh.store).body, RUST_PWA_BODY);
+});
+
+Deno.test("buildProductionIntakeDeps - removing the verification criteria after a same-title question admits the next claim and asks nothing", async () => {
+  const gh = routingFakeGh(staleReusedStore());
+  const deps = persistentIntake(gh, { editFails: false });
+  const first = await intakeFromStore(gh, deps);
+  assertEquals(first.kind, "decision_needed");
+  assertEquals(storedParent(gh.store).comments.length, 1);
+
+  const trimmed = RUST_PWA_BODY.split("\n")
+    .filter((l) => !l.includes(IBKR_EVIDENCE)).join("\n");
+  storedParent(gh.store).body = trimmed;
+  const second = await intakeFromStore(gh, deps);
+  assertEquals(second.kind, "admitted");
+  assertEquals(storedParent(gh.store).comments.length, 1);
+  assertEquals(storedParent(gh.store).body, trimmed);
+});
+
+Deno.test("buildProductionIntakeDeps - askDecision ignores a forged copy of the question from a non-fleet author", async () => {
+  const probe = routingFakeGh(staleReusedStore());
+  const first = await intakeFromStore(
+    probe,
+    persistentIntake(probe, { editFails: false }),
+  );
+  assertEquals(first.kind, "decision_needed");
+  if (first.kind !== "decision_needed") return;
+
+  const gh = routingFakeGh(
+    staleReusedStore(["mallory"], [storedParent(probe.store).comments[0]!]),
+  );
+  const outcome = await intakeFromStore(
+    gh,
+    persistentIntake(gh, { editFails: false }),
+  );
+  assertEquals(outcome.kind, "decision_needed");
+  const comments = storedParent(gh.store).comments;
+  assertEquals(comments.length, 2);
+  assertEquals(comments[1], storedParent(probe.store).comments[0]);
+});
+
+Deno.test("buildProductionIntakeDeps - a failed question comment is rejected with the error text", async () => {
+  const gh = routingFakeGh(staleReusedStore(), {
+    failWhen: (args) =>
+      args[0] === "issue" && args[1] === "comment"
+        ? new Error("gh: HTTP 502 comment")
+        : undefined,
+  });
+  const outcome = await intakeFromStore(
+    gh,
+    persistentIntake(gh, { editFails: false }),
+  );
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind !== "rejected") return;
+  assertStringIncludes(outcome.cause, "HTTP 502 comment");
+  assertEquals(storedParent(gh.store).comments, []);
+});
+
+Deno.test("buildProductionIntakeDeps - a comment read with no comments key is rejected naming the field", async () => {
+  const gh = routingFakeGh(staleReusedStore());
+  const production = persistentIntake(gh, { editFails: false });
+  const deps = buildProductionIntakeDeps(
+    makePhaseContext(""),
+    createMockDeps(),
+    (args) =>
+      args.includes("comments")
+        ? Promise.resolve(JSON.stringify({ body: "x" }))
+        : gh.ghCommandFn(args),
+    { fleetAuthors: [FLEET_LOGIN] },
+  );
+  const outcome = await intakeFromStore(gh, {
+    ...production,
+    askDecision: deps.askDecision,
+  });
+  assertEquals(outcome.kind, "rejected");
+  if (outcome.kind !== "rejected") return;
+  assertStringIncludes(outcome.cause, "comments");
+  assertEquals(storedParent(gh.store).comments, []);
+});
+
+Deno.test("workOnIssueClarityPhase - a stale reused successor asks the one choice, adds no label and releases the claim", async () => {
+  const run = await runPhase(RUST_PWA_BODY, {}, {
+    authors: { fleetAuthors: [FLEET_LOGIN] },
+    seed: {
+      repo: PHASE_REPO,
+      number: 5801,
+      title: SUCCESSOR_TITLE,
+      body: STALE_OWNED_BODY,
+    },
+  });
+  assertEquals(run.result.status, "early_exit");
+  if (run.result.status !== "early_exit") return;
+  assert(
+    run.result.reason.startsWith("mixed_verification_decision_needed"),
+    `reason was: ${run.result.reason}`,
+  );
+  assertEquals(run.parent.body, RUST_PWA_BODY);
+  assertEquals(run.parent.labels, ["work-on"]);
+  assertEquals(run.parent.assignees, []);
+  assertEquals(run.parent.comments.length, 1);
+  assertStringIncludes(
+    run.parent.comments[0]!,
+    '<!-- vibe-mixed-verification-decision parent="5800" successor="5801" -->',
   );
 });

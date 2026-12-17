@@ -33,6 +33,11 @@ import {
   renderEvidenceDetachComment,
   runMixedVerificationIntake,
 } from "../mixed_verification_intake.ts";
+import {
+  type AlertDedupAuthorOptions,
+  parseIssueViewCommentRows,
+  selectFleetAuthoredComments,
+} from "../alert_dedup_authors.ts";
 import type { GhCommandFn } from "../issue_routing_github.ts";
 import { MIXED_VERIFICATION_REJECTED_MARKER } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
@@ -76,6 +81,7 @@ export function buildProductionIntakeDeps(
   ctx: IssueContext,
   deps: WorkerDeps,
   ghCommandFn?: GhCommandFn,
+  authors?: AlertDedupAuthorOptions,
 ): MixedVerificationIntakeDeps {
   const { repo, issueNumber, config } = ctx;
   const logger = deps.logger;
@@ -101,6 +107,7 @@ export function buildProductionIntakeDeps(
           },
           logger,
           ghCommandFn,
+          authors,
         },
       );
       return { action: filed.action, number: filed.number };
@@ -145,6 +152,45 @@ export function buildProductionIntakeDeps(
         repo,
         "--body",
         renderEvidenceDetachComment(milestone, "at intake"),
+      ]);
+    },
+    askDecision: async (question) => {
+      const { runGhCommand } = await import("../github.ts");
+      const gh = ghCommandFn ?? runGhCommand;
+      const output = await gh([
+        "issue",
+        "view",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--json",
+        "comments",
+      ]);
+      const parsed = JSON.parse(output) as { comments?: unknown } | null;
+      if (!Array.isArray(parsed?.comments)) {
+        throw new Error(
+          `gh issue view #${issueNumber} returned no "comments" array`,
+        );
+      }
+      const same = parseIssueViewCommentRows(parsed.comments).filter((row) =>
+        row.body === question
+      );
+      const posted = await selectFleetAuthoredComments(
+        same,
+        "mixed verification split decision",
+        authors ?? {},
+        (m) => logger.warn(m),
+        "so the question is posted again",
+      );
+      if (posted.length > 0) return;
+      await gh([
+        "issue",
+        "comment",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        question,
       ]);
     },
   };
@@ -224,7 +270,11 @@ export async function workOnIssueClarityPhase(
   // the documentation bypass, so documentation issues are checked too. An issue
   // that is pure post-release verification and sits in a milestone is removed
   // from the milestone instead, so the milestone does not wait on its own
-  // rollup; the claim is released and the issue runs outside it.
+  // rollup; the claim is released and the issue runs outside it. An evidence
+  // successor that does not carry what the split needs is a trusted decision:
+  // the one choice was asked on the issue, the claim is released and no label
+  // is added (the worker re-checks on its next claim). Every other refusal
+  // fails the run.
   const intake = await runMixedVerificationIntake(
     { issueNumber, issueTitle, issueBody, milestone: ctx.milestoneTitle },
     intakeDeps,
@@ -258,6 +308,23 @@ export async function workOnIssueClarityPhase(
       status: "early_exit",
       reason:
         `mixed_verification_split: verification moved to #${intake.successor}`,
+    };
+  }
+  if (intake.kind === "decision_needed") {
+    logger.info(
+      "Mixed verification split needs a trusted decision; the one choice was asked on the issue (Issue #5971)",
+      { repo, issueNumber, successor: intake.successor },
+    );
+    await releaseClaimForRouting(
+      ctx,
+      deps,
+      "mixed_verification_decision_needed",
+    );
+    return {
+      category: "unknown",
+      status: "early_exit",
+      reason:
+        `mixed_verification_decision_needed: evidence successor #${intake.successor} needs a trusted choice`,
     };
   }
   if (intake.kind === "rejected") {
