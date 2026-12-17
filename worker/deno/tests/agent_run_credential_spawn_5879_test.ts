@@ -27,6 +27,8 @@ import { detectFailureCategory } from "../lib/failure_diagnosis.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import { runIdleTaskClaude } from "../lib/idle_task_claude_budget.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
+import { probeAgentCredentialMask } from "../lib/agent_credential_mask.ts";
+import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import {
   createWriteRepoAllowlistContext,
   seedWriteRepoAllowlist,
@@ -718,6 +720,84 @@ Deno.test({
               },
             )),
       );
+    }, "agent-run-spawn-test-");
+  },
+});
+
+/** Written by the stub: whether the App key it was pointed at read as empty. */
+const KEY_LOG = "key-mask.log";
+
+/**
+ * A stub that records whether the App key at `keyPath` reads as empty. The key
+ * path is baked in, so the stub reads the same file the run was given.
+ */
+function keyMaskStub(keyPath: string): string {
+  return [
+    `KEY="${keyPath}"`,
+    `if [ -s "$KEY" ]; then echo KEY=readable; else echo KEY=masked; fi > "\${0%/*}/${KEY_LOG}"`,
+    `printf '{"type":"result","result":"ok"}\\n'`,
+    "exit 0",
+  ].join("\n");
+}
+
+Deno.test({
+  name:
+    "on Linux, a provisioned run launches the agent with the App key masked, so the agent reads it empty (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    const ownUid = resolveOwnUid();
+    const probe = await probeAgentCredentialMask([], ownUid);
+    if (!probe.ok) {
+      console.warn(
+        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
+      );
+      return;
+    }
+
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const keyBefore = await Deno.readTextFile(keyPath);
+      assert(keyBefore.length > 0, "the test App key must have contents");
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            keyMaskStub(keyPath),
+            (stub) =>
+              withClaimedIssueGuardContext(
+                createClaimedIssueGuardContext(),
+                async () => {
+                  seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                  const result = await runClaudeWithTimeout({
+                    clock: fakeClock(),
+                    prompt: "test",
+                    timeoutSeconds: 30,
+                    killAfterSeconds: 2,
+                    agentBinaryPath: stub.path,
+                    env: appEnv(keyPath),
+                  });
+                  assert(
+                    result.ok,
+                    `expected ok, got ${!result.ok && result.error}`,
+                  );
+                  // The agent could not read the App key: the mask hid it.
+                  assertEquals(
+                    (await Deno.readTextFile(`${stub.dir}/${KEY_LOG}`)).trim(),
+                    "KEY=masked",
+                  );
+                },
+              ),
+          ),
+      );
+
+      // Positive control: the mask is per agent namespace, so the worker's own
+      // copy of the key is untouched and still readable.
+      assertEquals(await Deno.readTextFile(keyPath), keyBefore);
     }, "agent-run-spawn-test-");
   },
 });

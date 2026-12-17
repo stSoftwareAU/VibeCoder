@@ -312,26 +312,32 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   and bypass actors are not checked. See R11 in [THREAT-MODEL.md](THREAT-MODEL.md).
 - **Linux mask for App-mode runs (Issue #5879).** On a claimed-issue run with a
   configured GitHub App on Linux, the worker probes a nested user and mount
-  namespace, then runs the agent inside it with three paths masked: the GitHub
+  namespace, and the agent runs inside it with three paths masked: the GitHub
   App private key (bind-mounted over by `/dev/null`, so it reads empty), the
-  worker's `GH_CONFIG_DIR` (the staged `hosts.yml`) and `$HOME/.config/gh` (each
-  directory covered by an empty mode-000 tmpfs). The probe passes only when
-  those paths are unreadable and `id -u` matches. A path that equals or contains
-  the agent's checkout or per-run token directory is never masked. Inside the
-  mask, reads give "Permission denied", `umount` is refused and the worker's
-  `/proc/<pid>/root` and `environ` are denied, while the agent still runs as its real uid and the
-  worker can still signal it. If the probe fails (user namespaces forbidden, for
-  example by Docker's default seccomp profile or Ubuntu 24.04's AppArmor
-  restriction; macOS has no `unshare`), the worker logs
-  `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause and launches
-  the agent unmasked, as before: warn and continue, as `CREDENTIAL_ROOT_SHARED`
-  does. Residual risks: the per-run tokens stay readable by the agent by design;
-  provider credentials (R9) are not masked; where the probe fails the paths stay
-  readable; container runs get no App key, so they use the staged PAT and are
-  not masked; and the mask is measured only on one Apple-container guest (Linux
-  6.18, aarch64), not yet on Docker, Podman or a native Linux host. Runs without
-  an App are not masked, and a separate agent account remains the stronger
-  control.
+  worker's `GH_CONFIG_DIR` (the staged `hosts.yml`) and `$HOME/.config/gh`
+  (each directory covered by an empty mode-000 tmpfs). The mask is verified by
+  a probe before each launch and applies only where that probe passes. The
+  probe passes only when those paths are unreadable and `id -u` matches. A path
+  that equals or contains the agent's checkout or per-run token directory is
+  never masked. Inside the mask, reads give "Permission denied", `umount` is
+  refused, and the worker's `/proc/<pid>/root` and `environ` are denied
+  (observed by hand on the one Apple-container guest where the mask was
+  measured, Linux 6.18, aarch64; no automated test checks this), while the agent
+  still runs as its real uid and the worker can still signal it. If the probe
+  fails (user namespaces forbidden, for example by Docker's default seccomp
+  profile or Ubuntu 24.04's AppArmor restriction; macOS has no `unshare`), the
+  worker logs `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause
+  and launches the agent unmasked, as before: warn and continue, as
+  `CREDENTIAL_ROOT_SHARED` does. Residual risks: the per-run tokens stay
+  readable by the agent by design; other concurrent runs' per-run token
+  directories (`vibe-agent-cred-*` under the system temp directory) are not
+  masked, so an agent can read another run's tokens by path at the same uid;
+  provider credentials (R9) are not masked; where the probe fails the paths
+  stay readable; container runs get no App key, so they use the staged PAT and
+  are not masked; and the mask is measured only on one Apple-container guest
+  (Linux 6.18, aarch64), not yet on Docker, Podman or a native Linux host. Runs
+  without an App are not masked, and a separate agent account remains the
+  stronger control.
 - **Residual exposure, stated plainly.** Where the mask above does not apply,
   the agent runs as the same uid as the worker inside the container, so a
   process that reads the filesystem directly
