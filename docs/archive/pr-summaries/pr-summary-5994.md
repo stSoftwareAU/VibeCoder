@@ -110,7 +110,9 @@ sequenceDiagram
     the clone's repository answered for the mirror.
 - `worker/deno/tests/untrusted_gate_spawn_test.ts`: 5 tests. A dropped cargo
   command gets the rewrite and `CARGO_NET_GIT_FETCH_WITH_CLI` with no token; a
-  non-cargo command never prepares mirrors; a throwing mirror step returns
+  non-cargo command returns its own stdout, exit code and stderr and its
+  spawned environment carries no `GIT_CONFIG_*` or
+  `CARGO_NET_GIT_FETCH_WITH_CLI`; a throwing mirror step returns
   `ok: false` with its message; mirror failures reach a failed run's stderr; a
   sudo-dropped cargo command in a checkout whose path holds a space, given a
   non-empty mirror result, is still spawned with no `GIT_CONFIG_*` or
