@@ -2,107 +2,128 @@
 
 ## Summary
 
-This increment clears the three Standards Review violations that PR #5970 left
-standing in its own #5879 code (`worker/deno/lib/agent_run_credential.ts`):
+The `agent` account (uid 1001) can no longer reach the worker's credential
+mounts, and the container warns at start-up when that path is open. Repository
+commands already run as this account (Issue #571).
 
-- **One owner for token redaction.** The new module-level
-  `scrubTokens(text,
-  tokens)` now owns one rule: mask each non-empty token's
-  text as `<redacted token>`, then apply `redactSecrets`. Its three call sites
-  are `RunCredential.#scrub`, the failed-request catch in
-  `checkDefaultBranchPullRequestRule` and the failed-request catch in
-  `probeInstallationToken`. The two inline copies lacked the non-empty guard. An
-  empty token made `split("")` put `<redacted token>` between every character of
-  the cause, so the diagnostic became unreadable.
-- **No unreachable catch.** `provisionAgentGhCredential` no longer wraps the
-  default-branch check in a `try/catch`. The production
-  `checkDefaultBranchPullRequestRule` catches every error itself and reports it
-  as `unknown`, and the seam's doc comment now says the check never throws.
-- **Docs list every UNCHECKED cause.** `docs/THREAT-MODEL.md` R11,
-  `docs/CONTAINMENT.md` and `docs/AGENT-ACCOUNTABILITY.md` now include "a failed
-  request such as a network error" among the causes of
-  `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]`, as the code already did.
+In this run's fleet container, the credential mounts under `~/.vibe-coder` are
+virtiofs and ignore their guest file modes:
 
-Still open from earlier increments:
+- `credentials/gh/hosts.yml` is 0600 `vibe:vibe`, yet `sudo -n -u agent` read
+  it.
+- `credentials/claude` and `run-config` are 0700 `vibe:vibe`, yet `agent` listed
+  both.
+- Their parent `~/.vibe-coder` was a root-owned 0755 directory that the runtime
+  created on the local disk.
 
-- the filesystem half of "cannot read broad credentials or App key";
-- an agent launch on each container runtime;
-- live GitHub evidence;
-- applying the default-branch rule itself.
+The image now creates `/home/vibe/.vibe-coder` owned by the worker with mode
+0700. That directory is on local disk, so the kernel stops `agent` there, before
+it reaches any mount beneath it. `container/entrypoint.sh` logs
+`[SECURITY] [CREDENTIAL_ROOT_SHARED]` when the directory grants group or other
+execute. It logs `[SECURITY] [CREDENTIAL_ROOT_UNCHECKED]` when its mode cannot
+be read. Both are warnings, and the launch continues. R9, R11 and CONTAINMENT
+record the measurement, the fix and what it leaves open.
 
-Part of #5879.
+Still open: the coding agent itself runs as the worker's uid 1000, so it can
+still read these files by path. Moving it to `agent` is the remaining
+in-repository work. Part of #5879.
 
 ## Spec
 
 ### Intent and Rationale
 
-- PR #5970 recorded these three violations in its own lines as "not fixed".
-  Fleet review sends such a PR back, so this run fixes them, not new scope.
-- Moving the guard into one helper fixes the empty-token garbling at every call
-  site at once. Adding the guard to each copy would have kept two copies of the
-  rule.
+- The guest kernel enforces permissions on a local directory even where a
+  virtiofs mount below it does not. So a 0700 parent is the one control that
+  holds on every runtime, and it needs no change to the mounts themselves.
+- The check lives in the image: the entrypoint runs as uid 1000 and cannot chmod
+  the root-owned directory the runtime creates. The entrypoint warning reports a
+  host still on an older image instead of failing silently.
 
 ### Essential Design Decisions
 
-- The `checkDefaultBranch` seam's contract is "never throws". If an injected
-  check did throw, `provisionAgentGhCredential` would now reject after the pair
-  was minted, without stopping the credential. Only a test can inject such a
-  check. The production check wraps its whole body in its own `try/catch`.
-- `scrubTokens` is module-private. It has three production callers, and tests
-  exercise it through the public check and probe.
+- The entrypoint only warns, and the launch continues. A host on an older image
+  is exactly as exposed as before this change, and refusing to start would stop
+  unrelated work.
+- To stay inside Apple container's Containerfile request-size cap
+  (`containerfile_strip_test.ts`; head had 5 bytes of escaped-request room), the
+  same `RUN` block's `groupadd`, `useradd` and `usermod` calls now use their
+  short options, which mean the same. The planned build-time `runuser` assertion
+  was dropped for the same reason.
+- Running the coding agent as `agent` is a separate change:
+  - `sudo -n --preserve-env=NAMES -u agent` carries the environment without
+    putting secrets in argv. In this container, a SIGTERM to the `sudo` process
+    reached the command.
+  - A SIGKILL to `sudo` left the agent-owned child running, and the worker got
+    `EPERM` killing it. Only `sudo -u agent pkill` removed it.
+  - So the kill path, the spawn-tag reapers (which read `/proc/<pid>/environ`),
+    the write grants on the worktree and agent state, and the token-file grants
+    must all move with the agent. That is more than one run can verify.
 
 ### Undiscoverable Facts
 
 - Intent revalidation, first line of the record: "Intent revalidation:
-  unverified — reviewed main@bf4861ff38cf — since 2026-12-09T07:07:21Z (issue
+  unverified — reviewed main@bb819eb4e48e — since 2026-12-09T07:07:21Z (issue
   opened) — NOT verified: `hosts.yml` is named without a directory and is not a
   file at the root of main, so it was not checked". Classification: **partially
-  superseded**. PRs #5933, #5938, #5944, #5962 and #5970 already delivered most
-  of the issue. `hosts.yml` is the staged file under `GH_CONFIG_DIR`, and
-  nothing on main contradicts the issue. The worker's check was unverified.
-- The fleet reviewer's give-up-before-expiry finding (issue comment) was fixed
-  on main earlier, by `#scheduleContinuedRetry` in `agent_run_credential.ts`.
-- No container runtime (docker, podman, nerdctl, Apple `container`) is installed
-  on this host.
+  superseded**. PRs #5938, #5944, #5962, #5970 and #5979 already delivered the
+  token pair, renewal, revocation, failing closed and the docs. `hosts.yml` is
+  the staged file under `GH_CONFIG_DIR`, and nothing on main contradicts the
+  issue. The worker's check was unverified.
+- Measured in this container, with no file contents printed:
+  - `agent` read the virtiofs `credentials/gh/hosts.yml` (READ-OK) and listed
+    `credentials/claude` and `run-config`.
+  - `agent` could not read the staged copy under `GH_CONFIG_DIR` (local disk,
+    `2700` directory).
+  - `agent` could not write the worktree or `auto-issue-work-agent-state`.
+  - No GitHub App is configured here. The launch plan passes no App key or
+    `GITHUB_APP_*` into containers (`credential_isolation_5849_test.ts`).
+- No image was rebuilt. The fix takes effect once a host builds the new image.
 
 ## Evidence
 
-Backend change; no UI file is touched.
+Backend and container change; no UI file is touched.
 
 ```mermaid
 flowchart LR
-    S["RunCredential.#scrub"] --> T[scrubTokens]
-    C["checkDefaultBranchPullRequestRule catch"] --> T
-    P["probeInstallationToken catch"] --> T
-    T -->|skip empty, mask each token| R[redactSecrets]
+    A["agent account (uid 1001)"] -->|traverse| H["/home/vibe 0710 vibework"]
+    H -->|before: 0755 root| V["~/.vibe-coder"]
+    V --> M["virtiofs mounts: gh, claude, run-config (modes not enforced)"]
+    H -.->|now: 0700 vibe, EACCES| V2["~/.vibe-coder"]
+    E["entrypoint.sh"] -->|"group/other x"| W1["[SECURITY] [CREDENTIAL_ROOT_SHARED]"]
+    E -->|"mode unreadable"| W2["[SECURITY] [CREDENTIAL_ROOT_UNCHECKED]"]
 ```
 
 - **Security-fix regression test:**
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)`.
-  - Against the base `agent_run_credential.ts`, it and
-    `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken keeps the cause of a failed request intact when the token is empty (Issue #5879)`
-    failed, run with the new tests added and the library unchanged. The output
-    was `17 passed | 2 failed`. The cause read
-    `the rules request failed: c<redacted token>o<redacted token>n<redacted token>…`.
-  - At the head both pass.
-- **Original trigger closed.** The garbled cause came from `detail.split(token)`
-  with no non-empty guard. At the head no inline copy is left: the only
-  `"<redacted token>"` masking in the repository is inside `scrubTokens`, which
-  skips an empty token. So no redaction site can garble a cause this way, and
-  token text is still masked before `redactSecrets` at every site.
-- **Production path for UNCHECKED:**
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning stays silent for a protected default branch and warns AGENT_DEFAULT_BRANCH_UNCHECKED when the rules request fails (Issue #5879)`.
-  It now drives the production check over a fetch that rejects with the read
-  token in its message. It asserts one UNCHECKED warning naming the repository
-  and
-  `the rules request failed: connection reset while sending <redacted token>`,
-  with no token text in the warning.
+  `worker/deno/tests/container_entrypoint_test.ts::entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachable by group or others and stays silent at 0700 (Issue #5879)`.
+  Run with the base `container/entrypoint.sh` restored, it failed
+  (`FAILED | 0 passed | 1 failed`). With the head version it passes.
+- **Image guard (behavioural):**
+  `worker/deno/tests/container_containment_test.ts::container containment - the launcher-produced container is contained > the credential root lets the worker read a mounted credential and stops the agent account (Issue #5879)`.
+  It starts the launch plan's own container from the image CI builds, with
+  synthetic world-readable credentials mounted beneath `~/.vibe-coder`, and
+  asserts the access outcome: the worker account reads each credential and the
+  `agent` account is refused. It runs in the required Container Build job
+  (`VIBE_CONTAINMENT_REQUIRED=1`). Reproduced with a minimal image carrying
+  only the account set-up: `agent` read both credentials without the 0700
+  credential root and was refused with it. It replaces an earlier
+  source-text/order test of the Containerfile, which the fleet review rejected
+  under CODING-STANDARDS.md.
+- **Original trigger closed.** The trigger was the `agent` account walking
+  `/home/vibe` (0710 `vibework`) into the 0755 `~/.vibe-coder`, then into a
+  virtiofs mount whose modes go unchecked. At the head, `~/.vibe-coder` is 0700
+  and owned by uid 1000. Every mount the launch plan makes for the worker's
+  credentials sits below it (`container_launch.ts`: `credentials/<provider>`,
+  `run-config`), so `agent` has no other path to them. No other directory above
+  them grants `agent` access.
+- Provenance cited in the diff: #571: The coding agent runs as the worker's own
+  uid, so file permissions separate nothing: an agent can read every credential
+  the worker holds.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — "Actual launch boundary, using synthetic credentials: agent
+- **partial** — Actual launch boundary, using synthetic credentials: agent
   cannot read broad credentials or App key; its write token targets exactly the
   issue's repository, its read token carries only read permissions (no write
   permission on any repository), and role permissions are capped. Verify the
@@ -112,121 +133,171 @@ flowchart LR
   issue/PR operations, and permitted workflow edits; demonstrate
   other-repository writes rejected by GitHub authority using disposable
   authorised test repos where available (fixture tests otherwise, report
-  unverified live evidence honestly)." — evidence:
-  `worker/deno/tests/agent_run_credential_5879_test.ts::productionRunTokenMinter asks for exactly the repository and the capped permissions`,
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a write token carrying workflows: write pushes a workflow edit and opens a pull request on its own repository, and one without it has the same push refused while its plain push still lands (Issue #5879)`
-  — reviewer: partial — reason: the agent still runs as the worker's uid, so the
-  staged `hosts.yml` and the App key stay readable by path (R11). Only
-  `GH_CONFIG_DIR` and the environment are closed. Closing it needs the coding
-  agent under a separate account on every runtime. The other-repository 403 and
-  the multi-repository clone are fixture-only (two repositories), and no live
-  evidence was gathered.
-- **met** — "Fake clock + controlled token endpoint: one uninterrupted
+  unverified live evidence honestly). — evidence:
+  `worker/deno/tests/container_entrypoint_test.ts::entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachable by group or others and stays silent at 0700 (Issue #5879)`,
+  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
+  — reviewer: partial — reason: this PR keeps the `agent` account out of the
+  credential mounts. The coding agent still runs as uid 1000 and reads the
+  staged `hosts.yml` by path. Moving it to `agent` needs the kill, reaper and
+  grant changes listed under Essential Design Decisions. The multi-repository
+  clone and the 403 are fixture-only. external: live 403 evidence needs
+  disposable GitHub repositories and an App installation, and an operator must
+  run it.
+- **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; new invocations use the renewed token, same
   repo/role only. Exercise expiry, transient failure, revoked token, concurrent
   runs, cancellation/cleanup, and fail-closed permanent failure. No real
   credentials in fixtures and no real-hour sleeps. Verify failed renewals never
-  expose a wider token or trigger unsafe duplicate writes." — evidence:
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`,
-  `worker/deno/tests/agent_run_credential_5879_test.ts::a wider token at refresh is never written, the old pair stays, and the wider pair is revoked`
-  — reviewer: met
-- **partial** — "Existing supported container runtimes and providers continue to
+  expose a wider token or trigger unsafe duplicate writes. — evidence: this work
+  landed on main in #5913, #5937 and #5944, so these tests are not in this diff.
+  Re-run at this head:
+  `deno test -A tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`,
+  36 passed, 0 failed (9s). The tests use a fake clock and synthetic
+  `ghs_test_*` tokens. Tests for each clause:
+  - **Two rotations, same repository and role:**
+    `agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
+    and
+    `agent_run_credential_5879_test.ts::one uninterrupted credential rotates the token pair across two expirations, same repository and role`.
+  - **Expiry:** the same transport test (the first token gets 401 after expiry)
+    and
+    `agent_run_credential_5879_test.ts::verifyRunToken refuses an expired token without echoing the token`.
+  - **Transient failure, revoked token and permanent failure that fails
+    closed:**
+    `agent_run_credential_transport_5879_test.ts::a revoked token is refused at the transport until the probe replaces it, a transient refresh failure is retried, and a permanent one fails closed at expiry with no fallback (Issue #5879)`.
+    Also
+    `agent_run_credential_5879_test.ts::transient refresh failure is retried after the first delay and then succeeds`,
+    `agent_run_credential_5879_test.ts::permanent refresh failure warns redacted, keeps the old pair to its expiry, then removes the files`
+    and
+    `agent_run_credential_transport_5879_test.ts::a gh call refused with 401 through the shim touches the rejected marker, and the 15-second check replaces the pair for the same agent well before the 5-minute probe (Issue #5879)`.
+  - **Concurrent runs:**
+    `agent_run_credential_transport_5879_test.ts::two concurrent runs for different repositories each push only to their own, rotate independently, and stopping one leaves the other working (Issue #5879)`
+    and
+    `agent_run_credential_5879_test.ts::concurrent credentials: stopping one revokes only its pair and leaves the other's files intact`.
+  - **Cancellation and cleanup:** the `stop()` stage of the first transport test
+    checks that every minted token is revoked and the files are removed. Also
+    `agent_run_credential_5879_test.ts::stop() after a failed series cancels the continued retry: no mint follows once GitHub recovers, and nothing is left pending`.
+  - **No wider token:**
+    `agent_run_credential_5879_test.ts::a wider token at refresh is never written, the old pair stays, and the wider pair is revoked`
+    and
+    `agent_run_credential_5879_test.ts::a refreshed token wider than the first, though inside the role ceiling, is never written and is revoked`.
+  - **No unsafe duplicate writes:** a failed agent call is never retried for the
+    agent (R11). The first transport test checks that the pushed history is
+    exactly `s3, s2, s1, seed`, so each push landed once. The probe tests check
+    that a late probe answer or a second rejected-token marker causes no extra
+    mint. — reviewer: met
+- **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs with measured
   enforcement and residual risks. A scoped token remains readable and is not a
-  claim of complete credential or data-exfiltration isolation; R9 remains open."
-  — evidence:
-  `worker/deno/tests/credential_isolation_5849_test.ts::Issue #5879: on every supported runtime and provider the launch plan keeps the gh and provider mounts read-only, mounts no GitHub App key at the credential root and passes no GITHUB_APP_* env`,
-  `worker/deno/tests/agent_write_token_default_branch_5879_docs_test.ts::the Rule of Two section and R11 record that GitHub, not the worker, keeps the agent write token off the default branch, and name the gaps (Issue #5879)`
-  — reviewer: met — reason: I departed from the reviewer's verdict because it
-  noted runtimes are covered "at the launch-plan level only — no container is
-  started". external: an operator on a host with docker, podman and Apple
-  `container` must run one agent launch on each, because none is installed here.
-  The docs and R9 parts are met.
-- **met** — "Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step." — evidence: one helper and one removed
-  catch in `worker/deno/lib/agent_run_credential.ts`, two tests and three doc
-  sentences — reviewer: met
-- **partial** — "Protect the target repository's default branch so the write
-  token can only land changes through a PR." — evidence:
+  claim of complete credential or data-exfiltration isolation; R9 remains open.
+  — evidence: `docs/THREAT-MODEL.md` R9 and R11, `docs/CONTAINMENT.md`,
+  `worker/deno/tests/container_containment_test.ts::container containment - the launcher-produced container is contained > the credential root lets the worker read a mounted credential and stops the agent account (Issue #5879)`
+  — reviewer: partial — reason: the new guard is verified on the image CI
+  builds, not yet on a fleet host's rebuilt image. external: an operator must build the image and run one launch
+  on each of Docker, Podman and Apple container. None is installed here.
+  `SECURITY.md` does not list the two new start-up warnings, because it has no
+  list of entrypoint warnings.
+- **met** — Keep changes minimal, reviewable and deployable; no human-supervised
+  acceptance step. — evidence: six files and about 195 added lines, with a check
+  in the entrypoint that warns and does not block. The image rebuild is the
+  fleet's normal image path, and no step needs a human to accept it. The
+  short-option rewrite (see unrequested) adds churn but does not change
+  behaviour, and its reason is documented. Live evidence that is still
+  unverified is reported, as the issue allows; it is not a human acceptance gate
+  — reviewer: met
+- **partial** — Protect the target repository's default branch so the write
+  token can only land changes through a PR. — evidence:
   `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning warns AGENT_DEFAULT_BRANCH_UNPROTECTED only when the check uses the read token, and still launches (Issue #5879)`
-  — reviewer: partial — reason: external. The worker warns before every launch
-  whose write token can push, but it does not apply the rule. An operator must
-  run `repo-settings-harden --apply` with an admin token on each repository.
-  Classic-only protection and bypass actors are not read.
-- **unrequested** — removal of the `try/catch` around `checkDefaultBranch` in
-  `provisionAgentGhCredential` — reviewer: unrequested — reason: it clears PR
-  #5970's recorded dead-code violation in this issue's own code. It changes no
-  production behaviour, because the production check never throws.
+  — reviewer: partial — reason: external. The worker warns before launch but
+  does not apply the rule. An operator must run `repo-settings-harden --apply`
+  with an admin token. Until then, the write token can still push to the default
+  branch of a repository that has not been hardened. Measured on 16 December
+  2026 with read-only `gh api repos/<repo>/rules/branches/<default>`: VibeCoder,
+  NEAT-AI, NEAT-AI-core, NEAT-AI-Examples and most other NEAT-AI-* repositories
+  have a `pull_request` rule. Many GRQ-* and older repositories have none, for
+  example GRQ-industryV2, GRQ-logs, GRQ-skills and GRQ-VibeCoder. Refusing to
+  launch, or dropping `contents: write`, on those repositories would stall all
+  their issue work, so that choice is left to the owner.
+- **unrequested** — `groupadd`, `useradd` and `usermod` options rewritten to
+  their short forms in `container/Containerfile` — reviewer: unrequested —
+  reason: same meaning, and needed to keep the stripped file under Apple
+  container's request-size cap once the two `.vibe-coder` commands were added.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — A code change owes a docs change: the previous PR summary
-  described the removed catch, the old test name and the "not fixed" violations
-  — evidence: `docs/archive/pr-summaries/pr-summary-5879.md` — reason: fixed in
-  this diff (this summary replaces it and names the owner `scrubTokens` and its
-  three call sites).
+- **violation** — Every outcome of a branch needs a test: nothing reached
+  `CREDENTIAL_ROOT_UNCHECKED` — evidence: `container/entrypoint.sh:475` —
+  reason: fixed in this diff (new test stubs `ls` to fail and asserts the
+  marker).
+- **violation** — Compound condition: no fixture made other-execute the only
+  reason — evidence: `container/entrypoint.sh:482` — reason: fixed in this diff
+  (a 0701 case was added; 0710 covers group-only).
+- **violation** — Every changed call site needs a test: nothing guarded the
+  Containerfile `mkdir`/`chmod 0700` — evidence: `container/Containerfile:451` —
+  reason: fixed in this diff (a behavioural containment step in
+  `container_containment_test.ts` that reads mounted synthetic credentials as
+  the worker and as `agent`).
+- **violation** — Issue numbers cited as provenance: the `agent` account was
+  attributed to #572 — evidence: `container/Containerfile:439` — reason: fixed
+  in this diff (now #571).
+- **violation** — A code change owes a docs change: R9 and R11's status column
+  still said the drop to `agent` does not protect the mounts — evidence:
+  `docs/THREAT-MODEL.md:267` — reason: fixed in this diff (both are scoped to
+  the image before this change).
+- **violation** — Check where you insert: the R11 sentence split the
+  revocation-check narrative — evidence: `docs/THREAT-MODEL.md:269` — reason:
+  fixed in this diff (moved to just before "Default-branch writes:"; the
+  original wording around it is restored).
 - **clean** — The reviewer checked these and found them compliant:
-  - DRY: `scrubTokens` is the only token-masking copy.
-  - The removed catch was dead code: the production check's whole body is in its
-    own `try/catch`.
-  - Redaction still covers every sink.
-  - The three doc restatements give the same list, and "never throws" is backed
-    by the code.
-  - Named tests exist.
-  - The tests are behavioural, with exact-value cause assertions and fixtures
-    that carry the forbidden token.
-  - The edited test still goes red without its code.
-  - No `/tmp` literals, and Australian English.
-  - Review-enforced rules checked: "Check where you insert" (`scrubTokens` sits
-    above the `AttemptResult` doc comment; the new tests sit between complete
-    tests) and "Documentation-drift tests" (no drift pin was removed).
+  - The tests are behavioural: they run the real entrypoint and assert exit
+    code, markers, the reported mode, the staged copy and the driver argv.
+  - The edited #515 fixture only gains a precondition; no assertion was removed.
+  - The shell is bash 3.2 and BSD safe (`ls -ld` plus slicing; no `stat -c`).
+  - Temporary paths stay inside each test's own directory.
+  - No secrets in fixtures, Australian English, no workflow change.
+  - Review-enforced rules checked: "Check where you insert",
+    "Documentation-drift tests", "Dummy and how tests".
 
 ## Test Plan
 
 - Added
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::checkDefaultBranchPullRequestRule keeps the cause of a failed request intact when the token is empty (Issue #5879)`
-  and
-  `worker/deno/tests/agent_run_credential_probe_5879_test.ts::probeInstallationToken keeps the cause of a failed request intact when the token is empty (Issue #5879)`.
-  Both failed against the unchanged library (`17 passed | 2 failed`) and pass at
-  the head.
+  `worker/deno/tests/container_entrypoint_test.ts::entrypoint warns CREDENTIAL_ROOT_SHARED when ~/.vibe-coder is reachable by group or others and stays silent at 0700 (Issue #5879)`.
+  It covers 0755 (warns, reports `drwxr-xr-x`), 0710 (group only), 0701 (other
+  only) and 0700 (silent, with the staged copy and the driver launch as positive
+  controls). It was red against the base entrypoint and is green at the head.
+- Added
+  `worker/deno/tests/container_entrypoint_test.ts::entrypoint - warns CREDENTIAL_ROOT_UNCHECKED when the mode of ~/.vibe-coder cannot be read (Issue #5879)`.
+- Added
+  `worker/deno/tests/container_containment_test.ts::container containment - the launcher-produced container is contained > the credential root lets the worker read a mounted credential and stops the agent account (Issue #5879)`.
+  It runs only where a container runtime and the built image are present (the
+  Container Build job requires it).
+- Added
+  `worker/deno/tests/container_containment_test.ts::containment harness - the credential-read script reports a read and a refusal per path (Issue #5879)`,
+  which pins the harness's read script and refuses a report that omits a path.
 - Edited
-  `worker/deno/tests/agent_default_branch_check_5879_test.ts::provisioning stays silent for a protected default branch and warns AGENT_DEFAULT_BRANCH_UNCHECKED when the rules request fails (Issue #5879)`
-  (renamed from "...when the check throws").
-  - Obsolete: its second block injected a check that rejects. That path is gone,
-    because the provisioning catch it reached was unreachable in production and
-    is removed.
-  - The block now drives the production check over a rejecting fetch. It keeps
-    every other assertion: the outcome is provisioned, there is exactly one
-    warning, it has the UNCHECKED prefix, and it names the repository and
-    carries no token text.
-  - The expected cause becomes the production check's
-    `the rules request failed: …`. The first block, the protected branch, is
-    unchanged.
-- Results:
-  - At the head, `deno task test:unit` over `agent_default_branch_check_5879`,
-    `agent_run_credential_probe_5879` and
-    `agent_write_token_default_branch_5879_docs`: 21 passed, 0 failed.
-  - Before commit, the executor ran six suites, 36 passed, 0 failed:
-    `agent_default_branch_check_5879`, `agent_run_credential_probe_5879`,
-    `agent_run_credential_5879`, `agent_run_credential_transport_5879`,
-    `agent_gh_config_dir_5879` and `credential_isolation_5849`.
-  - The docs test and `credential_isolation_5849`: 10 passed, 0 failed.
-    markdownlint on the three docs: 0 issues.
-  - `timeout 1700 ./quality.sh < /dev/null` at `164db219ed` reported every stage
-    PASSED, including deno tests (1531.8 s), lint, type check, fmt, semgrep,
-    gitleaks and markdownlint; config integration and checkov were SKIPPED. The
-    run hit the 1700 s cap (exit 124) after the last stage (deno fmt) and before
-    the script printed its `Result:` line, so the overall verdict line was not
-    observed.
-    <!-- vibe-quality-gate-skipped reason="every stage reported PASSED but the 1700 s cap ended the script before its Result line; the worker re-runs the gate before the PR is raised" -->
-- Not done:
-  - no container runtime was exercised;
-  - no live GitHub repository was used;
-  - the agent still runs as the worker's uid, so the staged `hosts.yml` and the
-    App key remain readable by path.
+  `worker/deno/tests/container_entrypoint_test.ts::entrypoint - a launch completes with the image layer read-only (Issue #515)`.
+  Its fixture `.vibe-coder` is now chmod 0700, matching the image. Without it,
+  the new warning would trip the test's existing "no `Warning:`" assertion. No
+  behaviour changed, and no assertion was removed.
+- `deno test -A tests/container_entrypoint_test.ts tests/work_root_group_grant_test.ts tests/containerfile_strip_test.ts`
+  (before the source-text Containerfile test was replaced):
+  75 passed, 0 failed.
+- `deno test -A tests/agent_run_credential_5879_test.ts tests/agent_run_credential_transport_5879_test.ts`
+  re-run at this head, for the clause-by-clause evidence on the met
+  long-running-agent criterion: 36 passed, 0 failed.
+- `./quality.sh < /dev/null` on the final code commit `ad49eabc2`: Result:
+  PASSED (with skipped checks). The gate itself skipped config integration and
+  checkov.
+
+## Merge verification
+
+- CI on the pushed head: pending until observed.
+- Fleet code review: pending.
+
+Not checked or done: the full image was not built locally; the behavioural
+credential-root step runs in CI's Container Build job.
+The coding agent still runs as the worker's uid. No live GitHub evidence was
+gathered.

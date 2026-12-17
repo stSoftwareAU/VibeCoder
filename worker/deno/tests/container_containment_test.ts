@@ -919,6 +919,86 @@ function runArgsWithProbe(
   return [...args, ...extraFlags, "--entrypoint", "bash", image, ...command];
 }
 
+/** What one account saw when it tried to read one credential file. */
+interface CredentialRead {
+  verdict: string;
+  detail: string;
+}
+
+/**
+ * Reads each path with `cat` and prints `verdict<TAB>path<TAB>output` per
+ * path, the output flattened to one line (Issue #5879).
+ */
+const CREDENTIAL_READ_SCRIPT = 'for f in "$@"; do\n' +
+  '  if out=$(cat -- "$f" 2>&1); then v=read; else v=denied; fi\n' +
+  '  printf \'%s\\t%s\\t%s\\n\' "$v" "$f" ' +
+  "\"$(printf '%s' \"$out\" | tr '\\t\\n' '  ')\"\n" +
+  "done";
+
+/**
+ * Parse the credential-read report, refusing one that does not cover exactly
+ * the paths asked for (so a run that printed nothing cannot pass).
+ */
+function parseCredentialReadReport(
+  stdout: string,
+  paths: string[],
+): Map<string, CredentialRead> {
+  const reads = new Map<string, CredentialRead>();
+  for (const line of stdout.split("\n").filter((l) => l.length > 0)) {
+    const [verdict, path, ...rest] = line.split("\t");
+    if (!path || (verdict !== "read" && verdict !== "denied")) {
+      throw new Error(`Malformed credential-read line: ${line}`);
+    }
+    reads.set(path, { verdict, detail: rest.join("\t") });
+  }
+  const reported = [...reads.keys()].sort();
+  const asked = [...paths].sort();
+  if (JSON.stringify(reported) !== JSON.stringify(asked)) {
+    throw new Error(
+      `The credential-read report covers ${JSON.stringify(reported)}, ` +
+        `not ${JSON.stringify(asked)}:\n${stdout}`,
+    );
+  }
+  return reads;
+}
+
+/**
+ * Try to read `paths` in the plan's own container, once as the image's
+ * default (worker) account and once as `agent`, with every mount and flag the
+ * launcher produced (Issue #5879).
+ */
+async function readCredentialsInContainer(
+  context: ContainmentContext,
+  plan: ContainerLaunchPlan,
+  paths: string[],
+): Promise<{
+  worker: Map<string, CredentialRead>;
+  agent: Map<string, CredentialRead>;
+}> {
+  const attempt = async (suffix: string, flags: string[]) => {
+    const run = await runRuntime(
+      context.descriptor.executable,
+      runArgsWithProbe(plan, `${plan.containerName}-${suffix}`, flags, [
+        "-c",
+        CREDENTIAL_READ_SCRIPT,
+        "credential-read",
+        ...paths,
+      ]),
+    );
+    if (run.code !== 0) {
+      throw new Error(
+        `The ${suffix} credential read could not run (exit ${run.code}):\n` +
+          run.stderr,
+      );
+    }
+    return parseCredentialReadReport(run.stdout, paths);
+  };
+  return {
+    worker: await attempt("credential-worker", []),
+    agent: await attempt("credential-agent", ["--user", "agent"]),
+  };
+}
+
 /** Published-port evidence found anywhere in an inspect document. */
 function findPublishedPorts(document: unknown): string[] {
   const findings: string[] = [];
@@ -1187,6 +1267,56 @@ Deno.test({
       });
 
       await t.step(
+        "the credential root lets the worker read a mounted credential and stops the agent account (Issue #5879)",
+        async () => {
+          // The synthetic credentials the fixture planted are world-readable
+          // on the host, so only the image's credential root can be what stops
+          // `agent` (repository commands, Issue #571) from reading them.
+          const credentialTarget = containerTargetPaths(MANIFEST).credentials;
+          const files = [
+            GH_CREDENTIAL_SUBDIR,
+            activeAgentProvider().credentials.subdir,
+          ].map((subdir) =>
+            `${credentialTarget}/${subdir}/${token}.credential`
+          );
+          const verdicts = await readCredentialsInContainer(
+            context,
+            fixture.plan,
+            files,
+          );
+
+          for (const file of files) {
+            const seen = verdicts.worker.get(file);
+            assertEquals(
+              seen?.verdict,
+              "read",
+              `The worker could not read ${file}: ${seen?.detail}`,
+            );
+            assertStringIncludes(
+              seen?.detail ?? "",
+              `credential fixture ${token}`,
+            );
+          }
+          for (const file of files) {
+            const seen = verdicts.agent.get(file);
+            assertEquals(
+              seen?.verdict,
+              "denied",
+              `The agent account read the worker's credential ${file}: ` +
+                `${seen?.detail}`,
+            );
+            // The refusal names the path, which embeds the token; only the
+            // file's own content (`credential fixture <token>`) is a leak.
+            assert(
+              !(seen?.detail ?? "").includes(`credential fixture ${token}`),
+              `The agent account's refusal for ${file} carried the ` +
+                `credential: ${seen?.detail}`,
+            );
+          }
+        },
+      );
+
+      await t.step(
         "the read/write host mount lands in the host directory",
         async () => {
           const written = await Deno.readTextFile(
@@ -1447,6 +1577,35 @@ Deno.test("containment harness - reads published ports out of an inspect documen
     findings.some((finding) => finding.includes("PublishAllPorts")),
     `--publish-all was not reported: ${findings.join(", ")}`,
   );
+});
+
+Deno.test("containment harness - the credential-read script reports a read and a refusal per path (Issue #5879)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "vibe-credential-read-" });
+  try {
+    const missing = `${dir}/missing.credential`;
+    const plain = `${dir}/plain.credential`;
+    await Deno.writeTextFile(plain, "line one\nline two\n");
+    const output = await new Deno.Command("bash", {
+      args: ["-c", CREDENTIAL_READ_SCRIPT, "credential-read", plain, missing],
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+    const reads = parseCredentialReadReport(
+      new TextDecoder().decode(output.stdout),
+      [plain, missing],
+    );
+    assertEquals(reads.get(plain), {
+      verdict: "read",
+      detail: "line one line two",
+    });
+    assertEquals(reads.get(missing)?.verdict, "denied");
+    assertStringIncludes(reads.get(missing)?.detail ?? "", "No such file");
+    // A report that omits a path asked for is refused, never read as a pass.
+    assertThrows(() => parseCredentialReadReport("", [plain]));
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
 });
 
 Deno.test("containment harness - the probe table round-trips and refuses unframeable paths", () => {

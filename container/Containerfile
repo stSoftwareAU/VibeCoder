@@ -432,16 +432,23 @@ ENV QUALITY_SKIP_RUST_UPDATE="1"
 # image layer that the entrypoint cannot change under `--read-only`, so the
 # grant is made here. It is traverse only; the entrypoint closes the other
 # HOME children that hold worker state (logs, the two state volume roots).
+#
+# The credential root is a LOCAL directory, 0700 and owned by `vibe` (Issue
+# #5879). The credential mounts beneath it are virtiofs on Apple container and
+# ignore their guest modes, so this local directory is what keeps the `agent`
+# account (repository commands, Issue #571) out of the worker's credentials.
+# The entrypoint warns `[SECURITY] [CREDENTIAL_ROOT_SHARED]` when it is reachable.
 RUN set -eu; \
-    groupadd --gid 1000 vibe; \
-    useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash vibe; \
+    groupadd -g 1000 vibe; \
+    useradd -u 1000 -g 1000 -m -s /bin/bash vibe; \
     groupadd -g 1002 vibework; \
-    useradd --uid 1001 --gid 1002 --create-home --shell /bin/bash agent; \
-    usermod --append --groups vibework vibe; \
-    mkdir -p /workspace "${DENO_DIR}"; \
+    useradd -u 1001 -g 1002 -m -s /bin/bash agent; \
+    usermod -aG vibework vibe; \
+    mkdir -p /workspace "${DENO_DIR}" /home/vibe/.vibe-coder; \
     chown -R 1000:1000 /workspace /home/vibe; \
     chgrp vibework /home/vibe; \
-    chmod 0710 /home/vibe
+    chmod 0710 /home/vibe; \
+    chmod 0700 /home/vibe/.vibe-coder
 
 # The only mechanism that can change uid here: the container holds NO
 # capabilities (`CapEff: 0000000000000000`), so an unprivileged process cannot
@@ -463,7 +470,7 @@ RUN set -eu; \
     rm -rf /var/lib/apt/lists/*; \
     printf 'vibe ALL=(agent) NOPASSWD: ALL\n' > /etc/sudoers.d/vibe-agent; \
     chmod 0440 /etc/sudoers.d/vibe-agent; \
-    visudo --check --file=/etc/sudoers.d/vibe-agent
+    visudo -cf /etc/sudoers.d/vibe-agent
 
 # Issue #5109: the helper repository tests run the emulator through. The smoke
 # proves, on each built architecture, that the agent account can run a

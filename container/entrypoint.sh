@@ -465,6 +465,25 @@ if [[ -f "${GH_CRED_DIR}/hosts.yml" ]]; then
     export GH_CONFIG_DIR="${GH_RUNTIME_DIR}"
   fi
 fi
+# The credential mounts beneath ~/.vibe-coder are virtiofs on Apple container
+# and ignore their guest modes, so this directory's own 0700 is the gate against
+# the agent account (Issue #5879). Warn-only: rebuilding the image fixes it.
+CRED_ROOT="${HOME:-/home/vibe}/.vibe-coder"
+if [[ -d "${CRED_ROOT}" ]]; then
+  CRED_ROOT_LS="$(ls -ld "${CRED_ROOT}" 2>/dev/null)" || CRED_ROOT_LS=""
+  CRED_ROOT_FIELD="${CRED_ROOT_LS%% *}"
+  if [[ ${#CRED_ROOT_FIELD} -lt 10 ]]; then
+    echo "Warning: [SECURITY] [CREDENTIAL_ROOT_UNCHECKED] could not read the mode of ${CRED_ROOT} (Issue #5879)" >&2
+  else
+    CRED_ROOT_PERM="${CRED_ROOT_FIELD:0:10}"
+    # Index 6 is group execute and index 9 is other execute; x, s and t all count.
+    CRED_ROOT_GROUP_X="${CRED_ROOT_PERM:6:1}"
+    CRED_ROOT_OTHER_X="${CRED_ROOT_PERM:9:1}"
+    if [[ "${CRED_ROOT_GROUP_X}" == [xst] || "${CRED_ROOT_OTHER_X}" == [xst] ]]; then
+      echo "Warning: [SECURITY] [CREDENTIAL_ROOT_SHARED] ${CRED_ROOT} is mode ${CRED_ROOT_PERM}, not owner-only, so the agent account may reach the worker's credential mounts beneath it; rebuild the image so it is 0700 (Issue #5879)" >&2
+    fi
+  fi
+fi
 if command -v git >/dev/null 2>&1 && [[ -f "${GH_CRED_DIR}/hosts.yml" ]]; then
   {
     # --replace-all, not a plain set. Both of these keys are multi-valued by
