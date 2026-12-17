@@ -131,7 +131,7 @@ how the branch is fed:
   stance as the check-name discovery below.
 
 **Removing protection needs stronger evidence than suppressing it** (Issue
-#1289). A stale ruleset the worker created earlier is **deleted** only on
+\#1289). A stale ruleset the worker created earlier is **deleted** only on
 evidence the worker trusts: demonstrable direct pushes (commit history it read
 itself) or the `direct-push` topic, which is repository _settings_ and takes
 admin permission to write. The marker file is repository _content_ — anybody
@@ -221,7 +221,7 @@ So before it rewrites the document the configurator **reads the live ruleset**
 rule, and carries every other rule and the `bypass_actors` list through
 unchanged. That rule is the **union** of the worker's contexts and the contexts
 already live in the ruleset, each live check keeping its `integration_id` (Issue
-#4487), so an owner-added check such as a secret scan or static-analysis gate
+\#4487), so an owner-added check such as a secret scan or static-analysis gate
 survives a reconcile. The update never removes a check; pruning one is a
 deliberate human action (above). The types it kept are reported as
 `preservedRules` and named in the setup output, so a run over a hardened ruleset
@@ -421,7 +421,7 @@ The gate therefore reports the head SHA it read (`headSha` on both
 `gh pr merge --squash --match-head-commit <sha>` — or `--merge` when the head is
 a `sync/milestone-*` branch, which must land as a merge commit (Issue #1048), or
 a same-repository `milestone-fix/**` head that merges the default branch (Issue
-#3596). GitHub refuses the merge if the head has moved, so the merge is only
+\#3596). GitHub refuses the merge if the head has moved, so the merge is only
 ever performed on the exact commit the verdict was formed against.
 
 - **Head moved** — a deferral (`blocked: "head_moved"`), not a fault. The PR is
@@ -591,7 +591,7 @@ one that bypasses branch protection, so it must fail closed here exactly as its
 neighbouring guards do.
 
 The automated path never merges such a PR and never hands it to a human (Issue
-#4304): `classifyMergeAttempt({ kind: "no_checks" })` returns `retry`, which
+\#4304): `classifyMergeAttempt({ kind: "no_checks" })` returns `retry`, which
 requests a branch update — a fresh head the repository's checks can run on —
 logs a warning, and tries again next cycle.
 
@@ -771,7 +771,7 @@ Residual GitHub limitations:
 #### The milestone base is behind the default branch
 
 The same defer-and-retry shape covers the _base_ as well as the head (Issue
-#1779). A child PR whose base is a `milestone/*` branch that is behind the
+\#1779). A child PR whose base is a `milestone/*` branch that is behind the
 default branch is **armed anyway** (Issue #2460): the milestone ruleset's strict
 up-to-date policy holds the _merge_ until the branch is level, so arming early
 is safe and the child lands the moment the sync catches up. That safety comes
@@ -1046,7 +1046,7 @@ arms are an orphaned fleet draft, which it readies first (Issue #4952), and a
 draft continuation with a promotion record for its live head (Issue #5996); see
 _Drafts are skipped, not failed_ above. When a pre-PR verifier finding or a
 Standards violation survives its recovery turn on an existing PR (Issues #3382,
-#3796), the completion phase posts the findings on that PR and still arms it. A
+\#3796), the completion phase posts the findings on that PR and still arms it. A
 top-level findings comment whose first line is
 `<!-- vibe-pre-pr-verifier-hold -->` and whose author is a fleet login is
 actionable feedback, including when this host wrote it; a fleet eyes reaction
@@ -1414,7 +1414,7 @@ bounded by **two concluded attempts, with no wait between them** —
 the first attempt and one retry against whatever the base has become since
 (Issue #2305). The second judged failure runs the abandon-and-restart rung, and
 no outcome of the _scan's_ spent-budget route asks a person at all (Issue
-#2310); the resolution processor's own spent budget asks no person either — it
+\#2310); the resolution processor's own spent budget asks no person either — it
 goes to abandon-and-redo in its turn (Issue #3032). A PR one concluded failure
 in is due again on the very next pass: the four-hour cooldown that used to sit
 between the attempts bought nothing a moved base does not, and two hosts are
@@ -1428,7 +1428,7 @@ the issue at `needs-human` (Issue #2277). Every fallback files one
 `merge-fallback` issue recording what happened, linked from the closed PR; a PR
 whose originating issue cannot be found is closed too, and its flag carries
 `idle-task` and the PR's diff summary so the flag _is_ the re-do item (Issue
-#2310). There is no cap on restarts per issue (Issue #3033): every redo starts
+\#2310). There is no cap on restarts per issue (Issue #3033): every redo starts
 on a fresh branch cut from the base branch's current tip, never the abandoned
 one. Its preconditions and its exits are in
 [the merge-conflict workflow](workflows/merge-conflicts.md#%EF%B8%8F-abandon-and-restart-before-a-human-is-asked).
