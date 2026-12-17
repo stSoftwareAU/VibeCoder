@@ -9,8 +9,8 @@ App-mode runs on Linux where user namespaces are allowed.
 
 - **Credential mask.** When a run holds per-run App tokens (the `provisioned`
   outcome of `provisionAgentGhCredential`), the worker launches the agent inside
-  a nested user and mount namespace (`worker/deno/lib/agent_credential_mask.ts`).
-  Three paths are masked there:
+  a nested user and mount namespace
+  (`worker/deno/lib/agent_credential_mask.ts`). Three paths are masked there:
   - the App key file reads empty (`/dev/null` is bind-mounted over it);
   - the worker's `GH_CONFIG_DIR` is covered by an empty mode-000 tmpfs;
   - `$HOME/.config/gh` is covered the same way.
@@ -36,9 +36,9 @@ App-mode runs on Linux where user namespaces are allowed.
   `unshareBinary` (production callers omit both), so tests keep credential roots
   in their own temp directories and can drive the probe-fails path.
 
-Still open, listed under Acceptance Criteria: live 403 and per-runtime
-evidence, applying the default-branch rule, hosts where the probe fails, and
-container runs (which get no App key).
+Still open, listed under Acceptance Criteria: live 403 and per-runtime evidence,
+applying the default-branch rule, hosts where the probe fails, and container
+runs (which get no App key).
 
 Part of #5879.
 
@@ -66,12 +66,12 @@ Part of #5879.
   launch it gates; one fixed system `PATH` serves both.
 - **Warn and continue when the probe fails**, as `CREDENTIAL_ROOT_SHARED` does.
   Refusing would stop every App-mode run on hosts without user namespaces; the
-  agent there is exactly as exposed as on base, and the warning names the
-  cause. The Spec reviewer counts this as short of "keep … inaccessible", so
-  that criterion stays `partial`.
+  agent there is exactly as exposed as on base, and the warning names the cause.
+  The Spec reviewer counts this as short of "keep … inaccessible", so that
+  criterion stays `partial`.
 - **Paths resolved fully before the keep check**: normalise `..`, canonicalise
-  the longest existing prefix, append the tail. A mask never covers the
-  checkout or the token directory.
+  the longest existing prefix, append the tail. A mask never covers the checkout
+  or the token directory.
 
 ### Undiscoverable Facts
 
@@ -82,8 +82,8 @@ Part of #5879.
   superseded** — PRs #5938, #5944, #5962, #5970, #5979 and #5983 already
   delivered the token pair, renewal, revocation, failing closed, the
   default-branch warning and the docs. `hosts.yml` is the staged file under
-  `GH_CONFIG_DIR`; nothing on main contradicts the issue. The worker's check
-  was unverified, and I did not re-list the commits with `gh api`.
+  `GH_CONFIG_DIR`; nothing on main contradicts the issue. The worker's check was
+  unverified, and I did not re-list the commits with `gh api`.
 - Measured only by this repository's tests in one development container guest
   (Apple container, Linux 6.18, aarch64, util-linux 2.41): masked reads are
   denied and `umount` is refused. `/proc/<outer pid>/root` denial was observed
@@ -121,22 +121,22 @@ sequenceDiagram
 
 - **Security regression test (red at base, green at head).**
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::"on Linux, a provisioned run launches the agent with the App key masked, so the agent reads it empty (Issue #5879)"`
-  drives `runClaudeWithTimeout` with a stub agent, a fake GitHub and a
-  synthetic App key. Run the way the worker's gate runs it (head checkout, then
-  the base versions of the changed production files restored): at the base it
-  failed with `KEY=readable` instead of `KEY=masked`; at the head it passes.
+  drives `runClaudeWithTimeout` with a stub agent, a fake GitHub and a synthetic
+  App key. Run the way the worker's gate runs it (head checkout, then the base
+  versions of the changed production files restored): at the base it failed with
+  `KEY=readable` instead of `KEY=masked`; at the head it passes.
 - **Other runs' tokens.**
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::on Linux, a provisioned run launches the agent unable to read a sibling run's token directory (Issue #5879)`
   asserts `SIBLING=hidden`, with the sibling still readable by the worker.
 - **Original trigger closed, with no trivial bypass.** On a provisioned Linux
   run whose probe passes, the agent's read of the App key, the staged
   `hosts.yml` or another run's token file hits a mask it cannot remove (the
-  mounts are locked in the inner namespace and `umount` is refused). A new
-  run's directory is created in the real root, which the agent's namespace
-  never shows. A planted `unshare` or `mount` earlier on the agent's `PATH` is
-  not used, because the mask tools resolve on the fixed system `PATH`, and a
-  symlink or `..` in a mask path cannot make the mask cover the checkout,
-  because paths are resolved fully before the keep check.
+  mounts are locked in the inner namespace and `umount` is refused). A new run's
+  directory is created in the real root, which the agent's namespace never
+  shows. A planted `unshare` or `mount` earlier on the agent's `PATH` is not
+  used, because the mask tools resolve on the fixed system `PATH`, and a symlink
+  or `..` in a mask path cannot make the mask cover the checkout, because paths
+  are resolved fully before the keep check.
 
 ## Acceptance Criteria
 
@@ -150,10 +150,9 @@ sequenceDiagram
   `worker/deno/tests/agent_credential_mask_5879_test.ts::the masked agent cannot read the App key or the worker's gh config, cannot unmount the mask, and still writes the checkout as the worker's uid (Issue #5879)`
   — reviewer: partial — reason: the mask fails open, with a warning, where the
   probe fails (hosts without user namespaces, macOS); container runs get no App
-  key, so they stay on the staged PAT and are not masked; `/proc` inspection
-  was checked by hand only. external: live 403 evidence on another repository
-  needs disposable GitHub repositories and an App installation, run by an
-  operator.
+  key, so they stay on the staged PAT and are not masked; `/proc` inspection was
+  checked by hand only. external: live 403 evidence on another repository needs
+  disposable GitHub repositories and an App installation, run by an operator.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
   two token expirations/rotations; new invocations use the renewed token, same
@@ -168,8 +167,8 @@ sequenceDiagram
   reviewer: partial — reason: docs updated and the probe falls back to the
   existing launch, but the mask's tests live in a new file rather than
   `credential_isolation_5849_test.ts`, and the wrapper was measured in one
-  Apple-container guest only. external: an operator must run one launch on
-  each of Docker, Podman and a native Linux host, none installed here.
+  Apple-container guest only. external: an operator must run one launch on each
+  of Docker, Podman and a native Linux host, none installed here.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
   acceptance step. — evidence: one new module, the root change in
   `agent_run_credential.ts`, wiring in `claude_runner.ts`, tests and doc
@@ -180,9 +179,9 @@ sequenceDiagram
   partial — reason: external. The worker warns before launch but does not apply
   the rule; an operator must run `repo-settings-harden --apply` with an admin
   token.
-- **unrequested** — `RunClaudeOptions.agentCredentialRoot` and `unshareBinary`
-  — reviewer: unrequested — reason: injected seams with production defaults,
-  like `agentBinaryPath`, so tests keep credential roots in their own temp
+- **unrequested** — `RunClaudeOptions.agentCredentialRoot` and `unshareBinary` —
+  reviewer: unrequested — reason: injected seams with production defaults, like
+  `agentBinaryPath`, so tests keep credential roots in their own temp
   directories and reach the probe-fails path without setting `Deno.env`.
 - **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5879.json` claims the
   new module — reviewer: unrequested — reason: the completeness gate fails while
@@ -206,9 +205,9 @@ sequenceDiagram
   (the probe prints the path, root or directory at fault).
 - **violation** — the probe's exit-3 and exit-4 branches were unreached, and the
   "ok only when the mask really hides the path" test asserted only `ok` —
-  evidence: `worker/deno/tests/agent_credential_mask_5879_test.ts:281` —
-  reason: fixed in this diff (a stub `unshare` that turns the mask mounts into
-  no-ops reaches both refusals, with the real `unshare` as the allowed control).
+  evidence: `worker/deno/tests/agent_credential_mask_5879_test.ts:281` — reason:
+  fixed in this diff (a stub `unshare` that turns the mask mounts into no-ops
+  reaches both refusals, with the real `unshare` as the allowed control).
 - **violation** — refusal tests asserted no cause — evidence:
   `worker/deno/tests/agent_credential_mask_5879_test.ts:468` — reason: fixed in
   this diff (unreadable-directory cause and the `hardenStateDir` mode cause).
@@ -221,14 +220,14 @@ sequenceDiagram
   fixed in this diff (`worker/deno/tests/support/user_namespaces.ts`).
 - **violation** — no test drove the probe-fails, warn-and-continue path in
   `runClaudeWithTimeout` — evidence: `worker/deno/lib/claude_runner.ts:1850` —
-  reason: fixed in this diff (the `unshareBinary` seam and the probe-fails
-  spawn test).
+  reason: fixed in this diff (the `unshareBinary` seam and the probe-fails spawn
+  test).
 - **clean** — Australian English; secret redaction of the probe cause; log
   levels; `@std/assert` only and no `Deno.env.set`; no test-only production
-  members (seams have production defaults); docs follow the code. Review-enforced
-  rules checked: dummy and "how" tests, every changed call site, every outcome
-  of a branch, a new precondition must not stop existing tests short, the
-  system-temp rule.
+  members (seams have production defaults); docs follow the code.
+  Review-enforced rules checked: dummy and "how" tests, every changed call site,
+  every outcome of a branch, a new precondition must not stop existing tests
+  short, the system-temp rule.
 
 ## Test Plan
 
@@ -247,17 +246,19 @@ sequenceDiagram
   binary, and `KEY=readable`). The file's existing tests keep their names and
   assertions; they now pass `agentCredentialRoot` inside their own temp
   directory, which base ignores.
-- `worker/deno/tests/credential_isolation_5849_test.ts`: the direct
-  provisioning call passes `makeDir` with its own root; expectations unchanged.
-- On the final head: the two files above plus `credential_isolation_5849_test.ts`,
-  `agent_run_credential_5879_test.ts`,
+- `worker/deno/tests/credential_isolation_5849_test.ts`: the direct provisioning
+  call passes `makeDir` with its own root; expectations unchanged.
+- On the final head: the two files above plus
+  `credential_isolation_5849_test.ts`, `agent_run_credential_5879_test.ts`,
   `agent_run_credential_transport_5879_test.ts`, `parallel_safety_cap_test.ts`,
   `containment_docs_test.ts` and `threat_model_docs_test.ts`: 96 passed, 0
   failed, no namespace test reported a skip.
-- `./quality.sh < /dev/null` on `a19536d57`: `Result: PASSED (with skipped
-  checks)` — config integration skipped (no `.config.json`), checkov skipped
-  (not installed; CI's checkov job is authoritative); deno tests, lint, type
-  check, fmt, semgrep, gitleaks and markdownlint passed.
+- `./quality.sh < /dev/null` on `a19536d57`:
+  `Result: PASSED (with skipped
+  checks)` — config integration skipped (no
+  `.config.json`), checkov skipped (not installed; CI's checkov job is
+  authoritative); deno tests, lint, type check, fmt, semgrep, gitleaks and
+  markdownlint passed.
 
 ## Merge verification
 
