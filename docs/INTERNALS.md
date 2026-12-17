@@ -5260,8 +5260,21 @@ and a pass lets the resolution be pushed. The gate's `passed` detail notes that
 no Issue #974 type check ran, but `gateThenPushMilestoneBranch` builds a sync
 note only for `skipped`, `checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`,
 and the conflict record has no field for this case, so the sync note, the
-resolution commit message and the conflict comment do not say it. A failure
-refuses it with the script's output. A script left to CI because the gate
+resolution commit message and the conflict comment do not say it. A
+`quality.sh` failure that is not a timeout is compared with the default branch
+tip (Issue #5957): the gate checks out the merge's second parent (the default
+side, `HEAD^2`) in a temporary detached worktree beside the clone, runs
+`quality.sh` there within the budget that is left, and removes the worktree
+afterwards. The resolution is accepted only when both runs exit with the same
+code and every `❌` failing-step line of the merged run, with the tree paths
+masked, also appears in the default tip's run. The `passed` detail then names
+the shared failing step and says the steps after it verified nothing; it does
+not say `quality.sh` passed. Otherwise the resolution is refused with the
+merged run's output: when the default tip passes, the exit codes differ, the
+merged run prints no `❌` line or a `❌` line the tip lacks, the merge commit
+has no second parent, the worktree cannot be made, no budget is left, or the
+tip's run times out, cannot run or is left to CI. A timed-out `quality.sh` is
+still refused without the comparison. A script left to CI because the gate
 account was unavailable leaves the tree `skipped`; a script that could not be
 run, or was not reached or did not finish within the budget, is `failed`
 (`check-could-not-run` or `check-timed-out`). All of them are refused. A tree
