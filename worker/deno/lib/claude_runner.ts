@@ -76,6 +76,12 @@ import {
 import type { Logger, Result } from "../types.ts";
 import { createLogger } from "./logger.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import {
+  agentCredentialMaskPaths,
+  maskedAgentSpawn,
+  probeAgentCredentialMask,
+} from "./agent_credential_mask.ts";
+import { posix } from "node:path";
 import { AgentTurnLimitError } from "./claude_turn_limit.ts";
 import {
   captureTimeoutDiagnostics,
@@ -1407,6 +1413,21 @@ export async function runClaudeWithTimeout(
   }
 }
 
+/**
+ * The worker's uid and gid, or undefined where they are not readable. Deno
+ * needs `--allow-sys=uid` and `--allow-sys=gid` for these, and the worker does
+ * not grant them, so an ungranted call is treated as unavailable (Issue #5879).
+ */
+function ownUidAndGid(): { uid: number; gid: number } | undefined {
+  try {
+    const uid = Deno.uid();
+    const gid = Deno.gid();
+    return uid === null || gid === null ? undefined : { uid, gid };
+  } catch {
+    return undefined;
+  }
+}
+
 async function runClaudeWithTimeoutBody(
   options: RunClaudeOptions,
   hold: CargoBuildHold | undefined,
@@ -1693,6 +1714,10 @@ async function runClaudeWithTimeoutBody(
       stop(): Promise<void>;
     }
     | undefined;
+  // Paths hidden from the agent by a verified credential mask (Issue #5879),
+  // with the uid and gid the masked agent runs as. Empty when no mask is on.
+  let agentCredentialMasks: string[] = [];
+  let agentCredentialIds: { uid: number; gid: number } | undefined;
   let prePushHook: PrePushHook | undefined;
   // The provider's per-run settings file (Issue #5341), removed in `finally`.
   let runSettings: AgentRunSettings | undefined;
@@ -1807,6 +1832,46 @@ async function runClaudeWithTimeoutBody(
     }
     if (credentialOutcome.kind === "provisioned") {
       agentGhCredential = credentialOutcome;
+      // Hide the worker's broad credential paths from the agent (Issue #5879).
+      // Warn and continue when the mask cannot be verified, as the entrypoint
+      // does, rather than refusing the run.
+      if (Deno.build.os === "linux") {
+        const masks = agentCredentialMaskPaths({
+          appKeyPath: appEnv("GITHUB_APP_PRIVATE_KEY_PATH"),
+          workerGhConfigDir: appEnv("GH_CONFIG_DIR"),
+          home: appEnv("HOME"),
+          keep: [
+            cwd ?? Deno.cwd(),
+            posix.dirname(credentialOutcome.tokenFile),
+            posix.dirname(credentialOutcome.readTokenFile),
+          ],
+        });
+        const maskUnavailable = (cause: string) =>
+          warnSink(
+            `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE] the agent runs without the credential mask, so it can read the worker's GitHub App key and gh config by path. Cause: ${
+              redactSecrets(cause)
+            }. User namespaces must be allowed for the worker (unshare --user --mount).`,
+          );
+        if (masks.length > 0) {
+          const ids = ownUidAndGid();
+          if (ids === undefined) {
+            maskUnavailable(
+              "the worker's uid and gid are not readable (Deno.uid needs --allow-sys=uid)",
+            );
+          } else {
+            const probe = await probeAgentCredentialMask(masks, ids);
+            if (probe.ok) {
+              agentCredentialMasks = masks;
+              agentCredentialIds = ids;
+              logger?.info(
+                `Agent credential mask: ${masks.length} path(s) hidden from the agent (Issue #5879)`,
+              );
+            } else {
+              maskUnavailable(probe.reason);
+            }
+          }
+        }
+      }
     }
     const baseEnv = credentialOutcome.kind === "provisioned"
       ? credentialOutcome.env
@@ -1958,6 +2023,18 @@ async function runClaudeWithTimeoutBody(
     const spawnArgs = wrapped
       ? ["-n", String(agentNice), agentBinary, ...args]
       : args;
+    // With the credential mask on, `unshare` and `sh` both exec, so the child
+    // PID is still the agent's and the existing kill and reaper paths are
+    // unchanged (Issue #5879).
+    const launch = agentCredentialIds !== undefined &&
+        agentCredentialMasks.length > 0
+      ? maskedAgentSpawn(
+        spawnBinary,
+        spawnArgs,
+        agentCredentialMasks,
+        agentCredentialIds,
+      )
+      : { binary: spawnBinary, args: spawnArgs };
 
     const finishClampNote = finishClamp?.clamped
       ? ` (clamped to finish deadline ${finishClamp.finishIso})`
@@ -2036,8 +2113,8 @@ async function runClaudeWithTimeoutBody(
       },
       clock.now(),
     );
-    const child = spawnCommandWithTimeout(spawnBinary, {
-      args: spawnArgs,
+    const child = spawnCommandWithTimeout(launch.binary, {
+      args: launch.args,
       cwd,
       clearEnv: true,
       env: prePushHook.env,
