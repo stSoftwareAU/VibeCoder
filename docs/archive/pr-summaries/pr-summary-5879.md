@@ -10,10 +10,20 @@ App-mode runs on Linux where user namespaces are allowed.
 - **Credential mask.** When a run holds per-run App tokens (the `provisioned`
   outcome of `provisionAgentGhCredential`), the worker launches the agent inside
   a nested user and mount namespace
-  (`worker/deno/lib/agent_credential_mask.ts`). Three paths are masked there:
+  (`worker/deno/lib/agent_credential_mask.ts`). Four paths are masked there:
   - the App key file reads empty (`/dev/null` is bind-mounted over it);
   - the worker's `GH_CONFIG_DIR` is covered by an empty mode-000 tmpfs;
+  - `~/.vibe-coder/credentials/gh`, the source the staged `hosts.yml` is
+    copied from, is covered the same way (added in the last pass: before it,
+    the masked agent could still read the broad credential there);
   - `$HOME/.config/gh` is covered the same way.
+- **Broad credential copies and `/proc`.**
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::on Linux, a provisioned run launches the agent unable to read the broad gh credential at its source, its staged copy or ~/.config/gh, or the App key through the worker's /proc entry (Issue #5879)`
+  drives `runClaudeWithTimeout` with three synthetic `hosts.yml` copies and
+  asserts each, the App key through `/proc/<worker pid>/root` and the worker's
+  `environ` read as masked, with the worker still reading every copy. With the
+  `credentialGhDir` wiring in `claude_runner.ts` removed it fails on `SOURCE`;
+  with it, it passes.
 - **Other runs' tokens.** Each run's token directory is now created inside one
   per-account private root, `vibe-agent-creds-uid<N>` in the system temp
   directory (`makeAgentCredentialDir`). On base each run's directory sat loose
@@ -86,8 +96,8 @@ Part of #5879.
   unverified, and I did not re-list the commits with `gh api`.
 - Measured only by this repository's tests in one development container guest
   (Apple container, Linux 6.18, aarch64, util-linux 2.41): masked reads are
-  denied and `umount` is refused. `/proc/<outer pid>/root` denial was observed
-  by hand only. Docker, Podman and a native Linux host were not tried (no
+  denied and `umount` is refused, and the launched agent is denied
+  `/proc/<worker pid>/root` and the worker's `environ` (automated spawn test). Docker, Podman and a native Linux host were not tried (no
   container runtime installed here).
 - The previous PR attempt was blocked by the security-fix gate ("the cited test
   did not run at the base"): the spawn test imported the new exports by name, so
@@ -148,10 +158,14 @@ sequenceDiagram
   permission on any repository), and role permissions are capped. — evidence:
   the two spawn tests named under Evidence;
   `worker/deno/tests/agent_credential_mask_5879_test.ts::the masked agent cannot read the App key or the worker's gh config, cannot unmount the mask, and still writes the checkout as the worker's uid (Issue #5879)`
-  — reviewer: partial — reason: the mask fails open, with a warning, where the
-  probe fails (hosts without user namespaces, macOS); container runs get no App
-  key, so they stay on the staged PAT and are not masked; `/proc` inspection was
-  checked by hand only. external: live 403 evidence on another repository needs
+  and the broad-credential and `/proc` spawn test (this pass: the staging
+  source `~/.vibe-coder/credentials/gh` is now masked, and `/proc` reach is
+  tested); mint scopes in
+  `worker/deno/tests/credential_isolation_5849_test.ts` — reviewer: partial —
+  reason: the mask is Linux-only and fails open, with a warning, where the
+  probe fails (Docker's default seccomp, Ubuntu 24.04 AppArmor, macOS), leaving
+  the staged `hosts.yml` and App key readable there; container runs get no App
+  key, so they stay on the staged PAT and are not masked. external: live 403 evidence on another repository needs
   disposable GitHub repositories and an App installation, run by an operator.
 - **met** — Fake clock + controlled token endpoint: one uninterrupted
   long-running agent performs successful git and gh operations across at least
@@ -159,16 +173,18 @@ sequenceDiagram
   repo/role only. — evidence: delivered on main by earlier PRs:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`
   — reviewer: met
-- **partial** — Existing supported container runtimes and providers continue to
+- **met** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs with measured
   enforcement and residual risks. — evidence: `docs/THREAT-MODEL.md` R11,
-  `docs/CONTAINMENT.md` ("Linux mask for App-mode runs"), `SECURITY.md` —
-  reviewer: partial — reason: docs updated and the probe falls back to the
-  existing launch, but the mask's tests live in a new file rather than
-  `credential_isolation_5849_test.ts`, and the wrapper was measured in one
-  Apple-container guest only. external: an operator must run one launch on each
-  of Docker, Podman and a native Linux host, none installed here.
+  `docs/CONTAINMENT.md` ("Linux mask for App-mode runs"), `SECURITY.md`;
+  `worker/deno/tests/credential_isolation_5849_test.ts` (every runtime and
+  provider launch plan) and the spawn tests through `runClaudeWithTimeout` —
+  reviewer: met — reason: tests extend the existing harness with no parallel
+  architecture, and the docs state the measured enforcement and residual risks.
+  Caveat from the reviewer: no test starts a Docker or Podman container; those
+  runtimes keep working because the mask falls back to not applied, and the
+  mask was measured on one Apple-container guest only.
 - **met** — Keep changes minimal, reviewable and deployable; no human-supervised
   acceptance step. — evidence: one new module, the root change in
   `agent_run_credential.ts`, wiring in `claude_runner.ts`, tests and doc
@@ -176,9 +192,12 @@ sequenceDiagram
 - **partial** — Protect the target repository's default branch so the write
   token can only land changes through a PR. — evidence: unchanged from main;
   `worker/deno/tests/agent_default_branch_check_5879_test.ts` — reviewer:
-  partial — reason: external. The worker warns before launch but does not apply
-  the rule; an operator must run `repo-settings-harden --apply` with an admin
-  token.
+  partial — reason: external. The worker warns before launch
+  (`AGENT_DEFAULT_BRANCH_UNPROTECTED`/`UNCHECKED`) but still launches and does
+  not apply the rule; an operator must run `repo-settings-harden --apply` with
+  an admin token. Classic branch protection reads as unprotected and bypass
+  actors are not checked. Only stSoftwareAU/VibeCoder was checked live (its
+  `main` carries `pull_request` rules).
 - **unrequested** — `RunClaudeOptions.agentCredentialRoot` and `unshareBinary` —
   reviewer: unrequested — reason: injected seams with production defaults, like
   `agentBinaryPath`, so tests keep credential roots in their own temp
@@ -246,14 +265,22 @@ sequenceDiagram
   binary, and `KEY=readable`). The file's existing tests keep their names and
   assertions; they now pass `agentCredentialRoot` inside their own temp
   directory, which base ignores.
+- The broad-credential and `/proc` spawn test named under Evidence, and an
+  `agentCredentialMaskPaths` case placing `credentialGhDir` after the staged
+  config.
 - `worker/deno/tests/credential_isolation_5849_test.ts`: the direct provisioning
   call passes `makeDir` with its own root; expectations unchanged.
 - On the final head: the two files above plus
   `credential_isolation_5849_test.ts`, `agent_run_credential_5879_test.ts`,
   `agent_run_credential_transport_5879_test.ts`, `parallel_safety_cap_test.ts`,
-  `containment_docs_test.ts` and `threat_model_docs_test.ts`: 96 passed, 0
-  failed, no namespace test reported a skip.
-- `./quality.sh < /dev/null` on `a19536d57`:
+  `containment_docs_test.ts` and `threat_model_docs_test.ts`: 97 passed, 0
+  failed, no namespace test reported a skip (on `0cf9e5858`); `deno lint`,
+  `deno check` and `deno fmt --check` clean on the changed files.
+- Read-only live check (`gh api repos/stSoftwareAU/VibeCoder/rules/branches/main`):
+  this repository's default branch carries two rulesets with a `pull_request`
+  rule. Bypass actors were not read.
+- `./quality.sh < /dev/null` on `a19536d57` (not re-run on `0cf9e5858`; the
+  worker re-runs the gate):
   `Result: PASSED (with skipped
   checks)` — config integration skipped (no
   `.config.json`), checkov skipped (not installed; CI's checkov job is
