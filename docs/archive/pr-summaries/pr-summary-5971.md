@@ -35,10 +35,13 @@ unresolved choice" path are still open (see Acceptance Criteria). Part of #5971.
 
 ### Essential Design Decisions
 
-- The scan reads candidates from the shared cached `issues_all` listing, so a
-  cycle with no candidate costs no extra GitHub call. A candidate is confirmed
-  against the milestone's own fresh listing (`listOpenMilestoneIssueNumbers`)
-  before any edit, and a failed listing detaches nothing in that milestone.
+- The scan lists each open milestone's own open issues
+  (`gh issue list --milestone … --json number,body --limit 1000`) and takes the
+  pure-evidence ones from that fresh listing, so a sole evidence child is found
+  however many newer unrelated issues the repository holds, and the listing is
+  also the proof the issue is still in the milestone. A failed listing detaches
+  nothing in that milestone. A milestone holding 1000 or more open issues logs a
+  warning, because evidence older than the listing is then not seen that scan.
 - The order matches the intake: remove the milestone, then post the comment. A
   failed removal leaves the issue in place and posts no comment. A failed
   comment leaves the issue out of its milestone. Each failure is logged as a
@@ -72,12 +75,11 @@ Backend-only change; no UI files are touched.
 
 ```mermaid
 flowchart LR
-    S[milestone completion scan, per repo] --> L[cached open issues]
-    L --> C{in an open milestone and isPureEvidence?}
+    S[milestone completion scan, per repo] --> L[each open milestone's fresh open-issue listing]
+    L --> C{isPureEvidence?}
     C -- no --> K[left alone]
-    C -- yes --> F{in the milestone's fresh listing?}
-    F -- no / listing failed --> K
-    F -- yes --> R[remove milestone] --> M[same comment as intake]
+    C -- yes --> R[remove milestone] --> M[same comment as intake]
+    L -. listing failed .-> K
     R --> I[invalidate issues_all] --> X[milestone completes without it]
 ```
 
@@ -89,12 +91,12 @@ implementation").
 
 - **symptom** — an unclaimed evidence issue in a milestone kept that milestone
   from completing, because only the claimed-issue intake detached it
-- **status** — `verified` — the wiring test
-  `detach 5971 - milestone completion scan detaches the evidence issue only`
-  failed with the scan call removed (`AssertionError: Values are not equal` on
-  the edit count) and passes with it wired in
+- **status** — `verified` — the stateful scan test
+  `detach 5971 - a sole evidence child older than 250 newer unrelated open issues is detached`
+  failed on the earlier repo-wide `--limit 200` discovery and passes with the
+  per-milestone listing
 - **regression test** —
-  `worker/deno/tests/milestone_evidence_detach_5971_test.ts::detach 5971 - milestone completion scan detaches the evidence issue only`
+  `worker/deno/tests/milestone_evidence_detach_5971_test.ts::detach 5971 - a sole evidence child older than 250 newer unrelated open issues is detached`
 
 ## Acceptance Criteria
 
@@ -143,25 +145,33 @@ implementation").
   - failure check: the same summary against the unsplit body is invalid.
   - Result: `ok | 6 passed | 0 failed`. Red check: pointing the closure test at
     the unsplit body gave `FAILED | 5 passed | 1 failed`.
-- Added `worker/deno/tests/milestone_evidence_detach_5971_test.ts` (8 tests). A
-  fake `gh` answers by its arguments and records every call:
-  - an unclaimed `needs-human` evidence issue is removed and then commented, in
-    that order, with the "by the milestone scan" comment;
+- Added `worker/deno/tests/milestone_evidence_detach_5971_test.ts` (10 tests). A
+  stateful `gh` fake applies edits and comments to the addressed repository and
+  issue, honours `--limit` newest-first, and derives every listing and milestone
+  count from that state; tests assert the resulting state:
+  - an unclaimed `needs-human` evidence issue leaves its milestone, stays open,
+    is commented once, and a same-numbered issue in another repository is
+    untouched;
   - mixed, code-only and consequential-gate (owner sign-off on live trading)
-    issues are left alone;
+    issues stay in the milestone;
   - an evidence issue outside the open milestones, or with no milestone, is left
     alone;
-  - an issue missing from the fresh milestone listing is skipped;
+  - a sole evidence child older than 250 newer unrelated open issues is
+    detached;
+  - an evidence child beyond the first 100 milestone members is detached;
+  - a milestone listing of 1000 rows warns that older evidence may be missed;
   - a failed listing detaches nothing and the warning quotes the cause;
-  - a failed removal posts no comment, the warning quotes the cause, and the
-    issue is not reported as detached;
+  - a failed removal leaves the issue attached and uncommented, and the warning
+    quotes the cause;
   - a failed comment after a removal still reports the issue as detached, and
     the warning quotes the cause;
-  - wiring: `checkAndHandleMilestoneCompletions` issues `--remove-milestone` for
-    the evidence issue only.
-- Red before the fix: with the call in `processRepoMilestones` stubbed out, the
-  wiring test failed (`FAILED | 7 passed | 1 failed`). The unit tests failed to
-  type-check while the module did not exist.
+  - wiring: `checkAndHandleMilestoneCompletions` detaches the evidence issues
+    (still open), keeps the code and approval-gate issues attached, and closes
+    the milestone left with only evidence while the milestone holding open code
+    stays open.
+- Red against the earlier discovery (this PR's previous commit, not the base
+  branch): the 250-newer, beyond-100 and saturated-listing tests failed
+  (`FAILED | 7 passed | 3 failed`); with the per-milestone listing all 10 pass.
 - Existing regression tests passed unedited:
   - `worker/deno/tests/mixed_verification_intake_5971_test.ts` (the intake
     comment is now rendered by
@@ -172,20 +182,22 @@ implementation").
   - `worker/deno/tests/milestone_completion_test.ts`
   - `worker/deno/tests/milestone_completion_cache_test.ts`
   - `worker/deno/tests/milestone_deadlock_rollup_test.ts`
-  - Result: `ok | 298 passed | 0 failed`.
+  - Result: `ok | 306 passed | 0 failed`, including the mixed-verification gates
+    test.
 - No existing test was edited.
-- The first `./quality.sh < /dev/null` run failed only because the new module
-  was not registered in a lib-sweep slice. Both "completeness checks" and
-  `worker/deno/tests/lib_sweep_coverage_test.ts` reported
-  `worker/deno/lib/milestone_evidence_detach.ts`, and every other test passed
-  (39454 passed, 1 failed). It is now registered in
+- On an earlier head, the first `./quality.sh < /dev/null` run failed only
+  because the new module was not registered in a lib-sweep slice. Both
+  "completeness checks" and `worker/deno/tests/lib_sweep_coverage_test.ts`
+  reported `worker/deno/lib/milestone_evidence_detach.ts`, and every other test
+  passed (39454 passed, 1 failed). It is now registered in
   `docs/audits/lib-sweep-coverage/top-up-5971.json`. After that,
   `lib_sweep_coverage_test.ts` passed (39 passed) and
   `deno task check:manifests` passed (852 passed).
-- `./quality.sh < /dev/null` was re-run on the head and gave "Result: PASSED
-  (with skipped checks)": completeness checks and deno tests passed. The gate
-  skipped config integration (no `.config.json`) and checkov (not installed on
-  this host; the CI checkov job still runs it).
+- `./quality.sh < /dev/null` was re-run on the head after the per-milestone
+  listing change and gave "Result: PASSED (with skipped checks)": completeness
+  checks and deno tests passed. The gate skipped config integration (no
+  `.config.json`) and checkov (not installed on this host; the CI checkov job
+  still runs it).
 
 Not done or not checked: no live milestone scan was run against a real
 repository; only the fake-`gh` tests above. Two criteria above remain partial.

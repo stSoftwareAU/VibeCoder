@@ -11,9 +11,7 @@
  */
 
 import type { IssueCache } from "./issue_cache.ts";
-import { fetchAllIssues } from "./issue_query.ts";
 import { logAt, type LogLevelName } from "./log_sink.ts";
-import { listOpenMilestoneIssueNumbers } from "./milestone_deadlock_recovery.ts";
 import {
   isPureEvidence,
   renderEvidenceDetachComment,
@@ -33,40 +31,88 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// SIMPLE-ON-PURPOSE: one listing of up to 1000 open issues per milestone (gh pages it) — upgrade when a single open milestone holds 1000 open issues
+const MILESTONE_LISTING_LIMIT = 1000;
+
+/**
+ * The pure post-release evidence issues among one milestone's open issues.
+ *
+ * Reads the milestone's own listing, so a candidate is never missed because
+ * unrelated open issues elsewhere in the repository are newer, and every
+ * returned number was a member of the milestone when it was listed. Strict:
+ * a non-array or a row without an integer `number` throws an Error naming the
+ * milestone.
+ */
+async function listEvidenceCandidates(
+  o: DetachMilestoneEvidenceOptions,
+  milestone: string,
+): Promise<number[]> {
+  const raw = await o.ghCommandFn([
+    "issue",
+    "list",
+    "--repo",
+    o.repo,
+    "--milestone",
+    milestone,
+    "--state",
+    "open",
+    "--json",
+    "number,body",
+    "--limit",
+    String(MILESTONE_LISTING_LIMIT),
+  ]);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      `could not parse the open issues of milestone '${milestone}' in ${o.repo}`,
+    );
+  }
+  if (!Array.isArray(parsed)) {
+    throw new Error(
+      `the open issues of milestone '${milestone}' in ${o.repo} were not a list`,
+    );
+  }
+  if (parsed.length >= MILESTONE_LISTING_LIMIT) {
+    logAt(
+      o.log,
+      "warn",
+      `milestone '${milestone}' in ${o.repo} has at least ${MILESTONE_LISTING_LIMIT} open issues, so a post-release evidence issue beyond the listing is not detached this scan (Issue #5971)`,
+    );
+  }
+  const candidates: number[] = [];
+  for (const row of parsed) {
+    const r = row as { number?: unknown; body?: unknown } | null;
+    if (typeof r?.number !== "number" || !Number.isInteger(r.number)) {
+      throw new Error(
+        `an open issue of milestone '${milestone}' in ${o.repo} has no integer number`,
+      );
+    }
+    if (isPureEvidence(typeof r.body === "string" ? r.body : "")) {
+      candidates.push(r.number);
+    }
+  }
+  return candidates;
+}
+
 /**
  * Remove each pure post-release evidence issue from its open milestone.
  *
- * Candidates come from the shared cached listing and are confirmed against a
- * fresh per-milestone listing before any edit. A per-issue or per-milestone
- * failure is logged and never thrown; a failure of the shared listing itself
- * propagates.
+ * Candidates come from a fresh per-milestone listing, which is also the proof
+ * that each is still in the milestone, so no edit is made from stale data. A
+ * per-issue or per-milestone failure is logged and never thrown.
  *
  * @returns The numbers of the issues that are now out of their milestone.
  */
 export async function detachMilestoneEvidenceIssues(
   o: DetachMilestoneEvidenceOptions,
 ): Promise<number[]> {
-  const open = new Set(o.openMilestones);
-  const all = await fetchAllIssues(o.repo, o.cache, 200, o.ghCommandFn);
-  const byMilestone = new Map<string, number[]>();
-  for (const issue of all) {
-    if (!open.has(issue.milestone) || !isPureEvidence(issue.body ?? "")) {
-      continue;
-    }
-    const numbers = byMilestone.get(issue.milestone) ?? [];
-    numbers.push(issue.number);
-    byMilestone.set(issue.milestone, numbers);
-  }
-
   const detached: number[] = [];
-  for (const [milestone, candidates] of byMilestone) {
-    let listed: number[];
+  for (const milestone of new Set(o.openMilestones)) {
+    let candidates: number[];
     try {
-      listed = await listOpenMilestoneIssueNumbers(
-        o.repo,
-        milestone,
-        o.ghCommandFn,
-      );
+      candidates = await listEvidenceCandidates(o, milestone);
     } catch (err) {
       logAt(
         o.log,
@@ -78,14 +124,6 @@ export async function detachMilestoneEvidenceIssues(
       continue;
     }
     for (const number of candidates) {
-      if (!listed.includes(number)) {
-        logAt(
-          o.log,
-          "info",
-          `#${number} is no longer in milestone '${milestone}' in ${o.repo}; nothing to detach (Issue #5971)`,
-        );
-        continue;
-      }
       try {
         await o.ghCommandFn([
           "issue",
