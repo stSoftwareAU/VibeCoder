@@ -49,8 +49,7 @@ paths the mask does not cover (listed under Acceptance Criteria). Part of #5879.
   `resolveOwnUid()`, which reads the owner of `$HOME`.
 - **Warn and continue when the probe fails**, as `CREDENTIAL_ROOT_SHARED` does.
   Refusing would stop every App-mode run on hosts without user namespaces. The
-  agent there is exactly as exposed as on base, and the warning names the
-  cause.
+  agent there is exactly as exposed as on base, and the warning names the cause.
 - **Symlinks are resolved before the keep check.** A mask that resolves to the
   checkout, the token directory or an ancestor of either is dropped, and the
   mask is applied at the real path. Non-App runs are not masked, because their
@@ -105,11 +104,11 @@ sequenceDiagram
   module added so the test imports), it failed with `- KEY=readable` /
   `+ KEY=masked`. At the head it passes.
 - The original trigger is closed with no trivial bypass. On a provisioned Linux
-  run whose probe passes, the agent's `cat` of the key or the staged
-  `hosts.yml` hits the mask. It cannot remove the mask: the mounts are locked
-  and `umount` is refused. It cannot reach the files through
-  `/proc/<worker>/root` either, because that read is denied across the
-  namespace. That last point was observed by hand, not by a test.
+  run whose probe passes, the agent's `cat` of the key or the staged `hosts.yml`
+  hits the mask. It cannot remove the mask: the mounts are locked and `umount`
+  is refused. It cannot reach the files through `/proc/<worker>/root` either,
+  because that read is denied across the namespace. That last point was observed
+  by hand, not by a test.
 
 ## Acceptance Criteria
 
@@ -124,8 +123,7 @@ sequenceDiagram
   — reviewer: partial — reason: the reviewer judged the first commit, where
   `Deno.uid()` kept the mask from ever engaging; `9a5a6b8d3` fixed that and
   added the launch test above. Still open:
-  - other concurrent runs' `vibe-agent-cred-*` token directories are not
-    masked;
+  - other concurrent runs' `vibe-agent-cred-*` token directories are not masked;
   - hosts without user namespaces, macOS and containers (no App key reaches
     them) run unmasked with a warning;
   - the multi-repository clone and the 403 on another repository are
@@ -136,8 +134,8 @@ sequenceDiagram
   two token expirations/rotations; new invocations use the renewed token, same
   repo/role only. — evidence: delivered on main by earlier PRs:
   `worker/deno/tests/agent_run_credential_transport_5879_test.ts::one uninterrupted agent clones, pushes and calls the API with each renewed token pair across two expirations, then fails closed once the run stops (Issue #5879)`.
-  At this head the transport, scoped-token and runner suites gave 75 passed,
-  0 failed, with the gate's permission flags. — reviewer: met
+  At this head the transport, scoped-token and runner suites gave 75 passed, 0
+  failed, with the gate's permission flags. — reviewer: met
 - **partial** — Existing supported container runtimes and providers continue to
   function; use existing containment test harness, no parallel architecture.
   Update THREAT-MODEL R11, CONTAINMENT and authentication docs with measured
@@ -148,14 +146,13 @@ sequenceDiagram
   namespaces behave as on base. It has been measured on one Apple-container
   guest only. external: an operator must run one launch on each of Docker,
   Podman and a native Linux host. None is installed here.
-- **met** — Keep changes minimal, reviewable and deployable; no
-  human-supervised acceptance step. — evidence: one new module, about 50 lines
-  of wiring in `claude_runner.ts`, two test files and doc updates; the full
-  gate passes on `c131a904f` —
-  reviewer: partial — reason: the reviewer saw the first commit, which the gate
-  could not load (`NotCapable` on `Deno.uid`) and which never engaged at
-  runtime. Both were fixed in `9a5a6b8d3`, and the tests now run under the
-  gate's `--allow-sys=hostname` flags.
+- **met** — Keep changes minimal, reviewable and deployable; no human-supervised
+  acceptance step. — evidence: one new module, about 50 lines of wiring in
+  `claude_runner.ts`, two test files and doc updates; the full gate passes on
+  `c131a904f` — reviewer: partial — reason: the reviewer saw the first commit,
+  which the gate could not load (`NotCapable` on `Deno.uid`) and which never
+  engaged at runtime. Both were fixed in `9a5a6b8d3`, and the tests now run
+  under the gate's `--allow-sys=hostname` flags.
 - **partial** — Protect the target repository's default branch so the write
   token can only land changes through a PR. — evidence: unchanged from main;
   `worker/deno/tests/agent_default_branch_check_5879_test.ts` — reviewer:
@@ -172,13 +169,13 @@ sequenceDiagram
   `worker/deno/lib/claude_runner.ts:1421` — reason: fixed in this diff (ids come
   from `id -u`/`id -g` in the wrapper; the probe uses `resolveOwnUid()`).
 - **violation** — module-level `Deno.uid()` threw `NotCapable` under the gate's
-  flags — evidence: `worker/deno/tests/agent_credential_mask_5879_test.ts:26`
-  — reason: fixed in this diff (no module-level uid; each test declares the
-  gate's permissions).
+  flags — evidence: `worker/deno/tests/agent_credential_mask_5879_test.ts:26` —
+  reason: fixed in this diff (no module-level uid; each test declares the gate's
+  permissions).
 - **violation** — top-level `await` spawned a probe at import — evidence:
   `worker/deno/tests/agent_credential_mask_5879_test.ts:31` — reason: fixed in
-  this diff (the check runs inside each test and warns, naming the
-  prerequisite, as `untrusted_gate_spawn_test.ts` does).
+  this diff (the check runs inside each test and warns, naming the prerequisite,
+  as `untrusted_gate_spawn_test.ts` does).
 - **violation** — no test drove the changed call site in `runClaudeWithTimeout`
   — evidence: `worker/deno/lib/claude_runner.ts:2029` — reason: fixed in this
   diff (the launch test in `agent_run_credential_spawn_5879_test.ts`).
@@ -186,19 +183,19 @@ sequenceDiagram
   `worker/deno/lib/agent_credential_mask.ts:66` — reason: fixed in this diff
   (real paths on both sides, with a symlink negative test and a control).
 - **clean** — Secret redaction of the probe cause; the probe reports success
-  only on positive confirmation; `deno fmt` and `deno lint`; Australian
-  English; no dummy or "how" assertions; the namespace test has an
-  unmasked-file control; the PID and kill path are unchanged. Review-enforced
-  rules checked: "Every changed call site needs a test", "Path Confinement",
-  "Never expose a secret … or add test start-up code".
+  only on positive confirmation; `deno fmt` and `deno lint`; Australian English;
+  no dummy or "how" assertions; the namespace test has an unmasked-file control;
+  the PID and kill path are unchanged. Review-enforced rules checked: "Every
+  changed call site needs a test", "Path Confinement", "Never expose a secret …
+  or add test start-up code".
 
 ## Test Plan
 
 - Added `worker/deno/tests/agent_credential_mask_5879_test.ts` (six tests):
   - path selection with literal expectations;
   - the symlink refusal, with its control;
-  - the namespace read, unmount and ownership test, with a `visible-ok`
-    positive control;
+  - the namespace read, unmount and ownership test, with a `visible-ok` positive
+    control;
   - the probe's refusal when `unshare` cannot start (asserts the cause);
   - the probe's refusal when the uid is unreadable (no spawn);
   - the probe's success when the mask really hides the path.
@@ -210,13 +207,13 @@ sequenceDiagram
 - With the gate's flags
   (`--no-check --allow-read --allow-env --allow-run --allow-write --allow-sys=hostname`):
   the two files above gave 16 passed, 0 failed, and none was skipped. The
-  transport, scoped-token, runner and parallel-safety suites gave 75 passed,
-  0 failed.
+  transport, scoped-token, runner and parallel-safety suites gave 75 passed, 0
+  failed.
 - `./quality.sh < /dev/null` on `e37f7bc55`: FAILED on one check. Completeness
-  checks and `lib_sweep_coverage_test.ts` reported `agent_credential_mask.ts`
-  as unclaimed by any sweep slice. Every other check passed: 39,464 tests,
-  lint, type check, fmt, semgrep, gitleaks and markdownlint. `839e5ece9` claims
-  the module. `deno task check:manifests` then gave 852 passed, 0 failed.
+  checks and `lib_sweep_coverage_test.ts` reported `agent_credential_mask.ts` as
+  unclaimed by any sweep slice. Every other check passed: 39,464 tests, lint,
+  type check, fmt, semgrep, gitleaks and markdownlint. `839e5ece9` claims the
+  module. `deno task check:manifests` then gave 852 passed, 0 failed.
 - `./quality.sh < /dev/null` on `c131a904f` (the final code and summary):
   Result: PASSED (with skipped checks). The gate skipped config integration and
   checkov.
