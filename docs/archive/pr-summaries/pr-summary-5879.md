@@ -21,7 +21,11 @@ App-mode runs on Linux where user namespaces are allowed.
   `worker/deno/tests/agent_run_credential_spawn_5879_test.ts::on Linux, a provisioned run launches the agent unable to read the broad gh credential at its source, its staged copy or ~/.config/gh, or the App key through the worker's /proc entry (Issue #5879)`
   drives `runClaudeWithTimeout` with three synthetic `hosts.yml` copies and
   asserts each, the App key through `/proc/<worker pid>/root` and the worker's
-  `environ` read as masked, with the worker still reading every copy. With the
+  `environ` read as masked, with the worker still reading every copy. The
+  `environ` case attempts the read (procfs reports `st_size=0` for that file, so
+  a size test would always say masked); a separate control test shows the same
+  check reports `readable` for an unmasked process with a synthetic environment
+  (`worker/deno/tests/agent_run_credential_spawn_5879_test.ts::the environ read check reports readable for an unmasked process with a synthetic environment, and masked for a path that cannot be opened (Issue #5879)`). With the
   `credentialGhDir` wiring in `claude_runner.ts` removed it fails on `SOURCE`;
   with it, it passes.
 - **Other runs' tokens.** Each run's token directory is now created inside one
@@ -266,7 +270,8 @@ sequenceDiagram
   binary, and `KEY=readable`). The file's existing tests keep their names and
   assertions; they now pass `agentCredentialRoot` inside their own temp
   directory, which base ignores.
-- The broad-credential and `/proc` spawn test named under Evidence, and an
+- The broad-credential and `/proc` spawn test named under Evidence, the environ
+  read-check control test named there, and an
   `agentCredentialMaskPaths` case placing `credentialGhDir` after the staged
   config.
 - `worker/deno/tests/credential_isolation_5849_test.ts`: the direct provisioning
@@ -275,7 +280,9 @@ sequenceDiagram
   `credential_isolation_5849_test.ts`, `agent_run_credential_5879_test.ts`,
   `agent_run_credential_transport_5879_test.ts`, `parallel_safety_cap_test.ts`,
   `containment_docs_test.ts` and `threat_model_docs_test.ts`: 97 passed, 0
-  failed, no namespace test reported a skip (on `0cf9e5858`); `deno lint`,
+  failed, no namespace test reported a skip (on `0cf9e5858`; after the environ
+  read-check change, `agent_run_credential_spawn_5879_test.ts` alone: 14 passed,
+  0 failed); `deno lint`,
   `deno check` and `deno fmt --check` clean on the changed files.
 - Read-only live check
   (`gh api repos/stSoftwareAU/VibeCoder/rules/branches/main`): this repository's

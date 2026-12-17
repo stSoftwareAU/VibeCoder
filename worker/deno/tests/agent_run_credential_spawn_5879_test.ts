@@ -819,6 +819,51 @@ Deno.test({
 /** Written by the stub: one `NAME=readable|masked` line per credential path. */
 const BROAD_LOG = "broad-mask.log";
 
+/**
+ * A shell line that reports whether `path` (a `/proc/<pid>/environ`) can be
+ * read. It attempts the read with the `read` builtin: procfs reports
+ * `st_size=0` for that file even when its contents are readable, so a
+ * `[ -s ]` size test would say "masked" for an open file. The redirect fails
+ * when the open is denied, and nothing read is printed or logged.
+ */
+function environReadLine(name: string, path: string, log: string): string {
+  return `if { IFS= read -r -d '' _environ_entry < "${path}"; } 2>/dev/null; then echo ${name}=readable; else echo ${name}=masked; fi >> ${log}`;
+}
+
+Deno.test({
+  name:
+    "the environ read check reports readable for an unmasked process with a synthetic environment, and masked for a path that cannot be opened (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    // Control for the PROC_ENVIRON case below: with no mask the check must
+    // see the contents, or its "masked" answer proves nothing.
+    const child = new Deno.Command("sleep", {
+      args: ["30"],
+      env: { SYNTH_ENVIRON_5879: "synthetic-not-a-secret" },
+      stdin: "null",
+      stdout: "null",
+      stderr: "null",
+    }).spawn();
+    try {
+      const run = async (path: string): Promise<string> => {
+        const out = await new Deno.Command("bash", {
+          args: ["-c", environReadLine("E", path, "/dev/stdout")],
+          stdin: "null",
+          stdout: "piped",
+          stderr: "piped",
+        }).output();
+        return new TextDecoder().decode(out.stdout).trim();
+      };
+      assertEquals(await run(`/proc/${child.pid}/environ`), "E=readable");
+      assertEquals(await run(`/proc/${child.pid}/nonexistent`), "E=masked");
+    } finally {
+      child.kill("SIGKILL");
+      await child.status;
+    }
+  },
+});
+
 Deno.test({
   name:
     "on Linux, a provisioned run launches the agent unable to read the broad gh credential at its source, its staged copy or ~/.config/gh, or the App key through the worker's /proc entry (Issue #5879)",
@@ -861,11 +906,18 @@ Deno.test({
         ["KEY", keyPath],
         // The worker's own mount namespace, reached through /proc.
         ["PROC_ROOT_KEY", `/proc/${Deno.pid}/root${keyPath}`],
-        ["PROC_ENVIRON", `/proc/${Deno.pid}/environ`],
       ];
+      // The worker's own environment is guarded by the namespace, not a mask,
+      // and procfs reports its size as 0: it needs an actual read attempt.
+      const environName = "PROC_ENVIRON";
       const stubScript = [
         ...checks.map(([name, path]) =>
           `if [ -s "${path}" ] && cat "${path}" >/dev/null 2>&1; then echo ${name}=readable; else echo ${name}=masked; fi >> "\${0%/*}/${BROAD_LOG}"`
+        ),
+        environReadLine(
+          environName,
+          `/proc/${Deno.pid}/environ`,
+          `"\${0%/*}/${BROAD_LOG}"`,
         ),
         `printf '{"type":"result","result":"ok"}\\n'`,
         "exit 0",
@@ -898,7 +950,7 @@ Deno.test({
                   const log = parseLog(
                     await Deno.readTextFile(`${stub.dir}/${BROAD_LOG}`),
                   );
-                  for (const [name] of checks) {
+                  for (const name of [...checks.map(([n]) => n), environName]) {
                     assertEquals(log.get(name), "masked", name);
                   }
                 },
