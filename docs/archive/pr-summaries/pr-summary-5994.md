@@ -15,11 +15,11 @@ repository's code. Closes #5994.
   `milestone/636-src-replay-margin-shocks-replay`) shows why the gate kept
   refusing. `cargo check --workspace --all-targets --locked` exited 101 with
   `fatal: could not read Username for 'https://github.com': No such device or address`
-  and then `unable to update https://github.com/stSoftwareAU/GRQ-AutoTrader?rev=91e3c2fc…`.
+  and then
+  `unable to update https://github.com/stSoftwareAU/GRQ-AutoTrader?rev=91e3c2fc…`.
   The default branch had moved the private `grq-broker` git dependency to a
   revision the isolated account's cargo cache lacked. The gate's spawn carries
-  no GitHub credential (Issues #572, #4659), so no resolution could ever
-  verify.
+  no GitHub credential (Issues #572, #4659), so no resolution could ever verify.
 - Handing the gate a GitHub token was ruled out: repository build scripts run
   inside the command. Instead, the worker's own git does a data-only fetch, and
   the command reads from a local mirror that holds only those revisions.
@@ -27,9 +27,9 @@ repository's code. Closes #5994.
 ### Essential Design Decisions
 
 - Only `git+https://github.com/<owner>/<repo>…#<40-hex>` lock sources whose
-  owner is the checkout's `origin` owner are mirrored (as Issue #5704 limits
-  the babysitter's token). Owner and repo names are allow-listed and `.`/`..`
-  are refused, so no lock text can steer a mirror path out of
+  owner is the checkout's `origin` owner are mirrored (as Issue #5704 limits the
+  babysitter's token). Owner and repo names are allow-listed and `.`/`..` are
+  refused, so no lock text can steer a mirror path out of
   `.git/vibe/cargo-git-mirrors/`.
 - Mirror git calls use `--git-dir=<mirror>`, so a non-repository directory at
   the mirror path is never answered by the clone's own `.git`.
@@ -55,8 +55,8 @@ repository's code. Closes #5994.
   (13:27:18Z). The same `cargo check … failed (exit 101)` refusal is logged at
   22:19Z on 16 December and at 04:55Z, 08:15Z and 13:27Z on 17 December.
 - With git 2.47.3, a local upload-pack serves a rewritten
-  `fetch https://github.com/<o>/<r> +<sha>:refs/commit/<sha>` from a mirror
-  that holds `refs/commit/<sha>`, and refuses an unheld SHA with "not our ref".
+  `fetch https://github.com/<o>/<r> +<sha>:refs/commit/<sha>` from a mirror that
+  holds `refs/commit/<sha>`, and refuses an unheld SHA with "not our ref".
 
 ## Evidence
 
@@ -75,8 +75,9 @@ sequenceDiagram
 
 ## Reproduction
 
-- **symptom** — `cargo check --workspace --all-targets --locked … failed (exit 101)`
-  with `could not read Username for 'https://github.com'`, refusing the same
+- **symptom** —
+  `cargo check --workspace --all-targets --locked … failed (exit 101)` with
+  `could not read Username for 'https://github.com'`, refusing the same
   resolution every cycle
 - **status** — `partial` — reason: the real cargo binary and the isolated
   `agent` account were not run. The tests prove the rewrite with real git: a
@@ -106,14 +107,16 @@ sequenceDiagram
   non-cargo command never prepares mirrors; a throwing mirror step returns
   `ok: false` with its message; mirror failures reach a failed run's stderr.
 - `worker/deno/tests/quality_gate_phase_test.ts`: `gitSafeDirectoryEnv` extra
-  entries follow the root entry in order. Existing tests are unchanged and
-  still pass, so the no-mirror env is as before.
+  entries follow the root entry in order. Existing tests are unchanged and still
+  pass, so the no-mirror env is as before.
 - Targeted run of the new and edited test files plus every
   `milestone_merge_gate*` and `*resolution_gate*` test file: 269 passed and 99
   passed (serial), 0 failed. The executor's later run of the mirror file plus
   `untrusted_gate_spawn_test.ts` (after the `--git-dir` fix): 60 passed.
-- `./quality.sh < /dev/null` on `29065afc6`: `Result: PASSED (with skipped
-  checks)`. The skipped checks were config integration and checkov.
+- `./quality.sh < /dev/null` on `29065afc6`:
+  `Result: PASSED (with skipped
+  checks)`. The skipped checks were config
+  integration and checkov.
 
 Not checked: a real cargo run as the isolated account against a private
 dependency. A mirror under `.git/vibe/` relies on the isolated account being
