@@ -226,16 +226,15 @@ verification tasks at intake; split before implementation").
   completeness checks that include it. They flagged the `"reused"` literal
   argument to `renderSplitDecisionQuestion`. Renaming it to `same_title` fixed
   both (see the targeted results above).
-- **Full gate re-run on the final code head**: I started
-  `timeout 1700 ./quality.sh < /dev/null` and it was stopped at 1700 s, during
-  the `deno tests` stage, which had not reported by then. Every stage before it
-  passed: completeness checks (88.1s), semgrep, gitleaks, markdownlint, mermaid,
-  workflow hygiene and the chokepoint scans. Config integration and checkov
-  were skipped, as on every run on this host. `deno fmt --check`, `deno lint`
-  and `deno check` passed on the six changed TypeScript files. The worker runs
-  the gate again before the PR is raised.
-
-<!-- vibe-quality-gate-skipped reason="the full ./quality.sh re-run on the final head hit its 1700 s bound in the deno tests stage, and the run budget left no room for another 25-minute run; every stage before it passed, and the targeted tests and check:manifests passed" -->
+- **Full gate on the final head** (after merging `origin/main`):
+  `timeout 2400 ./quality.sh < /dev/null` exited 0 with
+  `Result: PASSED (with skipped checks)`. Deno tests passed in 12m44s
+  (parallel) and 4m17s (serial); lint, type check, fmt, semgrep, gitleaks,
+  markdownlint, mermaid, completeness and the chokepoint scans passed. Config
+  integration and checkov were skipped, as on every run on this host (no
+  `.config.json`, no checkov). The earlier attempt's pre-push failure in
+  `deno task test:unit` did not recur: a full run on the merged head reported
+  `39503 passed | 0 failed` and `1018 passed | 0 failed`.
 
 Not done or not checked: no live GitHub run of the question path was made; only
 the fake-`gh` tests above. The #5892 criterion remains missing.
