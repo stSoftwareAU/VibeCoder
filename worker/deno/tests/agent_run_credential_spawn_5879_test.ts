@@ -816,6 +816,105 @@ Deno.test({
   },
 });
 
+/** Written by the stub: one `NAME=readable|masked` line per credential path. */
+const BROAD_LOG = "broad-mask.log";
+
+Deno.test({
+  name:
+    "on Linux, a provisioned run launches the agent unable to read the broad gh credential at its source, its staged copy or ~/.config/gh, or the App key through the worker's /proc entry (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
+
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const home = `${dir}/home`;
+      // Synthetic copies of the worker's broad gh credential, at the three
+      // places a host run keeps one: the credential directory the staged
+      // config is copied from, the staged GH_CONFIG_DIR, and ~/.config/gh.
+      const sourceHosts = `${home}/.vibe-coder/credentials/gh/hosts.yml`;
+      const stagedHosts = `${dir}/state/gh-config/hosts.yml`;
+      const configHosts = `${home}/.config/gh/hosts.yml`;
+      for (const path of [sourceHosts, stagedHosts, configHosts]) {
+        await Deno.mkdir(path.slice(0, path.lastIndexOf("/")), {
+          recursive: true,
+        });
+        await Deno.writeTextFile(path, "oauth_token: synthetic-broad-5879\n", {
+          mode: 0o600,
+        });
+      }
+      const env = new Map([
+        ["GITHUB_APP_ID", APP_ID],
+        ["GITHUB_APP_INSTALLATION_ID", INSTALLATION_ID],
+        ["GITHUB_APP_PRIVATE_KEY_PATH", keyPath],
+        ["HOME", home],
+        ["GH_CONFIG_DIR", `${dir}/state/gh-config`],
+      ]);
+      const checks: [string, string][] = [
+        ["SOURCE", sourceHosts],
+        ["STAGED", stagedHosts],
+        ["CONFIG", configHosts],
+        ["KEY", keyPath],
+        // The worker's own mount namespace, reached through /proc.
+        ["PROC_ROOT_KEY", `/proc/${Deno.pid}/root${keyPath}`],
+        ["PROC_ENVIRON", `/proc/${Deno.pid}/environ`],
+      ];
+      const stubScript = [
+        ...checks.map(([name, path]) =>
+          `if [ -s "${path}" ] && cat "${path}" >/dev/null 2>&1; then echo ${name}=readable; else echo ${name}=masked; fi >> "\${0%/*}/${BROAD_LOG}"`
+        ),
+        `printf '{"type":"result","result":"ok"}\\n'`,
+        "exit 0",
+      ].join("\n");
+      const gh = new FakeGitHub(() => Date.now());
+
+      await withStubbedFetch(
+        gh.fetch,
+        () =>
+          withAgentStub(
+            stubScript,
+            (stub) =>
+              withClaimedIssueGuardContext(
+                createClaimedIssueGuardContext(),
+                async () => {
+                  seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                  const result = await runClaudeWithTimeout({
+                    clock: fakeClock(),
+                    prompt: "test",
+                    timeoutSeconds: 30,
+                    killAfterSeconds: 2,
+                    agentBinaryPath: stub.path,
+                    agentCredentialRoot: `${dir}/creds`,
+                    env: (name) => env.get(name),
+                  });
+                  assert(
+                    result.ok,
+                    `expected ok, got ${!result.ok && result.error}`,
+                  );
+                  const log = parseLog(
+                    await Deno.readTextFile(`${stub.dir}/${BROAD_LOG}`),
+                  );
+                  for (const [name] of checks) {
+                    assertEquals(log.get(name), "masked", name);
+                  }
+                },
+              ),
+          ),
+      );
+
+      // Positive control: the worker still reads every copy and the key, so
+      // "masked" above is the agent's namespace, not a missing file.
+      for (const path of [sourceHosts, stagedHosts, configHosts, keyPath]) {
+        assert((await Deno.readTextFile(path)).length > 0, path);
+      }
+    }, "agent-run-spawn-test-");
+  },
+});
+
 /** Written by the stub: whether a sibling run's token was readable. */
 const SIBLING_LOG = "sibling-mask.log";
 

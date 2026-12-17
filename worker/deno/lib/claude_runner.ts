@@ -168,6 +168,7 @@ import {
 import { applyJitter } from "./rate_limit_jitter.ts";
 import { writeRateLimitSignal } from "./rate_limit_signal.ts";
 import { heldProviderCredentialLabel } from "./credential_preflight.ts";
+import { mountedHostsPath } from "./gh_credential_stage.ts";
 import { recordInRunBlockedSeconds } from "./fleet_telemetry.ts";
 import { logInvocation } from "./credit_tracker.ts";
 import { extractProviderTokenUsage } from "./provider_token_usage.ts";
@@ -1855,10 +1856,15 @@ async function runClaudeWithTimeoutBody(
       // Warn and continue when the mask cannot be verified, as the entrypoint
       // does, rather than refusing the run.
       if (Deno.build.os === "linux") {
+        const home = appEnv("HOME");
         const masks = agentCredentialMaskPaths({
           appKeyPath: appEnv("GITHUB_APP_PRIVATE_KEY_PATH"),
           workerGhConfigDir: appEnv("GH_CONFIG_DIR"),
-          home: appEnv("HOME"),
+          // The source the staged gh config is copied from (Issue #5879).
+          credentialGhDir: home
+            ? posix.dirname(mountedHostsPath(home))
+            : undefined,
+          home,
           keep: [
             cwd ?? Deno.cwd(),
             posix.dirname(credentialOutcome.tokenFile),

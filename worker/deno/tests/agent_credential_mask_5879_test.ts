@@ -95,6 +95,19 @@ Deno.test({
       }),
       ["/k/app.pem", "/w/gh"],
     );
+    // The credential directory's gh sub-directory, the source the staged
+    // config is copied from, is masked after the staged config.
+    assertEquals(
+      agentCredentialMaskPaths({
+        appKeyPath: "/k/app.pem",
+        workerGhConfigDir: "/w/gh",
+        credentialGhDir: "/h/.vibe-coder/credentials/gh",
+        home: "/h",
+        keep: [],
+        realPath,
+      }),
+      ["/k/app.pem", "/w/gh", "/h/.vibe-coder/credentials/gh", "/h/.config/gh"],
+    );
   },
 });
 

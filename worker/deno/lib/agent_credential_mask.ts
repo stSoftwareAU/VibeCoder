@@ -118,8 +118,9 @@ function realPathOrResolved(p: string): string {
 }
 
 /**
- * The paths to mask: the App key file, the worker's gh config directory and
- * `$HOME/.config/gh`, in that order. Relative, empty and undefined values are
+ * The paths to mask: the App key file, the worker's gh config directory, the
+ * credential directory's gh sub-directory (the source the staged config is
+ * copied from) and `$HOME/.config/gh`, in that order. Relative, empty and undefined values are
  * dropped. Every remaining candidate and every `keep` path is resolved through
  * `realPath` (by default {@link realPathOrResolved}, which reads the filesystem
  * to follow symlinks) before comparison. Any candidate that equals or contains
@@ -132,6 +133,8 @@ function realPathOrResolved(p: string): string {
 export function agentCredentialMaskPaths(input: {
   appKeyPath?: string;
   workerGhConfigDir?: string;
+  /** The credential directory's gh sub-directory, which holds `hosts.yml`. */
+  credentialGhDir?: string;
   home?: string;
   keep: string[];
   /** Resolves a path to its real path. Defaults to reading the filesystem. */
@@ -142,6 +145,7 @@ export function agentCredentialMaskPaths(input: {
   const candidates = [
     input.appKeyPath,
     input.workerGhConfigDir,
+    input.credentialGhDir,
     input.home ? `${input.home}/.config/gh` : undefined,
   ];
   const keep = input.keep

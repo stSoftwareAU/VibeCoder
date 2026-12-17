@@ -312,10 +312,11 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   and bypass actors are not checked. See R11 in [THREAT-MODEL.md](THREAT-MODEL.md).
 - **Linux mask for App-mode runs (Issue #5879).** On a claimed-issue run with a
   configured GitHub App on Linux, the worker probes a nested user and mount
-  namespace, and the agent runs inside it with three paths masked: the GitHub
+  namespace, and the agent runs inside it with four paths masked: the GitHub
   App private key (bind-mounted over by `/dev/null`, so it reads empty), the
-  worker's `GH_CONFIG_DIR` (the staged `hosts.yml`) and `$HOME/.config/gh`
-  (each directory covered by an empty mode-000 tmpfs). The mask is verified by
+  worker's `GH_CONFIG_DIR` (the staged `hosts.yml`), the source it is staged
+  from (`~/.vibe-coder/credentials/gh`) and `$HOME/.config/gh` (each directory
+  covered by an empty mode-000 tmpfs). The mask is verified by
   a probe before each launch and applies only where that probe passes. The
   probe passes only when those paths are unreadable and `id -u` matches. A path
   that equals or contains the agent's checkout or per-run token directory is
@@ -326,9 +327,11 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   `gh` config stay unreadable, including after `umount` is tried on each, as
   `worker/deno/tests/agent_credential_mask_5879_test.ts` checks (it asserts the
   secrets are absent, not the exact error text). The worker's
-  `/proc/<pid>/root` and `environ` are denied (observed by hand only, on the one
-  Apple-container guest where the mask was measured, Linux 6.18, aarch64; no
-  automated test checks this), while the agent still runs as its real uid and
+  `/proc/<pid>/root` and `environ` are denied:
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts` launches a stub
+  agent through `runClaudeWithTimeout` and checks that it cannot read the App
+  key through `/proc/<worker pid>/root`, the worker's `environ`, or any of the
+  three copies of a synthetic `hosts.yml`, while the agent still runs as its real uid and
   the worker can still signal it. If the probe fails (user namespaces forbidden,
   for example by Docker's default seccomp profile or Ubuntu 24.04's AppArmor
   restriction; macOS has no `unshare`), the worker logs
