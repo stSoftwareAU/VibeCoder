@@ -110,15 +110,14 @@ sequenceDiagram
     the clone's repository answered for the mirror.
 - `worker/deno/tests/untrusted_gate_spawn_test.ts`: 5 tests. A dropped cargo
   command gets the rewrite and `CARGO_NET_GIT_FETCH_WITH_CLI` with no token; a
-  non-cargo command returns its own stdout, exit code and stderr and its
-  spawned environment carries no `GIT_CONFIG_*` or
-  `CARGO_NET_GIT_FETCH_WITH_CLI`; a throwing mirror step returns
-  `ok: false` with its message; mirror failures reach a failed run's stderr; a
-  sudo-dropped cargo command in a checkout whose path holds a space, given a
-  non-empty mirror result, is still spawned with no `GIT_CONFIG_*` or
-  `CARGO_NET_GIT_FETCH_WITH_CLI`, and the dropped entries are named on its
-  stderr. That last test was red before the `CARRIED_ENV_VALUE` filter
-  (`refusing to carry GIT_CONFIG_KEY_0 through sudo`).
+  non-cargo command returns its own stdout, exit code and stderr and its spawned
+  environment carries no `GIT_CONFIG_*` or `CARGO_NET_GIT_FETCH_WITH_CLI`; a
+  throwing mirror step returns `ok: false` with its message; mirror failures
+  reach a failed run's stderr; a sudo-dropped cargo command in a checkout whose
+  path holds a space, given a non-empty mirror result, is still spawned with no
+  `GIT_CONFIG_*` or `CARGO_NET_GIT_FETCH_WITH_CLI`, and the dropped entries are
+  named on its stderr. That last test was red before the `CARRIED_ENV_VALUE`
+  filter (`refusing to carry GIT_CONFIG_KEY_0 through sudo`).
 - `worker/deno/tests/quality_gate_phase_test.ts`: `gitSafeDirectoryEnv` extra
   entries follow the root entry in order. Existing tests are unchanged and still
   pass, so the no-mirror env is as before.
