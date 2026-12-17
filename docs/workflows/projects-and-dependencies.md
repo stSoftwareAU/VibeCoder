@@ -343,7 +343,8 @@ verification issue, or reuses one with the same title through
 `fileRoutedIssue`. That issue carries no reserved label and no milestone. A
 reused issue is read back first: unless it already carries
 `Requires deployment of #N` for the code issue and every criterion being moved,
-the split is rejected and the code issue is left unchanged. The worker moves
+the worker changes nothing and asks one question on the code issue (see "A split
+that needs a trusted choice" below). Otherwise the worker moves
 those criteria into a `## Post-release verification (split out to #M)` section,
 marked not verified, releases the claim, and implements the code-only issue on
 the next cycle. The split is byte-preserving and invertible: the moved list
@@ -415,15 +416,41 @@ check. Because that exact split is accepted whoever made it, intake does not
 simply admit an already-split issue: it reads the successor the marker names
 and admits the issue only when that successor carries `Requires deployment
 of #N` for the issue and every moved criterion (the same check as a reused
-successor). Otherwise the run fails with a `mixed_verification_rejected`
-reason, so a split pointing at a missing or wrong successor never leaves the
-moved criteria owed by nobody. If the classifier changes between the split
-and the check, the restore fails closed to the ordinary editor check.
+successor). Otherwise the worker asks the one choice described next, so a split
+pointing at the wrong successor does not leave the moved criteria owed by
+nobody. A successor that cannot be read at all still fails the run with a
+`mixed_verification_rejected` reason. If the classifier changes between the
+split and the check, the restore fails closed to the ordinary editor check.
+
+**A split that needs a trusted choice.** When an evidence successor falls short,
+intake does not fail the run. This covers a reused successor (same title) and
+the named successor of an already-split body, when either lacks
+`Requires deployment of #N` for the code issue or any criterion being moved. The
+worker leaves both issues unchanged and posts one comment on the code issue. It
+opens with `<!-- vibe-mixed-verification-decision parent="N" successor="M" -->`
+and asks the one unresolved choice:
+
+- For a reused successor, make #M carry the prerequisite and every verification
+  criterion, or remove those verification criteria from the code issue.
+- For the named successor of an already-split body, make #M carry them, or undo
+  the split by putting the moved criteria back in the acceptance list.
+
+A later claim reads the issue's comments and posts nothing when a
+fleet-authored comment with the identical text exists. A copy by any other
+author does not count, and if the fleet author set cannot be resolved the
+question is posted again. Criteria quoted in the comment have HTML comment
+delimiters neutralised. The worker adds no label (not `needs-human`) and
+releases the claim. The run ends early with reason
+`mixed_verification_decision_needed: evidence successor #M needs a trusted choice`,
+and it is not counted as a coding failure. The next claim re-checks and
+continues with whichever choice was made.
 
 An issue with no acceptance-criteria list, or whose criteria are all code or all
-verification, is not split. If filing, the reuse check or the body edit fails,
-the run fails with a `mixed_verification_rejected` reason naming the cause, and
-the next claim tries again.
+verification, is not split. If filing, the successor read or the body edit
+fails, the run fails with a `mixed_verification_rejected` reason naming the
+cause, and the next claim tries again. A shortfall found by the reuse check asks
+the question above instead. Failing to read the comments or to post the question
+also fails the run.
 
 Not yet: #5892 will add the incremental split path for a PR whose mixed
 acceptance was missed at intake; until it lands, no such path exists.
