@@ -17,6 +17,8 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   AGENT_GH_TOKEN_FILE_NAME,
   AGENT_GH_TOKEN_REJECTED_FILE_NAME,
+  agentCredentialRoot,
+  makeAgentCredentialDir,
 } from "../lib/agent_run_credential.ts";
 import {
   createClaimedIssueGuardContext,
@@ -724,6 +726,30 @@ Deno.test({
   },
 });
 
+/**
+ * The prerequisite for the namespace test, checked independently of the code
+ * under test: `unshare --user --map-root-user --mount true` must succeed.
+ */
+async function namespacePrerequisite(): Promise<boolean> {
+  const out = await new Deno.Command("unshare", {
+    args: ["--user", "--map-root-user", "--mount", "true"],
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+  }).output().catch((err: unknown) => err);
+  if (out instanceof Error || !(out as Deno.CommandOutput).success) {
+    const reason = out instanceof Error
+      ? out.message
+      : new TextDecoder().decode((out as Deno.CommandOutput).stderr)
+        .split("\n")[0];
+    console.warn(
+      `skipped: unprivileged user namespaces unavailable on this host (${reason})`,
+    );
+    return false;
+  }
+  return true;
+}
+
 /** Written by the stub: whether the App key it was pointed at read as empty. */
 const KEY_LOG = "key-mask.log";
 
@@ -748,14 +774,9 @@ Deno.test({
   ignore: Deno.build.os !== "linux",
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await namespacePrerequisite()) return;
     const ownUid = resolveOwnUid();
-    const probe = await probeAgentCredentialMask([], ownUid);
-    if (!probe.ok) {
-      console.warn(
-        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
-      );
-      return;
-    }
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
 
     await withTempDir(async (dir) => {
       const keyPath = await keyFile(dir);
@@ -798,6 +819,80 @@ Deno.test({
       // Positive control: the mask is per agent namespace, so the worker's own
       // copy of the key is untouched and still readable.
       assertEquals(await Deno.readTextFile(keyPath), keyBefore);
+    }, "agent-run-spawn-test-");
+  },
+});
+
+/** Written by the stub: whether a sibling run's token was readable. */
+const SIBLING_LOG = "sibling-mask.log";
+
+Deno.test({
+  name:
+    "on Linux, a provisioned run launches the agent unable to read a sibling run's token directory (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  // The mask is a Linux mount namespace; the agent stub is a bash script.
+  ignore: Deno.build.os !== "linux",
+  async fn() {
+    if (!await namespacePrerequisite()) return;
+    const ownUid = resolveOwnUid();
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
+
+    await withTempDir(async (dir) => {
+      const keyPath = await keyFile(dir);
+      const gh = new FakeGitHub(() => Date.now());
+      await makeAgentCredentialDir();
+      const sibling = await Deno.makeTempDir({
+        dir: agentCredentialRoot(),
+        prefix: "vibe-agent-cred-test-sibling-",
+      });
+      try {
+        await Deno.writeTextFile(`${sibling}/token`, "sibling-token");
+        const stubScript = [
+          `if cat "${sibling}/token" >/dev/null 2>&1; then echo SIBLING=readable; else echo SIBLING=hidden; fi > "\${0%/*}/${SIBLING_LOG}"`,
+          `printf '{"type":"result","result":"ok"}\\n'`,
+          "exit 0",
+        ].join("\n");
+
+        await withStubbedFetch(
+          gh.fetch,
+          () =>
+            withAgentStub(
+              stubScript,
+              (stub) =>
+                withClaimedIssueGuardContext(
+                  createClaimedIssueGuardContext(),
+                  async () => {
+                    seedClaimedIssueGuard(RUN_REPOSITORY, 12);
+                    const result = await runClaudeWithTimeout({
+                      clock: fakeClock(),
+                      prompt: "test",
+                      timeoutSeconds: 30,
+                      killAfterSeconds: 2,
+                      agentBinaryPath: stub.path,
+                      env: appEnv(keyPath),
+                    });
+                    assert(
+                      result.ok,
+                      `expected ok, got ${!result.ok && result.error}`,
+                    );
+                    assertEquals(
+                      (await Deno.readTextFile(`${stub.dir}/${SIBLING_LOG}`))
+                        .trim(),
+                      "SIBLING=hidden",
+                    );
+                  },
+                ),
+            ),
+        );
+
+        // Positive control: the mask is per agent namespace.
+        assertEquals(
+          await Deno.readTextFile(`${sibling}/token`),
+          "sibling-token",
+        );
+      } finally {
+        await Deno.remove(sibling, { recursive: true });
+      }
     }, "agent-run-spawn-test-");
   },
 });

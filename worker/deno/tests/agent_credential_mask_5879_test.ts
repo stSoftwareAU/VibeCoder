@@ -26,6 +26,32 @@ import {
   probeAgentCredentialMask,
 } from "../lib/agent_credential_mask.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
+import { makeAgentCredentialDir } from "../lib/agent_run_credential.ts";
+
+/**
+ * The prerequisite for every namespace test, checked independently of the code
+ * under test: `unshare --user --map-root-user --mount true` must succeed.
+ * Returns false (after a warning) where the host refuses it.
+ */
+async function namespacePrerequisite(): Promise<boolean> {
+  const out = await new Deno.Command("unshare", {
+    args: ["--user", "--map-root-user", "--mount", "true"],
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+  }).output().catch((err: unknown) => err);
+  if (out instanceof Error || !(out as Deno.CommandOutput).success) {
+    const reason = out instanceof Error
+      ? out.message
+      : new TextDecoder().decode((out as Deno.CommandOutput).stderr)
+        .split("\n")[0];
+    console.warn(
+      `skipped: unprivileged user namespaces unavailable on this host (${reason})`,
+    );
+    return false;
+  }
+  return true;
+}
 
 Deno.test({
   name:
@@ -141,14 +167,9 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await namespacePrerequisite()) return;
     const ownUid = resolveOwnUid();
-    const probe = await probeAgentCredentialMask([], ownUid);
-    if (!probe.ok) {
-      console.warn(
-        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
-      );
-      return;
-    }
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     assert(ownUid !== null, "the probe passed, so the worker's uid is known");
 
     const dir = await Deno.makeTempDir({ prefix: "agent_mask_5879_" });
@@ -261,14 +282,9 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await namespacePrerequisite()) return;
     const ownUid = resolveOwnUid();
-    const probe = await probeAgentCredentialMask([], ownUid);
-    if (!probe.ok) {
-      console.warn(
-        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
-      );
-      return;
-    }
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     const dir = await Deno.makeTempDir({ prefix: "agent_mask_probe_5879_" });
     try {
       await Deno.writeTextFile(`${dir}/app.pem`, "ghs_test_app_key_secret\n");
@@ -289,14 +305,9 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await namespacePrerequisite()) return;
     const ownUid = resolveOwnUid();
-    const probe = await probeAgentCredentialMask([], ownUid);
-    if (!probe.ok) {
-      console.warn(
-        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
-      );
-      return;
-    }
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     const dir = await Deno.makeTempDir({ prefix: "agent_root_mask_5879_" });
     try {
       const root = `${Deno.realPathSync(dir)}/root`;
@@ -406,14 +417,9 @@ Deno.test({
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {
     // Needs unprivileged user namespaces: `unshare --user --mount` must be allowed.
+    if (!await namespacePrerequisite()) return;
     const ownUid = resolveOwnUid();
-    const probe = await probeAgentCredentialMask([], ownUid);
-    if (!probe.ok) {
-      console.warn(
-        `skipped: unprivileged user namespaces unavailable on this host (${probe.reason})`,
-      );
-      return;
-    }
+    assertEquals(await probeAgentCredentialMask([], ownUid), { ok: true });
     const dir = await Deno.makeTempDir({ prefix: "agent_root_probe_5879_" });
     try {
       const root = `${Deno.realPathSync(dir)}/root`;
@@ -425,6 +431,75 @@ Deno.test({
       assertEquals(result, { ok: true });
     } finally {
       await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "probeAgentCredentialMask refuses a uid mismatch, and a root mask whose kept directory is unreadable (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    if (!await namespacePrerequisite()) return;
+    const ownUid = resolveOwnUid();
+    assert(ownUid !== null, "the worker's uid must be known");
+
+    const mismatch = await probeAgentCredentialMask([], ownUid + 1);
+    if (mismatch.ok) throw new Error("a uid mismatch was reported ok");
+    assertStringIncludes(mismatch.reason, "uid mismatch");
+
+    const dir = await Deno.makeTempDir({ prefix: "agent_root_refuse_5879_" });
+    const root = `${Deno.realPathSync(dir)}/root`;
+    const own = `${root}/own`;
+    try {
+      await Deno.mkdir(own, { recursive: true });
+      await Deno.mkdir(`${root}/other-run`);
+      // Control: the same fixture with a readable kept directory is ok.
+      assertEquals(
+        await probeAgentCredentialMask([], ownUid, "unshare", [
+          { root, keep: own },
+        ]),
+        { ok: true },
+      );
+      await Deno.chmod(own, 0o000);
+      const refused = await probeAgentCredentialMask([], ownUid, "unshare", [
+        { root, keep: own },
+      ]);
+      assertFalse(refused.ok, "an unreadable kept directory must be refused");
+    } finally {
+      await Deno.chmod(own, 0o700).catch(() => {});
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
+    "makeAgentCredentialDir refuses a group/other-writable root and creates a 0700 child of a private one (Issue #5879)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    const bad = await Deno.makeTempDir({ prefix: "agent_cred_root_bad_" });
+    const good = await Deno.makeTempDir({ prefix: "agent_cred_root_good_" });
+    try {
+      await Deno.chmod(bad, 0o777);
+      const err = await makeAgentCredentialDir(bad).then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+      assert(err !== null, "a 0777 root must be refused");
+      assertStringIncludes(err.message, "is not private");
+
+      await Deno.chmod(good, 0o700);
+      const child = await makeAgentCredentialDir(good);
+      assertEquals(
+        child.slice(0, child.lastIndexOf("/")),
+        Deno.realPathSync(good),
+      );
+      assertEquals(Deno.statSync(child).mode! & 0o777, 0o700);
+    } finally {
+      await Deno.remove(bad, { recursive: true });
+      await Deno.remove(good, { recursive: true });
     }
   },
 });

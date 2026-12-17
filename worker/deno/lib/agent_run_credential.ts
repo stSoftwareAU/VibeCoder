@@ -1381,8 +1381,9 @@ export function agentCredentialRoot(): string {
  * {@link agentCredentialRoot}. The root is hardened first and an untrusted root
  * (wrong owner, group/other writable) throws, so the mint fails closed.
  */
-async function makePrivateDir(): Promise<string> {
-  const root = agentCredentialRoot();
+export async function makeAgentCredentialDir(
+  root: string = agentCredentialRoot(),
+): Promise<string> {
   const trust = await hardenStateDir(root, { create: true });
   if (!trust.trusted) {
     throw new Error(
@@ -1483,7 +1484,7 @@ export async function provisionAgentGhCredential(input: {
 
   let dir: string;
   try {
-    dir = await (input.makeDir ?? makePrivateDir)();
+    dir = await (input.makeDir ?? makeAgentCredentialDir)();
   } catch (err) {
     return { kind: "failed", reason: mintFailedReason(repository, err) };
   }
