@@ -1417,7 +1417,7 @@ Deno.test("renderSplitDecisionQuestion - neutralises comment delimiters quoted i
     5800,
     77,
     'lacks "<!-- vibe-evil --> and --> too"',
-    "reused",
+    "same_title",
   );
   assertEquals(question.split("\n")[0], MARKER_77);
   assertEquals(SPLIT_DECISION_MARKER, "vibe-mixed-verification-decision");
@@ -1427,7 +1427,7 @@ Deno.test("renderSplitDecisionQuestion - neutralises comment delimiters quoted i
 });
 
 Deno.test("renderSplitDecisionQuestion - each situation offers exactly its two choices", () => {
-  const reused = renderSplitDecisionQuestion(5800, 77, "lacks x", "reused");
+  const reused = renderSplitDecisionQuestion(5800, 77, "lacks x", "same_title");
   const named = renderSplitDecisionQuestion(5800, 77, "lacks x", "named");
   for (const q of [reused, named]) {
     assertStringIncludes(q, "Choose one:");

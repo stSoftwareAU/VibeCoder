@@ -491,16 +491,16 @@ export const SPLIT_DECISION_MARKER = "vibe-mixed-verification-decision";
  * @param parentNumber - The issue whose criteria would move.
  * @param successorNumber - The evidence successor that falls short.
  * @param gap - What the successor lacks, from {@link reusedSuccessorGap}.
- * @param situation - `reused` for a successor filed for this issue, `named`
+ * @param situation - `same_title` for a successor reused by title, `named`
  *   for one a split body already names.
  */
 export function renderSplitDecisionQuestion(
   parentNumber: number,
   successorNumber: number,
   gap: string,
-  situation: "reused" | "named",
+  situation: "same_title" | "named",
 ): string {
-  const choices = situation === "reused"
+  const choices = situation === "same_title"
     ? [
       `- (a) make #${successorNumber} carry \`Requires deployment of #${parentNumber}\` and every verification criterion of this issue; or`,
       `- (b) close #${successorNumber}, so the next claim files a fresh evidence issue.`,
@@ -678,7 +678,7 @@ export async function runMixedVerificationIntake(
           input.issueNumber,
           filed.number,
           gap,
-          "reused",
+          "same_title",
         );
         await deps.askDecision(question);
         return {
