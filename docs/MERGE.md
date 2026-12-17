@@ -947,6 +947,28 @@ Two changes close that window:
   and a later pass arms it once CI has run. A failed `gh` call is logged with
   the PR number and the PR is not armed in that pass. Any other draft is
   skipped as above.
+- **A draft continuation with a promotion record is retried** (Issue #5996).
+  A body that opens with the draft-continuation marker is still a hold, with
+  one exception: a draft carrying a promotion record
+  (`<!-- vibe-ready-promotion … -->`) written by a fleet author for the PR's
+  live head, left when completion's `gh pr ready` failed. On any worker the
+  sweep re-reads the newest fleet-authored record (an unreadable comment read
+  keeps the draft held), the live head (it must equal the record's head, else
+  stale head and no change), the issue (open, with no fleet-author assignee)
+  and the backoff (`next-after`: 30 minutes doubling per attempt, capped at
+  6 hours). After 6 attempts the record becomes `exhausted`, the sweep stops
+  and the next completion run retries. It then marks the PR ready with a
+  stale-head guard (if the head moved, nothing changes and no attempt counts),
+  waits for ready-for-review CI to start on that head (Issue #4160) and arms
+  through the normal path only then. Success sets the record to `promoted`; a
+  failure updates attempts, cause and `next-after`. A draft with no record (a
+  timed-out, unfinished continuation or an intentionally held rollout draft)
+  stays held, and the `needs-human` skip still applies first. Each attempt
+  logs a `draft_promotion` / `ready_retry` event to `logs/self-heal.jsonl`
+  (reported by `self-heal-summary`); wait, stale-head and exhausted skips log
+  age, cause and next action. Marking ready never approves or merges, review
+  and required checks are unchanged, and a stale draft-state CI run is never
+  re-run (Issues #4160, #5966).
 
 ```mermaid
 sequenceDiagram
@@ -1025,9 +1047,10 @@ Every fleet PR is armed for auto-merge and stays armed (Issue #4291). PRs do
 not merge until they have a review approval and CI is green, and GitHub
 enforces both. No review, finding or label withholds arming or disarms a PR;
 only the routing holds above (a closed milestone route, a retargeted base, a
-retargeted sync PR, an open-children summary PR) and a draft do. The one
-draft the sweep arms is an orphaned fleet draft, which it readies first (Issue #4952;
-see *Drafts are skipped, not failed* above).
+retargeted sync PR, an open-children summary PR) and a draft do. The only
+drafts the sweep arms are an orphaned fleet draft, which it readies first
+(Issue #4952), and a draft continuation with a promotion record for its live
+head (Issue #5996); see *Drafts are skipped, not failed* above.
 When a pre-PR verifier finding or a Standards violation survives its recovery
 turn on an existing PR (Issues #3382, #3796), the completion phase posts the
 findings on that PR and still arms it. A top-level findings comment whose

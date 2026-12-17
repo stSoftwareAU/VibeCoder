@@ -236,6 +236,11 @@ import {
 import type { DegradedShortfall } from "../degraded_delivery.ts";
 import { markDraftReadyAndAwaitCi } from "../draft_continuation_pr.ts";
 import {
+  classifyReadyFailure,
+  type ReadyFailureCause,
+  recordFailedPromotion,
+} from "../ready_promotion_record.ts";
+import {
   assessUnmetCriteria,
   buildUnmetCriteriaGateComment,
   unmetCriteriaReason,
@@ -725,7 +730,12 @@ function reportSummaryRuleBlock(
  *
  * A failed ready fails the run (`readyFailure`) whether the draft state is
  * known or unknown: the pull request may still be a draft, so it is not armed
- * and the next run retries it. An unknown state is not a reason to arm after a
+ * and the next run retries it. Before that failure is returned (so before the
+ * claim is released) a promotion record is written on the PR over REST with the
+ * exact head and the classified error, so the auto-merge sweep can retry the
+ * promotion even though the PR body still carries the draft-continuation hold
+ * marker (Issue #5996). A record that cannot be written is logged as an error
+ * and returned as `recordError`. An unknown state is not a reason to arm after a
  * failed ready. When the ready succeeds, a state that could not be read is
  * treated as a known draft only when the helper's own head read says `isDraft`
  * is true; otherwise auto-merge is armed as it was before. `draftStateKnown` is
@@ -737,10 +747,14 @@ async function readyDraftBeforeArming(
   prNumber: number,
   unknownState: boolean,
   deps: WorkerDeps,
+  issueNumber: number,
+  fleetAuthors: readonly string[],
 ): Promise<{
   ciStarted: boolean;
   readyFailure: boolean;
   draftStateKnown: boolean;
+  cause: ReadyFailureCause;
+  recordError: string | null;
 }> {
   const logger = deps.logger;
   const result = await markDraftReadyAndAwaitCi({
@@ -753,6 +767,8 @@ async function readyDraftBeforeArming(
   const knownDraft = !unknownState || result.draft === true;
   let ciStarted = false;
   let readyFailure = false;
+  let cause: ReadyFailureCause = "other";
+  let recordError: string | null = null;
   if (result.ready) {
     ciStarted = knownDraft ? result.ciStarted : true;
     // A PR that was already ready was not marked ready by this run.
@@ -766,23 +782,68 @@ async function readyDraftBeforeArming(
   } else {
     // A failed ready never arms auto-merge, whatever the draft state.
     readyFailure = true;
+    const classified = classifyReadyFailure(result.error ?? "");
+    cause = classified.cause;
     logger.warn(
       "Could not mark the PR ready; the run fails as interrupted, auto-merge is not armed, and the claim is not released as having raised it ready (Issue #4952)",
-      { repo, prNumber, draftStateKnown: knownDraft },
+      {
+        repo,
+        prNumber,
+        draftStateKnown: knownDraft,
+        cause: classified.cause,
+        causeLine: classified.causeLine,
+      },
     );
+    // Issue #5996: persist the promotion record before the failure returns.
+    const recorded = await recordFailedPromotion({
+      repo,
+      prNumber,
+      head: result.headRefOid,
+      errorText: result.error ?? "",
+      issueNumber,
+      gh: deps.github.runGhCommand,
+      fleetAuthors,
+      now: new Date(),
+    });
+    if (!recorded.ok) {
+      recordError = recorded.error;
+      logger.error(
+        `Could not write the ready promotion record on PR #${prNumber}; only the next run retries it (Issue #5996)`,
+        { repo, prNumber, error: recorded.error },
+      );
+    }
   }
-  return { ciStarted, readyFailure, draftStateKnown: knownDraft };
+  return {
+    ciStarted,
+    readyFailure,
+    draftStateKnown: knownDraft,
+    cause,
+    recordError,
+  };
 }
 
 /** A failed `gh pr ready` (Issue #4952): the PR may still be a draft. */
 interface StillDraft {
   draftStateKnown: boolean;
+  /** Classified `gh pr ready` failure (Issue #5996). */
+  cause: ReadyFailureCause;
+  /** Why the promotion record could not be written, else null (Issue #5996). */
+  recordError: string | null;
+}
+
+/** A one-line, short, backtick-free rendering of an error for a reason. */
+function shortError(text: string): string {
+  const flat = text.replace(/`/g, "").replace(/\s+/g, " ").trim();
+  return flat.length > 120 ? `${flat.slice(0, 117)}...` : flat;
 }
 
 /**
  * The run fails when `gh pr ready` failed, whether or not the draft state was
  * known (Issue #4952). The reason says "is still a draft" for a known draft
- * and "may still be a draft" for an unknown state, which is unproven.
+ * and "may still be a draft" for an unknown state, which is unproven. The
+ * promotion record was written before this failure returns, so the reason says
+ * the auto-merge sweep can retry it; when the record could not be written the
+ * reason says only the next run retries it (Issue #5996).
  */
 function stillDraftFailure(
   prNumber: number,
@@ -793,11 +854,16 @@ function stillDraftFailure(
   const draftClaim = stillDraft.draftStateKnown
     ? "is still a draft"
     : "may still be a draft";
+  const recovery = stillDraft.recordError === null
+    ? "a promotion record on the PR lets the auto-merge sweep retry it, and the next run retries it"
+    : `the promotion record could not be written (${
+      shortError(stillDraft.recordError)
+    }), so only the next run retries it`;
   return {
     category: "interrupted",
     status: "failure",
     reason:
-      `Run interrupted before the pull request was ready — PR #${prNumber} ${draftClaim} because \`gh pr ready\` failed; the next run retries it (Issue #4952)`,
+      `Run interrupted before the pull request was ready — PR #${prNumber} ${draftClaim} because \`gh pr ready\` failed (${stillDraft.cause}); ${recovery} (Issues #4952, #5996)`,
   };
 }
 
@@ -846,8 +912,10 @@ async function postCompletionAdvisory(
       `${
         stillDraft.draftStateKnown ? "is still a draft" : "may still be a draft"
       } ` +
-      "because `gh pr ready` failed: auto-merge is not armed, and the next run " +
-      "retries marking it ready."
+      "because `gh pr ready` failed: auto-merge is not armed. " +
+      (stillDraft.recordError === null
+        ? "The auto-merge sweep retries marking it ready from the promotion record on the PR, and the next run retries it too."
+        : "The promotion record could not be written, so only the next run retries marking it ready.")
     : "They did not block this pull request, and auto-merge stays armed.";
   const intro = `${opening} ${outcome}`;
   const body = [
@@ -973,7 +1041,10 @@ async function postFindingsComment(
  * Issue #4952: a draft PR is marked ready. When `gh pr ready` fails the PR may
  * still be a draft, so the run returns a `failure` (category `interrupted`)
  * naming the PR instead of `continue`, the claim is not released as having
- * raised it ready, auto-merge is not armed, and the next run retries it. This
+ * raised it ready, auto-merge is not armed, and the next run retries it. A
+ * promotion record (PR comment, REST) with the exact head and classified error
+ * is written before that failure returns, so the auto-merge sweep can retry the
+ * promotion too (Issue #5996). This
  * holds whether or not the draft state could be read: a PR whose draft state
  * cannot be read after one retry is still marked ready, and a failed ready
  * fails the run the same way.
@@ -1087,10 +1158,16 @@ export async function recoverAndFinaliseExistingPr(
           prNumber,
           unknownState,
           deps,
+          issueNumber,
+          fleetAuthorsFor(ctx),
         );
         ciStarted = ready.ciStarted;
         readyFailure = ready.readyFailure
-          ? { draftStateKnown: ready.draftStateKnown }
+          ? {
+            draftStateKnown: ready.draftStateKnown,
+            cause: ready.cause,
+            recordError: ready.recordError,
+          }
           : null;
       }
       const reviewRecord = state.preprReviewFindings ?? [];
@@ -3726,8 +3803,9 @@ async function completionBody(
     // draft flag is read over the quota-exempt REST endpoint. A REST-confirmed
     // draft is a known draft, and a flag that cannot be read is an unknown
     // state; in both cases a ready that cannot run fails the run (the next run
-    // retries it) rather than releasing the claim as raised. A REST-confirmed
-    // ready PR is left alone.
+    // retries it) rather than releasing the claim as raised. The promotion
+    // record is written before that failure returns (Issue #5996). A
+    // REST-confirmed ready PR is left alone.
     // A PR that `gh pr create` opened is not a draft, so it is not checked.
     if (prNumber > 0 && clearedDuringCreate) {
       const draft = await readPrDraftViaRest(
@@ -3741,10 +3819,16 @@ async function completionBody(
           prNumber,
           draft === null,
           deps,
+          ctx.issueNumber,
+          fleetAuthorsFor(ctx),
         );
         ciStarted = ready.ciStarted;
         readyFailure = ready.readyFailure
-          ? { draftStateKnown: ready.draftStateKnown }
+          ? {
+            draftStateKnown: ready.draftStateKnown,
+            cause: ready.cause,
+            recordError: ready.recordError,
+          }
           : null;
       }
     }
