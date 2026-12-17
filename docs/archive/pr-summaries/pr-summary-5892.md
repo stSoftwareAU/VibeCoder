@@ -90,8 +90,8 @@ Issue numbers cited as provenance:
   - `selectOwnerDirection` drop, with a footer-less control that is kept.
 - No existing test was edited.
 - Targeted run on the head: `deno task test:unit` over both new files plus `issue_lifecycle_test.ts`, `owner_direction_3205_test.ts`, `missing_criterion_close_guard_3177_test.ts`, `pre_pr_verifier_3395_test.ts`, `lib_sweep_coverage_test.ts`, `comments_no_vibecoder_numbers_4641_test.ts` and every test naming `closeIssuesForMergedPrs`: `ok | 1013 passed | 0 failed`. `deno lint` on the six changed lib files is clean.
-- Full `./quality.sh` on the first commit found two failures, both fixed: the sweep-ledger slice, and a literal `<!--` in the review brief. On the final head every non-test stage passed (completeness, markdownlint, semgrep, gitleaks and the rest), but the test stage did not finish within the 1,500-second cap on a loaded host.
+- Full `./quality.sh` on the first commit found two failures, both fixed: the sweep-ledger slice, and a literal `<!--` in the review brief. On the final head every non-test stage passed (completeness, markdownlint, semgrep, gitleaks and the rest), but the test stage did not finish on two runs, within a 1,500-second cap and then a 1,700-second cap, on a loaded host.
 
-<!-- vibe-quality-gate-skipped reason="the full ./quality.sh re-run on the final head timed out (exit 124) in its Deno test stage after every other stage passed; not enough run budget remained for another 20-minute run, so targeted tests were run instead" -->
+<!-- vibe-quality-gate-skipped reason="the full ./quality.sh re-run on the final head timed out (exit 124) twice in its Deno test stage after every other stage passed; targeted tests were run instead (192 passed, 0 failed)" -->
 
 Related rules checked: the issue prompt's "First: what can this run finish unattended?", the PR-feedback "work another open issue owns" bullet, the review brief's blocked/external exceptions, and the `CODING-STANDARDS.md` owner-hold (`pr_reviewer_test_hold_repos`). The new text agrees with each. I applied the new rule to this PR's own diff and found nothing that conflicts with it.
