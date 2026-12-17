@@ -25,9 +25,9 @@ App-mode runs on Linux where user namespaces are allowed.
   `environ` case attempts the read (procfs reports `st_size=0` for that file, so
   a size test would always say masked); a separate control test shows the same
   check reports `readable` for an unmasked process with a synthetic environment
-  (`worker/deno/tests/agent_run_credential_spawn_5879_test.ts::the environ read check reports readable for an unmasked process with a synthetic environment, and masked for a path that cannot be opened (Issue #5879)`). With the
-  `credentialGhDir` wiring in `claude_runner.ts` removed it fails on `SOURCE`;
-  with it, it passes.
+  (`worker/deno/tests/agent_run_credential_spawn_5879_test.ts::the environ read check reports readable for an unmasked process with a synthetic environment, and masked for a path that cannot be opened (Issue #5879)`).
+  With the `credentialGhDir` wiring in `claude_runner.ts` removed it fails on
+  `SOURCE`; with it, it passes.
 - **Other runs' tokens.** Each run's token directory is now created inside one
   per-account private root, `vibe-agent-creds-uid<N>` in the system temp
   directory (`makeAgentCredentialDir`). On base each run's directory sat loose
@@ -271,9 +271,8 @@ sequenceDiagram
   assertions; they now pass `agentCredentialRoot` inside their own temp
   directory, which base ignores.
 - The broad-credential and `/proc` spawn test named under Evidence, the environ
-  read-check control test named there, and an
-  `agentCredentialMaskPaths` case placing `credentialGhDir` after the staged
-  config.
+  read-check control test named there, and an `agentCredentialMaskPaths` case
+  placing `credentialGhDir` after the staged config.
 - `worker/deno/tests/credential_isolation_5849_test.ts`: the direct provisioning
   call passes `makeDir` with its own root; expectations unchanged.
 - On the final head: the two files above plus
@@ -282,8 +281,8 @@ sequenceDiagram
   `containment_docs_test.ts` and `threat_model_docs_test.ts`: 97 passed, 0
   failed, no namespace test reported a skip (on `0cf9e5858`; after the environ
   read-check change, `agent_run_credential_spawn_5879_test.ts` alone: 14 passed,
-  0 failed); `deno lint`,
-  `deno check` and `deno fmt --check` clean on the changed files.
+  0 failed); `deno lint`, `deno check` and `deno fmt --check` clean on the
+  changed files.
 - Read-only live check
   (`gh api repos/stSoftwareAU/VibeCoder/rules/branches/main`): this repository's
   default branch carries two rulesets with a `pull_request` rule. Bypass actors
