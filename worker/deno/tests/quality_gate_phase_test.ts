@@ -1553,6 +1553,33 @@ Deno.test("gitSafeDirectoryEnv - a plain absolute path trusts only that checkout
   }
 });
 
+Deno.test("gitSafeDirectoryEnv - extra entries follow the root entry, indexed in order (Issue #5994)", async () => {
+  const checkout = await Deno.makeTempDir({ prefix: "vibe-5994-extra-" });
+  try {
+    await Deno.mkdir(`${checkout}/.git`);
+    assertEquals(
+      gitSafeDirectoryEnv(checkout, [
+        ["url.file:///m.git.insteadOf", "https://github.com/o/r"],
+      ]),
+      {
+        GIT_CONFIG_COUNT: "2",
+        GIT_CONFIG_KEY_0: "safe.directory",
+        GIT_CONFIG_VALUE_0: checkout,
+        GIT_CONFIG_KEY_1: "url.file:///m.git.insteadOf",
+        GIT_CONFIG_VALUE_1: "https://github.com/o/r",
+      },
+    );
+    assertEquals(gitSafeDirectoryEnv("relative/checkout", [["a", "b"]]), {
+      GIT_CONFIG_COUNT: "1",
+      GIT_CONFIG_KEY_0: "a",
+      GIT_CONFIG_VALUE_0: "b",
+    });
+    assertEquals(gitSafeDirectoryEnv("relative/checkout", []), {});
+  } finally {
+    await Deno.remove(checkout, { recursive: true });
+  }
+});
+
 Deno.test("gitSafeDirectoryEnv - a nested project dir trusts the worktree root (Issue #4927)", async () => {
   const root = await Deno.makeTempDir({ prefix: "vibe-4927-root-" });
   try {

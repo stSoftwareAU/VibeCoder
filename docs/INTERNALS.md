@@ -5395,6 +5395,25 @@ decided, and why, is recorded on the merge commit and reported with the outcome
 a resolution the worker made and verified is a report, never a `needs-human`
 issue. A clean merge is pushed without ceremony and raises nothing.
 
+The resolution gate's and the Issue #974 type check's cargo commands run with no
+GitHub credential, so cargo could not fetch a private git dependency that the
+lock pins at a revision the cache lacked (`could not read Username for
+'https://github.com'`), and every resolution was refused (Issue #5994). Before
+a cargo command, `runRepositoryCommand` calls
+[`prepareCargoGitMirrors`](../worker/deno/lib/cargo_git_dependency_mirror.ts).
+For each `git+https://github.com/<owner>/<repo>…#<rev>` source in a cargo
+project's `Cargo.lock` whose owner is the checkout's `origin` owner, the worker
+fetches any locked revision its mirror lacks, with its own git, into a bare
+mirror under `.git/vibe/cargo-git-mirrors/<owner>/`. The cargo command gets
+`GIT_CONFIG_*` entries that rewrite the dependency URL to the mirror
+(`url.file://<mirror>.insteadOf`) and trust it (`safe.directory`), plus
+`CARGO_NET_GIT_FETCH_WITH_CLI=true`. No token reaches the repository's code,
+and the mirror's refs are only revisions the worker fetched. A revision the
+worker cannot fetch gets no mirror entry, so cargo fails as before. When the
+command then exits non-zero, a note naming the URL, the revision and the first
+line of git's error (credentials redacted) is appended to its stderr. The
+worker fetches no git dependency of another owner.
+
 **A gate refusal that cannot change must conclude** (Issue #2388,
 [milestone_gate_wedge.ts](../worker/deno/lib/milestone_gate_wedge.ts)). The
 `not-charged` verdict is right — the conflict is not answerable for a gate that
