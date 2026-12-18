@@ -825,8 +825,8 @@ The committed file must yield no finding from the file-scoped Actions checks in
   shape.
 - `semgrep-token-config` — no `semgrep ci --config` step has
   `SEMGREP_APP_TOKEN` in scope (`semgrep ci` rejects the pair).
-- `node-runtime-pins` — every `actions/setup-node` step sets `node-version` to
-  an exact Node release at or above its line's patched floor in
+- `node-runtime-pins` — every `actions/setup-node` step pins an exact Node
+  release at or above its line's patched floor in
   `worker/deno/lib/node_runtime_policy.ts`; a floating alias (`lts/*`, `26.x`, a
   bare major) or an unsupported line is a finding; a `node-version-file` is
   reported as unverifiable, as the file-scoped check cannot read the file (this
