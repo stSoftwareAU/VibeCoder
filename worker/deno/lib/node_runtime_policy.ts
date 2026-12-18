@@ -11,8 +11,9 @@
  *     https://nodejs.org/en/blog/vulnerability/december-2026-security-releases
  *
  * 26.15.1 is the advisory's named fixed version, so the release-age window
- * (SECURITY.md, Issue #5878) does not hold it back; it is also more than a
- * day old. Supported release lines are 22, 24 and 26; odd lines and anything
+ * (SECURITY.md, Issue #5878) does not hold it back; it was published
+ * 2026-12-17T15:17Z, so it also clears the one-day window from
+ * 2026-12-18T15:17Z. Supported release lines are 22, 24 and 26; odd lines and anything
  * below 22 are unsupported.
  *
  * Australian English throughout (behaviour, organisation, authorised).

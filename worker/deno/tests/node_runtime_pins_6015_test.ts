@@ -258,37 +258,143 @@ Deno.test("node-runtime-pins - hostile whitespace cannot cause backtracking", ()
     setupNode(`        with:\n          node-version: "${matrixLike}"\n`),
   );
   assertEquals(flagged(g).length, 1);
+  assertEquals(
+    assessNodeVersion("26." + "1".repeat(50_000) + "x").kind,
+    "floating",
+  );
+  assertEquals(assessNodeVersion("v" + "9".repeat(50_000)).kind, "floating");
 });
+
+const ASSERT_RUN = 'test "$(node --version)" = "v26.15.1"';
+
+/** Describes each setup-node step lacking the pin or the runtime assert. */
+function setupNodeStepsLackingRuntimeAssert(yamlText: string): string[] {
+  const parsed = parseYaml(yamlText) as {
+    jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
+  };
+  const problems: string[] = [];
+  for (const [jobName, job] of Object.entries(parsed.jobs)) {
+    job.steps.forEach((step, i) => {
+      if (!String(step.uses ?? "").startsWith("actions/setup-node@")) return;
+      const version = (step.with as Record<string, unknown> | undefined)
+        ?.["node-version"];
+      if (version !== "26.15.1") {
+        problems.push(
+          `${jobName} step ${i}: node-version is ${JSON.stringify(version)}`,
+        );
+      }
+      if (job.steps[i + 1]?.run !== ASSERT_RUN) {
+        problems.push(`${jobName} step ${i}: next step is not the assert`);
+      }
+    });
+  }
+  return problems;
+}
 
 Deno.test("rendered templates pin the patched Node and assert the runtime", () => {
   let examined = 0;
   for (const spec of WORKFLOW_SPECS) {
     if (!spec.template.includes("actions/setup-node")) continue;
     assert(!spec.template.includes("lts/*"), `${spec.id} still uses lts/*`);
-    const parsed = parseYaml(spec.template) as {
-      jobs: Record<string, { steps: Array<Record<string, unknown>> }>;
-    };
-    for (const job of Object.values(parsed.jobs)) {
-      job.steps.forEach((step, i) => {
-        if (!String(step.uses ?? "").startsWith("actions/setup-node@")) return;
-        examined++;
-        assertEquals(
-          (step.with as Record<string, unknown>)["node-version"],
-          "26.15.1",
-        );
-        assertEquals(
-          job.steps[i + 1]?.run,
-          'test "$(node --version)" = "v26.15.1"',
-        );
-      });
-    }
+    examined += (spec.template.match(/uses: actions\/setup-node@/g) ?? [])
+      .length;
+    assertEquals(
+      setupNodeStepsLackingRuntimeAssert(spec.template),
+      [],
+      spec.id,
+    );
     const file: WorkflowFile = {
       path: `.github/workflows/${spec.suggestedFilename}`,
       rawText: spec.template,
-      parsed,
+      parsed: parseYaml(spec.template),
       kind: "workflow",
     };
     assertEquals(flagged(file), [], spec.id);
   }
   assertEquals(examined, 4);
+});
+
+function runtimeYaml(after: string): string {
+  return `name: Node
+on: push
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@${SHA} # v6.0.0
+        with:
+          node-version: 26.15.1
+${after}`;
+}
+
+Deno.test("runtime-assert validator rejects a setup-node step without the assert", () => {
+  assertEquals(
+    setupNodeStepsLackingRuntimeAssert(runtimeYaml("      - run: npm ci\n"))
+      .length,
+    1,
+  );
+});
+
+Deno.test("runtime-assert validator accepts a step followed by the assert", () => {
+  assertEquals(
+    setupNodeStepsLackingRuntimeAssert(
+      runtimeYaml(`      - run: ${ASSERT_RUN}\n      - run: npm ci\n`),
+    ),
+    [],
+  );
+});
+
+Deno.test("runtime-assert validator rejects an assert naming a different version", () => {
+  assertEquals(
+    setupNodeStepsLackingRuntimeAssert(
+      runtimeYaml(
+        '      - run: test "$(node --version)" = "v26.15.0"\n',
+      ),
+    ).length,
+    1,
+  );
+});
+
+function matrixWorkflow(matrixBlock: string): WorkflowFile {
+  return workflow(
+    setupNode("        with:\n          node-version: ${{ matrix.node }}\n"),
+    `    strategy:\n      matrix:\n${matrixBlock}`,
+  );
+}
+
+Deno.test("node-runtime-pins - flags a floating value added by matrix include", () => {
+  const bad = matrixWorkflow(
+    '        node: ["26.15.1"]\n        include:\n          - node: "lts/*"\n',
+  );
+  assertEquals(flagged(bad).length, 1);
+  assertStringIncludes(text(bad), "`lts/*` is a floating alias");
+  const good = matrixWorkflow(
+    '        node: ["26.15.1"]\n        include:\n          - node: "24.24.0"\n',
+  );
+  assertEquals(flagged(good), []);
+});
+
+Deno.test("node-runtime-pins - flags an empty matrix list", () => {
+  const f = matrixWorkflow("        node: []\n");
+  assertEquals(flagged(f).length, 1);
+  assertStringIncludes(text(f), "supplies no versions");
+});
+
+Deno.test("node-runtime-pins - flags unsupported and older 26.x pins in a workflow", () => {
+  const pinned = (v: string) =>
+    workflow(setupNode(`        with:\n          node-version: "${v}"\n`));
+  const t25 = text(pinned("25.9.0"));
+  assertStringIncludes(t25, "line 25 is not a supported release line");
+  assertStringIncludes(
+    text(pinned("20.19.0")),
+    "line 20 is not a supported release line",
+  );
+  assertStringIncludes(
+    text(pinned("27.0.0")),
+    "line 27 is not a supported release line",
+  );
+  for (const v of ["26.14.0", "26.0.0"]) {
+    assertStringIncludes(text(pinned(v)), "patched floor 26.15.1");
+  }
+  assertEquals(flagged(pinned("26.16.0")), []);
 });

@@ -136,16 +136,48 @@ function problemsForStep(step: Mapping, job: Mapping | null): string[] {
     const strategy = job !== null && isRecord(job["strategy"])
       ? job["strategy"]
       : {};
-    const values = isRecord(strategy["matrix"])
-      ? strategy["matrix"][key]
-      : null;
-    if (
-      !Array.isArray(values) ||
-      !values.every((v) => ["string", "number"].includes(typeof v))
-    ) {
+    const ref = raw.trim();
+    const matrixValue = strategy["matrix"];
+    if (!isRecord(matrixValue)) {
       return [
-        `\`${raw.trim()}\` is unverifiable: \`matrix.${key}\` is not a ` +
-        "plain list of versions",
+        `\`${ref}\` is unverifiable: \`strategy.matrix\` is not a plain ` +
+        "mapping (for example a computed expression)",
+      ];
+    }
+    const isVersion = (v: unknown) =>
+      typeof v === "string" || typeof v === "number";
+    const values: unknown[] = [];
+    if (key in matrixValue) {
+      const list = matrixValue[key];
+      if (!Array.isArray(list) || !list.every(isVersion)) {
+        return [
+          `\`${ref}\` is unverifiable: \`matrix.${key}\` is not a plain ` +
+          "list of versions",
+        ];
+      }
+      values.push(...list);
+    }
+    if ("include" in matrixValue) {
+      const include = matrixValue["include"];
+      if (!Array.isArray(include)) {
+        return [
+          `\`${ref}\` is unverifiable: \`matrix.include\` is not a list`,
+        ];
+      }
+      for (const entry of include) {
+        if (!isRecord(entry) || !(key in entry)) continue;
+        if (!isVersion(entry[key])) {
+          return [
+            `\`${ref}\` is unverifiable: a \`matrix.include\` entry's ` +
+            `\`${key}\` is not a plain version`,
+          ];
+        }
+        values.push(entry[key]);
+      }
+    }
+    if (values.length === 0) {
+      return [
+        `\`${ref}\` is unverifiable: \`matrix.${key}\` supplies no versions`,
       ];
     }
     return values.flatMap((v) => problemsForValue(String(v)));

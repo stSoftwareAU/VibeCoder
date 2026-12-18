@@ -509,8 +509,10 @@ Claude:
   `BP-NODE-RUNTIME-<workflow-basename>-UNPARSEABLE` — the native Node-runtime pin
   pre-filer (Issue #6015): an `actions/setup-node` step whose `node-version` is
   a floating alias, an unsupported line, a release below its line's patched
-  floor, a `${{ }}` expression other than a literal matrix list, a
-  `node-version-file` or absent. `<job>` is `runs` for a composite action; the
+  floor, an unverifiable value or absent. A `${{ matrix.<key> }}` reference is
+  resolved to the matrix's literal values (including `include:` entries) and
+  each value is checked; any other expression, a matrix it cannot read or a
+  `node-version-file` is reported as unverifiable. `<job>` is `runs` for a composite action; the
   `UNPARSEABLE` id covers a file that mentions `setup-node` but did not parse.
   `severity:high`. Reported by
   [`node_runtime_pin_scanner.ts`](../worker/deno/lib/node_runtime_pin_scanner.ts),
