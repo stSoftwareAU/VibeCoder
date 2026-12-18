@@ -40,7 +40,9 @@
  *   logged and reported, and the sweep re-reads on its next pass;
  *   changes-requested and needs-human count none).
  *   A marker body with no record stays held, so an intentional hold (e.g. a
- *   security rollout draft) is never published. `markDraftReadyAndAwaitCi`
+ *   security rollout draft) is never published; it is logged and reported as
+ *   a `held_no_record` event with its age (from the PR's `createdAt`), reason
+ *   and resume condition. `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
  *   The PR body, including `Part of #N`, is never rewritten;
  * - the issue is OPEN and no assignee is a fleet author (case-insensitive).
@@ -153,6 +155,7 @@ export async function readyOrphanedDraftPr(
       isDraft?: unknown;
       headRefName?: unknown;
       headRefOid?: unknown;
+      createdAt?: unknown;
     };
     try {
       view = JSON.parse(
@@ -163,7 +166,7 @@ export async function readyOrphanedDraftPr(
           "--repo",
           repo,
           "--json",
-          "body,isDraft,headRefName,headRefOid",
+          "body,isDraft,headRefName,headRefOid,createdAt",
         ]),
       ) as typeof view;
     } catch (err) {
@@ -209,12 +212,40 @@ export async function readyOrphanedDraftPr(
         // (e.g. a security rollout), so its cause is not assumed.
         const partOf = extractPartOfIssueNumbers(view.body)[0];
         const partOfNote = partOf === undefined ? "" : ` (Part of #${partOf})`;
+        const nextAction = "a completion run of its issue records a ready " +
+          "promotion for its head";
+        // An absent or unparseable `createdAt` is an unknown age, never 0,
+        // so a stranded draft is not reported as brand new.
+        const createdAt = typeof view.createdAt === "string" &&
+            !Number.isNaN(Date.parse(view.createdAt))
+          ? view.createdAt
+          : null;
+        const heldAge = createdAt === null
+          ? null
+          : Number(ageHours(createdAt, now()));
         info(
           `PR #${prNumber} stays held${partOfNote}: its body opens with the ` +
             "draft-continuation marker and it has no fleet-authored ready " +
-            "promotion record; resume condition: a completion run of its " +
-            "issue records a ready promotion for its head (Issue #5996)",
+            `promotion record (age ${heldAge ?? "unknown"}h); resume ` +
+            `condition: ${nextAction} (Issue #5996)`,
         );
+        // Surface the stranded hold in fleet telemetry with its age, reason
+        // and next action, so a record-less hold is visible, not only logged.
+        await emitEvent({
+          module: "draft_promotion",
+          action: "held_no_record",
+          reason: `PR #${prNumber} held: draft-continuation marker with no ` +
+            "ready promotion record",
+          result: "skipped",
+          details: {
+            repo,
+            prNumber,
+            partOf: partOf ?? null,
+            createdAt,
+            ageHours: heldAge,
+            nextAction,
+          },
+        });
         return false;
       }
       const liveHead = typeof view.headRefOid === "string"

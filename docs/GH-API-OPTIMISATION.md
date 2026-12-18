@@ -222,7 +222,8 @@ the PR and its issue live on each pass that meets a draft, and does not use
 this cache. A draft whose body opens with the draft-continuation marker costs
 one REST comments read per sweep pass
 (`gh api --paginate repos/<repo>/issues/<n>/comments`) to find a promotion
-record; record writes are REST POST/PATCH, exempt from the GraphQL latch
+record (its age comes from `createdAt`, added to the existing PR view, so
+no extra call); record writes are REST POST/PATCH, exempt from the GraphQL latch
 (Issue #5996). A draft whose record is due (and whose issue is open and
 unclaimed) also costs one `gh pr view --json reviewDecision,labels` read
 (GraphQL) on each such pass. While the decision is `CHANGES_REQUESTED`, or the

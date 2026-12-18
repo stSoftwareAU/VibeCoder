@@ -987,9 +987,12 @@ Two changes close that window:
   stays held, and the `needs-human` skip still applies first. Each pass logs it
   as held, naming its `Part of #N` (when the body has one), stating that its
   body opens with the draft-continuation marker and has no fleet-authored
-  promotion record, and its resume condition: a completion run of its issue
-  records a ready promotion for its head. Each attempt logs a `draft_promotion`
-  / `ready_retry` event to `logs/self-heal.jsonl` (reported by
+  promotion record, its age (hours since the PR's `createdAt`, read in the same
+  `gh pr view` call), and its resume condition: a completion run of its issue
+  records a ready promotion for its head. It also logs a `draft_promotion` /
+  `held_no_record` event (result `skipped`) carrying that age, the `Part of`
+  issue and the resume condition as its next action. Each attempt logs a
+  `draft_promotion` / `ready_retry` event to `logs/self-heal.jsonl` (reported by
   `self-heal-summary`). A stranded stale-head or exhausted record logs the same
   event on every pass, and a waiting record logs its age, cause and next action.
   Marking ready never approves or merges, review and required checks are

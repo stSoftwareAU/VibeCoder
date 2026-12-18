@@ -50,6 +50,7 @@ function makeStore() {
       body: BODY,
       headRefName: "issue-8409-some-slug",
       headRefOid: SHA_A,
+      createdAt: "2026-12-16T00:00:00.000Z",
     },
     issue: { state: "OPEN", assignees: [] as { login: string }[] },
     comments: [] as Comment[],
@@ -340,6 +341,53 @@ Deno.test("#5996 - intentional hold with no record is never readied or commented
   assertStringIncludes(held, "held");
   assertStringIncludes(held, "Part of #8409");
   assertStringIncludes(held, "resume condition");
+});
+
+Deno.test("#5996 - a record-less hold is reported in telemetry with its age, reason and next action", async () => {
+  const s = makeStore();
+  s.pr.headRefName = "issue-7464-security-rollout";
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertEquals(s.comments, []);
+  assertEquals(events.length, 1);
+  const e = events[0]!;
+  assertEquals(e.module, "draft_promotion");
+  assertEquals(e.action, "held_no_record");
+  assertEquals(e.result, "skipped");
+  assertStringIncludes(String(e.reason), "no ready promotion record");
+  const d = e.details as Record<string, unknown>;
+  assertEquals(d.repo, REPO);
+  assertEquals(d.prNumber, PR);
+  assertEquals(d.partOf, 8409);
+  // createdAt 2026-12-16T00:00Z, now 2026-12-17T00:31Z: 24.5 hours old.
+  assertEquals(d.ageHours, 24.5);
+  assertStringIncludes(String(d.nextAction), "completion run");
+  assertStringIncludes(logs.join("\n"), "age 24.5h");
+});
+
+Deno.test("#5996 - a record-less hold without createdAt reports an unknown age", async () => {
+  const s = makeStore();
+  delete (s.pr as { createdAt?: string }).createdAt;
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assertEquals((events[0]!.details as Record<string, unknown>).ageHours, null);
+  assertStringIncludes(logs.join("\n"), "age unknownh");
+});
+
+Deno.test("#5996 - a record-less hold with an unparseable createdAt reports an unknown age, not 0", async () => {
+  const s = makeStore();
+  s.pr.createdAt = "not-a-date";
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.ageHours, null);
+  assertEquals(d.createdAt, null);
+  assertStringIncludes(logs.join("\n"), "age unknownh");
 });
 
 Deno.test("#5996 - a marker hold with no Part of line is reported without one and stays a draft", async () => {
@@ -668,6 +716,53 @@ Deno.test("#5996 - sweep arms a recorded draft only after it was readied and CI 
   await sweepOver(s);
   assertEquals(s.autoMerge, [{ head: SHA_A, isDraft: false, freshCiRuns: 1 }]);
   assertEquals(latest(s)?.status, "promoted");
+});
+
+Deno.test("#5996 - sweep arms without bypassing required checks or rerunning the stale draft run", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  // The draft-state run on the head is red, as a stale draft gate would be.
+  s.checkRuns[SHA_A] = [{ id: 1, conclusion: "failure" }];
+  await sweepOver(s);
+  assertEquals(
+    s.autoMerge.map((a) => [a.head, a.isDraft]),
+    [[SHA_A, false]],
+  );
+  const merges = s.calls.filter((c) => c[0] === "pr" && c[1] === "merge");
+  assertEquals(merges.length, 1);
+  // Arming is GitHub auto-merge, which still waits for the required checks:
+  // no admin override and no immediate merge.
+  assert(merges[0]!.includes("--auto"));
+  assert(!merges[0]!.includes("--admin"));
+  // The stale draft-state run is never re-run or repaired: CI comes only from
+  // the fresh ready-for-review run on the same head.
+  assertEquals(
+    s.calls.filter((c) =>
+      c[0] === "run" || c.join(" ").includes("rerun") ||
+      c.join(" ").includes("rerequest")
+    ),
+    [],
+  );
+  assertEquals(
+    s.checkRuns[SHA_A]!.map((r) => r.conclusion),
+    ["failure", null],
+  );
+});
+
+Deno.test("#5996 - a stale red draft-state run is not fresh CI, so the sweep does not arm", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.checkRuns[SHA_A] = [{ id: 1, conclusion: "failure" }];
+  s.ciDelayReads = Infinity;
+  await sweepOver(s);
+  // Readied, but no ready-for-review run registered: the pre-existing red
+  // draft-state run never counts as the fresh CI arming waits for.
+  assertEquals(s.pr.isDraft, false);
+  assertEquals(s.autoMerge, []);
+  assertEquals(
+    s.calls.filter((c) => c[0] === "run" || c.join(" ").includes("rerun")),
+    [],
+  );
 });
 
 Deno.test("#5996 - sweep arms once delayed ready-for-review CI registers", async () => {
