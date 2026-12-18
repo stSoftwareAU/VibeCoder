@@ -27,7 +27,10 @@ export const READY_PROMOTION_MARKER_PREFIX = "<!-- vibe-ready-promotion ";
 /** Failed ready attempts after which the sweep stops retrying. */
 export const MAX_PROMOTION_ATTEMPTS = 6;
 
-/** Coarse classification of why `gh pr ready` failed. */
+/**
+ * Coarse classification of why a ready attempt failed (`gh pr ready`, or the
+ * review-decision read before it).
+ */
 export type ReadyFailureCause = "rate-limit" | "auth" | "network" | "other";
 
 /** Lifecycle state of a promotion record. */
@@ -56,7 +59,8 @@ const MAX_DELAY_MS = 6 * 60 * 60 * 1000;
 const CAUSE_LINE_MAX = 200;
 
 /**
- * Classifies a `gh pr ready` error and extracts one safe line naming the cause.
+ * Classifies a ready-attempt error (`gh pr ready` or the review-decision read
+ * before it) and extracts one safe line naming the cause.
  *
  * The cause line is redacted, stripped of backticks and angle brackets (so no
  * HTML comment can form), whitespace-collapsed and capped, because it is

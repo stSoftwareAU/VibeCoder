@@ -33,9 +33,12 @@
  *   head, the backoff time has passed, the attempts are below the bound, and
  *   the PR's review decision does not request changes and it carries no live
  *   `needs-human` label (Issue #5996; a read that fails or lacks the
- *   `reviewDecision` or `labels` field stays held and counts a failed,
- *   bounded attempt, so a permanently unreadable review cannot hold the draft
- *   forever; changes-requested and needs-human count none).
+ *   `reviewDecision` or `labels` field stays held and counts a failed
+ *   attempt when the record write succeeds, so its retries are bounded by the
+ *   backoff and attempt limit (once exhausted the draft waits for the next
+ *   completion run); if the record write fails, no attempt is counted, it is
+ *   logged and reported, and the sweep re-reads on its next pass;
+ *   changes-requested and needs-human count none).
  *   A marker body with no record stays held, so an intentional hold (e.g. a
  *   security rollout draft) is never published. `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
@@ -128,10 +131,12 @@ function ageHours(since: string, now: Date): string {
  * review decision is re-read: `CHANGES_REQUESTED` keeps it a draft and counts
  * no attempt (as does a live `needs-human` label, which a person resolves).
  * A read that fails, or has no string `reviewDecision` or no `labels` array,
- * fails closed and counts a failed attempt (backoff and the attempt bound
- * apply), so it cannot hold the draft forever. `APPROVED`, `REVIEW_REQUIRED`
- * and `""` proceed, because GitHub still enforces review and required checks at
- * merge.
+ * fails closed and counts a failed attempt when the record write succeeds, so
+ * its retries are bounded by the backoff and attempt limit (once exhausted the
+ * draft waits for the next completion run). If the record write fails, no
+ * attempt is counted, it is logged and reported, and the sweep re-reads on its
+ * next pass. `APPROVED`, `REVIEW_REQUIRED` and `""` proceed, because GitHub
+ * still enforces review and required checks at merge.
  */
 export async function readyOrphanedDraftPr(
   args: ReadyOrphanedDraftArgs,

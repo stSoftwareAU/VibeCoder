@@ -962,13 +962,20 @@ Two changes close that window:
   pass, whose reason says the review requests changes and whose next action is
   to address them. An unreadable decision (a failed read, or a response without
   a string `reviewDecision` or without a `labels` array) also keeps the draft
-  held, but counts as a failed ready attempt through the same failure path: the
-  attempts go up, `next-after` backs off (30 minutes doubling, capped at 6
-  hours), the cause is classified from the read's error, and after 6 attempts
-  the record becomes `exhausted` and the sweep stops (the next completion run
-  retries). The record comment names the failed step as "the review-decision
-  read before `gh pr ready`". The event keeps its reason (the review decision is
-  unreadable) and its next action is the retry time, or that the sweep stopped.
+  held, but counts as a failed ready attempt through the same failure path, once
+  the record write succeeds: the attempts go up, `next-after` backs off (30
+  minutes doubling, capped at 6 hours), the cause is classified from the read's
+  error text (for a malformed response, from a worker-written text, so `other`),
+  and after 6 attempts the record becomes `exhausted` and the sweep stops (the
+  next completion run retries). The write first re-reads the PR's comments (one
+  paginated REST read) and then PATCHes the existing record comment (or POSTs
+  one). If that write fails, no attempt is counted and `next-after` does not
+  move: the failure is logged ("could not record the unreadable review read
+  ..."), and the sweep re-reads the review decision on its next pass. The record
+  comment names the failed step as "the review-decision read before
+  `gh pr ready`". The event keeps its reason (the review decision is unreadable)
+  and its next action is the retry time, that the sweep stopped, or (when the
+  write failed) that the sweep re-reads the review decision on its next pass.
   `APPROVED`, `REVIEW_REQUIRED` or an empty decision proceeds: GitHub still
   enforces review and required checks at merge, since arming uses the normal
   `--auto` path with no bypass. The sweep then marks the PR ready with a

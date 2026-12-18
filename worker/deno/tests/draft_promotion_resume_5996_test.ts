@@ -67,6 +67,8 @@ function makeStore() {
     /** Live PR labels the review-decision read reports. */
     labels: [] as { name: string }[],
     commentsThrow: false,
+    /** When set, a comment PATCH (the record write) fails with this error. */
+    patchFail: null as string | null,
     /** Heads returned by successive `headRefOid,isDraft` views. */
     headViewQueue: [] as string[],
     /**
@@ -163,6 +165,7 @@ function fakeGh(s: Store) {
         return Promise.resolve("");
       }
       if (args[1] === "-X" && args[2] === "PATCH") {
+        if (s.patchFail !== null) return Promise.reject(new Error(s.patchFail));
         const id = Number(/comments\/(\d+)/.exec(joined)?.[1]);
         const c = s.comments.find((x) => x.id === id);
         if (!c) return Promise.reject(new Error("HTTP 404"));
@@ -498,6 +501,38 @@ Deno.test("#5996 - an unreadable or key-less review decision stays a draft, is l
   assertEquals(keylessEvents.length, 1);
   assertEquals(keylessEvents[0]!.reason, unreadableReason);
   assertEquals(latest(keyless)?.attempts, 2);
+});
+
+Deno.test("#5996 - an unreadable review read whose record write fails is logged, reported and counts no attempt", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.reviewReadError = "HTTP 502";
+  s.patchFail = "HTTP 503";
+  const logs: string[] = [];
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertEquals(latest(s)?.attempts, 1);
+  const line = logs.find((l) =>
+    l.includes("could not record the unreadable review read")
+  );
+  assert(line !== undefined);
+  assertStringIncludes(line, "HTTP 503");
+  assertEquals(events.length, 1);
+  assertEquals(
+    events[0]!.reason,
+    "PR #9001 ready promotion held: review decision unreadable",
+  );
+  assertStringIncludes(
+    String((events[0]!.details as Record<string, unknown>).nextAction),
+    "re-reads the review decision on its next pass",
+  );
+
+  // Positive control: once the record write succeeds the attempt counts.
+  s.patchFail = null;
+  assertEquals(await heal(s, minutes(31), [], []), false);
+  assertEquals(latest(s)?.attempts, 2);
 });
 
 Deno.test("#5996 - an unreadable review read is bounded by the attempt limit", async () => {

@@ -229,9 +229,11 @@ unclaimed) also costs one `gh pr view --json reviewDecision,labels` read
 PR carries a `needs-human` label, the record is not updated, so that read
 repeats each pass until the review or label changes or the head moves. An
 unreadable read counts a failed attempt and moves `next-after`, so it is not
-repeated until the backoff has passed, and it stops after the attempt bound (one
-REST PATCH or POST of the record comment per such attempt, exempt from the
-GraphQL latch).
+repeated until the backoff has passed, and it stops after the attempt bound. Each
+such attempt costs one paginated REST comments read plus one REST PATCH or POST
+of the record comment (both REST, exempt from the GraphQL latch). When the
+record write fails, nothing moves, so the GraphQL read repeats on the next
+pass.
 
 The closed-PR listing (`fetchClosedPRsByUser`, `--state=closed …
 mergedAt,closedAt,body`) needed no new cache: it is already a *settled
