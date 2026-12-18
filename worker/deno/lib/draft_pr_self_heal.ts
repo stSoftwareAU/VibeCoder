@@ -42,11 +42,12 @@
  *   A marker body with no record stays held, so an intentional hold (e.g. a
  *   security rollout draft) is never published. It is logged and reported as
  *   a `held_no_record` event with its age (from the PR's `createdAt`), reason
- *   and resume condition on each pass when its issue is open and unclaimed,
- *   closed, or its branch names no issue (each with its next action: a
- *   completion run, or none). It is not reported while a fleet author holds
- *   the claim (that run is still working on it); a failed or assignee-less
- *   issue read is only logged, and the next pass re-reads. The blockers are
+ *   and resume condition on each pass when its issue is closed (whatever its
+ *   assignees), when its branch names no issue, or when its issue is open and
+ *   no fleet author holds the claim (each with its next action: a completion
+ *   run, or none). An open issue a fleet author holds is not reported (that
+ *   run is still working on it). A failed, assignee-less or state-less issue
+ *   read is only logged, and the next pass re-reads. The blockers are
  *   the `Depends on` / `Blocked by` references (outside code spans) in the PR
  *   body then the issue body (`gh issue view --json state,assignees,body`),
  *   and the resume condition lists them. `markDraftReadyAndAwaitCi`
@@ -390,11 +391,20 @@ export async function readyOrphanedDraftPr(
       );
       return false;
     }
-    if (issue.state !== "OPEN") {
+    // Only a CLOSED state is the closed hold. A missing or unrecognised state
+    // is a malformed read: logged, not reported, and not treated as closed.
+    if (issue.state === "CLOSED") {
       await reportRecordlessHold(
         `none: its issue #${issueNumber} is closed, so no completion run ` +
           "will record a ready promotion",
         issue.body,
+      );
+      return false;
+    }
+    if (issue.state !== "OPEN") {
+      log(
+        `issue #${issueNumber} read for PR #${prNumber} has no OPEN or ` +
+          "CLOSED state field, so its draft stays a draft (Issue #4952)",
       );
       return false;
     }

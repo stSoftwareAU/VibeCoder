@@ -450,6 +450,37 @@ Deno.test("#5996 - a record-less hold on a branch that names no issue is reporte
   );
 });
 
+Deno.test("#5996 - a record-less hold on a closed issue with a declared blocker reports no blocker resume", async () => {
+  const s = makeStore();
+  s.issue.state = "CLOSED";
+  s.issue.body = "Depends on #321";
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(events.length, 1);
+  const d = events[0]!.details as Record<string, unknown>;
+  const next = String(d.nextAction);
+  assert(next.startsWith("none:"));
+  assert(!next.includes("its blockers"));
+  assertEquals(d.blockers, ["#321"]);
+});
+
+Deno.test("#5996 - a record-less hold on a branch that names no issue with a PR-body blocker reports no blocker resume", async () => {
+  const s = makeStore();
+  s.pr.headRefName = "feature-no-issue";
+  s.pr.body =
+    `${DRAFT_CONTINUATION_MARKER}\n\nPart of #8409\n\nDepends on #321`;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(events.length, 1);
+  const d = events[0]!.details as Record<string, unknown>;
+  const next = String(d.nextAction);
+  assert(next.startsWith("none:"));
+  assert(!next.includes("its blockers"));
+  assertEquals(d.blockers, ["#321"]);
+});
+
 Deno.test("#5996 - a record-less hold whose issue read lacks assignees is logged and not reported", async () => {
   const s = makeStore();
   delete (s.issue as { assignees?: unknown }).assignees;
@@ -458,6 +489,30 @@ Deno.test("#5996 - a record-less hold whose issue read lacks assignees is logged
   assertEquals(await heal(s, minutes(31), events, logs), false);
   assertEquals(events.length, 0);
   assertStringIncludes(logs.join("\n"), "no assignees");
+});
+
+Deno.test("#5996 - a record-less hold whose issue read lacks state is logged and not reported", async () => {
+  const s = makeStore();
+  delete (s.issue as { state?: unknown }).state;
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertEquals(events.length, 0);
+  assertStringIncludes(logs.join("\n"), "state field");
+
+  // Positive control: the same fixture with state CLOSED is reported.
+  const closed = makeStore();
+  closed.issue.state = "CLOSED";
+  const closedEvents: Events = [];
+  assertEquals(await heal(closed, minutes(31), closedEvents), false);
+  assertEquals(closedEvents.length, 1);
+  assertEquals(closedEvents[0]!.action, "held_no_record");
+  assert(
+    String((closedEvents[0]!.details as Record<string, unknown>).nextAction)
+      .startsWith("none:"),
+  );
 });
 
 Deno.test("#5996 - a record-less hold reports blockers declared in its issue body", async () => {

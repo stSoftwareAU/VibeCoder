@@ -434,7 +434,11 @@ Deno.test("self_heal_events - a held draft logged on every pass is listed once w
       }, { workDir });
     }
 
-    const summary = await summariseSelfHealEvents({ workDir, windowDays: 0 });
+    const summary = await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => new Date("2026-04-22T03:00:00Z"),
+    });
     assertEquals(summary.strandedDrafts.length, 1);
     const draft = summary.strandedDrafts[0]!;
     assertEquals(draft.repo, "acme/widgets");
@@ -490,7 +494,11 @@ Deno.test("self_heal_events - a ready_retry PR later promoted is not listed whil
     await retry(8, "failed", 0);
     await retry(8, "failed", 5);
 
-    const summary = await summariseSelfHealEvents({ workDir, windowDays: 0 });
+    const summary = await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => new Date(base + 60 * 60_000),
+    });
     assertEquals(summary.strandedDrafts.map((d) => d.prNumber), [8]);
     assertEquals(summary.strandedDrafts[0]!.repo, null);
     assertEquals(summary.strandedDrafts[0]!.action, "ready_retry");
@@ -537,7 +545,11 @@ Deno.test("self_heal_events - the same PR number in two repos is listed separate
       },
     }, { workDir });
 
-    const summary = await summariseSelfHealEvents({ workDir, windowDays: 0 });
+    const summary = await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => new Date("2026-04-22T01:00:00Z"),
+    });
     assertEquals(summary.strandedDrafts.length, 2);
     // Older draft (larger ageHours) first.
     assertEquals(
@@ -593,7 +605,11 @@ Deno.test("self_heal_events - a held draft later promoted is not stranded, but o
         timestamp: "2026-04-22T01:00:00.000Z",
         details: { repo: "stSoftwareAU/GRQ-AutoTrader", prNumber: 8797 },
       }, { workDir });
-      return await summariseSelfHealEvents({ workDir, windowDays: 0 });
+      return await summariseSelfHealEvents({
+        workDir,
+        windowDays: 0,
+        now: () => new Date("2026-04-22T02:00:00Z"),
+      });
     } finally {
       await Deno.remove(workDir, { recursive: true });
     }
@@ -610,4 +626,240 @@ Deno.test("self_heal_events - a held draft later promoted is not stranded, but o
   assertEquals(draft.repo, "stSoftwareAU/GRQ-AutoTrader");
   assertEquals(draft.prNumber, 8797);
   assertEquals(draft.action, "ready_retry");
+});
+
+type DraftSpec = {
+  action: string;
+  result: "ok" | "failed" | "skipped";
+  timestamp: string;
+  repo?: string;
+};
+
+/** Emit draft_promotion events for PR 8755 (old shape when no repo) and summarise. */
+async function summariseDraftPr8755(specs: DraftSpec[]) {
+  const workDir = await makeTmp();
+  try {
+    for (const spec of specs) {
+      await emitSelfHealEvent({
+        module: "draft_promotion",
+        action: spec.action,
+        reason: "gh pr ready failed",
+        result: spec.result,
+        timestamp: spec.timestamp,
+        details: {
+          ...(spec.repo ? { repo: spec.repo } : {}),
+          prNumber: 8755,
+          ageHours: 3,
+          nextAction: "retry ready",
+        },
+      }, { workDir });
+    }
+    return await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => new Date("2026-04-22T03:00:00Z"),
+    });
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+}
+
+Deno.test("self_heal_events - a repo-less ready_retry older than a repo-keyed ok is superseded (Issue #5996)", async () => {
+  // Events written before details.repo existed carry no repo.
+  const summary = await summariseDraftPr8755([
+    {
+      action: "ready_retry",
+      result: "failed",
+      timestamp: "2026-04-22T00:00:00.000Z",
+    },
+    {
+      action: "ready_retry",
+      result: "ok",
+      timestamp: "2026-04-22T01:00:00.000Z",
+      repo: "stSoftwareAU/GRQ-AutoTrader",
+    },
+  ]);
+  assertEquals(summary.strandedDrafts, []);
+});
+
+Deno.test("self_heal_events - a repo-keyed draft superseded by a newer repo-less ok is not stranded (Issue #5996)", async () => {
+  const summary = await summariseDraftPr8755([
+    {
+      action: "held_no_record",
+      result: "skipped",
+      timestamp: "2026-04-22T00:00:00.000Z",
+      repo: "stSoftwareAU/GRQ-AutoTrader",
+    },
+    {
+      action: "ready_retry",
+      result: "ok",
+      timestamp: "2026-04-22T01:00:00.000Z",
+    },
+  ]);
+  assertEquals(summary.strandedDrafts, []);
+});
+
+Deno.test("self_heal_events - a newer repo-less failure keeps the repo and replaces the repo-keyed event (Issue #5996)", async () => {
+  const summary = await summariseDraftPr8755([
+    {
+      action: "held_no_record",
+      result: "skipped",
+      timestamp: "2026-04-22T00:00:00.000Z",
+      repo: "stSoftwareAU/GRQ-AutoTrader",
+    },
+    {
+      action: "ready_retry",
+      result: "failed",
+      timestamp: "2026-04-22T01:00:00.000Z",
+    },
+  ]);
+  assertEquals(summary.strandedDrafts.length, 1);
+  const draft = summary.strandedDrafts[0]!;
+  assertEquals(draft.repo, "stSoftwareAU/GRQ-AutoTrader");
+  assertEquals(draft.prNumber, 8755);
+  assertEquals(draft.action, "ready_retry");
+});
+
+Deno.test("self_heal_events - a stranded draft whose latest event is over 24 hours old is not listed (Issue #5996)", async () => {
+  const workDir = await makeTmp();
+  try {
+    const now = new Date("2026-04-22T12:00:00Z");
+    const hoursBefore = (hours: number) =>
+      new Date(now.getTime() - hours * 3600_000).toISOString();
+    await emitSelfHealEvent({
+      module: "draft_promotion",
+      action: "held_no_record",
+      reason: "no record",
+      result: "skipped",
+      timestamp: hoursBefore(25),
+      details: {
+        repo: "acme/widgets",
+        prNumber: 31,
+        ageHours: 1,
+        nextAction: "wait",
+      },
+    }, { workDir });
+    await emitSelfHealEvent({
+      module: "draft_promotion",
+      action: "held_no_record",
+      reason: "no record",
+      result: "skipped",
+      timestamp: hoursBefore(23),
+      details: {
+        repo: "acme/widgets",
+        prNumber: 32,
+        ageHours: 1,
+        nextAction: "wait",
+      },
+    }, { workDir });
+
+    const summary = await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => now,
+    });
+    assertEquals(summary.strandedDrafts.map((d) => d.prNumber), [32]);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("self_heal_events - a draft_promotion event whose prNumber is a string or zero is not listed (Issue #5996)", async () => {
+  const workDir = await makeTmp();
+  try {
+    for (const prNumber of ["12", 0, 5]) {
+      await emitSelfHealEvent({
+        module: "draft_promotion",
+        action: "held_no_record",
+        reason: "no record",
+        result: "skipped",
+        timestamp: "2026-04-22T00:00:00.000Z",
+        details: {
+          repo: "acme/widgets",
+          prNumber,
+          ageHours: 1,
+          nextAction: "wait",
+        },
+      }, { workDir });
+    }
+
+    const summary = await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => new Date("2026-04-22T01:00:00Z"),
+    });
+    // Only the valid numeric PR 5 (the control) is listed.
+    assertEquals(summary.strandedDrafts.map((d) => d.prNumber), [5]);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("self_heal_events - stranded drafts sort by age descending, null age last, newest first on ties (Issue #5996)", async () => {
+  const workDir = await makeTmp();
+  try {
+    const draft = (
+      prNumber: number,
+      timestamp: string,
+      ageHours?: number,
+    ) =>
+      emitSelfHealEvent({
+        module: "draft_promotion",
+        action: "held_no_record",
+        reason: "no record",
+        result: "skipped",
+        timestamp,
+        details: {
+          repo: "acme/widgets",
+          prNumber,
+          ...(ageHours === undefined ? {} : { ageHours }),
+          nextAction: "wait",
+        },
+      }, { workDir });
+    await draft(21, "2026-04-22T00:00:00.000Z", 30);
+    await draft(22, "2026-04-22T00:00:00.000Z");
+    await draft(23, "2026-04-22T00:00:00.000Z", 5);
+    await draft(24, "2026-04-22T01:00:00.000Z", 5);
+
+    const summary = await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => new Date("2026-04-22T02:00:00Z"),
+    });
+    assertEquals(
+      summary.strandedDrafts.map((d) => d.prNumber),
+      [21, 24, 23, 22],
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("self_heal_events - formatSummary prints age unknown and next action unknown when the event recorded neither (Issue #5996)", async () => {
+  const workDir = await makeTmp();
+  try {
+    await emitSelfHealEvent({
+      module: "draft_promotion",
+      action: "held_no_record",
+      reason: "no record",
+      result: "skipped",
+      timestamp: "2026-04-22T00:00:00.000Z",
+      details: { repo: "acme/widgets", prNumber: 77 },
+    }, { workDir });
+
+    const summary = await summariseSelfHealEvents({
+      workDir,
+      windowDays: 0,
+      now: () => new Date("2026-04-22T01:00:00Z"),
+    });
+    const text = formatSummary(summary);
+    assert(
+      text.split("\n").includes(
+        "    acme/widgets#77 held_no_record age unknown — no record; next action: unknown",
+      ),
+      text,
+    );
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
 });
