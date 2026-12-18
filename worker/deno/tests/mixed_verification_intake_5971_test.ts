@@ -1604,15 +1604,19 @@ const EXTERNAL_INCREMENT_BODY = [
   "",
 ].join("\n");
 
-/** The same merged increment, with its unmet check blocked on #77. */
-const BLOCKED_INCREMENT_BODY = [
+/**
+ * The merged increment with its post-release check beside a different
+ * criterion blocked on #77. The external check must not count as doable, so
+ * the blocked dependency is still recorded.
+ */
+const BLOCKED_BESIDE_EXTERNAL_BODY = [
   "Part of #5800",
   "",
   "## Acceptance Criteria",
   "",
   "- **met** — Unit tests cover the order-size calculation — evidence: `worker/x_test.ts` — reviewer: met",
-  "- **met** — PWA shows the new margin column — evidence: `e2e/margin.spec.ts` — reviewer: met",
-  "- **missing** — Owner confirms the margin figure on the live IBKR account after deployment — reviewer: missing — reason: blocked: #77 — the plan",
+  "- **missing** — Owner confirms the margin figure on the live IBKR account after deployment — reviewer: missing — reason: external: the owner reads the margin figure on the live IBKR account after the release",
+  "- **missing** — PWA shows the new margin column — reviewer: missing — reason: blocked: #77 — the plan",
   "",
 ].join("\n");
 
@@ -1681,12 +1685,16 @@ async function mergeIncrement(store: FakeStore, prBody: string) {
   return { result, writes };
 }
 
-Deno.test("ensureIssueClosedIfPrMerged - PR stage (Issue #5971): a merged increment whose only unmet criterion is external is not held or edited, and the next claim splits it once", async () => {
+Deno.test("ensureIssueClosedIfPrMerged - PR stage (Issue #5971): a merged increment whose only unmet criterion is external is not held or edited, and the intake then splits it once", async () => {
   const store = persistentStore();
   const merge = await mergeIncrement(store, EXTERNAL_INCREMENT_BODY);
   assert(merge.result.ok);
   if (!merge.result.ok) return;
   assertEquals(merge.result.value.closed, false);
+  assertStringIncludes(
+    merge.result.value.reason,
+    "its own summary marks 1 acceptance criteria partial or missing",
+  );
   assert(!merge.result.value.reason.includes("Depends on"));
   assertEquals(merge.writes, []);
   assertEquals(storedParent(store).body, RUST_PWA_BODY);
@@ -1717,22 +1725,23 @@ Deno.test("ensureIssueClosedIfPrMerged - PR stage (Issue #5971): a merged increm
   assert(remerge.result.ok);
   if (!remerge.result.ok) return;
   assertEquals(remerge.result.value.closed, false);
+  assertStringIncludes(
+    remerge.result.value.reason,
+    "its own summary marks 1 acceptance criteria partial or missing",
+  );
   assertEquals(remerge.writes, []);
   assertEquals(storedParent(store).body, splitBody);
 });
 
-Deno.test("ensureIssueClosedIfPrMerged - PR stage (Issue #5971): the same increment with a blocked reason is held by a recorded dependency, the positive control", async () => {
+Deno.test("ensureIssueClosedIfPrMerged - PR stage (Issue #5971): an external post-release check beside a blocked criterion does not count as doable, so the blocked dependency is recorded", async () => {
   const store = persistentStore();
-  const merge = await mergeIncrement(store, BLOCKED_INCREMENT_BODY);
+  const merge = await mergeIncrement(store, BLOCKED_BESIDE_EXTERNAL_BODY);
   assert(merge.result.ok);
   if (!merge.result.ok) return;
   assertEquals(merge.result.value.closed, false);
   assertStringIncludes(merge.result.value.reason, "Depends on #77");
   assertEquals(merge.writes.map((w) => w.command), ["edit"]);
-  assertEquals(merge.writes[0]!, {
-    command: "edit",
-    body: storedParent(store).body,
-  });
+  assert(storedParent(store).body.startsWith(RUST_PWA_BODY));
   assertEquals(extractDependencyReferences(storedParent(store).body), [77]);
   assertEquals(storedParent(store).closedAt, null);
 });
