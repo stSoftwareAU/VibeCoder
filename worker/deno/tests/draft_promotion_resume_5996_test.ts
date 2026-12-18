@@ -58,6 +58,14 @@ function makeStore() {
       [SHA_B]: [{ id: 1, conclusion: "skipped" }],
     } as Record<string, { id: number; conclusion: string | null }[]>,
     readyFail: null as string | null,
+    /** What `gh pr view --json reviewDecision` reports for the PR. */
+    reviewDecision: "" as string,
+    /** When set, the review-decision read fails with this error. */
+    reviewReadError: null as string | null,
+    /** When true, the review-decision response omits the `reviewDecision` key. */
+    reviewOmitKey: false,
+    /** Live PR labels the review-decision read reports. */
+    labels: [] as { name: string }[],
     commentsThrow: false,
     /** Heads returned by successive `headRefOid,isDraft` views. */
     headViewQueue: [] as string[],
@@ -98,6 +106,18 @@ function fakeGh(s: Store) {
       return (args[i + 1] ?? "").replace(/^body=/, "");
     };
     if (args[0] === "pr" && args[1] === "view") {
+      if (args.includes("reviewDecision,labels")) {
+        if (s.reviewReadError !== null) {
+          return Promise.reject(new Error(s.reviewReadError));
+        }
+        return Promise.resolve(
+          JSON.stringify(
+            s.reviewOmitKey
+              ? { labels: s.labels }
+              : { reviewDecision: s.reviewDecision, labels: s.labels },
+          ),
+        );
+      }
       if (args.includes("headRefOid,isDraft")) {
         const head = s.headViewQueue.shift() ?? s.pr.headRefOid;
         const queued = s.isDraftViewQueue.shift();
@@ -209,6 +229,8 @@ function seedRecord(
 }
 
 const latest = (s: Store) => parsePromotionRecord(s.comments.at(-1)!.body);
+const readied = (s: Store) =>
+  s.calls.some((c) => c[0] === "pr" && c[1] === "ready");
 
 Deno.test("#5996 - completed continuation with failed ready converges after release/restart", async () => {
   const s = makeStore();
@@ -306,9 +328,29 @@ Deno.test("#5996 - failed retry counts attempts, emits telemetry and exhausts af
 Deno.test("#5996 - intentional hold with no record is never readied or commented on", async () => {
   const s = makeStore();
   s.pr.headRefName = "issue-7464-security-rollout";
-  assertEquals(await heal(s, minutes(31), []), false);
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), [], logs), false);
   assert(s.pr.isDraft);
   assertEquals(s.comments, []);
+  // The hold is reported with its blocker and resume condition (Issue #5996).
+  const held = logs.join("\n");
+  assertStringIncludes(held, "held");
+  assertStringIncludes(held, "Part of #8409");
+  assertStringIncludes(held, "resume condition");
+});
+
+Deno.test("#5996 - a marker hold with no Part of line is reported without one and stays a draft", async () => {
+  const s = makeStore();
+  s.pr.headRefName = "issue-7464-security-rollout";
+  s.pr.body = `${DRAFT_CONTINUATION_MARKER}\n\nWork continues.`;
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), [], logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  const held = logs.join("\n");
+  assertStringIncludes(held, "held");
+  assertStringIncludes(held, "resume condition");
+  assert(!held.includes("Part of"));
 });
 
 Deno.test("#5996 - a record by a non-fleet author is untrusted", async () => {
@@ -334,6 +376,142 @@ Deno.test("#5996 - an unreadable comments read stays held", async () => {
   assertEquals(await heal(s, minutes(31), [], logs), false);
   assert(s.pr.isDraft);
   assert(logs.some((l) => l.includes("#5996")));
+});
+
+Deno.test("#5996 - changes requested keeps a due record held and counts no attempt", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.reviewDecision = "CHANGES_REQUESTED";
+  const before = s.comments[0]!.body;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertEquals(s.autoMerge, []);
+  assertEquals(s.comments[0]!.body, before);
+  assertEquals(latest(s)?.attempts, 1);
+  assertEquals(latest(s)?.status, "pending");
+  assertEquals(events.length, 1);
+  assertStringIncludes(
+    String(events[0]!.reason),
+    "review requests changes",
+  );
+  const details = events[0]!.details as Record<string, unknown>;
+  assertStringIncludes(String(details.nextAction), "requested review changes");
+});
+
+Deno.test("#5996 - a live needs-human label holds a due record and counts no attempt", async () => {
+  for (const name of ["needs-human", "Needs-Human"]) {
+    const s = makeStore();
+    seedRecord(s);
+    s.reviewDecision = "APPROVED";
+    s.labels = [{ name: "bug" }, { name }];
+    const before = s.comments[0]!.body;
+    const events: Events = [];
+    const logs: string[] = [];
+    assertEquals(await heal(s, minutes(31), events, logs), false, name);
+    assert(s.pr.isDraft, name);
+    assertEquals(readied(s), false, name);
+    assertEquals(s.autoMerge, [], name);
+    assertEquals(s.comments[0]!.body, before, name);
+    assertEquals(latest(s)?.attempts, 1, name);
+    assertEquals(events.length, 1, name);
+    assertStringIncludes(String(events[0]!.reason), "needs-human label");
+    const details = events[0]!.details as Record<string, unknown>;
+    assertStringIncludes(String(details.nextAction), "removes the needs-human");
+    assert(logs.some((l) => l.includes("held by the needs-human label")));
+  }
+  // Allowed control: the same record with the label removed converges.
+  const s = makeStore();
+  seedRecord(s);
+  s.reviewDecision = "APPROVED";
+  s.labels = [{ name: "bug" }];
+  assertEquals(await heal(s, minutes(31), []), true);
+  assertEquals(s.pr.isDraft, false);
+});
+
+Deno.test("#5996 - a review read without a labels array stays a draft", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  (s as { labels: unknown }).labels = null;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertStringIncludes(String(events[0]?.reason), "review decision unreadable");
+});
+
+Deno.test("#5996 - an approved or review-required draft converges as before", async () => {
+  for (const reviewDecision of ["APPROVED", "REVIEW_REQUIRED"]) {
+    const s = makeStore();
+    seedRecord(s);
+    s.reviewDecision = reviewDecision;
+    assertEquals(await heal(s, minutes(31), []), true, reviewDecision);
+    assertEquals(s.pr.isDraft, false, reviewDecision);
+    assertEquals(latest(s)?.status, "promoted", reviewDecision);
+  }
+});
+
+Deno.test("#5996 - an unreadable or key-less review decision stays a draft, is logged and reported", async () => {
+  const unreadableReason =
+    "PR #9001 ready promotion held: review decision unreadable";
+
+  const thrown = makeStore();
+  seedRecord(thrown);
+  thrown.reviewReadError = "HTTP 502";
+  const throwLogs: string[] = [];
+  const throwEvents: Events = [];
+  assertEquals(await heal(thrown, minutes(31), throwEvents, throwLogs), false);
+  assert(thrown.pr.isDraft);
+  assertEquals(readied(thrown), false);
+  const throwLine = throwLogs.find((l) => l.includes("review decision"));
+  assert(throwLine !== undefined);
+  assertStringIncludes(throwLine, "HTTP 502");
+  assertEquals(throwEvents.length, 1);
+  assertEquals(throwEvents[0]!.reason, unreadableReason);
+
+  const keyless = makeStore();
+  seedRecord(keyless);
+  keyless.reviewOmitKey = true;
+  const keylessLogs: string[] = [];
+  const keylessEvents: Events = [];
+  assertEquals(
+    await heal(keyless, minutes(31), keylessEvents, keylessLogs),
+    false,
+  );
+  assert(keyless.pr.isDraft);
+  assertEquals(readied(keyless), false);
+  assert(keylessLogs.some((l) => l.includes("review decision")));
+  assert(keylessLogs.some((l) => l.includes("reviewDecision")));
+  assertEquals(keylessEvents.length, 1);
+  assertEquals(keylessEvents[0]!.reason, unreadableReason);
+});
+
+Deno.test("#5996 - a live claim or closed issue returns before any review read, even with changes requested", async () => {
+  const cases: ((s: Store) => void)[] = [
+    (s) => {
+      s.issue.assignees = [{ login: "VibeCoderST" }];
+    },
+    (s) => {
+      s.issue.state = "CLOSED";
+    },
+  ];
+  for (const claimOrClose of cases) {
+    const s = makeStore();
+    seedRecord(s);
+    s.reviewDecision = "CHANGES_REQUESTED";
+    claimOrClose(s);
+    const logs: string[] = [];
+    const events: Events = [];
+    assertEquals(await heal(s, minutes(31), events, logs), false);
+    assert(s.pr.isDraft);
+    assertEquals(events, []);
+    assertEquals(logs.filter((l) => l.includes("review")), []);
+    assertEquals(
+      s.calls.some((c) => c.some((a) => a.includes("reviewDecision"))),
+      false,
+    );
+  }
 });
 
 /**
