@@ -1,4 +1,4 @@
-/** Shared owner-hold contract written by the fleet reviewer (Issue #4658). */
+/** Shared owner-hold contract and review-comment markers written by the fleet reviewer (Issue #4658). */
 
 export const REVIEW_MARKER = "Automated review by /review-fleet-prs";
 
