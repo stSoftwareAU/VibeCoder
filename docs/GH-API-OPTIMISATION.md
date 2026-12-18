@@ -222,12 +222,19 @@ the PR and its issue live on each pass that meets a draft, and does not use
 this cache. A draft whose body opens with the draft-continuation marker costs
 one REST comments read per sweep pass
 (`gh api --paginate repos/<repo>/issues/<n>/comments`) to find a promotion
-record; record writes are REST POST/PATCH, exempt from the GraphQL latch
+record (its age comes from `createdAt`, added to the existing PR view, so
+no extra call); record writes are REST POST/PATCH, exempt from the GraphQL latch
 (Issue #5996). A draft whose record is due (and whose issue is open and
 unclaimed) also costs one `gh pr view --json reviewDecision,labels` read
 (GraphQL) on each such pass. While the decision is `CHANGES_REQUESTED`, or the
 PR carries a `needs-human` label, the record is not updated, so that read
-repeats each pass until the review or label changes or the head moves.
+repeats each pass until the review or label changes or the head moves. An
+unreadable read counts a failed attempt and moves `next-after`, so it is not
+repeated until the backoff has passed, and it stops after the attempt bound. Each
+such attempt costs one paginated REST comments read plus one REST PATCH or POST
+of the record comment (both REST, exempt from the GraphQL latch). When the
+record write fails, nothing moves, so the GraphQL read repeats on the next
+pass.
 
 The closed-PR listing (`fetchClosedPRsByUser`, `--state=closed …
 mergedAt,closedAt,body`) needed no new cache: it is already a *settled

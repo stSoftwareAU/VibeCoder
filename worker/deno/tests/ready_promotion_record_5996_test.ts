@@ -149,6 +149,21 @@ Deno.test("build then parse round-trips and marker is the first line", () => {
   assertStringIncludes(ex, "issue #42");
 });
 
+Deno.test("buildPromotionRecordBody - failedStep names the step, not gh pr ready", () => {
+  const plain = buildPromotionRecordBody(rec(), "HTTP 502", 42);
+  assertStringIncludes(plain, "`gh pr ready` failed");
+  const stepped = buildPromotionRecordBody(
+    rec(),
+    "HTTP 502",
+    42,
+    "the review-decision read before `gh pr ready`",
+  );
+  assertStringIncludes(stepped, "the last ready attempt failed at");
+  assertStringIncludes(stepped, "review-decision read");
+  assertFalse(stepped.includes("`gh pr ready` failed"));
+  assertEquals(stepped.split("\n")[0], plain.split("\n")[0]);
+});
+
 Deno.test("parsePromotionRecord - rejects non-first-line and malformed", () => {
   const marker = buildPromotionRecordBody(rec(), "c", null).split("\n")[0] ??
     "";
