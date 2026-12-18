@@ -335,6 +335,17 @@ another path applied the same labels (#2938), a `needs-human` flag set after an
 idempotent `gh pr edit --add-label` (#2949), and stall repair ignoring a
 hand-applied `needs-human` (#2866).
 
+**Sign what an agent posts.** An agent that posts an issue or PR comment or
+review through `gh` ends it with `<!-- vibe-agent-authored -->` on its own last
+line, whatever account it posts under. Fleet agents sometimes post under the
+owner's account, and only the human owner can hold a merge. A comment whose
+closing lines carry that marker, the fleet reviewer's
+`_Automated review by /review-fleet-prs._` line or a Claude Code attribution
+footer is agent output: `selectOwnerDirection` leaves it out of the owner
+direction the worker puts in front of a run, and the fleet review brief never
+counts it as an owner ruling (Issue #5892). Put the marker on the last line,
+outside any code block — `isAgentAuthoredComment` reads only the closing lines.
+
 ## Log Levels Are a Promise About What the Reader Must Do
 
 A log level tells the person scanning a fleet log what to do next. Use them

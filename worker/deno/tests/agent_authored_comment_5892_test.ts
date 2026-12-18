@@ -4,7 +4,7 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   AGENT_AUTHORED_MARKER,
   isAgentAuthoredComment,
@@ -134,4 +134,32 @@ Deno.test("selectOwnerDirection keeps the same text without a footer", () => {
     { allowedAuthors: ["owner"], authorisedCommenters: [] },
   );
   assertEquals(kept.map((c) => c.body), [agentText]);
+});
+
+Deno.test("every agent-facing rule tells agents to sign with the marker the detector reads", async () => {
+  const heading = "## Automation and Shared GitHub State";
+  const standards = await Deno.readTextFile(
+    new URL("../../../CODING-STANDARDS.md", import.meta.url),
+  );
+  const start = standards.indexOf(heading);
+  assert(start !== -1, `CODING-STANDARDS.md is missing "${heading}"`);
+  const next = standards.indexOf("\n## ", start + heading.length);
+  const section = standards.slice(start, next === -1 ? undefined : next);
+  assertStringIncludes(section, AGENT_AUTHORED_MARKER);
+
+  for (
+    const path of [
+      "../../../prompts/coding_guidelines/prompt.md",
+      "../../../prompts/pr_feedback/prompt.md",
+    ]
+  ) {
+    const text = await Deno.readTextFile(new URL(path, import.meta.url));
+    assertStringIncludes(text, AGENT_AUTHORED_MARKER);
+  }
+
+  assertEquals(
+    isAgentAuthoredComment(`Pushed a fix.\n\n${AGENT_AUTHORED_MARKER}`),
+    true,
+  );
+  assertEquals(isAgentAuthoredComment("Pushed a fix.\n\n"), false);
 });
