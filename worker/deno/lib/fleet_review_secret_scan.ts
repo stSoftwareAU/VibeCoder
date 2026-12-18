@@ -350,6 +350,96 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "netcat",
   ...HOST_ONLY_COMMANDS,
 ]);
+/** A network command's options, read by `targetsOf` to find its targets. */
+interface TargetOptions {
+  /** Options whose value names where the call goes (a URL, proxy, resolve override, config or URL-list file). */
+  target: ReadonlySet<string>;
+  /** Options that take a value that is not a target. */
+  value: ReadonlySet<string>;
+  /** PowerShell style: `-Name value` or `-Name:value`, matched case-insensitively. */
+  powershell: boolean;
+}
+
+/** The option names in a space-separated list. */
+const optionSet = (names: string): ReadonlySet<string> =>
+  new Set(names.split(" "));
+
+const CURL_OPTIONS: TargetOptions = {
+  target: optionSet(
+    "-x -K --url --proxy --preproxy --proxy1.0 --socks4 --socks4a --socks5 " +
+      "--socks5-hostname --resolve --connect-to --config --doh-url --dns-servers",
+  ),
+  value: optionSet(
+    "-A -b -c -C -d -D -e -E -F -H -m -o -P -Q -r -t -T -u -U -w -X -y -Y -z " +
+      "--output --output-dir --header --proxy-header --data --data-raw " +
+      "--data-binary --data-urlencode --data-ascii --json --request --user " +
+      "--user-agent --referer --cookie --cookie-jar --write-out --form " +
+      "--form-string --retry --retry-delay --retry-max-time --max-time " +
+      "--connect-timeout --cacert --capath --cert --cert-type --key --key-type " +
+      "--upload-file --continue-at --range --time-cond --limit-rate " +
+      "--dump-header --max-filesize --max-redirs --proto --proto-redir " +
+      "--oauth2-bearer --proxy-user --speed-limit --speed-time " +
+      "--expect100-timeout --keepalive-time --trace --trace-ascii --stderr " +
+      "--variable --etag-save --etag-compare --tls-max --ciphers " +
+      "--pinnedpubkey --unix-socket --interface --netrc-file --aws-sigv4 " +
+      "--rate --parallel-max --happy-eyeballs-timeout-ms",
+  ),
+  powershell: false,
+};
+const WGET_OPTIONS: TargetOptions = {
+  target: optionSet("-i -e --input-file --execute"),
+  value: optionSet(
+    "-O -o -a -P -U -t -T -w -Q -l -A -R -D -I -X -B " +
+      "--output-document --output-file --append-output --directory-prefix " +
+      "--user-agent --tries --timeout --wait --waitretry --quota --level " +
+      "--accept --reject --domains --exclude-domains --include-directories " +
+      "--exclude-directories --base --header --user --password --http-user " +
+      "--http-password --post-data --post-file --body-data --body-file " +
+      "--method --load-cookies --save-cookies --ca-certificate " +
+      "--ca-directory --certificate --private-key --limit-rate " +
+      "--read-timeout --connect-timeout --dns-timeout --cut-dirs --referer " +
+      "--progress --default-page --max-redirect",
+  ),
+  powershell: false,
+};
+const POWERSHELL_OPTIONS: TargetOptions = {
+  target: optionSet("-uri -proxy"),
+  value: optionSet(
+    "-outfile -method -headers -body -contenttype -useragent -timeoutsec " +
+      "-maximumretrycount -retryintervalsec -credential -infile -websession " +
+      "-sessionvariable -maximumredirection -certificate " +
+      "-certificatethumbprint -form -transferencoding -authentication -token " +
+      "-custommethod -erroraction -proxycredential -connectiontimeoutseconds " +
+      "-operationtimeoutseconds -httpversion",
+  ),
+  powershell: true,
+};
+const NETCAT_OPTIONS: TargetOptions = {
+  target: optionSet("-x"),
+  value: optionSet("-w -p -s -i -q -X"),
+  powershell: false,
+};
+/** The option table of each network command that takes a target (not a host-only tool). */
+const TARGET_OPTIONS: ReadonlyMap<string, TargetOptions> = new Map<
+  string,
+  TargetOptions
+>([
+  ["curl", CURL_OPTIONS],
+  ["wget", WGET_OPTIONS],
+  ["invoke-webrequest", POWERSHELL_OPTIONS],
+  ["iwr", POWERSHELL_OPTIONS],
+  ["invoke-restmethod", POWERSHELL_OPTIONS],
+  ["irm", POWERSHELL_OPTIONS],
+  ["nc", NETCAT_OPTIONS],
+  ["ncat", NETCAT_OPTIONS],
+  ["netcat", NETCAT_OPTIONS],
+]);
+/** A command with no known options: every word is a positional target, so it fails closed. */
+const NO_TARGET_OPTIONS: TargetOptions = {
+  target: new Set<string>(),
+  value: new Set<string>(),
+  powershell: false,
+};
 /** Shell commands that only print: a URL named on a row of these is not a call. */
 const ECHO_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
 /**
@@ -877,6 +967,8 @@ const allowedHost = (host: string) =>
 interface ShellCommand {
   name: string;
   args: string[];
+  /** The offset in the body just after the command word (its raw text, quotes included). */
+  end: number;
 }
 
 /**
@@ -887,14 +979,23 @@ interface ShellCommand {
  */
 function shellCommandsIn(body: string): ShellCommand[] {
   const out: ShellCommand[] = [];
-  for (const segment of body.split(SEGMENT_SPLIT)) {
-    const words = segment.split(WORD_SPLIT).filter((w) => w !== "").map(
-      trimQuotes,
-    );
+  const segments: { start: number; text: string }[] = [];
+  let start = 0;
+  for (const m of body.matchAll(new RegExp(SEGMENT_SPLIT.source, "g"))) {
+    segments.push({ start, text: body.slice(start, m.index) });
+    start = m.index + m[0].length;
+  }
+  segments.push({ start, text: body.slice(start) });
+  for (const segment of segments) {
+    const raws = segment.text.split(WORD_SPLIT).filter((w) => w !== "");
+    const words = raws.map(trimQuotes);
     let afterShell = false;
     let shellName = "";
+    // The end of the last raw word read, found from a running position.
+    let cursor = 0;
     for (let i = 0; i < words.length; i++) {
       const word = words[i]!;
+      cursor = segment.text.indexOf(raws[i]!, cursor) + raws[i]!.length;
       const lower = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
       if (afterShell && SHELL_COMMAND_FLAGS.has(lower)) {
         afterShell = false;
@@ -905,13 +1006,193 @@ function shellCommandsIn(body: string): ShellCommand[] {
       if (
         afterShell || COMMAND_PREFIXES.has(lower) || SHELL_ASSIGNMENT.test(word)
       ) continue;
-      out.push({ name: lower, args: words.slice(i + 1) });
+      out.push({
+        name: lower,
+        args: words.slice(i + 1),
+        end: segment.start + cursor,
+      });
       break;
     }
     // A shell with no command after it (`| sh`) runs whatever it is fed.
-    if (afterShell) out.push({ name: shellName, args: [] });
+    if (afterShell) {
+      out.push({ name: shellName, args: [], end: segment.start + cursor });
+    }
   }
   return out;
+}
+
+/** A redirection operator alone (`>`, `2>>`, `<`, `&>`): its target is the next word. */
+const REDIRECT_OPERATOR = /^(?:\d*|&)(?:>>?|<<?|>\|)$/;
+/** A redirection with its path attached (`2>/dev/null`, `2>&1`, `&>f`): dropped. */
+const REDIRECT_ATTACHED = /^(?:\d*|&)[<>]/;
+/** A URL's scheme and `://`: bounded, so each start position costs a bounded walk. */
+const URL_SCHEME_START = /^[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\//;
+
+/**
+ * The words after a command word, up to the end of that command, read with shell
+ * quoting in one linear pass (no regex backtracking). Quote characters are dropped
+ * and their content kept; an unclosed quote runs to the end. A `$(...)` is kept
+ * verbatim to the `)` that closes its depth, and a `${{ ... }}` to its `}}`, so a
+ * space or `;` inside either stays in its word. An unquoted `;`, `|`, `&` or
+ * newline, or a `#` that starts a word, ends the command; a `&` inside a
+ * redirection (`2>&1`, `&>f`) does not, so it stays in its word. Empty words are
+ * dropped, and a redirection is dropped with its target.
+ */
+function commandWords(text: string): string[] {
+  const out: string[] = [];
+  let word = "";
+  let started = false;
+  let skipNext = false;
+  let quote = "";
+  const finish = () => {
+    if (!started) return;
+    if (skipNext) {
+      skipNext = false;
+    } else if (REDIRECT_OPERATOR.test(word)) {
+      skipNext = true;
+    } else if (word !== "" && !REDIRECT_ATTACHED.test(word)) {
+      out.push(word);
+    }
+    word = "";
+    started = false;
+  };
+  let i = 0;
+  while (i < text.length) {
+    const c = text.charAt(i);
+    if (text.startsWith("$(", i)) {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j++) {
+        const ch = text.charAt(j);
+        if (ch === "(") depth++;
+        else if (ch === ")" && --depth === 0) break;
+      }
+      j = Math.min(j + 1, text.length);
+      word += text.slice(i, j);
+      started = true;
+      i = j;
+    } else if (text.startsWith("${{", i)) {
+      const close = text.indexOf("}}", i + 3);
+      if (close < 0) {
+        word += text.slice(i);
+        started = true;
+        break;
+      }
+      word += text.slice(i, close + 2);
+      started = true;
+      i = close + 2;
+    } else if (quote !== "") {
+      if (c === quote) quote = "";
+      else word += c;
+      i++;
+    } else if (
+      c === "&" &&
+      (word.endsWith(">") || word.endsWith("<") ||
+        (word === "" && text.charAt(i + 1) === ">"))
+    ) {
+      // A `&` in a redirection (`2>&1`, `>&2`, `&>f`) is part of the word.
+      word += c;
+      started = true;
+      i++;
+    } else if (c === "\n" || c === ";" || c === "|" || c === "&") {
+      break;
+    } else if (/\s/.test(c)) {
+      finish();
+      i++;
+    } else if (c === "#" && !started) {
+      break;
+    } else {
+      if (c === '"' || c === "'" || c === "`") quote = c;
+      else word += c;
+      started = true;
+      i++;
+    }
+  }
+  finish();
+  return out;
+}
+
+/** A target a command names: its text, and the option that names it (null when positional). */
+interface Target {
+  text: string;
+  option: string | null;
+}
+
+/**
+ * The targets among a command's words, by the options that name them. A word is
+ * positional unless it is an option; a bare `--` makes every later word positional.
+ * The values of other options are skipped, so a value is not read as a target.
+ */
+function targetsOf(words: string[], opts: TargetOptions): Target[] {
+  const out: Target[] = [];
+  let bare = false;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (bare) {
+      out.push({ text: word, option: null });
+    } else if (word === "--") {
+      bare = true;
+    } else if (word.length < 2 || !word.startsWith("-")) {
+      out.push({ text: word, option: null });
+    } else if (opts.powershell || word.startsWith("--")) {
+      const cut = word.indexOf(opts.powershell ? ":" : "=");
+      const raw = cut < 0 ? word : word.slice(0, cut);
+      const name = opts.powershell ? raw.toLowerCase() : raw;
+      const attached = cut < 0 ? null : word.slice(cut + 1);
+      if (opts.target.has(name)) {
+        const value = attached ?? words[++i];
+        if (value !== undefined) out.push({ text: value, option: name });
+      } else if (opts.value.has(name) && attached === null) {
+        i++;
+      }
+    } else {
+      // A GNU short cluster (`-abc`): its first letter that takes a value.
+      for (let k = 1; k < word.length; k++) {
+        const flag = `-${word.charAt(k)}`;
+        const isTarget = opts.target.has(flag);
+        if (!isTarget && !opts.value.has(flag)) continue;
+        const attached = word.slice(k + 1);
+        const value = attached !== "" ? attached : words[++i];
+        if (isTarget && value !== undefined) {
+          out.push({ text: value, option: flag });
+        }
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether a target is a readable http(s) URL on an allowed host (its first URL is read). */
+function readableTarget(target: string): boolean {
+  if (!URL_SCHEME_START.test(target)) return false;
+  const first = hostsIn(target)[0];
+  return first !== undefined && first.http && first.host !== null &&
+    allowedHost(first.host);
+}
+
+/**
+ * The reason a network command's own targets fail, or null when each one is a
+ * readable http(s) URL on an allowed host. `rest` is the text after the command
+ * word, so each command is judged by its own targets, whatever URLs the row also
+ * names (Issue #5964).
+ */
+function networkTargetProblem(name: string, rest: string): string | null {
+  const targets = targetsOf(
+    commandWords(rest),
+    TARGET_OPTIONS.get(name) ?? NO_TARGET_OPTIONS,
+  );
+  if (targets.length === 0) {
+    return `\`${name}\` names no target the scan can read`;
+  }
+  for (const target of targets) {
+    if (readableTarget(target.text)) continue;
+    const shown = inlineSafe(redactSecrets(target.text), 80);
+    return target.option === null
+      ? `the target \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`
+      : `the \`${target.option}\` value \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`;
+  }
+  return null;
 }
 
 /**
@@ -1838,6 +2119,7 @@ function scanWorkflowHunk(
       // A host read from a non-http scheme only adds a finding, as a quoted
       // literal does: a network call with no http(s) URL keeps the verdict
       // "no literal host could be read" even when its other URLs are allowed.
+      // Each network command is also judged by its own targets (Issue #5964).
       const urlBad = hosts.length === 0
         ? "no literal host could be read"
         : hosts.includes(null)
@@ -1847,6 +2129,13 @@ function scanWorkflowHunk(
         : networkCall && !urlHosts.some((u) => u.http)
         ? "no literal host could be read"
         : null;
+      const targetBad = shell === null
+        ? null
+        : commands.filter((c) =>
+          NETWORK_COMMANDS.has(c.name) && !HOST_ONLY_COMMANDS.has(c.name)
+        ).map((c) => networkTargetProblem(c.name, shell.slice(c.end))).find((
+          p,
+        ) => p !== null) ?? null;
       const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
       const bad = hostOnly !== undefined
         ? `\`${hostOnly.name}\` names a host the scan cannot read`
@@ -1859,7 +2148,7 @@ function scanWorkflowHunk(
             inlineSafe(literalBad.host, 80)
           }\` reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
         : judged
-        ? urlBad
+        ? urlBad ?? targetBad
         : null;
       if (bad !== null) {
         add(

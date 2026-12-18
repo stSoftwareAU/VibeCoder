@@ -2666,3 +2666,36 @@ Deno.test("a punycode last label is read as a host: FTP with evil.xn--p1ai fires
     "the quoted call argument `evil.xn--p1ai` reads as a host that is not a package host",
   );
 });
+
+Deno.test("a `&` inside a redirection does not end a network command (Issue #5964)", () => {
+  expectFinding(
+    diffOf(WF, ['      - run: curl https://registry.npmjs.org/x 2>&1 "$T"']),
+    WF,
+    2,
+    "the target `$T` of `curl`",
+  );
+  expectFinding(
+    diffOf(WF, [
+      '      - run: curl https://registry.npmjs.org/x &>/dev/null "$T"',
+    ]),
+    WF,
+    2,
+    "the target `$T` of `curl`",
+  );
+  expectSilent(
+    diffOf(WF, [
+      "      - run: curl -fsSL https://registry.npmjs.org/x -o x.tgz 2>&1",
+    ]),
+  );
+  expectSilent(
+    diffOf(WF, ["      - run: curl https://registry.npmjs.org/x >&2"]),
+  );
+  expectSilent(
+    diffOf(WF, ["      - run: curl https://registry.npmjs.org/x &> out.log"]),
+  );
+  expectSilent(
+    diffOf(WF, [
+      "      - run: curl https://registry.npmjs.org/x 2>&1 && echo done",
+    ]),
+  );
+});
