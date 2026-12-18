@@ -219,7 +219,11 @@ author. And the prefetched `prs_<login>` entry now carries `isDraft`, which
 the auto-merge sweep reads to leave a draft alone (Issue #1800), except an
 orphaned fleet draft its self-heal readies (Issue #4952). The self-heal reads
 the PR and its issue live on each pass that meets a draft, and does not use
-this cache.
+this cache. A draft whose body opens with the draft-continuation marker costs
+one REST comments read per sweep pass
+(`gh api --paginate repos/<repo>/issues/<n>/comments`) to find a promotion
+record; record writes are REST POST/PATCH, exempt from the GraphQL latch
+(Issue #5996).
 
 The closed-PR listing (`fetchClosedPRsByUser`, `--state=closed …
 mergedAt,closedAt,body`) needed no new cache: it is already a *settled

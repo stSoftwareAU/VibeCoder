@@ -25,7 +25,16 @@
  *   hold and may be healed. A body that opens with it, after any leading
  *   whitespace, is held. A false hold leaves a draft for a human or the next
  *   run, which is the safe direction, whereas a false heal would publish a
- *   deliberate hold;
+ *   deliberate hold. The one exception (Issue #5996) is a draft whose
+ *   completion finished but whose `gh pr ready` failed: completion leaves a
+ *   fleet-authored promotion record comment (`ready_promotion_record.ts`) and
+ *   the sweep retries it only when every extra check holds: trust (the record
+ *   comment's author is a fleet author), the live head equals the record's
+ *   head, the backoff time has passed, and the attempts are below the bound.
+ *   A marker body with no record stays held, so an intentional hold (e.g. a
+ *   security rollout draft) is never published. `markDraftReadyAndAwaitCi`
+ *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
+ *   The PR body, including `Part of #N`, is never rewritten;
  * - the issue is OPEN and no assignee is a fleet author (case-insensitive).
  *   A fleet-author assignee is a live claim (see `claim_issue.ts`). An issue
  *   read without an `assignees` array is a malformed response, so it is
@@ -39,11 +48,24 @@
 import {
   errText,
   markDraftReadyAndAwaitCi,
+  type MarkReadyResult,
   opensWithDraftContinuationMarker,
 } from "./draft_continuation_pr.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import { sanitiseLogField } from "./issue_finder_logger.ts";
+import {
+  decidePromotion,
+  markPromotionDone,
+  type PromotionRecord,
+  promotionTelemetry,
+  readLatestPromotionRecord,
+  recordFailedPromotion,
+} from "./ready_promotion_record.ts";
+import {
+  emitSelfHealEventAuto,
+  type SelfHealEvent,
+} from "./self_heal_events.ts";
 
 /** Arguments for {@link readyOrphanedDraftPr}. */
 export interface ReadyOrphanedDraftArgs {
@@ -63,6 +85,16 @@ export interface ReadyOrphanedDraftArgs {
   info?: (message: string) => void;
   /** Waits between CI polls. Defaults to a real `setTimeout` sleep. */
   sleep?: (ms: number) => Promise<void>;
+  /** Clock for promotion-record decisions. Defaults to `new Date()`. */
+  now?: () => Date;
+  /** Telemetry sink. Defaults to `emitSelfHealEventAuto`. */
+  emitEvent?: (event: Omit<SelfHealEvent, "timestamp">) => Promise<unknown>;
+}
+
+function ageHours(since: string, now: Date): string {
+  const ms = now.getTime() - Date.parse(since);
+  return (Number.isNaN(ms) ? 0 : Math.round(ms / 3_600_000 * 10) / 10)
+    .toString();
 }
 
 /**
@@ -79,9 +111,16 @@ export async function readyOrphanedDraftPr(
   const { repo, prNumber, gh, fleetAuthors, log } = args;
   const info = args.info ?? log;
   const sleep = args.sleep ?? realSleep;
+  const now = args.now ?? (() => new Date());
+  const emitEvent = args.emitEvent ?? emitSelfHealEventAuto;
   const pr = String(prNumber);
   try {
-    let view: { body?: unknown; isDraft?: unknown; headRefName?: unknown };
+    let view: {
+      body?: unknown;
+      isDraft?: unknown;
+      headRefName?: unknown;
+      headRefOid?: unknown;
+    };
     try {
       view = JSON.parse(
         await gh([
@@ -91,7 +130,7 @@ export async function readyOrphanedDraftPr(
           "--repo",
           repo,
           "--json",
-          "body,isDraft,headRefName",
+          "body,isDraft,headRefName,headRefOid",
         ]),
       ) as typeof view;
     } catch (err) {
@@ -112,8 +151,72 @@ export async function readyOrphanedDraftPr(
     // Fail closed on a hold: the worker writes the marker as the first line,
     // so a body that opens with it (after leading whitespace) is held. A body
     // that only quotes the marker mid-body is not a hold (see module doc).
+    // Issue #5996: the one exception is a fleet-authored promotion record for
+    // the live head, written when completion finished but `gh pr ready` failed.
+    let record: PromotionRecord | null = null;
+    let commentId = 0;
     if (opensWithDraftContinuationMarker(view.body)) {
-      return false;
+      const found = await readLatestPromotionRecord({
+        repo,
+        prNumber,
+        gh,
+        fleetAuthors,
+      });
+      if (found === "unreadable") {
+        log(
+          `could not read PR #${prNumber}'s comments to look for a ready ` +
+            "promotion record, so its held draft stays a draft (Issue #5996)",
+        );
+        return false;
+      }
+      if (found === null) return false;
+      const liveHead = typeof view.headRefOid === "string"
+        ? view.headRefOid.toLowerCase()
+        : "";
+      const decision = decidePromotion(found.record, liveHead, now());
+      if (decision.action !== "promote") {
+        const age = ageHours(found.record.since, now());
+        const base = `PR #${prNumber} promotion record (head ` +
+          `${found.record.head}, live head ${liveHead || "unknown"}, cause ` +
+          `${found.record.cause}, age ${age}h)`;
+        if (decision.action === "wait") {
+          info(
+            `${base}: waiting; next action: retry after ${decision.until} ` +
+              "(Issue #5996)",
+          );
+        } else if (decision.action === "done") {
+          info(
+            `${base}: already promoted; next action: none (Issue #5996)`,
+          );
+        } else {
+          // A stale-head or exhausted record is a stranded draft: surface its
+          // age, cause and next action in fleet telemetry, not only the log.
+          const nextAction = decision.action === "stale-head"
+            ? `none until the next completion run of the issue records live ` +
+              `head ${decision.liveHead || "unknown"}`
+            : "the next completion run of the issue retries";
+          log(
+            `${base}: ${
+              decision.action === "stale-head"
+                ? `record head ${decision.recordHead} is stale`
+                : "retries exhausted"
+            }; next action: ${nextAction} (Issue #5996)`,
+          );
+          await emitEvent(promotionTelemetry(
+            {
+              ...found.record,
+              ...(decision.action === "exhausted"
+                ? { status: "exhausted" as const }
+                : {}),
+            },
+            now(),
+            nextAction,
+          ));
+        }
+        return false;
+      }
+      record = found.record;
+      commentId = found.commentId;
     }
 
     const branch = typeof view.headRefName === "string"
@@ -164,7 +267,25 @@ export async function readyOrphanedDraftPr(
       gh,
       sleep,
       log,
+      ...(record ? { expectedHead: record.head } : {}),
     });
+    if (record) {
+      await finishRecordedPromotion({
+        repo,
+        prNumber,
+        issueNumber,
+        commentId,
+        record,
+        result,
+        gh,
+        fleetAuthors,
+        log,
+        info,
+        now,
+        emitEvent,
+      });
+      return result.ciStarted;
+    }
     if (result.ready) {
       info(`Marked orphaned fleet draft PR #${prNumber} ready (Issue #4952)`);
     } else {
@@ -180,6 +301,87 @@ export async function readyOrphanedDraftPr(
         sanitiseLogField(errText(err)),
     );
     return false;
+  }
+}
+
+async function finishRecordedPromotion(c: {
+  repo: string;
+  prNumber: number;
+  issueNumber: number;
+  commentId: number;
+  record: PromotionRecord;
+  result: MarkReadyResult;
+  gh: (args: string[]) => Promise<string>;
+  fleetAuthors: readonly string[];
+  log: (message: string) => void;
+  info: (message: string) => void;
+  now: () => Date;
+  emitEvent: (event: Omit<SelfHealEvent, "timestamp">) => Promise<unknown>;
+}): Promise<void> {
+  const {
+    repo,
+    prNumber,
+    issueNumber,
+    commentId,
+    record,
+    result,
+    gh,
+    fleetAuthors,
+    log,
+    info,
+    now,
+    emitEvent,
+  } = c;
+  if (result.ready) {
+    const done = await markPromotionDone({ repo, commentId, record, gh });
+    if (!done.ok) {
+      log(
+        `could not mark PR #${prNumber}'s promotion record promoted ` +
+          `(Issue #5996): ${done.error}`,
+      );
+    }
+    await emitEvent(promotionTelemetry(
+      { ...record, status: "promoted" },
+      now(),
+      "armed by the sweep once ready-for-review CI has started",
+    ));
+    info(
+      `Marked recorded draft PR #${prNumber} ready on head ${record.head} ` +
+        "(Issue #5996)",
+    );
+  } else if (result.headMoved) {
+    log(
+      `PR #${prNumber} head moved from ${record.head} to ` +
+        `${result.headRefOid}; not marked ready, no attempt counted ` +
+        "(Issue #5996)",
+    );
+  } else {
+    const rec = await recordFailedPromotion({
+      repo,
+      prNumber,
+      head: record.head,
+      errorText: result.error ?? "",
+      issueNumber,
+      gh,
+      fleetAuthors,
+      now: now(),
+    });
+    if (rec.ok) {
+      const nextAction = rec.record.status === "exhausted"
+        ? `sweep stopped; next completion run of #${issueNumber} retries`
+        : `sweep retries after ${rec.record.nextAfter}`;
+      await emitEvent(promotionTelemetry(rec.record, now(), nextAction));
+      log(
+        `recorded draft PR #${prNumber} was not marked ready ` +
+          `(${rec.record.cause}, attempt ${rec.record.attempts}); ` +
+          `${nextAction} (Issue #5996)`,
+      );
+    } else {
+      log(
+        `could not record the failed ready attempt for PR #${prNumber} ` +
+          `(Issue #5996): ${rec.error}`,
+      );
+    }
   }
 }
 

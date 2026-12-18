@@ -40,8 +40,8 @@ async function sweepOrphanedDraft(): Promise<string[][]> {
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {
-      // The self-heal's read: `--json body,isDraft,headRefName`.
-      if (args.some((arg) => arg === "body,isDraft,headRefName")) {
+      // The self-heal's read: `--json body,isDraft,headRefName,headRefOid`.
+      if (args.some((arg) => arg === "body,isDraft,headRefName,headRefOid")) {
         return Promise.resolve(JSON.stringify({
           body: BODY,
           isDraft: !ready,

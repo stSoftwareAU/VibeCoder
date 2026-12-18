@@ -569,7 +569,14 @@ Deno.test(
       log: () => {},
     });
 
-    assertEquals(result, { ready: false, ciStarted: false, draft: null });
+    assertEquals(result, {
+      ready: false,
+      ciStarted: false,
+      draft: null,
+      headRefOid: SHA,
+      error: "HTTP 502",
+      headMoved: false,
+    });
     assertEquals(calls.filter((c) => c[0] === "api").length, 1);
   },
 );
@@ -596,7 +603,14 @@ Deno.test(
       log: () => {},
     });
 
-    assertEquals(result, { ready: true, ciStarted: true, draft: false });
+    assertEquals(result, {
+      ready: true,
+      ciStarted: true,
+      draft: false,
+      headRefOid: SHA,
+      error: null,
+      headMoved: false,
+    });
     assertEquals(readyCalls(calls).length, 0, "gh pr ready is not called");
     assertEquals(calls.filter((c) => c[0] === "api").length, 0);
   },
