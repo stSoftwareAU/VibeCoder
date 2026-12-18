@@ -2119,9 +2119,21 @@ does not depend on the agent noticing:
     literal, or a host read from a URL under a scheme other than http(s), can
     add a finding but never clears one: a network command or interpreter network
     API whose target cannot be read still fails closed, even when a package host
-    or loopback literal or non-http URL also appears on the row. Only a URL
-    whose scheme ends in `http` or `https` (`https`, `git+https`) on a package
-    or loopback host is taken as such a call's target, as before;
+    or loopback literal or non-http URL also appears on the row. Since Issue
+    #5964, each network command (`curl`, `wget`, `iwr`, `irm`, `nc` and the
+    like) is judged by its own targets: each positional argument, and the value
+    of an option that names where the call goes (`--url`, `-x`/`--proxy`,
+    `--resolve`, `--connect-to`, `-K`/`--config`, wget's `-i`/`-e`, PowerShell's
+    `-Uri` and `-Proxy`). Every target must be a URL whose scheme ends in `http`
+    or `https` (`https`, `git+https`) on a package or loopback host. A command
+    with no target, or with any other target (a variable, a `$(…)` substitution,
+    a `${{ }}` expression, a bare host, or a word after an option the scan does
+    not list as taking a value), fails closed whatever other URLs the row names.
+    The value of an option the scan lists as taking a non-target value (`-o`,
+    `-H`, `-d`, `--retry` and the like), a redirection (`> out.json`) and a
+    trailing `#` comment are not targets. An interpreter network API is still
+    judged by the URLs its row names, and a non-package URL anywhere on the row,
+    or an unreadable URL host, still fires;
   - a shell or script row (`run:`, `script:`, or a line of a block scalar
     whose owner is `run`/`script` or not visible in the hunk) that names a URL
     under any scheme except `file://`, or a call-argument host literal, to a
