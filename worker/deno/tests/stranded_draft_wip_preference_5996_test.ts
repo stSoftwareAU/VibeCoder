@@ -6,8 +6,8 @@
  * default-branch fleet PR cap count (Issue #4146), so the stranded draft's
  * issue stays claimable while that draft itself occupies a slot and fills the
  * cap, and its completion run can record the ready promotion. A new issue is
- * held at that full cap. A human's open PR never defers an issue (Issue
- * #4133).
+ * held at that full cap. A human's open PR never defers an issue (see
+ * `getBlockingPRForIssue`'s doc comment).
  *
  * The gate does NOT order a stranded draft ahead of other work: when other
  * fleet PRs fill the cap, the stranded draft's issue is held exactly like a
