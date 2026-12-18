@@ -391,10 +391,10 @@ sequenceDiagram
   carrying `observedAtMs`, `relaunchLabelWithBudget`, a pool over a staged
   one-token directory with and without state, a failing injected read, and the
   review-round command's exit 79 then fallback with `--relaunched`.
-- Added `worker/deno/tests/host_spent_credential_5973_test.ts` (7 tests at the
-  head, 2 when first added): the restart-backoff command writes the host record
-  from a marker naming a spent label (control: a marker naming none writes
-  nothing), and an unsafe label in the marker is dropped. It passes the host
+- `worker/deno/tests/host_spent_credential_5973_test.ts` covers the
+  restart-backoff command writing the host record from a marker naming a spent
+  label (control: a marker naming none writes nothing), and an unsafe label in
+  the marker is dropped. It passes the host
   home through `createContainerRestartBackoffCommand(env)`, the command's
   injected env lookup (production defaults it to the real environment), so it
   changes no process-wide state and
@@ -447,26 +447,20 @@ sequenceDiagram
     sat beside (exit code, provider run, fallback probed) are still asserted,
     and the tried-label exclusion is asserted in
     `claude_relaunch_production_wiring_5973_test.ts`.
-- Targeted runs with stdin from `/dev/null`, recounted at the head: the #5973
-  filters of `run_sh_launcher_test.ts` (4 passed),
-  `review_fleet_prs_runner_test.ts` (7 passed), `run_ps1_launcher_test.ts` (1
-  passed), the #5973 filter of `review_round_test.ts` (3 passed) with the whole
-  of `provider_credential_stage_5973_test.ts` (18 passed),
-  `fleet_babysitter_container_4738_test.ts` (1 passed), `run_core_test.ts` (2
-  passed) and `claude_relaunch_production_wiring_5973_test.ts` (2 passed); the
-  whole of `claude_pool_state_5973_test.ts`,
-  `babysitter_provider_choice_4738_test.ts`,
-  `provider_credential_stage_5973_test.ts` and
-  `container_launch_plan_command_test.ts` (54 passed). `bash -n` and
-  `shellcheck` are clean on both shell scripts, and `run.ps1` parses with 0
-  errors.
-- After the spent-label change, with stdin from `/dev/null`:
-  `host_spent_credential_5973_test.ts`, `provider_credential_stage_5973_test.ts`
-  and `quota_pause_test.ts` (22 passed); the #5973 filters of `run_core_test.ts`
-  and `claude_relaunch_production_wiring_5973_test.ts` (4 passed);
+- Targeted runs with stdin from `/dev/null`, whole files at the head:
+  `run_sh_launcher_test.ts` (137 tests), `review_fleet_prs_runner_test.ts`
+  (86), `run_ps1_launcher_test.ts` (52), `review_round_test.ts` (38),
+  `fleet_babysitter_container_4738_test.ts` (56), `run_core_test.ts` (84), and
+  `claude_pool_state_5973_test.ts` with
+  `babysitter_provider_choice_4738_test.ts` and
+  `container_launch_plan_command_test.ts` (36). `bash -n` and `shellcheck` are
+  clean on both shell scripts, and `run.ps1` parses with 0 errors.
+- After the spent-label change, with stdin from `/dev/null`: the spent-record,
+  staging and quota-pause suites; the #5973 filters of `run_core_test.ts` and
+  `claude_relaunch_production_wiring_5973_test.ts`; and
   `container_restart_backoff_test.ts`, `claude_credential_pool_test.ts` and
-  `container_launch_plan_command_test.ts` (127 passed). The worker re-runs the
-  quality gate over this head.
+  `container_launch_plan_command_test.ts`. The worker re-runs the quality gate
+  over this head.
 - After the final review round: added to `run_sh_launcher_test.ts`
   `run.sh - a launch refused for a failing host credential pool records its failure for the self-heal backoff, keeps the work volumes, and the next launch retries once the pool passes (Issue #5973)`
   (pins the launcher's existing EXIT-trap recording; it passed when added);

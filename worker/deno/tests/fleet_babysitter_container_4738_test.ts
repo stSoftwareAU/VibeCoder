@@ -1801,8 +1801,9 @@ Deno.test("abort while the repair runs removes the repair's own staged provider 
 
     // The code reads HOME from the babysitter env reader, so point it at the temp home.
     deps.env = (name) => (name === "HOME" ? f.home : fakeEnv(name));
-    // Stage the selected token as the host launch plan does, and record that it was written.
-    const staged: string[] = [];
+    // Stage the selected token as the host launch plan does. The positive
+    // control is the staged file's own bytes, read back at the running-repair
+    // boundary (before the cancellation), never internal mock bookkeeping.
     deps.buildPlan = async (_baseDir, containerName) => {
       calls.built.push(containerName);
       const dir = `${stageRoot}/${containerName}/claude`;
@@ -1811,7 +1812,11 @@ Deno.test("abort while the repair runs removes the repair's own staged provider 
         `${dir}/provider.env`,
         "CLAUDE_CODE_OAUTH_TOKEN=synthetic-staged-token-5973\n",
       );
-      staged.push(dir);
+      assertEquals(
+        await Deno.readTextFile(`${dir}/provider.env`),
+        "CLAUDE_CODE_OAUTH_TOKEN=synthetic-staged-token-5973\n",
+        "the staged credential exists with the synthetic token before cancellation",
+      );
       return fakePlan(f.root, containerName);
     };
     await assertRejects(
@@ -1824,11 +1829,6 @@ Deno.test("abort while the repair runs removes the repair's own staged provider 
       "exited with code 137",
     );
     const name = builtAt(calls, 0);
-    assertEquals(
-      staged,
-      [`${stageRoot}/${name}/claude`],
-      "the staged credential was written for the plan's container",
-    );
     // The repair's own staged directory is gone: stat rejects with NotFound.
     await assertRejects(
       () => Deno.stat(`${stageRoot}/${name}`),
