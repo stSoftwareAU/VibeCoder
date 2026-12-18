@@ -18,8 +18,8 @@ delivered the prompt rules.
    one of these is treated as agent output, whatever account posted it:
    - the hidden `<!-- vibe-agent-authored -->` marker;
    - the fleet reviewer's `_Automated review by /review-fleet-prs._` line,
-     including the visible `_Review run: …._` footer and hidden `vibe-…`
-     markers the reviewer renders after it;
+     including the visible `_Review run: …._` footer and hidden `vibe-…` markers
+     the reviewer renders after it;
    - a Claude Code attribution footer.
 
    It is dropped from the owner-direction sections that PR-feedback and
@@ -257,10 +257,10 @@ Issue numbers cited as provenance:
     issue #43 instead of #42 turns five of them red.
   - The mixed blocked-and-doable set leaves the stored body unchanged and the
     issue open (through the recorder and through `ensureIssueClosedIfPrMerged`).
-    A blocked criterion beside an external one is the positive control and
-    gates only the addressed issue.
-  - Idempotent recording (twice through the recorder leaves one line), with
-    self and already-declared skips.
+    A blocked criterion beside an external one is the positive control and gates
+    only the addressed issue.
+  - Idempotent recording (twice through the recorder leaves one line), with self
+    and already-declared skips.
   - The recorder with no body field, an unreadable reason, a non-blocked reason
     and a refused edit: the stored issue is unchanged and open, and the refused
     edit's cause is in the returned reason.
@@ -279,7 +279,7 @@ Issue numbers cited as provenance:
   - Negative cases: human text, the marker in code, an owner quoting an agent
     review, a rendered review in a code block or followed by human text, a run
     footer with no review signature, and hostile lines (including a long
-    `_Review run: ` line).
+    `_Review run:` line).
   - `selectOwnerDirection`: an agent comment, and a rendered fleet review, are
     dropped, and a footer-less control is kept.
   - `buildPrFeedbackPrompt`: an agent-signed review, and a rendered fleet
