@@ -72,6 +72,12 @@ function makeStore() {
     /** Live PR labels the review-decision read reports. */
     labels: [] as { name: string }[],
     commentsThrow: false,
+    /**
+     * What a declared blocker's state read reports, keyed by formatted ref
+     * (`#12`, `owner/repo#7000`): a state string, `"error"` (the read fails)
+     * or `"nostate"` (the response has no state). Absent means OPEN.
+     */
+    blockerStates: {} as Record<string, string | "error" | "nostate">,
     /** When set, the issue read fails with this error. */
     issueReadError: null as string | null,
     /** When set, a comment PATCH (the record write) fails with this error. */
@@ -138,6 +144,17 @@ function fakeGh(s: Store) {
       return Promise.resolve(JSON.stringify(s.pr));
     }
     if (args[0] === "issue" && args[1] === "view") {
+      const repoArg = args[args.indexOf("--repo") + 1];
+      if (!args.includes("state,assignees,body")) {
+        const key = (repoArg === REPO ? "" : repoArg) + "#" + args[2];
+        const state = s.blockerStates[key] ?? "OPEN";
+        if (state === "error") {
+          return Promise.reject(new Error("HTTP 502: blocker read failed"));
+        }
+        return Promise.resolve(
+          JSON.stringify(state === "nostate" ? {} : { state }),
+        );
+      }
       if (s.issueReadError !== null) {
         return Promise.reject(new Error(s.issueReadError));
       }
@@ -825,31 +842,197 @@ Deno.test("#5996 - a review read that recovers after an unreadable attempt conve
   assertEquals(latest(s)?.status, "promoted");
 });
 
+const CLOSED_NEXT_ACTION =
+  "none: its issue #8409 is closed, so no completion run will retry the promotion";
+const NO_ISSUE_NEXT_ACTION =
+  "none: its head branch names no issue, so no completion run can retry the promotion";
+
 Deno.test("#5996 - a live claim or closed issue returns before any review read, even with changes requested", async () => {
-  const cases: ((s: Store) => void)[] = [
-    (s) => {
-      s.issue.assignees = [{ login: "VibeCoderST" }];
+  const cases: {
+    setup: (s: Store) => void;
+    check: (s: Store, events: Events, before: string) => void;
+  }[] = [
+    {
+      setup: (s) => {
+        s.issue.assignees = [{ login: "VibeCoderST" }];
+      },
+      check: (_s, events) => assertEquals(events, []),
     },
-    (s) => {
-      s.issue.state = "CLOSED";
+    {
+      setup: (s) => {
+        s.issue.state = "CLOSED";
+      },
+      check: (s, events, before) => {
+        assertEquals(events.length, 1);
+        assertEquals(events[0]!.module, "draft_promotion");
+        assertEquals(events[0]!.action, "ready_retry");
+        const d = events[0]!.details as Record<string, unknown>;
+        assertEquals(d.nextAction, CLOSED_NEXT_ACTION);
+        assertEquals(d.repo, REPO);
+        assertEquals(s.comments.at(-1)!.body, before);
+        assertEquals(readied(s), false);
+      },
     },
   ];
-  for (const claimOrClose of cases) {
+  for (const c of cases) {
     const s = makeStore();
     seedRecord(s);
     s.reviewDecision = "CHANGES_REQUESTED";
-    claimOrClose(s);
+    c.setup(s);
+    const before = s.comments.at(-1)!.body;
     const logs: string[] = [];
     const events: Events = [];
     assertEquals(await heal(s, minutes(31), events, logs), false);
     assert(s.pr.isDraft);
-    assertEquals(events, []);
+    c.check(s, events, before);
     assertEquals(logs.filter((l) => l.includes("review")), []);
     assertEquals(
       s.calls.some((c) => c.some((a) => a.includes("reviewDecision"))),
       false,
     );
   }
+});
+
+Deno.test("#5996 - a due record on a branch that names no issue is reported and counts no attempt", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.pr.headRefName = "feature/no-issue";
+  const before = s.comments.at(-1)!.body;
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(s.calls.some((c) => c[0] === "issue" && c[1] === "view"), false);
+  assertEquals(events.length, 1);
+  assertEquals(events[0]!.module, "draft_promotion");
+  assertEquals(events[0]!.action, "ready_retry");
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.nextAction, NO_ISSUE_NEXT_ACTION);
+  assertEquals(d.repo, REPO);
+  assertEquals(s.comments.at(-1)!.body, before);
+  assertEquals(readied(s), false);
+  assertEquals(
+    s.calls.some((c) => c.some((a) => a.includes("reviewDecision"))),
+    false,
+  );
+  assertStringIncludes(logs.join("\n"), "names no issue");
+});
+
+Deno.test("#5996 - a waiting record with a closed issue is unchanged: logged as waiting, no event, no issue read", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.issue.state = "CLOSED";
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(10), events, logs), false);
+  assertEquals(events, []);
+  assertStringIncludes(logs.join("\n"), "waiting");
+  assertEquals(s.calls.some((c) => c[0] === "issue" && c[1] === "view"), false);
+});
+
+Deno.test("#5996 - a record-less open hold checks each blocker's state and keeps unreadable ones", async () => {
+  const s = makeStore();
+  s.pr.body = `${DRAFT_CONTINUATION_MARKER}\n\nPart of #8409\n\nDepends on #12`;
+  s.issue.body =
+    "Blocked by stSoftwareAU/GRQ-AutoTrader#7000\n\nDepends on #13";
+  s.blockerStates = {
+    "#12": "CLOSED",
+    "#13": "error",
+    "stSoftwareAU/GRQ-AutoTrader#7000": "OPEN",
+  };
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assertEquals(events.length, 1);
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.blockers, ["stSoftwareAU/GRQ-AutoTrader#7000", "#13"]);
+  assertEquals(d.closedBlockers, ["#12"]);
+  const next = String(d.nextAction);
+  assertStringIncludes(next, "stSoftwareAU/GRQ-AutoTrader#7000");
+  assertStringIncludes(next, "#13");
+  assert(!next.includes("#12"));
+  const log = logs.join("\n");
+  assertStringIncludes(log, "#13");
+  assertStringIncludes(log, "HTTP 502");
+  assertStringIncludes(log, "closed blockers: #12");
+
+  // Positive control: every blocker closed leaves none and the plain resume.
+  const c = makeStore();
+  c.pr.body = s.pr.body;
+  c.issue.body = s.issue.body;
+  c.blockerStates = {
+    "#12": "CLOSED",
+    "#13": "MERGED",
+    "stSoftwareAU/GRQ-AutoTrader#7000": "closed",
+  };
+  const cEvents: Events = [];
+  const cLogs: string[] = [];
+  assertEquals(await heal(c, minutes(31), cEvents, cLogs), false);
+  const cd = cEvents[0]!.details as Record<string, unknown>;
+  assertEquals(cd.blockers, []);
+  assertEquals(cd.closedBlockers, [
+    "#12",
+    "stSoftwareAU/GRQ-AutoTrader#7000",
+    "#13",
+  ]);
+  const cLog = cLogs.join("\n");
+  assertStringIncludes(cLog, "no open blocker");
+  assert(!cLog.includes("no declared blocker"));
+  assertEquals(
+    cd.nextAction,
+    "a completion run of its issue records a ready promotion for its head",
+  );
+});
+
+Deno.test("#5996 - a blocker read with no state is kept as a blocker", async () => {
+  const s = makeStore();
+  s.issue.body = "Depends on #13";
+  s.blockerStates = { "#13": "nostate" };
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.blockers, ["#13"]);
+  assertEquals(d.closedBlockers, []);
+  assertEquals(
+    logs.some((l) => l.includes("#13") && l.includes("no string state")),
+    true,
+  );
+});
+
+Deno.test("#5996 - a blocker with an unrecognised state is kept as a blocker", async () => {
+  const s = makeStore();
+  s.issue.body = "Depends on #13\n\nDepends on #14";
+  s.blockerStates = { "#13": "UNKNOWN", "#14": "CLOSED" };
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.blockers, ["#13"]);
+  assertEquals(d.closedBlockers, ["#14"]);
+  assertEquals(
+    logs.some((l) => l.includes("#13") && l.includes("UNKNOWN")),
+    true,
+  );
+});
+
+Deno.test("#5996 - a closed-issue record-less hold reads no blocker state", async () => {
+  const s = makeStore();
+  s.issue.state = "CLOSED";
+  s.issue.body = "Depends on #321";
+  s.blockerStates = { "#321": "CLOSED" };
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assertEquals(
+    s.calls.filter((c) =>
+      c[0] === "issue" && c[1] === "view" && !c.includes("state,assignees,body")
+    )
+      .length,
+    0,
+  );
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.blockers, ["#321"]);
+  assertEquals(d.closedBlockers, []);
 });
 
 /**

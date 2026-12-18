@@ -1283,8 +1283,10 @@ reads that signal at both ends
   orphaned-draft self-heal of Issue #4952 never readies it, unless it carries
   a promotion record for its live head, Issue #5996) — via
   [`draft_continuation_pr.ts`](../../worker/deno/lib/draft_continuation_pr.ts).
-  The fleet's own draft never holds its issue (`getBlockingPRForIssue`), so the
-  next run re-claims it, resumes the branch and finishes.
+  The fleet's own draft never holds its issue (`getBlockingPRForIssue`), and
+  nor does the default-branch fleet PR cap, even when other fleet PRs fill
+  it: finishing the draft opens no new PR (Issue #5996). The next run
+  re-claims the issue, resumes the branch and finishes.
 - **Ready, and merging as soon as possible.** When the resumed run completes,
   completion rewrites the draft's body (`Closes #N`, or `Part of #N` while an
   entry is `partial` or `missing`), runs `gh pr ready` and arms squash auto-merge in the

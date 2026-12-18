@@ -950,9 +950,18 @@ Two changes close that window:
   head, else stale head and no change), the backoff (`next-after`: 30 minutes
   doubling per attempt, capped at 6 hours), the attempt bound (after 6 attempts
   the record becomes `exhausted`, the sweep stops and the next completion run
-  retries) and the issue (open, with no fleet-author assignee). Only once all of
-  those pass are the PR's review decision and live labels read, last and
+  retries) and the issue (open, with no fleet-author assignee). Only once all
+  of those pass are the PR's review decision and live labels read, last and
   immediately before marking ready (`gh pr view --json reviewDecision,labels`).
+  A due record (live head matches, backoff passed,
+  attempts below the bound) whose issue is closed, or whose head branch names no
+  issue, is logged and reported as a `draft_promotion` / `ready_retry` event
+  whose next action is `none: its issue #N is closed, so no completion run will
+  retry the promotion` or `none: its head branch names no issue, so no
+  completion run can retry the promotion`. It is not readied, its review
+  decision is not read, no attempt is counted and the record is unchanged. An
+  open issue a fleet author holds still returns silently, since that run is
+  working on it.
   A live `needs-human` label (any case) keeps the draft held, counts no attempt
   and logs a `draft_promotion` / `ready_retry` event whose next action is for a
   person to remove the label; this re-reads the explicit hold at decision time,
@@ -987,22 +996,31 @@ Two changes close that window:
   stays held, and the `needs-human` skip still applies first. On each pass where
   its issue is closed (whatever its assignees), its branch names no issue, or
   its issue is open and no fleet author holds the claim, it is logged as held,
-  naming its `Part of #N` (when the body has one), stating that
-  its body opens with the draft-continuation marker and has no fleet-authored
-  promotion record, its age (hours since the PR's `createdAt`, read in the same
-  `gh pr view` call), its declared blockers and its resume condition. Blockers
-  are the `Depends on` / `Blocked by` references (outside code spans) in the PR
-  body then the issue body, de-duplicated, or "no declared blocker". For an
-  open, unclaimed issue the resume condition is that its blockers close (when it
-  has any), then a completion run of its issue records a ready promotion for its
+  naming its `Part of #N` (when the body has one), stating that its body opens
+  with the draft-continuation marker and has no fleet-authored promotion record,
+  its age (hours since the PR's `createdAt`, read in the same `gh pr view`
+  call), its blockers (on the open, unclaimed path, the open or unreadable ones,
+  then any closed ones; elsewhere the declared ones) and its resume condition.
+  Blockers are the `Depends on` / `Blocked by` references (outside code spans)
+  in the PR body then the issue body, de-duplicated, or "no declared blocker"
+  (the log says "no open blocker" when every declared blocker is closed). For an
+  open, unclaimed issue (only that path) each declared blocker's state is read
+  with one `gh issue view <N> --repo <repo> --json state` (GraphQL) per blocker
+  per pass. A closed (or merged) blocker is listed in `closedBlockers` and
+  dropped from the resume condition. An open blocker, or one whose read fails, lacks
+  a `state` or reports a state other than open, closed or merged, stays in
+  `blockers` (fail closed) and the read failure is logged. The resume condition is that the remaining blockers close (when any
+  remain), then a completion run of its issue records a ready promotion for its
   head; for a closed issue or a branch that names no issue it is "none", because
-  no completion run will record one. It also logs a `draft_promotion` /
-  `held_no_record` event (result `skipped`) carrying that age, the `Part of`
-  issue, the `blockers` list and the resume condition as its next action. An
-  open issue a fleet author holds is not reported (that run is still working on
-  the draft); a failed, assignee-less or state-less issue read is only logged,
-  and the next pass re-reads. Each attempt logs a `draft_promotion` / `ready_retry`
-  event to `logs/self-heal.jsonl` (reported by `self-heal-summary`). A stranded
+  no completion run will record one, and no blocker state is read there
+  (`blockers` stays the declared list and `closedBlockers` is empty). It also
+  logs a `draft_promotion` / `held_no_record` event (result `skipped`) carrying
+  that age, the `Part of` issue, the `blockers` and `closedBlockers` lists and
+  the resume condition as its next action. An open issue a fleet author holds is
+  not reported (that run is still working on the draft); a failed, assignee-less
+  or state-less issue read is only logged, and the next pass re-reads. Each
+  attempt logs a `draft_promotion` / `ready_retry` event to
+  `logs/self-heal.jsonl` (reported by `self-heal-summary`). A stranded
   stale-head or exhausted record logs the same event on every pass, and a
   waiting record logs its age, cause and next action. `self-heal-summary` lists
   under "Stranded drafts" each PR whose latest `draft_promotion` event in the
@@ -1011,8 +1029,7 @@ Two changes close that window:
   still-stranded draft is re-reported every pass, so one not reported for 24
   hours (readied by its completion run, merged or closed) drops off. Marking
   ready never approves or merges, review and required checks are unchanged, and
-  a stale
-  draft-state CI run is never re-run (Issues #4160, #5966).
+  a stale draft-state CI run is never re-run (Issues #4160, #5966).
 
 ```mermaid
 sequenceDiagram
