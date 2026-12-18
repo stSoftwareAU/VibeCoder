@@ -31,8 +31,9 @@
  *   the sweep retries it only when every extra check holds: trust (the record
  *   comment's author is a fleet author), the live head equals the record's
  *   head, the backoff time has passed, the attempts are below the bound, and
- *   the PR's review decision does not request changes (Issue #5996; a read
- *   that fails or lacks the `reviewDecision` field stays held).
+ *   the PR's review decision does not request changes and it carries no live
+ *   `needs-human` label (Issue #5996; a read that fails or lacks the
+ *   `reviewDecision` or `labels` field stays held).
  *   A marker body with no record stays held, so an intentional hold (e.g. a
  *   security rollout draft) is never published. `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
@@ -293,7 +294,7 @@ export async function readyOrphanedDraftPr(
       // draft stays held.
       const unreadableNextAction =
         "the sweep re-reads the review decision on its next pass";
-      let review: { reviewDecision?: unknown };
+      let review: { reviewDecision?: unknown; labels?: unknown };
       try {
         review = JSON.parse(
           await gh([
@@ -303,7 +304,7 @@ export async function readyOrphanedDraftPr(
             "--repo",
             repo,
             "--json",
-            "reviewDecision",
+            "reviewDecision,labels",
           ]),
         ) as typeof review;
       } catch (err) {
@@ -318,16 +319,40 @@ export async function readyOrphanedDraftPr(
         });
         return false;
       }
-      if (typeof review?.reviewDecision !== "string") {
+      if (
+        typeof review?.reviewDecision !== "string" ||
+        !Array.isArray(review.labels)
+      ) {
         log(
           `PR #${prNumber}'s review decision is unreadable: the ` +
-            "reviewDecision field is missing or not a string, so its held " +
+            "reviewDecision or labels field is missing or malformed, so its " +
+            "held " +
             "draft stays a draft (Issue #5996)",
         );
         await emitEvent({
           ...promotionTelemetry(record, now(), unreadableNextAction),
           reason:
             `PR #${prNumber} ready promotion held: review decision unreadable`,
+        });
+        return false;
+      }
+      // Issue #5996: re-read the explicit hold at decision time. The sweep's
+      // listing may predate a `needs-human` label added since, so the live
+      // label set is checked here; no attempt is counted.
+      const heldByPerson = review.labels.some((l: unknown) =>
+        typeof (l as { name?: unknown })?.name === "string" &&
+        (l as { name: string }).name.toLowerCase() === "needs-human"
+      );
+      if (heldByPerson) {
+        const nextAction = "a person removes the needs-human label; the " +
+          "sweep retries on its next pass after that";
+        log(
+          `${recordBase}: held by the needs-human label; next action: ` +
+            `${nextAction} (Issue #5996)`,
+        );
+        await emitEvent({
+          ...promotionTelemetry(record, now(), nextAction),
+          reason: `PR #${prNumber} ready promotion held: needs-human label`,
         });
         return false;
       }

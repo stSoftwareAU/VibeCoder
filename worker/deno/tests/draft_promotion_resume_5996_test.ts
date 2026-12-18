@@ -64,6 +64,8 @@ function makeStore() {
     reviewReadError: null as string | null,
     /** When true, the review-decision response omits the `reviewDecision` key. */
     reviewOmitKey: false,
+    /** Live PR labels the review-decision read reports. */
+    labels: [] as { name: string }[],
     commentsThrow: false,
     /** Heads returned by successive `headRefOid,isDraft` views. */
     headViewQueue: [] as string[],
@@ -104,13 +106,15 @@ function fakeGh(s: Store) {
       return (args[i + 1] ?? "").replace(/^body=/, "");
     };
     if (args[0] === "pr" && args[1] === "view") {
-      if (args.includes("reviewDecision")) {
+      if (args.includes("reviewDecision,labels")) {
         if (s.reviewReadError !== null) {
           return Promise.reject(new Error(s.reviewReadError));
         }
         return Promise.resolve(
           JSON.stringify(
-            s.reviewOmitKey ? {} : { reviewDecision: s.reviewDecision },
+            s.reviewOmitKey
+              ? { labels: s.labels }
+              : { reviewDecision: s.reviewDecision, labels: s.labels },
           ),
         );
       }
@@ -394,6 +398,47 @@ Deno.test("#5996 - changes requested keeps a due record held and counts no attem
   );
   const details = events[0]!.details as Record<string, unknown>;
   assertStringIncludes(String(details.nextAction), "requested review changes");
+});
+
+Deno.test("#5996 - a live needs-human label holds a due record and counts no attempt", async () => {
+  for (const name of ["needs-human", "Needs-Human"]) {
+    const s = makeStore();
+    seedRecord(s);
+    s.reviewDecision = "APPROVED";
+    s.labels = [{ name: "bug" }, { name }];
+    const before = s.comments[0]!.body;
+    const events: Events = [];
+    const logs: string[] = [];
+    assertEquals(await heal(s, minutes(31), events, logs), false, name);
+    assert(s.pr.isDraft, name);
+    assertEquals(readied(s), false, name);
+    assertEquals(s.autoMerge, [], name);
+    assertEquals(s.comments[0]!.body, before, name);
+    assertEquals(latest(s)?.attempts, 1, name);
+    assertEquals(events.length, 1, name);
+    assertStringIncludes(String(events[0]!.reason), "needs-human label");
+    const details = events[0]!.details as Record<string, unknown>;
+    assertStringIncludes(String(details.nextAction), "removes the needs-human");
+    assert(logs.some((l) => l.includes("held by the needs-human label")));
+  }
+  // Allowed control: the same record with the label removed converges.
+  const s = makeStore();
+  seedRecord(s);
+  s.reviewDecision = "APPROVED";
+  s.labels = [{ name: "bug" }];
+  assertEquals(await heal(s, minutes(31), []), true);
+  assertEquals(s.pr.isDraft, false);
+});
+
+Deno.test("#5996 - a review read without a labels array stays a draft", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  (s as { labels: unknown }).labels = null;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertStringIncludes(String(events[0]?.reason), "review decision unreadable");
 });
 
 Deno.test("#5996 - an approved or review-required draft converges as before", async () => {
