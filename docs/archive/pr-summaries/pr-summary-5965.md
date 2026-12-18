@@ -5,8 +5,8 @@ The fleet secret scan now reads every line of a visible block scalar owned by
 object-literal property line in an `actions/github-script` body, or a heredoc
 `key: value` line in a `run: |` block. Before this change, `shellBodyOf`
 returned null for any `word:` row other than `run`/`script`. A host on such a
-line was therefore never judged, and the multi-line call reader from
-Issue #5863 lost a carried call at that line. Closes #5965.
+line was therefore never judged, and the multi-line call reader from Issue #5863
+lost a carried call at that line. Closes #5965.
 
 ## Spec
 
@@ -23,21 +23,21 @@ Issue #5863 lost a carried call at that line. Closes #5965.
 - An opener's indent is its key column (the `YAML_PREFIX` length). For
   `- run: |` that means a sibling step key such as `env:` or `name:` ends the
   block, so a real YAML value row after the block stays silent.
-- A row inside a `run`/`script` block opens no nested block: a `body: |` line
-  in a heredoc is script text, so the lines under it stay shell. Openers inside
+- A row inside a `run`/`script` block opens no nested block: a `body: |` line in
+  a heredoc is script text, so the lines under it stay shell. Openers inside
   another key's block (`body: |`) behave as before.
 - With no opener visible (the hunk starts mid-block), a key-less row is still
   shell (fail closed), and a key-shaped row is still read as a YAML key. The
-  issue scopes the fix to a *visible* block, and with no opener in sight the
+  issue scopes the fix to a _visible_ block, and with no opener in sight the
   scan cannot tell script text from YAML.
-- Inside a `run`/`script` block, `isCodeRow` skips the metadata-key check, so
-  an `id:` or `name:` property line is code.
+- Inside a `run`/`script` block, `isCodeRow` skips the metadata-key check, so an
+  `id:` or `name:` property line is code.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: review — reviewed main@07adc3cef587 — since
-  2026-12-15T09:24:14Z (issue opened) — 2 overlapping, 0 cited by an owner,
-  0 delivered by this issue. Classification: **actionable**. `40477ea4e9c0`
+  2026-12-15T09:24:14Z (issue opened) — 2 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **actionable**. `40477ea4e9c0`
   (#5941) added the multi-line call reader this issue extends, and
   `ae95e1fb39b5` (#6005) changed only unrelated CODING-STANDARDS.md text.
 - This is a purely backend/CLI change; no UI file is touched.
@@ -61,13 +61,12 @@ flowchart TD
   files in this repository as all-added diffs with the base and the head scan.
   - Both runs gave the same 4 findings: the existing `curl` rows in
     `validate-scripts.yml`, flagged because no literal host could be read.
-  - The head adds no new finding, so there are 0 new false positives and 0
-    lost findings.
+  - The head adds no new finding, so there are 0 new false positives and 0 lost
+    findings.
   - The test file's fixtures, all 153 tests in that file, are the look-alike
     corpus, and they pass at head.
-- Issue numbers in the diff: #5965 (this issue), and #5863 (already cited in
-  the module) for "Agent rules and audit checks from the HashiCorp CI
-  compromise".
+- Issue numbers in the diff: #5965 (this issue), and #5863 (already cited in the
+  module) for "Agent rules and audit checks from the HashiCorp CI compromise".
 
 ## Test Plan
 
@@ -79,9 +78,9 @@ flowchart TD
     - A `url: 'https://evil.example/hook',` property line is reported as a
       non-package host.
     - Both fail on base.
-  - **"a key-shaped line inside a script block does not end the carried
-    call"**: a `port: 443,` line keeps the call open, so `}, 'evil.example');`
-    fires. Fails on base.
+  - **"a key-shaped line inside a script block does not end the carried call"**:
+    a `port: 443,` line keeps the call open, so `}, 'evil.example');` fires.
+    Fails on base.
   - **"every line of a run block is shell, even a key-shaped heredoc line"**
     - a heredoc `endpoint: https://…` line fires;
     - a URL under a heredoc `body: |` fires, because no nested block opens;
@@ -93,12 +92,11 @@ flowchart TD
     - a step-level `env:` after a `script: |` block;
     - a key-shaped `url:` row with no opener visible;
     - a package-host (`api.github.com`) property line inside a script block.
-    - Passes on base as well. It guards the key-column rule: with the row's
-      dash column used as the opener indent, the sibling `env:` value would
-      fire.
+    - Passes on base as well. It guards the key-column rule: with the row's dash
+      column used as the opener indent, the sibling `env:` value would fire.
 - No existing test was edited or removed. The whole file and
-  `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` pass at head
-  (159 passed, 0 failed).
+  `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts` pass at head (159
+  passed, 0 failed).
 - `deno fmt --check`, `deno lint` and `deno check` are clean on the changed lib
   and test file. markdownlint is clean on the two edited Markdown files.
 - `./quality.sh < /dev/null` did not finish within my 1,500-second limit.
@@ -109,8 +107,8 @@ flowchart TD
 
 <!-- vibe-quality-gate-skipped reason="./quality.sh exceeded the 1500 s bound in its Deno test stage after every earlier stage passed; targeted fmt, lint, check and the touched tests passed; the worker re-runs the gate before the PR" -->
 
-Not done or not checked: the full Deno unit suite (the gate's Deno stage did
-not finish here). Remaining risk: a fleet workflow whose `run` heredoc writes a
+Not done or not checked: the full Deno unit suite (the gate's Deno stage did not
+finish here). Remaining risk: a fleet workflow whose `run` heredoc writes a
 config file with a non-package URL now draws a finding. That is the fail-closed
 behaviour the issue asks for, but this repository's own workflows hold no such
 row.
