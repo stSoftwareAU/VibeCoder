@@ -40,9 +40,17 @@
  *   logged and reported, and the sweep re-reads on its next pass;
  *   changes-requested and needs-human count none).
  *   A marker body with no record stays held, so an intentional hold (e.g. a
- *   security rollout draft) is never published; it is logged and reported as
+ *   security rollout draft) is never published. It is logged and reported as
  *   a `held_no_record` event with its age (from the PR's `createdAt`), reason
- *   and resume condition. `markDraftReadyAndAwaitCi`
+ *   and resume condition on each pass when its issue is closed (whatever its
+ *   assignees), when its branch names no issue, or when its issue is open and
+ *   no fleet author holds the claim (each with its next action: a completion
+ *   run, or none). An open issue a fleet author holds is not reported (that
+ *   run is still working on it). A failed, assignee-less or state-less issue
+ *   read is only logged, and the next pass re-reads. The blockers are
+ *   the `Depends on` / `Blocked by` references (outside code spans) in the PR
+ *   body then the issue body (`gh issue view --json state,assignees,body`),
+ *   and the resume condition lists them. `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
  *   The PR body, including `Part of #N`, is never rewritten;
  * - the issue is OPEN and no assignee is a fleet author (case-insensitive).
@@ -61,8 +69,10 @@ import {
   type MarkReadyResult,
   opensWithDraftContinuationMarker,
 } from "./draft_continuation_pr.ts";
+import { formatDependencyRef } from "./blocked_outcome.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
+import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { sanitiseLogField } from "./issue_finder_logger.ts";
 import { extractPartOfIssueNumbers } from "./missing_criterion_close_guard.ts";
 import {
@@ -147,7 +157,14 @@ export async function readyOrphanedDraftPr(
   const info = args.info ?? log;
   const sleep = args.sleep ?? realSleep;
   const now = args.now ?? (() => new Date());
-  const emitEvent = args.emitEvent ?? emitSelfHealEventAuto;
+  const baseEmit = args.emitEvent ?? emitSelfHealEventAuto;
+  // Issue #5996: stamp the repo so self-heal-summary keys each PR's events together.
+  const emitEvent = (event: Omit<SelfHealEvent, "timestamp">) =>
+    baseEmit(
+      event.details && !("repo" in event.details)
+        ? { ...event, details: { ...event.details, repo } }
+        : event,
+    );
   const pr = String(prNumber);
   try {
     let view: {
@@ -192,6 +209,12 @@ export async function readyOrphanedDraftPr(
     let record: PromotionRecord | null = null;
     let commentId = 0;
     let recordBase = "";
+    let recordlessHold: {
+      partOf: number | undefined;
+      blockers: string[];
+      createdAt: string | null;
+      heldAge: number | null;
+    } | null = null;
     if (opensWithDraftContinuationMarker(view.body)) {
       const found = await readLatestPromotionRecord({
         repo,
@@ -207,104 +230,148 @@ export async function readyOrphanedDraftPr(
         return false;
       }
       if (found === null) {
-        // Issue #5996: a marker body with no record is held and reported with
-        // its Part of issue and resume condition. The hold may be intentional
-        // (e.g. a security rollout), so its cause is not assumed.
+        // Issue #5996: a marker body with no record is held. The hold may be
+        // intentional (e.g. a security rollout), so its cause is not assumed.
+        // It is reported below, once the issue read shows whether a live
+        // claim's run is still working on it (a claim keeps it silent).
         const partOf = extractPartOfIssueNumbers(view.body)[0];
-        const partOfNote = partOf === undefined ? "" : ` (Part of #${partOf})`;
-        const nextAction = "a completion run of its issue records a ready " +
-          "promotion for its head";
+        const blockers = extractDependencyReferencesDetailed(view.body).map(
+          formatDependencyRef,
+        );
         // An absent or unparseable `createdAt` is an unknown age, never 0,
         // so a stranded draft is not reported as brand new.
         const createdAt = typeof view.createdAt === "string" &&
             !Number.isNaN(Date.parse(view.createdAt))
           ? view.createdAt
           : null;
-        const heldAge = createdAt === null
-          ? null
-          : Number(ageHours(createdAt, now()));
-        info(
-          `PR #${prNumber} stays held${partOfNote}: its body opens with the ` +
-            "draft-continuation marker and it has no fleet-authored ready " +
-            `promotion record (age ${heldAge ?? "unknown"}h); resume ` +
-            `condition: ${nextAction} (Issue #5996)`,
-        );
-        // Surface the stranded hold in fleet telemetry with its age, reason
-        // and next action, so a record-less hold is visible, not only logged.
-        await emitEvent({
-          module: "draft_promotion",
-          action: "held_no_record",
-          reason: `PR #${prNumber} held: draft-continuation marker with no ` +
-            "ready promotion record",
-          result: "skipped",
-          details: {
-            repo,
-            prNumber,
-            partOf: partOf ?? null,
-            createdAt,
-            ageHours: heldAge,
-            nextAction,
-          },
-        });
-        return false;
-      }
-      const liveHead = typeof view.headRefOid === "string"
-        ? view.headRefOid.toLowerCase()
-        : "";
-      const decision = decidePromotion(found.record, liveHead, now());
-      const age = ageHours(found.record.since, now());
-      const base = `PR #${prNumber} promotion record (head ` +
-        `${found.record.head}, live head ${liveHead || "unknown"}, cause ` +
-        `${found.record.cause}, age ${age}h)`;
-      if (decision.action !== "promote") {
-        if (decision.action === "wait") {
-          info(
-            `${base}: waiting; next action: retry after ${decision.until} ` +
-              "(Issue #5996)",
-          );
-        } else if (decision.action === "done") {
-          info(
-            `${base}: already promoted; next action: none (Issue #5996)`,
-          );
-        } else {
-          // A stale-head or exhausted record is a stranded draft: surface its
-          // age, cause and next action in fleet telemetry, not only the log.
-          const nextAction = decision.action === "stale-head"
-            ? `none until the next completion run of the issue records live ` +
-              `head ${decision.liveHead || "unknown"}`
-            : "the next completion run of the issue retries";
-          log(
-            `${base}: ${
-              decision.action === "stale-head"
-                ? `record head ${decision.recordHead} is stale`
-                : "retries exhausted"
-            }; next action: ${nextAction} (Issue #5996)`,
-          );
-          await emitEvent(promotionTelemetry(
-            {
-              ...found.record,
-              ...(decision.action === "exhausted"
-                ? { status: "exhausted" as const }
-                : {}),
-            },
-            now(),
-            nextAction,
-          ));
+        recordlessHold = {
+          partOf,
+          blockers,
+          createdAt,
+          heldAge: createdAt === null
+            ? null
+            : Number(ageHours(createdAt, now())),
+        };
+      } else {
+        const liveHead = typeof view.headRefOid === "string"
+          ? view.headRefOid.toLowerCase()
+          : "";
+        const decision = decidePromotion(found.record, liveHead, now());
+        const age = ageHours(found.record.since, now());
+        const base = `PR #${prNumber} promotion record (head ` +
+          `${found.record.head}, live head ${liveHead || "unknown"}, cause ` +
+          `${found.record.cause}, age ${age}h)`;
+        if (decision.action !== "promote") {
+          if (decision.action === "wait") {
+            info(
+              `${base}: waiting; next action: retry after ${decision.until} ` +
+                "(Issue #5996)",
+            );
+          } else if (decision.action === "done") {
+            info(
+              `${base}: already promoted; next action: none (Issue #5996)`,
+            );
+          } else {
+            // A stale-head or exhausted record is a stranded draft: surface its
+            // age, cause and next action in fleet telemetry, not only the log.
+            const nextAction = decision.action === "stale-head"
+              ? `none until the next completion run of the issue records live ` +
+                `head ${decision.liveHead || "unknown"}`
+              : "the next completion run of the issue retries";
+            log(
+              `${base}: ${
+                decision.action === "stale-head"
+                  ? `record head ${decision.recordHead} is stale`
+                  : "retries exhausted"
+              }; next action: ${nextAction} (Issue #5996)`,
+            );
+            await emitEvent(promotionTelemetry(
+              {
+                ...found.record,
+                ...(decision.action === "exhausted"
+                  ? { status: "exhausted" as const }
+                  : {}),
+              },
+              now(),
+              nextAction,
+            ));
+          }
+          return false;
         }
-        return false;
+        record = found.record;
+        commentId = found.commentId;
+        recordBase = base;
       }
-      record = found.record;
-      commentId = found.commentId;
-      recordBase = base;
     }
 
     const branch = typeof view.headRefName === "string"
       ? view.headRefName
       : (args.headRefName ?? "");
     const issueNumber = issueNumberFromBranch(branch);
-    if (issueNumber === null) return false;
 
-    let issue: { state?: unknown; assignees?: unknown };
+    // Issue #5996: report a record-less hold (same log and event shape at
+    // every site). Blockers are the PR-body refs then the issue-body refs.
+    const reportRecordlessHold = async (
+      nextAction: string,
+      issueBody?: unknown,
+    ): Promise<void> => {
+      if (!recordlessHold) return;
+      const { partOf, createdAt, heldAge } = recordlessHold;
+      const blockers: string[] = [];
+      const seen = new Set<string>();
+      const add = (ref: string) => {
+        if (seen.has(ref.toLowerCase())) return;
+        seen.add(ref.toLowerCase());
+        blockers.push(ref);
+      };
+      recordlessHold.blockers.forEach(add);
+      if (typeof issueBody === "string") {
+        extractDependencyReferencesDetailed(issueBody).map(formatDependencyRef)
+          .forEach(add);
+      }
+      const partOfNote = partOf === undefined ? "" : ` (Part of #${partOf})`;
+      const resume = nextAction.startsWith("none:")
+        ? nextAction
+        : blockers.length === 0
+        ? nextAction
+        : `its blockers (${blockers.join(", ")}) close, then ${nextAction}`;
+      info(
+        `PR #${prNumber} stays held${partOfNote}: its body opens with the ` +
+          "draft-continuation marker and it has no fleet-authored ready " +
+          `promotion record (age ${heldAge ?? "unknown"}h; ${
+            blockers.length === 0
+              ? "no declared blocker"
+              : `blockers: ${blockers.join(", ")}`
+          }); resume condition: ${resume} (Issue #5996)`,
+      );
+      // Surface the stranded hold in fleet telemetry with its age, blockers,
+      // reason and next action, so it is visible, not only logged.
+      await emitEvent({
+        module: "draft_promotion",
+        action: "held_no_record",
+        reason: `PR #${prNumber} held: draft-continuation marker with no ` +
+          "ready promotion record",
+        result: "skipped",
+        details: {
+          repo,
+          prNumber,
+          partOf: partOf ?? null,
+          createdAt,
+          ageHours: heldAge,
+          blockers,
+          nextAction: resume,
+        },
+      });
+    };
+    if (issueNumber === null) {
+      await reportRecordlessHold(
+        "none: its head branch names no issue, so no completion run can " +
+          "record a ready promotion",
+      );
+      return false;
+    }
+
+    let issue: { state?: unknown; assignees?: unknown; body?: unknown };
     try {
       issue = JSON.parse(
         await gh([
@@ -314,7 +381,7 @@ export async function readyOrphanedDraftPr(
           "--repo",
           repo,
           "--json",
-          "state,assignees",
+          "state,assignees,body",
         ]),
       ) as typeof issue;
     } catch (err) {
@@ -324,7 +391,23 @@ export async function readyOrphanedDraftPr(
       );
       return false;
     }
-    if (issue.state !== "OPEN") return false;
+    // Only a CLOSED state is the closed hold. A missing or unrecognised state
+    // is a malformed read: logged, not reported, and not treated as closed.
+    if (issue.state === "CLOSED") {
+      await reportRecordlessHold(
+        `none: its issue #${issueNumber} is closed, so no completion run ` +
+          "will record a ready promotion",
+        issue.body,
+      );
+      return false;
+    }
+    if (issue.state !== "OPEN") {
+      log(
+        `issue #${issueNumber} read for PR #${prNumber} has no OPEN or ` +
+          "CLOSED state field, so its draft stays a draft (Issue #4952)",
+      );
+      return false;
+    }
     if (!Array.isArray(issue.assignees)) {
       log(
         `issue #${issueNumber} read for PR #${prNumber} has no assignees ` +
@@ -338,7 +421,17 @@ export async function readyOrphanedDraftPr(
         [...fleetAuthors],
       )
     );
+    // A live claim's run is still working on the draft: stay silent.
     if (claimed) return false;
+
+    if (recordlessHold) {
+      // An open, unclaimed issue is stranded: report it (Issue #5996).
+      await reportRecordlessHold(
+        "a completion run of its issue records a ready promotion for its head",
+        issue.body,
+      );
+      return false;
+    }
 
     if (record) {
       // Issue #5996: re-read the required review before readying the draft.

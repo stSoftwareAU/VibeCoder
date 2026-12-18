@@ -52,7 +52,11 @@ function makeStore() {
       headRefOid: SHA_A,
       createdAt: "2026-12-16T00:00:00.000Z",
     },
-    issue: { state: "OPEN", assignees: [] as { login: string }[] },
+    issue: {
+      state: "OPEN",
+      assignees: [] as { login: string }[],
+      body: undefined as string | undefined,
+    },
     comments: [] as Comment[],
     checkRuns: {
       [SHA_A]: [{ id: 1, conclusion: "skipped" }],
@@ -68,6 +72,8 @@ function makeStore() {
     /** Live PR labels the review-decision read reports. */
     labels: [] as { name: string }[],
     commentsThrow: false,
+    /** When set, the issue read fails with this error. */
+    issueReadError: null as string | null,
     /** When set, a comment PATCH (the record write) fails with this error. */
     patchFail: null as string | null,
     /** Heads returned by successive `headRefOid,isDraft` views. */
@@ -132,6 +138,9 @@ function fakeGh(s: Store) {
       return Promise.resolve(JSON.stringify(s.pr));
     }
     if (args[0] === "issue" && args[1] === "view") {
+      if (s.issueReadError !== null) {
+        return Promise.reject(new Error(s.issueReadError));
+      }
       return Promise.resolve(JSON.stringify(s.issue));
     }
     if (args[0] === "pr" && args[1] === "ready") {
@@ -329,6 +338,19 @@ Deno.test("#5996 - failed retry counts attempts, emits telemetry and exhausts af
   );
 });
 
+Deno.test("#5996 - ready_retry telemetry names its repo and PR number so the summary keys it with the held event", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.readyFail = RATE_LIMIT;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  const retry = events.find((e) => e.action === "ready_retry");
+  assert(retry, "a ready_retry event is emitted");
+  const details = retry.details as Record<string, unknown>;
+  assertEquals(details.repo, REPO);
+  assertEquals(details.prNumber, PR);
+});
+
 Deno.test("#5996 - intentional hold with no record is never readied or commented on", async () => {
   const s = makeStore();
   s.pr.headRefName = "issue-7464-security-rollout";
@@ -336,7 +358,7 @@ Deno.test("#5996 - intentional hold with no record is never readied or commented
   assertEquals(await heal(s, minutes(31), [], logs), false);
   assert(s.pr.isDraft);
   assertEquals(s.comments, []);
-  // The hold is reported with its blocker and resume condition (Issue #5996).
+  // The hold is reported with its Part of issue and resume condition (Issue #5996).
   const held = logs.join("\n");
   assertStringIncludes(held, "held");
   assertStringIncludes(held, "Part of #8409");
@@ -366,6 +388,187 @@ Deno.test("#5996 - a record-less hold is reported in telemetry with its age, rea
   assertEquals(d.ageHours, 24.5);
   assertStringIncludes(String(d.nextAction), "completion run");
   assertStringIncludes(logs.join("\n"), "age 24.5h");
+  assertEquals(d.blockers, []);
+  assertEquals(
+    d.nextAction,
+    "a completion run of its issue records a ready promotion for its head",
+  );
+});
+
+Deno.test("#5996 - a record-less hold whose issue is claimed is not reported as stranded", async () => {
+  const s = makeStore();
+  s.issue.assignees = [{ login: FLEET[0]! }];
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(s.comments, []);
+  assertEquals(readied(s), false);
+  assertEquals(events.length, 0);
+  assert(!logs.some((l) => l.includes("stays held")));
+
+  // Positive control: the same hold with no claim is reported once.
+  const open = makeStore();
+  const openEvents: Events = [];
+  assertEquals(await heal(open, minutes(31), openEvents), false);
+  assertEquals(openEvents.length, 1);
+  assertEquals(openEvents[0]!.action, "held_no_record");
+});
+
+Deno.test("#5996 - a record-less hold whose issue is closed is reported with no resume", async () => {
+  const s = makeStore();
+  s.issue.state = "CLOSED";
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(s.comments, []);
+  assertEquals(readied(s), false);
+  assertEquals(events.length, 1);
+  assertEquals(events[0]!.action, "held_no_record");
+  const next = String(
+    (events[0]!.details as Record<string, unknown>).nextAction,
+  );
+  assertStringIncludes(next, "is closed");
+  assertStringIncludes(next, "#8409");
+});
+
+Deno.test("#5996 - a record-less hold on a branch that names no issue is reported with no resume", async () => {
+  const s = makeStore();
+  s.pr.headRefName = "feature-no-issue";
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(events.length, 1);
+  assertEquals(events[0]!.action, "held_no_record");
+  assertStringIncludes(
+    String((events[0]!.details as Record<string, unknown>).nextAction),
+    "names no issue",
+  );
+  assertEquals(
+    s.calls.some((c) => c[0] === "issue" && c[1] === "view"),
+    false,
+  );
+});
+
+Deno.test("#5996 - a record-less hold on a closed issue with a declared blocker reports no blocker resume", async () => {
+  const s = makeStore();
+  s.issue.state = "CLOSED";
+  s.issue.body = "Depends on #321";
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(events.length, 1);
+  const d = events[0]!.details as Record<string, unknown>;
+  const next = String(d.nextAction);
+  assert(next.startsWith("none:"));
+  assert(!next.includes("its blockers"));
+  assertEquals(d.blockers, ["#321"]);
+});
+
+Deno.test("#5996 - a record-less hold on a branch that names no issue with a PR-body blocker reports no blocker resume", async () => {
+  const s = makeStore();
+  s.pr.headRefName = "feature-no-issue";
+  s.pr.body =
+    `${DRAFT_CONTINUATION_MARKER}\n\nPart of #8409\n\nDepends on #321`;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(events.length, 1);
+  const d = events[0]!.details as Record<string, unknown>;
+  const next = String(d.nextAction);
+  assert(next.startsWith("none:"));
+  assert(!next.includes("its blockers"));
+  assertEquals(d.blockers, ["#321"]);
+});
+
+Deno.test("#5996 - a record-less hold whose issue read lacks assignees is logged and not reported", async () => {
+  const s = makeStore();
+  delete (s.issue as { assignees?: unknown }).assignees;
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assertEquals(events.length, 0);
+  assertStringIncludes(logs.join("\n"), "no assignees");
+});
+
+Deno.test("#5996 - a record-less hold whose issue read lacks state is logged and not reported", async () => {
+  const s = makeStore();
+  delete (s.issue as { state?: unknown }).state;
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertEquals(events.length, 0);
+  assertStringIncludes(logs.join("\n"), "state field");
+
+  // Positive control: the same fixture with state CLOSED is reported.
+  const closed = makeStore();
+  closed.issue.state = "CLOSED";
+  const closedEvents: Events = [];
+  assertEquals(await heal(closed, minutes(31), closedEvents), false);
+  assertEquals(closedEvents.length, 1);
+  assertEquals(closedEvents[0]!.action, "held_no_record");
+  assert(
+    String((closedEvents[0]!.details as Record<string, unknown>).nextAction)
+      .startsWith("none:"),
+  );
+});
+
+Deno.test("#5996 - a record-less hold reports blockers declared in its issue body", async () => {
+  const s = makeStore();
+  s.issue.body =
+    "Depends on #321\n\nBlocked by stSoftwareAU/GRQ-AutoTrader#7000";
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assertEquals(events.length, 1);
+  assertEquals(
+    (events[0]!.details as Record<string, unknown>).blockers,
+    ["#321", "stSoftwareAU/GRQ-AutoTrader#7000"],
+  );
+
+  // De-duplicated case-insensitively, PR body refs first.
+  const d = makeStore();
+  d.pr.body =
+    `${DRAFT_CONTINUATION_MARKER}\n\nPart of #8409\n\nDepends on #321`;
+  d.issue.body = "depends on #321\n\nBlocked by #5";
+  const dEvents: Events = [];
+  assertEquals(await heal(d, minutes(31), dEvents), false);
+  assertEquals(
+    (dEvents[0]!.details as Record<string, unknown>).blockers,
+    ["#321", "#5"],
+  );
+});
+
+Deno.test("#5996 - a record-less hold whose issue read fails is logged and not reported", async () => {
+  const s = makeStore();
+  s.issueReadError = "HTTP 502";
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assertEquals(events.length, 0);
+  assertStringIncludes(logs.join("\n"), "HTTP 502");
+});
+
+Deno.test("#5996 - a record-less hold reports its declared blockers in its resume condition", async () => {
+  const s = makeStore();
+  s.pr.body = `${DRAFT_CONTINUATION_MARKER}\n\nPart of #8409\n\n` +
+    "Depends on stSoftwareAU/GRQ-AutoTrader#7000\nBlocked by #12\n\n" +
+    "An example: `Depends on #99`.";
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assertEquals(events.length, 1);
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.blockers, ["stSoftwareAU/GRQ-AutoTrader#7000", "#12"]);
+  const next = String(d.nextAction);
+  assertStringIncludes(next, "stSoftwareAU/GRQ-AutoTrader#7000");
+  assertStringIncludes(next, "#12");
+  assertStringIncludes(next, "completion run");
+  assert(!next.includes("#99"));
+  const log = logs.join("\n");
+  assertStringIncludes(log, "#12");
+  assertStringIncludes(log, "stSoftwareAU/GRQ-AutoTrader#7000");
 });
 
 Deno.test("#5996 - a record-less hold without createdAt reports an unknown age", async () => {
