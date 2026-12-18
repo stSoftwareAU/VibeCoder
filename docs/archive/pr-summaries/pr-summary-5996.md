@@ -23,19 +23,19 @@ re-read every pass and held a fleet WIP slot forever. Now:
   is counted. The failure is logged with its cause and reported as an event, and
   the sweep re-reads on its next pass.
 
-- **A record-less hold is reported with its age.** A draft whose body opens
-  with the draft-continuation marker and has no promotion record (for example
-  an intentionally held rollout draft) stays held. The existing PR view now
-  also reads `createdAt`, so the log line gives the hold's age, and a
+- **A record-less hold is reported with its age.** A draft whose body opens with
+  the draft-continuation marker and has no promotion record (for example an
+  intentionally held rollout draft) stays held. The existing PR view now also
+  reads `createdAt`, so the log line gives the hold's age, and a
   `draft_promotion` / `held_no_record` event (result `skipped`) carries the
   repo, the age, the `Part of` issue, the reason and the resume condition. A
   missing or unparseable `createdAt` is an unknown age, never 0. No extra API
   call is made.
-- **Tests pin that arming keeps required checks mandatory.** On the sweep
-  path, with the head's draft-state run red, the recorded draft is armed only
-  through `gh pr merge --auto` (no `--admin`), and the red run is never re-run.
-  If no ready-for-review run registers, the red draft-state run does not count
-  as fresh CI and the draft is not armed.
+- **Tests pin that arming keeps required checks mandatory.** On the sweep path,
+  with the head's draft-state run red, the recorded draft is armed only through
+  `gh pr merge --auto` (no `--admin`), and the red run is never re-run. If no
+  ready-for-review run registers, the red draft-state run does not count as
+  fresh CI and the draft is not armed.
 
 `CHANGES_REQUESTED` and a live `needs-human` label still count no attempt.
 
@@ -91,8 +91,7 @@ flowchart TD
 ```
 
 - Code: `worker/deno/lib/draft_pr_self_heal.ts` (`recordUnreadable`,
-  `REVIEW_READ_STEP`, `failedAttemptNextAction`, the `held_no_record` event)
-  and
+  `REVIEW_READ_STEP`, `failedAttemptNextAction`, the `held_no_record` event) and
   `worker/deno/lib/ready_promotion_record.ts` (`failedStep`).
 - Docs: `docs/MERGE.md` (the recorded-draft bullet, now naming the
   `held_no_record` event and the hold's age) and `docs/GH-API-OPTIMISATION.md`
@@ -141,9 +140,9 @@ flowchart TD
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - intentional hold with no record is never readied or commented on`,
   `...::#5996 - a record-less hold is reported in telemetry with its age, reason and next action`
   — reviewer: partial — reason: holds and `Part of #N` are preserved, nothing
-  invents completion or approval, and a record-less hold now reports its age
-  and a generic resume condition. A rollout draft such as GRQ-AutoTrader#7464
-  gets no real blocker, and nothing resumes a truly unfinished implementation
+  invents completion or approval, and a record-less hold now reports its age and
+  a generic resume condition. A rollout draft such as GRQ-AutoTrader#7464 gets
+  no real blocker, and nothing resumes a truly unfinished implementation
 - **met** — Verify the ready-for-review event and fresh CI on the actual head,
   then use existing arming mechanism only when eligible. No force merge, no
   bypass of reviews/CI/owner bootstrap gates, no weakening credential isolation.
@@ -152,14 +151,14 @@ flowchart TD
   — reviewer: met
 - **partial** — Use existing fleet completion telemetry to surface age, reason
   and next action for stranded drafts; prefer finishing them over starting more
-  work when WIP capacity is full. — evidence: `promotionTelemetry` and `held_no_record` events from
-  `worker/deno/lib/draft_pr_self_heal.ts`;
+  work when WIP capacity is full. — evidence: `promotionTelemetry` and
+  `held_no_record` events from `worker/deno/lib/draft_pr_self_heal.ts`;
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - a record-less hold is reported in telemetry with its age, reason and next action`
   — reviewer: partial — reason: age, reason and next action (now also for
   record-less holds) go to the self-heal events log, not fleet completion
   telemetry, and `self-heal-summary` prints only the reason. No preference for
-  finishing stranded drafts when WIP capacity is full; the fleet PR cap
-  (#2663, `collect_work_on_candidates.ts`) is untouched
+  finishing stranded drafts when WIP capacity is full; the fleet PR cap (#2663,
+  `collect_work_on_candidates.ts`) is untouched
 - **met** — Deterministic regression exercises a completed continuation with
   failed ready command, worker release/restart, stale-head race, fresh CI
   triggering and safe arming; another fixture preserves intentional hold and
@@ -172,11 +171,11 @@ flowchart TD
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - completed continuation with failed ready converges after release/restart`,
   `...::#5996 - sweep arms without bypassing required checks or rerunning the stale draft run`,
   `...::#5996 - a stale red draft-state run is not fresh CI, so the sweep does not arm`
-  — reviewer: partial — reason: convergence is tested, and arming is asserted
-  to use `--auto` without `--admin` and never re-run the red draft-state run.
-  Red CI repair from a stale draft gate is covered only by the existing #5966
-  tests on the CI-fix path, not on the #5996 path. Convergence lasts only until
-  the record is exhausted (about 13.5 h of unreadable reads), after which a
+  — reviewer: partial — reason: convergence is tested, and arming is asserted to
+  use `--auto` without `--admin` and never re-run the red draft-state run. Red
+  CI repair from a stale draft gate is covered only by the existing #5966 tests
+  on the CI-fix path, not on the #5996 path. Convergence lasts only until the
+  record is exhausted (about 13.5 h of unreadable reads), after which a
   completion run is needed
 - **met** — Test under existing scoped credentials/container rules, no live
   broker or AWS actions. — evidence: in-memory `gh` fake in
@@ -201,8 +200,8 @@ flowchart TD
   this diff (rewritten for this head)
 - **violation** — a test must discriminate: the first sweep test for the stale
   draft-state run still passed with the fresh-run filter broken, and an
-  unparseable `createdAt` was reported as age 0 (both found by the spec
-  reviewer in this turn) — evidence:
+  unparseable `createdAt` was reported as age 0 (both found by the spec reviewer
+  in this turn) — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts`,
   `worker/deno/lib/draft_pr_self_heal.ts` — reason: fixed in this diff (a stale
   red run with no registered CI must not arm, red-checked by mutation, and an
@@ -249,8 +248,8 @@ flowchart TD
     red-checked by dropping `!before.has(run.id) &&` from the fresh-run filter
     in `draft_continuation_pr.ts`: it then failed (28 passed, 1 failed), and the
     file was restored;
-  - new: the sweep arms without bypassing required checks or rerunning the
-    stale draft run (red draft-state run, one `--auto` merge, no `--admin`, no
+  - new: the sweep arms without bypassing required checks or rerunning the stale
+    draft run (red draft-state run, one `--auto` merge, no `--admin`, no
     `run`/`rerun`/`rerequest` call). This pins existing behaviour, so it has no
     red run against the base. The event details also carry `repo`.
 - Edited `worker/deno/tests/auto_merge_ensure_draft_heal_wiring_4952_test.ts`:
@@ -277,8 +276,8 @@ flowchart TD
   tests/ready_promotion_record_5996_test.ts
   tests/completion_ready_promotion_5996_test.ts
   tests/draft_pr_self_heal_4952_test.ts
-  tests/auto_merge_sweep_draft_heal_4952_test.ts` gave 83 passed and 0
-  failed.
+  tests/auto_merge_sweep_draft_heal_4952_test.ts`
+  gave 83 passed and 0 failed.
 - `./quality.sh < /dev/null` timed out (exit 124 at the 1500 s cap) in the Deno
   test stage. Every check before it passed: completeness, mermaid, markdownlint,
   semgrep, gitleaks and release-tag ruleset. Config integration and checkov were
@@ -290,10 +289,10 @@ flowchart TD
 - A rollout draft's own blocker is not recorded anywhere the worker reads, and
   nothing resumes a truly unfinished implementation.
 - Stranded-draft events, including the new `held_no_record` event, go to the
-  self-heal events log, not completion telemetry, and `self-heal-summary`
-  prints only their reason. The event fires on every sweep pass.
-- Red CI repair from a stale draft gate is tested only on the #5966 CI-fix
-  path, not on the #5996 path.
+  self-heal events log, not completion telemetry, and `self-heal-summary` prints
+  only their reason. The event fires on every sweep pass.
+- Red CI repair from a stale draft gate is tested only on the #5966 CI-fix path,
+  not on the #5996 path.
 - No WIP-capacity preference for stranded drafts was added.
 - The full Deno test stage of `./quality.sh` did not finish within the cap. The
   worker re-runs the gate.
