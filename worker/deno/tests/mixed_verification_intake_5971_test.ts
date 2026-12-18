@@ -20,8 +20,13 @@ import {
 } from "@std/assert";
 import type { AlertDedupAuthorOptions } from "../lib/alert_dedup_authors.ts";
 import { extractAcceptanceCriteria } from "../lib/acceptance_criteria_gate.ts";
+import {
+  configureDecisionWarnStore,
+  resetDecisionWarnings,
+} from "../lib/decision_warn_dedup.ts";
 import { extractDeploymentPrerequisites } from "../lib/deployment_prerequisites.ts";
 import { extractDependencyReferences } from "../lib/issue_dependencies.ts";
+import { ensureIssueClosedIfPrMerged } from "../lib/issue_lifecycle.ts";
 import {
   fileRoutedIssue,
   type RoutedIssueAction,
@@ -49,6 +54,7 @@ import {
 } from "../lib/worker_record_block.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
+import { makeRecordingLogger } from "./support/fake_claim_hub.ts";
 import {
   addIssue,
   type FakeGhHooks,
@@ -1576,4 +1582,157 @@ Deno.test("workOnIssueClarityPhase - a stale reused successor asks the one choic
     run.parent.comments[0]!,
     '<!-- vibe-mixed-verification-decision parent="5800" successor="5801" -->',
   );
+});
+
+// ---------------------------------------------------------------------------
+// The PR stage of a missed mixed acceptance (Issue #5971)
+// ---------------------------------------------------------------------------
+
+const MERGE_PR = 900;
+
+const MERGE_OID = "abc123";
+
+/** A merged increment whose only unmet criterion is a post-release check. */
+const EXTERNAL_INCREMENT_BODY = [
+  "Part of #5800",
+  "",
+  "## Acceptance Criteria",
+  "",
+  "- **met** — Unit tests cover the order-size calculation — evidence: `worker/x_test.ts` — reviewer: met",
+  "- **met** — PWA shows the new margin column — evidence: `e2e/margin.spec.ts` — reviewer: met",
+  "- **missing** — Owner confirms the margin figure on the live IBKR account after deployment — reviewer: missing — reason: external: the owner reads the margin figure on the live IBKR account after the release",
+  "",
+].join("\n");
+
+/** The same merged increment, with its unmet check blocked on #77. */
+const BLOCKED_INCREMENT_BODY = [
+  "Part of #5800",
+  "",
+  "## Acceptance Criteria",
+  "",
+  "- **met** — Unit tests cover the order-size calculation — evidence: `worker/x_test.ts` — reviewer: met",
+  "- **met** — PWA shows the new margin column — evidence: `e2e/margin.spec.ts` — reviewer: met",
+  "- **missing** — Owner confirms the margin figure on the live IBKR account after deployment — reviewer: missing — reason: blocked: #77 — the plan",
+  "",
+].join("\n");
+
+/** A write the merge path made to the parent, in the order it made it. */
+type MergeWrite = { command: "edit"; body: string } | { command: "close" };
+
+/**
+ * Run the merge path for PR #900 over the parent in `store`. The gh answers
+ * the merged PR, the default branch, the compare that proves the merge landed
+ * (`behind`), and the parent's state and body. `issue edit --body` writes the
+ * stored body; `issue close` is recorded in `writes` and changes nothing else.
+ * Any other call rejects, so the path cannot pass on an unmodelled read.
+ */
+async function mergeIncrement(store: FakeStore, prBody: string) {
+  resetDecisionWarnings();
+  configureDecisionWarnStore(undefined);
+  const writes: MergeWrite[] = [];
+  const ghCommandFn = (args: string[]): Promise<string> => {
+    const parent = storedParent(store);
+    if (args[0] === "pr" && args[1] === "view") {
+      return Promise.resolve(JSON.stringify({
+        state: "MERGED",
+        mergeCommit: { oid: MERGE_OID },
+        baseRefName: "main",
+        headRefName: "issue-5800-show-the-margin-column",
+        body: prBody,
+      }));
+    }
+    if (args[0] === "api" && args.includes(".default_branch")) {
+      return Promise.resolve("main\n");
+    }
+    if (args[0] === "api" && args.some((a) => a.includes("/compare/"))) {
+      return Promise.resolve(JSON.stringify({ status: "behind" }));
+    }
+    if (args[0] === "issue" && args[2] === String(PHASE_ISSUE)) {
+      if (args[1] === "view") {
+        const json = args[args.indexOf("--json") + 1];
+        return Promise.resolve(JSON.stringify(
+          json === "body" ? { body: parent.body } : {
+            state: parent.closedAt === null ? "OPEN" : "CLOSED",
+            milestone: null,
+            labels: [],
+          },
+        ));
+      }
+      if (args[1] === "edit") {
+        const body = args[args.indexOf("--body") + 1]!;
+        parent.body = body;
+        writes.push({ command: "edit", body });
+        return Promise.resolve("");
+      }
+      if (args[1] === "close") {
+        writes.push({ command: "close" });
+        return Promise.resolve("");
+      }
+    }
+    return Promise.reject(new Error(`unmodelled gh call: ${args.join(" ")}`));
+  };
+  const result = await ensureIssueClosedIfPrMerged(
+    PHASE_REPO,
+    PHASE_ISSUE,
+    MERGE_PR,
+    "testbot",
+    { ghCommandFn, logger: makeRecordingLogger().logger },
+  );
+  return { result, writes };
+}
+
+Deno.test("ensureIssueClosedIfPrMerged - PR stage (Issue #5971): a merged increment whose only unmet criterion is external is not held or edited, and the next claim splits it once", async () => {
+  const store = persistentStore();
+  const merge = await mergeIncrement(store, EXTERNAL_INCREMENT_BODY);
+  assert(merge.result.ok);
+  if (!merge.result.ok) return;
+  assertEquals(merge.result.value.closed, false);
+  assert(!merge.result.value.reason.includes("Depends on"));
+  assertEquals(merge.writes, []);
+  assertEquals(storedParent(store).body, RUST_PWA_BODY);
+  assertEquals(extractDependencyReferences(storedParent(store).body), []);
+
+  const gh = routingFakeGh(store);
+  const deps = persistentIntake(gh, { editFails: false });
+  const split = await intakeFromStore(gh, deps);
+  assertEquals(split, { kind: "split", successor: 5801, action: "created" });
+  const successors = successorsOf(store);
+  assertEquals(successors.length, 1);
+  const successor = successors[0]!;
+  assertEquals(successor.number, 5801);
+  assertEquals(extractAcceptanceCriteria(successor.body), [IBKR_EVIDENCE]);
+  assertEquals(extractDeploymentPrerequisites(successor.body), [5800]);
+  assertEquals(extractAcceptanceCriteria(storedParent(store).body), [
+    "Unit tests cover the order-size calculation",
+    "PWA shows the new margin column",
+  ]);
+  const splitBody = storedParent(store).body;
+
+  const again = await intakeFromStore(gh, deps);
+  assertEquals(again, { kind: "admitted" });
+  assertEquals(successorsOf(store).map((i) => i.number), [5801]);
+  assertEquals(storedParent(store).body, splitBody);
+
+  const remerge = await mergeIncrement(store, EXTERNAL_INCREMENT_BODY);
+  assert(remerge.result.ok);
+  if (!remerge.result.ok) return;
+  assertEquals(remerge.result.value.closed, false);
+  assertEquals(remerge.writes, []);
+  assertEquals(storedParent(store).body, splitBody);
+});
+
+Deno.test("ensureIssueClosedIfPrMerged - PR stage (Issue #5971): the same increment with a blocked reason is held by a recorded dependency, the positive control", async () => {
+  const store = persistentStore();
+  const merge = await mergeIncrement(store, BLOCKED_INCREMENT_BODY);
+  assert(merge.result.ok);
+  if (!merge.result.ok) return;
+  assertEquals(merge.result.value.closed, false);
+  assertStringIncludes(merge.result.value.reason, "Depends on #77");
+  assertEquals(merge.writes.map((w) => w.command), ["edit"]);
+  assertEquals(merge.writes[0]!, {
+    command: "edit",
+    body: storedParent(store).body,
+  });
+  assertEquals(extractDependencyReferences(storedParent(store).body), [77]);
+  assertEquals(storedParent(store).closedAt, null);
 });
