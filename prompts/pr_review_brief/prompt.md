@@ -315,9 +315,13 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    - **Needs an action no agent can take.** The remaining step is outside the
      repository and outside any fleet agent's reach: an operator run against
      production or a live account, a credential only a person holds, a
-     physical-device check, or a choice between requirements that genuinely
-     conflict. The PR marks it `external:` and names the exact action. Judge
-     the agent-doable part (scripts, runbooks, checks, tests) on its merits.
+     physical-device check, a post-release check of the PR's own change (on an
+     actual account, with a real client or by a production read), or a choice
+     between requirements that genuinely conflict. The PR marks it `external:`
+     and names the exact action. Judge the agent-doable part (scripts, runbooks,
+     checks, tests) on its merits. A post-release check waits for the release,
+     so it never holds the PR: do not ask for proof of a release that has not
+     happened (Issue #5971).
 
    An agent-signed review or comment is never an owner ruling. One whose
    closing lines (outside any code block) carry the hidden `vibe-agent-authored` marker comment, the

@@ -476,10 +476,11 @@ Deno.test("ensureIssueClosedIfPrMerged - an unchanged unreadable blocked reason 
 
 /**
  * A stateful fake `gh` for merged PR #2459, which fixes open issue #42 and
- * whose own body marks a criterion blocked on #77. `editFails` makes
+ * whose own body marks a criterion with `reason` (default `blocked: #77 —
+ * plan`) in both the `pr list` and `pr view` bodies. `editFails` makes
  * `issue edit` refuse.
  */
-function mergedPrGh(editFails: boolean) {
+function mergedPrGh(editFails: boolean, reason = "blocked: #77 — plan") {
   const store = new FakeGithubIssues(ORIGINAL, (args) => {
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
@@ -487,14 +488,14 @@ function mergedPrGh(editFails: boolean) {
         title: "Work (Issue #42)",
         headRefName: "issue-42-work",
         mergedAt: "2026-10-03T21:00:00Z",
-        body: prBodyWith("blocked: #77 — plan") + "\nCloses #42\n",
+        body: prBodyWith(reason) + "\nCloses #42\n",
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {
       return Promise.resolve(JSON.stringify({
         state: "MERGED",
         headRefName: "issue-42-work",
-        body: prBodyWith("blocked: #77 — plan"),
+        body: prBodyWith(reason),
       }));
     }
     if (args[0] === "api" && (args[1] ?? "").includes("/comments")) {
@@ -506,9 +507,16 @@ function mergedPrGh(editFails: boolean) {
   return store;
 }
 
-/** Sweeps the merged PR once, with the processed store at `watermarkPath`. */
-async function sweepMergedPr(editFails: boolean, watermarkPath?: string) {
-  const store = mergedPrGh(editFails);
+/**
+ * Sweeps the merged PR once, with the processed store at `watermarkPath`.
+ * `reason` is passed through to `mergedPrGh` (default `blocked: #77 — plan`).
+ */
+async function sweepMergedPr(
+  editFails: boolean,
+  watermarkPath?: string,
+  reason?: string,
+) {
+  const store = mergedPrGh(editFails, reason);
   const logs: string[] = [];
   await closeIssuesForMergedPrs(
     ["org/repo"],
@@ -576,6 +584,27 @@ Deno.test("closeIssuesForMergedPrs - a recorded dependency marks the PR processe
     const { store } = await sweepMergedPr(false, watermarkPath);
     assertGatedOnly77(store);
     assertEquals(await processedFor(watermarkPath), [2459]);
+  } finally {
+    await Deno.remove(tempDir, { recursive: true });
+  }
+});
+
+Deno.test("closeIssuesForMergedPrs - a post-release check marked external is neither recorded nor closed (Issue #5971)", async () => {
+  const tempDir = await Deno.makeTempDir();
+  try {
+    const watermarkPath = `${tempDir}/merged_reconcile_watermarks.json`;
+    const { store, logs } = await sweepMergedPr(
+      false,
+      watermarkPath,
+      "external: the owner reads the margin figure on the live IBKR account after the release",
+    );
+    assertUntouched(store);
+    // No dependency is recorded and no error is raised, so nothing holds PR 2459 back and it is marked processed (closeIssuesForMergedPrs `finished`).
+    assertEquals(await processedFor(watermarkPath), [2459]);
+    assertStringIncludes(
+      logs.join("\n"),
+      "PR #2459 marks 1 criteria partial or missing",
+    );
   } finally {
     await Deno.remove(tempDir, { recursive: true });
   }

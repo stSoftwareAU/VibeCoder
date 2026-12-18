@@ -452,8 +452,20 @@ cause, and the next claim tries again. A shortfall found by the reuse check asks
 the question above instead. Failing to read the comments or to post the question
 also fails the run.
 
-Not yet: #5892 will add the incremental split path for a PR whose mixed
-acceptance was missed at intake; until it lands, no such path exists.
+**A PR whose mixed acceptance was missed at intake.** The PR does not wait for
+the release it must verify. Its summary records each post-release criterion
+`missing` with a reason starting `external:` that names the check, and reviewers
+record that entry without blocking on it (`prompts/pr_review_brief/prompt.md`).
+At merge the worker leaves the issue open with its labels (Issue #3177) and runs
+the Issue #5892 path, `recordBlockedCriteriaDependencies` in
+`worker/deno/lib/blocked_criteria_dependencies.ts`: an `external:` entry records
+no `Depends on` line, so the issue stays queued; when every unmet entry is
+blocked or external, each `blocked:` entry's issue is recorded as `Depends on`
+and the issue is held until it closes. The next claim runs the intake split
+above on the unchanged body: it files the evidence issue, or reuses the one with
+the same title, and moves the criterion there, so a repeated scan files no
+second evidence issue and no criterion is lost. A criterion the intake does not
+recognise as post-release verification is not moved.
 
 ### 🏷️ Workflow labels
 
