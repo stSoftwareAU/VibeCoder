@@ -42,10 +42,14 @@
  *   A marker body with no record stays held, so an intentional hold (e.g. a
  *   security rollout draft) is never published. It is logged and reported as
  *   a `held_no_record` event with its age (from the PR's `createdAt`), reason
- *   and resume condition only when its issue is open and has no fleet-author
- *   assignee (a claimed issue's run is still working on it). The event
- *   carries the declared blockers (`Depends on` / `Blocked by` references) in
- *   the resume condition. `markDraftReadyAndAwaitCi`
+ *   and resume condition on each pass when its issue is open and unclaimed,
+ *   closed, or its branch names no issue (each with its next action: a
+ *   completion run, or none). It is not reported while a fleet author holds
+ *   the claim (that run is still working on it); a failed or assignee-less
+ *   issue read is only logged, and the next pass re-reads. The blockers are
+ *   the `Depends on` / `Blocked by` references (outside code spans) in the PR
+ *   body then the issue body (`gh issue view --json state,assignees,body`),
+ *   and the resume condition lists them. `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
  *   The PR body, including `Part of #N`, is never rewritten;
  * - the issue is OPEN and no assignee is a fleet author (case-insensitive).
@@ -64,6 +68,7 @@ import {
   type MarkReadyResult,
   opensWithDraftContinuationMarker,
 } from "./draft_continuation_pr.ts";
+import { formatDependencyRef } from "./blocked_outcome.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
@@ -219,12 +224,12 @@ export async function readyOrphanedDraftPr(
       if (found === null) {
         // Issue #5996: a marker body with no record is held. The hold may be
         // intentional (e.g. a security rollout), so its cause is not assumed.
-        // It is reported only once the issue read shows it plausibly
-        // stranded (open and unclaimed), so the report is made below.
+        // It is reported below, once the issue read shows whether a live
+        // claim's run is still working on it (a claim keeps it silent).
         const partOf = extractPartOfIssueNumbers(view.body)[0];
-        const blockers = extractDependencyReferencesDetailed(view.body).map((
-          r,
-        ) => r.repo ? `${r.repo}#${r.number}` : `#${r.number}`);
+        const blockers = extractDependencyReferencesDetailed(view.body).map(
+          formatDependencyRef,
+        );
         // An absent or unparseable `createdAt` is an unknown age, never 0,
         // so a stranded draft is not reported as brand new.
         const createdAt = typeof view.createdAt === "string" &&
@@ -295,53 +300,33 @@ export async function readyOrphanedDraftPr(
       ? view.headRefName
       : (args.headRefName ?? "");
     const issueNumber = issueNumberFromBranch(branch);
-    if (issueNumber === null) return false;
 
-    let issue: { state?: unknown; assignees?: unknown };
-    try {
-      issue = JSON.parse(
-        await gh([
-          "issue",
-          "view",
-          String(issueNumber),
-          "--repo",
-          repo,
-          "--json",
-          "state,assignees",
-        ]),
-      ) as typeof issue;
-    } catch (err) {
-      log(
-        `could not read issue #${issueNumber} for PR #${prNumber}, so its ` +
-          `draft stays a draft (Issue #4952): ${errText(err)}`,
-      );
-      return false;
-    }
-    if (issue.state !== "OPEN") return false;
-    if (!Array.isArray(issue.assignees)) {
-      log(
-        `issue #${issueNumber} read for PR #${prNumber} has no assignees ` +
-          "field, so its draft stays a draft (Issue #4952)",
-      );
-      return false;
-    }
-    const claimed = issue.assignees.some((assignee) =>
-      isFleetAuthor(
-        (assignee as { login?: string | null } | null)?.login,
-        [...fleetAuthors],
-      )
-    );
-    if (claimed) return false;
-
-    if (recordlessHold) {
-      // A claimed issue's run is still working on the draft, so it is not
-      // reported as stranded; only an open, unclaimed issue is (Issue #5996).
-      const { partOf, blockers, createdAt, heldAge } = recordlessHold;
+    // Issue #5996: report a record-less hold (same log and event shape at
+    // every site). Blockers are the PR-body refs then the issue-body refs.
+    const reportRecordlessHold = async (
+      nextAction: string,
+      issueBody?: unknown,
+    ): Promise<void> => {
+      if (!recordlessHold) return;
+      const { partOf, createdAt, heldAge } = recordlessHold;
+      const blockers: string[] = [];
+      const seen = new Set<string>();
+      const add = (ref: string) => {
+        if (seen.has(ref.toLowerCase())) return;
+        seen.add(ref.toLowerCase());
+        blockers.push(ref);
+      };
+      recordlessHold.blockers.forEach(add);
+      if (typeof issueBody === "string") {
+        extractDependencyReferencesDetailed(issueBody).map(formatDependencyRef)
+          .forEach(add);
+      }
       const partOfNote = partOf === undefined ? "" : ` (Part of #${partOf})`;
-      const nextAction = blockers.length === 0
-        ? "a completion run of its issue records a ready promotion for its head"
-        : `its blockers (${blockers.join(", ")}) close, then a completion ` +
-          "run of its issue records a ready promotion for its head";
+      const resume = nextAction.startsWith("none:")
+        ? nextAction
+        : blockers.length === 0
+        ? nextAction
+        : `its blockers (${blockers.join(", ")}) close, then ${nextAction}`;
       info(
         `PR #${prNumber} stays held${partOfNote}: its body opens with the ` +
           "draft-continuation marker and it has no fleet-authored ready " +
@@ -349,7 +334,7 @@ export async function readyOrphanedDraftPr(
             blockers.length === 0
               ? "no declared blocker"
               : `blockers: ${blockers.join(", ")}`
-          }); resume condition: ${nextAction} (Issue #5996)`,
+          }); resume condition: ${resume} (Issue #5996)`,
       );
       // Surface the stranded hold in fleet telemetry with its age, blockers,
       // reason and next action, so it is visible, not only logged.
@@ -366,9 +351,68 @@ export async function readyOrphanedDraftPr(
           createdAt,
           ageHours: heldAge,
           blockers,
-          nextAction,
+          nextAction: resume,
         },
       });
+    };
+    if (issueNumber === null) {
+      await reportRecordlessHold(
+        "none: its head branch names no issue, so no completion run can " +
+          "record a ready promotion",
+      );
+      return false;
+    }
+
+    let issue: { state?: unknown; assignees?: unknown; body?: unknown };
+    try {
+      issue = JSON.parse(
+        await gh([
+          "issue",
+          "view",
+          String(issueNumber),
+          "--repo",
+          repo,
+          "--json",
+          "state,assignees,body",
+        ]),
+      ) as typeof issue;
+    } catch (err) {
+      log(
+        `could not read issue #${issueNumber} for PR #${prNumber}, so its ` +
+          `draft stays a draft (Issue #4952): ${errText(err)}`,
+      );
+      return false;
+    }
+    if (issue.state !== "OPEN") {
+      await reportRecordlessHold(
+        `none: its issue #${issueNumber} is closed, so no completion run ` +
+          "will record a ready promotion",
+        issue.body,
+      );
+      return false;
+    }
+    if (!Array.isArray(issue.assignees)) {
+      log(
+        `issue #${issueNumber} read for PR #${prNumber} has no assignees ` +
+          "field, so its draft stays a draft (Issue #4952)",
+      );
+      return false;
+    }
+    const claimed = issue.assignees.some((assignee) =>
+      isFleetAuthor(
+        (assignee as { login?: string | null } | null)?.login,
+        [...fleetAuthors],
+      )
+    );
+    // A live claim's run is still working on the draft: stay silent.
+    if (claimed) return false;
+
+    if (recordlessHold) {
+      // An open, unclaimed issue is stranded: report it (Issue #5996).
+      await reportRecordlessHold(
+        "a completion run of its issue records a ready promotion for its head",
+        issue.body,
+      );
       return false;
     }
 

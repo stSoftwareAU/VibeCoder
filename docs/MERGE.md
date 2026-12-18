@@ -984,26 +984,28 @@ Two changes close that window:
   through the normal path only then. Success sets the record to `promoted`; a
   failure updates attempts, cause and `next-after`. A draft with no record (a
   timed-out, unfinished continuation or an intentionally held rollout draft)
-  stays held, and the `needs-human` skip still applies first. On a pass where
-  its issue is open and has no fleet-author assignee, it is logged as held,
-  naming its `Part of #N` (when the body has one), stating that its body opens
-  with the draft-continuation marker and has no fleet-authored promotion record,
-  its age (hours since the PR's `createdAt`, read in the same `gh pr view`
-  call), its declared blockers (the `Depends on` / `Blocked by` references in
-  its body, or "no declared blocker") and its resume condition: its blockers
-  close (when it has any), then a completion run of its issue records a ready
-  promotion for its head. It also logs a `draft_promotion` / `held_no_record`
-  event (result `skipped`) carrying that age, the `Part of` issue, the
-  `blockers` list and the resume condition as its next action. A claimed issue's
-  run is still working on the draft, so it is not reported as stranded; a closed
-  issue, or an issue read that fails or lacks its assignees, is not reported
-  either (a failed read is logged). Each attempt logs a `draft_promotion` /
-  `ready_retry` event to `logs/self-heal.jsonl` (reported by
-  `self-heal-summary`). A stranded stale-head or exhausted record logs the same
-  event on every pass, and a waiting record logs its age, cause and next action.
-  Marking ready never approves or merges, review and required checks are
-  unchanged, and a stale draft-state CI run is never re-run (Issues #4160,
-  #5966).
+  stays held, and the `needs-human` skip still applies first. On each pass where
+  its issue is open and unclaimed, closed, or its branch names no issue, it is
+  logged as held, naming its `Part of #N` (when the body has one), stating that
+  its body opens with the draft-continuation marker and has no fleet-authored
+  promotion record, its age (hours since the PR's `createdAt`, read in the same
+  `gh pr view` call), its declared blockers and its resume condition. Blockers
+  are the `Depends on` / `Blocked by` references (outside code spans) in the PR
+  body then the issue body, de-duplicated, or "no declared blocker". For an
+  open, unclaimed issue the resume condition is that its blockers close (when it
+  has any), then a completion run of its issue records a ready promotion for its
+  head; for a closed issue or a branch that names no issue it is "none", because
+  no completion run will record one. It also logs a `draft_promotion` /
+  `held_no_record` event (result `skipped`) carrying that age, the `Part of`
+  issue, the `blockers` list and the resume condition as its next action. It is
+  not reported while a fleet author holds the claim (that run is still working
+  on the draft); a failed or assignee-less issue read is only logged, and the
+  next pass re-reads. Each attempt logs a `draft_promotion` / `ready_retry`
+  event to `logs/self-heal.jsonl` (reported by `self-heal-summary`). A stranded
+  stale-head or exhausted record logs the same event on every pass, and a
+  waiting record logs its age, cause and next action. Marking ready never
+  approves or merges, review and required checks are unchanged, and a stale
+  draft-state CI run is never re-run (Issues #4160, #5966).
 
 ```mermaid
 sequenceDiagram
