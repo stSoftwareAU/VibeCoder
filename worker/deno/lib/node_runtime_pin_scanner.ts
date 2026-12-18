@@ -1,0 +1,299 @@
+/**
+ * Native Node runtime pin pre-filer for the github-actions-audit template
+ * (Issue #6015).
+ *
+ * Node 26 through 26.15.0 has a critical V8 `JSON.parse` vulnerability, and
+ * the December 2026 security releases set patched floors on the 22 and 24
+ * lines. A workflow whose `actions/setup-node` step selects a floating alias
+ * (`lts/*`, `latest`, `24`), a vulnerable release, an unsupported line, or no
+ * version at all can install a vulnerable runtime. The rule itself lives in
+ * `node_runtime_policy.ts`; this scanner only walks the workflow files and
+ * reports each offending step.
+ *
+ * One finding per offending `actions/setup-node` step, `severity:high`:
+ *
+ *   - `BP-NODE-RUNTIME-<workflow>-<job>-<step index>` — the step's
+ *     `node-version` is floating, vulnerable or unsupported, or cannot be
+ *     verified from this file alone (an expression other than a plain matrix
+ *     reference, or `node-version-file`).
+ *   - `BP-NODE-RUNTIME-<workflow>-UNPARSEABLE` — the YAML did not parse but
+ *     mentions `setup-node`.
+ *
+ * The scan reports only. Per the per-repo isolation rule (Issue #3239) the
+ * YAML fix rides a normal per-repo worker PR.
+ *
+ * Pure aside from reading the already-parsed {@link WorkflowFile}. Never
+ * throws on malformed input.
+ *
+ * Australian English throughout (behaviour, organisation, authorised).
+ */
+
+import { workflowIdSlug } from "./milestone_branch_filter_scanner.ts";
+import {
+  assessNodeVersion,
+  NODE_RUNTIME_LINES,
+} from "./node_runtime_policy.ts";
+import {
+  isFindingSuppressed,
+  type WorkflowFile,
+  type WorkflowFindingSeverity,
+} from "./workflow_scan_common.ts";
+
+/** A single Node runtime pin finding. */
+export interface NodeRuntimePinFinding {
+  /** Stable id `BP-NODE-RUNTIME-<workflow>-<job>-<step index>`. */
+  findingId: string;
+  /** Repo-relative workflow path. */
+  workflowPath: string;
+  /** Always `high`: a vulnerable runtime runs the repo's own code. */
+  severity: WorkflowFindingSeverity;
+  /** Issue title (carries the severity emoji prefix). */
+  title: string;
+  /** File the finding is raised against (the workflow path). */
+  file: string;
+  /** Best-effort 1-based line the finding cites. */
+  lines: number;
+  /** `## Why this matters` rationale. */
+  whyItMatters: string;
+  /** `## Suggested fix` guidance. */
+  suggestedFix: string;
+  /** `## Evidence` block. */
+  evidence: string;
+}
+
+/** Options for {@link scanNodeRuntimePins}. */
+export interface ScanNodeRuntimePinsOptions {
+  /** Stable ids suppressed by prior triage — skip these findings. */
+  suppressedIds?: Iterable<string>;
+  /** Stable ids already open as findings — skip these findings. */
+  knownOpenFindingIds?: Iterable<string>;
+}
+
+type Mapping = Record<string, unknown>;
+
+function isRecord(value: unknown): value is Mapping {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const SETUP_NODE_USES = /^actions\/setup-node@/i;
+const SETUP_NODE_LINE = /actions\/setup-node@/i;
+const MATRIX_REFERENCE = /^\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}$/;
+
+function slug(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
+    /^-+|-+$/g,
+    "",
+  );
+}
+
+/** Problems found for one value, each naming the value and its cause. */
+function problemsForValue(value: string): string[] {
+  const verdict = assessNodeVersion(value);
+  switch (verdict.kind) {
+    case "patched":
+      return [];
+    case "floating":
+      return [`\`${verdict.value}\` is a floating alias`];
+    case "unsupported":
+      return [
+        `\`${verdict.value}\`: line ${verdict.line} is not a supported ` +
+        "release line",
+      ];
+    case "vulnerable":
+      return [
+        `\`${verdict.value}\` is below the patched floor ${verdict.floor}`,
+      ];
+  }
+}
+
+/** Problems for one setup-node step's `with:` block. */
+function problemsForStep(step: Mapping, job: Mapping | null): string[] {
+  const withBlock = isRecord(step["with"]) ? step["with"] : {};
+  const hasVersion = "node-version" in withBlock;
+  if (!hasVersion) {
+    if ("node-version-file" in withBlock) {
+      return [
+        "`node-version-file` is unverifiable here: the version lives in " +
+        "that file, which a file-scoped check cannot read",
+      ];
+    }
+    return [
+      "no `node-version` is set, so the runner's preinstalled Node is used " +
+      "(a floating runtime)",
+    ];
+  }
+  const raw = withBlock["node-version"];
+  if (typeof raw === "number") {
+    return [`\`${raw}\` is a floating alias (a YAML number names a line)`];
+  }
+  if (typeof raw !== "string") {
+    return ["`node-version` is not a string and is unverifiable"];
+  }
+  const matrix = MATRIX_REFERENCE.exec(raw.trim());
+  if (matrix !== null) {
+    const key = matrix[1] as string;
+    const strategy = job !== null && isRecord(job["strategy"])
+      ? job["strategy"]
+      : {};
+    const values = isRecord(strategy["matrix"])
+      ? strategy["matrix"][key]
+      : null;
+    if (
+      !Array.isArray(values) ||
+      !values.every((v) => ["string", "number"].includes(typeof v))
+    ) {
+      return [
+        `\`${raw.trim()}\` is unverifiable: \`matrix.${key}\` is not a ` +
+        "plain list of versions",
+      ];
+    }
+    return values.flatMap((v) => problemsForValue(String(v)));
+  }
+  if (raw.includes("${{")) {
+    return [`\`${raw.trim()}\` is an expression and is unverifiable`];
+  }
+  const entries = raw.split("\n").map((s) => s.trim()).filter((s) => s !== "");
+  if (entries.length === 0) {
+    return ["an empty `node-version` is a floating runtime"];
+  }
+  return entries.flatMap(problemsForValue);
+}
+
+/** Where a setup-node step sits: its container and job name. */
+interface StepSite {
+  jobName: string;
+  job: Mapping | null;
+  step: Mapping;
+  index: number;
+}
+
+/** Every setup-node step in traversal order. */
+function collectSteps(parsed: Mapping, kind: WorkflowFile["kind"]): StepSite[] {
+  const sites: StepSite[] = [];
+  const visit = (jobName: string, job: Mapping | null, steps: unknown) => {
+    if (!Array.isArray(steps)) return;
+    steps.forEach((step, index) => {
+      if (!isRecord(step) || typeof step["uses"] !== "string") return;
+      if (!SETUP_NODE_USES.test(step["uses"].trim())) return;
+      sites.push({ jobName, job, step, index });
+    });
+  };
+  if (kind === "composite-action") {
+    if (isRecord(parsed["runs"])) visit("runs", null, parsed["runs"]["steps"]);
+  } else if (isRecord(parsed["jobs"])) {
+    for (const [name, job] of Object.entries(parsed["jobs"])) {
+      if (isRecord(job)) visit(name, job, job["steps"]);
+    }
+  }
+  return sites;
+}
+
+/** Line numbers of non-comment `actions/setup-node@` mentions. */
+function setupNodeLines(rawText: string): number[] {
+  const out: number[] = [];
+  rawText.split("\n").forEach((line, i) => {
+    if (line.trimStart().startsWith("#")) return;
+    if (SETUP_NODE_LINE.test(line)) out.push(i + 1);
+  });
+  return out;
+}
+
+function floorList(): string {
+  return NODE_RUNTIME_LINES.map((p) => `${p.line}.x: ${p.floor}`).join(", ");
+}
+
+function buildFinding(
+  file: WorkflowFile,
+  findingId: string,
+  line: number,
+  where: string,
+  problems: string[],
+): NodeRuntimePinFinding {
+  const list = problems.join("; ");
+  return {
+    findingId,
+    workflowPath: file.path,
+    file: file.path,
+    severity: "high",
+    title: `🔴 Node runtime not pinned to a patched release in ` +
+      `\`${file.path}\` (${list})`,
+    lines: line,
+    whyItMatters:
+      `${where} installs Node through \`actions/setup-node\` without an ` +
+      "exact, patched release. A floating alias, a release below its line's " +
+      "patched floor or an unsupported line can install a Node with known " +
+      "critical vulnerabilities (a V8 `JSON.parse` flaw on Node 26 before " +
+      "its fix, and the December 2026 security releases on 22 and 24). " +
+      "This concerns the runtime `setup-node` installs, not the Node a " +
+      "JavaScript action's `runs.using` embeds, which GitHub ships with the " +
+      "runner (Issue #6015).",
+    suggestedFix:
+      "Pin `with.node-version` to an exact patched release of the line the " +
+      `repo supports (patched floors: ${floorList()}). Do not move an ` +
+      "intentional Node 24 workflow to 26; pin a patched 24 release " +
+      "instead. Where the version comes from `node-version-file` or an " +
+      "expression, make sure every value it can take is an exact patched " +
+      "release.",
+    evidence: `\`${file.path}\`:${line} — ${where}: ${list}`,
+  };
+}
+
+/**
+ * Scan every workflow and composite action for `actions/setup-node` steps
+ * that do not pin an exact patched Node release. Findings suppressed by an
+ * in-source marker, `suppressedIds` or `knownOpenFindingIds` are dropped.
+ * Sorted by stable id.
+ */
+export function scanNodeRuntimePins(
+  files: readonly WorkflowFile[],
+  opts: ScanNodeRuntimePinsOptions = {},
+): NodeRuntimePinFinding[] {
+  const suppressed = new Set(opts.suppressedIds ?? []);
+  const knownOpen = new Set(opts.knownOpenFindingIds ?? []);
+  const findings: NodeRuntimePinFinding[] = [];
+  const keep = (file: WorkflowFile, id: string, line: number): boolean =>
+    !suppressed.has(id) && !knownOpen.has(id) &&
+    !isFindingSuppressed(file, line, id);
+
+  for (const file of files) {
+    try {
+      const slugged = workflowIdSlug(file.path);
+      if (!isRecord(file.parsed)) {
+        if (!/setup-node/i.test(file.rawText)) continue;
+        const id = `BP-NODE-RUNTIME-${slugged}-UNPARSEABLE`;
+        const line = setupNodeLines(file.rawText)[0] ?? 1;
+        if (!keep(file, id, line)) continue;
+        findings.push(buildFinding(
+          file,
+          id,
+          line,
+          "this file",
+          ["the YAML did not parse, so its `setup-node` step is unverifiable"],
+        ));
+        continue;
+      }
+      const lineNumbers = setupNodeLines(file.rawText);
+      collectSteps(file.parsed, file.kind).forEach((site, i) => {
+        const problems = problemsForStep(site.step, site.job);
+        if (problems.length === 0) return;
+        const id = `BP-NODE-RUNTIME-${slugged}-${
+          slug(site.jobName)
+        }-${site.index}`;
+        const line = lineNumbers[i] ?? 1;
+        if (!keep(file, id, line)) return;
+        findings.push(buildFinding(
+          file,
+          id,
+          line,
+          `job \`${site.jobName}\` step ${site.index}`,
+          problems,
+        ));
+      });
+    } catch {
+      // Never throw on malformed input.
+    }
+  }
+
+  findings.sort((a, b) => a.findingId.localeCompare(b.findingId));
+  return findings;
+}

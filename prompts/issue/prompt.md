@@ -825,6 +825,9 @@ The committed file must yield no finding from the file-scoped Actions checks in
   shape.
 - `semgrep-token-config` — no `semgrep ci --config` step has
   `SEMGREP_APP_TOKEN` in scope (`semgrep ci` rejects the pair).
+- `node-runtime-pins` — every `actions/setup-node` step pins an exact Node
+  release at or above its line's patched floor (22.24.0, 24.24.0, 26.15.1); no
+  `lts/*`, `latest`, `26.x` or bare major.
 - `strict-mode` — multi-line `run:` opens with `set -euo pipefail`.
 - `version-comment-drift` — one pinned SHA carries one version comment, so two
   different tags never claim the same SHA.

@@ -106,6 +106,11 @@
  *     `semgrep ci --config`, which exits fatally; the presence-only spec
  *     never notices. Each such file becomes a `severity:medium` issue via
  *     `semgrep_token_drift_scanner.ts`.
+ *   - **Native Node runtime pin pre-filer (Issue #6015).** An
+ *     `actions/setup-node` step that selects a floating alias, a vulnerable
+ *     release, an unsupported line or no version can install a Node with
+ *     known critical vulnerabilities. Each such step becomes a
+ *     `severity:high` issue via `node_runtime_pin_scanner.ts`.
  *   - **Observed gitleaks coverage (Issue #601, part of #566).** Presence
  *     is not execution: a committed workflow never runs when Actions are
  *     disabled, the workflow is disabled in the UI, its branch filter
@@ -232,6 +237,10 @@ import {
   type GitleaksDriftFinding,
   scanGitleaksDrift,
 } from "../gitleaks_drift_scanner.ts";
+import {
+  type NodeRuntimePinFinding,
+  scanNodeRuntimePins,
+} from "../node_runtime_pin_scanner.ts";
 import {
   scanSemgrepTokenDrift,
   type SemgrepTokenDriftFinding,
@@ -1549,6 +1558,36 @@ export function createGitHubActionsAuditTemplate(
         const semgrepFindings: SemgrepTokenDriftFinding[] =
           scanSemgrepTokenDrift(files, { knownOpenFindingIds: seenIds });
         for (const finding of semgrepFindings) {
+          if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
+        // 5h2c. Native Node runtime pin pre-filer (Issue #6015). A floating
+        //      alias (`lts/*`), a release below its line's patched floor, an
+        //      unsupported line or no version at all can install a Node with
+        //      known critical vulnerabilities. Report each offending
+        //      `actions/setup-node` step; the fix rides a normal per-repo
+        //      worker PR (#3239).
+        const nodeRuntimeFindings: NodeRuntimePinFinding[] =
+          scanNodeRuntimePins(files, { knownOpenFindingIds: seenIds });
+        for (const finding of nodeRuntimeFindings) {
           if (seenIds.has(finding.findingId)) continue;
           const filed = await fileWorkflowFinding({
             repo: opts.repo,

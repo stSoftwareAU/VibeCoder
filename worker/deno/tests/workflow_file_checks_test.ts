@@ -233,6 +233,23 @@ jobs:
           SEMGREP_APP_TOKEN: \${{ secrets.SEMGREP_APP_TOKEN }}
 `,
   )],
+  "node-runtime-pins": [workflowFile(
+    "node.yml",
+    `name: Node
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-node@${SHA_A} # v6.0.0
+        with:
+          node-version: "lts/*"
+`,
+  )],
   "strict-mode": [workflowFile(
     "strict.yml",
     `name: Test
