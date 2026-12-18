@@ -17,7 +17,9 @@ delivered the prompt rules.
 2. **Agent comments are not owner rulings.** A comment whose closing lines carry
    one of these is treated as agent output, whatever account posted it:
    - the hidden `<!-- vibe-agent-authored -->` marker;
-   - the fleet reviewer's `_Automated review by /review-fleet-prs._` line;
+   - the fleet reviewer's `_Automated review by /review-fleet-prs._` line,
+     including the visible `_Review run: …._` footer and hidden `vibe-…`
+     markers the reviewer renders after it;
    - a Claude Code attribution footer.
 
    It is dropped from the owner-direction sections that PR-feedback and
@@ -180,7 +182,10 @@ Issue numbers cited as provenance:
   evidence: `worker/deno/lib/prompt_builder.ts` (`AGENT_SIGNED_REVIEW_FRAMING`),
   `prompts/pr_review_brief/prompt.md`,
   `worker/deno/tests/agent_authored_comment_5892_test.ts::buildPrFeedbackPrompt frames an agent-signed review as never an owner ruling`,
-  `worker/deno/tests/agent_authored_comment_5892_test.ts::a fleet review body ending marker then hold-policy marker is agent-authored`
+  `worker/deno/tests/agent_authored_comment_5892_test.ts::a fleet review body ending marker then hold-policy marker is agent-authored`,
+  `worker/deno/tests/agent_authored_comment_5892_test.ts::a fleet review rendered with each run footer is agent-authored`,
+  `worker/deno/tests/agent_authored_comment_5892_test.ts::a rendered fleet review under the owner account is not owner direction`,
+  `worker/deno/tests/agent_authored_comment_5892_test.ts::buildPrFeedbackPrompt frames a rendered fleet review as never an owner ruling`
   — reviewer: met — the PR-feedback run that answers an agent-signed
   `CHANGES_REQUESTED` review is told, in code, that the review is never an owner
   ruling. Its ask to hold a correct partial increment is rebutted in
@@ -243,28 +248,44 @@ Issue numbers cited as provenance:
 - Added `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts`:
   - Parsing: emphasis, backtick, URL and unreadable reasons, a 50,000-character
     hostile reason, and `external:` and doable classification.
-  - The mixed blocked-and-doable set: no `gh` call, and the issue stays queued
-    (both through the recorder and through `ensureIssueClosedIfPrMerged`). A
-    blocked criterion beside an external one is the positive control and is
-    recorded.
-  - Idempotent recording, with self and already-declared skips.
-  - The recorder with no body field: no edit.
+  - The recorder, `ensureIssueClosedIfPrMerged` and `closeIssuesForMergedPrs`
+    are driven against a stateful fake of the GitHub issue API
+    (`FakeGithubIssues`, in the test file). It applies `issue edit --body` and
+    `issue close` to the addressed repository and issue only, and holds two
+    decoys (`org/repo#43`, `org/other#42`). The tests assert the stored body,
+    open state and decoys, not call counts or request text. Sending the edit to
+    issue #43 instead of #42 turns five of them red.
+  - The mixed blocked-and-doable set leaves the stored body unchanged and the
+    issue open (through the recorder and through `ensureIssueClosedIfPrMerged`).
+    A blocked criterion beside an external one is the positive control and
+    gates only the addressed issue.
+  - Idempotent recording (twice through the recorder leaves one line), with
+    self and already-declared skips.
+  - The recorder with no body field, an unreadable reason, a non-blocked reason
+    and a refused edit: the stored issue is unchanged and open, and the refused
+    edit's cause is in the returned reason.
   - The sweep: an unchanged unreadable reason warns once, then logs at DEBUG.
-  - `closeIssuesForMergedPrs`: records and does not close; a failed edit holds
-    the PR back; a successful edit marks it processed.
+  - `closeIssuesForMergedPrs`: the addressed issue is gated and stays open; a
+    refused edit leaves it unchanged and holds the PR back (the retry store
+    lists no processed PR); a successful edit marks the PR processed.
 - `buildMissingCriteriaPrNote` now states the all-or-nothing rule: a `blocked:`
   reference is recorded only when every unmet criterion is `blocked:` or
   `external:`. A test in `blocked_criteria_dependencies_5892_test.ts` pins this.
 - Added `worker/deno/tests/agent_authored_comment_5892_test.ts`:
-  - Positive cases: the marker, Claude Code footers, and the fleet review marker
-    with a hold-policy marker.
+  - Positive cases: the marker, Claude Code footers, the fleet review marker
+    with a hold-policy marker, and a review rendered by the reviewer's own
+    `reviewBody` with each run footer it can emit (round with unknown cost,
+    round with a priced share, interactive, no model).
   - Negative cases: human text, the marker in code, an owner quoting an agent
-    review, and hostile lines.
-  - `selectOwnerDirection`: an agent comment is dropped and a footer-less
-    control is kept.
-  - `buildPrFeedbackPrompt`: an agent-signed review gets the
-    never-an-owner-ruling framing, and the same text unsigned keeps the
-    authorised-commenter framing.
+    review, a rendered review in a code block or followed by human text, a run
+    footer with no review signature, and hostile lines (including a long
+    `_Review run: ` line).
+  - `selectOwnerDirection`: an agent comment, and a rendered fleet review, are
+    dropped, and a footer-less control is kept.
+  - `buildPrFeedbackPrompt`: an agent-signed review, and a rendered fleet
+    review, get the never-an-owner-ruling framing, and the same text unsigned
+    keeps the authorised-commenter framing. The three rendered-review tests go
+    red against the previous detector.
   - A drift test asserting that each agent-facing rule section names the marker
     the detector reads and says "closing lines".
 - No existing test on the base branch was edited.
@@ -284,6 +305,11 @@ Issue numbers cited as provenance:
   two 5892 test files, 37 passed. 18 prompt-builder, fence-coverage,
   coding-guidelines-layer and missing-criterion test files: 281 passed, 0
   failed. `deno lint`, `deno fmt` and `deno check` on the changed files: clean.
+- After the PR #6005 review fixes (detector recognises the rendered run footer;
+  dependency tests use the stateful issue fake): the 11 test files naming
+  `review_cost`, `fleet_review_hold`, `agent_authored_comment`,
+  `blocked_criteria_dependencies` or `owner_direction`, 285 passed, 0 failed.
+  `deno lint`, `deno check` and `deno fmt --check` on the changed files: clean.
 - Full `./quality.sh < /dev/null` on the previous code head: exit 0,
   `Result: PASSED (with skipped checks)`. Config integration and checkov were
   skipped because this host has no `.config.json` and no checkov; the CI checkov

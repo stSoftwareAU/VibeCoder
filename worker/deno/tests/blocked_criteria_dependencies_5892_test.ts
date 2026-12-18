@@ -98,44 +98,142 @@ Deno.test("blockedCriteriaDependencies - an ordinary reason or no reason field i
   assertEquals(result.doable, 2);
 });
 
-/** A gh fake that serves `body` for the issue view and records every call. */
-function recordingGh(body = "Original body") {
-  const calls: string[][] = [];
-  const fn = (args: string[]) => {
-    calls.push(args);
-    return Promise.resolve(
-      args.includes("view") ? JSON.stringify({ body }) : "",
-    );
+const ISSUE = "org/repo#42";
+const ORIGINAL = "Original body";
+const DECOYS = {
+  "org/repo#43": "Decoy in the same repository",
+  "org/other#42": "Decoy with the same number in another repository",
+} as const;
+
+/**
+ * A stateful fake of the GitHub issue API. It keeps each issue's body and open
+ * state under `owner/repo#number`, applies `issue edit --body` and `issue close`
+ * to the addressed repository and issue only, and rejects a write to an issue
+ * it does not hold, so an edit sent to the wrong target leaves the intended
+ * issue ungated and shows up as a changed decoy. Commands that are not `issue`
+ * go to `other`.
+ */
+class FakeGithubIssues {
+  readonly issues = new Map<string, { body: string; state: string }>();
+  rejectEdits = false;
+  omitBodyOnView = false;
+
+  constructor(
+    body = ORIGINAL,
+    private readonly other: (args: string[]) => Promise<string> = () =>
+      Promise.resolve(""),
+  ) {
+    this.issues.set(ISSUE, { body, state: "OPEN" });
+    for (const [key, decoyBody] of Object.entries(DECOYS)) {
+      this.issues.set(key, { body: decoyBody, state: "OPEN" });
+    }
+  }
+
+  readonly gh = (args: string[]): Promise<string> => {
+    if (args[0] !== "issue") return this.other(args);
+    const flag = (name: string) => {
+      const at = args.indexOf(name);
+      return at < 0 ? undefined : args[at + 1];
+    };
+    const repo = flag("--repo");
+    const key = `${repo}#${args[2]}`;
+    const issue = this.issues.get(key);
+    if (repo === undefined || issue === undefined) {
+      return Promise.reject(new Error(`HTTP 404: no issue ${key}`));
+    }
+    if (args[1] === "view") {
+      if (flag("--json") === "body") {
+        return Promise.resolve(
+          JSON.stringify(this.omitBodyOnView ? {} : { body: issue.body }),
+        );
+      }
+      return Promise.resolve(JSON.stringify({
+        state: issue.state,
+        labels: [],
+        createdAt: "2026-10-01T00:00:00Z",
+        milestone: null,
+      }));
+    }
+    if (args[1] === "edit" && flag("--body") !== undefined) {
+      if (this.rejectEdits) {
+        return Promise.reject(new Error("HTTP 502 edit refused"));
+      }
+      issue.body = flag("--body")!;
+      return Promise.resolve("");
+    }
+    if (args[1] === "close") {
+      issue.state = "CLOSED";
+      return Promise.resolve("");
+    }
+    return Promise.resolve("");
   };
-  return { calls, fn };
+
+  /** The addressed issue's current body and open state. */
+  get(key = ISSUE) {
+    const issue = this.issues.get(key);
+    if (!issue) throw new Error(`no fake issue ${key}`);
+    return { ...issue };
+  }
+
+  /** Every decoy still holds the body it started with and is open. */
+  assertDecoysUntouched() {
+    for (const [key, body] of Object.entries(DECOYS)) {
+      assertEquals(this.get(key), { body, state: "OPEN" }, key);
+    }
+  }
 }
 
-Deno.test("recordBlockedCriteriaDependencies - a mixed blocked and doable set records nothing and makes no gh call (Issue #5892)", async () => {
-  const gh = recordingGh();
+Deno.test("recordBlockedCriteriaDependencies - a mixed blocked and doable set leaves the issue body unchanged (Issue #5892)", async () => {
+  const store = new FakeGithubIssues();
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
     [entry("blocked: #77 — plan"), entry("tests still to write")],
-    gh.fn,
+    store.gh,
   );
   assertEquals(result.recorded, []);
   assertEquals(result.heldForDoable, 1);
   assertEquals(result.error, undefined);
-  assertEquals(gh.calls, []);
+  assertEquals(store.get(), { body: ORIGINAL, state: "OPEN" });
+  store.assertDecoysUntouched();
 });
 
-Deno.test("recordBlockedCriteriaDependencies - a blocked criterion beside an external one is recorded (Issue #5892)", async () => {
-  const gh = recordingGh();
+Deno.test("recordBlockedCriteriaDependencies - a blocked criterion beside an external one gates only the addressed issue (Issue #5892)", async () => {
+  const store = new FakeGithubIssues();
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
     [entry("blocked: #77 — plan"), entry("external: operator must run X")],
-    gh.fn,
+    store.gh,
   );
   assertEquals(result.recorded, ["#77"]);
   assertEquals(result.heldForDoable, 0);
   assertEquals(result.error, undefined);
-  assertEquals(gh.calls.filter((c) => c.includes("edit")).length, 1);
+  const after = store.get();
+  assertEquals(after.state, "OPEN");
+  assert(after.body.startsWith(ORIGINAL), "the original body is kept");
+  assert(
+    extractDependencyReferencesDetailed(after.body).some((r) =>
+      r.number === 77 && r.repo === undefined
+    ),
+    "the stored body declares Depends on #77",
+  );
+  store.assertDecoysUntouched();
+});
+
+Deno.test("recordBlockedCriteriaDependencies - recording twice leaves one dependency line (Issue #5892)", async () => {
+  const store = new FakeGithubIssues();
+  const entries = [entry("blocked: #77 — plan")];
+  await recordBlockedCriteriaDependencies("org/repo", 42, entries, store.gh);
+  const once = store.get().body;
+  const again = await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    entries,
+    store.gh,
+  );
+  assertEquals(again.recorded, []);
+  assertEquals(store.get().body, once);
 });
 
 Deno.test("withBlockedDependencies - records inside the worker block, idempotent, skips self and declared", () => {
@@ -214,9 +312,7 @@ async function run(
     resetDecisionWarnings();
     configureDecisionWarnStore(undefined);
   }
-  const calls: string[][] = [];
-  const mockGh = (args: string[]) => {
-    calls.push(args);
+  const store = new FakeGithubIssues(issueBody, (args) => {
     const joined = args.join(" ");
     if (args.includes("pr") && args.includes("view")) {
       return Promise.resolve(
@@ -227,122 +323,120 @@ async function run(
     if (joined.includes("/compare/")) {
       return Promise.resolve(JSON.stringify({ status: "behind" }));
     }
-    if (args.includes("issue") && args.includes("view")) {
-      if (joined.includes("--json body")) {
-        return Promise.resolve(JSON.stringify({ body: issueBody }));
-      }
-      return Promise.resolve(JSON.stringify({ state: "OPEN" }));
-    }
-    if (args.includes("issue") && args.includes("edit") && editFails) {
-      return Promise.reject(new Error("HTTP 502 edit refused"));
-    }
     return Promise.resolve("");
-  };
+  });
+  store.rejectEdits = editFails;
   const result = await ensureIssueClosedIfPrMerged(
     "org/repo",
     42,
     100,
     "testbot",
-    { ghCommandFn: mockGh, logger: options.logger ?? makeLogger() },
+    { ghCommandFn: store.gh, logger: options.logger ?? makeLogger() },
   );
-  const edits = calls.filter((c) => c.includes("issue") && c.includes("edit"));
-  const closes = calls.filter((c) =>
-    c.includes("issue") && c.includes("close")
+  return { result, store };
+}
+
+function assertGatedOnly77(store: FakeGithubIssues) {
+  const after = store.get();
+  assertEquals(after.state, "OPEN");
+  assert(after.body.startsWith(ORIGINAL), "the original body is kept");
+  assert(
+    extractDependencyReferencesDetailed(after.body).some((r) =>
+      r.number === 77 && r.repo === undefined
+    ),
+    "the stored body declares Depends on #77",
   );
-  return { result, edits, closes };
+  store.assertDecoysUntouched();
+}
+
+function assertUntouched(store: FakeGithubIssues, body = ORIGINAL) {
+  assertEquals(store.get(), { body, state: "OPEN" });
+  store.assertDecoysUntouched();
 }
 
 Deno.test("ensureIssueClosedIfPrMerged - records a blocked criterion as a dependency", async () => {
-  const { result, edits, closes } = await run(
+  const { result, store } = await run(
     prBodyWith("blocked: #77 — plan"),
-    "Original body",
+    ORIGINAL,
   );
   assert(result.ok);
   if (!result.ok) return;
   assertEquals(result.value.closed, false);
-  assertEquals(closes.length, 0);
-  assertEquals(edits.length, 1);
-  const body = edits[0]![edits[0]!.indexOf("--body") + 1]!;
-  assertStringIncludes(body, "Depends on #77");
-  assertStringIncludes(body, "Original body");
+  assertGatedOnly77(store);
   assertStringIncludes(result.value.reason, "Depends on #77");
 });
 
 Deno.test("ensureIssueClosedIfPrMerged - a refused edit still leaves the issue open and says why", async () => {
-  const { result, edits } = await run(
+  const { result, store } = await run(
     prBodyWith("blocked: #77 — plan"),
-    "Original body",
+    ORIGINAL,
     true,
   );
   assert(result.ok);
   if (!result.ok) return;
   assertEquals(result.value.closed, false);
-  assertEquals(edits.length, 1);
+  assertUntouched(store);
   assertStringIncludes(result.value.reason, "HTTP 502 edit refused");
 });
 
 Deno.test("ensureIssueClosedIfPrMerged - a non-blocked reason records nothing", async () => {
-  const { result, edits } = await run(
+  const { result, store } = await run(
     prBodyWith("needs more tests"),
-    "Original body",
+    ORIGINAL,
   );
   assert(result.ok);
   if (!result.ok) return;
   assertEquals(result.value.closed, false);
-  assertEquals(edits.length, 0);
+  assertUntouched(store);
 });
 
 Deno.test("ensureIssueClosedIfPrMerged - an already-declared dependency is not re-recorded", async () => {
-  const { result, edits } = await run(
+  const declared = "Original body\n\nDepends on #77";
+  const { result, store } = await run(
     prBodyWith("blocked: #77 — plan"),
-    "Original body\n\nDepends on #77",
+    declared,
   );
   assert(result.ok);
   if (!result.ok) return;
   assertEquals(result.value.closed, false);
-  assertEquals(edits.length, 0);
+  assertUntouched(store, declared);
 });
 
-Deno.test("recordBlockedCriteriaDependencies - an issue view with no body field is never edited", async () => {
-  const calls: string[][] = [];
+Deno.test("recordBlockedCriteriaDependencies - an issue view with no body field leaves the issue unedited", async () => {
+  const store = new FakeGithubIssues();
+  store.omitBodyOnView = true;
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
     [entry("blocked: #77")],
-    (args) => {
-      calls.push(args);
-      return Promise.resolve("{}");
-    },
+    store.gh,
   );
   assertEquals(result.recorded, []);
   assertStringIncludes(result.error ?? "", "no body field");
-  assertEquals(calls.filter((c) => c.includes("edit")).length, 0);
+  assertUntouched(store);
 });
 
-Deno.test("recordBlockedCriteriaDependencies - an unreadable reason makes no gh call", async () => {
-  const calls: string[][] = [];
+Deno.test("recordBlockedCriteriaDependencies - an unreadable reason leaves the issue unedited", async () => {
+  const store = new FakeGithubIssues();
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
     [entry("blocked: GRQ-AutoTrader#8311 — plan")],
-    (args) => {
-      calls.push(args);
-      return Promise.resolve("{}");
-    },
+    store.gh,
   );
   assertEquals(result.unreadable, ["blocked: GRQ-AutoTrader#8311 — plan"]);
   assertEquals(result.recorded, []);
-  assertEquals(calls.length, 0);
+  assertUntouched(store);
 });
 
 Deno.test("ensureIssueClosedIfPrMerged - an unreadable blocked reason is named and not recorded", async () => {
-  const { result, edits } = await run(
+  const { result, store } = await run(
     prBodyWith("blocked: GRQ-AutoTrader#8311 — plan"),
-    "Original body",
+    ORIGINAL,
   );
   assert(result.ok);
   if (!result.ok) return;
-  assertEquals(edits.length, 0);
+  assertUntouched(store);
   assertStringIncludes(result.value.reason, "no readable issue reference");
 });
 
@@ -351,11 +445,11 @@ const MIXED_PR_BODY = "## Acceptance Criteria\n\n" +
   "- **partial** — the tests — reason: tests still to write\n";
 
 Deno.test("ensureIssueClosedIfPrMerged - a mixed blocked and doable set is not recorded and the issue stays queued (Issue #5892)", async () => {
-  const { result, edits } = await run(MIXED_PR_BODY, "Original body");
+  const { result, store } = await run(MIXED_PR_BODY, ORIGINAL);
   assert(result.ok);
   if (!result.ok) return;
   assertEquals(result.value.closed, false);
-  assertEquals(edits.length, 0);
+  assertUntouched(store);
   assertStringIncludes(result.value.reason, "not recording Depends on");
   assertStringIncludes(
     result.value.reason,
@@ -381,13 +475,12 @@ Deno.test("ensureIssueClosedIfPrMerged - an unchanged unreadable blocked reason 
 });
 
 /**
- * A fake `gh` for merged PR #2459, which fixes open issue #42 and whose own
- * body marks a criterion blocked on #77. `editFails` makes `issue edit` throw.
+ * A stateful fake `gh` for merged PR #2459, which fixes open issue #42 and
+ * whose own body marks a criterion blocked on #77. `editFails` makes
+ * `issue edit` refuse.
  */
 function mergedPrGh(editFails: boolean) {
-  const calls: string[][] = [];
-  const gh = (args: string[]): Promise<string> => {
-    calls.push(args);
+  const store = new FakeGithubIssues(ORIGINAL, (args) => {
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
         number: 2459,
@@ -404,36 +497,23 @@ function mergedPrGh(editFails: boolean) {
         body: prBodyWith("blocked: #77 — plan"),
       }));
     }
-    if (args[0] === "issue" && args[1] === "view") {
-      if (args.join(" ").includes("--json body")) {
-        return Promise.resolve(JSON.stringify({ body: "Original body" }));
-      }
-      return Promise.resolve(JSON.stringify({
-        state: "OPEN",
-        labels: [],
-        createdAt: "2026-10-01T00:00:00Z",
-        milestone: null,
-      }));
-    }
     if (args[0] === "api" && (args[1] ?? "").includes("/comments")) {
       return Promise.resolve("[]");
     }
-    if (args[0] === "issue" && args[1] === "edit" && editFails) {
-      return Promise.reject(new Error("HTTP 502 edit refused"));
-    }
     return Promise.resolve("");
-  };
-  return { gh, calls };
+  });
+  store.rejectEdits = editFails;
+  return store;
 }
 
 /** Sweeps the merged PR once, with the processed store at `watermarkPath`. */
 async function sweepMergedPr(editFails: boolean, watermarkPath?: string) {
-  const { gh, calls } = mergedPrGh(editFails);
+  const store = mergedPrGh(editFails);
   const logs: string[] = [];
   await closeIssuesForMergedPrs(
     ["org/repo"],
     "bot-user",
-    gh,
+    store.gh,
     "planning",
     undefined,
     {
@@ -449,7 +529,7 @@ async function sweepMergedPr(editFails: boolean, watermarkPath?: string) {
       watermarkPath,
     },
   );
-  return { calls, logs };
+  return { store, logs };
 }
 
 /** `org/repo`'s processed PR numbers in the v2 state file (Issue #2831). */
@@ -467,17 +547,8 @@ async function processedFor(path: string): Promise<number[]> {
 }
 
 Deno.test("closeIssuesForMergedPrs - records a blocked criterion as a dependency and does not close", async () => {
-  const { calls, logs } = await sweepMergedPr(false);
-  const edits = calls.filter((c) => c[0] === "issue" && c[1] === "edit");
-  assertEquals(edits.length, 1);
-  assertStringIncludes(
-    edits[0]![edits[0]!.indexOf("--body") + 1]!,
-    "Depends on #77",
-  );
-  assertEquals(
-    calls.filter((c) => c[0] === "issue" && c[1] === "close").length,
-    0,
-  );
+  const { store, logs } = await sweepMergedPr(false);
+  assertGatedOnly77(store);
   assertStringIncludes(logs.join("\n"), "recorded Depends on #77");
 });
 
@@ -485,11 +556,8 @@ Deno.test("closeIssuesForMergedPrs - a failed dependency edit holds the PR back 
   const tempDir = await Deno.makeTempDir();
   try {
     const watermarkPath = `${tempDir}/merged_reconcile_watermarks.json`;
-    const { calls, logs } = await sweepMergedPr(true, watermarkPath);
-    assertEquals(
-      calls.filter((c) => c[0] === "issue" && c[1] === "edit").length,
-      1,
-    );
+    const { store, logs } = await sweepMergedPr(true, watermarkPath);
+    assertUntouched(store);
     assertEquals(
       await processedFor(watermarkPath),
       [],
@@ -505,11 +573,8 @@ Deno.test("closeIssuesForMergedPrs - a recorded dependency marks the PR processe
   const tempDir = await Deno.makeTempDir();
   try {
     const watermarkPath = `${tempDir}/merged_reconcile_watermarks.json`;
-    const { calls } = await sweepMergedPr(false, watermarkPath);
-    assertEquals(
-      calls.filter((c) => c[0] === "issue" && c[1] === "edit").length,
-      1,
-    );
+    const { store } = await sweepMergedPr(false, watermarkPath);
+    assertGatedOnly77(store);
     assertEquals(await processedFor(watermarkPath), [2459]);
   } finally {
     await Deno.remove(tempDir, { recursive: true });

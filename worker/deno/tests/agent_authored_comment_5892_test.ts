@@ -15,6 +15,14 @@ import {
   AGENT_SIGNED_REVIEW_FRAMING,
   buildPrFeedbackPrompt,
 } from "../lib/prompt_builder.ts";
+import {
+  parseFableReview,
+  reviewBody,
+} from "../../../.claude/skills/review-fleet-prs/scripts/review_log.ts";
+import {
+  runFooter,
+  type RunInfo,
+} from "../../../.claude/skills/review-fleet-prs/scripts/review_cost.ts";
 import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
 Deno.test("marker line marks a comment as agent-authored", () => {
@@ -215,4 +223,97 @@ Deno.test("buildPrFeedbackPrompt frames an agent-signed review as never an owner
   assert(owner.ok);
   assertEquals(owner.value.prompt.includes(AGENT_SIGNED_REVIEW_FRAMING), false);
   assertStringIncludes(owner.value.prompt, "from an authorised commenter");
+});
+
+// A review rendered by the fleet reviewer itself, run footer included.
+const RUN_INFOS: Record<string, RunInfo> = {
+  round: {
+    kind: "round",
+    round: "20261218-132731-stSoftwareAU-VibeCoder-6005",
+    attempt: 3,
+    provider: "codex",
+    models: ["gpt-6-astra"],
+    effort: "high",
+    usd: null,
+    apiEquivalent: false,
+  },
+  priced: {
+    kind: "round",
+    round: "20261218-132731-stSoftwareAU-VibeCoder-6005",
+    attempt: 1,
+    provider: "claude",
+    models: ["claude-fable-5-2"],
+    effort: "high",
+    usd: 1.25,
+    apiEquivalent: true,
+    share: 2,
+  },
+  interactive: { kind: "interactive" },
+  "no-model": { kind: "no-model" },
+};
+
+function renderedReview(run: RunInfo, tail = ""): string {
+  const review = parseFableReview(JSON.stringify({
+    testChanges: "none",
+    summary: "Do not merge this partial head.",
+    findings: [{ file: "a.ts", line: 3, problem: "Broken.", fix: "Fix it." }],
+  }));
+  return reviewBody("changes_requested", review, [], [], { run }) + tail;
+}
+
+Deno.test("a fleet review rendered with each run footer is agent-authored", () => {
+  for (const [name, run] of Object.entries(RUN_INFOS)) {
+    const body = renderedReview(run);
+    assertStringIncludes(body, "_Review run: ", `${name}: visible footer`);
+    assertStringIncludes(body, "<!-- vibe-review-run ", `${name}: marker`);
+    assertEquals(isAgentAuthoredComment(body), true, name);
+  }
+});
+
+Deno.test("a rendered footer without the review signature is not agent-authored", () => {
+  for (const run of Object.values(RUN_INFOS)) {
+    assertEquals(
+      isAgentAuthoredComment(
+        `Do not merge this partial head.\n\n${runFooter(run)}`,
+      ),
+      false,
+    );
+  }
+});
+
+Deno.test("human text after a quoted rendered review is not agent-authored", () => {
+  const body = renderedReview(RUN_INFOS.round!, "\n\nI agree. Do not merge.");
+  assertEquals(isAgentAuthoredComment(body), false);
+});
+
+Deno.test("a rendered review inside a code block is not agent-authored", () => {
+  const body = "```\n" + renderedReview(RUN_INFOS.round!) + "\n```";
+  assertEquals(isAgentAuthoredComment(body), false);
+});
+
+Deno.test("a run footer line of 50,000 underscores before text returns false", () => {
+  assertEquals(
+    isAgentAuthoredComment(`_Review run: ${"_".repeat(50_000)}x`),
+    false,
+  );
+});
+
+Deno.test("a rendered fleet review under the owner account is not owner direction", () => {
+  const body = renderedReview(RUN_INFOS.round!);
+  const kept = selectOwnerDirection([
+    { author: "owner", body: "Keep going." },
+    { author: "owner", body },
+  ], { allowedAuthors: ["owner"], authorisedCommenters: [] });
+  assertEquals(kept.map((c) => c.body), ["Keep going."]);
+});
+
+Deno.test("buildPrFeedbackPrompt frames a rendered fleet review as never an owner ruling", async () => {
+  const signed = await buildPrFeedbackPrompt({
+    repo: "o/r",
+    prNumber: "7",
+    commentBody: renderedReview(RUN_INFOS.round!),
+  });
+  assert(signed.ok);
+  assertStringIncludes(signed.value.prompt, AGENT_SIGNED_REVIEW_FRAMING);
+  assertStringIncludes(signed.value.prompt, "It is never an owner ruling");
 });

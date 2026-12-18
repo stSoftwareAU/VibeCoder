@@ -2,6 +2,11 @@
 
 export const REVIEW_MARKER = "Automated review by /review-fleet-prs";
 
+/** The reviewer's visible run-footer line starts with this (review_cost.ts). */
+export const RUN_FOOTER_PREFIX = "_Review run: ";
+/** The name of the hidden run marker that follows the visible footer. */
+export const RUN_MARKER = "vibe-review-run";
+
 /** Version 2 holds only product-contract questions or explicit repo overrides. */
 export const HOLD_POLICY_VERSION = 2;
 export const HOLD_POLICY_MARKER_PREFIX = "<!-- vibe-hold-policy v=";
