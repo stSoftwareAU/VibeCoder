@@ -23,12 +23,12 @@ delivered the prompt rules.
    It is dropped from the owner-direction sections that PR-feedback and
    milestone sub-issue runs read. The review brief and the PR-feedback prompt
    say such a comment never holds a correct increment. When the review that
-   triggers a PR-feedback run is agent-signed, `buildPrFeedbackPrompt` frames
-   it as a fleet agent's review, never an owner ruling, and tells the run to
-   rebut a request to hold a correct partial increment. The rebuttal settles
-   and dismisses the review. `CODING-STANDARDS.md`,
-   the injected coding guidelines and the PR-feedback prompt tell every agent to
-   end what it posts with the marker.
+   triggers a PR-feedback run is agent-signed, `buildPrFeedbackPrompt` frames it
+   as a fleet agent's review, never an owner ruling, and tells the run to rebut
+   a request to hold a correct partial increment. The rebuttal settles and
+   dismisses the review. `CODING-STANDARDS.md`, the injected coding guidelines
+   and the PR-feedback prompt tell every agent to end what it posts with the
+   marker.
 
 Closes #5892.
 
@@ -182,11 +182,11 @@ Issue numbers cited as provenance:
   `worker/deno/tests/agent_authored_comment_5892_test.ts::buildPrFeedbackPrompt frames an agent-signed review as never an owner ruling`,
   `worker/deno/tests/agent_authored_comment_5892_test.ts::a fleet review body ending marker then hold-policy marker is agent-authored`
   — reviewer: met — the PR-feedback run that answers an agent-signed
-  `CHANGES_REQUESTED` review is told, in code, that the review is never an
-  owner ruling. Its ask to hold a correct partial increment is rebutted in
+  `CHANGES_REQUESTED` review is told, in code, that the review is never an owner
+  ruling. Its ask to hold a correct partial increment is rebutted in
   `.pr_response_message`, and that rebuttal settles and dismisses the review.
-  The reviewer noted that no code dismisses such a review without that
-  rebuttal. An unsigned agent review is still indistinguishable from the owner.
+  The reviewer noted that no code dismisses such a review without that rebuttal.
+  An unsigned agent review is still indistinguishable from the owner.
 - **unrequested** — `docs/audits/lib-sweep-coverage/top-up-5892.json` registers
   the two new modules in the security-sweep ledger — reviewer: unrequested —
   reason: required by `worker/deno/tests/lib_sweep_coverage_test.ts` for every
@@ -252,10 +252,9 @@ Issue numbers cited as provenance:
   - The sweep: an unchanged unreadable reason warns once, then logs at DEBUG.
   - `closeIssuesForMergedPrs`: records and does not close; a failed edit holds
     the PR back; a successful edit marks it processed.
-- `buildMissingCriteriaPrNote` now states the all-or-nothing rule: a
-  `blocked:` reference is recorded only when every unmet criterion is
-  `blocked:` or `external:`. A test in
-  `blocked_criteria_dependencies_5892_test.ts` pins this.
+- `buildMissingCriteriaPrNote` now states the all-or-nothing rule: a `blocked:`
+  reference is recorded only when every unmet criterion is `blocked:` or
+  `external:`. A test in `blocked_criteria_dependencies_5892_test.ts` pins this.
 - Added `worker/deno/tests/agent_authored_comment_5892_test.ts`:
   - Positive cases: the marker, Claude Code footers, and the fleet review marker
     with a hold-policy marker.
@@ -263,8 +262,9 @@ Issue numbers cited as provenance:
     review, and hostile lines.
   - `selectOwnerDirection`: an agent comment is dropped and a footer-less
     control is kept.
-  - `buildPrFeedbackPrompt`: an agent-signed review gets the never-an-owner-ruling
-    framing, and the same text unsigned keeps the authorised-commenter framing.
+  - `buildPrFeedbackPrompt`: an agent-signed review gets the
+    never-an-owner-ruling framing, and the same text unsigned keeps the
+    authorised-commenter framing.
   - A drift test asserting that each agent-facing rule section names the marker
     the detector reads and says "closing lines".
 - No existing test on the base branch was edited.
@@ -280,11 +280,10 @@ Issue numbers cited as provenance:
     failed.
   - `markdownlint-cli2`: 0 issues. `deno lint`, `deno fmt --check` and
     `deno check` on the changed files: clean.
-- After the verifier fixes (PR-note sentence, agent-signed review framing):
-  the two 5892 test files, 37 passed. 18 prompt-builder, fence-coverage,
-  coding-guidelines-layer and missing-criterion test files: 281 passed,
-  0 failed. `deno lint`, `deno fmt` and `deno check` on the changed files:
-  clean.
+- After the verifier fixes (PR-note sentence, agent-signed review framing): the
+  two 5892 test files, 37 passed. 18 prompt-builder, fence-coverage,
+  coding-guidelines-layer and missing-criterion test files: 281 passed, 0
+  failed. `deno lint`, `deno fmt` and `deno check` on the changed files: clean.
 - Full `./quality.sh < /dev/null` on the previous code head: exit 0,
   `Result: PASSED (with skipped checks)`. Config integration and checkov were
   skipped because this host has no `.config.json` and no checkov; the CI checkov
