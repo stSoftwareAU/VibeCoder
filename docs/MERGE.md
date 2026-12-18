@@ -1007,9 +1007,9 @@ Two changes close that window:
   open, unclaimed issue (only that path) each declared blocker's state is read
   with one `gh issue view <N> --repo <repo> --json state` (GraphQL) per blocker
   per pass. A closed (or merged) blocker is listed in `closedBlockers` and
-  dropped from the resume condition. An open blocker, or one whose read fails or
-  lacks a `state`, stays in `blockers` (fail closed) and the read failure is
-  logged. The resume condition is that the remaining blockers close (when any
+  dropped from the resume condition. An open blocker, or one whose read fails, lacks
+  a `state` or reports a state other than open, closed or merged, stays in
+  `blockers` (fail closed) and the read failure is logged. The resume condition is that the remaining blockers close (when any
   remain), then a completion run of its issue records a ready promotion for its
   head; for a closed issue or a branch that names no issue it is "none", because
   no completion run will record one, and no blocker state is read there

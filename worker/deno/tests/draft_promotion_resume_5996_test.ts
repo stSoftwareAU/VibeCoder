@@ -989,10 +989,31 @@ Deno.test("#5996 - a blocker read with no state is kept as a blocker", async () 
   s.issue.body = "Depends on #13";
   s.blockerStates = { "#13": "nostate" };
   const events: Events = [];
-  assertEquals(await heal(s, minutes(31), events), false);
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
   const d = events[0]!.details as Record<string, unknown>;
   assertEquals(d.blockers, ["#13"]);
   assertEquals(d.closedBlockers, []);
+  assertEquals(
+    logs.some((l) => l.includes("#13") && l.includes("no string state")),
+    true,
+  );
+});
+
+Deno.test("#5996 - a blocker with an unrecognised state is kept as a blocker", async () => {
+  const s = makeStore();
+  s.issue.body = "Depends on #13\n\nDepends on #14";
+  s.blockerStates = { "#13": "UNKNOWN", "#14": "CLOSED" };
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.blockers, ["#13"]);
+  assertEquals(d.closedBlockers, ["#14"]);
+  assertEquals(
+    logs.some((l) => l.includes("#13") && l.includes("UNKNOWN")),
+    true,
+  );
 });
 
 Deno.test("#5996 - a closed-issue record-less hold reads no blocker state", async () => {

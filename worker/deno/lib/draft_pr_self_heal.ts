@@ -55,8 +55,8 @@
  *   body then the issue body (`gh issue view --json state,assignees,body`).
  *   The open-unclaimed path reads each blocker's state (`gh issue view <N>
  *   --json state`): a closed one is listed apart (`closedBlockers`), and the
- *   resume condition names only the open or unreadable ones (an unreadable
- *   state fails closed and stays a blocker). `markDraftReadyAndAwaitCi`
+ *   resume condition names only the open or unreadable ones (an unreadable,
+ *   missing or unrecognised state fails closed and stays a blocker). `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
  *   The PR body, including `Part of #N`, is never rewritten;
  * - the issue is OPEN and no assignee is a fleet author (case-insensitive).
@@ -363,8 +363,13 @@ export async function readyOrphanedDraftPr(
             if (typeof state !== "string") {
               throw new Error("the response has no string state field");
             }
-            if (state.toUpperCase() === "OPEN") open.push(text);
-            else closedBlockers.push(text);
+            const upper = state.toUpperCase();
+            if (upper === "OPEN") open.push(text);
+            else if (upper === "CLOSED" || upper === "MERGED") {
+              closedBlockers.push(text);
+            } else {
+              throw new Error(`unrecognised state "${state.slice(0, 40)}"`);
+            }
           } catch (err) {
             log(
               `could not read the state of blocker ${text} for PR ` +

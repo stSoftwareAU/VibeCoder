@@ -1,13 +1,17 @@
 /**
- * Stranded draft continuations are finished before more work starts
- * (Issue #5996).
+ * Stranded draft continuations and the default-branch cap (Issue #5996).
  *
- * Pins the existing admission gate for Issue #5996's "prefer finishing them
- * over starting more work when WIP capacity is full". When the default-branch
- * fleet PR cap (Issue #2663) is full, a new issue is held, while an issue
- * whose own fleet DRAFT continuation is stranded stays claimable (Issue #4146)
- * so its completion run can record the ready promotion. A human's open PR
- * never defers an issue (Issue #4133).
+ * Pins `getBlockingPRForIssue` as it stands. The only preference in the gate
+ * is that an issue's own fleet DRAFT continuation is left out of the
+ * default-branch fleet PR cap count (Issue #4146), so the stranded draft's
+ * issue stays claimable while that draft itself occupies a slot and fills the
+ * cap, and its completion run can record the ready promotion. A new issue is
+ * held at that full cap. A human's open PR never defers an issue (Issue
+ * #4133).
+ *
+ * The gate does NOT order a stranded draft ahead of other work: when other
+ * fleet PRs fill the cap, the stranded draft's issue is held exactly like a
+ * new issue (the "other fleet PRs fill the cap" test pins that).
  *
  * Expected green on the current code.
  *
@@ -48,7 +52,7 @@ const READY_8755: OpenPR = pr({
   isDraft: false,
 });
 
-Deno.test("#5996 - at a full cap a new issue is held, the stranded draft's issue is claimable, a ready PR's issue is held", () => {
+Deno.test("#5996 - while the stranded draft itself occupies a slot at a full cap, a new issue is held, the draft's issue is claimable, a ready PR's issue is held", () => {
   const prs = [draft8797(), READY_8755];
 
   const fresh = getBlockingPRForIssue(prs, "", FLEET, 2, 9000);
@@ -69,7 +73,7 @@ Deno.test("#5996 - negative control: a non-draft PR for 8797 holds issue 8797", 
   assertEquals(held?.number, 8801);
 });
 
-Deno.test("#5996 - boundary: a lone stranded draft at cap 1 holds a new issue but not its own", () => {
+Deno.test("#5996 - boundary: a lone stranded draft filling cap 1 holds a new issue but not its own", () => {
   const prs = [draft8797()];
 
   const fresh = getBlockingPRForIssue(prs, "", FLEET, 1, 9000);
@@ -77,6 +81,31 @@ Deno.test("#5996 - boundary: a lone stranded draft at cap 1 holds a new issue bu
   assertEquals(fresh?.fleetPrCap, { open: 1, cap: 1 });
 
   assertEquals(getBlockingPRForIssue(prs, "", FLEET, 1, 8797), null);
+});
+
+Deno.test("#5996 - when other fleet PRs fill the cap, the stranded draft's issue is held like a new issue", () => {
+  const prs = [
+    pr({
+      number: 8760,
+      title: "Thing (Issue #8755)",
+      headRefName: "issue-8755-slug",
+    }),
+    pr({
+      number: 8450,
+      title: "Other (Issue #8446)",
+      headRefName: "issue-8446-slug",
+    }),
+    draft8797(),
+  ];
+
+  const stranded = getBlockingPRForIssue(prs, "", FLEET, 2, 8797);
+  assertEquals(stranded !== null, true);
+  assertEquals(stranded?.fleetPrCap, { open: 2, cap: 2 });
+
+  // A new issue counts the draft too, so three PRs sit against the cap.
+  const fresh = getBlockingPRForIssue(prs, "", FLEET, 2, 9000);
+  assertEquals(fresh !== null, true);
+  assertEquals(fresh?.fleetPrCap, { open: 3, cap: 2 });
 });
 
 Deno.test("#5996 - a human-authored draft never holds a new issue", () => {

@@ -232,7 +232,8 @@ claim (it previously returned before the issue read). A read that fails, lacks
 `assignees` or lacks `state` is only logged. The issue `body` supplies its
 `Depends on` / `Blocked by` blockers. For an open, unclaimed record-less held
 draft (only that path), each declared blocker also costs one
-`gh issue view <N> --repo <repo> --json state` (GraphQL) read on each pass; a
+`gh issue view <N> --repo <repo> --json state` (GraphQL) read on each pass
+(`--repo` is the blocker's own repository, or this one for a bare `#N`); a
 closed issue or a branch naming no issue reads no blocker. Record writes are REST POST/PATCH, exempt
 from the GraphQL latch (Issue #5996). A draft whose record is due and whose issue is closed, or
 whose branch names no issue, costs no review read and no record write. A draft
