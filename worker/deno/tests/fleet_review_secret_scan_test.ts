@@ -810,6 +810,29 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
     ]),
     expect: null,
   },
+  // Each repeat starts a new command whose `-o` value runs to the end of the row, so
+  // every command's target read covers the rest of the row: the reads share a linear
+  // budget and the row fails closed once it is spent (Issue #5964).
+  ...[
+    ["nested $( commands", "curl -o ", "curl http://localhost -o $("],
+    ["subshell commands", "curl -o ", "curl http://localhost -o ("],
+    ["backtick commands", "curl -o ", "curl http://localhost -o `"],
+  ].map(([name, head, unit]) => ({
+    name: `network target ${name}`,
+    diff: diffOf(WF, [`      - run: ${head}${unit!.repeat(N)}`]),
+    expect: "starts more nested commands on this row than the scan reads",
+  })),
+  {
+    // An unclosed `$(` after `;` already fails the row-wide verdict, so the
+    // per-command target reads are skipped (Issue #5964).
+    name: "network target ;curl $( commands",
+    diff: diffOf(WF, [
+      `      - run: curl http://localhost${
+        "; curl http://localhost -o $( ".repeat(N)
+      }`,
+    ]),
+    expect: "a host could not be read",
+  },
   {
     name: "network target redirection digit run",
     diff: diffOf(WF, [
@@ -2697,5 +2720,44 @@ Deno.test("a `&` inside a redirection does not end a network command (Issue #596
     diffOf(WF, [
       "      - run: curl https://registry.npmjs.org/x 2>&1 && echo done",
     ]),
+  );
+});
+
+Deno.test("a wrapped network command whose continuation row is unchanged context stays silent (Issue #5964)", () => {
+  const diff = [
+    `diff --git a/${WF} b/${WF}`,
+    `--- a/${WF}`,
+    `+++ b/${WF}`,
+    "@@ -1,3 +1,3 @@",
+    " jobs:",
+    "-      - run: curl -fsSL https://registry.npmjs.org/pkg/-/pkg-1.0.0.tgz \\",
+    "+      - run: curl -fsSL https://registry.npmjs.org/pkg/-/pkg-1.1.0.tgz \\",
+    "           -o pkg.tgz",
+    "",
+  ].join("\n");
+  expectSilent(diff);
+});
+
+Deno.test("a quoted word shaped like a redirection is an argument, not a redirection (Issue #5964)", () => {
+  for (const op of ['">"', "'<'", "'2>'", '">>"']) {
+    for (const cmd of ["curl", "wget"]) {
+      expectFinding(
+        diffOf(WF, [
+          `      - run: ${cmd} https://registry.npmjs.org/x ${op} "$T"`,
+        ]),
+        WF,
+        2,
+        `of \`${cmd}\` is not an http(s) URL on a package or loopback host`,
+      );
+    }
+  }
+  // An unquoted operator with a quoted path is still a redirection.
+  expectSilent(
+    diffOf(WF, [
+      '      - run: curl https://registry.npmjs.org/x 2>"/dev/null"',
+    ]),
+  );
+  expectSilent(
+    diffOf(WF, ['      - run: curl https://registry.npmjs.org/x > "$OUT"']),
   );
 });

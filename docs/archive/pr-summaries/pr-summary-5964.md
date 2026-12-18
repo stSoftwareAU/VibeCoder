@@ -36,6 +36,21 @@ whatever other URLs the row names. Closes #5964.
   (`` `curl` names no target the
   scan can read ``). For example,
   `curl --version` on a row with an allowed URL now fires.
+- The per-command reads stay linear on hostile rows. A new command starts at
+  every `(`, backtick or `$(`, and its read can run to the end of the row. So
+  `networkTargetsProblem` gives all the reads on one row a shared budget of four
+  times the row's length, and `commandWords` never reads past it. A row that
+  spends the budget fails closed:
+  `` `curl` starts more nested commands on this row than the scan reads ``. The
+  per-command check runs only when the row-wide verdict is null.
+- A `\` line continuation followed only by blanks is a word break, not a
+  target. `logicalRows` joins added rows only, so when the continuation row is
+  unchanged context, the `\` stays at the end of the text. The unchanged
+  continuation row is not judged, as with every other context row.
+- Only a redirection whose operator is unquoted is dropped with its target.
+  `">"`, `'<'` and `'2>'` are ordinary words, so they are positional targets,
+  as the shell passes them. `2>"/dev/null"` and `> "$OUT"` are still
+  redirections.
 - `ShellCommand` gains `end`, the offset just after the command word.
   `shellCommandsIn` keeps the same words, names and arguments, so `gh secret`
   checks and `networkCommandOn` behave as before.
@@ -71,10 +86,11 @@ flowchart TD
 ```
 
 - `worker/deno/lib/fleet_review_secret_scan.ts`: `commandWords` (a linear,
-  quote-aware tokeniser), `targetsOf` with per-command option tables
-  (`CURL_OPTIONS`, `WGET_OPTIONS`, `POWERSHELL_OPTIONS`, `NETCAT_OPTIONS`),
-  `readableTarget`, `networkTargetProblem`, and `targetBad` in
-  `scanWorkflowHunk`.
+  quote-aware tokeniser bounded by a read limit), `continuesLine`, `targetsOf`
+  with per-command option tables (`CURL_OPTIONS`, `WGET_OPTIONS`,
+  `POWERSHELL_OPTIONS`, `NETCAT_OPTIONS`), `readableTarget`,
+  `networkTargetProblem`, `networkTargetsProblem` with `TARGET_READ_BUDGET`, and
+  `targetBad` in `scanWorkflowHunk`.
 - Docs: `CODING-STANDARDS.md` and `.claude/skills/review-fleet-prs/SKILL.md`
   state the same rule, and both replace the old "Only a URL … is taken as such a
   call's target, as before" sentence with the per-command rule, in matching
@@ -107,18 +123,36 @@ flowchart TD
   - `a \`&\` inside a redirection does not end a network command (Issue
     #5964)`:`2>&1 "$T"` and `&>/dev/null "$T"`fire.`2>&1`,`>&2`,`&> f`and`2>&1
     && echo` stay silent.
-  - Six hostile-input rows in `HOSTILE`, each asserting output only: runs of
-    `$(`, `${{`, quotes, dashes, a short cluster, and a digit run.
+  - `a wrapped network command whose continuation row is unchanged context
+    stays silent (Issue #5964)`: only the first row of a `\`-wrapped
+    package-host `curl` is added, and `-o pkg.tgz` is a context row.
+  - `a quoted word shaped like a redirection is an argument, not a redirection
+    (Issue #5964)`: `">"`, `'<'`, `'2>'` and `">>"` before `"$T"` fire for
+    `curl` and `wget`. `2>"/dev/null"` and `> "$OUT"` stay silent.
+  - Ten hostile-input rows in `HOSTILE` at N=50,000, each asserting output:
+    - Runs of `$(`, `${{`, quotes, dashes, a short cluster, and a digit run.
+    - Repeated `curl … -o $(`, `curl … -o (` and `` curl … -o ` `` commands,
+      whose reads share the budget and fail closed with "starts more nested
+      commands on this row than the scan reads".
+    - Repeated `; curl … -o $(`, which the row-wide verdict already fails
+      ("a host could not be read").
 - Red before the fix, on the unchanged base lib: the unreadable-target,
   re-wrapped and redirection tests failed with
   `expected a finding at
   .github/workflows/ci.yml:2, got {"findings":[]}`, the
   re-wrapped test at line 3. Four hostile rows also failed (actual 0 findings,
   expected 1). The silent look-alikes passed on base, as guards should.
+- Red before the verifier fixes, on the earlier head `c1a63063`:
+  - The wrapped-continuation test failed with
+    ``the target `\` of `curl` is not an http(s) URL``.
+  - The quoted-redirection test failed with `expected a finding at
+    .github/workflows/ci.yml:2, got {"findings":[]}`.
+  - The repeated `curl -o $(`, `curl -o (` and `` curl -o ` `` rows at
+    N=50,000 each ran past a 45-second timeout. At this head, each runs in under
+    0.6 seconds.
 - Green after the fix:
-  `deno task test:unit
-  tests/fleet_review_secret_scan_test.ts` gave 159
-  passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check` were clean
+  `deno test -A tests/fleet_review_secret_scan_test.ts` gave 165 passed, 0
+  failed. `deno fmt --check`, `deno lint` and `deno check` were clean
   on both files.
 - Edited existing test,
   `a non-http URL on a package or loopback host never
@@ -131,7 +165,8 @@ flowchart TD
   - That a package-host URL target stays silent is now covered by
     `network
     commands with readable targets stay silent (Issue #5964)`.
-- Corpus run over every workflow-shaped file in the repository (16
+- Corpus run (first on `de8314bc`, and re-run on this head after the verifier
+  fixes with the same result) over every workflow-shaped file in the repository (16
   `.github/workflows/*` files and 4 `worker/deno/tests/fixtures/**/ci.yml`
   files; 13 network-command rows), using `scanSecretExposure` on each file as an
   added file:
@@ -141,8 +176,8 @@ flowchart TD
   - The change added no false positives and removed no findings.
 - Full gate: see the `./quality.sh` line below.
 
-`./quality.sh` (run on `de8314bc`, which differs from the head only in this
-summary file): passed. The deno tests, lint, type check and fmt passed, as did
+`./quality.sh` (run on `de8314bc`, before the verifier fixes; the worker
+re-runs it on this head): passed. The deno tests, lint, type check and fmt passed, as did
 semgrep, gitleaks and markdownlint. Two stages were skipped. Config integration
 was skipped because this host has no `.config.json`. Checkov was skipped because
 no `checkov` binary or image is present; the CI checkov job still runs it. An

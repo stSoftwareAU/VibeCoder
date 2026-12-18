@@ -1028,66 +1028,75 @@ const REDIRECT_ATTACHED = /^(?:\d*|&)[<>]/;
 /** A URL's scheme and `://`: bounded, so each start position costs a bounded walk. */
 const URL_SCHEME_START = /^[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\//;
 
+/** The words a command names, or null when its read ran out of budget. */
+type CommandWords = { words: string[]; end: number } | null;
+
 /**
- * The words after a command word, up to the end of that command, read with shell
- * quoting in one linear pass (no regex backtracking). Quote characters are dropped
- * and their content kept; an unclosed quote runs to the end. A `$(...)` is kept
- * verbatim to the `)` that closes its depth, and a `${{ ... }}` to its `}}`, so a
- * space or `;` inside either stays in its word. An unquoted `;`, `|`, `&` or
- * newline, or a `#` that starts a word, ends the command; a `&` inside a
- * redirection (`2>&1`, `&>f`) does not, so it stays in its word. Empty words are
- * dropped, and a redirection is dropped with its target.
+ * The words after a command word, from `from` up to the end of that command, read
+ * with shell quoting in one linear pass (no regex backtracking) that never reads
+ * at or past `limit`. Quote characters are dropped and their content kept; an
+ * unclosed quote runs to the end. A `$(...)` is kept verbatim to the `)` that
+ * closes its depth, and a `${{ ... }}` to its `}}`, so a space or `;` inside
+ * either stays in its word. An unquoted `;`, `|`, `&` or newline, or a `#` that
+ * starts a word, ends the command; a `&` inside a redirection (`2>&1`, `&>f`) does
+ * not, so it stays in its word. A `\` line continuation (followed only by blanks
+ * to a newline or the end) separates words. Empty words are dropped, and a
+ * redirection is dropped with its target; only a redirection whose operator is
+ * unquoted counts (`">"` is an ordinary word). Returns null when the read
+ * reaches `limit` before the text's end, so the caller can fail closed.
  */
-function commandWords(text: string): string[] {
+function commandWords(text: string, from: number, limit: number): CommandWords {
   const out: string[] = [];
   let word = "";
   let started = false;
   let skipNext = false;
   let quote = "";
+  // The length of the word before its first quoted part, or -1 when none is quoted.
+  let unquoted = -1;
   const finish = () => {
     if (!started) return;
+    const plain = unquoted < 0 ? word : word.slice(0, unquoted);
     if (skipNext) {
       skipNext = false;
-    } else if (REDIRECT_OPERATOR.test(word)) {
+    } else if (unquoted < 0 && REDIRECT_OPERATOR.test(word)) {
       skipNext = true;
-    } else if (word !== "" && !REDIRECT_ATTACHED.test(word)) {
+    } else if (word !== "" && !REDIRECT_ATTACHED.test(plain)) {
       out.push(word);
     }
     word = "";
     started = false;
+    unquoted = -1;
   };
-  let i = 0;
-  while (i < text.length) {
+  const stop = Math.min(limit, text.length);
+  let i = from;
+  while (i < stop) {
     const c = text.charAt(i);
     if (text.startsWith("$(", i)) {
       let depth = 0;
       let j = i + 1;
-      for (; j < text.length; j++) {
+      for (; j < stop; j++) {
         const ch = text.charAt(j);
         if (ch === "(") depth++;
         else if (ch === ")" && --depth === 0) break;
       }
-      j = Math.min(j + 1, text.length);
+      j = Math.min(j + 1, stop);
       word += text.slice(i, j);
       started = true;
       i = j;
     } else if (text.startsWith("${{", i)) {
-      const close = text.indexOf("}}", i + 3);
-      if (close < 0) {
-        word += text.slice(i);
-        started = true;
-        break;
-      }
-      word += text.slice(i, close + 2);
+      let close = i + 3;
+      while (close < stop && !text.startsWith("}}", close)) close++;
+      const j = Math.min(close + 2, stop);
+      word += text.slice(i, j);
       started = true;
-      i = close + 2;
+      i = j;
     } else if (quote !== "") {
       if (c === quote) quote = "";
       else word += c;
       i++;
     } else if (
       c === "&" &&
-      (word.endsWith(">") || word.endsWith("<") ||
+      ((unquoted < 0 && (word.endsWith(">") || word.endsWith("<"))) ||
         (word === "" && text.charAt(i + 1) === ">"))
     ) {
       // A `&` in a redirection (`2>&1`, `>&2`, `&>f`) is part of the word.
@@ -1095,21 +1104,34 @@ function commandWords(text: string): string[] {
       started = true;
       i++;
     } else if (c === "\n" || c === ";" || c === "|" || c === "&") {
-      break;
+      return { words: (finish(), out), end: i };
+    } else if (c === "\\" && continuesLine(text, i + 1, stop)) {
+      finish();
+      i++;
     } else if (/\s/.test(c)) {
       finish();
       i++;
     } else if (c === "#" && !started) {
-      break;
+      return { words: (finish(), out), end: i };
     } else {
-      if (c === '"' || c === "'" || c === "`") quote = c;
-      else word += c;
+      if (c === '"' || c === "'" || c === "`") {
+        quote = c;
+        if (unquoted < 0) unquoted = word.length;
+      } else word += c;
       started = true;
       i++;
     }
   }
+  if (i < text.length) return null;
   finish();
-  return out;
+  return { words: out, end: i };
+}
+
+/** Whether only blanks follow `from` up to a newline or `stop` (a `\` continuation). */
+function continuesLine(text: string, from: number, stop: number): boolean {
+  let j = from;
+  while (j < stop && (text.charAt(j) === " " || text.charAt(j) === "\t")) j++;
+  return j === stop || text.charAt(j) === "\n";
 }
 
 /** A target a command names: its text, and the option that names it (null when positional). */
@@ -1173,13 +1195,13 @@ function readableTarget(target: string): boolean {
 
 /**
  * The reason a network command's own targets fail, or null when each one is a
- * readable http(s) URL on an allowed host. `rest` is the text after the command
- * word, so each command is judged by its own targets, whatever URLs the row also
- * names (Issue #5964).
+ * readable http(s) URL on an allowed host. `words` are the words after the
+ * command word, so each command is judged by its own targets, whatever URLs the
+ * row also names (Issue #5964).
  */
-function networkTargetProblem(name: string, rest: string): string | null {
+function networkTargetProblem(name: string, words: string[]): string | null {
   const targets = targetsOf(
-    commandWords(rest),
+    words,
     TARGET_OPTIONS.get(name) ?? NO_TARGET_OPTIONS,
   );
   if (targets.length === 0) {
@@ -1191,6 +1213,36 @@ function networkTargetProblem(name: string, rest: string): string | null {
     return target.option === null
       ? `the target \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`
       : `the \`${target.option}\` value \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`;
+  }
+  return null;
+}
+
+/** How many times its own length a row's per-command target reads may read in total. */
+const TARGET_READ_BUDGET = 4;
+
+/**
+ * The first problem among the targets of the network commands in `shell`, or
+ * null. Every command start (`(`, a backtick, `$(`) begins a new read that can run
+ * to the end of the row, so the reads share one budget, a fixed multiple of the
+ * row's length; the total work stays linear (CODING-STANDARDS: a gate's matcher
+ * stays cheap on hostile input). A row that exhausts it fails closed.
+ */
+function networkTargetsProblem(
+  shell: string,
+  commands: ShellCommand[],
+): string | null {
+  let budget = TARGET_READ_BUDGET * shell.length + 1;
+  for (const c of commands) {
+    if (!NETWORK_COMMANDS.has(c.name) || HOST_ONLY_COMMANDS.has(c.name)) {
+      continue;
+    }
+    const read = commandWords(shell, c.end, c.end + budget);
+    if (read === null) {
+      return `\`${c.name}\` starts more nested commands on this row than the scan reads`;
+    }
+    budget -= read.end - c.end;
+    const problem = networkTargetProblem(c.name, read.words);
+    if (problem !== null) return problem;
   }
   return null;
 }
@@ -2129,13 +2181,9 @@ function scanWorkflowHunk(
         : networkCall && !urlHosts.some((u) => u.http)
         ? "no literal host could be read"
         : null;
-      const targetBad = shell === null
+      const targetBad = shell === null || urlBad !== null
         ? null
-        : commands.filter((c) =>
-          NETWORK_COMMANDS.has(c.name) && !HOST_ONLY_COMMANDS.has(c.name)
-        ).map((c) => networkTargetProblem(c.name, shell.slice(c.end))).find((
-          p,
-        ) => p !== null) ?? null;
+        : networkTargetsProblem(shell, commands);
       const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
       const bad = hostOnly !== undefined
         ? `\`${hostOnly.name}\` names a host the scan cannot read`
