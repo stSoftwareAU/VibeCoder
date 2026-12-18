@@ -68,6 +68,8 @@ function makeStore() {
     /** Live PR labels the review-decision read reports. */
     labels: [] as { name: string }[],
     commentsThrow: false,
+    /** When set, the issue read fails with this error. */
+    issueReadError: null as string | null,
     /** When set, a comment PATCH (the record write) fails with this error. */
     patchFail: null as string | null,
     /** Heads returned by successive `headRefOid,isDraft` views. */
@@ -132,6 +134,9 @@ function fakeGh(s: Store) {
       return Promise.resolve(JSON.stringify(s.pr));
     }
     if (args[0] === "issue" && args[1] === "view") {
+      if (s.issueReadError !== null) {
+        return Promise.reject(new Error(s.issueReadError));
+      }
       return Promise.resolve(JSON.stringify(s.issue));
     }
     if (args[0] === "pr" && args[1] === "ready") {
@@ -366,6 +371,71 @@ Deno.test("#5996 - a record-less hold is reported in telemetry with its age, rea
   assertEquals(d.ageHours, 24.5);
   assertStringIncludes(String(d.nextAction), "completion run");
   assertStringIncludes(logs.join("\n"), "age 24.5h");
+  assertEquals(d.blockers, []);
+  assertEquals(
+    d.nextAction,
+    "a completion run of its issue records a ready promotion for its head",
+  );
+});
+
+Deno.test("#5996 - a record-less hold whose issue is claimed is not reported as stranded", async () => {
+  const s = makeStore();
+  s.issue.assignees = [{ login: "VibeCoderST" }];
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(s.comments, []);
+  assertEquals(readied(s), false);
+  assertEquals(events.length, 0);
+  assert(!logs.some((l) => l.includes("stays held")));
+
+  // Positive control: the same hold with no claim is reported once.
+  const open = makeStore();
+  const openEvents: Events = [];
+  assertEquals(await heal(open, minutes(31), openEvents), false);
+  assertEquals(openEvents.length, 1);
+  assertEquals(openEvents[0]!.action, "held_no_record");
+});
+
+Deno.test("#5996 - a record-less hold whose issue is closed is not reported", async () => {
+  const s = makeStore();
+  s.issue.state = "CLOSED";
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assertEquals(events.length, 0);
+  assert(s.pr.isDraft);
+});
+
+Deno.test("#5996 - a record-less hold whose issue read fails is logged and not reported", async () => {
+  const s = makeStore();
+  s.issueReadError = "HTTP 502";
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assertEquals(events.length, 0);
+  assertStringIncludes(logs.join("\n"), "HTTP 502");
+});
+
+Deno.test("#5996 - a record-less hold reports its declared blockers in its resume condition", async () => {
+  const s = makeStore();
+  s.pr.body = `${DRAFT_CONTINUATION_MARKER}\n\nPart of #8409\n\n` +
+    "Depends on stSoftwareAU/GRQ-AutoTrader#7000\nBlocked by #12\n\n" +
+    "An example: `Depends on #99`.";
+  const events: Events = [];
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), events, logs), false);
+  assertEquals(events.length, 1);
+  const d = events[0]!.details as Record<string, unknown>;
+  assertEquals(d.blockers, ["stSoftwareAU/GRQ-AutoTrader#7000", "#12"]);
+  const next = String(d.nextAction);
+  assertStringIncludes(next, "stSoftwareAU/GRQ-AutoTrader#7000");
+  assertStringIncludes(next, "#12");
+  assertStringIncludes(next, "completion run");
+  assert(!next.includes("#99"));
+  const log = logs.join("\n");
+  assertStringIncludes(log, "#12");
+  assertStringIncludes(log, "stSoftwareAU/GRQ-AutoTrader#7000");
 });
 
 Deno.test("#5996 - a record-less hold without createdAt reports an unknown age", async () => {

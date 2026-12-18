@@ -984,15 +984,21 @@ Two changes close that window:
   through the normal path only then. Success sets the record to `promoted`; a
   failure updates attempts, cause and `next-after`. A draft with no record (a
   timed-out, unfinished continuation or an intentionally held rollout draft)
-  stays held, and the `needs-human` skip still applies first. Each pass logs it
-  as held, naming its `Part of #N` (when the body has one), stating that its
-  body opens with the draft-continuation marker and has no fleet-authored
-  promotion record, its age (hours since the PR's `createdAt`, read in the same
-  `gh pr view` call), and its resume condition: a completion run of its issue
-  records a ready promotion for its head. It also logs a `draft_promotion` /
-  `held_no_record` event (result `skipped`) carrying that age, the `Part of`
-  issue and the resume condition as its next action. Each attempt logs a
-  `draft_promotion` / `ready_retry` event to `logs/self-heal.jsonl` (reported by
+  stays held, and the `needs-human` skip still applies first. On a pass where
+  its issue is open and has no fleet-author assignee, it is logged as held,
+  naming its `Part of #N` (when the body has one), stating that its body opens
+  with the draft-continuation marker and has no fleet-authored promotion record,
+  its age (hours since the PR's `createdAt`, read in the same `gh pr view`
+  call), its declared blockers (the `Depends on` / `Blocked by` references in
+  its body, or "no declared blocker") and its resume condition: its blockers
+  close (when it has any), then a completion run of its issue records a ready
+  promotion for its head. It also logs a `draft_promotion` / `held_no_record`
+  event (result `skipped`) carrying that age, the `Part of` issue, the
+  `blockers` list and the resume condition as its next action. A claimed issue's
+  run is still working on the draft, so it is not reported as stranded; a closed
+  issue, or an issue read that fails or lacks its assignees, is not reported
+  either (a failed read is logged). Each attempt logs a `draft_promotion` /
+  `ready_retry` event to `logs/self-heal.jsonl` (reported by
   `self-heal-summary`). A stranded stale-head or exhausted record logs the same
   event on every pass, and a waiting record logs its age, cause and next action.
   Marking ready never approves or merges, review and required checks are

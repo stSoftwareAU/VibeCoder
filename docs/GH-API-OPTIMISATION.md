@@ -223,8 +223,11 @@ this cache. A draft whose body opens with the draft-continuation marker costs
 one REST comments read per sweep pass
 (`gh api --paginate repos/<repo>/issues/<n>/comments`) to find a promotion
 record (its age comes from `createdAt`, added to the existing PR view, so
-no extra call); record writes are REST POST/PATCH, exempt from the GraphQL latch
-(Issue #5996). A draft whose record is due (and whose issue is open and
+no extra call). A draft with no record also costs the existing
+`gh issue view --json state,assignees` read on each pass, because it is
+reported as held only when its issue is open and unclaimed (it previously
+returned before the issue read). Record writes are REST POST/PATCH, exempt
+from the GraphQL latch (Issue #5996). A draft whose record is due (and whose issue is open and
 unclaimed) also costs one `gh pr view --json reviewDecision,labels` read
 (GraphQL) on each such pass. While the decision is `CHANGES_REQUESTED`, or the
 PR carries a `needs-human` label, the record is not updated, so that read
