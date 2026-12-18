@@ -927,11 +927,13 @@ type BlockOwner = "shell" | "other" | "unseen";
 
 /**
  * The shell text of a logical row: the value of its `run:` or `script:` key, or
- * the row itself for a line of a block. Issue #5965: every line of a `run` or
- * `script` block (`owner` is `"shell"`) is shell, key-shaped or not (an
- * object-literal property, a heredoc label). Otherwise a keyed row is shell
- * only for `run` or `script`, and a key-less row is shell unless `owner` is
- * `"other"`. Null for a comment or any row that is not shell.
+ * the row itself for a line of a block. A `run:` or `script:` row is always
+ * read by its value, whatever the owner, so its command word is the real
+ * command (a heredoc line writing a workflow, `run: gh secret set …`). Issue
+ * #5965: every other line of a `run` or `script` block (`owner` is `"shell"`)
+ * is shell, key-shaped or not (an object-literal property, a heredoc label).
+ * Otherwise a keyed row is not shell, and a key-less row is shell unless
+ * `owner` is `"other"`. Null for a comment or any row that is not shell.
  */
 function shellBodyOf(
   text: string,
@@ -939,16 +941,13 @@ function shellBodyOf(
 ): string | null {
   if (text.trimStart().startsWith("#")) return null;
   const prefix = (YAML_PREFIX.exec(text) as RegExpExecArray)[0].length;
-  let body = text.slice(prefix);
-  if (owner === "shell") return body;
+  const body = text.slice(prefix);
   const key = YAML_KEY.exec(body);
-  if (key) {
-    if (key[1] !== "run" && key[1] !== "script") return null;
-    body = body.slice(key[0].length);
-  } else if (owner === "other") {
-    return null;
+  if (key && (key[1] === "run" || key[1] === "script")) {
+    return body.slice(key[0].length);
   }
-  return body;
+  if (owner === "shell") return body;
+  return key || owner === "other" ? null : body;
 }
 
 /**
