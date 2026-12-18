@@ -17,19 +17,19 @@ what readies a draft.
   It stays silent for an open issue a fleet author holds. If the issue read
   fails, or lacks `assignees` or `state`, it only logs; a missing `state` is no
   longer treated as closed.
-- **Real blockers.** `Depends on` / `Blocked by` refs from the PR body, then
-  the issue body (read with `--json state,assignees,body`), are de-duplicated
+- **Real blockers.** `Depends on` / `Blocked by` refs from the PR body, then the
+  issue body (read with `--json state,assignees,body`), are de-duplicated
   through the existing `formatDependencyRef`. They go into `details.blockers`
   and the log line, and into the resume condition, except where the next action
   is `none:`.
 - **Stranded drafts in `self-heal-summary`.** `summariseSelfHealEvents`
-  (`worker/deno/lib/self_heal_events.ts`) now returns `strandedDrafts`: for
-  each PR, the latest `draft_promotion` event, kept when its result is not
-  `ok` and it is under 24 hours old (`STRANDED_DRAFT_FRESH_HOURS`). They are
-  sorted oldest draft first. `formatSummary` prints them under "Stranded drafts"
-  with age, reason and next action, once per PR. The sweep now stamps `repo` on
-  every event it emits. Older `ready_retry` events have no `repo`, so they are
-  folded into the same PR's repo-keyed entry.
+  (`worker/deno/lib/self_heal_events.ts`) now returns `strandedDrafts`: for each
+  PR, the latest `draft_promotion` event, kept when its result is not `ok` and
+  it is under 24 hours old (`STRANDED_DRAFT_FRESH_HOURS`). They are sorted
+  oldest draft first. `formatSummary` prints them under "Stranded drafts" with
+  age, reason and next action, once per PR. The sweep now stamps `repo` on every
+  event it emits. Older `ready_retry` events have no `repo`, so they are folded
+  into the same PR's repo-keyed entry.
 
 Still partial: nothing resumes a truly unfinished implementation; blockers are
 not checked for being open; there is no WIP-capacity preference for finishing
@@ -41,13 +41,13 @@ Part of #5996.
 
 ### Intent and Rationale
 
-- "Surface age, reason and next action for stranded drafts" and "not
-  indefinite silent WIP occupation": the age and next action were written to
+- "Surface age, reason and next action for stranded drafts" and "not indefinite
+  silent WIP occupation": the age and next action were written to
   `logs/self-heal.jsonl`, but `self-heal-summary` showed only the reason. In
   claimed drafts the per-pass event was noise. A per-PR latest-event view fixes
   both, and needs no new store.
-- "Keep … rollout drafts … held, with their real blockers and resume
-  condition": the hold report now names declared blockers.
+- "Keep … rollout drafts … held, with their real blockers and resume condition":
+  the hold report now names declared blockers.
 
 ### Essential Design Decisions
 
@@ -60,22 +60,24 @@ Part of #5996.
   `repo`. The summary reads the old shape and folds a repo-less entry into the
   same PR number's repo-keyed entries, whichever is newer. It does not bump a
   key, because the log is append-only JSONL with no key.
-- Only a live fleet claim on an open issue silences the hold report. A failed
-  or malformed issue read is logged and re-read on the next pass. It is never
+- Only a live fleet claim on an open issue silences the hold report. A failed or
+  malformed issue read is logged and re-read on the next pass. It is never
   reported as stranded, and a missing `state` is never read as closed.
-- Blockers are reported as declared, not checked for being open, which avoids
-  an extra read per blocker on every pass.
+- Blockers are reported as declared, not checked for being open, which avoids an
+  extra read per blocker on every pass.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: clear — reviewed main@5dd30ac92922 — since
   2026-12-17T00:25:33Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **actionable**. PRs #5997, #6008
-  and #6010 delivered the earlier increments.
-- The previous run of this branch was released on a pre-push `deno task
-  test:unit` failure. Its log is on another host and was not available. In this
-  run, the full `deno task test:unit` passed on commit e3b90066 (39,630 + 1,018
-  passed, 0 failed), so that failure was not reproduced.
+  delivered by this issue. Classification: **actionable**. PRs #5997, #6008 and
+  #6010 delivered the earlier increments.
+- The previous run of this branch was released on a pre-push
+  `deno task
+  test:unit` failure. Its log is on another host and was not
+  available. In this run, the full `deno task test:unit` passed on commit
+  e3b90066 (39,630 + 1,018 passed, 0 failed), so that failure was not
+  reproduced.
 - The fleet's own draft body (`buildDraftContinuationBody`) never writes a
   `Depends on` line, so for fleet drafts the blockers are declared in the issue
   body.
@@ -109,16 +111,15 @@ flowchart TD
 ## Reproduction
 
 - **symptom** — a held draft continuation was reported as stranded on every
-  sweep pass, even while its issue was claimed, and the report named no
-  blocker. `self-heal-summary` did not show the age or next action of a
-  stranded draft.
+  sweep pass, even while its issue was claimed, and the report named no blocker.
+  `self-heal-summary` did not show the age or next action of a stranded draft.
 - **status** — `partial` — reason: the hold-report tests in
   `worker/deno/tests/draft_promotion_resume_5996_test.ts` were observed failing
   with `worker/deno/lib/draft_pr_self_heal.ts` restored from `origin/main` (8
   failed, 28 passed, on the earlier commit). The new `self_heal_events` tests
-  read `strandedDrafts`, which base does not have, but they were not run
-  against base. The original GRQ-AutoTrader drafts were not reproduced against
-  live GitHub.
+  read `strandedDrafts`, which base does not have, but they were not run against
+  base. The original GRQ-AutoTrader drafts were not reproduced against live
+  GitHub.
 - **regression test** —
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - a record-less hold whose issue is claimed is not reported as stranded`
 
@@ -161,17 +162,17 @@ flowchart TD
   work when WIP capacity is full. — evidence:
   `worker/deno/tests/self_heal_events_test.ts::self_heal_events - a held draft logged on every pass is listed once with its latest age and next action (Issue #5996)`
   — reviewer: partial — reason: there is no WIP-capacity preference for
-  finishing stranded drafts. The reviewer judged the first commit. Its
-  findings (stale entries listed until the window expired, old-shape repo
-  split) were fixed in 76035168.
+  finishing stranded drafts. The reviewer judged the first commit. Its findings
+  (stale entries listed until the window expired, old-shape repo split) were
+  fixed in 76035168.
 - **partial** — Deterministic regression exercises a completed continuation with
   failed ready command, worker release/restart, stale-head race, fresh CI
   triggering and safe arming; another fixture preserves intentional hold and
   incomplete-scope semantics. — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts`,
   `worker/deno/tests/completion_ready_promotion_5996_test.ts` — reviewer:
-  partial — reason: incomplete scope is asserted only as `Part of #N`
-  preserved; no fixture resumes an unfinished continuation
+  partial — reason: incomplete scope is asserted only as `Part of #N` preserved;
+  no fixture resumes an unfinished continuation
 - **partial** — Verify an eligible draft converges without human intervention,
   stale draft gate never causes red CI repair, and the actual latest required
   checks remain mandatory. — evidence:
@@ -179,8 +180,8 @@ flowchart TD
   — reviewer: partial — reason: the CI-fix path's stale-draft case is covered
   only by the existing #5966 tests, not by a #5996 fixture
 - **met** — Test under existing scoped credentials/container rules, no live
-  broker or AWS actions. — evidence: in-memory `gh` fake and temp-dir event
-  logs in `worker/deno/tests/draft_promotion_resume_5996_test.ts` and
+  broker or AWS actions. — evidence: in-memory `gh` fake and temp-dir event logs
+  in `worker/deno/tests/draft_promotion_resume_5996_test.ts` and
   `worker/deno/tests/self_heal_events_test.ts` — reviewer: met
 - **unrequested** — a record-less hold is no longer reported for an open issue a
   fleet author holds, or on a failed or malformed issue read — reviewer:
@@ -189,8 +190,8 @@ flowchart TD
   pass
 - **unrequested** — one `gh issue view --json state,assignees,body` read per
   pass for each record-less held draft whose branch names an issue — reviewer:
-  unrequested — reason: the cost of the claim check and the blockers;
-  documented in `docs/GH-API-OPTIMISATION.md`
+  unrequested — reason: the cost of the claim check and the blockers; documented
+  in `docs/GH-API-OPTIMISATION.md`
 - **unrequested** — closed-issue and issueless-branch holds are reported with a
   `none:` next action — reviewer: unrequested — reason: these are stranded
   drafts with no automatic resume, which "surface … next action for stranded
@@ -200,9 +201,9 @@ flowchart TD
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Changing the Shape of Persisted Data: repo-less
-  `ready_retry` events and repo-keyed events for the same PR were split —
-  evidence: `worker/deno/lib/self_heal_events.ts` — reason: fixed in this diff
+- **violation** — Changing the Shape of Persisted Data: repo-less `ready_retry`
+  events and repo-keyed events for the same PR were split — evidence:
+  `worker/deno/lib/self_heal_events.ts` — reason: fixed in this diff
   (`foldRepolessDrafts` reads the old shape; three old-shape tests)
 - **violation** — Never Fail Silently: a missing issue `state` was reported as
   closed — evidence: `worker/deno/lib/draft_pr_self_heal.ts` — reason: fixed in
@@ -213,18 +214,18 @@ flowchart TD
   `worker/deno/lib/draft_pr_self_heal.ts` — reason: fixed in this diff (closed
   and issueless fixtures now declare a blocker)
 - **violation** — every outcome tested: dropped invalid `prNumber`, null-age
-  ordering, `lastSeen` tie-break and `unknown` rendering were not covered by
-  any test — evidence: `worker/deno/lib/self_heal_events.ts` — reason: fixed in
-  this diff (four tests)
+  ordering, `lastSeen` tie-break and `unknown` rendering were not covered by any
+  test — evidence: `worker/deno/lib/self_heal_events.ts` — reason: fixed in this
+  diff (four tests)
 - **violation** — prose about the PR's own change: "not reported while a fleet
   author holds the claim" was too broad, since a closed claimed issue is
   reported — evidence: `docs/MERGE.md` — reason: fixed in this diff (scoped to
-  an open issue in `docs/MERGE.md`, `docs/GH-API-OPTIMISATION.md` and the
-  module doc)
-- **clean** — hold safety (no ready, no comment on a record-less hold),
-  positive controls on refusal tests, the failure-reason test asserts
-  `HTTP 502`, no dummy or "how" tests, no host state or `/tmp` in tests, "check
-  where you insert", additive event field, DRY reuse of
+  an open issue in `docs/MERGE.md`, `docs/GH-API-OPTIMISATION.md` and the module
+  doc)
+- **clean** — hold safety (no ready, no comment on a record-less hold), positive
+  controls on refusal tests, the failure-reason test asserts `HTTP 502`, no
+  dummy or "how" tests, no host state or `/tmp` in tests, "check where you
+  insert", additive event field, DRY reuse of
   `extractDependencyReferencesDetailed` and `formatDependencyRef`, Australian
   English, only #5996 cited as provenance
 
@@ -251,8 +252,8 @@ flowchart TD
   `#5996 - a record-less hold is reported in telemetry with its age, reason and next action`,
   `blockers` and exact `nextAction` assertions were added and none removed. In
   `#5996 - intentional hold with no record is never readied or commented on`,
-  only a comment changed. The fake gained `issueReadError` and an optional
-  issue `body`, and existing responses are unchanged.
+  only a comment changed. The fake gained `issueReadError` and an optional issue
+  `body`, and existing responses are unchanged.
 - Red on base: with `worker/deno/lib/draft_pr_self_heal.ts` from `origin/main`,
   the hold tests gave 8 failed and 28 passed (earlier commit).
 - Head (76035168): `deno task test:unit` over `self_heal_events_test.ts`,
@@ -262,8 +263,8 @@ flowchart TD
   `completion_ready_promotion_5996_test.ts`,
   `completion_draft_ready_4952_test.ts` and `draft_ready_ci_4160_test.ts` gave
   154 passed and 0 failed. `deno fmt --check` was clean.
-- `./quality.sh` passed in full on f88bb944, before the review fixes. It was
-  not re-run on 76035168.
+- `./quality.sh` passed in full on f88bb944, before the review fixes. It was not
+  re-run on 76035168.
   <!-- vibe-quality-gate-skipped reason="./quality.sh passed on f88bb944; the review-fix commit 76035168 was checked with fmt, lint, type check and the 154 targeted tests only, for run budget" -->
 
 ## Not done
