@@ -8,6 +8,10 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import {
+  describeDependencyRecord,
+  recordBlockedCriteriaDependencies,
+} from "./blocked_criteria_dependencies.ts";
 import type { Logger, Result } from "../types.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import {
@@ -1151,11 +1155,29 @@ export async function closeIssuesForMergedPrs(
           // Leave its discovery labels intact so the next run finishes it.
           const missing = pr.missingCriteria ?? [];
           if (missing.length > 0) {
+            // Issue #5892: hold the issue behind a blocked criterion's
+            // dependency instead of re-queuing it. Never throws.
+            const dependencyRecord = await recordBlockedCriteriaDependencies(
+              repo,
+              issueNumber,
+              missing,
+              ghCommandFn,
+            );
             options?.logFn?.(
               `[close-merged-pr] ${repo}#${issueNumber}: PR #${pr.number} ` +
                 `marks ${missing.length} criteria partial or missing — left queued ` +
-                `for completion (Issue #3177): ${missing.join("; ")}`,
+                `for completion (Issue #3177): ${missing.join("; ")}` +
+                describeDependencyRecord(dependencyRecord),
             );
+            // Issue #5892: a failed record is retried next cycle, so the PR is
+            // not marked processed. A recorded dependency changed the issue
+            // body, so the cached open-issue list is stale.
+            if (dependencyRecord.error !== undefined) {
+              heldBack = true;
+            }
+            if (dependencyRecord.recorded.length > 0) {
+              mutated = true;
+            }
             continue;
           }
 

@@ -28,11 +28,14 @@
  *
  * An already-split body is admitted only when the successor it names is real:
  * intake reads that successor back and applies the same check as for a reused
- * one, so a hand-applied split with a bogus successor number is rejected.
+ * one, so a hand-applied split with a bogus successor number asks the one
+ * choice that settles it.
  *
  * A reused successor is trusted only when its body already carries the
  * parent's `Requires deployment of #N` and every criterion being moved;
- * otherwise the split is rejected and the parent is left unchanged.
+ * otherwise the parent is left unchanged and the one unresolved choice is
+ * asked on the issue ({@link renderSplitDecisionQuestion}), because only a
+ * trusted person can settle it.
  *
  * Every function here is pure except {@link runMixedVerificationIntake}, which
  * takes its filing and editing effects as injected dependencies.
@@ -46,6 +49,7 @@ import {
   extractAcceptanceCriteria,
   LIST_ITEM_RE,
 } from "./acceptance_criteria_gate.ts";
+import { neutraliseCommentDelimiters } from "./agent_marker_neutralisation.ts";
 import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import type { RoutedIssueAction } from "./issue_routing_filing.ts";
 import { stripWorkerRecordBlocks } from "./worker_record_block.ts";
@@ -469,6 +473,55 @@ export interface MixedVerificationIntakeDeps {
   editIssueBody(body: string): Promise<void>;
   /** Remove the issue from `milestone` and record why on the issue. */
   detachFromMilestone(milestone: string): Promise<void>;
+  /** Post `question` on the issue once; a repeat of the same question is not posted again. */
+  askDecision(question: string): Promise<void>;
+}
+
+/** The marker that opens the one-choice question the intake asks. */
+const SPLIT_DECISION_MARKER = "vibe-mixed-verification-decision";
+
+/**
+ * The one choice a trusted person must make when an evidence successor does
+ * not carry what the split needs (Issue #5971).
+ *
+ * The marker line is built from the two numbers only. `gap` quotes issue-body
+ * criteria, which are untrusted, so comment delimiters are neutralised before
+ * it is embedded.
+ *
+ * @param parentNumber - The issue whose criteria would move.
+ * @param successorNumber - The evidence successor that falls short.
+ * @param gap - What the successor lacks, from {@link reusedSuccessorGap}.
+ * @param situation - `same_title` for a successor reused by title, `named`
+ *   for one a split body already names.
+ */
+export function renderSplitDecisionQuestion(
+  parentNumber: number,
+  successorNumber: number,
+  gap: string,
+  situation: "same_title" | "named",
+): string {
+  const choices = situation === "same_title"
+    ? [
+      `- (a) make #${successorNumber} carry \`Requires deployment of #${parentNumber}\` and every verification criterion of this issue; or`,
+      "- (b) remove those verification criteria from this issue's acceptance list, if they are owed elsewhere in a form you accept or are no longer wanted.",
+    ]
+    : [
+      `- (a) make #${successorNumber} carry \`Requires deployment of #${parentNumber}\` and every moved criterion; or`,
+      `- (b) undo the split on this issue, putting the moved criteria back in its acceptance list.`,
+    ];
+  return [
+    `<!-- ${SPLIT_DECISION_MARKER} parent="${parentNumber}" successor="${successorNumber}" -->`,
+    "**One choice is needed before this issue's verification criteria can be split out (Issue #5971)**",
+    "",
+    `This issue mixes code criteria with post-release verification. The verification belongs in evidence issue #${successorNumber}, which waits for this issue's deployment, but #${successorNumber} ${
+      neutraliseCommentDelimiters(gap)
+    }. The worker has left both issues unchanged, so every criterion is still owed by this issue.`,
+    "",
+    "Choose one:",
+    ...choices,
+    "",
+    "No label change is needed: the worker re-checks on its next claim of this issue and continues with whichever is chosen.",
+  ].join("\n");
 }
 
 /**
@@ -509,16 +562,23 @@ export interface MixedVerificationIntakeInput {
   milestone?: string;
 }
 
-/** What the intake did. `rejected` always carries the error or refusal text. */
+/**
+ * What the intake did. `rejected` always carries the error or refusal text.
+ * `decision_needed` means an evidence successor falls short, the one choice
+ * that settles it was asked on the issue, and nothing was changed.
+ */
 export type MixedVerificationIntakeOutcome =
   | { kind: "admitted" }
   | { kind: "split"; successor: number; action: RoutedIssueAction }
   | { kind: "detached"; milestone: string }
+  | { kind: "decision_needed"; successor: number }
   | { kind: "rejected"; cause: string };
 
 /**
  * Admit a body that is not mixed, after checking that a split body names a real
- * successor. A throw from `readIssueBody` propagates to the caller's handler.
+ * successor; a successor that falls short asks the one choice rather than
+ * rejecting. A throw from `readIssueBody` or `askDecision` propagates to the
+ * caller's handler.
  */
 async function admitOrCheckSplit(
   input: MixedVerificationIntakeInput,
@@ -535,11 +595,14 @@ async function admitOrCheckSplit(
     assessMixedVerification(restored).evidence,
   );
   if (gap === null) return { kind: "admitted" };
-  return {
-    kind: "rejected",
-    cause: `split evidence successor #${successor} ${gap}; ` +
-      `the moved criteria are owed by no verified successor`,
-  };
+  const question = renderSplitDecisionQuestion(
+    input.issueNumber,
+    successor,
+    gap,
+    "named",
+  );
+  await deps.askDecision(question);
+  return { kind: "decision_needed", successor };
 }
 
 /**
@@ -549,15 +612,17 @@ async function admitOrCheckSplit(
  * failed edit leaves a successor that the next cycle reuses rather than a
  * parent whose criteria were moved to nothing. A reused successor is read
  * back first, and the parent is edited only when it already carries every
- * criterion being moved and the parent's deployment prerequisite.
+ * criterion being moved and the parent's deployment prerequisite; otherwise
+ * the one choice is asked and the parent is left unchanged. Every other
+ * refusal (filing, edit, move or read failure) is `rejected`.
  *
  * A body that is not mixed is admitted, unless it is exactly the split of a
  * mixed body ({@link restoreSplitBody}). Anyone with edit rights can apply that
  * split by hand with a bogus successor number, which would leave the moved
  * criteria owed by no real issue, so the named successor is read back and must
  * carry the parent's `Requires deployment of #N` and every moved criterion.
- * Otherwise the issue is rejected. A plain code-only body never reads a
- * successor.
+ * Otherwise the one choice is asked on the issue and the body is left
+ * unchanged. A plain code-only body never reads a successor.
  *
  * A body that is pure post-release evidence and sits in a milestone is removed
  * from that milestone, because a milestone must not hold verification that
@@ -609,11 +674,14 @@ export async function runMixedVerificationIntake(
         assessment.evidence,
       );
       if (gap !== null) {
-        return {
-          kind: "rejected",
-          cause: `reused evidence successor #${filed.number} ${gap}; ` +
-            `the parent is left unchanged, so every criterion stays owed`,
-        };
+        const question = renderSplitDecisionQuestion(
+          input.issueNumber,
+          filed.number,
+          gap,
+          "same_title",
+        );
+        await deps.askDecision(question);
+        return { kind: "decision_needed", successor: filed.number };
       }
     }
 

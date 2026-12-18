@@ -151,3 +151,100 @@ Deno.test("#4160 - an unreadable check-run list still marks the PR ready, but ne
   assertFalse(started);
   assert(calls.some((c) => c[0] === "pr" && c[1] === "ready"));
 });
+
+Deno.test("#5996 - expectedHead differing from the read head skips gh pr ready and reports headMoved", async () => {
+  const { gh, calls } = ghStub([], [[]]);
+  const result = await markDraftReadyAndAwaitCi({
+    repo: REPO,
+    prNumber: 7,
+    gh,
+    sleep: noSleep,
+    log: () => {},
+    expectedHead: "def456",
+  });
+  assertFalse(calls.some((c) => c[0] === "pr" && c[1] === "ready"));
+  assertEquals(result.headMoved, true);
+  assertEquals(result.ready, false);
+  assertEquals(result.headRefOid, SHA);
+});
+
+/** A `gh` that reads the PR as already ready (another party readied it). */
+function alreadyReadyGh(head: string) {
+  const calls: string[][] = [];
+  const gh = (args: string[]): Promise<string> => {
+    calls.push(args);
+    if (args[1] === "view") {
+      return Promise.resolve(
+        JSON.stringify({ headRefOid: head, isDraft: false }),
+      );
+    }
+    return Promise.reject(new Error(`unexpected gh ${args.join(" ")}`));
+  };
+  return { gh, calls };
+}
+
+Deno.test("#5996 - an already-ready PR on the expected head reports ciStarted false", async () => {
+  const { gh, calls } = alreadyReadyGh(SHA);
+  const result = await markDraftReadyAndAwaitCi({
+    repo: REPO,
+    prNumber: 7,
+    gh,
+    sleep: noSleep,
+    log: () => {},
+    expectedHead: SHA,
+  });
+  assertEquals(result.ready, true);
+  assertEquals(result.ciStarted, false);
+  assertEquals(result.headMoved, false);
+  assertFalse(calls.some((c) => c[0] === "pr" && c[1] === "ready"));
+});
+
+Deno.test("#5996 - an already-ready PR on a moved head reports headMoved, not ready", async () => {
+  const { gh } = alreadyReadyGh(SHA);
+  const result = await markDraftReadyAndAwaitCi({
+    repo: REPO,
+    prNumber: 7,
+    gh,
+    sleep: noSleep,
+    log: () => {},
+    expectedHead: "def456",
+  });
+  assertEquals(result.ready, false);
+  assertEquals(result.ciStarted, false);
+  assertEquals(result.headMoved, true);
+});
+
+Deno.test("#4952 - an already-ready PR with no expectedHead keeps ciStarted true", async () => {
+  const { gh } = alreadyReadyGh(SHA);
+  const result = await markDraftReadyAndAwaitCi({
+    repo: REPO,
+    prNumber: 7,
+    gh,
+    sleep: noSleep,
+    log: () => {},
+  });
+  assertEquals(result.ready, true);
+  assertEquals(result.ciStarted, true);
+});
+
+Deno.test("#5996 - a thrown gh pr ready surfaces its text and the read head", async () => {
+  const text = "GraphQL: API rate limit already exceeded for user ID 1";
+  const gh = (args: string[]): Promise<string> => {
+    if (args[1] === "view") {
+      return Promise.resolve(JSON.stringify({ headRefOid: SHA }));
+    }
+    if (args[1] === "ready") return Promise.reject(new Error(text));
+    return Promise.resolve("[]");
+  };
+  const result = await markDraftReadyAndAwaitCi({
+    repo: REPO,
+    prNumber: 7,
+    gh,
+    sleep: noSleep,
+    log: () => {},
+  });
+  assertEquals(result.ready, false);
+  assert(result.error?.includes(text));
+  assertEquals(result.headRefOid, SHA);
+  assertEquals(result.headMoved, false);
+});

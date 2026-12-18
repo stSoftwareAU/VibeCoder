@@ -2439,6 +2439,11 @@ function isDefaultStreamPr(pr: OpenPR): boolean {
  *   default-branch stream number at least `fleetPrSlots` — one fleet PR per
  *   slot (Issue #2663). Milestone-branch and milestone-merge PRs are not on
  *   that stream and never count.
+ * - When `issueNumber` is given, that issue's own fleet DRAFT never holds it
+ *   (Issue #4146), and one on the default-branch stream exempts it from the
+ *   cap as well: finishing it adds no PR, so a stranded draft continuation is
+ *   preferred over new work when the cap is full (Issue #5996). The issue's
+ *   own non-draft fleet PR always holds it (Issue #2663).
  *
  * The returned info carries the PR's `author` (Issue #4078); a default-stream
  * hold also carries `fleetPrCap`, the count against the cap, and names the
@@ -2469,12 +2474,14 @@ export function getBlockingPRForIssue(
   // #4146: neither is the fleet's own DRAFT for this issue — a timed-out run
   // keeps one so the next run can resume the branch and finish the job, and
   // holding the issue on it would strand the work it exists to continue.
-  const fleetPrs = prs.filter(
-    (pr) =>
-      !isHumanAuthoredPr(prAuthorForGate(pr), pushCapableAuthors) &&
-      !(issueNumber !== undefined && pr.isDraft === true &&
-        isPrForIssue(pr, issueNumber)),
-  );
+  const ownDrafts: OpenPR[] = [];
+  const fleetPrs: OpenPR[] = [];
+  for (const pr of prs) {
+    if (isHumanAuthoredPr(prAuthorForGate(pr), pushCapableAuthors)) continue;
+    const isOwnDraft = issueNumber !== undefined && pr.isDraft === true &&
+      isPrForIssue(pr, issueNumber);
+    (isOwnDraft ? ownDrafts : fleetPrs).push(pr);
+  }
   if (fleetPrs.length === 0) return null;
 
   // An issue whose own fleet PR is open is never claimable again, on any
@@ -2495,6 +2502,10 @@ export function getBlockingPRForIssue(
   }
 
   // Non-milestone issue: one fleet PR per slot on the default-branch stream.
+  // Issue #5996: finishing the issue's own fleet draft on that stream opens
+  // no new PR, so the cap never holds it — a stranded draft continuation is
+  // preferred over new work even when other fleet PRs fill the cap.
+  if (ownDrafts.some(isDefaultStreamPr)) return null;
   const cap = positiveSlotsOr(fleetPrSlots, DEFAULT_FLEET_PR_SLOTS);
   const onStream = fleetPrs.filter(isDefaultStreamPr);
   if (onStream.length < cap) return null;

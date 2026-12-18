@@ -27,6 +27,10 @@ import {
   bodyNamesIssueOnlyAsPartOf,
   findMissingCriteria,
 } from "./missing_criterion_close_guard.ts";
+import {
+  describeDependencyRecord,
+  recordBlockedCriteriaDependencies,
+} from "./blocked_criteria_dependencies.ts";
 import { shouldWarnDecision } from "./decision_warn_dedup.ts";
 import {
   foreignMergedPrComment,
@@ -424,13 +428,64 @@ export async function ensureIssueClosedIfPrMerged(
       } else {
         logger.debug(missingMessage, missingContext);
       }
+      // Issue #5892: a criterion blocked on another issue is recorded as a
+      // `Depends on` line so the dependency gate holds this issue.
+      const dependencyRecord = await recordBlockedCriteriaDependencies(
+        repo,
+        issueNumber,
+        missing,
+        ghCommandFn,
+      );
+      if (dependencyRecord.recorded.length > 0) {
+        logger.info(
+          "Recorded the merged PR's blocked criteria as dependencies so the gate holds the issue (Issue #5892)",
+          {
+            repo,
+            issueNumber,
+            prNumber,
+            dependencies: [...dependencyRecord.recorded],
+          },
+        );
+        await invalidatePostMutation(deps.cache, repo, issueNumber);
+      }
+      if (
+        dependencyRecord.error !== undefined ||
+        dependencyRecord.unreadable.length > 0
+      ) {
+        // Issue #4495: warn once per failure; an unchanged repeat is DEBUG.
+        const dependencyMessage =
+          "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)";
+        const dependencyContext = {
+          repo,
+          issueNumber,
+          prNumber,
+          error: dependencyRecord.error,
+          unreadable: [...dependencyRecord.unreadable],
+        };
+        const dependencySignature = JSON.stringify({
+          error: dependencyRecord.error ?? null,
+          unreadable: [...dependencyRecord.unreadable].sort(),
+        });
+        if (
+          shouldWarnDecision(
+            `blocked-dependencies:${repo}#${issueNumber}:pr${prNumber}`,
+            dependencySignature,
+          )
+        ) {
+          logger.warn(dependencyMessage, dependencyContext);
+        } else {
+          logger.debug(dependencyMessage, dependencyContext);
+        }
+      }
+      const dependencyNote = describeDependencyRecord(dependencyRecord);
       return {
         ok: true,
         value: {
           closed: false,
           reason: `PR #${prNumber} merged, but its own summary marks ` +
             `${missing.length} acceptance criteria partial or missing — issue left ` +
-            `queued for completion (Issue #3177): ${missing.join("; ")}`,
+            `queued for completion (Issue #3177): ${missing.join("; ")}` +
+            dependencyNote,
         },
       };
     }

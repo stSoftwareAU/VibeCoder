@@ -43,6 +43,10 @@ import {
   formatUsd,
   type ModelUsageEntry,
 } from "../../../../worker/deno/lib/cost_estimate.ts";
+import {
+  RUN_FOOTER_PREFIX,
+  RUN_MARKER,
+} from "../../../../worker/deno/lib/fleet_review_hold.ts";
 import { extractRunStats } from "../../../../worker/deno/lib/run_stats.ts";
 import {
   CLAUDE_PROVIDER_ID,
@@ -56,10 +60,9 @@ import {
 } from "../../../../worker/deno/lib/review_run_record.ts";
 import type { RunGh } from "./needs_human.ts";
 
-/** The visible footer line starts with this. */
-export const RUN_FOOTER_PREFIX = "_Review run: ";
-/** The hidden marker's name. */
-export const RUN_MARKER = "vibe-review-run";
+// The footer's prefix and marker name live beside REVIEW_MARKER so the worker's
+// agent-comment detector reads the same strings this renderer writes.
+export { RUN_FOOTER_PREFIX, RUN_MARKER };
 /** The reviews a round posted, one JSON line each, in its directory. */
 export const POSTED_FILE = "posted.jsonl";
 

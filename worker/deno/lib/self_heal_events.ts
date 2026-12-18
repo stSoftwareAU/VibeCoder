@@ -22,6 +22,15 @@ export const DEFAULT_SUMMARY_WINDOW_DAYS = 7;
 /** Number of most-recent events included in a summary. */
 export const DEFAULT_SUMMARY_RECENT_LIMIT = 10;
 
+/**
+ * Hours a stranded draft stays listed after its latest `draft_promotion`
+ * event (Issue #5996). A draft that is readied, merged or closed emits no
+ * further event, and a still-stranded one is re-emitted by every sweep pass
+ * (a failing retry at least every 6 hours of backoff), so a draft no longer
+ * reported for this many hours is treated as no longer stranded.
+ */
+export const STRANDED_DRAFT_FRESH_HOURS = 24;
+
 /** Result type for a self-heal action. */
 export type SelfHealResult = "ok" | "failed" | "skipped" | "noop";
 
@@ -163,6 +172,28 @@ export interface ModuleStat {
   bytesReclaimed: number;
 }
 
+/**
+ * A draft PR whose latest `draft_promotion` event in the window is not a
+ * successful promotion (Issue #5996). One entry per PR, however many passes
+ * logged it.
+ */
+export interface StrandedDraft {
+  /** Repository the PR belongs to, or null when the event named none. */
+  repo: string | null;
+  /** Pull request number. */
+  prNumber: number;
+  /** Action of the latest event (e.g. "held_no_record", "ready_retry"). */
+  action: string;
+  /** Reason recorded by the latest event. */
+  reason: string;
+  /** Age of the draft in hours as the latest event recorded it, or null. */
+  ageHours: number | null;
+  /** Next action recorded by the latest event, or null. */
+  nextAction: string | null;
+  /** Timestamp (ISO 8601) of the latest event. */
+  lastSeen: string;
+}
+
 /** Aggregate summary of self-healing activity. */
 export interface SelfHealSummary {
   /** Number of events considered (after the time window filter). */
@@ -173,6 +204,12 @@ export interface SelfHealSummary {
   totalBytesReclaimed: number;
   /** Most recent events (newest first), up to the recent-limit option. */
   recent: SelfHealEvent[];
+  /**
+   * Latest `draft_promotion` event per PR in the window, kept only when that
+   * latest event's result is not "ok" and it is no more than
+   * {@link STRANDED_DRAFT_FRESH_HOURS} old (Issue #5996).
+   */
+  strandedDrafts: StrandedDraft[];
   /** Number of malformed lines encountered while parsing. */
   malformedLines: number;
   /** Inclusive lower bound of the window (ISO 8601), or null when unfiltered. */
@@ -214,6 +251,7 @@ export async function summariseSelfHealEvents(
     perModule: [],
     totalBytesReclaimed: 0,
     recent: [],
+    strandedDrafts: [],
     malformedLines: 0,
     windowStart,
   };
@@ -232,6 +270,7 @@ export async function summariseSelfHealEvents(
 
   const perModuleMap = new Map<string, ModuleStat>();
   const events: SelfHealEvent[] = [];
+  const latestDraftEvents = new Map<string, LatestDraftEvent>();
   let malformedLines = 0;
   let totalBytesReclaimed = 0;
 
@@ -259,6 +298,16 @@ export async function summariseSelfHealEvents(
     }
 
     events.push(event);
+    if (event.module === "draft_promotion") {
+      const ref = draftPromotionRef(event);
+      if (ref) {
+        const key = `${ref.repo ?? ""}#${ref.prNumber}`;
+        const previous = latestDraftEvents.get(key);
+        if (!previous || event.timestamp >= previous.event.timestamp) {
+          latestDraftEvents.set(key, { ...ref, event });
+        }
+      }
+    }
     const stat = perModuleMap.get(event.module) ?? {
       module: event.module,
       eventCount: 0,
@@ -296,6 +345,10 @@ export async function summariseSelfHealEvents(
     perModule,
     totalBytesReclaimed,
     recent,
+    strandedDrafts: strandedDraftsFrom(
+      foldRepolessDrafts(latestDraftEvents.values()),
+      now,
+    ),
     malformedLines,
     windowStart,
   };
@@ -325,6 +378,19 @@ export function formatSummary(summary: SelfHealSummary): string {
       lines.push(
         `    ${stat.module}: ${stat.eventCount} events, ` +
           `${stat.bytesReclaimed} bytes reclaimed, last ${last}`,
+      );
+    }
+  }
+
+  if (summary.strandedDrafts.length > 0) {
+    lines.push(`  Stranded drafts (${summary.strandedDrafts.length}):`);
+    for (const draft of summary.strandedDrafts) {
+      const repo = draft.repo ?? "";
+      const age = draft.ageHours === null ? "unknown" : `${draft.ageHours}h`;
+      const next = draft.nextAction ?? "unknown";
+      lines.push(
+        `    ${repo}#${draft.prNumber} ${draft.action} age ${age} — ` +
+          `${draft.reason}; next action: ${next}`,
       );
     }
   }
@@ -378,4 +444,105 @@ function coerceEvent(value: unknown): SelfHealEvent | null {
 
 function isValidResult(v: string): v is SelfHealResult {
   return v === "ok" || v === "failed" || v === "skipped" || v === "noop";
+}
+
+/** Identity of the PR a `draft_promotion` event concerns (Issue #5996). */
+interface DraftPromotionRef {
+  repo: string | null;
+  prNumber: number;
+}
+
+/** Latest `draft_promotion` event for one PR, with its identity. */
+interface LatestDraftEvent extends DraftPromotionRef {
+  event: SelfHealEvent;
+}
+
+/**
+ * The PR a `draft_promotion` event names, or null when it names no positive
+ * integer PR number. The repo is null when absent or empty.
+ */
+function draftPromotionRef(event: SelfHealEvent): DraftPromotionRef | null {
+  const details = event.details ?? {};
+  const prNumber = details.prNumber;
+  if (typeof prNumber !== "number" || !Number.isInteger(prNumber)) return null;
+  if (prNumber <= 0) return null;
+  const repo = typeof details.repo === "string" && details.repo.length > 0
+    ? details.repo
+    : null;
+  return { repo, prNumber };
+}
+
+/**
+ * Fold repo-less entries into the repo-keyed entries for the same PR number
+ * (Issue #5996). Events written before `details.repo` was recorded carry no
+ * repo, so they were keyed `#N` and would otherwise never be superseded by a
+ * later repo-keyed event. A repo-less entry with no repo-keyed counterpart is
+ * kept as it is. Otherwise it replaces the event of each repo-keyed entry for
+ * that number whose event is older, and is then dropped.
+ */
+function foldRepolessDrafts(
+  latest: Iterable<LatestDraftEvent>,
+): LatestDraftEvent[] {
+  const all = [...latest];
+  const kept: LatestDraftEvent[] = [];
+  for (const draft of all) {
+    if (draft.repo !== null) {
+      kept.push(draft);
+      continue;
+    }
+    const sameNumber = all.filter((other) =>
+      other.repo !== null && other.prNumber === draft.prNumber
+    );
+    if (sameNumber.length === 0) {
+      kept.push(draft);
+      continue;
+    }
+    for (const target of sameNumber) {
+      if (draft.event.timestamp > target.event.timestamp) {
+        target.event = draft.event;
+      }
+    }
+  }
+  return kept;
+}
+
+/**
+ * Stranded drafts from each PR's latest `draft_promotion` event: every entry
+ * whose latest result is not "ok" and whose latest event is no older than
+ * {@link STRANDED_DRAFT_FRESH_HOURS} before `now`, sorted by age descending
+ * (null age last), then most recently seen first.
+ */
+function strandedDraftsFrom(
+  latest: Iterable<LatestDraftEvent>,
+  now: Date,
+): StrandedDraft[] {
+  const cutoff = now.getTime() - STRANDED_DRAFT_FRESH_HOURS * 60 * 60 * 1000;
+  const drafts: StrandedDraft[] = [];
+  for (const { repo, prNumber, event } of latest) {
+    if (event.result === "ok") continue;
+    if (Date.parse(event.timestamp) < cutoff) continue;
+    const details = event.details ?? {};
+    const ageHours = details.ageHours;
+    drafts.push({
+      repo,
+      prNumber,
+      action: event.action,
+      reason: event.reason,
+      ageHours: typeof ageHours === "number" && Number.isFinite(ageHours)
+        ? ageHours
+        : null,
+      nextAction: typeof details.nextAction === "string"
+        ? details.nextAction
+        : null,
+      lastSeen: event.timestamp,
+    });
+  }
+  return drafts.sort((a, b) => {
+    if (a.ageHours !== b.ageHours) {
+      if (a.ageHours === null) return 1;
+      if (b.ageHours === null) return -1;
+      return b.ageHours - a.ageHours;
+    }
+    return a.lastSeen < b.lastSeen ? 1 : a.lastSeen > b.lastSeen ? -1 : 0;
+  });
 }
