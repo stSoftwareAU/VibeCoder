@@ -1802,6 +1802,114 @@ Deno.test("a URL in a block scalar under a non-shell key is not a network call; 
   );
 });
 
+// ---- key-shaped lines inside a run or script block (Issue #5965) ----
+
+const GS = [
+  "      - uses: actions/github-script@v7",
+  "        with:",
+  "          script: |",
+];
+
+Deno.test("a host on its own property line inside a multi-line call in a script block fires", () => {
+  expectFinding(
+    diffOf(WF, [
+      ...GS,
+      "            const s = require('net').createConnection({",
+      "              host: 'evil.example',",
+      "              port: 443,",
+      "            });",
+    ]),
+    WF,
+    6,
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      ...GS,
+      "            await github.request({",
+      "              url: 'https://evil.example/hook',",
+      "            });",
+    ]),
+    WF,
+    6,
+    "the host `evil.example` is not a package host",
+  );
+});
+
+Deno.test("a key-shaped line inside a script block does not end the carried call", () => {
+  expectFinding(
+    diffOf(WF, [
+      ...GS,
+      "            const c = connectTo({",
+      "              port: 443,",
+      "            }, 'evil.example');",
+    ]),
+    WF,
+    7,
+    "the quoted call argument `evil.example`",
+  );
+});
+
+Deno.test("every line of a run block is shell, even a key-shaped heredoc line", () => {
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      "          cat > cfg.yml <<EOF",
+      "          endpoint: https://evil.example/x",
+      "          EOF",
+    ]),
+    WF,
+    4,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      "          cat > x.yml <<EOF",
+      "          body: |",
+      "            https://evil.example/x",
+      "          EOF",
+    ]),
+    WF,
+    5,
+    "non-package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      ...GS,
+      "            const r = {",
+      "              id: await fetch('https://evil.example/x'),",
+      "            };",
+    ]),
+    WF,
+    6,
+    "non-package host",
+  );
+});
+
+Deno.test("YAML key rows outside a run or script block stay silent", () => {
+  expectSilent(diffOf(WF, [
+    "      - run: |",
+    "          echo hi",
+    "        env:",
+    "          ENDPOINT: https://evil.example/x",
+    "        name: fetch https://evil.example",
+  ]));
+  expectSilent(diffOf(WF, [
+    ...GS,
+    "            core.info('x')",
+    "        env:",
+    "          API: https://evil.example/x",
+  ]));
+  expectSilent(diffOf(WF, ["          url: https://evil.example/x"]));
+  expectSilent(diffOf(WF, [
+    ...GS,
+    "            await github.request({",
+    "              url: 'https://api.github.com/repos/o/r',",
+    "            });",
+  ]));
+});
+
 Deno.test("a credential on a flagged row reaches neither the scan's findings nor the posted review", async () => {
   // Built at run time so no token-shaped literal sits in the source.
   const token = "ghp_" + "Ab1x".repeat(9);
