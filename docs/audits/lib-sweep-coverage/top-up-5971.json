@@ -1,12 +1,13 @@
 {
   "issue": 5971,
   "chunk": "top-up-5971",
-  "title": "top-up: mixed_verification_intake",
+  "title": "top-up: mixed_verification_intake, milestone_evidence_detach",
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5971",
-  "definition": "Intake module mixed_verification_intake.ts",
+  "definition": "Intake module mixed_verification_intake.ts and milestone scan module milestone_evidence_detach.ts",
   "status": "claimed",
   "paths": [
-    "worker/deno/lib/mixed_verification_intake.ts"
+    "worker/deno/lib/mixed_verification_intake.ts",
+    "worker/deno/lib/milestone_evidence_detach.ts"
   ],
   "sweptAt": "9437d101e5c02247ac1aa8abd4c8be35ff5387e2"
 }

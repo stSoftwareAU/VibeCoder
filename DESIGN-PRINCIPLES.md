@@ -80,7 +80,7 @@ to complete that issue; nothing more from a person is needed or wanted.
 
 ### Code and its post-release verification are separate issues
 
-A coding issue must have a merge or closure criterion the Vibe Coder can meet alone: the implementation, automated verification, normal review and CI, and deployable code. Any actual-account, owner or operator, production-read, real-client or other post-release check of that code is a separate linked evidence issue (Issue #5971). It carries `Requires deployment of #N` for the code issue, waits for the deployed code, holds no code change, and sits outside every milestone, because a milestone holding verification that waits on its own rollup could never close. The code issue never depends on its own evidence issue. A failed check is recorded on the evidence issue with its limitations, and a narrowly scoped code issue carries the fix, after which the evidence is taken again. Security, approval and enablement gates are not verification: disabled-by-default wiring merges with synthetic tests, and enablement stays separately gated. Genuine pre-merge security, approval and CI gates still apply. The worker splits a mixed acceptance list at intake, byte-preserving and invertible, and never moves a criterion that is a precondition or concerns approval, authorisation, sign-off, enablement, going live or live trading. The content-approval gate accepts that exact split (and only that) as the approved content, so the worker's own edit does not escalate to `needs-human`. An issue whose criteria are all post-release verification and that sits in a milestone is removed from the milestone at intake, body unchanged, so the milestone completes without it. The operator rules are in [projects and dependencies](docs/workflows/projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
+A coding issue must have a merge or closure criterion the Vibe Coder can meet alone: the implementation, automated verification, normal review and CI, and deployable code. Any actual-account, owner or operator, production-read, real-client or other post-release check of that code is a separate linked evidence issue (Issue #5971). It carries `Requires deployment of #N` for the code issue, waits for the deployed code, holds no code change, and sits outside every milestone, because a milestone holding verification that waits on its own rollup could never close. The code issue never depends on its own evidence issue. A failed check is recorded on the evidence issue with its limitations, and a narrowly scoped code issue carries the fix, after which the evidence is taken again. Security, approval and enablement gates are not verification: disabled-by-default wiring merges with synthetic tests, and enablement stays separately gated. Genuine pre-merge security, approval and CI gates still apply. The worker splits a mixed acceptance list at intake, byte-preserving and invertible, and never moves a criterion that is a precondition or concerns approval, authorisation, sign-off, enablement, going live or live trading. The content-approval gate accepts that exact split (and only that) as the approved content, so the worker's own edit does not escalate to `needs-human`. When an existing evidence issue does not carry what the split needs, the worker changes nothing and asks the one unresolved choice on the issue, with no label and without repeating a question the fleet already posted, rather than failing the run or handing the issue to a person. An issue whose criteria are all post-release verification and that sits in a milestone is removed from the milestone at intake, and by the milestone completion scan when nobody claims it, body unchanged, so the milestone completes without it. A PR whose mixed acceptance was missed at intake is not held for the release: it records the post-release check as an `external:` criterion and merges, and a later claim's intake moves that criterion to the evidence issue when it recognises it as post-release verification. The operator rules are in [projects and dependencies](docs/workflows/projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
 
 ### Fully unattended operation and self-healing
 
@@ -129,17 +129,19 @@ of the design.
   missing container runtime, label-adder trust, and the stalled-restart
   re-queue label decision and the restart comment's wording.
 - **Coding completion is not post-release evidence.** An issue's coding
-  completion is the merged, reviewed, green change. Evidence that exists only
-  after a release (a production reading, a deployment observation) is a
-  separate post-release check, not part of "finish in the PR". After release the
-  worker must prefer an existing authorised read-only or disposable check. When
-  the evidence is not available yet it must be recorded as unknown and
-  rechecked on the relevant release or data event, without holding the code PR
-  and without repeated requests to a person. A step only a person can take
-  stays an owner step (see "Too large is a planning defect"), never a reason to
-  hold a coding PR. Splitting mixed coding and post-release tasks at intake is
-  delivered (Issue #5971, see the principle on verification issues), while
-  #5892 (still open) will split dependency-blocked criteria into a gated issue.
+  completion is the merged, reviewed, green change. Evidence that exists
+  only after a release (a production reading, a deployment observation) is a
+  separate post-release check, not part of "finish in the PR". After release
+  the worker must prefer an existing authorised read-only or disposable
+  check. When the evidence is not available yet it must be recorded as
+  unknown and rechecked on the relevant release or data event, without
+  holding the code PR and without repeated requests to a person. A step only
+  a person can take stays an owner step (see "Too large is a planning
+  defect"), never a reason to hold a coding PR. Splitting mixed coding and
+  post-release tasks at intake is delivered (Issue #5971, see the principle
+  on verification issues). When every unmet criterion of a merged increment
+  is blocked on another issue or external, its blocked criteria are recorded
+  as `Depends on` lines on the same issue (Issue #5892).
 - **Validation must also be unattended.** Use automated checks in authorised,
   disposable environments. Record unavailable coverage as not checked. Do
   not prescribe a human-supervised escape test or treat closing that proposal

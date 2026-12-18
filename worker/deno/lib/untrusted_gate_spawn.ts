@@ -30,6 +30,7 @@
  */
 
 import {
+  CARRIED_ENV_VALUE,
   carryEnvThroughSudo,
   gitSafeDirectoryEnv,
   sudoCarriedEnv,
@@ -43,6 +44,7 @@ import {
 } from "./credential_channel.ts";
 import type { ChannelledCommand } from "./credential_channel.ts";
 import { cargoTargetDirForCheckout } from "./ephemeral_build_cache.ts";
+import { prepareCargoGitMirrors } from "./cargo_git_dependency_mirror.ts";
 import { runWithTimeout } from "./subprocess_timeout.ts";
 
 /**
@@ -83,6 +85,13 @@ export interface UntrustedGateSpawnDeps {
   workerUid?: () => Promise<number>;
   /** The repository's declared credentials. Default: the registered source. */
   credentials?: GateCredentialSource;
+  /**
+   * The git config a cargo command needs for its locked same-owner git
+   * dependencies (Issue #5994). Default: prepareCargoGitMirrors.
+   */
+  cargoGitMirrors?: (
+    checkout: string,
+  ) => Promise<{ entries: [string, string][]; failures: string[] }>;
 }
 
 /** The probe exits with this when the account cannot read the checkout. */
@@ -432,24 +441,72 @@ export async function runRepositoryCommand(
       }
     }
 
+    // A cargo command fetches its locked same-owner git dependencies from
+    // mirrors the worker holds, so no GitHub token reaches it (Issue #5994).
+    let mirrors: { entries: [string, string][]; failures: string[] } = {
+      entries: [],
+      failures: [],
+    };
+    if (executable === "cargo") {
+      try {
+        mirrors = await (deps.cargoGitMirrors ?? prepareCargoGitMirrors)(
+          options.cwd,
+        );
+      } catch (error) {
+        return {
+          ok: false,
+          error: new Error(
+            `could not prepare the cargo git dependency mirrors: ${
+              error instanceof Error ? error.message : String(error)
+            } (Issue #5994)`,
+          ),
+        };
+      }
+    }
+    // Only a mirror entry sudo can carry in argv is kept, as for the root
+    // entry, so carryEnvThroughSudo never throws on an odd path (Issue
+    // #5994). A checkout whose path holds a space gets no mirror and falls
+    // back to the fetch it had before; a failed run still names the mirror.
+    const carried = mirrors.entries.filter(([key, value]) =>
+      CARRIED_ENV_VALUE.test(key) && CARRIED_ENV_VALUE.test(value)
+    );
+    const failures = [
+      ...mirrors.failures,
+      ...mirrors.entries.filter((entry) => !carried.includes(entry)).map((
+        [key],
+      ) =>
+        `could not pass git config ${key} to the command: it holds a ` +
+        `character that cannot be carried past sudo`
+      ),
+    ];
+    const cargoNetEnv: Record<string, string> = carried.length === 0
+      ? {}
+      : { CARGO_NET_GIT_FETCH_WITH_CLI: "true" };
     const env = {
       ...buildEnv(spawnable),
       ...(privateTarget === undefined
         ? {}
         : { CARGO_TARGET_DIR: privateTarget }),
+      ...(carried.length === 0
+        ? {}
+        : gitSafeDirectoryEnv(options.cwd, carried)),
+      ...cargoNetEnv,
     };
     // The placement and the egress proxy past sudo's env_reset (Issues
     // #2247, #4877): without the proxy every registry fetch fails to resolve.
-    // A dropped command also trusts its own checkout for git (Issue #4927).
-    // carryEnvThroughSudo leaves a worker-run command's argv alone, so only a
-    // dropped command carries it.
-    const final = carryEnvThroughSudo(spawnable, {
-      ...sudoCarriedEnv(env),
-      ...gitSafeDirectoryEnv(options.cwd),
-    });
+    // A dropped command also trusts its own checkout for git (Issue #4927),
+    // and the cargo mirrors (Issue #5994). carryEnvThroughSudo leaves a
+    // worker-run command's argv alone, so only a dropped command carries it.
     let channelled: ChannelledCommand;
     try {
-      channelled = carryCredentialsThroughSudo(final, declared);
+      channelled = carryCredentialsThroughSudo(
+        carryEnvThroughSudo(spawnable, {
+          ...sudoCarriedEnv(env),
+          ...gitSafeDirectoryEnv(options.cwd, carried),
+          ...cargoNetEnv,
+        }),
+        declared,
+      );
     } catch (error) {
       return {
         ok: false,
@@ -475,6 +532,23 @@ export async function runRepositoryCommand(
             `delivered to the untrusted account (${fault}) — left to CI ` +
             `(Issue #4705)`,
         ),
+      };
+    }
+    // A failed cargo run names any mirror it could not prepare (Issue #5994).
+    if (result.ok && result.value.code !== 0 && failures.length > 0) {
+      const notes = failures.map((failure) =>
+        `cargo git dependency mirror: ${failure} (Issue #5994)\n`
+      ).join("");
+      const separator = result.value.stderr === "" ||
+          result.value.stderr.endsWith("\n")
+        ? ""
+        : "\n";
+      return {
+        ok: true,
+        value: {
+          ...result.value,
+          stderr: `${result.value.stderr}${separator}${notes}`,
+        },
       };
     }
     return result;

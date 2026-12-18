@@ -1,271 +1,284 @@
+# PR Summary — Issue #5971
+
 ## Summary
 
-PR #5985 (merged) splits issues that mix code and post-release verification
-criteria at intake. This PR covers the milestone part of the rule. An issue
-being admitted whose acceptance criteria are all post-release verification, and
-that sits in a milestone, is now taken out of that milestone. Its body and
-labels stay unchanged, one comment says why, and the claim is released. The
-milestone can then complete without waiting for verification of its own rollup.
+PRs #5985, #5991, #5995 and #6002 (all merged) split mixed code and post-release
+verification issues at intake, keep evidence issues out of milestones and ask
+the one choice a split needs. The last open part was the PR stage: "If an
+existing PR is correct but mixed acceptance was missed at intake, use #5892's
+existing incremental split path". #5892 has now merged (closed 2026-12-18), so
+this PR routes that case through it. It adds no new gate logic.
 
-`DESIGN-PRINCIPLES.md` no longer says the intake split is undelivered. The
-operator doc describes the new path, including both of its failure outcomes.
+- **Prompts.** The issue, PR-feedback and fleet-review prompts now list a
+  post-release check of the change itself as an `external:` action. The PR is
+  never held for it, and the reviewer must not ask for proof of a release that
+  has not happened.
+- **Docs.** `docs/workflows/projects-and-dependencies.md` replaces "Not yet:
+  #5892 will add …" with the delivered path. `DESIGN-PRINCIPLES.md` states it,
+  and drops the "#5892 (still open)" sentence.
+- **Tests.** Hermetic tests drive both merge paths and then the intake.
 
-The #5892 PR-stage path, a code-PR merge-gate fixture and an "ask the one
-unresolved choice" path are still open. Criterion 3 (milestone rollup) is
-delivered only for an issue that is claimed; an unclaimable evidence issue with
-no deployment prerequisite stays in its milestone. Part of #5971.
+Closes #5971.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The owner rule is that a milestone must not contain post-release verification
-  that waits on its own rollup. Successors filed by the split are already
-  created without a milestone. This PR also covers a pure evidence issue that
-  was put in a milestone by hand or by an earlier plan.
-- Detaching at intake reuses the existing split chokepoint
-  (`runMixedVerificationIntake`). It needs no new scan, and it runs before
-  anything is implemented.
+- The issue says to "complement #5892 … without duplicating that handler". So
+  the PR-stage case reuses #5892's merge path
+  (`recordBlockedCriteriaDependencies`) and the existing intake split, and adds
+  no handler of its own.
+- An `external:` post-release criterion records no `Depends on` line, so the
+  issue stays queued after the merge. The next claim's intake then reads the
+  unchanged mixed body and moves the criterion to an evidence issue, reusing one
+  with the same title.
 
 ### Essential Design Decisions
 
-- The issue body is never edited by a detach, so the content-approval gate is
-  not touched. The detached issue therefore gains no `Requires deployment of #N`
-  line. A run that finds the code not yet deployed ends with the issue prompt's
-  `Requires deployment of #N` blocked shape, which holds it.
-  - The Spec reviewer called this wrong against "Dependency must be on the
-    code's landed/released revision".
-  - I kept it because an evidence issue sitting in a milestone names no code
-    issue the worker could choose without guessing.
-  - The run that follows asks for no human verification and claims no success.
-- The #5725 detach's one-attempt guard (`canDetachVerification` and its recovery
-  record) is deliberately not applied. That guard respects a person putting the
-  issue back. Here the owner rule says evidence issues sit outside every
-  milestone, so a re-attached issue is detached again, once per claim, with one
-  comment each time. The guards that are kept:
-  - fail-loud rejection with `mixed_verification_rejected:`
-  - claim release on every exit
-  - consequential gates classified as code, so an issue carrying one is never
-    detached
-- `detachFromMilestone` removes the milestone first and posts the comment
-  second. If the removal fails, the issue stays in its milestone. If the comment
-  fails after a removal, the issue is already out. Either way the run fails
-  loud.
+- **No production code changed.** The behaviour the criterion needs already
+  exists on main. Changing the merge path to split or close at merge would be a
+  second split handler, which the issue forbids.
+- **Every restatement is scoped alike.** The issue prompt, the operator doc and
+  the principle all say the intake moves the criterion only when it recognises
+  it as post-release verification.
+- **The code issue closes the normal way.** After the split, only code criteria
+  remain, and they are already merged. A run that finds them delivered reports
+  the issue resolved, as for any delivered issue. The merged PR body still marks
+  the moved criterion `missing`, so the merge path itself never closes the
+  issue.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@278c98897b60 — since
+- Intent revalidation: clear — reviewed main@ae95e1fb39b5 — since
   2026-12-15T19:09:20Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: **partially superseded**. PR #5985
-  (merge commit 278c98897b) already delivers the intake split. This PR
-  implements the milestone remainder.
-- #5892 is still open, so the PR-stage path it owns does not exist on main.
-- The Spec and Standards reviewers failed on their default model with
-  `You've reached your Fable limit` (HTTP 429). Both were re-run on Opus.
+  delivered by this issue. Classification: **partially superseded**. PRs #5985,
+  #5991, #5995 and #6002 already deliver every other part, and this PR
+  implements the PR-stage remainder.
+- #5892 is closed (checked with `gh issue view 5892`: CLOSED
+  2026-12-18T04:52:24Z), and its merge path is on main
+  (`worker/deno/lib/issue_lifecycle.ts`, `worker/deno/lib/pr_issue_linking.ts`).
+- The defined `spec-reviewer` and `standards-reviewer` agents first failed with
+  `API Error: You've reached your Fable limit … (HTTP 429)`. Both were re-run on
+  the `opus` model with the same briefs and inputs.
 
 ## Evidence
 
-Backend and worker change only; no UI file is touched.
+Backend, prompt and docs change; no UI files are touched.
 
 ```mermaid
 flowchart LR
-    A[Claim: clarity phase] --> B{Criteria mixed?}
-    B -- yes --> S[Split to an unmilestoned successor\nPR #5985]
-    B -- no --> P{All criteria post-release evidence\nand issue in a milestone?}
-    P -- no --> C[Admit, implement as before]
-    P -- yes --> D[gh issue edit --remove-milestone\nthen one comment]
-    D --> R[Release claim, early exit\nmixed_verification_detached]
-    R --> N[Next cycle: runs outside the milestone]
-    D -. removal or comment fails .-> F[failure: mixed_verification_rejected]
+    P[PR marks post-release check external:] --> M[merge: issue left open, labels kept]
+    M --> R{recordBlockedCriteriaDependencies}
+    R -- external only --> Q[nothing recorded, issue stays queued]
+    R -- external beside blocked:#N --> H[Depends on #N, held until #N closes]
+    Q --> I[next claim: intake split]
+    H --> I
+    I --> S[evidence issue filed or reused by title, criterion moved]
+    S --> C[code-only issue: run finds it delivered]
 ```
 
-Issue numbers cited in the diff:
+Claims about code, with the file that implements each:
 
-- #5971: Reject mixed coding/post-release human verification tasks at intake;
-  split before implementation
-- #5892: Merge partial increments: split dependency-blocked criteria into a
-  gated issue instead of holding the PR
-- #5725: the existing lone-verification milestone detach in
-  `milestone_deadlock_recovery.ts`
+- An `external:` entry is neither doable nor a dependency:
+  `worker/deno/lib/blocked_criteria_dependencies.ts`
+  (`blockedCriteriaDependencies`, `recordBlockedCriteriaDependencies`).
+- The merge keeps the issue open with its labels:
+  `worker/deno/lib/issue_lifecycle.ts` (`ensureIssueClosedIfPrMerged`, the Issue
+  #3177 branch) and `worker/deno/lib/pr_issue_linking.ts`
+  (`closeIssuesForMergedPrs`).
+- The intake runs on every claim, before anything else:
+  `worker/deno/lib/phases/clarity_assessment_phase.ts`
+  (`workOnIssueClarityPhase`).
+- The successor is reused by title:
+  `worker/deno/lib/mixed_verification_intake.ts` (`runMixedVerificationIntake`).
+
+Issue numbers the diff cites: #5971 ("Reject mixed coding/post-release human
+verification tasks at intake; split before implementation"), #5892 ("Merge
+partial increments: split dependency-blocked criteria into a gated issue instead
+of holding the PR"), #3177 (already cited in `issue_lifecycle.ts` for the
+merged-PR missing-criteria hold).
 
 ## Reproduction
 
-- **symptom** — a pure post-release evidence issue inside a milestone was
-  admitted unchanged and kept its milestone, so the milestone waited on
-  verification of its own rollup.
-- **status** — `verified` — the base `mixed_verification_intake.ts` and
-  `clarity_assessment_phase.ts` were restored with the final test file kept, and
-  `deno test -A --no-check tests/mixed_verification_milestone_5971_test.ts` gave
-  `FAILED | 4 passed | 4 failed`. The red tests are the detach, the rollup
-  through the summary-PR merge gate, the failed removal and the comment failure.
-  At the head all 8 pass.
+- **symptom** — a correct PR whose mixed acceptance was missed at intake had no
+  path to merge without the post-release proof, and the docs said no such path
+  existed
+- **status** — `not-run` — reason: the path became available when #5892 merged,
+  before this run, so the new tests pin behaviour that is already on the base
+  branch (main@ae95e1fb3) and pass there. No red run exists for this PR.
 - **regression test** —
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - a pure-evidence issue is removed from its milestone so the milestone can roll up`
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::ensureIssueClosedIfPrMerged - PR stage (Issue #5971): a merged increment whose only unmet criterion is external is not held or edited, and the intake then splits it once`
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — A coding issue must have an independently achievable
-  merge/closure criterion … Any actual-account, owner/operator, production-read,
-  real-client or post-release empirical verification of that implementation MUST
-  be a separate linked issue — evidence:
-  `worker/deno/lib/mixed_verification_intake.ts`,
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts` — reviewer:
-  partial — reason: enforced where the wording classifier matches; no new
-  grill/planning hook in this PR (the planning and grill-me prompts carry the
-  rule from PR #5985).
-- **partial** — At grill/planning, direct work-on/top-priority and retry intake,
-  classify acceptance criteria … Reject mixed-form tickets from direct
-  implementation until safely split or clarified — evidence:
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue files an unlabelled, unmilestoned successor, splits the parent and releases the claim`
-  — reviewer: partial — reason: no "ask only the specific unresolved choice"
-  path; a reused successor lacking a criterion is rejected each cycle until
-  corrected.
-- **partial** — A milestone must not contain post-release verification that
-  waits on its own rollup. Place evidence successors outside the milestone —
-  evidence:
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - a pure-evidence issue is removed from its milestone so the milestone can roll up`
-  — reviewer: partial — reason: the detached issue gains no deployment
-  prerequisite until its own run reports one. The detach happens only when the
-  issue is claimed, so an unclaimed evidence issue with no deployment line still
-  waits in its milestone (one held by `Requires deployment` is never claimed).
-- **partial** — If an existing PR is correct but mixed acceptance was missed at
-  intake, use #5892's existing incremental split path … No duplicate successor
-  on repeated scans, no lost acceptance — evidence:
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts` — reviewer: partial
-  — reason: blocked: stSoftwareAU/VibeCoder#5892 — the PR-stage path does not
-  exist on main yet; repeated scans already reuse one successor.
-- **met** — 1. Mixed Rust/PWA task with automated tests + actual IBKR
-  observation after deploy: admission/planning refuses mixed form, splits into a
-  work issue and standalone verification issue — evidence:
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts::workOnIssueClarityPhase - mixed issue files an unlabelled, unmilestoned successor, splits the parent and releases the claim`
-  (now also asserts nothing is closed or commented as done),
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - mixed Rust/PWA fixture splits the IBKR line only`
-  — reviewer: met
-- **met** — 2. Real ChatGPT connector login after deployed metadata: a code-only
-  issue is actionable, actual-client check is a separate dependent issue —
-  evidence:
+- **met** — At grill/planning, direct work-on/top-priority and retry intake,
+  classify acceptance criteria by executable local/CI requirements versus future
+  production evidence, actual account access or genuinely human action. Reject
+  mixed-form tickets from direct implementation until safely split or clarified
+  — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - pure code issue is admitted without filing`,
   `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - real ChatGPT connector fixture is mixed`
+  (delivered by the earlier PRs) — reviewer: met
+- **met** — A milestone must not contain post-release verification that waits on
+  its own rollup. Place evidence successors outside the milestone — evidence:
+  `worker/deno/tests/milestone_evidence_detach_5971_test.ts::detach 5971 - milestone completion scan detaches evidence and lets a milestone holding only evidence complete`
   — reviewer: met
-- **partial** — 3. A milestone with only its own post-release validation
-  outstanding must roll up after coding passes; evidence is outside milestone,
-  not a circular dependency — evidence:
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - after the detach the milestone's summary PR may merge; an evidence issue kept in it blocks the rollup`
-  (the real `decideSummaryPrMerge` blocks while the evidence issue is kept, and
-  allows the merge after the detach) — reviewer: partial — reason: the test
-  proves only the claimed-issue case, where the detach runs inside
-  `workOnIssueClarityPhase`. A pure evidence issue that is never claimed (for
-  example `needs-human`, excluded by `issue_filter.ts`, with no
-  `Requires deployment` line) never reaches that phase, so it stays in the
-  milestone. `milestone_deadlock.ts` recovery needs a declared
-  dependency/deployment edge and does not cover it, and
-  `milestone_children_gate.ts` still reports `open-children`. That milestone can
-  still be held. Left open under #5971.
-- **met** — 4. A pure coding or pure evidence task is not split. A
+- **met** — If an existing PR is correct but mixed acceptance was missed at
+  intake, use #5892's existing incremental split path; do not endlessly
+  re-review/ask owner to prove a future release. No duplicate successor on
+  repeated scans, no lost acceptance — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::ensureIssueClosedIfPrMerged - PR stage (Issue #5971): a merged increment whose only unmet criterion is external is not held or edited, and the intake then splits it once`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::ensureIssueClosedIfPrMerged - PR stage (Issue #5971): an external post-release check beside a blocked criterion does not count as doable, so the blocked dependency is recorded`,
+  `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts::closeIssuesForMergedPrs - a post-release check marked external is neither recorded nor closed (Issue #5971)`,
+  `prompts/pr_review_brief/prompt.md` — reviewer: partial — reason: the reviewer
+  raised two points. (1) The merge path never closes the code issue after the
+  split. It closes the normal way instead: the next run finds the code criteria
+  delivered and reports the issue resolved. Closing at merge would add the
+  second handler the issue forbids. (2) An `external:` criterion the intake
+  classifier does not recognise is not moved. Which wording counts as
+  post-release verification is the intake criterion's classifier (met above),
+  and the docs state that limit.
+- **met** — On the evidence task, capture result/limitations, raise separate
+  narrowly scoped remediation code issues on failure, then reverify; no code
+  implementation mixed into verification itself — evidence:
+  `worker/deno/lib/mixed_verification_intake.ts` (`buildEvidenceSuccessorDraft`
+  writes that instruction into every evidence issue),
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::buildEvidenceSuccessorDraft - ChatGPT successor waits for the parent deployment`
+  — reviewer: met — reason: the reviewer wrote "met only in docs". The
+  instruction is also in the body of every evidence issue the intake files.
+- **met** — Mixed Rust/PWA task with automated tests + actual IBKR observation
+  after deploy: admission/planning refuses mixed form, splits into a work issue
+  and standalone verification issue; the code PR/CI can merge and deploy
+  independently; no false success of human verification — evidence:
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::the code PR closes the split parent with only the executable criteria met`,
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::the evidence successor is held until the parent's revision is deployed, not merely closed`
+  — reviewer: met
+- **met** — Real ChatGPT connector login after deployed metadata: a code-only
+  issue is actionable, actual-client check is a separate dependent issue. No
+  user credentials in worker context — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::buildEvidenceSuccessorDraft - ChatGPT successor waits for the parent deployment`
+  — reviewer: met
+- **met** — A milestone with only its own post-release validation outstanding
+  must roll up after coding passes; evidence is outside milestone, not a
+  circular dependency — evidence:
+  `worker/deno/tests/milestone_evidence_detach_5971_test.ts::detach 5971 - milestone completion scan detaches evidence and lets a milestone holding only evidence complete`
+  — reviewer: met
+- **met** — A pure coding or pure evidence task is not split. A
   security-mandated approval or real-account capability gate for enabling
-  dangerous/live behaviour is not bypassed — evidence:
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts::milestone intake - evidence beside a sign-off gate is split, not detached, and the gate stays in the milestone`
+  dangerous/live behaviour is not bypassed; disabled wiring can merge with
+  synthetic tests while actual enablement stays separately gated. Repeated scans
+  preserve existing successors and acceptance — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - security gate stays in the code issue`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::runMixedVerificationIntake - pure evidence issue is admitted, not split`,
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts::assessMixedVerification - repeated scan of a split body is not mixed`
   — reviewer: met
-- **partial** — 5. Verify with hermetic fixtures of intake, dependency/phase
-  routing, milestone and PR gate paths … Update the canonical design principles
-  and workflow docs — evidence:
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts` (including the
-  summary-PR merge-gate rollup test), `DESIGN-PRINCIPLES.md`,
-  `docs/workflows/projects-and-dependencies.md` — reviewer: partial — reason:
-  intake, phase and milestone-rollup fixtures exist, but no code-PR merge-gate
-  fixture does; the milestone removal is a second hand-written detach beside
-  #5725 (scoped differently, see Essential Design Decisions).
-
-## Merge verification
-
-- CI on the head: pending until observed.
-- Routine code review: awaiting code review.
+- **met** — Verify with hermetic fixtures of intake, dependency/phase routing,
+  milestone and PR gate paths; tests fail when a mixed issue is admitted
+  unchanged, verification blocks its own deploy, code is falsely marked
+  validated, or a real security/approval gate is bypassed. Update the canonical
+  design principles and workflow docs; do not create competing gate logic —
+  evidence:
+  `worker/deno/tests/mixed_verification_gates_5971_test.ts::failure check: a mixed issue admitted unsplit puts post-release verification on the code PR gate`,
+  `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts::closeIssuesForMergedPrs - a post-release check marked external is neither recorded nor closed (Issue #5971)`,
+  `DESIGN-PRINCIPLES.md`, `docs/workflows/projects-and-dependencies.md` —
+  reviewer: partial — reason: the reviewer named two gaps. The
+  `closeIssuesForMergedPrs` path had no PR-stage fixture; one was added after
+  the review. The other gap is the code issue's closure after the split, which
+  is covered in the entry above.
+- **unrequested** — `DESIGN-PRINCIPLES.md` replaces "#5892 (still open) will
+  split dependency-blocked criteria into a gated issue" with what #5892 does —
+  reviewer: unrequested — reason: the old sentence became false when #5892
+  merged, and it sits in the same bullet as this issue's own statement.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — prose about the PR's own change must match the head: the doc
-  said a failed detach leaves the issue in its milestone, but a comment failure
-  after the removal does not — evidence:
-  `docs/workflows/projects-and-dependencies.md` — reason: fixed in this diff
-  (both outcomes described; the comment-failure test added)
-- **violation** — every outcome of a branch needs a test: edit succeeds, comment
-  fails — evidence:
-  `worker/deno/tests/mixed_verification_milestone_5971_test.ts` — reason: fixed
-  in this diff
-- **violation** — a new path to an existing outcome keeps that outcome's guards:
-  the #5725 detach's one-attempt record is not applied — evidence:
-  `worker/deno/lib/mixed_verification_intake.ts` — reason: fixed in this diff
-  (exclusion stated with its reason in the operator doc and under Essential
-  Design Decisions: the owner rule says evidence issues sit outside every
-  milestone, so a re-attachment is undone once per claim)
-- **violation** — remove only what you can prove you added (milestone removed
-  without provenance) — evidence:
-  `worker/deno/lib/phases/clarity_assessment_phase.ts` — reason: fixed in this
-  diff (the removal is what the issue requires, not the release of the worker's
-  own state; the comment records each removal and the doc names the repeat)
-- **clean** — secret redaction via the `gh` chokepoint; fail loud; new argument
-  reaches the production caller (`ctx.milestoneTitle`); tests drive
-  `buildProductionIntakeDeps` over the stateful store and assert outcomes, not
-  calls; new tests go red on base; refusal test reaches its rule; Australian
-  English; no workflow change; edited existing tests only gain a rejecting
-  `detachFromMilestone` fake and still reach the split. No rule in
-  `CODING-STANDARDS.md` is marked review-only. Optional items addressed: the
-  file header and `@param deps` now name the detach; "never claimed" is scoped
-  to while the hold stands.
+- **violation** — Prose about the PR's own change: the #5892 sentence dropped
+  the all-blocked-or-external condition — evidence: `DESIGN-PRINCIPLES.md:141` —
+  reason: fixed in this diff (the condition is now named)
+- **violation** — Every restatement of a rule gives the same answer: the
+  principle said the next claim's intake moves the criterion, with no scope —
+  evidence: `DESIGN-PRINCIPLES.md:83` — reason: fixed in this diff (now "a later
+  claim's intake … when it recognises it as post-release verification")
+- **violation** — A test must be able to fail on the wrong input: the positive
+  control's only unmet entry was `blocked:`, so it could not tell `external:`
+  from doable — evidence:
+  `worker/deno/tests/mixed_verification_intake_5971_test.ts:1690` — reason:
+  fixed in this diff. The control now puts an external check beside a blocked
+  one, and records `Depends on #77` only while `external:` is not doable. Test 1
+  also asserts the missing-criteria reason text, so it proves the branch was
+  reached.
+- **violation** — PR Summary and Evidence: the summary on the base was an
+  earlier PR's, and still said #5892 was open — evidence:
+  `docs/archive/pr-summaries/pr-summary-5971.md:18` — reason: fixed in this diff
+  (rewritten for this head)
+- **clean** — Areas checked and found compliant:
+  - Australian English.
+  - Twinned rules: the external-action list is updated alike in the issue,
+    PR-feedback and review prompts.
+  - No forward references remain to #5892.
+  - Provenance numbers: #3177, #5892 and #5971.
+  - Every named test exists.
+  - The fake `gh` rejects every call it does not model.
+  - No host temp paths: the watermark uses `Deno.makeTempDir`.
+  - No existing test expectation changed.
+  - The test reuses the existing harness rather than copying it.
+
+  Review-enforced rules checked: the "still review findings" clause of
+  Documentation-drift tests (no drift test added), live-value pins (none), and
+  "Avoid over-engineering". The reviewer's optional note that the comment in
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts:21` is stale
+  concerns a file outside this diff.
 
 ## Test Plan
 
-- `worker/deno/tests/mixed_verification_milestone_5971_test.ts` (new, 8 tests),
-  driving `workOnIssueClarityPhase` with `buildProductionIntakeDeps` over the
-  fake store in `worker/deno/tests/support/routing_fake_gh.ts`. That fake now
-  models `issue edit --remove-milestone` and `issue list --milestone`.
-  - A pure-evidence issue in a milestone is detached. The body and labels are
-    unchanged, there is one comment, the claim is released, and
-    `listOpenMilestoneIssueNumbers` for the milestone is `[]`.
-  - With no milestone, or an empty milestone title, the issue continues
-    untouched.
-  - A code-only issue stays in its milestone.
-  - Evidence beside a sign-off gate is split, not detached.
-  - A failed removal keeps the milestone and fails with
-    `mixed_verification_rejected` naming `HTTP 502`.
-  - A comment failure after the removal fails loud with the issue already out.
-  - The milestone rolls up: `decideSummaryPrMerge`, reading the milestone's
-    members from the same store, blocks the summary PR on the evidence issue
-    while it is kept in the milestone (coding issue closed) and allows it
-    (`no-open-children`) after the detach. The evidence issue stays open.
-- `worker/deno/tests/mixed_verification_intake_5971_test.ts`: the mixed Rust/PWA
-  phase test also asserts no false success: the run exits early, and the work
-  issue and the verification issue are both open with no comment on the work
-  issue.
-- Three existing test files gain a rejecting `detachFromMilestone` fake:
-  `worker/deno/tests/mixed_verification_intake_5971_test.ts`,
-  `worker/deno/tests/content_approval_evidence_split_5971_test.ts` and
-  `worker/deno/tests/work_on_content_integrity_evidence_split_5971_test.ts`. No
-  expected value changed. Their inputs carry no milestone, so they still reach
-  the split.
-- Every test file importing the fake or the intake (11 files):
-  `ok | 267 passed | 0 failed | 1 ignored` before the review-fix commit. After
-  it, the two intake test files gave 80 passed, 0 failed. With the rollup and
-  no-false-success tests added: `ok | 81 passed | 0 failed`.
-- Full gate: `./quality.sh < /dev/null` at `8780c83e65`:
-  `Result: PASSED (with
-  skipped checks)`. The config integration and checkov
-  stages were skipped by the gate.
-- Related rules checked: the `DESIGN-PRINCIPLES.md` verification-issue principle
-  and the "Fully unattended operation" bullet (the stale "not yet delivered:
-  #5971" sentence was fixed). I applied the rule to this PR's own diff: the new
-  successor and the detached issue are both outside milestones, and nothing else
-  was flagged.
+- Added to `worker/deno/tests/mixed_verification_intake_5971_test.ts`:
+  - "ensureIssueClosedIfPrMerged - PR stage (Issue #5971): a merged increment
+    whose only unmet criterion is external is not held or edited, and the intake
+    then splits it once". It asserts that the merge path:
+    - does not close or edit the issue;
+    - records no `Depends on`;
+    - returns the missing-criteria reason.
 
-### Not done
+    It then asserts that the intake splits the issue into successor #5801. That
+    successor carries `Requires deployment of #5800` and the IBKR criterion, and
+    the parent keeps the two code criteria. A repeat intake is `admitted` with
+    one successor, and a re-merge writes nothing.
+  - "… PR stage (Issue #5971): an external post-release check beside a blocked
+    criterion does not count as doable, so the blocked dependency is recorded".
+    This is the positive control showing that the fake records a hold.
+- Added to `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts`:
+  - "closeIssuesForMergedPrs - a post-release check marked external is neither
+    recorded nor closed (Issue #5971)". It asserts the issue body and state are
+    unchanged and PR 2459 is marked processed.
+  - The shared helpers `mergedPrGh` and `sweepMergedPr` gained an optional
+    `reason` parameter, defaulting to the old `blocked: #77 — plan`. The
+    existing tests are unchanged and still pass.
+- All three new tests pin behaviour already on the base branch, so they are
+  expected green on base (see Reproduction).
+- Existing assertions removed: none.
+- `deno task test:unit tests/mixed_verification_intake_5971_test.ts`: 83 passed,
+  0 failed.
+  `deno task test:unit tests/blocked_criteria_dependencies_5892_test.ts`: 24
+  passed, 0 failed.
+- `./quality.sh < /dev/null` on head 1bd9590f7:
+  `Result: PASSED (with skipped
+  checks)`. Config integration was skipped
+  (`deno or .config.json not
+  available`), and checkov was skipped because it
+  is not installed on this host.
+- Rules checked against this diff: the external-action rule in
+  `prompts/issue/prompt.md`, `prompts/pr_feedback/prompt.md` and
+  `prompts/pr_review_brief/prompt.md` are the three restatements found. All
+  three are changed alike, and applying the rule to this PR's own diff found
+  nothing further.
 
-- The #5892 PR-stage path (still open), a code-PR merge-gate fixture, and an
-  "ask the one unresolved choice" path.
-- A deployment prerequisite added to a detached issue, and a detach for an
-  evidence issue that is never claimed (for example `needs-human` with no
-  `Requires deployment` line). Regression criterion 3 is therefore partial: such
-  an issue stays in its milestone and `milestone_children_gate.ts` still reports
-  `open-children`.
+Not done or not checked:
+
+- The full flow through `workOnIssueClarityPhase` is not driven end to end in
+  the new test. The intake is called directly.
+- An `external:` criterion the intake classifier does not recognise still
+  re-queues the issue, as #5892 left it.

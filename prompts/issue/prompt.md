@@ -540,8 +540,9 @@ correctly:
    confirm it is open and really owns it.
 3. **External.** The last step is outside any agent's reach: an operator run
    against production or a live brokerage or cloud account, a credential only a
-   person holds, a physical-device check, or a choice between requirements that
-   genuinely conflict.
+   person holds, a physical-device check, a post-release check of this issue's
+   own change (on an actual account, with a real client or by a production
+   read), or a choice between requirements that genuinely conflict.
 
 Then:
 
@@ -555,7 +556,10 @@ Then:
   with a reason that starts `external:` and names the exact action and who or
   what must take it. Give the agent-doable part of an external step as a ready
   command or runbook. Reviewers record these and do not block on them; the PR
-  is `Part of` the issue, and the issue stays open for the rest.
+  is `Part of` the issue, and the issue stays open for the rest. A post-release
+  check never holds the PR: it merges, and the next claim moves that criterion
+  to a separate evidence issue when the intake recognises it as post-release
+  verification (Issue #5971).
 - **Your own evidence is enough.** Tests you ran and CI on the head are the
   evidence. Never wait for, ask for, or promise "independent verification" by
   a person.
