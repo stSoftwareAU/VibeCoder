@@ -1,8 +1,9 @@
 ## Summary
 
 Fifth increment for #5996. PRs #5997, #6008, #6010 and #6012 are already merged.
-This one closes the last silent path for a stranded draft continuation and makes
-a held draft's blockers real. It does not change what readies a draft.
+This one closes the last silent path for a stranded draft continuation, makes
+a held draft's blockers real, and puts finishing a stranded draft ahead of new
+work at a full cap. It does not change what readies a draft.
 
 - **A due promotion record no run can retry is reported.** In
   `readyOrphanedDraftPr` (`worker/deno/lib/draft_pr_self_heal.ts`), a
@@ -27,17 +28,23 @@ a held draft's blockers real. It does not change what readies a draft.
   state string fails closed: it stays a blocker and the cause is logged. The log
   says "no open blocker" when every declared blocker is closed. The closed-issue
   and no-issue paths read no blocker state.
-- **WIP preference pinned, and its limit stated.** A new pinning test shows that
-  `getBlockingPRForIssue` leaves an issue's own fleet draft out of the
-  default-branch cap count. So while the stranded draft itself fills the cap,
-  its issue stays claimable and a new issue is held. It also pins the limit:
-  when other fleet PRs fill the cap, the draft's issue is held like new work.
+- **A stranded draft is finished before new work at a full cap.** In
+  `getBlockingPRForIssue` (`worker/deno/lib/issue_query.ts`), when an issue
+  has its own fleet draft on the default-branch stream, the default-branch
+  fleet PR cap no longer holds that issue, even when other fleet PRs fill the
+  cap. Finishing the draft opens no new PR. The draft still counts against the
+  cap for every other issue, so a new issue stays held. An issue's own
+  non-draft PR still holds it. A human-authored draft, or an own draft on a
+  `milestone/*` base, earns no exemption, and the milestone path is unchanged.
+  `docs/OVERVIEW.md` and `docs/workflows/issue-processing.md` state the rule.
+  Repositories that opt into `completion_admission` (#4942) already admit an
+  issue whose own draft is open ("resuming counted work").
 
-Still partial: nothing orders a stranded draft ahead of other work when other
-fleet PRs fill the cap, and a closed-issue or issueless stranded draft is only
-reported, with no automatic finish.
+A closed-issue or issueless stranded draft is reported in telemetry with a
+`none:` next action. It is not finished automatically, because no completion
+run can act on it.
 
-Part of #5996.
+Closes #5996.
 
 ## Spec
 
@@ -62,9 +69,16 @@ Part of #5996.
   `docs/GH-API-OPTIMISATION.md`.
 - Only `CLOSED` or `MERGED` counts as closed. Any other answer keeps the blocker
   (fail closed), so a malformed read never drops one.
-- The WIP preference stays the existing admission gate. Reordering claims across
-  the fleet's queue is a larger change, so this run left it alone and records
-  the gap as `partial`.
+- The WIP preference lives in the existing admission gate,
+  `getBlockingPRForIssue`. It needs no new queue ordering: at a full cap a new
+  issue is held and the stranded draft's issue is not, so the draft is the
+  work that gets claimed. Below the cap nothing is held and the scan's usual
+  order applies.
+- The two diagnostic callers that pass no `issueNumber`
+  (`worker/deno/lib/idle_detect_diagnostics.ts` `isPrBlocked` and
+  `worker/deno/lib/diagnose_repo.ts`) are left unchanged. They can still report
+  a stranded draft's issue as held at a full cap while the scan claims it.
+  They only err towards "held", and they decide no admission.
 
 ### Undiscoverable Facts
 
@@ -156,14 +170,15 @@ Issue numbers this diff adds as provenance:
   — reviewer: missing — reason: the reviewer said "Not touched by this diff",
   and that the new paths return before any ready call. Earlier increments
   delivered it, and that test is at the head and passes.
-- **partial** — Use existing fleet completion telemetry to surface age, reason
-  and next action for stranded drafts; prefer finishing them over starting more
+- **met** — Use existing fleet completion telemetry to surface age, reason and
+  next action for stranded drafts; prefer finishing them over starting more
   work when WIP capacity is full. — evidence:
+  `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - a record-less hold is reported in telemetry with its age, reason and next action`,
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - a due record on a branch that names no issue is reported and counts no attempt`,
-  `worker/deno/tests/stranded_draft_wip_preference_5996_test.ts::#5996 - when other fleet PRs fill the cap, the stranded draft's issue is held like a new issue`
-  — reviewer: partial — reason: the cap gate does not order a stranded draft
-  ahead of other work when other fleet PRs fill the cap, and a closed-issue or
-  issueless stranded draft is only reported, never finished or freed
+  `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - stale head: record for SHA_A, live head SHA_B is not promoted`,
+  `worker/deno/tests/stranded_draft_wip_preference_5996_test.ts::#5996 - when other fleet PRs fill the cap, the stranded draft's issue is still claimable and a new issue is held`,
+  `worker/deno/tests/stranded_draft_wip_preference_5996_test.ts::#5996 - an own fleet draft on a milestone base earns a non-milestone issue no cap exemption`
+  — reviewer: met
 - **met** — Deterministic regression exercises a completed continuation with
   failed ready command, worker release/restart, stale-head race, fresh CI
   triggering and safe arming; another fixture preserves intentional hold and
@@ -200,6 +215,29 @@ Issue numbers this diff adds as provenance:
   evidence: `worker/deno/tests/stranded_draft_wip_preference_5996_test.ts:6` —
   reason: fixed in this diff (header and titles scoped to the draft filling the
   cap, and a new test pins that other fleet PRs filling the cap hold its issue)
+- **violation** — Prose about the PR's own change (absolute words): the new
+  `getBlockingPRForIssue` doc bullet said an own draft "never" holds its issue,
+  which holds only when `issueNumber` is passed — evidence:
+  `worker/deno/lib/issue_query.ts:2442` — reason: fixed in this diff (scoped to
+  "When `issueNumber` is given")
+- **violation** — Prose about the PR's own change: `docs/OVERVIEW.md` claimed a
+  stranded draft comes before new work without saying "at a full cap", and the
+  WIP test header said "the milestone path is unchanged" — evidence:
+  `docs/OVERVIEW.md:147`,
+  `worker/deno/tests/stranded_draft_wip_preference_5996_test.ts:15` — reason:
+  fixed in this diff (both scoped and stated as the rule)
+- **violation** — Every branch needs a test that goes red without it: the
+  `isDefaultStreamPr` filter on the own draft was untested — evidence:
+  `worker/deno/lib/issue_query.ts:2508` — reason: fixed in this diff ("an own
+  fleet draft on a milestone base earns a non-milestone issue no cap
+  exemption" fails when the check is replaced by `ownDrafts.length > 0`)
+- **violation** — The audit uses the same rule as the scan:
+  `worker/deno/lib/idle_detect_diagnostics.ts:360` and
+  `worker/deno/lib/diagnose_repo.ts:294` pass no `issueNumber`, so they can
+  report a stranded draft's issue as held at a full cap — evidence:
+  `worker/deno/lib/idle_detect_diagnostics.ts:360` — reason: not fixed in this
+  diff; diagnostic-only, it errs towards "held" and decides no admission, and
+  the same gap existed for #4146 at the cap boundary
 - **clean** — review-enforced rules checked: dummy and "how" tests, check where
   you insert, documentation-drift tests (none in the diff), and prose about the
   PR's own change. Also clean: the edited expectation still goes red without its
@@ -228,9 +266,22 @@ Issue numbers this diff adds as provenance:
   now answers blocker state reads by repo and number, defaulting to `OPEN`, so
   the existing blocker tests are unchanged.
 - The waiting-record test is expected green on base: it pins existing behaviour.
-- Added `worker/deno/tests/stranded_draft_wip_preference_5996_test.ts` (5
-  tests). It pins the existing `getBlockingPRForIssue`, so it is expected green
-  on base.
+- Added `worker/deno/tests/stranded_draft_wip_preference_5996_test.ts` (8
+  tests). "when other fleet PRs fill the cap, the stranded draft's issue is
+  still claimable and a new issue is held" fails with the base
+  `getBlockingPRForIssue` (6 passed, 1 failed at the time it was written), and
+  "an own fleet draft on a milestone base earns a non-milestone issue no cap
+  exemption" fails when the default-stream check is replaced by
+  `ownDrafts.length > 0` (7 passed, 1 failed). The other six pin existing
+  behaviour and are expected green on base: the human-draft and milestone
+  controls among them.
+- After the cap change, `deno test -A` over the WIP test,
+  `draft_continuation_4146_test.ts`, `fleet_pr_slots_test.ts`,
+  `fleet_pr_own_issue_hold_2663_test.ts`, `issue_query_test.ts`,
+  `idle_decision_census_test.ts` and `draft_promotion_resume_5996_test.ts` gave
+  321 passed and 0 failed. An earlier run of the executor over 12 files that
+  call `getBlockingPRForIssue` gave 420 passed and 0 failed. `deno lint` and
+  `deno check` are clean on the changed lib and test file.
 - Red run: with the base branch's `draft_pr_self_heal.ts`, the resume test file
   failed 5 tests (40 passed). The unrecognised-state test failed against the lib
   before its fix (45 passed, 1 failed).

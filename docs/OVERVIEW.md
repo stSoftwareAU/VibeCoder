@@ -143,7 +143,9 @@ other Vibe Coders. Coordination is through GitHub only:
   worker does not start a second issue for a milestone branch while the fleet
   already has an open PR for that branch. The default branch holds one fleet PR
   per slot: a non-milestone issue waits only once the fleet's open PRs there
-  reach `fleet_pr_slots` (default `8`, Issue #2663). Human PRs do not count in
+  reach `fleet_pr_slots` (default `8`, Issue #2663). An issue whose own fleet
+  draft continuation is open there is never held by that cap, so at a full cap
+  finishing a stranded draft comes before new work (Issue #5996). Human PRs do not count in
   this legacy mode. Opt-in `completion_admission` counts live claims and all
   authors' PR pressure, then assigns free slots to existing PR repair (#4942).
 - **One issue per work stream** — A work stream is a merge target: the default
