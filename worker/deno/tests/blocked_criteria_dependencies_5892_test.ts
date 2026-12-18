@@ -12,6 +12,7 @@ import {
   withBlockedDependencies,
 } from "../lib/blocked_criteria_dependencies.ts";
 import { extractDependencyReferencesDetailed } from "../lib/issue_dependencies.ts";
+import { buildMissingCriteriaPrNote } from "../lib/missing_criterion_close_guard.ts";
 import { closeIssuesForMergedPrs } from "../lib/pr_issue_linking.ts";
 import { ensureIssueClosedIfPrMerged } from "../lib/issue_lifecycle.ts";
 import {
@@ -513,4 +514,19 @@ Deno.test("closeIssuesForMergedPrs - a recorded dependency marks the PR processe
   } finally {
     await Deno.remove(tempDir, { recursive: true });
   }
+});
+
+Deno.test("buildMissingCriteriaPrNote states the all-or-nothing recording rule", () => {
+  const note = buildMissingCriteriaPrNote(12, ["blocked one"]).replace(
+    /\s+/g,
+    " ",
+  );
+  assertStringIncludes(
+    note,
+    "When every unmet criterion's reason starts `blocked:` or `external:`",
+  );
+  assertStringIncludes(
+    note,
+    "while any unmet criterion is doable, nothing is recorded",
+  );
 });

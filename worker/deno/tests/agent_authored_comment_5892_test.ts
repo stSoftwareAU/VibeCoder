@@ -4,13 +4,17 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assertEquals, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   AGENT_AUTHORED_MARKER,
   isAgentAuthoredComment,
 } from "../lib/agent_authored_comment.ts";
 import { holdPolicyMarker, REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { selectOwnerDirection } from "../lib/owner_direction.ts";
+import {
+  AGENT_SIGNED_REVIEW_FRAMING,
+  buildPrFeedbackPrompt,
+} from "../lib/prompt_builder.ts";
 import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
 Deno.test("marker line marks a comment as agent-authored", () => {
@@ -192,4 +196,23 @@ Deno.test("every agent-facing rule tells agents to sign with the marker the dete
     true,
   );
   assertEquals(isAgentAuthoredComment("Pushed a fix.\n\n"), false);
+});
+
+Deno.test("buildPrFeedbackPrompt frames an agent-signed review as never an owner ruling", async () => {
+  const signed = await buildPrFeedbackPrompt({
+    repo: "o/r",
+    prNumber: "7",
+    commentBody: `Do not merge this partial head.\n\n${AGENT_AUTHORED_MARKER}`,
+  });
+  assert(signed.ok);
+  assertStringIncludes(signed.value.prompt, AGENT_SIGNED_REVIEW_FRAMING);
+  assertStringIncludes(signed.value.prompt, "It is never an owner ruling");
+  const owner = await buildPrFeedbackPrompt({
+    repo: "o/r",
+    prNumber: "7",
+    commentBody: "Do not merge this partial head.",
+  });
+  assert(owner.ok);
+  assertEquals(owner.value.prompt.includes(AGENT_SIGNED_REVIEW_FRAMING), false);
+  assertStringIncludes(owner.value.prompt, "from an authorised commenter");
 });

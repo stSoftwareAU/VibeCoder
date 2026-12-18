@@ -433,10 +433,11 @@ export function buildMissingCriteriaPrNote(
     ...missing.map(quote),
     "",
     `When it merges, the worker leaves ${ref} open with its existing ` +
-    "labels so it remains queued to finish the unmet criteria. A criterion " +
-    "whose reason starts `blocked: owner/repo#N` also records " +
-    "`Depends on owner/repo#N` on the issue, so the dependency gate holds it " +
-    "until that issue closes.",
+    "labels so it remains queued to finish the unmet criteria. When every " +
+    "unmet criterion's reason starts `blocked:` or `external:`, each " +
+    "`blocked: owner/repo#N` is also recorded as `Depends on owner/repo#N` " +
+    "on the issue, so the dependency gate holds it until that issue closes; " +
+    "while any unmet criterion is doable, nothing is recorded.",
     "",
   ].join("\n");
 }
