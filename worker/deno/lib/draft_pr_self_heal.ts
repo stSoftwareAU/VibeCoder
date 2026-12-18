@@ -30,7 +30,9 @@
  *   fleet-authored promotion record comment (`ready_promotion_record.ts`) and
  *   the sweep retries it only when every extra check holds: trust (the record
  *   comment's author is a fleet author), the live head equals the record's
- *   head, the backoff time has passed, and the attempts are below the bound.
+ *   head, the backoff time has passed, the attempts are below the bound, and
+ *   the PR's review decision does not request changes (Issue #5996; a read
+ *   that fails or lacks the `reviewDecision` field stays held).
  *   A marker body with no record stays held, so an intentional hold (e.g. a
  *   security rollout draft) is never published. `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
@@ -54,6 +56,7 @@ import {
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import { sanitiseLogField } from "./issue_finder_logger.ts";
+import { extractPartOfIssueNumbers } from "./missing_criterion_close_guard.ts";
 import {
   decidePromotion,
   markPromotionDone,
@@ -104,6 +107,12 @@ function ageHours(since: string, now: Date): string {
  * started, so the sweep can arm auto-merge in the same pass. Returns `false`
  * for every other outcome, including a draft that is held, claimed, closed,
  * off-convention or unreadable: the sweep then skips it as before.
+ *
+ * A held draft with a promotion record (Issue #5996) is readied only after its
+ * review decision is re-read: `CHANGES_REQUESTED` keeps it a draft and counts
+ * no attempt, and a read that fails or has no string `reviewDecision` fails
+ * closed. `APPROVED`, `REVIEW_REQUIRED` and `""` proceed, because GitHub still
+ * enforces review and required checks at merge.
  */
 export async function readyOrphanedDraftPr(
   args: ReadyOrphanedDraftArgs,
@@ -169,16 +178,29 @@ export async function readyOrphanedDraftPr(
         );
         return false;
       }
-      if (found === null) return false;
+      if (found === null) {
+        // Issue #5996: a hold with no record is reported with its blocker and
+        // resume condition, so the operator sees why the draft is not readied.
+        const partOf = extractPartOfIssueNumbers(view.body)[0];
+        const partOfNote = partOf === undefined ? "" : ` (Part of #${partOf})`;
+        info(
+          `PR #${prNumber} is held: a draft continuation with no ready ` +
+            "promotion record, so its work is unfinished" + partOfNote +
+            "; resume condition: the issue's next run finishes its branch " +
+            "and marks it ready, or a completion run records a ready " +
+            "promotion for its head (Issue #5996)",
+        );
+        return false;
+      }
       const liveHead = typeof view.headRefOid === "string"
         ? view.headRefOid.toLowerCase()
         : "";
       const decision = decidePromotion(found.record, liveHead, now());
+      const age = ageHours(found.record.since, now());
+      const base = `PR #${prNumber} promotion record (head ` +
+        `${found.record.head}, live head ${liveHead || "unknown"}, cause ` +
+        `${found.record.cause}, age ${age}h)`;
       if (decision.action !== "promote") {
-        const age = ageHours(found.record.since, now());
-        const base = `PR #${prNumber} promotion record (head ` +
-          `${found.record.head}, live head ${liveHead || "unknown"}, cause ` +
-          `${found.record.cause}, age ${age}h)`;
         if (decision.action === "wait") {
           info(
             `${base}: waiting; next action: retry after ${decision.until} ` +
@@ -213,6 +235,48 @@ export async function readyOrphanedDraftPr(
             nextAction,
           ));
         }
+        return false;
+      }
+      // Issue #5996: re-read the required review before readying the draft.
+      // Fail closed: a read that throws, or a response without a string
+      // `reviewDecision`, is not the empty state, so the draft stays held.
+      let review: { reviewDecision?: unknown };
+      try {
+        review = JSON.parse(
+          await gh([
+            "pr",
+            "view",
+            pr,
+            "--repo",
+            repo,
+            "--json",
+            "reviewDecision",
+          ]),
+        ) as typeof review;
+      } catch (err) {
+        log(
+          `could not read PR #${prNumber}'s review decision, so its held ` +
+            `draft stays a draft (Issue #5996): ${errText(err)}`,
+        );
+        return false;
+      }
+      if (typeof review?.reviewDecision !== "string") {
+        log(
+          `PR #${prNumber}'s review decision is unreadable: the ` +
+            "reviewDecision field is missing or not a string, so its held " +
+            "draft stays a draft (Issue #5996)",
+        );
+        return false;
+      }
+      if (review.reviewDecision === "CHANGES_REQUESTED") {
+        // No attempt is counted and the record comment is left unedited.
+        const nextAction = "address the requested review changes; the sweep " +
+          "retries once the review no longer requests changes";
+        log(
+          `${base}: review requests changes; next action: ${nextAction} ` +
+            "(Issue #5996)",
+        );
+        await emitEvent(promotionTelemetry(found.record, now(), nextAction));
         return false;
       }
       record = found.record;

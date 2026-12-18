@@ -58,6 +58,12 @@ function makeStore() {
       [SHA_B]: [{ id: 1, conclusion: "skipped" }],
     } as Record<string, { id: number; conclusion: string | null }[]>,
     readyFail: null as string | null,
+    /** What `gh pr view --json reviewDecision` reports for the PR. */
+    reviewDecision: "" as string,
+    /** When set, the review-decision read fails with this error. */
+    reviewReadError: null as string | null,
+    /** When true, the review-decision response omits the `reviewDecision` key. */
+    reviewOmitKey: false,
     commentsThrow: false,
     /** Heads returned by successive `headRefOid,isDraft` views. */
     headViewQueue: [] as string[],
@@ -79,6 +85,10 @@ function makeStore() {
       isDraft: boolean;
       freshCiRuns: number;
     }[],
+    /** Auto-merge requests that asked GitHub to bypass required checks. */
+    bypassRequests: [] as string[][],
+    /** Per auto-merge request, the head's check runs not yet concluded. */
+    unfinishedAtArm: [] as number[],
     nextId: 100,
     calls: [] as string[][],
   };
@@ -98,6 +108,16 @@ function fakeGh(s: Store) {
       return (args[i + 1] ?? "").replace(/^body=/, "");
     };
     if (args[0] === "pr" && args[1] === "view") {
+      if (args.includes("reviewDecision")) {
+        if (s.reviewReadError !== null) {
+          return Promise.reject(new Error(s.reviewReadError));
+        }
+        return Promise.resolve(
+          JSON.stringify(
+            s.reviewOmitKey ? {} : { reviewDecision: s.reviewDecision },
+          ),
+        );
+      }
       if (args.includes("headRefOid,isDraft")) {
         const head = s.headViewQueue.shift() ?? s.pr.headRefOid;
         const queued = s.isDraftViewQueue.shift();
@@ -118,6 +138,11 @@ function fakeGh(s: Store) {
       return Promise.resolve("");
     }
     if (args[0] === "pr" && args[1] === "merge" && args.includes("--auto")) {
+      if (args.includes("--admin")) s.bypassRequests.push(args);
+      const head = s.pr.headRefOid;
+      s.unfinishedAtArm.push(
+        (s.checkRuns[head] ?? []).filter((r) => r.conclusion === null).length,
+      );
       s.autoMerge.push({
         head: s.pr.headRefOid,
         isDraft: s.pr.isDraft,
@@ -209,6 +234,8 @@ function seedRecord(
 }
 
 const latest = (s: Store) => parsePromotionRecord(s.comments.at(-1)!.body);
+const readied = (s: Store) =>
+  s.calls.some((c) => c[0] === "pr" && c[1] === "ready");
 
 Deno.test("#5996 - completed continuation with failed ready converges after release/restart", async () => {
   const s = makeStore();
@@ -306,9 +333,15 @@ Deno.test("#5996 - failed retry counts attempts, emits telemetry and exhausts af
 Deno.test("#5996 - intentional hold with no record is never readied or commented on", async () => {
   const s = makeStore();
   s.pr.headRefName = "issue-7464-security-rollout";
-  assertEquals(await heal(s, minutes(31), []), false);
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), [], logs), false);
   assert(s.pr.isDraft);
   assertEquals(s.comments, []);
+  // The hold is reported with its blocker and resume condition (Issue #5996).
+  const held = logs.join("\n");
+  assertStringIncludes(held, "held");
+  assertStringIncludes(held, "Part of #8409");
+  assertStringIncludes(held, "resume condition");
 });
 
 Deno.test("#5996 - a record by a non-fleet author is untrusted", async () => {
@@ -334,6 +367,56 @@ Deno.test("#5996 - an unreadable comments read stays held", async () => {
   assertEquals(await heal(s, minutes(31), [], logs), false);
   assert(s.pr.isDraft);
   assert(logs.some((l) => l.includes("#5996")));
+});
+
+Deno.test("#5996 - changes requested keeps a due record held and counts no attempt", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.reviewDecision = "CHANGES_REQUESTED";
+  const before = s.comments[0]!.body;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertEquals(s.autoMerge, []);
+  assertEquals(s.comments[0]!.body, before);
+  assertEquals(latest(s)?.attempts, 1);
+  assertEquals(latest(s)?.status, "pending");
+  assertEquals(events.length, 1);
+  const details = events[0]!.details as Record<string, unknown>;
+  assertStringIncludes(String(details.nextAction), "requested review changes");
+});
+
+Deno.test("#5996 - an approved or review-required draft converges as before", async () => {
+  for (const reviewDecision of ["APPROVED", "REVIEW_REQUIRED"]) {
+    const s = makeStore();
+    seedRecord(s);
+    s.reviewDecision = reviewDecision;
+    assertEquals(await heal(s, minutes(31), []), true, reviewDecision);
+    assertEquals(s.pr.isDraft, false, reviewDecision);
+    assertEquals(latest(s)?.status, "promoted", reviewDecision);
+  }
+});
+
+Deno.test("#5996 - an unreadable or key-less review decision stays a draft and is logged", async () => {
+  const thrown = makeStore();
+  seedRecord(thrown);
+  thrown.reviewReadError = "HTTP 502";
+  const throwLogs: string[] = [];
+  assertEquals(await heal(thrown, minutes(31), [], throwLogs), false);
+  assert(thrown.pr.isDraft);
+  assertEquals(readied(thrown), false);
+  assert(throwLogs.some((l) => l.includes("review decision")));
+
+  const keyless = makeStore();
+  seedRecord(keyless);
+  keyless.reviewOmitKey = true;
+  const keylessLogs: string[] = [];
+  assertEquals(await heal(keyless, minutes(31), [], keylessLogs), false);
+  assert(keyless.pr.isDraft);
+  assertEquals(readied(keyless), false);
+  assert(keylessLogs.some((l) => l.includes("review decision")));
+  assert(keylessLogs.some((l) => l.includes("reviewDecision")));
 });
 
 /**
@@ -453,4 +536,14 @@ Deno.test("#5996 - sweep does not arm a draft readied between the reads while it
   await sweepOver(s);
   assertEquals(s.autoMerge, []);
   assertEquals(s.comments[0]!.body, before);
+});
+
+Deno.test("#5996 - arming a readied draft never bypasses required checks", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  await sweepOver(s);
+  assertEquals(s.bypassRequests, []);
+  assertEquals(s.autoMerge, [{ head: SHA_A, isDraft: false, freshCiRuns: 1 }]);
+  // GitHub held the merge while the ready-for-review run was still unfinished.
+  assertEquals(s.unfinishedAtArm, [1]);
 });
