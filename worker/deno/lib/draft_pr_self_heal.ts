@@ -164,6 +164,7 @@ export async function readyOrphanedDraftPr(
     // the live head, written when completion finished but `gh pr ready` failed.
     let record: PromotionRecord | null = null;
     let commentId = 0;
+    let recordBase = "";
     if (opensWithDraftContinuationMarker(view.body)) {
       const found = await readLatestPromotionRecord({
         repo,
@@ -179,16 +180,16 @@ export async function readyOrphanedDraftPr(
         return false;
       }
       if (found === null) {
-        // Issue #5996: a hold with no record is reported with its blocker and
-        // resume condition, so the operator sees why the draft is not readied.
+        // Issue #5996: a marker body with no record is held and reported with
+        // its Part of issue and resume condition. The hold may be intentional
+        // (e.g. a security rollout), so its cause is not assumed.
         const partOf = extractPartOfIssueNumbers(view.body)[0];
         const partOfNote = partOf === undefined ? "" : ` (Part of #${partOf})`;
         info(
-          `PR #${prNumber} is held: a draft continuation with no ready ` +
-            "promotion record, so its work is unfinished" + partOfNote +
-            "; resume condition: the issue's next run finishes its branch " +
-            "and marks it ready, or a completion run records a ready " +
-            "promotion for its head (Issue #5996)",
+          `PR #${prNumber} stays held${partOfNote}: its body opens with the ` +
+            "draft-continuation marker and it has no fleet-authored ready " +
+            "promotion record; resume condition: a completion run of its " +
+            "issue records a ready promotion for its head (Issue #5996)",
         );
         return false;
       }
@@ -237,50 +238,9 @@ export async function readyOrphanedDraftPr(
         }
         return false;
       }
-      // Issue #5996: re-read the required review before readying the draft.
-      // Fail closed: a read that throws, or a response without a string
-      // `reviewDecision`, is not the empty state, so the draft stays held.
-      let review: { reviewDecision?: unknown };
-      try {
-        review = JSON.parse(
-          await gh([
-            "pr",
-            "view",
-            pr,
-            "--repo",
-            repo,
-            "--json",
-            "reviewDecision",
-          ]),
-        ) as typeof review;
-      } catch (err) {
-        log(
-          `could not read PR #${prNumber}'s review decision, so its held ` +
-            `draft stays a draft (Issue #5996): ${errText(err)}`,
-        );
-        return false;
-      }
-      if (typeof review?.reviewDecision !== "string") {
-        log(
-          `PR #${prNumber}'s review decision is unreadable: the ` +
-            "reviewDecision field is missing or not a string, so its held " +
-            "draft stays a draft (Issue #5996)",
-        );
-        return false;
-      }
-      if (review.reviewDecision === "CHANGES_REQUESTED") {
-        // No attempt is counted and the record comment is left unedited.
-        const nextAction = "address the requested review changes; the sweep " +
-          "retries once the review no longer requests changes";
-        log(
-          `${base}: review requests changes; next action: ${nextAction} ` +
-            "(Issue #5996)",
-        );
-        await emitEvent(promotionTelemetry(found.record, now(), nextAction));
-        return false;
-      }
       record = found.record;
       commentId = found.commentId;
+      recordBase = base;
     }
 
     const branch = typeof view.headRefName === "string"
@@ -324,6 +284,69 @@ export async function readyOrphanedDraftPr(
       )
     );
     if (claimed) return false;
+
+    if (record) {
+      // Issue #5996: re-read the required review before readying the draft.
+      // This runs after the claim check, so a closed or claimed issue never
+      // reads the review. Fail closed: a read that throws, or a response
+      // without a string `reviewDecision`, is not the empty state, so the
+      // draft stays held.
+      const unreadableNextAction =
+        "the sweep re-reads the review decision on its next pass";
+      let review: { reviewDecision?: unknown };
+      try {
+        review = JSON.parse(
+          await gh([
+            "pr",
+            "view",
+            pr,
+            "--repo",
+            repo,
+            "--json",
+            "reviewDecision",
+          ]),
+        ) as typeof review;
+      } catch (err) {
+        log(
+          `could not read PR #${prNumber}'s review decision, so its held ` +
+            `draft stays a draft (Issue #5996): ${errText(err)}`,
+        );
+        await emitEvent({
+          ...promotionTelemetry(record, now(), unreadableNextAction),
+          reason:
+            `PR #${prNumber} ready promotion held: review decision unreadable`,
+        });
+        return false;
+      }
+      if (typeof review?.reviewDecision !== "string") {
+        log(
+          `PR #${prNumber}'s review decision is unreadable: the ` +
+            "reviewDecision field is missing or not a string, so its held " +
+            "draft stays a draft (Issue #5996)",
+        );
+        await emitEvent({
+          ...promotionTelemetry(record, now(), unreadableNextAction),
+          reason:
+            `PR #${prNumber} ready promotion held: review decision unreadable`,
+        });
+        return false;
+      }
+      if (review.reviewDecision === "CHANGES_REQUESTED") {
+        // No attempt is counted and the record comment is left unedited.
+        const nextAction = "address the requested review changes; the sweep " +
+          "retries once the review no longer requests changes";
+        log(
+          `${recordBase}: review requests changes; next action: ${nextAction} ` +
+            "(Issue #5996)",
+        );
+        await emitEvent({
+          ...promotionTelemetry(record, now(), nextAction),
+          reason:
+            `PR #${prNumber} ready promotion held: review requests changes`,
+        });
+        return false;
+      }
+    }
 
     const result = await markDraftReadyAndAwaitCi({
       repo,

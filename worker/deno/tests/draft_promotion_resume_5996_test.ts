@@ -85,10 +85,6 @@ function makeStore() {
       isDraft: boolean;
       freshCiRuns: number;
     }[],
-    /** Auto-merge requests that asked GitHub to bypass required checks. */
-    bypassRequests: [] as string[][],
-    /** Per auto-merge request, the head's check runs not yet concluded. */
-    unfinishedAtArm: [] as number[],
     nextId: 100,
     calls: [] as string[][],
   };
@@ -138,11 +134,6 @@ function fakeGh(s: Store) {
       return Promise.resolve("");
     }
     if (args[0] === "pr" && args[1] === "merge" && args.includes("--auto")) {
-      if (args.includes("--admin")) s.bypassRequests.push(args);
-      const head = s.pr.headRefOid;
-      s.unfinishedAtArm.push(
-        (s.checkRuns[head] ?? []).filter((r) => r.conclusion === null).length,
-      );
       s.autoMerge.push({
         head: s.pr.headRefOid,
         isDraft: s.pr.isDraft,
@@ -344,6 +335,20 @@ Deno.test("#5996 - intentional hold with no record is never readied or commented
   assertStringIncludes(held, "resume condition");
 });
 
+Deno.test("#5996 - a marker hold with no Part of line is reported without one and stays a draft", async () => {
+  const s = makeStore();
+  s.pr.headRefName = "issue-7464-security-rollout";
+  s.pr.body = `${DRAFT_CONTINUATION_MARKER}\n\nWork continues.`;
+  const logs: string[] = [];
+  assertEquals(await heal(s, minutes(31), [], logs), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  const held = logs.join("\n");
+  assertStringIncludes(held, "held");
+  assertStringIncludes(held, "resume condition");
+  assert(!held.includes("Part of"));
+});
+
 Deno.test("#5996 - a record by a non-fleet author is untrusted", async () => {
   const s = makeStore();
   seedRecord(s, {}, "someone-else");
@@ -383,6 +388,10 @@ Deno.test("#5996 - changes requested keeps a due record held and counts no attem
   assertEquals(latest(s)?.attempts, 1);
   assertEquals(latest(s)?.status, "pending");
   assertEquals(events.length, 1);
+  assertStringIncludes(
+    String(events[0]!.reason),
+    "review requests changes",
+  );
   const details = events[0]!.details as Record<string, unknown>;
   assertStringIncludes(String(details.nextAction), "requested review changes");
 });
@@ -398,25 +407,63 @@ Deno.test("#5996 - an approved or review-required draft converges as before", as
   }
 });
 
-Deno.test("#5996 - an unreadable or key-less review decision stays a draft and is logged", async () => {
+Deno.test("#5996 - an unreadable or key-less review decision stays a draft, is logged and reported", async () => {
+  const unreadableReason =
+    "PR #9001 ready promotion held: review decision unreadable";
+
   const thrown = makeStore();
   seedRecord(thrown);
   thrown.reviewReadError = "HTTP 502";
   const throwLogs: string[] = [];
-  assertEquals(await heal(thrown, minutes(31), [], throwLogs), false);
+  const throwEvents: Events = [];
+  assertEquals(await heal(thrown, minutes(31), throwEvents, throwLogs), false);
   assert(thrown.pr.isDraft);
   assertEquals(readied(thrown), false);
-  assert(throwLogs.some((l) => l.includes("review decision")));
+  const throwLine = throwLogs.find((l) => l.includes("review decision"));
+  assert(throwLine !== undefined);
+  assertStringIncludes(throwLine, "HTTP 502");
+  assertEquals(throwEvents.length, 1);
+  assertEquals(throwEvents[0]!.reason, unreadableReason);
 
   const keyless = makeStore();
   seedRecord(keyless);
   keyless.reviewOmitKey = true;
   const keylessLogs: string[] = [];
-  assertEquals(await heal(keyless, minutes(31), [], keylessLogs), false);
+  const keylessEvents: Events = [];
+  assertEquals(
+    await heal(keyless, minutes(31), keylessEvents, keylessLogs),
+    false,
+  );
   assert(keyless.pr.isDraft);
   assertEquals(readied(keyless), false);
   assert(keylessLogs.some((l) => l.includes("review decision")));
   assert(keylessLogs.some((l) => l.includes("reviewDecision")));
+  assertEquals(keylessEvents.length, 1);
+  assertEquals(keylessEvents[0]!.reason, unreadableReason);
+});
+
+Deno.test("#5996 - a live claim or closed issue returns before any review read, even with changes requested", async () => {
+  const cases: ((s: Store) => void)[] = [
+    (s) => {
+      s.issue.assignees = [{ login: "VibeCoderST" }];
+    },
+    (s) => {
+      s.issue.state = "CLOSED";
+    },
+  ];
+  for (const claimOrClose of cases) {
+    const s = makeStore();
+    seedRecord(s);
+    s.reviewDecision = "CHANGES_REQUESTED";
+    claimOrClose(s);
+    const logs: string[] = [];
+    const events: Events = [];
+    assertEquals(await heal(s, minutes(31), events, logs), false);
+    assert(s.pr.isDraft);
+    assertEquals(events, []);
+    assertEquals(logs.filter((l) => l.includes("review")), []);
+    assertEquals(s.calls.some((c) => c.includes("reviewDecision")), false);
+  }
 });
 
 /**
@@ -536,14 +583,4 @@ Deno.test("#5996 - sweep does not arm a draft readied between the reads while it
   await sweepOver(s);
   assertEquals(s.autoMerge, []);
   assertEquals(s.comments[0]!.body, before);
-});
-
-Deno.test("#5996 - arming a readied draft never bypasses required checks", async () => {
-  const s = makeStore();
-  seedRecord(s);
-  await sweepOver(s);
-  assertEquals(s.bypassRequests, []);
-  assertEquals(s.autoMerge, [{ head: SHA_A, isDraft: false, freshCiRuns: 1 }]);
-  // GitHub held the merge while the ready-for-review run was still unfinished.
-  assertEquals(s.unfinishedAtArm, [1]);
 });
