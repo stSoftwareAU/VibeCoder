@@ -26,8 +26,9 @@ re-read every pass and held a fleet WIP slot forever. Now:
 `CHANGES_REQUESTED` and a live `needs-human` label still count no attempt.
 
 Still partial: a held rollout draft's own blocker, resuming a truly unfinished
-implementation, completion-telemetry age for record-less holds, the
-WIP-capacity preference, and a test that the required checks stay mandatory.
+implementation, completion-telemetry age for record-less holds, the WIP-capacity
+preference, and a test that the required checks stay mandatory.
+
 Part of #5996.
 
 ## Spec
@@ -45,8 +46,8 @@ Part of #5996.
   are person holds: counting attempts against them would exhaust the record
   while a person is acting. They stay unbounded but are reported on every pass.
 - `failedStep` is prose only. The marker shape and parser are untouched, so this
-  is not a persisted-shape change. A record written before this change reads
-  the same way.
+  is not a persisted-shape change. A record written before this change reads the
+  same way.
 - The next-action text now has one owner, `failedAttemptNextAction`, used by
   both the ready-failure path and the review-read path.
 
@@ -80,8 +81,8 @@ flowchart TD
   `worker/deno/lib/ready_promotion_record.ts` (`failedStep`).
 - Docs: `docs/MERGE.md` (the recorded-draft bullet) and
   `docs/GH-API-OPTIMISATION.md` (an unreadable attempt costs one paginated REST
-  comments read and one REST PATCH or POST, and the GraphQL read is not
-  repeated until the backoff has passed).
+  comments read and one REST PATCH or POST, and the GraphQL read is not repeated
+  until the backoff has passed).
 - Issue numbers cited: #5996: Regression: completed draft continuations never
   reach ready-for-review CI after `gh pr ready` fails.
 
@@ -91,9 +92,8 @@ flowchart TD
   a draft with no attempt counted, re-reading every pass with no bound
 - **status** — `partial` — reason: this increment's regression tests were
   observed failing against the base `draft_pr_self_heal.ts` (3 failed) and
-  passing after the fix. The original symptom from the issue (the
-  GRQ-AutoTrader drafts) was not reproduced against live GitHub, and its CLI
-  cause is unknown
+  passing after the fix. The original symptom from the issue (the GRQ-AutoTrader
+  drafts) was not reproduced against live GitHub, and its CLI cause is unknown
 - **regression test** —
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - an unreadable review read is bounded by the attempt limit`
 
@@ -181,8 +181,8 @@ flowchart TD
     body)
   - DRY next-action owner
   - no persisted-shape change (the marker line is pinned by a test)
-  - no test-only member, and the shared-helper change is optional and
-    unchanged when omitted
+  - no test-only member, and the shared-helper change is optional and unchanged
+    when omitted
   - new tests discriminate, and named tests exist
   - Australian English
   - review-enforced rules checked: "Check where you insert", "Dummy tests and
@@ -194,12 +194,12 @@ flowchart TD
 
 - Edited `worker/deno/tests/draft_promotion_resume_5996_test.ts` (assertions
   only added; none removed):
-  - the existing unreadable/key-less test now also asserts attempts 2, `pending`,
-    `nextAfter` `2026-12-17T01:31:00.000Z`, a record body naming the
+  - the existing unreadable/key-less test now also asserts attempts 2,
+    `pending`, `nextAfter` `2026-12-17T01:31:00.000Z`, a record body naming the
     review-decision read and `HTTP 502` without "`gh pr ready` failed", and a
     "sweep retries after" next action;
-  - new: an unreadable read is bounded (attempts 5 → 6 `exhausted`; a later
-    pass makes no review read and leaves the PR a draft);
+  - new: an unreadable read is bounded (attempts 5 → 6 `exhausted`; a later pass
+    makes no review read and leaves the PR a draft);
   - new: a review read that recovers converges once the backoff has passed;
   - new: a record write that fails (`patchFail`) logs `HTTP 503`, emits the
     event and counts no attempt, with an allowed control that counts one.
@@ -210,16 +210,17 @@ flowchart TD
   restored, `tests/draft_promotion_resume_5996_test.ts` gave 20 passed and 3
   failed (the unreadable, bounded and recovers tests). The write-failure test
   covers a branch this PR adds, so it has no base run.
-- On the head: `deno task test:unit tests/draft_promotion_resume_5996_test.ts
+- On the head:
+  `deno task test:unit tests/draft_promotion_resume_5996_test.ts
   tests/ready_promotion_record_5996_test.ts tests/draft_pr_self_heal_4952_test.ts
   tests/auto_merge_sweep_draft_heal_4952_test.ts
   tests/completion_ready_promotion_5996_test.ts
-  tests/auto_merge_ensure_draft_heal_wiring_4952_test.ts` gave 78 passed and 0
-  failed.
+  tests/auto_merge_ensure_draft_heal_wiring_4952_test.ts`
+  gave 78 passed and 0 failed.
 - `./quality.sh < /dev/null` timed out (exit 124 at the 1500 s cap) in the Deno
-  test stage. Every check before it passed: completeness, mermaid,
-  markdownlint, semgrep, gitleaks and release-tag ruleset. Config integration
-  and checkov were skipped (no `.config.json`; checkov is not installed).
+  test stage. Every check before it passed: completeness, mermaid, markdownlint,
+  semgrep, gitleaks and release-tag ruleset. Config integration and checkov were
+  skipped (no `.config.json`; checkov is not installed).
   <!-- vibe-quality-gate-skipped reason="full gate timed out (exit 124) in the Deno test stage; targeted tests passed" -->
 
 ## Not done
