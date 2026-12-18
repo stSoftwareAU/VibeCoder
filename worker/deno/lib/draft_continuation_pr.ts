@@ -159,7 +159,11 @@ interface MarkReadyArgs {
  * One `gh pr view` reads the head commit and `isDraft`. When `isDraft` is
  * exactly `false` the PR is already ready: `gh pr ready` and the CI wait are
  * skipped and the result is `{ ready: true, ciStarted: true, draft: false }`.
- * When `isDraft` is missing, the draft is marked ready as before.
+ * With `expectedHead` set that shortcut is not taken: `isDraft: false` does not
+ * show that the ready-for-review CI was observed, so a ready PR on the
+ * expected head returns `{ ready: true, ciStarted: false }` and a moved head
+ * returns `headMoved` (Issue #5996). When `isDraft` is missing, the draft is
+ * marked ready as before.
  *
  * `ready` is `false` only when `gh pr ready` throws, so the PR is still a
  * draft; the caller decides whether that fails the run (Issue #4952).
@@ -214,7 +218,10 @@ export async function markDraftReadyAndAwaitCi(
     readHead = view.headRefOid;
     draft = typeof view.isDraft === "boolean" ? view.isDraft : null;
     // Issue #4952: already ready, so there is nothing to mark and no CI wait.
-    if (draft === false) {
+    // With `expectedHead` set (Issue #5996) `isDraft: false` proves nothing
+    // about CI: another party may have readied the PR before its
+    // ready-for-review run registered, so the head check below runs first.
+    if (draft === false && args.expectedHead === undefined) {
       return {
         ready: true,
         ciStarted: true,
@@ -224,7 +231,9 @@ export async function markDraftReadyAndAwaitCi(
         headMoved: false,
       };
     }
-    before = new Set((await checkRuns()).map((run) => run.id));
+    if (draft !== false) {
+      before = new Set((await checkRuns()).map((run) => run.id));
+    }
   } catch (err) {
     readError = errText(err);
     log(
@@ -250,6 +259,18 @@ export async function markDraftReadyAndAwaitCi(
         draft,
         headRefOid: null,
         error: `head unverifiable: ${readError}`,
+        headMoved: false,
+      };
+    }
+    // Readied by another party on the verified head: nothing to mark, but its
+    // CI was not observed, so the caller must not arm it on this pass.
+    if (draft === false) {
+      return {
+        ready: true,
+        ciStarted: false,
+        draft,
+        headRefOid: readHead,
+        error: null,
         headMoved: false,
       };
     }

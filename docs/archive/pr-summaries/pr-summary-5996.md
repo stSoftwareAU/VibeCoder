@@ -20,7 +20,9 @@ This PR adds a durable **promotion record**:
   doubling, capped at 6 h) and the attempt bound (6 attempts, then `exhausted`).
 - It then marks the PR ready with a stale-head guard (`expectedHead`) and waits
   for ready-for-review CI on that head. Only then does the sweep's existing
-  arming path run.
+  arming path run. A recorded draft that another party readied between the
+  sweep's two reads is not treated as having CI: it reports `ciStarted: false`
+  on the verified head (or `headMoved`), so it is not armed on that pass.
 - A draft with no record stays held. That covers a timed-out, unfinished
   continuation and an intentionally held rollout draft.
 
@@ -93,7 +95,8 @@ sequenceDiagram
   `worker/deno/lib/draft_pr_self_heal.ts` (`readyOrphanedDraftPr`,
   `finishRecordedPromotion`), `worker/deno/lib/draft_continuation_pr.ts`
   (`markDraftReadyAndAwaitCi` returns `headRefOid`, `error`, `headMoved` and
-  takes `expectedHead`).
+  takes `expectedHead`; with `expectedHead` set it no longer returns
+  `ciStarted: true` for an already-ready PR).
 - Telemetry: each sweep attempt emits a `draft_promotion` / `ready_retry`
   self-heal event with age, cause, attempts and next action. A stranded record
   (stale head or exhausted) also emits that event on every pass, so it is never
@@ -152,7 +155,10 @@ sequenceDiagram
   then use existing arming mechanism only when eligible. No force merge, no
   bypass of reviews/CI/owner bootstrap gates, no weakening credential isolation.
   Do not rerun a stale draft-state Quality failure. — evidence:
-  `worker/deno/tests/draft_promotion_resume_5996_test.ts::sweep arms a recorded draft only after it was readied and CI started`
+  `worker/deno/tests/draft_promotion_resume_5996_test.ts::sweep arms a recorded draft only after it was readied and CI started`,
+  `...::sweep does not arm a draft another party readies between the reads, before its CI registers`
+  and
+  `...::sweep does not arm a draft readied between the reads while its head moved`
   — reviewer: met
 - **partial** — Use existing fleet completion telemetry to surface age, reason
   and next action for stranded drafts; prefer finishing them over starting more
@@ -164,8 +170,10 @@ sequenceDiagram
   before issue work each cycle)
 - **met** — Deterministic regression exercises a completed continuation with
   failed ready command, worker release/restart, stale-head race, fresh CI
-  triggering and safe arming; another fixture preserves intentional hold and
-  incomplete-scope semantics. — evidence:
+  triggering (immediate, delayed and never registering) and safe arming through
+  the production `enableAutoMerge` over the fake GitHub, asserting the stored
+  draft state, head, fresh CI runs and auto-merge request; another fixture
+  preserves intentional hold and incomplete-scope semantics. — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts` — reviewer: met
 - **partial** — Verify an eligible draft converges without human intervention,
   stale draft gate never causes red CI repair, and the actual latest required
@@ -226,13 +234,23 @@ sequenceDiagram
   it to attempts 2; a failed record write is reported in the reason and nothing
   is armed; a later successful ready marks the record promoted; a successful
   ready writes no record.
-- Added `worker/deno/tests/draft_promotion_resume_5996_test.ts`, eight scenarios
-  plus two `sweepAutoMerge` tests: convergence after release/restart, stale head
-  (with its stranded telemetry event), head race, failed retry up to exhausted
-  (with the exhausted event), intentional hold, untrusted record, live claim,
-  unreadable comments, and arming only after ready and CI start.
+- Added `worker/deno/tests/draft_promotion_resume_5996_test.ts`: eight
+  `readyOrphanedDraftPr` scenarios (convergence after release/restart, stale
+  head with its stranded telemetry event, head race, failed retry up to
+  exhausted with the exhausted event, intentional hold, untrusted record, live
+  claim, unreadable comments) and six `sweepAutoMerge` scenarios that run the
+  production `enableAutoMerge` against the fake GitHub: arming after ready and
+  immediate CI, arming after delayed CI, no arming when CI never registers, no
+  arming on a stale record head, and no arming when another party readies the
+  draft between the reads (same head, and moved head). The fake stores the draft
+  state, check runs and the `gh pr merge --auto` request, and the tests assert
+  that stored state. The two concurrent-ready scenarios failed before the
+  `markDraftReadyAndAwaitCi` change (the stored auto-merge request showed
+  `freshCiRuns: 0`) and pass with it.
 - Edited `worker/deno/tests/draft_ready_ci_4160_test.ts`: added `expectedHead`
-  and error-text tests.
+  and error-text tests, and three already-ready tests (with `expectedHead` on
+  the expected head, with `expectedHead` on a moved head, and without it, which
+  keeps the #4952 `ciStarted: true`).
 - Edited `worker/deno/tests/completion_draft_ready_4952_test.ts`: two expected
   `MarkReadyResult` objects gain the new fields. No assertion was removed, and
   `ready`/`draft` are still asserted.
@@ -242,19 +260,17 @@ sequenceDiagram
 - On the head: `deno task test:unit` over the 10 touched files plus
   `draft_pr_self_heal_4952_test.ts`, `auto_merge_sweep_draft_heal_4952_test.ts`,
   `draft_state_run_5966_test.ts`, `draft_continuation_4146_test.ts` and
-  `unattended_holiday_completion_5972_test.ts` passed (120 passed, 0 failed).
-  The review-fix run then passed 94 of 94 over the 8 promotion files.
-  `tests/issue_worker_test.ts` passed 132 of 132, and
-  `deno task check:manifests` passed.
-- Retry pass: the stranded-telemetry tests failed on the previous head (2
-  failed) and passed with the fix. The 4 promotion and self-heal files passed 57
-  of 57.
+  `unattended_holiday_completion_5972_test.ts`: 129 passed, 0 failed on the head
+  after the PR #5997 review fix.
 - `deno fmt --check`, `deno lint` and `deno check` on the edited files passed.
 
 <!-- vibe-quality-gate-skipped reason="./quality.sh timed out twice (900 s and 1700 s bounds) in its full test stage; every stage it printed passed (completeness, semgrep, gitleaks, markdownlint, mermaid); targeted tests, fmt, lint and check passed" -->
 
 ## Not done
 
+- The non-recorded already-ready shortcut (`ciStarted: true` with no
+  `expectedHead`, Issue #4952) is unchanged: it predates this PR and no
+  promotion record routes through it.
 - The full `./quality.sh` did not finish within the run budget (see the skip
   note above).
 - Partial criteria: required-review re-read, WIP-capacity preference, surfacing

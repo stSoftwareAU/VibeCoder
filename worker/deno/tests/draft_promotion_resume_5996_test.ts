@@ -23,7 +23,7 @@ import {
   sweepAutoMerge,
   type SweepAutoMergeOptions,
 } from "../lib/auto_merge_sweep.ts";
-import { AutoMergeResult } from "../lib/pr_auto_merge.ts";
+import { enableAutoMerge } from "../lib/pr_auto_merge.ts";
 import type { PrLiveStateReading } from "../lib/pr_live_state.ts";
 
 const REPO = "stSoftwareAU/VibeCoder";
@@ -61,11 +61,33 @@ function makeStore() {
     commentsThrow: false,
     /** Heads returned by successive `headRefOid,isDraft` views. */
     headViewQueue: [] as string[],
+    /**
+     * `isDraft` answers for successive `headRefOid,isDraft` views. A `false`
+     * is another party marking the draft ready between two reads: the PR
+     * becomes ready but its ready-for-review check run is not registered.
+     */
+    isDraftViewQueue: [] as boolean[],
+    /**
+     * Check-run reads of the head before a `gh pr ready` registers its run:
+     * `0` registers it at once, `Infinity` never registers it.
+     */
+    ciDelayReads: 0,
+    pendingRun: null as { head: string; reads: number } | null,
+    /** What GitHub holds once `gh pr merge --auto` reached it. */
+    autoMerge: [] as {
+      head: string;
+      isDraft: boolean;
+      freshCiRuns: number;
+    }[],
     nextId: 100,
     calls: [] as string[][],
   };
 }
 type Store = ReturnType<typeof makeStore>;
+
+/** Check runs on `head` that are not the draft's skipped ones. */
+const freshRuns = (s: Store, head: string) =>
+  (s.checkRuns[head] ?? []).filter((r) => r.conclusion !== "skipped").length;
 
 function fakeGh(s: Store) {
   return (args: string[]): Promise<string> => {
@@ -78,6 +100,8 @@ function fakeGh(s: Store) {
     if (args[0] === "pr" && args[1] === "view") {
       if (args.includes("headRefOid,isDraft")) {
         const head = s.headViewQueue.shift() ?? s.pr.headRefOid;
+        const queued = s.isDraftViewQueue.shift();
+        if (queued === false) s.pr.isDraft = false;
         return Promise.resolve(
           JSON.stringify({ headRefOid: head, isDraft: s.pr.isDraft }),
         );
@@ -90,9 +114,15 @@ function fakeGh(s: Store) {
     if (args[0] === "pr" && args[1] === "ready") {
       if (s.readyFail !== null) return Promise.reject(new Error(s.readyFail));
       s.pr.isDraft = false;
-      const runs = s.checkRuns[s.pr.headRefOid] ?? [];
-      runs.push({ id: 99, conclusion: null });
-      s.checkRuns[s.pr.headRefOid] = runs;
+      s.pendingRun = { head: s.pr.headRefOid, reads: s.ciDelayReads };
+      return Promise.resolve("");
+    }
+    if (args[0] === "pr" && args[1] === "merge" && args.includes("--auto")) {
+      s.autoMerge.push({
+        head: s.pr.headRefOid,
+        isDraft: s.pr.isDraft,
+        freshCiRuns: freshRuns(s, s.pr.headRefOid),
+      });
       return Promise.resolve("");
     }
     if (args[0] === "api") {
@@ -123,14 +153,18 @@ function fakeGh(s: Store) {
         return Promise.resolve(s.pr.headRefOid);
       }
       const m = /commits\/([0-9a-f]{40})\/check-runs/.exec(joined);
-      if (m) return Promise.resolve(JSON.stringify(s.checkRuns[m[1]!] ?? []));
+      if (m) {
+        const pending = s.pendingRun;
+        if (pending && pending.head === m[1] && --pending.reads < 0) {
+          s.checkRuns[pending.head]!.push({ id: 99, conclusion: null });
+          s.pendingRun = null;
+        }
+        return Promise.resolve(JSON.stringify(s.checkRuns[m[1]!] ?? []));
+      }
     }
     return Promise.reject(new Error(`unexpected gh ${joined}`));
   };
 }
-
-const readyCalls = (s: Store) =>
-  s.calls.filter((c) => c[0] === "pr" && c[1] === "ready");
 
 type Events = Record<string, unknown>[];
 
@@ -193,11 +227,11 @@ Deno.test("#5996 - completed continuation with failed ready converges after rele
   assertEquals(latest(s)?.attempts, 1);
 
   assertEquals(await heal(s, minutes(10), events), false);
-  assertEquals(readyCalls(s).length, 0);
+  assert(s.pr.isDraft);
 
   s.readyFail = null;
   assertEquals(await heal(s, minutes(31), events), true);
-  assertEquals(readyCalls(s).length, 1);
+  assertEquals(s.pr.isDraft, false);
   assertEquals(latest(s)?.status, "promoted");
   assertEquals(events.length, 1);
   assertEquals(events[0]!.result, "ok");
@@ -212,7 +246,7 @@ Deno.test("#5996 - stale head: record for SHA_A, live head SHA_B is not promoted
   const before = s.comments[0]!.body;
   const events: Events = [];
   assertEquals(await heal(s, minutes(31), events), false);
-  assertEquals(readyCalls(s).length, 0);
+  assert(s.pr.isDraft);
   assertEquals(s.comments[0]!.body, before);
   // The stranded draft is surfaced in telemetry with age, cause and next action.
   assertEquals(events.length, 1);
@@ -231,7 +265,7 @@ Deno.test("#5996 - race: head moves between the sweep read and the ready call", 
   const before = s.comments[0]!.body;
   const events: Events = [];
   assertEquals(await heal(s, minutes(31), events), false);
-  assertEquals(readyCalls(s).length, 0);
+  assert(s.pr.isDraft);
   assertEquals(s.comments[0]!.body, before);
   assertEquals(latest(s)?.attempts, 1);
   assertEquals(events, []);
@@ -243,7 +277,7 @@ Deno.test("#5996 - failed retry counts attempts, emits telemetry and exhausts af
   s.readyFail = RATE_LIMIT;
   const events: Events = [];
   assertEquals(await heal(s, minutes(31), events), false);
-  assertEquals(readyCalls(s).length, 1);
+  assert(s.pr.isDraft);
   assertEquals(latest(s)?.attempts, 2);
   assertEquals(latest(s)?.cause, "rate-limit");
   assertEquals(events.length, 1);
@@ -257,11 +291,9 @@ Deno.test("#5996 - failed retry counts attempts, emits telemetry and exhausts af
   }
   assertEquals(latest(s)?.attempts, 6);
   assertEquals(latest(s)?.status, "exhausted");
-  const calls = readyCalls(s).length;
-  assertEquals(calls, 5);
   const emitted = events.length;
   assertEquals(await heal(s, minutes(31 + 10 * 600), events), false);
-  assertEquals(readyCalls(s).length, calls);
+  assert(s.pr.isDraft);
   // An exhausted draft is not silent: the pass reports it as stranded.
   assertEquals(events.length, emitted + 1);
   assertStringIncludes(String(events.at(-1)!.reason), "exhausted");
@@ -275,7 +307,7 @@ Deno.test("#5996 - intentional hold with no record is never readied or commented
   const s = makeStore();
   s.pr.headRefName = "issue-7464-security-rollout";
   assertEquals(await heal(s, minutes(31), []), false);
-  assertEquals(readyCalls(s).length, 0);
+  assert(s.pr.isDraft);
   assertEquals(s.comments, []);
 });
 
@@ -283,7 +315,7 @@ Deno.test("#5996 - a record by a non-fleet author is untrusted", async () => {
   const s = makeStore();
   seedRecord(s, {}, "someone-else");
   assertEquals(await heal(s, minutes(31), []), false);
-  assertEquals(readyCalls(s).length, 0);
+  assert(s.pr.isDraft);
 });
 
 Deno.test("#5996 - a live claim on the issue blocks a due record", async () => {
@@ -291,7 +323,7 @@ Deno.test("#5996 - a live claim on the issue blocks a due record", async () => {
   seedRecord(s);
   s.issue.assignees = [{ login: "VibeCoderST" }];
   assertEquals(await heal(s, minutes(31), []), false);
-  assertEquals(readyCalls(s).length, 0);
+  assert(s.pr.isDraft);
 });
 
 Deno.test("#5996 - an unreadable comments read stays held", async () => {
@@ -300,14 +332,17 @@ Deno.test("#5996 - an unreadable comments read stays held", async () => {
   s.commentsThrow = true;
   const logs: string[] = [];
   assertEquals(await heal(s, minutes(31), [], logs), false);
-  assertEquals(readyCalls(s).length, 0);
+  assert(s.pr.isDraft);
   assert(logs.some((l) => l.includes("#5996")));
 });
 
-/** Drive sweepAutoMerge with the real hook over the fake store. */
+/**
+ * Drive sweepAutoMerge with the real hook and the production `enableAutoMerge`
+ * over the fake store. The store records what GitHub held when the
+ * `gh pr merge --auto` request reached it.
+ */
 async function sweepOver(s: Store) {
   resetAnnouncedDraftsForTest();
-  const armed: { draft: boolean; ciRuns: number }[] = [];
   const gh = fakeGh(s);
   const options: SweepAutoMergeOptions = {
     repos: [REPO],
@@ -315,7 +350,12 @@ async function sweepOver(s: Store) {
     fleetAuthors: FLEET,
     listOpenPrs: () =>
       Promise.resolve([
-        { number: PR, headRefName: s.pr.headRefName, isDraft: s.pr.isDraft },
+        {
+          number: PR,
+          headRefName: s.pr.headRefName,
+          baseRefName: "main",
+          isDraft: s.pr.isDraft,
+        },
       ]),
     prLiveState: () =>
       Promise.resolve(
@@ -325,18 +365,18 @@ async function sweepOver(s: Store) {
     isMergeQueueBase: () => Promise.resolve(false),
     checkBaseIntegrity: () =>
       Promise.resolve({ action: "proceed" as const, disarmed: false }),
-    attemptMerge: () => {
-      armed.push({
-        draft: s.pr.isDraft,
-        ciRuns: (s.checkRuns[s.pr.headRefOid] ?? []).filter((r) =>
-          r.conclusion !== "skipped"
-        ).length,
-      });
-      return Promise.resolve({
-        result: AutoMergeResult.MergedDirectly,
-        message: "merged",
-      });
-    },
+    attemptMerge: (repo, pr) =>
+      enableAutoMerge({
+        repo,
+        prNumber: pr.number,
+        headRefName: pr.headRefName,
+        baseRefName: "main",
+        fleetAuthors: FLEET,
+        ghCommandFn: gh,
+        isBaseProtectedFn: () => Promise.resolve(true),
+        log: () => {},
+        maxRetries: 0,
+      }),
     readyOrphanedDraft: (repo, pr) =>
       readyOrphanedDraftPr({
         repo,
@@ -355,20 +395,62 @@ async function sweepOver(s: Store) {
   };
   const result = await sweepAutoMerge(options);
   assert(result.ok);
-  return armed;
 }
 
 Deno.test("#5996 - sweep arms a recorded draft only after it was readied and CI started", async () => {
   const s = makeStore();
   seedRecord(s);
-  assertEquals(await sweepOver(s), [{ draft: false, ciRuns: 1 }]);
-  assertEquals(readyCalls(s).length, 1);
+  await sweepOver(s);
+  assertEquals(s.autoMerge, [{ head: SHA_A, isDraft: false, freshCiRuns: 1 }]);
+  assertEquals(latest(s)?.status, "promoted");
+});
+
+Deno.test("#5996 - sweep arms once delayed ready-for-review CI registers", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.ciDelayReads = 3;
+  await sweepOver(s);
+  assertEquals(s.autoMerge, [{ head: SHA_A, isDraft: false, freshCiRuns: 1 }]);
+});
+
+Deno.test("#5996 - sweep does not arm a readied draft whose CI never registers", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.ciDelayReads = Infinity;
+  await sweepOver(s);
+  assertEquals(s.pr.isDraft, false);
+  assertEquals(s.autoMerge, []);
 });
 
 Deno.test("#5996 - sweep does not arm a recorded draft whose record head is stale", async () => {
   const s = makeStore();
   seedRecord(s);
   s.pr.headRefOid = SHA_B;
-  assertEquals(await sweepOver(s), []);
-  assertEquals(readyCalls(s).length, 0);
+  await sweepOver(s);
+  assert(s.pr.isDraft);
+  assertEquals(s.autoMerge, []);
+});
+
+Deno.test("#5996 - sweep does not arm a draft another party readies between the reads, before its CI registers", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.isDraftViewQueue = [false];
+  s.ciDelayReads = Infinity;
+  await sweepOver(s);
+  // Only the draft's skipped checks exist, so there is no CI to wait on.
+  assertEquals(freshRuns(s, SHA_A), 0);
+  assertEquals(s.autoMerge, []);
+  assertEquals(latest(s)?.attempts, 1);
+});
+
+Deno.test("#5996 - sweep does not arm a draft readied between the reads while its head moved", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.isDraftViewQueue = [false];
+  s.headViewQueue = [SHA_B];
+  s.ciDelayReads = Infinity;
+  const before = s.comments[0]!.body;
+  await sweepOver(s);
+  assertEquals(s.autoMerge, []);
+  assertEquals(s.comments[0]!.body, before);
 });
