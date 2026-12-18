@@ -324,10 +324,9 @@ export async function readyOrphanedDraftPr(
         !Array.isArray(review.labels)
       ) {
         log(
-          `PR #${prNumber}'s review decision is unreadable: the ` +
-            "reviewDecision or labels field is missing or malformed, so its " +
-            "held " +
-            "draft stays a draft (Issue #5996)",
+          `PR #${prNumber}'s review decision is unreadable: the reviewDecision ` +
+            "or labels field is missing or malformed, so its held draft " +
+            "stays a draft (Issue #5996)",
         );
         await emitEvent({
           ...promotionTelemetry(record, now(), unreadableNextAction),

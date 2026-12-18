@@ -14,13 +14,18 @@ skipped silently:
   names the review. A failed read, or a response without the field, fails closed
   and emits the same event with an "unreadable" reason. `APPROVED`,
   `REVIEW_REQUIRED` and `""` proceed as before.
+- **Live explicit hold re-read.** The same read also returns the PR's live
+  labels (`--json reviewDecision,labels`). A `needs-human` label (any case)
+  keeps the draft held, counts no attempt and emits a `ready_retry` event whose
+  next action is for a person to remove the label. The sweep's listing may
+  predate the label, so it is re-read at decision time. A response without a
+  `labels` array fails closed as unreadable.
 - **Held drafts are reported.** A marker body with no promotion record stays
   held. Each pass now logs it as held, with its `Part of #N` (when the body has
   one), why it is held, and its resume condition. The log does not assume the
   work is unfinished, since the hold may be an intentional rollout.
 
-Still partial: an explicit hold other than `needs-human`, a bound on the
-unreadable-review hold, a held draft's own blockers, the WIP-capacity
+Still partial: a bound on the unreadable-review and `needs-human` holds, a held draft's own blockers, the WIP-capacity
 preference, and a test that the required checks stay mandatory. Part of #5996.
 
 ## Spec
@@ -70,6 +75,7 @@ flowchart TD
     C -- yes --> D{Issue open and unclaimed?}
     D -- no --> X[Stay held]
     D -- yes --> E{reviewDecision}
+    E -- live needs-human label --> N[Stay held; ready_retry event, no attempt]
     E -- CHANGES_REQUESTED --> R[Stay held; ready_retry event, no attempt]
     E -- unreadable --> U[Stay held; ready_retry event]
     E -- APPROVED / REVIEW_REQUIRED / empty --> F[gh pr ready with expectedHead, wait for CI, arm]
@@ -114,10 +120,12 @@ flowchart TD
   diagnostics, not indefinite silent WIP occupation. — evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - changes requested keeps a due record held and counts no attempt`,
   `...::#5996 - an unreadable or key-less review decision stays a draft, is logged and reported`,
-  `...::#5996 - a live claim or closed issue returns before any review read, even with changes requested`
-  — reviewer: partial — reason: the required review is now re-read. The explicit
-  hold is still only the sweep's `needs-human` skip, with no #5996 test, and an
-  unreadable-review hold emits an event each pass but is not bounded
+  `...::#5996 - a live claim or closed issue returns before any review read, even with changes requested`,
+  `...::#5996 - a live needs-human label holds a due record and counts no attempt`,
+  `...::#5996 - a review read without a labels array stays a draft` — reviewer:
+  partial — reason: the required review and the live `needs-human` hold are now
+  re-read at decision time. An unreadable-review or `needs-human` hold emits an
+  event each pass but is not bounded by any attempt count
 - **partial** — When an increment is independently reviewable but original
   acceptance is incomplete, preserve `Part of #N` and remaining scope; never
   invent completion or approval. If truly unfinished, resume its implementation.
@@ -126,10 +134,10 @@ flowchart TD
   evidence:
   `worker/deno/tests/draft_promotion_resume_5996_test.ts::#5996 - intentional hold with no record is never readied or commented on`,
   `...::#5996 - a marker hold with no Part of line is reported without one and stays a draft`
-  — reviewer: partial — reason: holds stay held and are now logged with
-  `Part of #N` and a resume condition. The log no longer invents a blocker
-  (fixed after review), but a rollout draft's real blocker is not recorded
-  anywhere the worker can read
+  — reviewer: partial — reason: unchanged in the latest commit. Holds stay held
+  and are logged with `Part of #N` and a resume condition, but a rollout draft's
+  real blocker is not recorded anywhere the worker can read, and nothing resumes
+  a truly unfinished implementation
 - **met** — Verify the ready-for-review event and fresh CI on the actual head,
   then use existing arming mechanism only when eligible. No force merge, no
   bypass of reviews/CI/owner bootstrap gates, no weakening credential isolation.
@@ -142,7 +150,8 @@ flowchart TD
   work when WIP capacity is full. — evidence: `promotionTelemetry` events from
   `worker/deno/lib/draft_pr_self_heal.ts` — reviewer: partial — reason:
   stranded, changes-requested and unreadable-review drafts emit
-  `draft_promotion` events with age, reason and next action. These go to the
+  `draft_promotion` events with age, reason and next action, and so does the new
+  `needs-human` hold. These go to the
   self-heal events log, not completion telemetry. A held draft with no record is
   logged with no age. Work selection does not yet prefer stranded drafts when
   WIP capacity is full
@@ -183,12 +192,16 @@ flowchart TD
 - **violation** — the PR summary still described the earlier increment —
   evidence: `docs/archive/pr-summaries/pr-summary-5996.md` — reason: fixed in
   this diff (rewritten for this head)
+- **violation** — a log string was split mid-phrase across three literals —
+  evidence: `worker/deno/lib/draft_pr_self_heal.ts` — reason: fixed in this
+  diff
 - **clean** — fail-closed missing-key handling tested as a rejection, refusal
   tests with allowed controls, red-on-base for the new tests, log levels, reuse
   of `extractPartOfIssueNumbers`, no persisted-shape change, no test-only
   production member, Australian English. Review-enforced rules checked: "Check
   where you insert", documentation-drift tests (not applicable). The fixes after
-  this review were not re-reviewed.
+  this review were not re-reviewed. The latest commit (live `needs-human` hold)
+  was reviewed only by the Spec reviewer, not the Standards reviewer.
 
 ## Test Plan
 
@@ -203,19 +216,23 @@ flowchart TD
     - an unreadable or key-less decision holds, logs `HTTP 502` and reports an
       event;
     - a live claim or a closed issue returns before any review read;
-    - a marker hold with no `Part of` line logs none and stays a draft.
+    - a marker hold with no `Part of` line logs none and stays a draft;
+    - a live `needs-human` label (either case) holds a due record with no
+      attempt, with an allowed control that converges once it is removed;
+    - a review read without a `labels` array stays a draft.
   - The existing intentional-hold test keeps every assertion and adds the held
     log line (`held`, `Part of #8409`, `resume condition`). No assertion was
     removed.
 - Red before the fix: the changes-requested, unreadable-decision and held-log
   tests failed against the unfixed `draft_pr_self_heal.ts` (3 of 18 failed),
-  then passed.
+  then passed. The `needs-human` test also failed against the previous head's
+  `draft_pr_self_heal.ts`, then passed.
 - On the head:
   - `deno task test:unit tests/draft_promotion_resume_5996_test.ts
     tests/draft_pr_self_heal_4952_test.ts
     tests/auto_merge_sweep_draft_heal_4952_test.ts
     tests/auto_merge_ensure_draft_heal_wiring_4952_test.ts`:
-    50 passed, 0 failed.
+    52 passed, 0 failed (latest head).
   - `./quality.sh < /dev/null` on 48f83d067:
     `Result: PASSED (with skipped
     checks)`. Config integration was skipped
@@ -224,15 +241,16 @@ flowchart TD
 
 ## Not done
 
-- The explicit hold is still only the `needs-human` skip, and no #5996 test
-  covers it.
-- An unreadable-review hold is reported on every pass, but it is not bounded.
+- The unreadable-review and `needs-human` holds are reported on every pass, but
+  neither is bounded.
 - A rollout draft's own blocker is not recorded anywhere the worker can read.
 - Work selection does not prefer stranded drafts when WIP capacity is full. The
   `Auto-Merge` step runs every cycle before issue work
   (`worker/deno/lib/run_core.ts`, priority 1.65), but this was not verified
   against a full-WIP cycle.
 - No new test asserts that the required checks stay mandatory.
-- The review fixes were not re-reviewed by the two reviewers.
+- The review fixes were not re-reviewed by the two reviewers. The
+  `needs-human` commit was not reviewed by the Standards reviewer, and
+  `./quality.sh` was not re-run on it here (the worker re-runs the gate).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
