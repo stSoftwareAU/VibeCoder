@@ -507,7 +507,10 @@ Deno.test("#5996 - a live claim or closed issue returns before any review read, 
     assert(s.pr.isDraft);
     assertEquals(events, []);
     assertEquals(logs.filter((l) => l.includes("review")), []);
-    assertEquals(s.calls.some((c) => c.includes("reviewDecision")), false);
+    assertEquals(
+      s.calls.some((c) => c.some((a) => a.includes("reviewDecision"))),
+      false,
+    );
   }
 });
 
