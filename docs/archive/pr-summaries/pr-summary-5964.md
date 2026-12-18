@@ -134,4 +134,11 @@ flowchart TD
   - The change added no false positives and removed no findings.
 - Full gate: see the `./quality.sh` line below.
 
-`./quality.sh`: not yet run on this head.
+`./quality.sh` (run on `de8314bc`, which differs from the head only in this
+summary file): passed. The deno tests, lint, type check and fmt passed, as did
+semgrep, gitleaks and markdownlint. Two stages were skipped. Config
+integration was skipped because this host has no `.config.json`. Checkov was
+skipped because no `checkov` binary or image is present; the CI checkov job
+still runs it. An earlier attempt was stopped at my 900-second `timeout`
+while the unit-suite stage was still running; every stage before it had
+passed.
