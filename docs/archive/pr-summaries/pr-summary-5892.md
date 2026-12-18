@@ -102,6 +102,8 @@ Issue numbers cited as provenance:
   - The 5892 tests and the closer tests (every file naming `closeIssuesForMergedPrs` or `ensureIssueClosedIfPrMerged`): 939 + 100 passed, 0 failed.
   - Prompt and doc tests (the coding-guidelines twin, layer and rule-conflict tests, and every test reading the edited prompts or docs): 513 passed, 0 failed.
   - `markdownlint-cli2`: 0 issues. `deno lint`, `deno fmt --check` and `deno check` on the changed files: clean.
+- Full `./quality.sh < /dev/null` on the final code head: exit 0, `Result: PASSED (with skipped checks)`. Config integration and checkov were skipped because this host has no `.config.json` and no checkov; the CI checkov job still runs.
+- `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
 
 Related rules checked:
 
