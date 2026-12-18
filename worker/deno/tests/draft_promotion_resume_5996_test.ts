@@ -469,6 +469,18 @@ Deno.test("#5996 - an unreadable or key-less review decision stays a draft, is l
   assertStringIncludes(throwLine, "HTTP 502");
   assertEquals(throwEvents.length, 1);
   assertEquals(throwEvents[0]!.reason, unreadableReason);
+  // Issue #5996: the unreadable read counts a bounded failed attempt.
+  assertEquals(latest(thrown)?.attempts, 2);
+  assertEquals(latest(thrown)?.status, "pending");
+  assertEquals(latest(thrown)?.nextAfter, "2026-12-17T01:31:00.000Z");
+  const throwBody = thrown.comments.at(-1)!.body;
+  assertStringIncludes(throwBody, "review-decision read");
+  assertStringIncludes(throwBody, "HTTP 502");
+  assert(!throwBody.includes("`gh pr ready` failed"));
+  assertStringIncludes(
+    String((throwEvents[0]!.details as Record<string, unknown>).nextAction),
+    "sweep retries after",
+  );
 
   const keyless = makeStore();
   seedRecord(keyless);
@@ -485,6 +497,46 @@ Deno.test("#5996 - an unreadable or key-less review decision stays a draft, is l
   assert(keylessLogs.some((l) => l.includes("reviewDecision")));
   assertEquals(keylessEvents.length, 1);
   assertEquals(keylessEvents[0]!.reason, unreadableReason);
+  assertEquals(latest(keyless)?.attempts, 2);
+});
+
+Deno.test("#5996 - an unreadable review read is bounded by the attempt limit", async () => {
+  const s = makeStore();
+  seedRecord(s, { attempts: 5 });
+  s.reviewReadError = "HTTP 502";
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  assertEquals(latest(s)?.status, "exhausted");
+  assertEquals(latest(s)?.attempts, 6);
+  assertStringIncludes(
+    String((events.at(-1)!.details as Record<string, unknown>).nextAction),
+    "sweep stopped",
+  );
+  // The bound, not the error, stops the next pass.
+  s.reviewReadError = null;
+  assertEquals(await heal(s, minutes(31 + 24 * 60), events), false);
+  assert(s.pr.isDraft);
+  assertEquals(readied(s), false);
+  assertEquals(
+    s.calls.filter((c) => c.includes("reviewDecision,labels")).length,
+    1,
+  );
+});
+
+Deno.test("#5996 - a review read that recovers after an unreadable attempt converges", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.reviewReadError = "HTTP 502";
+  assertEquals(await heal(s, minutes(31), []), false);
+  s.reviewReadError = null;
+  const reads = () =>
+    s.calls.filter((c) => c.includes("reviewDecision,labels")).length;
+  const before = reads();
+  assertEquals(await heal(s, minutes(31), []), false);
+  assertEquals(reads(), before);
+  assertEquals(await heal(s, minutes(92), []), true);
+  assertEquals(s.pr.isDraft, false);
+  assertEquals(latest(s)?.status, "promoted");
 });
 
 Deno.test("#5996 - a live claim or closed issue returns before any review read, even with changes requested", async () => {

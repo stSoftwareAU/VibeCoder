@@ -957,30 +957,37 @@ Two changes close that window:
   and logs a `draft_promotion` / `ready_retry` event whose next action is for a
   person to remove the label; this re-reads the explicit hold at decision time,
   since the sweep's listing may predate the label. `CHANGES_REQUESTED` keeps the
-  draft held, counts no attempt and leaves the record unchanged. It logs a
-  `draft_promotion` / `ready_retry` event whose reason says the review requests
-  changes and whose next action is to address them. An unreadable decision (a
-  failed read, or a response without the field or without a `labels` array) also
-  keeps the draft held and logs the same event, with a reason saying the review
-  decision is unreadable; the sweep re-reads it on its next pass. `APPROVED`,
-  `REVIEW_REQUIRED` or an empty decision proceeds: GitHub still enforces review
-  and required checks at merge, since arming uses the normal `--auto` path with
-  no bypass. The sweep then marks the PR ready with a stale-head guard (if the
-  head moved, nothing changes and no attempt counts), waits for ready-for-review
-  CI to start on that head (Issue #4160) and arms through the normal path only
-  then. Success sets the record to `promoted`; a failure updates attempts, cause
-  and `next-after`. A draft with no record (a timed-out, unfinished continuation
-  or an intentionally held rollout draft) stays held, and the `needs-human` skip
-  still applies first. Each pass logs it as held, naming its `Part of #N` (when
-  the body has one), stating that its body opens with the draft-continuation
-  marker and has no fleet-authored promotion record, and its resume condition: a
-  completion run of its issue records a ready promotion for its head. Each
-  attempt logs a `draft_promotion` / `ready_retry` event to
-  `logs/self-heal.jsonl` (reported by `self-heal-summary`). A stranded
-  stale-head or exhausted record logs the same event on every pass, and a
-  waiting record logs its age, cause and next action. Marking ready never
-  approves or merges, review and required checks are unchanged, and a stale
-  draft-state CI run is never re-run (Issues #4160, #5966).
+  draft held, counts no attempt and leaves the record unchanged, because a
+  person resolves it; it logs a `draft_promotion` / `ready_retry` event on every
+  pass, whose reason says the review requests changes and whose next action is
+  to address them. An unreadable decision (a failed read, or a response without
+  a string `reviewDecision` or without a `labels` array) also keeps the draft
+  held, but counts as a failed ready attempt through the same failure path: the
+  attempts go up, `next-after` backs off (30 minutes doubling, capped at 6
+  hours), the cause is classified from the read's error, and after 6 attempts
+  the record becomes `exhausted` and the sweep stops (the next completion run
+  retries). The record comment names the failed step as "the review-decision
+  read before `gh pr ready`". The event keeps its reason (the review decision is
+  unreadable) and its next action is the retry time, or that the sweep stopped.
+  `APPROVED`, `REVIEW_REQUIRED` or an empty decision proceeds: GitHub still
+  enforces review and required checks at merge, since arming uses the normal
+  `--auto` path with no bypass. The sweep then marks the PR ready with a
+  stale-head guard (if the head moved, nothing changes and no attempt counts),
+  waits for ready-for-review CI to start on that head (Issue #4160) and arms
+  through the normal path only then. Success sets the record to `promoted`; a
+  failure updates attempts, cause and `next-after`. A draft with no record (a
+  timed-out, unfinished continuation or an intentionally held rollout draft)
+  stays held, and the `needs-human` skip still applies first. Each pass logs it
+  as held, naming its `Part of #N` (when the body has one), stating that its
+  body opens with the draft-continuation marker and has no fleet-authored
+  promotion record, and its resume condition: a completion run of its issue
+  records a ready promotion for its head. Each attempt logs a `draft_promotion`
+  / `ready_retry` event to `logs/self-heal.jsonl` (reported by
+  `self-heal-summary`). A stranded stale-head or exhausted record logs the same
+  event on every pass, and a waiting record logs its age, cause and next action.
+  Marking ready never approves or merges, review and required checks are
+  unchanged, and a stale draft-state CI run is never re-run (Issues #4160,
+  #5966).
 
 ```mermaid
 sequenceDiagram

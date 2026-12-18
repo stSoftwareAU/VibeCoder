@@ -33,7 +33,9 @@
  *   head, the backoff time has passed, the attempts are below the bound, and
  *   the PR's review decision does not request changes and it carries no live
  *   `needs-human` label (Issue #5996; a read that fails or lacks the
- *   `reviewDecision` or `labels` field stays held).
+ *   `reviewDecision` or `labels` field stays held and counts a failed,
+ *   bounded attempt, so a permanently unreadable review cannot hold the draft
+ *   forever; changes-requested and needs-human count none).
  *   A marker body with no record stays held, so an intentional hold (e.g. a
  *   security rollout draft) is never published. `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
@@ -70,6 +72,19 @@ import {
   emitSelfHealEventAuto,
   type SelfHealEvent,
 } from "./self_heal_events.ts";
+
+/** Names the failed step in the record when the review read is unreadable. */
+const REVIEW_READ_STEP = "the review-decision read before `gh pr ready`";
+
+/** Next-action text for a freshly recorded failed attempt. */
+function failedAttemptNextAction(
+  record: PromotionRecord,
+  issueNumber: number,
+): string {
+  return record.status === "exhausted"
+    ? `sweep stopped; next completion run of #${issueNumber} retries`
+    : `sweep retries after ${record.nextAfter}`;
+}
 
 /** Arguments for {@link readyOrphanedDraftPr}. */
 export interface ReadyOrphanedDraftArgs {
@@ -111,9 +126,12 @@ function ageHours(since: string, now: Date): string {
  *
  * A held draft with a promotion record (Issue #5996) is readied only after its
  * review decision is re-read: `CHANGES_REQUESTED` keeps it a draft and counts
- * no attempt, and a read that fails or has no string `reviewDecision` fails
- * closed. `APPROVED`, `REVIEW_REQUIRED` and `""` proceed, because GitHub still
- * enforces review and required checks at merge.
+ * no attempt (as does a live `needs-human` label, which a person resolves).
+ * A read that fails, or has no string `reviewDecision` or no `labels` array,
+ * fails closed and counts a failed attempt (backoff and the attempt bound
+ * apply), so it cannot hold the draft forever. `APPROVED`, `REVIEW_REQUIRED`
+ * and `""` proceed, because GitHub still enforces review and required checks at
+ * merge.
  */
 export async function readyOrphanedDraftPr(
   args: ReadyOrphanedDraftArgs,
@@ -294,6 +312,45 @@ export async function readyOrphanedDraftPr(
       // draft stays held.
       const unreadableNextAction =
         "the sweep re-reads the review decision on its next pass";
+      // Issue #5996: an unreadable review counts a bounded failed attempt.
+      const recordUnreadable = async (
+        cause: string,
+        errorText: string,
+      ): Promise<void> => {
+        const rec = await recordFailedPromotion({
+          repo,
+          prNumber,
+          head: record.head,
+          errorText,
+          issueNumber,
+          gh,
+          fleetAuthors,
+          now: now(),
+          failedStep: REVIEW_READ_STEP,
+        });
+        const reason =
+          `PR #${prNumber} ready promotion held: review decision unreadable`;
+        if (rec.ok) {
+          const nextAction = failedAttemptNextAction(rec.record, issueNumber);
+          await emitEvent({
+            ...promotionTelemetry(rec.record, now(), nextAction),
+            reason,
+          });
+          log(
+            `recorded draft PR #${prNumber} review read failure (${cause}, ` +
+              `attempt ${rec.record.attempts}); ${nextAction} (Issue #5996)`,
+          );
+        } else {
+          log(
+            `could not record the unreadable review read for PR #${prNumber} ` +
+              `(Issue #5996): ${rec.error}`,
+          );
+          await emitEvent({
+            ...promotionTelemetry(record, now(), unreadableNextAction),
+            reason,
+          });
+        }
+      };
       let review: { reviewDecision?: unknown; labels?: unknown };
       try {
         review = JSON.parse(
@@ -312,11 +369,7 @@ export async function readyOrphanedDraftPr(
           `could not read PR #${prNumber}'s review decision, so its held ` +
             `draft stays a draft (Issue #5996): ${errText(err)}`,
         );
-        await emitEvent({
-          ...promotionTelemetry(record, now(), unreadableNextAction),
-          reason:
-            `PR #${prNumber} ready promotion held: review decision unreadable`,
-        });
+        await recordUnreadable("read failed", errText(err));
         return false;
       }
       if (
@@ -328,11 +381,10 @@ export async function readyOrphanedDraftPr(
             "or labels field is missing or malformed, so its held draft " +
             "stays a draft (Issue #5996)",
         );
-        await emitEvent({
-          ...promotionTelemetry(record, now(), unreadableNextAction),
-          reason:
-            `PR #${prNumber} ready promotion held: review decision unreadable`,
-        });
+        await recordUnreadable(
+          "malformed response",
+          "review decision response has no reviewDecision string or labels array",
+        );
         return false;
       }
       // Issue #5996: re-read the explicit hold at decision time. The sweep's
@@ -478,9 +530,7 @@ async function finishRecordedPromotion(c: {
       now: now(),
     });
     if (rec.ok) {
-      const nextAction = rec.record.status === "exhausted"
-        ? `sweep stopped; next completion run of #${issueNumber} retries`
-        : `sweep retries after ${rec.record.nextAfter}`;
+      const nextAction = failedAttemptNextAction(rec.record, issueNumber);
       await emitEvent(promotionTelemetry(rec.record, now(), nextAction));
       log(
         `recorded draft PR #${prNumber} was not marked ready ` +

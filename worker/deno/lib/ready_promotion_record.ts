@@ -108,12 +108,16 @@ export function nextRetryAfter(attempts: number, now: Date): string {
 /**
  * Builds the comment body: the marker as the first line, then prose.
  * Only worker-generated values go in the marker; `causeLine` appears only in
- * prose inside a code span.
+ * prose inside a code span. The optional `failedStep` (Issue #5996) is a
+ * worker-written constant naming the step that failed when it was not
+ * `gh pr ready` itself; it appears only in prose, never in the marker, and
+ * when omitted the output is unchanged.
  */
 export function buildPromotionRecordBody(
   record: PromotionRecord,
   causeLine: string,
   issueNumber: number | null,
+  failedStep?: string,
 ): string {
   const marker =
     `${READY_PROMOTION_MARKER_PREFIX}pr="${record.prNumber}" head="${record.head}" ` +
@@ -150,7 +154,9 @@ export function buildPromotionRecordBody(
         "The PR body (with its `Part of #N` / `Closes #N`) is left unchanged.",
       ]
       : [
-        `Completion finished on head \`${record.head}\` but \`gh pr ready\` failed (${record.cause}): \`${causeLine}\``,
+        failedStep === undefined
+          ? `Completion finished on head \`${record.head}\` but \`gh pr ready\` failed (${record.cause}): \`${causeLine}\``
+          : `Completion finished on head \`${record.head}\`, but the last ready attempt failed at ${failedStep} (${record.cause}): \`${causeLine}\``,
         "",
         "The PR is still a draft, so its substantive CI has not run and auto-merge is not armed. " +
         "The issue is not claimed complete by this comment, and the PR body (with its `Part of #N` / `Closes #N`) is left unchanged.",
@@ -290,7 +296,9 @@ export async function readLatestPromotionRecord(args: {
 }
 
 /**
- * Records a failed `gh pr ready`: creates the record or bumps its attempts.
+ * Records a failed ready attempt: creates the record or bumps its attempts.
+ * `failedStep` (Issue #5996, worker-written, optional) names a step other than
+ * `gh pr ready` that failed, so the comment never misreports the cause.
  * REST only; never throws.
  */
 export async function recordFailedPromotion(args: {
@@ -302,6 +310,7 @@ export async function recordFailedPromotion(args: {
   gh: Gh;
   fleetAuthors: readonly string[];
   now: Date;
+  failedStep?: string;
 }): Promise<
   { ok: true; record: PromotionRecord } | { ok: false; error: string }
 > {
@@ -341,7 +350,12 @@ export async function recordFailedPromotion(args: {
       nextAfter: nextRetryAfter(attempts, args.now),
       cause,
     };
-    const body = buildPromotionRecordBody(record, causeLine, args.issueNumber);
+    const body = buildPromotionRecordBody(
+      record,
+      causeLine,
+      args.issueNumber,
+      args.failedStep,
+    );
     if (continuing) {
       await args.gh([
         "api",
