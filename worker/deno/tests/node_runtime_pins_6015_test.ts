@@ -179,6 +179,17 @@ Deno.test("node-runtime-pins - flags a setup-node step with no with block", () =
   assertStringIncludes(t, "no `node-version` is set");
 });
 
+Deno.test("scanNodeRuntimePins - odd YAML shapes are reported, not dropped", () => {
+  const listWith = text(
+    workflow(setupNode("        with:\n          - node-version: 24.24.0\n")),
+  );
+  assertStringIncludes(listWith, "no `node-version` is set");
+  const listVersion = text(
+    workflow(setupNode("        with:\n          node-version: [24.24.0]\n")),
+  );
+  assertStringIncludes(listVersion, "is not a string and is unverifiable");
+});
+
 Deno.test("node-runtime-pins - flags a composite action", () => {
   const rawText = `name: Setup
 runs:

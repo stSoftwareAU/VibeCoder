@@ -22,8 +22,9 @@
  * The scan reports only. Per the per-repo isolation rule (Issue #3239) the
  * YAML fix rides a normal per-repo worker PR.
  *
- * Pure aside from reading the already-parsed {@link WorkflowFile}. Never
- * throws on malformed input.
+ * Pure aside from reading the already-parsed {@link WorkflowFile}. Malformed
+ * input is handled by the `isRecord` guards (an unparseable file that mentions
+ * `setup-node` is reported as unverifiable); nothing is caught.
  *
  * Australian English throughout (behaviour, organisation, authorised).
  */
@@ -256,42 +257,38 @@ export function scanNodeRuntimePins(
     !isFindingSuppressed(file, line, id);
 
   for (const file of files) {
-    try {
-      const slugged = workflowIdSlug(file.path);
-      if (!isRecord(file.parsed)) {
-        if (!/setup-node/i.test(file.rawText)) continue;
-        const id = `BP-NODE-RUNTIME-${slugged}-UNPARSEABLE`;
-        const line = setupNodeLines(file.rawText)[0] ?? 1;
-        if (!keep(file, id, line)) continue;
-        findings.push(buildFinding(
-          file,
-          id,
-          line,
-          "this file",
-          ["the YAML did not parse, so its `setup-node` step is unverifiable"],
-        ));
-        continue;
-      }
-      const lineNumbers = setupNodeLines(file.rawText);
-      collectSteps(file.parsed, file.kind).forEach((site, i) => {
-        const problems = problemsForStep(site.step, site.job);
-        if (problems.length === 0) return;
-        const id = `BP-NODE-RUNTIME-${slugged}-${
-          slug(site.jobName)
-        }-${site.index}`;
-        const line = lineNumbers[i] ?? 1;
-        if (!keep(file, id, line)) return;
-        findings.push(buildFinding(
-          file,
-          id,
-          line,
-          `job \`${site.jobName}\` step ${site.index}`,
-          problems,
-        ));
-      });
-    } catch {
-      // Never throw on malformed input.
+    const slugged = workflowIdSlug(file.path);
+    if (!isRecord(file.parsed)) {
+      if (!/setup-node/i.test(file.rawText)) continue;
+      const id = `BP-NODE-RUNTIME-${slugged}-UNPARSEABLE`;
+      const line = setupNodeLines(file.rawText)[0] ?? 1;
+      if (!keep(file, id, line)) continue;
+      findings.push(buildFinding(
+        file,
+        id,
+        line,
+        "this file",
+        ["the YAML did not parse, so its `setup-node` step is unverifiable"],
+      ));
+      continue;
     }
+    const lineNumbers = setupNodeLines(file.rawText);
+    collectSteps(file.parsed, file.kind).forEach((site, i) => {
+      const problems = problemsForStep(site.step, site.job);
+      if (problems.length === 0) return;
+      const id = `BP-NODE-RUNTIME-${slugged}-${
+        slug(site.jobName)
+      }-${site.index}`;
+      const line = lineNumbers[i] ?? 1;
+      if (!keep(file, id, line)) return;
+      findings.push(buildFinding(
+        file,
+        id,
+        line,
+        `job \`${site.jobName}\` step ${site.index}`,
+        problems,
+      ));
+    });
   }
 
   findings.sort((a, b) => a.findingId.localeCompare(b.findingId));

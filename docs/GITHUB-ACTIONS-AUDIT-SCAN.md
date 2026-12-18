@@ -505,6 +505,18 @@ Claude:
   `semgrep ci --config`, which `semgrep ci` rejects as fatal. Reported by
   [`semgrep_token_drift_scanner.ts`](../worker/deno/lib/semgrep_token_drift_scanner.ts);
   no network.
+- `BP-NODE-RUNTIME-<workflow-basename>-<job>-<step-index>` and
+  `BP-NODE-RUNTIME-<workflow-basename>-UNPARSEABLE` — the native Node-runtime pin
+  pre-filer (Issue #6015): an `actions/setup-node` step whose `node-version` is
+  a floating alias, an unsupported line, a release below its line's patched
+  floor, a `${{ }}` expression other than a literal matrix list, a
+  `node-version-file` or absent. `<job>` is `runs` for a composite action; the
+  `UNPARSEABLE` id covers a file that mentions `setup-node` but did not parse.
+  `severity:high`. Reported by
+  [`node_runtime_pin_scanner.ts`](../worker/deno/lib/node_runtime_pin_scanner.ts),
+  with the floors owned by
+  [`node_runtime_policy.ts`](../worker/deno/lib/node_runtime_policy.ts); no
+  network.
 - `BP-GITLEAKS-NOT-OBSERVED` — the native gitleaks PR-coverage pre-filer (Issue
   #601). One id per repository, not per workflow: the claim is about the repo's
   observed pull-request coverage, not about a particular file.
