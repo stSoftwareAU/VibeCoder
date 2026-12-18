@@ -1772,8 +1772,9 @@ function unmatchedCloseInFirstRun(
  * For each code row of a hunk (by line), the call parentheses still open where
  * the row starts, carried from the code rows above it. A blank or comment row
  * (`#` or `//`) leaves the count as it is; a row that is not shell code
- * (`shellBodyOf` is null, such as a `name:` value outside a run or script block) resets it to 0. Each row's
- * count is read over its own text, as `hostLiteralsIn` reads it.
+ * (`shellBodyOf` is null, such as a `name:` value outside a run or script
+ * block) resets it to 0. Each row's count is read over its own text, as
+ * `hostLiteralsIn` reads it.
  *
  * The hunk may start inside a call opened above it, so the walk starts with the
  * `unmatchedCloseInFirstRun` calls open: literals before those closes count
