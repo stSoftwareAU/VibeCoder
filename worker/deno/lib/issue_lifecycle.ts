@@ -452,16 +452,30 @@ export async function ensureIssueClosedIfPrMerged(
         dependencyRecord.error !== undefined ||
         dependencyRecord.unreadable.length > 0
       ) {
-        logger.warn(
-          "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)",
-          {
-            repo,
-            issueNumber,
-            prNumber,
-            error: dependencyRecord.error,
-            unreadable: [...dependencyRecord.unreadable],
-          },
-        );
+        // Issue #4495: warn once per failure; an unchanged repeat is DEBUG.
+        const dependencyMessage =
+          "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)";
+        const dependencyContext = {
+          repo,
+          issueNumber,
+          prNumber,
+          error: dependencyRecord.error,
+          unreadable: [...dependencyRecord.unreadable],
+        };
+        const dependencySignature = JSON.stringify({
+          error: dependencyRecord.error ?? null,
+          unreadable: [...dependencyRecord.unreadable].sort(),
+        });
+        if (
+          shouldWarnDecision(
+            `blocked-dependencies:${repo}#${issueNumber}:pr${prNumber}`,
+            dependencySignature,
+          )
+        ) {
+          logger.warn(dependencyMessage, dependencyContext);
+        } else {
+          logger.debug(dependencyMessage, dependencyContext);
+        }
       }
       const dependencyNote = describeDependencyRecord(dependencyRecord);
       return {

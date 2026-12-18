@@ -4,13 +4,14 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { assertEquals, assertStringIncludes } from "@std/assert";
 import {
   AGENT_AUTHORED_MARKER,
   isAgentAuthoredComment,
 } from "../lib/agent_authored_comment.ts";
 import { holdPolicyMarker, REVIEW_MARKER } from "../lib/fleet_review_hold.ts";
 import { selectOwnerDirection } from "../lib/owner_direction.ts";
+import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
 Deno.test("marker line marks a comment as agent-authored", () => {
   assertEquals(
@@ -137,24 +138,53 @@ Deno.test("selectOwnerDirection keeps the same text without a footer", () => {
 });
 
 Deno.test("every agent-facing rule tells agents to sign with the marker the detector reads", async () => {
-  const heading = "## Automation and Shared GitHub State";
-  const standards = await Deno.readTextFile(
-    new URL("../../../CODING-STANDARDS.md", import.meta.url),
-  );
-  const start = standards.indexOf(heading);
-  assert(start !== -1, `CODING-STANDARDS.md is missing "${heading}"`);
-  const next = standards.indexOf("\n## ", start + heading.length);
-  const section = standards.slice(start, next === -1 ? undefined : next);
-  assertStringIncludes(section, AGENT_AUTHORED_MARKER);
-
-  for (
-    const path of [
-      "../../../prompts/coding_guidelines/prompt.md",
-      "../../../prompts/pr_feedback/prompt.md",
-    ]
-  ) {
-    const text = await Deno.readTextFile(new URL(path, import.meta.url));
-    assertStringIncludes(text, AGENT_AUTHORED_MARKER);
+  // Each surface is scoped to the section holding its rule, so a rule moved
+  // out of its section fails here rather than passing on a stray mention.
+  // The review brief's only `##` heading, "Review Mode", spans the whole
+  // document body. The brief cannot hold a literal HTML comment, so it is
+  // pinned on the marker's bare name.
+  const surfaces = [
+    {
+      name: "CODING-STANDARDS.md § Automation and Shared GitHub State",
+      text: section(
+        await readRepoDoc("CODING-STANDARDS.md"),
+        "Automation and Shared GitHub State",
+      ),
+      pin: AGENT_AUTHORED_MARKER,
+    },
+    {
+      name: "prompts/coding_guidelines/prompt.md § Human Escalation",
+      text: section(
+        await readRepoDoc("prompts/coding_guidelines/prompt.md"),
+        "Human Escalation",
+      ),
+      pin: AGENT_AUTHORED_MARKER,
+    },
+    {
+      name: "prompts/pr_feedback/prompt.md § Decide, Never Hand Back",
+      text: section(
+        await readRepoDoc("prompts/pr_feedback/prompt.md"),
+        "Decide, Never Hand Back",
+      ),
+      pin: AGENT_AUTHORED_MARKER,
+    },
+    {
+      name: "prompts/pr_review_brief/prompt.md § Review Mode",
+      text: section(
+        await readRepoDoc("prompts/pr_review_brief/prompt.md"),
+        "Review Mode",
+      ),
+      pin: "vibe-agent-authored",
+    },
+  ];
+  for (const surface of surfaces) {
+    const body = flat(surface.text);
+    assertStringIncludes(body, surface.pin, `${surface.name} lacks the marker`);
+    assertStringIncludes(
+      body,
+      "closing lines",
+      `${surface.name} does not say the signature is read from the closing lines`,
+    );
   }
 
   assertEquals(

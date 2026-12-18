@@ -9,6 +9,12 @@
  * re-queues it. These helpers read the blocked references and write them into
  * the issue body's machine-owned worker record block, where
  * `isDependencyBlocked` holds the issue until the dependency closes.
+ *
+ * The rule (Issue #5892): `Depends on` lines are recorded only when every
+ * unmet entry is blocked or external — its `reason:` starts `blocked:` or
+ * `external:`. An entry with any other reason, or no `reason:` field, is
+ * doable work. While one remains nothing is recorded and no gh call is made,
+ * so the issue stays queued for the next run to finish the doable part.
  */
 
 import {
@@ -22,6 +28,8 @@ import { upsertWorkerRecordLine } from "./worker_record_block.ts";
 
 /** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
 const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
+/** Anchored, linear: a reason that *starts* `external:` (emphasis allowed). */
+const EXTERNAL_PREFIX_RE = /^[`*_]*external:[`*_]*\s*/i;
 const URL_REF_RE =
   /^https:\/\/github\.com\/([A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100})\/issues\/(\d{1,9})(?!\d)/i;
 const SHORT_REF_RE =
@@ -30,23 +38,41 @@ const SHORT_REF_RE =
 const UNREADABLE_CAP = 200;
 
 /**
- * The dependencies the unmet closure entries say they are blocked on.
+ * The dependencies the unmet closure entries say they are blocked on, and how
+ * many entries are doable work (Issue #5892).
+ *
+ * An entry is blocked or external when its `reason:` starts `blocked:` or
+ * `external:`. An entry with no `reason:` field, or with any other reason, is
+ * doable.
  *
  * @param unmetEntries - Closure-entry texts that are partial or missing.
- * @returns De-duplicated (case-insensitive) references in entry order, and the
- *   `blocked:` reasons that name no readable issue reference.
+ * @returns De-duplicated (case-insensitive) references in entry order, the
+ *   `blocked:` reasons that name no readable issue reference, and the number
+ *   of doable entries.
  */
 export function blockedCriteriaDependencies(
   unmetEntries: readonly string[],
-): { dependencies: BlockedDependency[]; unreadable: string[] } {
+): {
+  dependencies: BlockedDependency[];
+  unreadable: string[];
+  doable: number;
+} {
   const dependencies: BlockedDependency[] = [];
   const unreadable: string[] = [];
   const seen = new Set<string>();
+  let doable = 0;
   for (const text of unmetEntries) {
     const reason = fieldValue(text, "reason");
-    if (reason === null) continue;
+    if (reason === null) {
+      doable++;
+      continue;
+    }
+    if (EXTERNAL_PREFIX_RE.test(reason)) continue;
     const prefix = reason.match(BLOCKED_PREFIX_RE);
-    if (!prefix) continue;
+    if (!prefix) {
+      doable++;
+      continue;
+    }
     const rest = reason.slice(prefix[0].length);
     const url = rest.match(URL_REF_RE);
     const short = url ? null : rest.match(SHORT_REF_RE);
@@ -64,7 +90,7 @@ export function blockedCriteriaDependencies(
     seen.add(key);
     dependencies.push(dep);
   }
-  return { dependencies, unreadable };
+  return { dependencies, unreadable, doable };
 }
 
 /**
@@ -109,12 +135,19 @@ export function withBlockedDependencies(
 export interface BlockedDependencyRecord {
   recorded: string[];
   unreadable: string[];
+  /**
+   * The doable criteria that held back the `Depends on` lines (Issue #5892);
+   * 0 when not applicable.
+   */
+  heldForDoable: number;
   error?: string;
 }
 
 /**
  * Record the unmet entries' blocked references as `Depends on` lines in the
- * issue body. Never throws; a failure is returned in `error`.
+ * issue body. Nothing is recorded, and no gh call is made, while any unmet
+ * entry is doable work (Issue #5892). Never throws; a failure is returned in
+ * `error`.
  */
 export async function recordBlockedCriteriaDependencies(
   repo: string,
@@ -122,10 +155,15 @@ export async function recordBlockedCriteriaDependencies(
   unmetEntries: readonly string[],
   ghCommandFn: (args: string[]) => Promise<string>,
 ): Promise<BlockedDependencyRecord> {
-  const { dependencies, unreadable } = blockedCriteriaDependencies(
+  const { dependencies, unreadable, doable } = blockedCriteriaDependencies(
     unmetEntries,
   );
-  if (dependencies.length === 0) return { recorded: [], unreadable };
+  if (dependencies.length === 0) {
+    return { recorded: [], unreadable, heldForDoable: 0 };
+  }
+  // Issue #5892: a doable criterion keeps the issue queued, so its blocked
+  // siblings are not held behind a dependency either.
+  if (doable > 0) return { recorded: [], unreadable, heldForDoable: doable };
   try {
     const output = await ghCommandFn([
       "issue",
@@ -141,6 +179,7 @@ export async function recordBlockedCriteriaDependencies(
       return {
         recorded: [],
         unreadable,
+        heldForDoable: 0,
         error:
           "issue view returned no body field — not editing the issue description",
       };
@@ -149,7 +188,9 @@ export async function recordBlockedCriteriaDependencies(
       repo,
       issueNumber,
     });
-    if (next.added.length === 0) return { recorded: [], unreadable };
+    if (next.added.length === 0) {
+      return { recorded: [], unreadable, heldForDoable: 0 };
+    }
     await ghCommandFn([
       "issue",
       "edit",
@@ -159,11 +200,16 @@ export async function recordBlockedCriteriaDependencies(
       "--body",
       next.body,
     ]);
-    return { recorded: next.added.map(formatDependencyRef), unreadable };
+    return {
+      recorded: next.added.map(formatDependencyRef),
+      unreadable,
+      heldForDoable: 0,
+    };
   } catch (error) {
     return {
       recorded: [],
       unreadable,
+      heldForDoable: 0,
       error: error instanceof Error ? error.message : String(error),
     };
   }
@@ -180,6 +226,13 @@ export function describeDependencyRecord(
     note += ` — recorded Depends on ${
       result.recorded.join(", ")
     } so the dependency gate holds it`;
+  } else if (result.heldForDoable > 0) {
+    const one = result.heldForDoable === 1;
+    note += ` — not recording Depends on …: ${result.heldForDoable} ${
+      one ? "criterion is" : "criteria are"
+    } not blocked on another issue, so the issue stays queued to finish ${
+      one ? "it" : "them"
+    }`;
   }
   if (result.unreadable.length > 0) {
     note += ` — blocked reason(s) name no readable issue reference: ${

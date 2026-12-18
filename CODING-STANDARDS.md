@@ -338,12 +338,15 @@ hand-applied `needs-human` (#2866).
 **Sign what an agent posts.** An agent that posts an issue or PR comment or
 review through `gh` ends it with `<!-- vibe-agent-authored -->` on its own last
 line, whatever account it posts under. Fleet agents sometimes post under the
-owner's account, and only the human owner can hold a merge. A comment whose
-closing lines carry that marker, the fleet reviewer's
-`_Automated review by /review-fleet-prs._` line or a Claude Code attribution
-footer is agent output: `selectOwnerDirection` leaves it out of the owner
-direction the worker puts in front of a run, and the fleet review brief never
-counts it as an owner ruling (Issue #5892). Put the marker on the last line,
+owner's account. A comment whose closing lines (outside any code block) carry
+that marker, the fleet reviewer's `_Automated review by /review-fleet-prs._` line or a Claude Code
+attribution footer is agent output, never an owner ruling:
+`selectOwnerDirection` leaves it out of the owner direction the worker puts in
+front of a run, and the fleet review brief does not count it as an owner ruling,
+so its "do not merge this partial head" never holds a correct increment (Issue
+#5892). The fleet reviewer's own hold for the owner's answer (a comment-only
+review asking a product-contract question, or a repo under
+`pr_reviewer_test_hold_repos`) is unaffected. Put the marker on the last line,
 outside any code block — `isAgentAuthoredComment` reads only the closing lines.
 
 ## Log Levels Are a Promise About What the Reader Must Do

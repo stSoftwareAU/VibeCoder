@@ -1190,7 +1190,19 @@ reads that signal at both ends
   closes it from the title. Only `Part of #N` holds it: `Ref`, `Refs`,
   `References`, `Related to` and `Relates to` do not stop the title closing it.
   Both closers log the unmet criteria without applying
-  `needs-human` or posting repeated hand-off comments. The closer's merged-PR
+  `needs-human` or posting repeated hand-off comments. Since Issue #5892 both
+  closers also read the reasons of the unmet criteria, through
+  `recordBlockedCriteriaDependencies`
+  ([`blocked_criteria_dependencies.ts`](../../worker/deno/lib/blocked_criteria_dependencies.ts)).
+  When every unmet criterion's reason starts `blocked:` or `external:`, the
+  closer writes a `Depends on owner/repo#N` line into the issue body's worker
+  record block for each `blocked:` reference, so the dependency gate holds the
+  issue until that dependency closes instead of re-queuing it. A `blocked:`
+  reason that names no readable issue reference is named in the closer's log
+  output. When any unmet criterion is neither `blocked:` nor `external:`,
+  nothing is recorded and the issue stays queued, so the next run finishes it.
+  A failed write in `closeIssuesForMergedPrs` holds the PR back for a retry in
+  the next cycle. The closer's merged-PR
   listing cache key is now `prs_merged_any_v2`, as its entries carry
   `partOfRefs`. Existing-PR lookup
   also skips a merged PR with a `partial` or `missing` entry or a

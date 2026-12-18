@@ -1169,6 +1169,15 @@ export async function closeIssuesForMergedPrs(
                 `for completion (Issue #3177): ${missing.join("; ")}` +
                 describeDependencyRecord(dependencyRecord),
             );
+            // Issue #5892: a failed record is retried next cycle, so the PR is
+            // not marked processed. A recorded dependency changed the issue
+            // body, so the cached open-issue list is stale.
+            if (dependencyRecord.error !== undefined) {
+              heldBack = true;
+            }
+            if (dependencyRecord.recorded.length > 0) {
+              mutated = true;
+            }
             continue;
           }
 
