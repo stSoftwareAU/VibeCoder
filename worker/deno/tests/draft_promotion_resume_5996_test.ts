@@ -338,6 +338,19 @@ Deno.test("#5996 - failed retry counts attempts, emits telemetry and exhausts af
   );
 });
 
+Deno.test("#5996 - ready_retry telemetry names its repo and PR number so the summary keys it with the held event", async () => {
+  const s = makeStore();
+  seedRecord(s);
+  s.readyFail = RATE_LIMIT;
+  const events: Events = [];
+  assertEquals(await heal(s, minutes(31), events), false);
+  const retry = events.find((e) => e.action === "ready_retry");
+  assert(retry, "a ready_retry event is emitted");
+  const details = retry.details as Record<string, unknown>;
+  assertEquals(details.repo, REPO);
+  assertEquals(details.prNumber, PR);
+});
+
 Deno.test("#5996 - intentional hold with no record is never readied or commented on", async () => {
   const s = makeStore();
   s.pr.headRefName = "issue-7464-security-rollout";

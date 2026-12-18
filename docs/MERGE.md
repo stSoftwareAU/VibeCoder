@@ -1003,7 +1003,10 @@ Two changes close that window:
   next pass re-reads. Each attempt logs a `draft_promotion` / `ready_retry`
   event to `logs/self-heal.jsonl` (reported by `self-heal-summary`). A stranded
   stale-head or exhausted record logs the same event on every pass, and a
-  waiting record logs its age, cause and next action. Marking ready never
+  waiting record logs its age, cause and next action. `self-heal-summary` lists
+  each PR whose latest `draft_promotion` event in the window is not a
+  successful promotion under "Stranded drafts", with its age, reason and next
+  action, once per PR however many passes logged it. Marking ready never
   approves or merges, review and required checks are unchanged, and a stale
   draft-state CI run is never re-run (Issues #4160, #5966).
 

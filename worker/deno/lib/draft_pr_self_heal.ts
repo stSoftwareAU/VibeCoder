@@ -156,7 +156,14 @@ export async function readyOrphanedDraftPr(
   const info = args.info ?? log;
   const sleep = args.sleep ?? realSleep;
   const now = args.now ?? (() => new Date());
-  const emitEvent = args.emitEvent ?? emitSelfHealEventAuto;
+  const baseEmit = args.emitEvent ?? emitSelfHealEventAuto;
+  // Issue #5996: stamp the repo so self-heal-summary keys each PR's events together.
+  const emitEvent = (event: Omit<SelfHealEvent, "timestamp">) =>
+    baseEmit(
+      event.details && !("repo" in event.details)
+        ? { ...event, details: { ...event.details, repo } }
+        : event,
+    );
   const pr = String(prNumber);
   try {
     let view: {
