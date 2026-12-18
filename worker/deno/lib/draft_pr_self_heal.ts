@@ -45,12 +45,18 @@
  *   and resume condition on each pass when its issue is closed (whatever its
  *   assignees), when its branch names no issue, or when its issue is open and
  *   no fleet author holds the claim (each with its next action: a completion
- *   run, or none). An open issue a fleet author holds is not reported (that
+ *   run, or none). A due promotion record whose issue is closed, or whose
+ *   branch names no issue, is logged and reported as a `ready_retry` event with
+ *   a `none:` next action and counts no attempt (Issue #5996). An open issue a
+ *   fleet author holds is not reported (that
  *   run is still working on it). A failed, assignee-less or state-less issue
  *   read is only logged, and the next pass re-reads. The blockers are
  *   the `Depends on` / `Blocked by` references (outside code spans) in the PR
- *   body then the issue body (`gh issue view --json state,assignees,body`),
- *   and the resume condition lists them. `markDraftReadyAndAwaitCi`
+ *   body then the issue body (`gh issue view --json state,assignees,body`).
+ *   The open-unclaimed path reads each blocker's state (`gh issue view <N>
+ *   --json state`): a closed one is listed apart (`closedBlockers`), and the
+ *   resume condition names only the open or unreadable ones (an unreadable
+ *   state fails closed and stays a blocker). `markDraftReadyAndAwaitCi`
  *   re-verifies the head (`expectedHead`) immediately before `gh pr ready`.
  *   The PR body, including `Part of #N`, is never rewritten;
  * - the issue is OPEN and no assignee is a fleet author (case-insensitive).
@@ -72,7 +78,10 @@ import {
 import { formatDependencyRef } from "./blocked_outcome.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
-import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
+import {
+  type DependencyReference,
+  extractDependencyReferencesDetailed,
+} from "./issue_dependencies.ts";
 import { sanitiseLogField } from "./issue_finder_logger.ts";
 import { extractPartOfIssueNumbers } from "./missing_criterion_close_guard.ts";
 import {
@@ -149,6 +158,10 @@ function ageHours(since: string, now: Date): string {
  * attempt is counted, it is logged and reported, and the sweep re-reads on its
  * next pass. `APPROVED`, `REVIEW_REQUIRED` and `""` proceed, because GitHub
  * still enforces review and required checks at merge.
+ *
+ * A due record whose issue is closed, or whose branch names no issue, returns
+ * `false` before any review read: it is logged and reported as a `ready_retry`
+ * event with a `none:` next action and counts no attempt.
  */
 export async function readyOrphanedDraftPr(
   args: ReadyOrphanedDraftArgs,
@@ -211,7 +224,7 @@ export async function readyOrphanedDraftPr(
     let recordBase = "";
     let recordlessHold: {
       partOf: number | undefined;
-      blockers: string[];
+      blockers: DependencyReference[];
       createdAt: string | null;
       heldAge: number | null;
     } | null = null;
@@ -235,9 +248,7 @@ export async function readyOrphanedDraftPr(
         // It is reported below, once the issue read shows whether a live
         // claim's run is still working on it (a claim keeps it silent).
         const partOf = extractPartOfIssueNumbers(view.body)[0];
-        const blockers = extractDependencyReferencesDetailed(view.body).map(
-          formatDependencyRef,
-        );
+        const blockers = extractDependencyReferencesDetailed(view.body);
         // An absent or unparseable `createdAt` is an unknown age, never 0,
         // so a stranded draft is not reported as brand new.
         const createdAt = typeof view.createdAt === "string" &&
@@ -317,17 +328,54 @@ export async function readyOrphanedDraftPr(
     ): Promise<void> => {
       if (!recordlessHold) return;
       const { partOf, createdAt, heldAge } = recordlessHold;
-      const blockers: string[] = [];
+      const declared: DependencyReference[] = [];
       const seen = new Set<string>();
-      const add = (ref: string) => {
-        if (seen.has(ref.toLowerCase())) return;
-        seen.add(ref.toLowerCase());
-        blockers.push(ref);
+      const add = (ref: DependencyReference) => {
+        const text = formatDependencyRef(ref).toLowerCase();
+        if (seen.has(text)) return;
+        seen.add(text);
+        declared.push(ref);
       };
       recordlessHold.blockers.forEach(add);
       if (typeof issueBody === "string") {
-        extractDependencyReferencesDetailed(issueBody).map(formatDependencyRef)
-          .forEach(add);
+        extractDependencyReferencesDetailed(issueBody).forEach(add);
+      }
+      let blockers: string[] = declared.map(formatDependencyRef);
+      const closedBlockers: string[] = [];
+      if (!nextAction.startsWith("none:")) {
+        // SIMPLE-ON-PURPOSE: one state read per declared blocker per pass, fine for a handful — upgrade when held drafts declare more than 10 blockers
+        const open: string[] = [];
+        for (const ref of declared) {
+          const text = formatDependencyRef(ref);
+          try {
+            const read = JSON.parse(
+              await gh([
+                "issue",
+                "view",
+                String(ref.number),
+                "--repo",
+                ref.repo ?? repo,
+                "--json",
+                "state",
+              ]),
+            ) as { state?: unknown } | null;
+            const state = read?.state;
+            if (typeof state !== "string") {
+              throw new Error("the response has no string state field");
+            }
+            if (state.toUpperCase() === "OPEN") open.push(text);
+            else closedBlockers.push(text);
+          } catch (err) {
+            log(
+              `could not read the state of blocker ${text} for PR ` +
+                `#${prNumber}, so it is kept as a blocker (Issue #5996): ${
+                  errText(err)
+                }`,
+            );
+            open.push(text);
+          }
+        }
+        blockers = open;
       }
       const partOfNote = partOf === undefined ? "" : ` (Part of #${partOf})`;
       const resume = nextAction.startsWith("none:")
@@ -340,8 +388,14 @@ export async function readyOrphanedDraftPr(
           "draft-continuation marker and it has no fleet-authored ready " +
           `promotion record (age ${heldAge ?? "unknown"}h; ${
             blockers.length === 0
-              ? "no declared blocker"
+              ? closedBlockers.length === 0
+                ? "no declared blocker"
+                : "no open blocker"
               : `blockers: ${blockers.join(", ")}`
+          }${
+            closedBlockers.length === 0
+              ? ""
+              : `; closed blockers: ${closedBlockers.join(", ")}`
           }); resume condition: ${resume} (Issue #5996)`,
       );
       // Surface the stranded hold in fleet telemetry with its age, blockers,
@@ -359,11 +413,30 @@ export async function readyOrphanedDraftPr(
           createdAt,
           ageHours: heldAge,
           blockers,
+          closedBlockers,
           nextAction: resume,
         },
       });
     };
+    // Issue #5996: a due promotion record that no completion run can retry is
+    // logged and reported, never silently dropped. It counts no attempt.
+    const reportStrandedRecord = async (
+      nextAction: string,
+      why: string,
+    ): Promise<void> => {
+      if (!record) return;
+      log(
+        `${recordBase}: due, but ${why}; next action: ${nextAction} ` +
+          "(Issue #5996)",
+      );
+      await emitEvent(promotionTelemetry(record, now(), nextAction));
+    };
     if (issueNumber === null) {
+      await reportStrandedRecord(
+        "none: its head branch names no issue, so no completion run can " +
+          "retry the promotion",
+        "its head branch names no issue",
+      );
       await reportRecordlessHold(
         "none: its head branch names no issue, so no completion run can " +
           "record a ready promotion",
@@ -394,6 +467,11 @@ export async function readyOrphanedDraftPr(
     // Only a CLOSED state is the closed hold. A missing or unrecognised state
     // is a malformed read: logged, not reported, and not treated as closed.
     if (issue.state === "CLOSED") {
+      await reportStrandedRecord(
+        `none: its issue #${issueNumber} is closed, so no completion run ` +
+          "will retry the promotion",
+        `its issue #${issueNumber} is closed`,
+      );
       await reportRecordlessHold(
         `none: its issue #${issueNumber} is closed, so no completion run ` +
           "will record a ready promotion",
