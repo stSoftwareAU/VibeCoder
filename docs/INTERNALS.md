@@ -500,6 +500,17 @@ bash `worker/run_core.sh` conductor. It sequences:
    it. Both closers also leave the issue open, labels kept, when the merged
    body names it only as `Part of #N` and no closing keyword names it (Issue
    #5135, `namesIssueOnlyAsPartOf`); a closing keyword still wins. Both
+   closers also record each `blocked: owner/repo#N` reference as
+   `Depends on owner/repo#N` in the issue body's worker record block, but only
+   when every unmet criterion's reason starts `blocked:` or `external:` (Issue
+   #5892, `recordBlockedCriteriaDependencies`,
+   [blocked_criteria_dependencies.ts](../worker/deno/lib/blocked_criteria_dependencies.ts)).
+   The dependency gate then holds the issue until that dependency closes
+   instead of re-queuing it. When any unmet criterion is neither `blocked:`
+   nor `external:`, nothing is recorded and the issue stays queued for the next
+   run to finish. A `blocked:` reason with no readable issue reference is named
+   in their diagnostic output, and a failed write in `closeIssuesForMergedPrs`
+   holds the PR back for a retry next cycle. Both
    closers record the missing criteria in their diagnostic output;
    they neither apply `needs-human` nor post repeated hand-off comments.
    `ensureIssueClosedIfPrMerged` (the sweep and recovery path) logs a
@@ -550,10 +561,13 @@ flowchart TD
     R -->|No| F{"Merge landed on the<br/>default branch? (#4396)"}
     F -->|No| Z
     F -->|Yes| M{"PR's closure block marks<br/>a criterion partial or missing? (#3177)"}
-    M -->|Yes| H["Left open and queued<br/>to finish the missing criteria"]
+    M -->|Yes| U{"Every unmet criterion starts<br/>blocked: or external:? (#5892)"}
+    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it"]
+    U -->|No| Q["Left open and queued; nothing<br/>recorded, the next run finishes it"]
     M -->|No| G["Closed, naming the PR<br/>and the merge commit"]
     style G fill:#2d6a4f,stroke:#1b4332,color:#fff
     style H fill:#e9c46a,stroke:#b08900,color:#000
+    style Q fill:#e9c46a,stroke:#b08900,color:#000
 ```
 
 5. **Main loop** — invokes the `run-core` command

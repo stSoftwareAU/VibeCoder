@@ -12,7 +12,10 @@
  *   milestone PR's run gets its tracking issue's.
  *
  * Only **trusted authors** count as owner direction — the same lists, and the
- * same `classifyCommentAuthor`, every other prompt route trusts by. Selection
+ * same `classifyCommentAuthor`, every other prompt route trusts by. Comments
+ * marked as agent-authored are excluded even under a trusted account, because
+ * fleet agents sometimes post as the owner and their output is not owner
+ * direction (Issue #5892). Selection
  * and budget are delegated to `selectImplementationComments`, so worker
  * bookkeeping is dropped and the newest direction is the one certain to
  * survive. A failed fetch yields an empty issue, which yields no section: the
@@ -26,6 +29,7 @@ import {
   type IssueComment,
   type IssueData,
 } from "./issue_data.ts";
+import { isAgentAuthoredComment } from "./agent_authored_comment.ts";
 import { classifyCommentAuthor } from "./comment_trust_filter.ts";
 import { selectImplementationComments } from "./implementation_comments.ts";
 import { capFormattedComments } from "./comment_rate_limiter.ts";
@@ -111,6 +115,7 @@ export function selectOwnerDirection(
   };
   const owned = comments.filter((c) =>
     normaliseLogin(c.author) !== workerKey &&
+    !isAgentAuthoredComment(c.body) &&
     classifyCommentAuthor(c.author, trust) === "TRUSTED"
   );
   const { selected } = selectImplementationComments(owned, {
