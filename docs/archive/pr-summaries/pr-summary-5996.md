@@ -246,8 +246,15 @@ Issue numbers this diff adds as provenance:
   An earlier run that also included
   `worker/deno/tests/draft_continuation_4146_test.ts` and
   `worker/deno/tests/fleet_pr_slots_test.ts` gave 166 passed and 0 failed.
-- `./quality.sh` result: see the run below.
+- `./quality.sh` did not finish. Every stage before the Deno stage passed:
+  the chokepoint and hygiene checks, completeness, mermaid, markdownlint,
+  semgrep, gitleaks and the release-tag ruleset. Then the bounded run
+  (`timeout 1700`) ended with exit 124 inside the Deno stage, with no failure
+  printed. The PR summary check (`deno task pr-summary-check`) reported 0
+  gates blocked and 0 not checked.
 
-Not done or not checked: the full `deno task test:unit` suite was not run
-separately (the quality gate result is recorded above). No live GitHub, broker
-or AWS action was taken.
+<!-- vibe-quality-gate-skipped reason="./quality.sh reached its 1700 s bound in the Deno stage (exit 124) after every earlier stage passed; the worker re-runs the gate before the PR is raised" -->
+
+Not done or not checked: the Deno stage of `./quality.sh`, including the full
+`deno task test:unit` suite, did not finish here. Only the test files listed
+above were run. No live GitHub, broker or AWS action was taken.
