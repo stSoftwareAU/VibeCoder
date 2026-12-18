@@ -25,8 +25,9 @@ skipped silently:
   one), why it is held, and its resume condition. The log does not assume the
   work is unfinished, since the hold may be an intentional rollout.
 
-Still partial: a bound on the unreadable-review and `needs-human` holds, a held draft's own blockers, the WIP-capacity
-preference, and a test that the required checks stay mandatory. Part of #5996.
+Still partial: a bound on the unreadable-review and `needs-human` holds, a held
+draft's own blockers, the WIP-capacity preference, and a test that the required
+checks stay mandatory. Part of #5996.
 
 ## Spec
 
@@ -151,10 +152,9 @@ flowchart TD
   `worker/deno/lib/draft_pr_self_heal.ts` — reviewer: partial — reason:
   stranded, changes-requested and unreadable-review drafts emit
   `draft_promotion` events with age, reason and next action, and so does the new
-  `needs-human` hold. These go to the
-  self-heal events log, not completion telemetry. A held draft with no record is
-  logged with no age. Work selection does not yet prefer stranded drafts when
-  WIP capacity is full
+  `needs-human` hold. These go to the self-heal events log, not completion
+  telemetry. A held draft with no record is logged with no age. Work selection
+  does not yet prefer stranded drafts when WIP capacity is full
 - **met** — Deterministic regression exercises a completed continuation with
   failed ready command, worker release/restart, stale-head race, fresh CI
   triggering and safe arming; another fixture preserves intentional hold and
@@ -193,8 +193,7 @@ flowchart TD
   evidence: `docs/archive/pr-summaries/pr-summary-5996.md` — reason: fixed in
   this diff (rewritten for this head)
 - **violation** — a log string was split mid-phrase across three literals —
-  evidence: `worker/deno/lib/draft_pr_self_heal.ts` — reason: fixed in this
-  diff
+  evidence: `worker/deno/lib/draft_pr_self_heal.ts` — reason: fixed in this diff
 - **clean** — fail-closed missing-key handling tested as a rejection, refusal
   tests with allowed controls, red-on-base for the new tests, log levels, reuse
   of `extractPartOfIssueNumbers`, no persisted-shape change, no test-only
@@ -249,8 +248,8 @@ flowchart TD
   (`worker/deno/lib/run_core.ts`, priority 1.65), but this was not verified
   against a full-WIP cycle.
 - No new test asserts that the required checks stay mandatory.
-- The review fixes were not re-reviewed by the two reviewers. The
-  `needs-human` commit was not reviewed by the Standards reviewer, and
-  `./quality.sh` was not re-run on it here (the worker re-runs the gate).
+- The review fixes were not re-reviewed by the two reviewers. The `needs-human`
+  commit was not reviewed by the Standards reviewer, and `./quality.sh` was not
+  re-run on it here (the worker re-runs the gate).
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
