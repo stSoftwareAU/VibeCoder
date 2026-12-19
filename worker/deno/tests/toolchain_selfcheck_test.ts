@@ -263,7 +263,10 @@ function committedToolchain(id: string): Record<string, unknown> {
 
 /**
  * What each pinned toolchain's probe printed inside the fleet image
- * (vibe-coder:6824bdd1574c, 2026-09-15), captured verbatim.
+ * (vibe-coder:6824bdd1574c, 2026-09-15). The banner shapes were captured from
+ * that image; these entries' version tokens were moved to the manifest pins
+ * for Issue #6017 without a recapture, and the image build's own probe checks
+ * the real output.
  *
  * The version-token rule is judged against THESE shapes, not against what a
  * `--version` flag is assumed to print: the `v` on node's and
@@ -292,7 +295,7 @@ const REAL_IMAGE_OUTPUT: Record<
   },
   "cargo-deny": { command: "cargo-deny 0.20.2\n" },
   gitleaks: { command: "gitleaks version 8.30.1\n" },
-  pwsh: { command: "PowerShell 7.6.8\n" },
+  pwsh: { command: "PowerShell 7.6.11\n" },
   "bats-core": { command: "Bats 1.14.0\n" },
   codespell: { command: "2.4.3\n" },
   // `uv --version` prints "uv <version> (<commit> <date>)" (Deno migration
@@ -302,27 +305,27 @@ const REAL_IMAGE_OUTPUT: Record<
   // cannot leave it stale. The image build's own probe checks the real output.
   uv: { command: `uv ${String(committedToolchain("uv")["version"])}\n` },
   node: { command: "v24.22.1\n" },
-  npm: { command: "12.2.1\n" },
+  npm: { command: "12.2.3\n" },
   "markdownlint-cli2": {
-    command: "markdownlint-cli2 v0.24.1 (markdownlint v0.42.1)\n" +
+    command: "markdownlint-cli2 v0.24.2 (markdownlint v0.42.2)\n" +
       "Finding: --version\nLinting: 0 files\nSummary: 0 issues in 0 files\n",
   },
   // `cspell --version` prints the bare version (Issue #3689).
-  cspell: { command: "10.4.1\n" },
+  cspell: { command: "10.7.0\n" },
   // Captured from the image's own binary (Issue #2097): `graft --version`
   // prints the bare version, so the manifest entry needs no versionArgs.
   graft: { command: "0.25.0\n" },
   rust: { command: "cargo 1.99.1 (5f94df478 2026-08-27)\n" },
   semgrep: { command: "1.182.1\n" },
-  pyyaml: { module: "6.0.3\n" },
-  // Captured by running the very tarball this manifest checksums, on the
-  // architecture the image builds for: the toolchain is new (Issue #2153) and
-  // the image above predates it, so there is no in-image capture to quote yet.
-  codegraph: { command: "1.6.2\n" },
-  // Captured by running the very tarball this manifest checksums, on the
-  // architecture the image builds for (Issue #2381): the toolchain is new and
-  // the image above predates it, so there is no in-image capture to quote yet.
-  rtk: { command: "rtk 1.0.1\n" },
+  pyyaml: { module: "6.0.5\n" },
+  // The bare-version shape was captured by running the 1.6.2 tarball
+  // (Issue #2153); the version token follows the 1.6.7 pin (Issue #6017),
+  // whose binary was not run here.
+  codegraph: { command: "1.6.7\n" },
+  // The `rtk <version>` banner shape was captured from the 1.0.1 binary
+  // (Issue #2381); the version token follows the 1.4.0 pin (Issue #6017),
+  // whose binary was not run here.
+  rtk: { command: "rtk 1.4.0\n" },
   // The native binary has no --version flag, so container/toolchains/
   // floci.sh installs a /usr/local/bin/floci wrapper whose --version prints
   // "floci <pinned version>" (Issue #3367).
