@@ -90,9 +90,26 @@ function findWorkflow(
 
 const MARKDOWNLINT_PIN = /markdownlint-cli2@([^\s'"`]+)/g;
 
-/** Matches `KEY: "value"` (or single-quoted) at the start of a line. */
+/**
+ * Literal `KEY: "value"` (or single-quoted) patterns at the start of a line,
+ * one per env key the tool rules read. Looked up by key, never built from it.
+ */
+const ENV_PIN_PATTERNS: Readonly<Record<string, RegExp>> = {
+  SHELLCHECK_VERSION: /^[ \t]*SHELLCHECK_VERSION:[ \t]*(["'])([^"'\n]*)\1/gm,
+  SHELLCHECK_SHA256: /^[ \t]*SHELLCHECK_SHA256:[ \t]*(["'])([^"'\n]*)\1/gm,
+  ACTIONLINT_VERSION: /^[ \t]*ACTIONLINT_VERSION:[ \t]*(["'])([^"'\n]*)\1/gm,
+  ACTIONLINT_SHA256: /^[ \t]*ACTIONLINT_SHA256:[ \t]*(["'])([^"'\n]*)\1/gm,
+};
+
+/** The literal pattern for `key`. A key with no literal pattern fails loudly. */
 function envPinPattern(key: string): RegExp {
-  return new RegExp(`^[ \\t]*${key}:[ \\t]*(["'])([^"'\\n]*)\\1`, "gm");
+  const pattern = Object.hasOwn(ENV_PIN_PATTERNS, key)
+    ? ENV_PIN_PATTERNS[key]
+    : undefined;
+  if (pattern === undefined) {
+    throw new Error(`no literal env pin pattern for tool rule key ${key}`);
+  }
+  return pattern;
 }
 
 function toolPinsIn(rule: ToolRule, file: string, text: string): ToolPin[] {
