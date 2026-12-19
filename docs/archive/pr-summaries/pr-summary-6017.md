@@ -77,6 +77,13 @@ built here. Part of #6017.
   AWS CLI and Emulator, and the native provider manifests could not be
   refreshed.
 - This host has no podman or docker, so no image was built.
+- The completion-check retry re-checked both limits on 2026-12-19:
+  `command -v podman docker buildah` found none, and the proxy refused
+  `registry-1.docker.io` (`CONNECT tunnel failed, response 403`). So the
+  criteria that need a built image or registry digests (the fresh two-arch
+  build, built tool versions and image digests, cached-layer checks, the
+  remaining audit rows and provider smoke checks) stay `partial` or `missing`.
+  No code changed in that retry, and no criterion was re-labelled.
 
 ## Evidence
 
