@@ -1,31 +1,28 @@
-# PR Summary — Issue #6017: PowerShell CI/container parity
+# PR Summary — Issue #6017: Rust CI/container parity and cargo-audit 0.23.0
 
 ## Summary
 
-Three jobs in `.github/workflows/validate-scripts.yml` ran PowerShell suites on
-the runner's preinstalled pwsh, while the container pins pwsh 7.6.11:
+`cargo-audit.yml` and `cargo-upgrade.yml` installed a floating `stable` Rust,
+while the container pins 1.99.1. Both now read the `rust` toolchain version
+from `container/tools.json` in a fail-loud `jq -er` step and pass it to
+`dtolnay/rust-toolchain`, so CI and the worker image install the same Rust.
 
-- the required `validate (tests N/4)` shards, which run the `run.ps1` launcher
-  suites kept in the gate (`IN_GATE_SCRIPT_SUITES`);
-- the required `validate (container)` / `validate (no-runtime)` legs of
-  `run-mode`, whose `test:run-mode` task includes those `run.ps1` suites;
-- the `integration-tests` job, which runs the `setup.ps1` suites.
+- A new drift rule in `worker/deno/tests/ci_container_parity_6017_test.ts`
+  fails any committed workflow whose `dtolnay/rust-toolchain` step names
+  another toolchain, names none, or reads a step output that does not come
+  from the manifest in the same job. It reports any `rustup` mention or other
+  Rust installer action as unchecked (fail closed).
+- Rust stays at 1.99.1, the newest 1.99 point release. Stable 1.100.1 was
+  installed and run against the fleet's clippy gates and is held: it fails
+  NEAT-AI-Discovery and NEAT-AI-Lamarck, which pass on 1.99.1. The evidence is
+  recorded in the manifest notes and `docs/CONTAINER.md`.
+- cargo-audit, a CI-only tool, moves from 0.22.2 to 0.23.0 in both the
+  committed `cargo-audit.yml` and the fleet template constant.
 
-All three jobs now install the container's pinned PowerShell through
-`container/toolchains/pwsh.sh`, which reads the version and sha256 from
-`container/tools.json`. Each then checks that `pwsh --version` on `PATH` matches
-the manifest.
-
-- The `validate` job's presence-only check is removed. It checked the runner's
-  pwsh, and nothing in that job runs pwsh.
-- The parity drift test now fails when either job's install is missing,
-  conditional, loosened, out of order or reads another manifest. It also fails
-  when a pwsh job is not on an Ubuntu runner, or when any other job calls pwsh,
-  the shard script or `deno task test:integration`.
-
-This builds on #6030, which already merged the refresh of nine components, the
-Action catalogue reconciliation and the first drift test. Most of the issue's
-component table, the image build and the digests are still outstanding.
+This builds on #6030 (nine component refreshes, the Action catalogue
+reconciliation, the first drift test) and #6031 (pinned PowerShell in CI).
+Most of the issue's component table, the image build and the digests are still
+outstanding.
 
 Part of #6017.
 
@@ -33,54 +30,60 @@ Part of #6017.
 
 ### Intent and Rationale
 
-- The issue says: "make the Linux runner use the same version for comparable
-  tests … Do not depend silently on preinstalled runner tools". The `run.ps1`
-  launcher suites run in the `validate (tests N/4)` shards (shard plan from
-  `test_shard_files.ts`) and in `run-mode`, and the `setup.ps1` suites run in
-  `integration-tests`. All three jobs now get the same pwsh as the container.
-- The job reuses the container's install script rather than restating the
-  version in YAML. The issue asks to "use the manifest and shared installer
-  fragments wherever possible", and `aws-emulator.yml` already installs the AWS
-  CLI and Emulator this way.
+- The issue says: "cargo-audit.yml and cargo-upgrade.yml use conditional
+  floating Rust stable … align comparable Rust/clippy toolchain invocations
+  with the container's supported version". Reading the manifest rather than
+  restating `1.99.1` follows "Prefer single source over fragile repeated
+  literals".
+- The issue says Rust should go to the "latest compatible eligible version" and
+  to "validate real fleet clippy gates against the new compiler rather than
+  dropping warnings". The fleet gates were run, and 1.100.1 is not compatible
+  with them, so the pin is held rather than raised.
 
 ### Essential Design Decisions
 
-- The step removes the runner's `/opt/microsoft/powershell/7` before installing,
-  so the tarball never lands on top of a different release. This follows the
-  `aws-emulator.yml` AWS CLI step.
-  - What is lost is the runner's own PowerShell on an ephemeral GitHub-hosted
-    VM, so it is safe to lose.
-  - The install script recreates the same path, so the runner's `/usr/bin/pwsh`
-    symlink and the new `/usr/local/bin/pwsh` both resolve to the pinned
-    release.
-- `integration-tests` keeps its existing `continue-on-error: true` (PR #1170:
-  not a required check). A pwsh mismatch there turns that job red but does not
-  block a merge. In the `validate (tests N/4)` shards, which are required
-  checks, a failed install or a version mismatch blocks the merge.
-- No workflow in this repository runs on a Windows or macOS runner. Every job
-  uses `ubuntu-latest`, except `container-build.yml`'s arm64 leg on
-  `ubuntu-24.04-arm`, which runs no pwsh. `container/toolchains/pwsh.sh`
-  installs only the Linux tarball, so the drift test requires each pwsh job to
-  name an `ubuntu-*` runner. A Windows, macOS or matrix-expression runner is a
-  finding.
+- The Rust hold is evidence-based and bounded. Remaining upgrade work: fix
+  NEAT-AI-Discovery (`map_unwrap_or` ×6, `redundant_clone` ×4, `needless_bool`)
+  and NEAT-AI-Lamarck (`needless_range_loop`), then raise the fleet
+  `rust-toolchain.toml` pins and this pin together. Those crates are not
+  declared dependencies of this repository, so nothing is pushed to them.
+- The fleet templates in `worker/deno/lib/workflow_definitions.ts` keep
+  `toolchain: stable`. Fleet repositories have no `container/tools.json` to
+  read, and their own `rust-toolchain.toml` selects the channel. This is a
+  deliberate difference and is not tested here.
+- The drift rule fails closed: any `rustup` mention (even in a step `name:`) or
+  non-dtolnay Rust installer action is a finding, because the rule cannot read
+  the toolchain those lines would install.
 
 ### Undiscoverable Facts
 
-- Intent revalidation record: "Intent revalidation: review — reviewed
-  main@0d09659f607e — since 2026-12-18T21:43:53Z (issue opened) — 2 overlapping,
-  0 cited by an owner, 1 delivered by this issue — INCOMPLETE".
-  - Classification: **partially superseded**. #6027 and #6029 (#6016) own the
-    Node 24.24.0 pin, which this PR leaves alone. #6030 delivered the first part
-    of this issue.
-  - The paths the record marks NOT checked (`Cargo.lock`, `cargo-audit.yml`,
-    `cargo-upgrade.yml`, `semgrep.yml`, `security-tree-sweep.yml`) are untouched
-    here.
-- From this sandbox, Docker Hub, ghcr.io, the AWS download hosts,
-  storage.googleapis.com, deb.debian.org and nodejs.org refused connections
-  (`curl` exit 000). GitHub, npm, PyPI and static.rust-lang.org answered.
-- The standard `spec-reviewer` and `standards-reviewer` agents failed with HTTP
-  429 ("You've reached your Fable limit"). The same briefs ran as
-  general-purpose reviewers on Opus.
+- Intent revalidation: review — reviewed main@a7408b6904a9 — since
+  2026-12-18T21:43:53Z (issue opened) — 2 overlapping, 0 cited by an owner, 2
+  delivered by this issue. Classification: **partially superseded**. #6027 and
+  #6029 delivered the Node pin (owned by #6016), and #6030 and #6031 are this
+  issue's earlier increments. Nothing listed contradicts this change. The record
+  was INCOMPLETE for `cargo-audit.yml` and `cargo-upgrade.yml`, so I listed
+  their commits myself. Before this branch both still read `toolchain: stable`
+  (`git show origin/main:.github/workflows/cargo-audit.yml`).
+- Rust 1.100.1: channel date 2026-11-27. The six component checksums (rust,
+  rustfmt, clippy × amd64/arm64) agree between `channel-rust-stable.toml` and
+  the published `.sha256` files. The aarch64 set was downloaded, verified and
+  installed on this host. 1.99.1 is the version in `channel-rust-1.99.toml`
+  (2026-10-13).
+- Fleet clippy run (aarch64, `cargo clippy -q --workspace --all-targets
+  --all-features -- -D warnings`, plus each repository's extra `-D` lints):
+  on 1.100.1, NEAT-AI-core, -scorer, -Backpropagation and -Forests pass, while
+  -Discovery and -Lamarck exit 101. On 1.99.1, -Discovery and -Lamarck exit 0.
+  FLEET-GTC, FLEET-taxation and FLEET-validation are not reachable as
+  `stSoftwareAU/*` repositories from this host, so they were not run. The
+  NEAT-AI-Forests clone has `channel = "1.99.0"` and `rust-version = "1.99"`.
+- cargo-audit 0.23.0: published on crates.io 2026-11-10, not yanked, MSRV
+  1.88. It builds with `cargo install --locked` on 1.99.1. Against
+  NEAT-AI-core's lockfile it exits 0. Against a lockfile with smallvec 1.6.0
+  it reports RUSTSEC-2021-0003 and exits 1, with the same JSON paths as
+  `worker/deno/tests/fixtures/cargo_audit/vulnerable_smallvec.json` (apart from
+  the fixture-only checksum and database fields). cargo-edit 0.13.14
+  (2026-10-21) is already the newest release, so it is unchanged.
 
 ## Evidence
 
@@ -88,35 +91,37 @@ Backend/CI change, so no UI evidence applies.
 
 ```mermaid
 flowchart LR
-    M[container/tools.json<br/>pwsh 7.6.11 + sha256] --> F[container/toolchains/pwsh.sh]
-    F --> C[Container image build]
-    F --> S["validate-scripts.yml<br/>tests shards (required)"]
-    F --> I["validate-scripts.yml<br/>integration-tests job"]
-    S --> V{"pwsh --version ==<br/>manifest version?"}
-    I --> V
-    V -- yes --> T["deno-test-shard.sh /<br/>deno task test:integration"]
-    V -- no --> X[step fails loud]
+    M["container/tools.json<br/>rust 1.99.1 + sha256"] --> F[container/toolchains/rust.sh]
+    F --> C[Container image]
+    M --> R["cargo-audit.yml / cargo-upgrade.yml<br/>jq -er reader step"]
+    R --> D["dtolnay/rust-toolchain<br/>toolchain: steps.rust.outputs.version"]
+    T["ci_container_parity_6017_test.ts<br/>rustToolchainDrift"] -. fails on drift .-> D
 ```
 
 ### CI/worker parity (head of this PR)
 
-| Tool or action    | Container / catalogue | CI                                                                                                                        | Drift guarded by                                                                                      |
-| ----------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| pwsh              | 7.6.11                | `tests`, `run-mode` and `integration-tests` install 7.6.11 through the same fragment and sha256; `pwsh --version` checked | `worker/deno/tests/ci_container_parity_6017_test.ts` (this PR)                                        |
-| shellcheck        | 0.11.0                | `validate-scripts.yml` 0.11.0, same amd64 sha256                                                                          | `worker/deno/tests/workflow_definitions_test.ts` (existing)                                           |
-| actionlint        | 1.7.12                | `validate-scripts.yml` 1.7.12, same amd64 sha256                                                                          | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
-| markdownlint-cli2 | 0.24.2                | `markdown-lint.yml` `@0.24.2`                                                                                             | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
-| gitleaks          | 8.30.1                | `gitleaks.yml` 8.30.1, same sha256                                                                                        | `worker/deno/tests/container_manifest_test.ts` (existing)                                             |
-| semgrep           | 1.182.1 wheel         | image tag 1.182.1 (different artefact, same version)                                                                      | `worker/deno/tests/container_manifest_test.ts`, `worker/deno/tests/pinned_actions_test.ts` (existing) |
-| shared Actions    | `PINNED_ACTIONS`      | every workflow under `.github/workflows/`                                                                                 | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
-| npm               | 12.2.3                | npm bundled with setup-node                                                                                               | Not compared: the issue says the bundled npm "need not match"                                         |
-| cspell            | 10.7.0                | no workflow runs cspell                                                                                                   | Nothing to compare                                                                                    |
-| Rust/clippy       | 1.99.1                | `container-build.yml` runs clippy inside the built image; `cargo-audit.yml`/`cargo-upgrade.yml` use floating `stable`     | Not compared: deliberate difference, not closed                                                       |
+| Tool or action    | Container / catalogue | CI                                                                                                                            | Drift guarded by                                                                                      |
+| ----------------- | --------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Rust              | 1.99.1                | `cargo-audit.yml` and `cargo-upgrade.yml` read 1.99.1 from the manifest; `container-build.yml` runs clippy inside the image   | `worker/deno/tests/ci_container_parity_6017_test.ts` (this PR)                                        |
+| cargo-audit       | not in the container  | `cargo-audit.yml` 0.23.0, template constant 0.23.0                                                                            | `worker/deno/tests/issue_4683_cargo_install_pins_test.ts` (existing)                                  |
+| cargo-edit        | not in the container  | `cargo-upgrade.yml` 0.13.14 (newest release)                                                                                  | `worker/deno/tests/issue_4683_cargo_install_pins_test.ts` (existing)                                  |
+| pwsh              | 7.6.11                | `validate-scripts.yml` installs 7.6.11 through the same fragment and sha256                                                   | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6031)                                          |
+| shellcheck        | 0.11.0                | `validate-scripts.yml` 0.11.0, same amd64 sha256                                                                              | `worker/deno/tests/workflow_definitions_test.ts` (existing)                                           |
+| actionlint        | 1.7.12                | `validate-scripts.yml` 1.7.12, same amd64 sha256                                                                              | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
+| markdownlint-cli2 | 0.24.2                | `markdown-lint.yml` `@0.24.2`                                                                                                 | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
+| gitleaks          | 8.30.1                | `gitleaks.yml` 8.30.1, same sha256                                                                                            | `worker/deno/tests/container_manifest_test.ts` (existing)                                             |
+| semgrep           | 1.182.1 wheel         | image tag 1.182.1 (different artefact, same version)                                                                          | `worker/deno/tests/container_manifest_test.ts`, `worker/deno/tests/pinned_actions_test.ts` (existing) |
+| shared Actions    | `PINNED_ACTIONS`      | every workflow under `.github/workflows/`                                                                                     | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
+| npm               | 12.2.3                | npm bundled with setup-node                                                                                                   | Not compared: the issue says the bundled npm "need not match"                                         |
+| Rust (fleet)      | 1.99.1                | generated fleet templates keep `toolchain: stable`; each fleet crate's `rust-toolchain.toml` picks the channel                | Not compared: deliberate difference                                                                   |
 
-Component versions are the same as at #6030. The before/after audit for those
-components is in that PR's summary, in the history of
-`docs/archive/pr-summaries/pr-summary-6017.md`. This PR changes no version or
-checksum.
+### Audit of the components this PR touches
+
+| Component   | Before  | After   | Published  | Source                                | Provenance / reason                                                                 |
+| ----------- | ------- | ------- | ---------- | ------------------------------------- | ----------------------------------------------------------------------------------- |
+| Rust        | 1.99.1  | 1.99.1  | 2026-10-13 | static.rust-lang.org/dist             | Unchanged: 1.100.1 (2026-11-27) fails two fleet clippy gates; see Undiscoverable Facts |
+| cargo-audit | 0.22.2  | 0.23.0  | 2026-11-10 | crates.io                             | `--locked` build from the crate's lockfile; no advisory exemption used               |
+| cargo-edit  | 0.13.14 | 0.13.14 | 2026-10-21 | crates.io                             | Unchanged: newest release                                                           |
 
 ## Acceptance Criteria
 
@@ -124,19 +129,19 @@ checksum.
 
 - **partial** — Provide complete before/after audit of every manifest component,
   optional provider, base image, OS package and extra versioned ARG — evidence:
-  `docs/archive/pr-summaries/pr-summary-6017.md` (#6030's audit table, in this
-  file's history) — reviewer: missing — reason: the reviewer saw only this diff.
-  #6030's table covers every manifest entry, but publication data for the image
-  digests, the sudo package and AWS Emulator is still unknown, because their
-  hosts refuse connections from this sandbox.
+  the audit table above, and #6030's table in this file's history — reviewer:
+  partial — reason: this PR audits Rust, cargo-audit and cargo-edit. Publication
+  data for the image digests, the sudo package and AWS Emulator is still
+  unknown, because their hosts refuse connections from this sandbox.
 - **partial** — Update manifest invariants, every version fixture and associated
   dependency pin, exercise regression tests including real parser/protocol/tool
   smoke cases. Verify no stale tool/binary survives cached build layers. —
-  evidence: `container/tools.json`, `container/toolchains/pwsh.sh` — reviewer:
-  partial — reason: several components still need their upgrades: Codex,
-  Claude/DeepSeek, Gemini, Playwright, cargo-deny, graft, Rust, Semgrep, Floci,
-  AWS CLI/Emulator, the Ruby base and sudo. The provider parser smoke checks and
-  the cached-layer check are also not done.
+  evidence: `worker/deno/lib/workflow_definitions.ts`,
+  `.github/workflows/cargo-audit.yml` — reviewer: partial — reason: these
+  components still need upgrades: Codex, Claude/DeepSeek, Gemini, Playwright,
+  cargo-deny, graft, Semgrep, Floci, AWS CLI/Emulator, the Ruby base, sudo,
+  and Rust once the fleet crates are fixed. The provider parser smoke checks
+  and the cached-layer check are not done.
 - **missing** — Fresh container build and version/integrity smoke tests on both
   architectures with all supported provider variants — reviewer: missing —
   reason: external: this host has no podman or docker, and the base-image
@@ -149,130 +154,95 @@ checksum.
 - **partial** — a real drift test fails when any shared CI/container version or
   same-artifact checksum disagrees (or a shared Action SHA in local workflows
   differs from the catalogue fallback), and passes with correct pins — evidence:
-  `worker/deno/tests/ci_container_parity_6017_test.ts::ci parity - live integration-tests installs the container's pinned pwsh (Issue #6017)`
-  — reviewer: partial — reason: pwsh, actionlint, markdownlint-cli2 and the
-  Actions are now guarded, and existing tests guard shellcheck, gitleaks and
-  semgrep. Rust/clippy parity is still not compared.
+  `worker/deno/tests/ci_container_parity_6017_test.ts::ci parity - live workflows install the container's pinned Rust toolchain (Issue #6017)`
+  — reviewer: partial — reason: Rust, pwsh, actionlint, markdownlint-cli2 and
+  the Actions are guarded here, and existing tests guard shellcheck, gitleaks,
+  semgrep and cargo-audit. The component upgrades listed above will each need
+  their own pins checked as they land.
 - **partial** — Provide a CI/worker parity table with verified versions, checks
   and deliberate differences. — evidence: the CI/worker parity table above —
-  reviewer: missing — reason: the reviewer judged the diff without this summary.
-  The table now records pwsh as matched, but the floating `stable` Rust in
-  `cargo-audit.yml` and `cargo-upgrade.yml` is recorded, not closed.
-- **partial** — PowerShell currently checks only presence/version output of the
-  runner-provided binary, whereas container pins 7.6.8: make the Linux runner
-  use the same version for comparable tests, and explicitly handle/test
-  supported OS-specific runners. Do not depend silently on preinstalled runner
-  tools. — evidence: `.github/workflows/validate-scripts.yml` (Install the
-  pinned PowerShell step in `tests`, `run-mode` and `integration-tests`),
-  `worker/deno/tests/ci_container_parity_6017_test.ts::ci parity - live integration-tests and tests shards install the container's pinned pwsh (Issue #6017)`,
-  `ci parity - a pwsh job on a Windows or macOS runner is a runner-OS finding (Issue #6017)`
-  — reviewer: partial — reason: the reviewer's gap was that no test checked the
-  pwsh jobs' runner OS. The `runs-on` check now closes it, and the standards
-  reviewer's `run-mode` gap is fixed too. Both fixes came after that review, and
-  no reviewer has re-checked this entry yet.
-- **unrequested** — a hostile 50,000-character whitespace line in the pwsh drift
-  fixtures — reviewer: unrequested — reason: the coding standards require one
-  hostile case per regex that runs on repository text, and the drift test adds
-  such regexes.
+  reviewer: missing — reason: the reviewer judged only the diff, not this
+  summary. The table now records Rust as matched in VibeCoder's own CI and the
+  fleet templates' `stable` as a deliberate difference. It stays partial while
+  components are still being upgraded.
+- **met** — cargo-audit.yml and cargo-upgrade.yml use conditional floating Rust
+  stable (no root Cargo.lock today); align comparable Rust/clippy toolchain
+  invocations with the container's supported version or record a specific,
+  tested reason for intentional compatibility-matrix differences — evidence:
+  `.github/workflows/cargo-audit.yml`, `.github/workflows/cargo-upgrade.yml`,
+  `worker/deno/tests/ci_container_parity_6017_test.ts::ci parity - live workflows install the container's pinned Rust toolchain (Issue #6017)`
+  — reviewer: met
+- **partial** — Audit CI-only tools (including zizmor, TruffleHog, cargo-audit,
+  cargo-edit, Checkov, Trivy, CodeQL) and update to current eligible safe
+  versions — evidence: `.github/workflows/cargo-audit.yml`,
+  `worker/deno/lib/workflow_definitions.ts` — reviewer: partial — reason:
+  cargo-audit moves to 0.23.0 and cargo-edit is already the newest (both
+  recorded in the audit table). zizmor, TruffleHog, Checkov, Trivy and CodeQL
+  are not audited yet.
+- **unrequested** — the NEAT-AI-Forests correction in `docs/CONTAINER.md` and
+  the rust `notes` — reviewer: unrequested — reason: the sentences this PR
+  rewrites listed Forests' 1.99.0 pin as an open PR. Its default branch now
+  pins `channel = "1.99.0"` and `rust-version = "1.99"` (checked from a clone
+  for this PR), so leaving it would keep a false line in a sentence the diff
+  edits.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Writing a gate over text (fail closed): the `run-mode` job
-  runs `test:run-mode`, which includes `run_ps1_launcher_test.ts`, on the
-  runner's pwsh, and `pwshInstallDrift` did not cover it — evidence:
-  `.github/workflows/validate-scripts.yml` (`run-mode` job),
-  `worker/deno/tests/ci_container_parity_6017_test.ts` (`PWSH_JOBS`) — reason:
-  fixed in this diff. The job installs the pinned pwsh, and the drift test
-  requires it (red with the step removed).
-- **violation** — Comments match the code: the `tests` comment said
-  `deno-test-shard.sh` fails loud without pwsh — evidence:
-  `.github/workflows/validate-scripts.yml` (`tests` job) — reason: fixed in this
-  diff. It now names `pwsh_suites_in_the_gate_test.ts`.
-- **violation** — A code change owes a docs change: the `integration-tests`
-  comment and this summary said only `integration-tests` provisions pwsh —
-  evidence: `.github/workflows/validate-scripts.yml` (`integration-tests`
-  comment), this file — reason: fixed in this diff.
-- **violation** — DRY: the same install step is written out in three jobs —
-  evidence: `.github/workflows/validate-scripts.yml` (`tests`, `run-mode`,
-  `integration-tests`) — reason: not fixed. The drift test checks that each copy
-  installs from the manifest, unconditionally, before its suites, but not that
-  the `rm` line or the version check match. A shared script or composite action
-  is still to be done.
-
-- **violation** — Writing a gate over text: `pwshInstallDrift` passed an install
-  step that was guarded by `if:`, loosened with `|| true`, or only quoted in
-  `echo` — evidence: `worker/deno/tests/ci_container_parity_6017_test.ts:276` —
-  reason: fixed in this diff. Only an exact, unconditional install line counts
-  now, and each evasion has its own test.
-- **violation** — A Code Change Owes a Docs Change: `docs/CONTAINER.md` still
-  said validate-scripts.yml "fails loud without PowerShell" — evidence:
-  `docs/CONTAINER.md:182` — reason: fixed in this diff. The sentence now
-  describes the pinned install.
-- **clean** — Areas the reviewer checked and found compliant:
-  - Review-enforced rules: no dummy or "how" tests, and the new test goes red
-    without its change.
-  - Unread input never passes silently.
-  - Regexes are bounded against ReDoS.
-  - Steps fail loud (`set -euo pipefail`, `jq -e`, exact version compare).
-  - The download is pinned by checksum, and no secrets or credentials are added.
-  - KISS/DRY: the shared fragment is reused.
-  - Australian English throughout.
-  - The `aws-emulator.yml` precedent the step cites exists.
+- **violation** — Writing a gate over text: the `rustup` check was a substring
+  match that missed continued lines, double spaces, `toolchain add`,
+  `override set` and the `sh.rustup.rs` installer — evidence:
+  `worker/deno/tests/ci_container_parity_6017_test.ts` — reason: fixed in this
+  diff. Any `rustup` mention or non-dtolnay Rust installer action is now
+  reported fail-closed, with one evasion test per variant.
+- **violation** — Writing a gate over text: the reader check accepted any
+  `version=` write and any earlier `id:` in the file, including another job —
+  evidence: `worker/deno/tests/ci_container_parity_6017_test.ts` — reason:
+  fixed in this diff. The exact write line is required, the search is limited
+  to the step's own job, and both evasions are tested.
+- **violation** — Writing a gate over text / Every outcome of a branch you add
+  needs a test: there were no tests for the `- name:`-before-`uses:` layout,
+  a multi-line comment block, or an empty `toolchain:` value — evidence:
+  `worker/deno/tests/ci_container_parity_6017_test.ts` — reason: fixed in this
+  diff, each with an exact-findings test.
+- **clean** — Workflow behaviour change has validator coverage (the live test
+  plus negative fixtures); `strict-mode` (`set -euo pipefail` in the reader
+  step); `action-pins` unchanged; the cargo-audit lock-step test
+  (`worker/deno/tests/issue_4683_cargo_install_pins_test.ts`) still goes red
+  when one side moves alone; no existing test expectation changed; hostile
+  50,000-space input; Australian English. Review-enforced rules checked:
+  Check where you insert, the docs sweep for the old value, documentation-drift
+  tests (none added), dummy and "how" tests.
 
 ## Test Plan
 
-- `worker/deno/tests/ci_container_parity_6017_test.ts` (edited) adds the pwsh
-  rule and 21 tests, 41 tests in the file. They cover:
-  - a well-formed fixture, and the live workflow with a positive control;
-  - a presence check without the install;
-  - an install after the integration run, a commented-out install, and an
-    install reading another manifest;
-  - an install only in another job, a missing workflow or job, and an install
-    guarded by `if:`;
-  - an install loosened with `continue-on-error:` or `|| true`, or present only
-    inside `echo`;
-  - a `validate` job running `pwsh --version`, plus a `pwsh.sh` look-alike that
-    must not fire;
-  - a hostile 50,000-character line;
-  - a `tests` shard job without the install, with the install after the shard
-    run, or with the install guarded by `if:`;
-  - the shard script run from a job that has no install;
-  - a pwsh job on `windows-latest`, `macos-14` or a matrix expression, and one
-    on `ubuntu-24.04-arm` that must not fire.
-
-  No existing test in the file changed its expectations; only its `@std/assert`
-  import was extended.
-- Red/green: with `.github/workflows/validate-scripts.yml` restored to
-  `origin/main`, the live pwsh test failed. With it restored to `312ed266`,
-  where only `integration-tests` installed pwsh,
-  `ci parity - live integration-tests and tests shards install the container's pinned pwsh (Issue #6017)`
-  also failed (38 passed, 1 failed). It passes at the head (41 passed).
-- At the head (`deno test -A`, stdin from `/dev/null`), 278 tests passed, 0
-  failed, across:
-  - `container_manifest_test.ts`
-  - `pr_check_contexts_test.ts`
-  - `test_shard_plan_test.ts`
-  - `workflow_definitions_test.ts`
-  - `pwsh_suites_in_the_gate_test.ts`
-  - `issue_3333_validate_scripts_pr_only_test.ts`
-  - `run_mode_ci_coverage_test.ts`
-  - `pr_summary_ci_workflow_3768_test.ts`
-- Run on the head (`deno test -A`, stdin from `/dev/null`): the parity test and
-  five related tests passed, 246 tests in all, 0 failed:
-  - `worker/deno/tests/pr_summary_ci_workflow_3768_test.ts`
-  - `worker/deno/tests/issue_3333_validate_scripts_pr_only_test.ts`
-  - `worker/deno/tests/run_mode_ci_coverage_test.ts`
-  - `worker/deno/tests/container_image_hash_test.ts`
-  - `worker/deno/tests/container_manifest_test.ts`
-- `actionlint .github/workflows/validate-scripts.yml` exited 0. markdownlint
-  reported 0 issues on `docs/CONTAINER.md`.
-- The CI install step itself was not run here, because this host has no GitHub
-  runner. The `tests` and `integration-tests` jobs on this PR's head are its
-  first execution.
-- `./quality.sh < /dev/null` on head `bf28dbcc` reported "Result: PASSED (with
-  skipped checks)", with every stage passing except two that were skipped:
-  config integration (no `.config.json` on this host) and checkov (not
-  installed). The first attempt hit the 900-second cap I set while the uncached
-  Deno suite was running, so I re-ran it with a 2,400-second cap.
+- `worker/deno/tests/ci_container_parity_6017_test.ts` — Rust toolchain rule
+  fixture tests (floating, quoted and mismatched toolchains; no toolchain; empty
+  and comment-only toolchain values; missing, wrong-id, wrong-write,
+  later-placed, other-job and `continue-on-error` reader steps; commented-out
+  pins; the `- name:` layout; a comment block; six rustup and installer-action
+  evasions; a rustup mention in `name:`; a non-Rust look-alike; a 50,000-space
+  hostile input; a manifest with no rust). The live test is
+  `ci parity - live workflows install the container's pinned Rust toolchain (Issue #6017)`.
+  `deno task test:unit tests/ci_container_parity_6017_test.ts`: 69 passed, 0
+  failed at head.
+- Red against base: with `origin/main`'s `cargo-audit.yml` and
+  `cargo-upgrade.yml` (`toolchain: stable`) checked out, the file ran 56 passed
+  and 1 failed (the live Rust test). It passes at head.
+- Corpus run: the rule over all 16 committed workflows finds 2 dtolnay steps
+  (`cargo-audit.yml`, `cargo-upgrade.yml`) and 0 findings at head (0 false
+  positives). On base the live test fails on those same two workflows'
+  `toolchain: stable`. No workflow mentions `rustup` or another Rust installer
+  action.
+- Related existing tests, unchanged and passing:
+  `worker/deno/tests/issue_4683_cargo_install_pins_test.ts`,
+  `worker/deno/tests/workflow_hardening_test.ts`,
+  `worker/deno/tests/cargo_audit_template_5717_test.ts` (header comment only),
+  `worker/deno/tests/audit_template_ready_for_review_5717_test.ts`,
+  `worker/deno/tests/workflow_definitions_test.ts`,
+  `worker/deno/tests/workflow_template_audit_conformance_test.ts`,
+  `worker/deno/tests/container_manifest_test.ts`,
+  `worker/deno/tests/toolchain_selfcheck_test.ts`. `actionlint` on both
+  workflows reported nothing.
+- `./quality.sh`: GATE_RESULT_LINE
