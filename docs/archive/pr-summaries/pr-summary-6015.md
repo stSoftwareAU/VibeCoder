@@ -41,21 +41,21 @@ belongs to #6016. Part of #6015.
   report it as unverifiable. The audit pre-filer (5h2c) runs inside the
   checkout, so it reads the named file (`readRepoTextFile`, which refuses
   absolute and `..` paths and, through `readConfinedTextFile`, a file that
-  resolves through a symlink outside the checkout or is over 64 KiB) and judges a plain version file by its content
-  through `assessNodeVersion`: a patched `.node-version` files nothing, and a
-  finding names the value read when the file is missing, unreadable, not a plain
-  exact version, or below its line's floor (verifier finding; tests
+  resolves through a symlink outside the checkout or is over 64 KiB) and judges
+  a plain version file by its content through `assessNodeVersion`: a patched
+  `.node-version` files nothing, and a finding names the value read when the
+  file is missing, unreadable, not a plain exact version, or below its line's
+  floor (verifier finding; tests
   `scanNodeRuntimePins - a patched node-version-file passes when the file is read`,
   `... a vulnerable, missing or non-plain node-version-file is reported naming the value`,
   `runTask - node-runtime pre-filer reads the checkout's node-version-file`
   (patched, vulnerable, missing, driven through the real reader on a temporary
   checkout) and `... refuses a node-version-file symlinked outside the checkout`
   and `readRepoTextFile - confines reads to the checkout`, from PR #6023
-  review).
-  The prompt names the existing exception: this repository's own workflows keep
-  reading `.node-version`, as `worker/deno/tests/workflow_hardening_test.ts`
-  requires. The changed-workflow gate is baseline-diffed, so that existing step
-  does not block an unrelated PR.
+  review). The prompt names the existing exception: this repository's own
+  workflows keep reading `.node-version`, as
+  `worker/deno/tests/workflow_hardening_test.ts` requires. The changed-workflow
+  gate is baseline-diffed, so that existing step does not block an unrelated PR.
 - Scope: setup-node's installed runtime only. The Node a JavaScript action's
   `runs.using` embeds ships with the GitHub runner and cannot be pinned from
   workflow YAML. The finding text says so, and no action pin was changed.
@@ -270,15 +270,14 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
     finding and a 26.15.1 control files nothing. A `node-version-file` is read
     through the real reader from a temporary checkout (patched files nothing;
     vulnerable and missing each file one finding naming `.node-version`), and a
-    `.node-version` symlinked outside the checkout files an "unreadable"
-    finding without the outside content, whether that content is a clean
-    version or a secret. `readRepoTextFile - confines reads to the checkout`
-    has an in-repository control plus `..`, absolute, file-symlink,
-    directory-symlink and missing-then-`..` refusals. The Issue #5051
-    stale-lockfile test's fixture step gained `node-version: '26.15.1'` so it
-    stays about the lockfile. Its assertions are unchanged, and it still goes
-    red without the #5051 code because `setup-node@v4` stays tag-pinned and
-    unlocked.
+    `.node-version` symlinked outside the checkout files an "unreadable" finding
+    without the outside content, whether that content is a clean version or a
+    secret. `readRepoTextFile - confines reads to the checkout` has an
+    in-repository control plus `..`, absolute, file-symlink, directory-symlink
+    and missing-then-`..` refusals. The Issue #5051 stale-lockfile test's
+    fixture step gained `node-version: '26.15.1'` so it stays about the
+    lockfile. Its assertions are unchanged, and it still goes red without the
+    #5051 code because `setup-node@v4` stays tag-pinned and unlocked.
   - Red on the earlier head (`df1cf3a5cf`, before the review fix): the two
     symlink `runTask` tests and the `readRepoTextFile` confinement test fail
     there and pass now.
@@ -294,8 +293,11 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
   `tests/github_actions_audit_template_test.ts`,
   `tests/issue_prompt_workflow_files_test.ts`,
   `tests/workflow_definitions_test.ts` and `tests/workflow_hardening_test.ts`:
-  288 passed, 0 failed (re-run after the PR #6023 review fix; the count rose with the new `node-version-file` tests). `deno task check:manifests`: 852 passed, 0 failed (run before that fix).
-- Full `./quality.sh < /dev/null` at `1fb59c61a1` (before the PR #6023 review fix to `readRepoTextFile` and its tests; not re-run since):
+  288 passed, 0 failed (re-run after the PR #6023 review fix; the count rose
+  with the new `node-version-file` tests). `deno task check:manifests`: 852
+  passed, 0 failed (run before that fix).
+- Full `./quality.sh < /dev/null` at `1fb59c61a1` (before the PR #6023 review
+  fix to `readRepoTextFile` and its tests; not re-run since):
   `Result: PASSED (with skipped checks)`. The gate itself skipped config
   integration and checkov.
 
