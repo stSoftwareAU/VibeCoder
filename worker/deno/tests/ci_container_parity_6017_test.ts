@@ -36,7 +36,7 @@
  * committed repository.
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { PINNED_ACTIONS } from "../lib/pinned_actions.ts";
 import {
@@ -240,6 +240,171 @@ function toolPinDrift(manifest: ToolManifest, workflows: Workflows): string[] {
       }
     }
   }
+  return findings;
+}
+
+// ---------------------------------------------------------------------------
+// PowerShell rule: every job that runs a pwsh suite installs the container's pwsh
+// ---------------------------------------------------------------------------
+
+const PWSH_INSTALL = "bash container/toolchains/pwsh.sh";
+const PWSH_MANIFEST_ENV =
+  'TOOLCHAIN_MANIFEST="${GITHUB_WORKSPACE}/container/tools.json"';
+const INTEGRATION_RUN = "deno task test:integration";
+const SHARD_RUN = ".github/scripts/deno-test-shard.sh";
+const RUN_MODE_RUN = "deno task test:run-mode";
+
+/**
+ * The jobs that run suites spawning `pwsh`, and the command that runs them.
+ * `integration-tests` runs the setup.ps1 integration suites; the `tests`
+ * shards run the run.ps1 launcher suites `IN_GATE_SCRIPT_SUITES` keeps in the
+ * gate; `run-mode` runs `test:run-mode`, which includes those launcher suites.
+ * Each must install the pinned pwsh before that command.
+ */
+const PWSH_JOBS: readonly { job: string; run: string }[] = [
+  { job: "integration-tests", run: INTEGRATION_RUN },
+  { job: "tests", run: SHARD_RUN },
+  { job: "run-mode", run: RUN_MODE_RUN },
+];
+
+/** Index range `[start, end)` of job `job` in `lines`, or undefined. */
+function jobRange(
+  lines: readonly string[],
+  job: string,
+): { start: number; end: number } | undefined {
+  const start = lines.findIndex((l) => l === `  ${job}:`);
+  if (start === -1) return undefined;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^(?: {2})?[A-Za-z0-9_-]+:/.test(lines[i] ?? "")) {
+      end = i;
+      break;
+    }
+  }
+  return { start, end };
+}
+
+/** The `integration-tests` job block of the active text, or undefined. */
+function integrationJobBlock(active: string): string | undefined {
+  const lines = active.split("\n");
+  const range = jobRange(lines, "integration-tests");
+  return range && lines.slice(range.start, range.end).join("\n");
+}
+
+/** The step-level key on a step line (`- key:` or a key at step indent + 2). */
+function stepKey(line: string, indent: string, first: boolean): string {
+  if (first) return line.slice(indent.length + 2);
+  if (line.startsWith(`${indent}  `) && line[indent.length + 2] !== " ") {
+    return line.slice(indent.length + 2);
+  }
+  return "";
+}
+
+/** Findings for one job's pwsh install, ahead of its `run` command. */
+function jobPwshFindings(
+  file: string,
+  job: string,
+  run: string,
+  block: readonly string[],
+): string[] {
+  const findings: string[] = [];
+  // container/toolchains/pwsh.sh installs the Linux tarball only, so a job on
+  // a Windows or macOS runner would fail it — or, worse, use that runner's own
+  // pwsh. A pwsh job must name a GitHub-hosted Ubuntu runner.
+  const runsOn = block.find((l) => l.startsWith("    runs-on:"));
+  const os = runsOn?.slice("    runs-on:".length).trim() ?? "";
+  if (!/^ubuntu-[a-z0-9.-]{1,32}$/.test(os)) {
+    findings.push(
+      `${file}: ${job} runs-on "${os}" is not an Ubuntu runner the Linux pwsh install supports`,
+    );
+  }
+  const install = block.findIndex((l) => l.trim() === PWSH_INSTALL);
+  if (install === -1) {
+    findings.push(`${file}: ${job} does not run "${PWSH_INSTALL}"`);
+  } else {
+    const first = block.find((l) => /^\s*- /.test(l)) ?? "";
+    const indent = first.slice(0, first.length - first.trimStart().length);
+    const dash = `${indent}- `;
+    let from = install;
+    while (from > 0 && !(block[from] ?? "").startsWith(dash)) from--;
+    let to = install + 1;
+    while (to < block.length && !(block[to] ?? "").startsWith(dash)) to++;
+    const step = block.slice(from, to);
+    if (!step.slice(0, install - from).join("\n").includes(PWSH_MANIFEST_ENV)) {
+      findings.push(
+        `${file}: ${job} pwsh install does not set ${PWSH_MANIFEST_ENV}`,
+      );
+    }
+    const keys = step.map((l, i) => stepKey(l, indent, i === 0));
+    if (keys.some((k) => k.startsWith("if:"))) {
+      findings.push(`${file}: ${job} pwsh install step is conditional (if:)`);
+    }
+    if (keys.some((k) => k.startsWith("continue-on-error:"))) {
+      findings.push(
+        `${file}: ${job} pwsh install step may fail silently (continue-on-error:)`,
+      );
+    }
+  }
+  const at = block.findIndex((l) => l.includes(run));
+  if (at === -1) {
+    findings.push(`${file}: ${job} does not run "${run}"`);
+  } else if (install !== -1 && install > at) {
+    findings.push(`${file}: ${job} installs pwsh after "${run}"`);
+  }
+  return findings;
+}
+
+/**
+ * PowerShell drift findings. Fails closed: each job in {@link PWSH_JOBS} must
+ * install the container's pinned pwsh through the shared fragment, as an
+ * unconditional step that cannot fail silently, from the repository manifest,
+ * before it runs its pwsh suites. Any other job that runs one of those
+ * commands is a finding, and no other job may call `pwsh`.
+ */
+function pwshInstallDrift(workflows: Workflows): string[] {
+  const found = findWorkflow(workflows, "validate-scripts.yml");
+  if (found === undefined) {
+    return [
+      "validate-scripts.yml: workflow file missing, the pwsh install cannot be checked",
+    ];
+  }
+  const file = found.file;
+  // Comment lines are blanked, not removed, so line numbers stay true.
+  const lines = found.text.split(/\r?\n/).map((l) =>
+    l.trimStart().startsWith("#") ? "" : l
+  );
+  const findings: string[] = [];
+  const covered: { start: number; end: number }[] = [];
+  for (const { job, run } of PWSH_JOBS) {
+    const range = jobRange(lines, job);
+    if (range === undefined) {
+      findings.push(`${file}: no ${job} job found`);
+      continue;
+    }
+    covered.push(range);
+    findings.push(
+      ...jobPwshFindings(file, job, run, lines.slice(range.start, range.end)),
+    );
+  }
+  const inCovered = (i: number) =>
+    covered.some((r) => i >= r.start && i < r.end);
+  lines.forEach((line, i) => {
+    if (inCovered(i)) return;
+    if (/\bpwsh\b/.test(line.replaceAll("pwsh.sh", ""))) {
+      findings.push(
+        `${file}:${i + 1}: uses the runner's pwsh without the pinned install`,
+      );
+    }
+    for (const { job, run } of PWSH_JOBS) {
+      if (line.includes(run)) {
+        findings.push(
+          `${file}:${
+            i + 1
+          }: runs "${run}" outside the ${job} job's pinned pwsh install`,
+        );
+      }
+    }
+  });
   return findings;
 }
 
@@ -623,6 +788,339 @@ Deno.test("ci parity - a non-catalogue action used consistently across workflows
 });
 
 // ---------------------------------------------------------------------------
+// Fixture tests: PowerShell rule
+// ---------------------------------------------------------------------------
+
+const PWSH_STEP = [
+  "      - name: Install the pinned PowerShell",
+  "        run: |",
+  "          set -euo pipefail",
+  "          sudo env CURL_RETRY=1 \\",
+  `            ${PWSH_MANIFEST_ENV} \\`,
+  `            ${PWSH_INSTALL}`,
+];
+const INTEGRATION_STEP = [
+  "      - name: Deno integration tests",
+  "        run: |",
+  `          ${INTEGRATION_RUN}`,
+];
+
+const SHARD_STEP = [
+  "      - name: Deno tests (shard 1 of 4)",
+  "        run: |",
+  `          ${SHARD_RUN} 0 4`,
+];
+
+function pwshWorkflow(
+  integrationSteps: readonly string[],
+  validateSteps: readonly string[] = [],
+  shardSteps: readonly string[] = [...PWSH_STEP, ...SHARD_STEP],
+  shardRunner = "ubuntu-latest",
+): string {
+  return [
+    "jobs:",
+    "  validate:",
+    "    steps:",
+    ...validateSteps,
+    "  tests:",
+    `    runs-on: ${shardRunner}`,
+    "    steps:",
+    ...shardSteps,
+    "  integration-tests:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    ...integrationSteps,
+    "  run-mode:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    ...PWSH_STEP,
+    `      - run: ${RUN_MODE_RUN}`,
+    "  other:",
+    "    steps:",
+    "      - run: echo done",
+  ].join("\n");
+}
+
+const PWSH_FILE = "validate-scripts.yml";
+
+Deno.test("ci parity - a well-formed pwsh install in integration-tests yields no findings (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...PWSH_STEP, ...INTEGRATION_STEP]),
+    }),
+    [],
+  );
+});
+
+Deno.test("ci parity - a presence check without the install is a missing-install finding (Issue #6017)", () => {
+  const check = [
+    "      - name: Check PowerShell is available",
+    "        run: |",
+    "          command -v pwsh",
+    "          pwsh --version",
+  ];
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...check, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a pwsh install after the integration run is an ordering finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...INTEGRATION_STEP, ...PWSH_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests installs pwsh after "${INTEGRATION_RUN}"`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a commented-out pwsh install is a missing-install finding (Issue #6017)", () => {
+  const commented = PWSH_STEP.map((l) => `      # ${l.trim()}`);
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...commented, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a pwsh install pointing at another manifest is a manifest finding (Issue #6017)", () => {
+  const other = PWSH_STEP.map((l) =>
+    l.replace("container/tools.json", "other/tools.json")
+  );
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...other, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests pwsh install does not set ${PWSH_MANIFEST_ENV}`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a pwsh install only in another job is a missing-install finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow(INTEGRATION_STEP, PWSH_STEP),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+function installStepWith(
+  extra: readonly string[],
+  install: string = PWSH_INSTALL,
+): string[] {
+  return [
+    "      - name: Install the pinned PowerShell",
+    ...extra,
+    "        run: |",
+    "          set -euo pipefail",
+    "          sudo env CURL_RETRY=1 \\",
+    `            ${PWSH_MANIFEST_ENV} \\`,
+    `            ${install}`,
+  ];
+}
+
+Deno.test("ci parity - a pwsh install step guarded by if is a finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([
+        ...installStepWith(["        if: false"]),
+        ...INTEGRATION_STEP,
+      ]),
+    }),
+    [`${PWSH_FILE}: integration-tests pwsh install step is conditional (if:)`],
+  );
+});
+
+Deno.test("ci parity - a pwsh install step with continue-on-error is a finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([
+        ...installStepWith(["        continue-on-error: true"]),
+        ...INTEGRATION_STEP,
+      ]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests pwsh install step may fail silently (continue-on-error:)`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a pwsh install written with || true is a missing-install finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([
+        ...installStepWith([], `${PWSH_INSTALL} || true`),
+        ...INTEGRATION_STEP,
+      ]),
+    }),
+    [`${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`],
+  );
+});
+
+Deno.test("ci parity - a pwsh install only inside an echo is a missing-install finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([
+        ...installStepWith([], `echo "${PWSH_INSTALL}"`),
+        ...INTEGRATION_STEP,
+      ]),
+    }),
+    [`${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`],
+  );
+});
+
+Deno.test("ci parity - pwsh used in another job is a runner-pwsh finding (Issue #6017)", () => {
+  const validate = [
+    "      - name: Version",
+    "        run: |",
+    "          pwsh --version",
+  ];
+  // Line 1 `jobs:`, 2 `validate:`, 3 `steps:`, 4-5 step header, 6 the call.
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...PWSH_STEP, ...INTEGRATION_STEP], validate),
+    }),
+    [`${PWSH_FILE}:6: uses the runner's pwsh without the pinned install`],
+  );
+});
+
+Deno.test("ci parity - a line naming pwsh.sh only is not a runner-pwsh finding (Issue #6017)", () => {
+  const validate = [
+    "      - name: List",
+    "        run: |",
+    "          ls container/toolchains/pwsh.sh",
+  ];
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...PWSH_STEP, ...INTEGRATION_STEP], validate),
+    }),
+    [],
+  );
+});
+
+Deno.test("ci parity - a missing workflow or job fails closed for pwsh (Issue #6017)", () => {
+  assertEquals(pwshInstallDrift({}), [
+    "validate-scripts.yml: workflow file missing, the pwsh install cannot be checked",
+  ]);
+  assertEquals(pwshInstallDrift({ [PWSH_FILE]: "jobs:\n  validate:\n" }), [
+    `${PWSH_FILE}: no integration-tests job found`,
+    `${PWSH_FILE}: no tests job found`,
+    `${PWSH_FILE}: no run-mode job found`,
+  ]);
+});
+
+Deno.test("ci parity - a shard job running the suites on the runner's pwsh is a missing-install finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow(
+        [...PWSH_STEP, ...INTEGRATION_STEP],
+        [],
+        SHARD_STEP,
+      ),
+    }),
+    [`${PWSH_FILE}: tests does not run "${PWSH_INSTALL}"`],
+  );
+});
+
+Deno.test("ci parity - a shard job installing pwsh after the shard run is an ordering finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow(
+        [...PWSH_STEP, ...INTEGRATION_STEP],
+        [],
+        [...SHARD_STEP, ...PWSH_STEP],
+      ),
+    }),
+    [`${PWSH_FILE}: tests installs pwsh after "${SHARD_RUN}"`],
+  );
+});
+
+Deno.test("ci parity - a shard install guarded by if is a finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow(
+        [...PWSH_STEP, ...INTEGRATION_STEP],
+        [],
+        [...installStepWith(["        if: false"]), ...SHARD_STEP],
+      ),
+    }),
+    [`${PWSH_FILE}: tests pwsh install step is conditional (if:)`],
+  );
+});
+
+Deno.test("ci parity - a pwsh job on a Windows or macOS runner is a runner-OS finding (Issue #6017)", () => {
+  for (const runner of ["windows-latest", "macos-14", "${{ matrix.os }}"]) {
+    assertEquals(
+      pwshInstallDrift({
+        [PWSH_FILE]: pwshWorkflow(
+          [...PWSH_STEP, ...INTEGRATION_STEP],
+          [],
+          [...PWSH_STEP, ...SHARD_STEP],
+          runner,
+        ),
+      }),
+      [
+        `${PWSH_FILE}: tests runs-on "${runner}" is not an Ubuntu runner the Linux pwsh install supports`,
+      ],
+    );
+  }
+});
+
+Deno.test("ci parity - a pwsh job on an Ubuntu arm runner yields no findings (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow(
+        [...PWSH_STEP, ...INTEGRATION_STEP],
+        [],
+        [...PWSH_STEP, ...SHARD_STEP],
+        "ubuntu-24.04-arm",
+      ),
+    }),
+    [],
+  );
+});
+
+Deno.test("ci parity - the shard script run in a job without the install is a finding (Issue #6017)", () => {
+  // Line 1 `jobs:`, 2 `validate:`, 3 `steps:`, 4-5 step header, 6 the call.
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow(
+        [...PWSH_STEP, ...INTEGRATION_STEP],
+        SHARD_STEP,
+      ),
+    }),
+    [
+      `${PWSH_FILE}:6: runs "${SHARD_RUN}" outside the tests job's pinned pwsh install`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a 50,000-character whitespace line in integration-tests stays bounded for pwsh (Issue #6017)", () => {
+  const hostile = " ".repeat(50000) + "x";
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([hostile, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Live repository
 // ---------------------------------------------------------------------------
 
@@ -665,4 +1163,22 @@ Deno.test("ci parity - live workflow Action SHAs agree with the PINNED_ACTIONS c
     `only ${result.compared} catalogue coordinates were compared`,
   );
   assertEquals(result.findings, []);
+});
+
+Deno.test("ci parity - live integration-tests and tests shards install the container's pinned pwsh (Issue #6017)", async () => {
+  const workflows = await loadLiveWorkflows();
+  // Positive control: the live job block must contain the fragment invocation.
+  const live = findWorkflow(workflows, "validate-scripts.yml");
+  assert(live !== undefined, "validate-scripts.yml not found");
+  const block = integrationJobBlock(activeText(live.text));
+  assert(block !== undefined, "integration-tests job not found");
+  assertStringIncludes(block, PWSH_INSTALL);
+  // Positive control for the shard job too: it must contain the shard run.
+  const lines = activeText(live.text).split("\n");
+  const shards = jobRange(lines, "tests");
+  assert(shards !== undefined, "tests job not found");
+  const shardBlock = lines.slice(shards.start, shards.end).join("\n");
+  assertStringIncludes(shardBlock, SHARD_RUN);
+  assertStringIncludes(shardBlock, PWSH_INSTALL);
+  assertEquals(pwshInstallDrift(workflows), []);
 });
