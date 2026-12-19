@@ -1329,85 +1329,160 @@ function checksWithoutShortCircuit(
   );
 }
 
+/** Tools whose arm64 `--version` the arm64 job must compare with its pin. */
+const ARM64_TOOLS = ["node", "npm"] as const;
+
 /**
  * Checks that `container-build.yml` builds the image on a GitHub-hosted arm64
- * runner and checks its Node and npm pins (Issue #6016), so the arm64 image is
- * verified in CI as well as the amd64 one.
+ * runner and verifies its Node and npm (Issue #6016), so the arm64 image is
+ * checked in CI as well as the amd64 one.
  *
- * Fails loud: a workflow that cannot be read is a violation, never a pass.
+ * Each arm64 job (`runs-on` ending in `-arm`) is judged on its own. It must
+ * build the image with `docker build -f`; for `node` and `npm` it must probe
+ * the image's `--version` with `--entrypoint`, select the manifest pin, and
+ * compare the two in a block that exits 1 on mismatch. It must have no job
+ * `if:` and no `continue-on-error` on the job or any step. The workflow passes
+ * when one arm64 job has no problems; otherwise the first arm64 job's problems
+ * are reported.
+ *
+ * Fails loud: a workflow that cannot be parsed is a violation, never a pass.
  *
  * @param workflowYaml - Raw `.github/workflows/container-build.yml` text.
- * @returns Human-readable violations; empty when every check is present.
+ * @returns Human-readable violations; empty when an arm64 job passes.
  */
 export function findArm64BuildViolations(workflowYaml: string): string[] {
-  const violations: string[] = [];
-
   let jobs: unknown;
   try {
     const workflow = parseYaml(workflowYaml) as { jobs?: unknown } | null;
     jobs = workflow?.jobs;
-  } catch {
-    jobs = undefined;
+  } catch (error) {
+    return [
+      "container-build.yml could not be read as YAML " +
+      `(${(error as Error).message}), so arm64 verification is not ` +
+      "checked (Issue #6016)",
+    ];
   }
   if (typeof jobs !== "object" || jobs === null) {
-    violations.push(
+    return [
       "container-build.yml could not be read as a workflow with a jobs " +
-        "object, so arm64 verification is not checked (Issue #6016)",
-    );
-    return violations;
+      "object, so arm64 verification is not checked (Issue #6016)",
+    ];
   }
 
-  const arm64Jobs: unknown[] = [];
-  for (const job of Object.values(jobs as Record<string, unknown>)) {
-    const runsOn = (job as { "runs-on"?: unknown } | null)?.["runs-on"];
-    if (typeof runsOn === "string" && runsOn.endsWith("-arm")) {
-      arm64Jobs.push(job);
-    }
-  }
+  const arm64Jobs = Object.values(jobs as Record<string, unknown>).filter(
+    (job) => {
+      const runsOn = objectOf(job)["runs-on"];
+      return typeof runsOn === "string" && runsOn.endsWith("-arm");
+    },
+  );
   if (arm64Jobs.length === 0) {
-    violations.push(
+    return [
       "container-build.yml has no job on a GitHub-hosted arm64 runner " +
-        "(runs-on ending in -arm), so the arm64 image is never built in CI " +
-        "(Issue #6016)",
+      "(runs-on ending in -arm), so the arm64 image is never built in CI " +
+      "(Issue #6016)",
+    ];
+  }
+
+  const problems = arm64Jobs.map(arm64JobProblems);
+  return problems.find((found) => found.length === 0) ?? problems[0]!;
+}
+
+/** Problems with one arm64 job; empty when it builds and verifies the image. */
+function arm64JobProblems(job: unknown): string[] {
+  const jobKeys = objectOf(job);
+  const problems: string[] = [];
+
+  if ("if" in jobKeys) {
+    problems.push(
+      "container-build.yml's arm64 job has an if: key, so it can be skipped " +
+        "and never build the image (Issue #6016): it must always run, gating " +
+        "its steps on IMAGE_CHANGED as the container job does",
     );
-    return violations;
+  }
+  if (isTolerated(jobKeys["continue-on-error"])) {
+    problems.push(
+      "container-build.yml's arm64 job sets continue-on-error, so a failed " +
+        "arm64 build or Node check would not fail the run (Issue #6016)",
+    );
   }
 
-  const codeLines: string[] = [];
-  for (const job of arm64Jobs) {
-    const steps = (job as { steps?: unknown } | null)?.steps;
-    if (!Array.isArray(steps)) continue;
-    for (const step of steps) {
-      const run = (step as { run?: unknown } | null)?.run;
-      if (typeof run !== "string") continue;
-      codeLines.push(
-        ...run.split("\n").map(codeOf).filter((line) =>
-          line !== "" && !line.startsWith("#")
-        ),
-      );
-    }
+  const steps: unknown[] = Array.isArray(jobKeys["steps"])
+    ? jobKeys["steps"]
+    : [];
+  const stepLines: string[][] = [];
+  let stepTolerated = false;
+  for (const step of steps) {
+    const stepKeys = objectOf(step);
+    if (isTolerated(stepKeys["continue-on-error"])) stepTolerated = true;
+    const run = stepKeys["run"];
+    stepLines.push(typeof run === "string" ? codeLinesOf(run) : []);
+  }
+  if (stepTolerated) {
+    problems.push(
+      "container-build.yml's arm64 job has a step with continue-on-error, so " +
+        "a failed arm64 check would not fail the run (Issue #6016)",
+    );
   }
 
+  const allLines = stepLines.flat();
   // Matches the command, not the echo line that also names "docker build".
-  if (!checksWithoutShortCircuit(codeLines, "docker build -f")) {
-    violations.push(
+  if (!checksWithoutShortCircuit(allLines, "docker build -f")) {
+    problems.push(
       "container-build.yml's arm64 job never runs docker build -f " +
         "(Issue #6016): the arm64 image is never built in CI",
     );
   }
 
-  if (
-    !checksWithoutShortCircuit(codeLines, "--entrypoint node") ||
-    !checksWithoutShortCircuit(codeLines, 'select(.id == "node")')
-  ) {
-    violations.push(
-      "container-build.yml's arm64 job never compares arm64 node --version " +
-        "with the node pin in container/tools.json (Issue #6016): the arm64 " +
-        "Node runtime is never checked",
-    );
+  for (const tool of ARM64_TOOLS) {
+    const probed =
+      checksWithoutShortCircuit(allLines, `select(.id == "${tool}")`) &&
+      checksWithoutShortCircuit(allLines, `--entrypoint ${tool}`);
+    const compared = stepLines.some((lines) => comparisonFails(lines, tool));
+    if (!probed || !compared) {
+      problems.push(
+        `container-build.yml's arm64 job never fails when the image's ${tool} ` +
+          `--version differs from the ${tool} pin in container/tools.json ` +
+          "(Issue #6016)",
+      );
+    }
   }
 
-  return violations;
+  return problems;
+}
+
+/** A YAML node as a plain object; anything else reads as having no keys. */
+function objectOf(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
+}
+
+/** A `continue-on-error` value that lets a failure pass: anything but absent or false. */
+function isTolerated(value: unknown): boolean {
+  return value !== undefined && value !== false;
+}
+
+/** A step's `run` text as code lines: comments and blank lines dropped. */
+function codeLinesOf(run: string): string[] {
+  return run.split("\n").map(codeOf).filter((line) =>
+    line !== "" && !line.startsWith("#")
+  );
+}
+
+/**
+ * True when a step's code lines compare the image's `<tool>_reported` with
+ * `<tool>_pin` and exit 1 before the next `fi` (Issue #6016).
+ */
+function comparisonFails(lines: string[], tool: string): boolean {
+  return lines.some((line, index) => {
+    const compares = line.includes(`${tool}_reported`) &&
+      line.includes("!=") && line.includes(`${tool}_pin`);
+    if (!compares) return false;
+    for (let i = index + 1; i < lines.length && lines[i] !== "fi"; i++) {
+      if (lines[i] === "exit 1") return true;
+    }
+    return false;
+  });
 }
 
 /** Manifest tool name carrying the pinned Playwright browser install. */

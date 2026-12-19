@@ -722,6 +722,48 @@ Deno.test("supply-chain-gate: a .node-version that differs from the node toolcha
   assertEquals((await runSupplyChainGate({ repoDir: agreed })).findings, []);
 });
 
+Deno.test("supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)", async () => {
+  // Case 1: a build that only ever runs on the amd64 runner.
+  const amd64Only = `name: Container Build
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say hi
+        run: echo hi
+`;
+  const missing = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory({
+      ...cleanTree(),
+      ".github/workflows/container-build.yml": amd64Only,
+    }),
+  });
+  assertEquals(rules(missing.findings), ["arm64-ci-build"]);
+  assertEquals(
+    missing.findings[0]!.file,
+    ".github/workflows/container-build.yml",
+  );
+  assertStringIncludes(missing.findings[0]!.message, "arm64 runner");
+
+  // Case 2 (allowed control): the committed workflow passes the arm64 rule.
+  const real = await Deno.readTextFile(
+    new URL("../../../.github/workflows/container-build.yml", import.meta.url),
+  );
+  const committed = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory({
+      ...cleanTree(),
+      ".github/workflows/container-build.yml": real,
+    }),
+  });
+  assertEquals(
+    rules(committed.findings).filter((rule) => rule === "arm64-ci-build"),
+    [],
+  );
+});
+
 Deno.test("supply-chain-gate: introducing actions/checkout@v4 fails naming file, line and rule", async () => {
   const root = await makeCleanTreeWithInventory();
   await Deno.writeTextFile(
