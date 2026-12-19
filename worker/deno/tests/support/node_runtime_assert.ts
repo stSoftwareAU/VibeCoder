@@ -6,14 +6,14 @@
  * (`if`, `continue-on-error`, `shell`) can stop it failing the job.
  *
  * Shared by the workflow tests that pin VibeCoder's own CI and the rendered
- * fleet templates, so the two cannot drift apart. The setup-node match is the
- * scanner's own {@link isSetupNodeStep}.
+ * fleet templates, so the two cannot drift apart. The setup-node match is
+ * {@link isSetupNodeStep}, the one the scanner uses.
  *
  * Australian English spelling used throughout (behaviour, recognised, etc.).
  */
 
 import { parse as parseYaml } from "@std/yaml/parse";
-import { isSetupNodeStep } from "../../lib/node_runtime_pin_scanner.ts";
+import { isSetupNodeStep } from "../../lib/setup_node_step.ts";
 
 /** Read `key` from a YAML mapping, or `undefined` for anything else. */
 function field(value: unknown, key: string): unknown {

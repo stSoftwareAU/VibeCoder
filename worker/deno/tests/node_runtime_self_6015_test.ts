@@ -41,7 +41,7 @@ jobs:
 ${withBlock}${nextStep}`;
 }
 
-Deno.test("VibeCoder's own workflows assert the effective Node runtime after setup-node", async () => {
+Deno.test("VibeCoder workflows assert the effective Node runtime after setup-node", async () => {
   let setupNodeSteps = 0;
   for await (const entry of Deno.readDir(WORKFLOWS_DIR)) {
     if (!entry.isFile || !/\.ya?ml$/.test(entry.name)) continue;
@@ -58,7 +58,7 @@ Deno.test("VibeCoder's own workflows assert the effective Node runtime after set
   );
 });
 
-Deno.test("VibeCoder's .node-version is a patched release under the fleet Node policy", async () => {
+Deno.test("VibeCoder .node-version is a patched release under the fleet Node policy", async () => {
   const raw = await Deno.readTextFile(new URL(".node-version", REPO_ROOT));
   assertEquals(assessNodeVersion(raw).kind, "patched", raw);
 });

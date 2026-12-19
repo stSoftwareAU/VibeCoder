@@ -34,6 +34,7 @@ import {
   assessNodeVersion,
   NODE_RUNTIME_LINES,
 } from "./node_runtime_policy.ts";
+import { isSetupNodeStep } from "./setup_node_step.ts";
 import {
   isFindingSuppressed,
   type WorkflowFile,
@@ -84,19 +85,8 @@ function isRecord(value: unknown): value is Mapping {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const SETUP_NODE_USES = /^actions\/setup-node@/i;
 const SETUP_NODE_LINE = /actions\/setup-node@/i;
 const MATRIX_REFERENCE = /^\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}$/;
-
-/**
- * True for a step mapping whose `uses` names actions/setup-node. This is the
- * one owner of that match (Issue #6015), shared with the test validators so
- * they cannot drift from the scanner.
- */
-export function isSetupNodeStep(step: unknown): boolean {
-  return isRecord(step) && typeof step["uses"] === "string" &&
-    SETUP_NODE_USES.test(step["uses"].trim());
-}
 
 function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
@@ -289,7 +279,7 @@ function collectSteps(parsed: Mapping, kind: WorkflowFile["kind"]): StepSite[] {
     if (!Array.isArray(steps)) return;
     steps.forEach((step, index) => {
       if (!isSetupNodeStep(step)) return;
-      sites.push({ jobName, job, step: step as Mapping, index });
+      sites.push({ jobName, job, step, index });
     });
   };
   if (kind === "composite-action") {
