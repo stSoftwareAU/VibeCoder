@@ -11,7 +11,6 @@ import {
   parseContainerManifest,
 } from "../lib/container_manifest.ts";
 import { compareSemver, parseSemver } from "../lib/osv_advisory_scan.ts";
-import { findNodeVersionDrift } from "../lib/supply_chain_gate.ts";
 import {
   clearsMinimumAge,
   DEFAULT_TOOL_QUARANTINE_HOURS,
@@ -90,7 +89,7 @@ Deno.test("Node pin - the image, manifest and .node-version are at or above the 
   }
 });
 
-Deno.test("Node pin - checksums match the digests recorded from the release's signed SHASUMS256", async () => {
+Deno.test("Node pin - checksums match the digests recorded from the signed SHASUMS256 of the release", async () => {
   const c = await readCommitted();
   const signed = SIGNED_NODE_RELEASES[c.version];
   assert(
@@ -132,16 +131,6 @@ Deno.test("findContainerfileViolations - reports a Node version or checksum ARG 
       .some((v) => v.includes("NODE_SHA256_ARM64")),
     "a drifted NODE_SHA256_ARM64 must be reported",
   );
-});
-
-Deno.test("findNodeVersionDrift - reports a .node-version that drifts from the manifest's Node", async () => {
-  const c = await readCommitted();
-  assertEquals(findNodeVersionDrift(c.nodeVersionFile, c.manifestText), []);
-  const drift = findNodeVersionDrift("24.22.1\n", c.manifestText);
-  assertEquals(drift.map((f) => f.rule), ["node-version-drift"]);
-  assertEquals(drift[0]!.file, ".node-version");
-  const unreadable = findNodeVersionDrift(c.nodeVersionFile, "{");
-  assertEquals(unreadable.map((f) => f.file), ["container/tools.json"]);
 });
 
 Deno.test("Node pin - the adopted release cleared the 24-hour release-age window", async () => {

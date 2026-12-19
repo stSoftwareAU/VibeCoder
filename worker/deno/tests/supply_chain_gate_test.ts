@@ -694,7 +694,7 @@ Deno.test("supply-chain-gate: a missing inventory fails with inventory-stale", a
   assertEquals(rules(report.findings), ["inventory-stale"]);
 });
 
-Deno.test("supply-chain-gate: a .node-version that differs from the manifest's node toolchain fails with node-version-drift (Issue #6016)", async () => {
+Deno.test("supply-chain-gate: a .node-version that differs from the node toolchain in the manifest fails with node-version-drift (Issue #6016)", async () => {
   const manifest = JSON.parse(CLEAN_TOOLS_JSON);
   manifest.toolchains.push({
     id: "node",
