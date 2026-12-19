@@ -45,8 +45,6 @@ async function readCommitted() {
   const manifest = parseContainerManifest(manifestText);
   const node = manifest.toolchains.find((t) => t.id === "node");
   assert(node, "container/tools.json has no node toolchain");
-  const arg = (name: string) =>
-    new RegExp(`^ARG ${name}="([^"]*)"`, "m").exec(containerfile)?.[1];
   const nodeVersionFile = (
     await Deno.readTextFile(new URL(".node-version", REPO_ROOT))
   ).trim();
@@ -55,9 +53,11 @@ async function readCommitted() {
     containerfile,
     version: node.version,
     sha256: node.sha256 as Record<string, string>,
-    containerfileArg: arg("NODE_VERSION"),
-    containerfileAmd64: arg("NODE_SHA256_AMD64"),
-    containerfileArm64: arg("NODE_SHA256_ARM64"),
+    containerfileArg: /^ARG NODE_VERSION="([^"]*)"$/m.exec(containerfile)?.[1],
+    containerfileAmd64: /^ARG NODE_SHA256_AMD64="([^"]*)"$/m.exec(containerfile)
+      ?.[1],
+    containerfileArm64: /^ARG NODE_SHA256_ARM64="([^"]*)"$/m.exec(containerfile)
+      ?.[1],
     nodeVersionFile,
   };
 }
