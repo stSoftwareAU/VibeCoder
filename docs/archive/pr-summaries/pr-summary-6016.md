@@ -311,8 +311,16 @@ flowchart LR
   `toolchain_selfcheck_test.ts` and `supply_chain_gate_test.ts` all passed.
   `deno fmt --check`, `deno lint` and `deno check` were clean on the touched
   tests. `semgrep --config p/default` reported 0 findings on the new test.
-- **Full gate:** not re-run on this pass's commits; the worker re-runs it.
-  `./quality.sh < /dev/null` at `397667899e` gave
+- **Full gate at the final head:** `timeout 1500 ./quality.sh < /dev/null` did
+  not finish. Every stage before the Deno test stage passed (workflow hygiene,
+  completeness checks, mermaid, markdownlint, semgrep, gitleaks, release-tag
+  ruleset; config integration and checkov skipped by default). The run then hit
+  the 1500-second bound inside the Deno test stage (exit 124). The seven related
+  test files passed on their own (280 passed, 0 failed).
+
+  <!-- vibe-quality-gate-skipped reason="./quality.sh exceeded its 1500s bound in the deno test stage; earlier stages passed; the worker re-runs the gate" -->
+
+- **Earlier full gate:** `./quality.sh < /dev/null` at `397667899e` gave
   `Result: PASSED (with skipped checks)`. Config integration and checkov were
   skipped, as by default: checkov is not on PATH and CI runs it.
   - The first run at `ab5bb8e010` failed on semgrep `detect-non-literal-regexp`
