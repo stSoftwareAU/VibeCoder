@@ -239,6 +239,7 @@ import {
 } from "../gitleaks_drift_scanner.ts";
 import {
   type NodeRuntimePinFinding,
+  nodeVersionFilePaths,
   scanNodeRuntimePins,
 } from "../node_runtime_pin_scanner.ts";
 import {
@@ -406,6 +407,16 @@ export interface GitHubActionsAuditTemplateDeps {
    * lockfile filing this run. Tests inject a fixed result.
    */
   readActionsLockfileFn?: (workDir: string) => Promise<ActionsLockfileRead>;
+  /**
+   * Read a repo-relative file from the checkout for the Node runtime pin
+   * pre-filer's `node-version-file` resolution (Issue #6015). Resolves
+   * `null` when the file is missing, unreadable or escapes the checkout.
+   * Defaults to {@link readRepoTextFile}. Tests inject fixed contents.
+   */
+  readRepoTextFileFn?: (
+    repoPath: string,
+    relPath: string,
+  ) => Promise<string | null>;
   /**
    * Observed gitleaks coverage on recent PRs (Issue #601). Defaults to
    * `scanGitleaksPrCoverage`; tests inject a stub. Read-only — it lists
@@ -889,6 +900,25 @@ export async function runGitHubActionsAuditScan(
 // ---------------------------------------------------------------------------
 
 /**
+ * Read a repo-relative text file from a checkout (Issue #6015). An absolute
+ * path or one that climbs out with `..` resolves `null`, as does a missing or
+ * unreadable file.
+ */
+export async function readRepoTextFile(
+  repoPath: string,
+  relPath: string,
+): Promise<string | null> {
+  if (relPath.startsWith("/") || relPath.split(/[\\/]/).includes("..")) {
+    return null;
+  }
+  try {
+    return await Deno.readTextFile(`${repoPath}/${relPath}`);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Build the github-actions-audit template using the supplied deps.
  * Default deps wire production behaviour; tests inject stubs.
  */
@@ -915,6 +945,7 @@ export function createGitHubActionsAuditTemplate(
     ((workDir) => defaultReadWorkflowFiles(workDir));
   const readActionsLockfileFn = deps.readActionsLockfileFn ??
     ((workDir) => defaultReadActionsLockfile(workDir));
+  const readRepoTextFileFn = deps.readRepoTextFileFn ?? readRepoTextFile;
   const scanGitleaksPrCoverageFn = deps.scanGitleaksPrCoverageFn ??
     ((repo, files, gh, options) =>
       scanGitleaksPrCoverage(repo, {
@@ -1585,8 +1616,17 @@ export function createGitHubActionsAuditTemplate(
         //      known critical vulnerabilities. Report each offending
         //      `actions/setup-node` step; the fix rides a normal per-repo
         //      worker PR (#3239).
+        //      A `node-version-file` is read from this checkout and judged by
+        //      its content, so a patched `.node-version` files nothing.
+        const versionFiles = new Map<string, string | null>();
+        for (const path of nodeVersionFilePaths(files)) {
+          versionFiles.set(path, await readRepoTextFileFn(repoPath, path));
+        }
         const nodeRuntimeFindings: NodeRuntimePinFinding[] =
-          scanNodeRuntimePins(files, { knownOpenFindingIds: seenIds });
+          scanNodeRuntimePins(files, {
+            knownOpenFindingIds: seenIds,
+            versionFiles,
+          });
         for (const finding of nodeRuntimeFindings) {
           if (seenIds.has(finding.findingId)) continue;
           const filed = await fileWorkflowFinding({

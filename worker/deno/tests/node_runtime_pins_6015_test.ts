@@ -14,6 +14,10 @@ import { assessNodeVersion } from "../lib/node_runtime_policy.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { WORKFLOW_FILE_CHECKS } from "../lib/workflow_file_checks.ts";
 import type { WorkflowFile } from "../lib/workflow_scan_common.ts";
+import {
+  nodeVersionFilePaths,
+  scanNodeRuntimePins,
+} from "../lib/node_runtime_pin_scanner.ts";
 
 const SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1";
 const USES = `actions/setup-node@${SHA} # v6.0.0`;
@@ -397,4 +401,44 @@ Deno.test("node-runtime-pins - flags unsupported and older 26.x pins in a workfl
     assertStringIncludes(text(pinned(v)), "patched floor 26.15.1");
   }
   assertEquals(flagged(pinned("26.16.0")), []);
+});
+
+// Verifier finding: the audit resolves `node-version-file` against the
+// checkout, so a patched `.node-version` files nothing (Issue #4403 contract).
+Deno.test("scanNodeRuntimePins - a patched node-version-file passes when the file is read", () => {
+  const files = [
+    workflow(
+      setupNode("        with:\n          node-version-file: .node-version\n"),
+    ),
+  ];
+  assertEquals(
+    nodeVersionFilePaths(files),
+    [".node-version"],
+  );
+  const found = scanNodeRuntimePins(files, {
+    versionFiles: new Map([[".node-version", "v24.24.0\n"]]),
+  });
+  assertEquals(found.length, 0);
+});
+
+Deno.test("scanNodeRuntimePins - a vulnerable, missing or non-plain node-version-file is reported naming the value", () => {
+  const files = [
+    workflow(
+      setupNode("        with:\n          node-version-file: .node-version\n"),
+    ),
+  ];
+  const cases: [string | null, string][] = [
+    ["24.22.1\n", "`24.22.1` is below the patched floor 24.24.0"],
+    ["lts/*\n", "`lts/*` is a floating alias"],
+    [null, "missing or unreadable"],
+    ['{"engines":{}}\n{}\n', "not a plain version file"],
+  ];
+  for (const [content, expected] of cases) {
+    const found = scanNodeRuntimePins(files, {
+      versionFiles: new Map([[".node-version", content]]),
+    });
+    assertEquals(found.length, 1);
+    assertStringIncludes(found[0]!.title, expected);
+    assertStringIncludes(found[0]!.title, "`.node-version`");
+  }
 });

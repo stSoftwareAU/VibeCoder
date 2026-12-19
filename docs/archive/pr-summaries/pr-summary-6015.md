@@ -36,8 +36,17 @@ belongs to #6016. Part of #6015.
   never moved to 26: the finding's suggested fix says so.
 - The check fails closed. A `${{ }}` expression, a matrix it cannot read
   (including `include:` entries), a step with no version and a
-  `node-version-file` are all findings. The file-scoped check cannot read the
-  file a `node-version-file` names, so it reports it as unverifiable. The prompt
+  `node-version-file` are all findings in the purely file-scoped callers
+  (template conformance, changed-workflow gate), which cannot read the file and
+  report it as unverifiable. The audit pre-filer (5h2c) runs inside the
+  checkout, so it reads the named file (`readRepoTextFile`, which refuses
+  absolute and `..` paths) and judges a plain version file by its content
+  through `assessNodeVersion`: a patched `.node-version` files nothing, and a
+  finding names the value read when the file is missing, unreadable, not a
+  plain exact version, or below its line's floor (verifier finding; tests
+  `scanNodeRuntimePins - a patched node-version-file passes when the file is read`,
+  `... a vulnerable, missing or non-plain node-version-file is reported naming the value`,
+  and `runTask - node-runtime pre-filer reads node-version-file from the checkout`). The prompt
   names the existing exception: this repository's own workflows keep reading
   `.node-version`, as `worker/deno/tests/workflow_hardening_test.ts` requires.
   The changed-workflow gate is baseline-diffed, so that existing step does not

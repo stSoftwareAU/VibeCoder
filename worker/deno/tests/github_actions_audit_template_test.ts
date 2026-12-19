@@ -41,6 +41,7 @@ import {
   type GitHubActionsAuditTemplateDeps,
   isNotPermittedLookup,
   permissionNeededFor,
+  readRepoTextFile,
   renderGitHubActionsAuditSummary,
   runGitHubActionsAuditScan,
 } from "../lib/idle_task_templates/github_actions_audit_template.ts";
@@ -4562,3 +4563,67 @@ Deno.test(
     assertEquals(creates.length, 0);
   },
 );
+
+/** A workflow whose setup-node step reads `.node-version` (Issue #4403). */
+function nodeVersionFileFixture() {
+  const fixture = nodeRuntimeFixture("x");
+  const rawText = fixture.rawText.replace(
+    '          node-version: "x"',
+    "          node-version-file: .node-version",
+  );
+  return { ...fixture, rawText, parsed: parseYaml(rawText) };
+}
+
+for (
+  const [content, expectedCreates] of [
+    ["24.24.0\n", 0],
+    ["24.22.1\n", 1],
+    [null, 1],
+  ] as const
+) {
+  Deno.test(
+    `runTask - node-runtime pre-filer reads node-version-file from the checkout (${content}) (Issue #6015)`,
+    async () => {
+      const { gh, creates } = makeGhStub({
+        beforeSnapshot: [],
+        afterSnapshot: expectedCreates === 0 ? [] : [975],
+        knownOpen: [],
+        issueCreateNumbers: expectedCreates === 0 ? [] : [975],
+      });
+      const reads: string[] = [];
+      const t = makeAuditTemplate({
+        ghCommandFn: gh,
+        loadPromptFn: okPrompt,
+        ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+        checkLinterInCIFn: linterOk,
+        scanRunnerDeprecationsFn: () => Promise.resolve([]),
+        getDefaultBranchFn: branchMain,
+        readWorkflowFilesFn: () => Promise.resolve([nodeVersionFileFixture()]),
+        readRepoTextFileFn: (_repoPath, relPath) => {
+          reads.push(relPath);
+          return Promise.resolve(content);
+        },
+        runScanFn: () => Promise.resolve({ ok: true, value: true }),
+      });
+
+      const result = await t.runTask({
+        repo: "org/repo",
+        workDir: "/tmp/repo",
+        idleTaskIssueNumber: 50,
+      });
+
+      assert(result.ok);
+      assertEquals(reads, [".node-version"]);
+      assertEquals(creates.length, expectedCreates);
+      if (expectedCreates === 1) {
+        assertStringIncludes(creates[0]!.title, "`.node-version`");
+      }
+    },
+  );
+}
+
+Deno.test("readRepoTextFile - refuses paths that escape the checkout (Issue #6015)", async () => {
+  assertEquals(await readRepoTextFile("/tmp", "../etc/passwd"), null);
+  assertEquals(await readRepoTextFile("/tmp", "/etc/passwd"), null);
+  assertEquals(await readRepoTextFile("/tmp", "no-such-file-6015"), null);
+});

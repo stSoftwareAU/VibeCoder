@@ -68,6 +68,14 @@ export interface ScanNodeRuntimePinsOptions {
   suppressedIds?: Iterable<string>;
   /** Stable ids already open as findings — skip these findings. */
   knownOpenFindingIds?: Iterable<string>;
+  /**
+   * Contents of the files named by `node-version-file`, keyed by the path as
+   * written in the workflow; `null` means missing or unreadable. When given
+   * (the audit, which runs inside the repository checkout), a plain version
+   * file is judged by its content. When absent (the purely file-scoped
+   * callers), `node-version-file` is reported as unverifiable.
+   */
+  versionFiles?: ReadonlyMap<string, string | null>;
 }
 
 type Mapping = Record<string, unknown>;
@@ -107,16 +115,80 @@ function problemsForValue(value: string): string[] {
   }
 }
 
+/**
+ * Problems for a `node-version-file` step. Without `versionFiles` the file
+ * cannot be read here, so the step is unverifiable. With it, a plain version
+ * file (one exact release, optionally `v`-prefixed) is judged by its content;
+ * a missing, unreadable or non-plain file is reported naming what was read.
+ */
+function problemsForVersionFile(
+  rawPath: unknown,
+  versionFiles: ReadonlyMap<string, string | null> | undefined,
+): string[] {
+  if (versionFiles === undefined) {
+    return [
+      "`node-version-file` is unverifiable here: the version lives in " +
+      "that file, which a file-scoped check cannot read",
+    ];
+  }
+  const path = typeof rawPath === "string" ? rawPath.trim() : "";
+  if (path === "" || path.includes("${{")) {
+    return [
+      "`node-version-file` does not name a plain path and is unverifiable",
+    ];
+  }
+  const content = versionFiles.get(path);
+  if (content === undefined || content === null) {
+    return [`\`node-version-file\` \`${path}\` is missing or unreadable`];
+  }
+  const lines = content.split("\n").map((l) => l.trim()).filter((l) =>
+    l !== "" && !l.startsWith("#")
+  );
+  if (lines.length !== 1) {
+    return [
+      `\`node-version-file\` \`${path}\` is not a plain version file ` +
+      "(expected one exact release)",
+    ];
+  }
+  const value = (lines[0] as string).replace(/^v(?=\d)/, "");
+  return problemsForValue(value).map((p) =>
+    `\`node-version-file\` \`${path}\` holds ${p}`
+  );
+}
+
+/** Every plain path a `node-version-file` step names, for the audit to read. */
+export function nodeVersionFilePaths(
+  files: readonly WorkflowFile[],
+): string[] {
+  const paths = new Set<string>();
+  for (const file of files) {
+    if (!isRecord(file.parsed)) continue;
+    for (const site of collectSteps(file.parsed, file.kind)) {
+      const withBlock = isRecord(site.step["with"]) ? site.step["with"] : {};
+      if ("node-version" in withBlock) continue;
+      const raw = withBlock["node-version-file"];
+      if (typeof raw !== "string") continue;
+      const path = raw.trim();
+      if (path !== "" && !path.includes("${{")) paths.add(path);
+    }
+  }
+  return [...paths].sort();
+}
+
 /** Problems for one setup-node step's `with:` block. */
-function problemsForStep(step: Mapping, job: Mapping | null): string[] {
+function problemsForStep(
+  step: Mapping,
+  job: Mapping | null,
+  versionFiles: ReadonlyMap<string, string | null> | undefined,
+): string[] {
   const withBlock = isRecord(step["with"]) ? step["with"] : {};
   const hasVersion = "node-version" in withBlock;
   if (!hasVersion) {
     if ("node-version-file" in withBlock) {
-      return [
-        "`node-version-file` is unverifiable here: the version lives in " +
-        "that file, which a file-scoped check cannot read",
-      ];
+      return problemsForVersionFile(
+        withBlock["node-version-file"],
+        versionFiles,
+      );
     }
     return [
       "no `node-version` is set, so the runner's preinstalled Node is used " +
@@ -306,7 +378,11 @@ export function scanNodeRuntimePins(
     }
     const lineNumbers = setupNodeLines(file.rawText);
     collectSteps(file.parsed, file.kind).forEach((site, i) => {
-      const problems = problemsForStep(site.step, site.job);
+      const problems = problemsForStep(
+        site.step,
+        site.job,
+        opts.versionFiles,
+      );
       if (problems.length === 0) return;
       const id = `BP-NODE-RUNTIME-${slugged}-${
         slug(site.jobName)
