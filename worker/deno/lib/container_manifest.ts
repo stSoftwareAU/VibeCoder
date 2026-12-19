@@ -16,6 +16,13 @@
  */
 
 import { parse as parseYaml } from "@std/yaml/parse";
+import {
+  codeLines,
+  imageGatedJobProblems,
+  imageGatedStepProblems,
+  isObject,
+  stepsOf,
+} from "./aws_emulator_workflow_check.ts";
 
 /** A container image pinned by immutable digest. */
 export interface ContainerImagePin {
@@ -1332,26 +1339,42 @@ function checksWithoutShortCircuit(
 /** Tools whose arm64 `--version` the arm64 job must compare with its pin. */
 const ARM64_TOOLS = ["node", "npm"] as const;
 
+/** Prefix of every arm64 finding the shared image-gate helpers produce. */
+const ARM64_TAG = "[arm64-ci-build]";
+
 /**
  * Checks that `container-build.yml` builds the image on a GitHub-hosted arm64
  * runner and verifies its Node and npm (Issue #6016), so the arm64 image is
  * checked in CI as well as the amd64 one.
  *
- * Each arm64 job (`runs-on` ending in `-arm`) is judged on its own. It must
- * build the image with `docker build -f`; for `node` and `npm` it must probe
- * the image's `--version` with `--entrypoint`, select the manifest pin, and
- * compare the two in a block that exits 1 on mismatch. It must have no job
- * `if:` and no `continue-on-error` on the job or any step, and its
- * `IMAGE_CHANGED` must be exactly `${{ needs.changes.outputs.image }}` with
- * `needs: changes`; its env may set only `IMAGE` and `IMAGE_CHANGED`, and it
- * may set no `container:`. No step may write `GITHUB_ENV` or `GITHUB_PATH`,
- * and neither the job nor the workflow may set a default run shell. A step
- * counts towards the build or a comparison only when its `if:` is absent or
- * exactly `env.IMAGE_CHANGED == 'true'` and it sets no `shell:` and no `env:`.
- * The checks match text, so they do not detect code made unreachable inside a
- * counted step (an early `exit 0`), a `node_reported` assigned from the pin
- * beside an unused probe, an obfuscated `GITHUB_ENV` write, a `docker` shim
- * installed with sudo, or a `uses:` action that exports environment. The workflow passes
+ * Each arm64 job (`runs-on` ending in `-arm`) is judged on its own, in two
+ * parts.
+ *
+ * The image gate is not restated here: the job and each build or verify step
+ * go through `imageGatedJobProblems` and `imageGatedStepProblems`, the same
+ * owner that judges the `container` job in `aws_emulator_workflow_check.ts`.
+ * So `needs: changes`, an exact `IMAGE_CHANGED`, no job `if:`,
+ * `continue-on-error`, `container:` or unsafe job env, no `GITHUB_ENV` or
+ * `GITHUB_PATH` writer, and a step `if:`, `env:`, `continue-on-error` and shell
+ * all follow the one policy (an explicit `bash` shell is accepted; a shell
+ * that does not run the body is refused).
+ *
+ * What the job runs is read as a narrow, fixed shape rather than searched for
+ * as text (CODING-STANDARDS.md "Writing a gate over text"). A step that runs
+ * `docker` counts only when every line of its code, read with `codeLines`
+ * (comments dropped, continuations joined, quoting it cannot follow refused),
+ * is one of {@link arm64BodyFacts}'s shapes: the strict-mode opener, the
+ * `docker build -f` of the stripped Containerfile, the exact `<tool>_pin` and
+ * `<tool>_reported` assignments, an `echo`, and `if` blocks whose condition is
+ * one of the exact comparisons and whose body is `echo` and `exit 1`. Any other
+ * line (an `exit 0` before the probes, an `if false`, a `true`, a `||` guard,
+ * a `node_reported` assigned from the pin) makes the step unread, which is a
+ * violation, never a pass. The job must build the image and, for `node` and
+ * `npm`, assign the pin and the probed version and compare them in a block that
+ * exits 1.
+ *
+ * The check does not detect a `docker` shim installed by another step with
+ * sudo, or a `uses:` action that exports environment. The workflow passes
  * when one arm64 job has no problems; otherwise the first arm64 job's problems
  * are reported.
  *
@@ -1361,14 +1384,9 @@ const ARM64_TOOLS = ["node", "npm"] as const;
  * @returns Human-readable violations; empty when an arm64 job passes.
  */
 export function findArm64BuildViolations(workflowYaml: string): string[] {
-  let jobs: unknown;
-  let workflowDefaults: unknown;
+  let workflow: unknown;
   try {
-    const workflow = parseYaml(workflowYaml) as
-      | { jobs?: unknown; defaults?: unknown }
-      | null;
-    jobs = workflow?.jobs;
-    workflowDefaults = workflow?.defaults;
+    workflow = parseYaml(workflowYaml);
   } catch (error) {
     return [
       "container-build.yml could not be read as YAML " +
@@ -1376,18 +1394,17 @@ export function findArm64BuildViolations(workflowYaml: string): string[] {
       "checked (Issue #6016)",
     ];
   }
-  if (typeof jobs !== "object" || jobs === null) {
+  if (!isObject(workflow) || !isObject(workflow["jobs"])) {
     return [
       "container-build.yml could not be read as a workflow with a jobs " +
       "object, so arm64 verification is not checked (Issue #6016)",
     ];
   }
 
-  const arm64Jobs = Object.values(jobs as Record<string, unknown>).filter(
-    (job) => {
-      const runsOn = objectOf(job)["runs-on"];
-      return typeof runsOn === "string" && runsOn.endsWith("-arm");
-    },
+  const arm64Jobs = Object.entries(workflow["jobs"]).filter(
+    (entry): entry is [string, Record<string, unknown>] =>
+      isObject(entry[1]) && typeof entry[1]["runs-on"] === "string" &&
+      entry[1]["runs-on"].endsWith("-arm"),
   );
   if (arm64Jobs.length === 0) {
     return [
@@ -1397,130 +1414,64 @@ export function findArm64BuildViolations(workflowYaml: string): string[] {
     ];
   }
 
-  const problems = arm64Jobs.map((job) =>
-    arm64JobProblems(job, workflowDefaults)
+  const problems = arm64Jobs.map(([jobId, job]) =>
+    arm64JobProblems(workflow, jobId, job)
   );
   return problems.find((found) => found.length === 0) ?? problems[0]!;
 }
 
 /** Problems with one arm64 job; empty when it builds and verifies the image. */
-function arm64JobProblems(job: unknown, workflowDefaults: unknown): string[] {
-  const jobKeys = objectOf(job);
-  const problems: string[] = [];
-
-  const needs = jobKeys["needs"];
-  if (
-    needs !== "changes" && !(Array.isArray(needs) && needs.includes("changes"))
-  ) {
-    problems.push(
-      "container-build.yml's arm64 job does not need changes, so " +
-        "needs.changes.outputs.image is empty and every arm64 step skips " +
-        "(Issue #6016)",
-    );
-  }
-  if (
-    [jobKeys["defaults"], workflowDefaults].some((defaults) =>
-      "shell" in objectOf(objectOf(defaults)["run"])
-    )
-  ) {
-    problems.push(
-      "container-build.yml's arm64 job sets a default run shell, so its " +
-        "build and checks may not run under bash (Issue #6016)",
-    );
-  }
-
-  if ("if" in jobKeys) {
-    problems.push(
-      "container-build.yml's arm64 job has an if: key, so it can be skipped " +
-        "and never build the image (Issue #6016): it must always run, gating " +
-        "its steps on IMAGE_CHANGED as the container job does",
-    );
-  }
-  if (isTolerated(jobKeys["continue-on-error"])) {
-    problems.push(
-      "container-build.yml's arm64 job sets continue-on-error, so a failed " +
-        "arm64 build or Node check would not fail the run (Issue #6016)",
-    );
-  }
-
-  if ("container" in jobKeys) {
-    problems.push(
-      "container-build.yml's arm64 job sets container:, so its docker and " +
-        "shell come from another image (Issue #6016)",
-    );
-  }
-  const extraEnv = Object.keys(objectOf(jobKeys["env"])).filter((key) =>
-    key !== "IMAGE" && key !== "IMAGE_CHANGED"
+function arm64JobProblems(
+  workflow: Record<string, unknown>,
+  jobId: string,
+  job: Record<string, unknown>,
+): string[] {
+  const problems = imageGatedJobProblems(
+    workflow,
+    ARM64_TAG,
+    jobId,
+    job,
+    "the arm64 build and checks",
   );
-  if (extraEnv.length > 0) {
-    problems.push(
-      `container-build.yml's arm64 job env sets ${extraEnv.join(", ")}: ` +
-        "only IMAGE and IMAGE_CHANGED are allowed, as BASH_ENV or DOCKER_HOST " +
-        "there would change what the arm64 steps run (Issue #6016)",
-    );
-  }
 
-  const imageChanged = objectOf(jobKeys["env"])["IMAGE_CHANGED"];
-  if (
-    imageChanged !== "${{ needs.changes.outputs.image }}"
-  ) {
-    problems.push(
-      "container-build.yml's arm64 job IMAGE_CHANGED is not " +
-        "${{ needs.changes.outputs.image }}, so a constant could skip the " +
-        "arm64 build and Node check (Issue #6016)",
+  const facts: Arm64BodyFacts[] = [];
+  for (const step of stepsOf(job)) {
+    if (!isObject(step) || typeof step["run"] !== "string") continue;
+    if (!step["run"].includes("docker ")) continue;
+    const label = `step ${JSON.stringify(step["name"] ?? "(unnamed)")}`;
+    const gate = imageGatedStepProblems(
+      workflow,
+      ARM64_TAG,
+      job,
+      step,
+      label,
     );
-  }
-
-  const steps: unknown[] = Array.isArray(jobKeys["steps"])
-    ? jobKeys["steps"]
-    : [];
-  const stepLines: string[][] = [];
-  let stepTolerated = false;
-  let envWritten = false;
-  for (const step of steps) {
-    const stepKeys = objectOf(step);
-    if (isTolerated(stepKeys["continue-on-error"])) stepTolerated = true;
-    const run = stepKeys["run"];
-    if (typeof run === "string" && /GITHUB_(?:ENV|PATH)/.test(run)) {
-      envWritten = true;
+    if (gate.length > 0) {
+      // A step that can be skipped, or whose shell may not run it, counts for
+      // nothing: report why, so a build gated `if: false` is not a mystery.
+      problems.push(...gate.map((problem) => `${problem} (Issue #6016)`));
+      continue;
     }
-    // A step that can be skipped other than by the image-changed gate counts
-    // for nothing, so `if: false` on the build or verify step is reported.
-    stepLines.push(
-      typeof run === "string" && runsWhenImageChanged(stepKeys)
-        ? codeLinesOf(run)
-        : [],
-    );
-  }
-  if (envWritten) {
-    problems.push(
-      "container-build.yml's arm64 job has a step that writes GITHUB_ENV or " +
-        "GITHUB_PATH, which could reset IMAGE_CHANGED or the docker on the " +
-        "PATH for the later arm64 steps (Issue #6016)",
-    );
-  }
-  if (stepTolerated) {
-    problems.push(
-      "container-build.yml's arm64 job has a step with continue-on-error, so " +
-        "a failed arm64 check would not fail the run (Issue #6016)",
-    );
+    const body = arm64BodyFacts(codeLines(step));
+    if (body.problem !== undefined) {
+      problems.push(
+        `${ARM64_TAG} ${label} runs docker but its code is not a shape ` +
+          `this check can follow, so the arm64 build or Node check is not ` +
+          `established: ${body.problem} (Issue #6016)`,
+      );
+      continue;
+    }
+    facts.push(body);
   }
 
-  const allLines = stepLines.flat();
-  // Matches the command, not the echo line that also names "docker build".
-  if (!checksWithoutShortCircuit(allLines, "docker build -f")) {
+  if (!facts.some((fact) => fact.built)) {
     problems.push(
       "container-build.yml's arm64 job never runs docker build -f " +
         "(Issue #6016): the arm64 image is never built in CI",
     );
   }
-
   for (const tool of ARM64_TOOLS) {
-    const probed =
-      checksWithoutShortCircuit(allLines, `select(.id == "${tool}")`) &&
-      checksWithoutShortCircuit(allLines, `--entrypoint ${tool}`);
-    const compared = stepLines.some((lines) => comparisonFails(lines, tool));
-    if (!probed || !compared) {
+    if (!facts.some((fact) => fact.compared.includes(tool))) {
       problems.push(
         `container-build.yml's arm64 job never fails when the image's ${tool} ` +
           `--version differs from the ${tool} pin in container/tools.json ` +
@@ -1528,55 +1479,120 @@ function arm64JobProblems(job: unknown, workflowDefaults: unknown): string[] {
       );
     }
   }
-
   return problems;
 }
 
-/**
- * True when an arm64 step runs under bash whenever the image changed: its
- * `if:` is absent or exactly `env.IMAGE_CHANGED == 'true'` (the same exact
- * string the `container` job's agent-run step must carry), and it sets no
- * `shell:` and no `env:` (Issue #6016).
- */
-function runsWhenImageChanged(stepKeys: Record<string, unknown>): boolean {
-  if ("shell" in stepKeys || "env" in stepKeys) return false;
-  return !("if" in stepKeys) ||
-    stepKeys["if"] === "env.IMAGE_CHANGED == 'true'";
+/** What a recognised arm64 step body establishes, or why it is unread. */
+interface Arm64BodyFacts {
+  /** Why the body is not a shape this check follows; absent when it is. */
+  problem?: string;
+  /** The body runs the arm64 `docker build -f`. */
+  built: boolean;
+  /** Tools whose reported version is compared with the pin, exiting 1. */
+  compared: string[];
 }
 
-/** A YAML node as a plain object; anything else reads as having no keys. */
-function objectOf(value: unknown): Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : {};
+/** An `echo` of plain text and `${name}` expansions, optionally to stderr. */
+const ARM64_ECHO = /^echo "(?:[^"\\`$]|\$\{[A-Za-z_]+\})*"(?: >&2)?$/;
+/** The arm64 build: the stripped Containerfile, tagged `${IMAGE}`. */
+const ARM64_BUILD =
+  /^docker build -f \/tmp\/Containerfile\.stripped (?:-t|--tag) "\$\{IMAGE\}" container\/$/;
+const ARM64_ARCH_PROBE =
+  'arch=$(docker run --rm --entrypoint uname "${IMAGE}" -m < /dev/null)';
+const ARM64_ARCH_IF = 'if [[ "${arch}" != "aarch64" ]]; then';
+const ARM64_IMAGE_ID =
+  `image_id=$(docker image inspect --format '{{.Id}}' "\${IMAGE}")`;
+
+/** The exact assignment of `<tool>_pin` from the manifest. */
+function arm64PinLine(tool: string): string {
+  return `${tool}_pin=$(jq -r '.toolchains[] | select(.id == "${tool}") | ` +
+    `.version' container/tools.json)`;
 }
 
-/** A `continue-on-error` value that lets a failure pass: anything but absent or false. */
-function isTolerated(value: unknown): boolean {
-  return value !== undefined && value !== false;
+/** The exact assignment of `<tool>_reported` from the image's own binary. */
+function arm64ProbeLine(tool: string): string {
+  return `${tool}_reported=$(docker run --rm --entrypoint ${tool} ` +
+    `"\${IMAGE}" --version < /dev/null)`;
 }
 
-/** A step's `run` text as code lines: comments and blank lines dropped. */
-function codeLinesOf(run: string): string[] {
-  return run.split("\n").map(codeOf).filter((line) =>
-    line !== "" && !line.startsWith("#")
+/** The exact conditions comparing `<tool>_reported` with `<tool>_pin`. */
+function arm64CompareLines(tool: string): string[] {
+  return ["", "v"].map((prefix) =>
+    `if [[ "\${${tool}_reported}" != "${prefix}\${${tool}_pin}" ]]; then`
   );
 }
 
 /**
- * True when a step's code lines compare the image's `<tool>_reported` with
- * `<tool>_pin` and exit 1 before the next `fi` (Issue #6016).
+ * Reads an arm64 step's code lines as the fixed shape the arm64 job is allowed
+ * to have, or says which line it cannot follow (Issue #6016). The first line
+ * must be `set -euo pipefail`. Outside an `if`, a line is an `echo`, the
+ * build, an exact probe or pin assignment, or an `if` opening a comparison; a
+ * comparison counts only after its pin and probe were assigned. Inside an
+ * `if`, a line is an `echo` or `exit 1`, until `fi`. Everything else is
+ * refused, so no line can end the step early, skip a block or rewrite a
+ * compared variable.
  */
-function comparisonFails(lines: string[], tool: string): boolean {
-  return lines.some((line, index) => {
-    const compares = line.includes(`${tool}_reported`) &&
-      line.includes("!=") && line.includes(`${tool}_pin`);
-    if (!compares) return false;
-    for (let i = index + 1; i < lines.length && lines[i] !== "fi"; i++) {
-      if (lines[i] === "exit 1") return true;
-    }
-    return false;
+function arm64BodyFacts(lines: string[]): Arm64BodyFacts {
+  const unread = (reason: string): Arm64BodyFacts => ({
+    problem: reason,
+    built: false,
+    compared: [],
   });
+  if (lines[0] !== "set -euo pipefail") {
+    return unread("it does not open with set -euo pipefail");
+  }
+  const pinned = new Set<string>();
+  const probed = new Set<string>();
+  const compared: string[] = [];
+  let built = false;
+  let open: { tool: string | null; exits: boolean } | null = null;
+
+  for (const line of lines.slice(1)) {
+    if (open !== null) {
+      if (ARM64_ECHO.test(line)) continue;
+      if (line === "exit 1") {
+        open.exits = true;
+      } else if (line === "fi") {
+        if (open.tool !== null && open.exits) compared.push(open.tool);
+        open = null;
+      } else {
+        return unread(
+          `inside an if, ${JSON.stringify(line)} is not an echo or exit 1`,
+        );
+      }
+      continue;
+    }
+    if (ARM64_ECHO.test(line) || line === ARM64_ARCH_PROBE) continue;
+    if (line === ARM64_IMAGE_ID) continue;
+    if (ARM64_BUILD.test(line)) {
+      built = true;
+    } else if (line === ARM64_ARCH_IF) {
+      open = { tool: null, exits: false };
+    } else {
+      const tool = ARM64_TOOLS.find((name) =>
+        line === arm64PinLine(name) || line === arm64ProbeLine(name) ||
+        arm64CompareLines(name).includes(line)
+      );
+      if (tool === undefined) {
+        return unread(`${JSON.stringify(line)} is not a known line`);
+      }
+      if (line === arm64PinLine(tool)) {
+        pinned.add(tool);
+      } else if (line === arm64ProbeLine(tool)) {
+        probed.add(tool);
+      } else if (pinned.has(tool) && probed.has(tool)) {
+        open = { tool, exits: false };
+      } else {
+        return unread(
+          `${
+            JSON.stringify(line)
+          } compares before the ${tool} pin and probe are assigned`,
+        );
+      }
+    }
+  }
+  if (open !== null) return unread("an if block is never closed with fi");
+  return { built, compared };
 }
 
 /** Manifest tool name carrying the pinned Playwright browser install. */

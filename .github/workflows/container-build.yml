@@ -724,4 +724,5 @@ jobs:
             echo "FAILED: arm64 npm reports '${npm_reported}', expected ${npm_pin}" >&2
             exit 1
           fi
-          echo "arm64 image id: $(docker image inspect --format '{{.Id}}' "${IMAGE}")"
+          image_id=$(docker image inspect --format '{{.Id}}' "${IMAGE}")
+          echo "arm64 image id: ${image_id}"

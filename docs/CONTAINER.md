@@ -31,6 +31,9 @@ The same change detection also runs a `container-arm64` job on GitHub's hosted
 fails unless the image's `node --version` and `npm --version` match the `node`
 and `npm` pins in [`container/tools.json`](../container/tools.json). The amd64
 `container` job remains the one that runs the full set of image checks.
+The `arm64-ci-build` supply-chain rule keeps that job honest: it shares the
+`container` job's image-gate rules and accepts only a fixed shape for the build
+and check steps (see [`SUPPLY-CHAIN-GATE.md`](SUPPLY-CHAIN-GATE.md)).
 
 **Container is the only mode** (Issue #4). The former host-native
 opt-in and the macOS `seatbelt` profile were

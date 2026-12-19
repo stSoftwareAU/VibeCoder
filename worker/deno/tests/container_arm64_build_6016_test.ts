@@ -3,16 +3,36 @@
  *
  * Every test reads the committed `.github/workflows/container-build.yml` or
  * derives a mutation of it, so the validator is proven against the real
- * workflow and against the shortcuts it must catch.
+ * workflow and against the shortcuts it must catch: a verification that is
+ * commented out, short-circuited, deleted, made unreachable (an early `exit`,
+ * an always-false wrapper) or fed from the pin it is meant to check. The last
+ * group runs the same image-gate mutations through both production checkers,
+ * `findArm64BuildViolations` and `checkContainerBuildRunsAwsEmulator`, which
+ * share one owner for the gate (`imageGatedJobProblems`,
+ * `imageGatedStepProblems`), and asserts they agree.
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { parse as parseYaml } from "@std/yaml/parse";
+import { checkContainerBuildRunsAwsEmulator } from "../lib/aws_emulator_workflow_check.ts";
 import { findArm64BuildViolations } from "../lib/container_manifest.ts";
 
 const WORKFLOW_URL = new URL(
   "../../../.github/workflows/container-build.yml",
   import.meta.url,
 );
+
+const ARM64_JOB = "container-arm64";
+const BUILD_STEP = "Build the arm64 image with Docker";
+const VERIFY_STEP = "Verify the arm64 Node runtime against the manifest";
+const AGENT_STEP =
+  "Run the AWS Emulator reference command as agent in a fresh container";
+const NODE_MESSAGE = "image's node --version differs from the node pin";
+const NPM_MESSAGE = "image's npm --version differs from the npm pin";
+const UNREAD_MESSAGE = "is not a shape this check can follow";
+const NOT_BUILT_MESSAGE = "never runs docker build -f";
+
+const real = await Deno.readTextFile(WORKFLOW_URL);
 
 /** Replaces the first line matching `predicate` with `mutate(line)`. */
 function mutateFirstLine(
@@ -27,19 +47,105 @@ function mutateFirstLine(
   return lines.join("\n");
 }
 
+/** Index of the first line at or after `from` whose trimmed text is `text`. */
+function indexFrom(lines: string[], from: number, text: string): number {
+  const index = lines.findIndex((line, i) => i >= from && line.trim() === text);
+  assert(index !== -1, `"${text}" not found after line ${from + 1}`);
+  return index;
+}
+
+/** Index of the `- name:` line of a step. */
+function stepIndex(lines: string[], name: string): number {
+  const index = lines.indexOf(`      - name: ${name}`);
+  assert(index !== -1, `step "${name}" not found in the workflow`);
+  return index;
+}
+
+/** The workflow with `inserted` lines placed right after the step's name. */
+function insertInStep(
+  text: string,
+  name: string,
+  inserted: string[],
+): string {
+  const lines = text.split("\n");
+  lines.splice(stepIndex(lines, name) + 1, 0, ...inserted);
+  return lines.join("\n");
+}
+
+/** The workflow with `inserted` lines placed right after a job's header. */
+function insertInJob(
+  text: string,
+  jobId: string,
+  inserted: string[],
+): string {
+  const lines = text.split("\n");
+  const header = lines.indexOf(`  ${jobId}:`);
+  assert(header !== -1, `job "${jobId}" not found in the workflow`);
+  lines.splice(header + 1, 0, ...inserted);
+  return lines.join("\n");
+}
+
+/** The workflow with `edit` applied to the lines of one job only. */
+function editJob(
+  text: string,
+  jobId: string,
+  edit: (lines: string[]) => string[],
+): string {
+  const lines = text.split("\n");
+  const header = lines.indexOf(`  ${jobId}:`);
+  assert(header !== -1, `job "${jobId}" not found in the workflow`);
+  let end = lines.findIndex((line, i) => i > header && /^ {2}\S/.test(line));
+  if (end === -1) end = lines.length;
+  return [
+    ...lines.slice(0, header + 1),
+    ...edit(lines.slice(header + 1, end)),
+    ...lines.slice(end),
+  ].join("\n");
+}
+
+/** The step's `[start, end)` line range: its `- name:` line to the next step. */
+function stepRange(lines: string[], name: string): [number, number] {
+  const start = stepIndex(lines, name);
+  let end = lines.findIndex((line, i) =>
+    i > start && /^ {6}- name:/.test(line)
+  );
+  if (end === -1) end = lines.length;
+  return [start, end];
+}
+
+/** The workflow with `inserted` lines after the step's `set -euo pipefail`. */
+function afterStrictMode(
+  text: string,
+  name: string,
+  inserted: string[],
+): string {
+  const lines = text.split("\n");
+  const [start] = stepRange(lines, name);
+  const strict = indexFrom(lines, start, "set -euo pipefail");
+  lines.splice(strict + 1, 0, ...inserted.map((line) => `          ${line}`));
+  return lines.join("\n");
+}
+
+/** The workflow with `inserted` lines after the step's last non-blank line. */
+function atEndOfStep(
+  text: string,
+  name: string,
+  inserted: string[],
+): string {
+  const lines = text.split("\n");
+  const [start, end] = stepRange(lines, name);
+  let last = end - 1;
+  while (last > start && lines[last]!.trim() === "") last--;
+  lines.splice(last + 1, 0, ...inserted.map((line) => `          ${line}`));
+  return lines.join("\n");
+}
+
 /** Index of the `if [[ "${<tool>_reported}" ...` line of the arm64 job. */
 function comparisonIndex(lines: string[], tool: string): number {
   const index = lines.findIndex((line) =>
     line.includes(`if [[ "\${${tool}_reported}"`)
   );
   assert(index !== -1, `${tool} comparison not found in the workflow`);
-  return index;
-}
-
-/** Index of the first line at or after `from` whose trimmed text is `text`. */
-function indexFrom(lines: string[], from: number, text: string): number {
-  const index = lines.findIndex((line, i) => i >= from && line.trim() === text);
-  assert(index !== -1, `"${text}" not found after line ${from + 1}`);
   return index;
 }
 
@@ -61,64 +167,116 @@ function replaceComparisonExit(text: string, tool: string): string {
   return lines.join("\n");
 }
 
-Deno.test("findArm64BuildViolations - the committed workflow builds the arm64 image and checks its Node pin", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  assertStringIncludes(real, "ubuntu-24.04-arm");
+/** The workflow with the first `if: env.IMAGE_CHANGED == 'true'` after `name` set to `gate`. */
+function regateStep(text: string, name: string, gate: string): string {
+  const lines = text.split("\n");
+  const gateLine = indexFrom(
+    lines,
+    stepIndex(lines, name),
+    "if: env.IMAGE_CHANGED == 'true'",
+  );
+  lines[gateLine] = `        if: ${gate}`;
+  return lines.join("\n");
+}
 
-  const violations = findArm64BuildViolations(real);
-  assertEquals(violations, []);
+/** The violations of a mutation, asserting the mutation changed the workflow. */
+function violationsOf(mutated: string): string[] {
+  assert(mutated !== real, "the mutation did not change the workflow");
+  return findArm64BuildViolations(mutated);
+}
+
+/** Asserts some violation names each of `needles`. */
+function assertReports(violations: string[], ...needles: string[]): void {
+  assert(violations.length > 0, "expected a violation, got a clean pass");
+  for (const needle of needles) {
+    assert(
+      violations.some((violation) => violation.includes(needle)),
+      `no violation mentions "${needle}": ${violations.join(" | ")}`,
+    );
+  }
+}
+
+Deno.test("findArm64BuildViolations - the committed workflow builds the arm64 image and checks its Node pin", () => {
+  assertStringIncludes(real, "ubuntu-24.04-arm");
+  assertEquals(findArm64BuildViolations(real), []);
 });
 
-Deno.test("findArm64BuildViolations - reports a workflow with no arm64 job", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - reports a workflow with no arm64 job", () => {
   const mutated = real.replace(
     "runs-on: ubuntu-24.04-arm",
     "runs-on: ubuntu-latest",
   );
-  assert(mutated !== real, "mutation did not change the workflow");
-
-  const violations = findArm64BuildViolations(mutated);
+  const violations = violationsOf(mutated);
   assertEquals(violations.length, 1);
   assertStringIncludes(violations[0]!, "arm64 runner");
 });
 
-Deno.test("findArm64BuildViolations - reports an arm64 job whose Node check is commented out or short-circuited", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const isNodeProbe = (line: string) =>
-    line.includes("node_reported=$(docker run --rm --entrypoint node");
-
-  const commented = mutateFirstLine(
-    real,
-    isNodeProbe,
-    (line) => line.replace(/^(\s*)/, "$1# "),
-  );
-  assert(commented !== real, "commenting out did not change the workflow");
-  const commentedViolations = findArm64BuildViolations(commented);
-  assertEquals(commentedViolations.length, 1);
-  assertStringIncludes(
-    commentedViolations[0]!,
-    "image's node --version differs from the node pin",
-  );
-
-  const shortCircuited = mutateFirstLine(
-    real,
-    isNodeProbe,
-    (line) => `${line} || true`,
-  );
-  assert(
-    shortCircuited !== real,
-    "short-circuiting did not change the workflow",
-  );
-  const shortCircuitedViolations = findArm64BuildViolations(shortCircuited);
-  assertEquals(shortCircuitedViolations.length, 1);
-  assertStringIncludes(
-    shortCircuitedViolations[0]!,
-    "image's node --version differs from the node pin",
-  );
+Deno.test("findArm64BuildViolations - unreadable YAML is reported, never a clean pass", () => {
+  const violations = findArm64BuildViolations("jobs: [unclosed");
+  assertEquals(violations.length, 1);
+  assertStringIncludes(violations[0]!, "could not be read");
+  assertStringIncludes(violations[0]!, "(Issue #6016)");
 });
 
-Deno.test("findArm64BuildViolations - reports an arm64 job that never builds the image", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - a document that is not a workflow is reported, never a clean pass", () => {
+  for (const text of ["", "just a string", "jobs: 3", "- a\n- b"]) {
+    const violations = findArm64BuildViolations(text);
+    assertEquals(violations.length, 1, text);
+    assertStringIncludes(violations[0]!, "could not be read");
+  }
+});
+
+Deno.test("findArm64BuildViolations - a probe commented out, short-circuited or deleted is reported", () => {
+  const isProbe = (tool: string) => (line: string) =>
+    line.includes(`${tool}_reported=$(docker run --rm --entrypoint ${tool}`);
+  for (const tool of ["node", "npm"]) {
+    const message = tool === "node" ? NODE_MESSAGE : NPM_MESSAGE;
+    const commented = violationsOf(
+      mutateFirstLine(
+        real,
+        isProbe(tool),
+        (line) => line.replace(/^(\s*)/, "$1# "),
+      ),
+    );
+    assertReports(commented, message, UNREAD_MESSAGE);
+
+    const shortCircuited = violationsOf(
+      mutateFirstLine(real, isProbe(tool), (line) => `${line} || true`),
+    );
+    assertReports(shortCircuited, message, UNREAD_MESSAGE);
+
+    const deleted = violationsOf(
+      mutateFirstLine(real, isProbe(tool), () => "          true"),
+    );
+    assertReports(deleted, message, UNREAD_MESSAGE);
+  }
+});
+
+Deno.test("findArm64BuildViolations - a comparison block deleted from the arm64 job is reported", () => {
+  for (const tool of ["node", "npm"]) {
+    const violations = violationsOf(removeComparisonBlock(real, tool));
+    assertReports(violations, `image's ${tool} --version differs`);
+  }
+});
+
+Deno.test("findArm64BuildViolations - a comparison whose exit 1 became true is reported", () => {
+  for (const tool of ["node", "npm"]) {
+    const violations = violationsOf(replaceComparisonExit(real, tool));
+    assertReports(violations, `image's ${tool} --version differs`);
+  }
+});
+
+Deno.test("findArm64BuildViolations - a comparison with a mismatch message but no exit is reported", () => {
+  const lines = real.split("\n");
+  const start = comparisonIndex(lines, "node");
+  const exit = indexFrom(lines, start, "exit 1");
+  lines.splice(exit, 1);
+  const violations = violationsOf(lines.join("\n"));
+  assertReports(violations, NODE_MESSAGE);
+  assert(!violations.some((violation) => violation.includes(NPM_MESSAGE)));
+});
+
+Deno.test("findArm64BuildViolations - an arm64 job that never builds the image is reported", () => {
   const lines = real.split("\n");
   const echoIndex = lines.findIndex((line) =>
     line.includes("docker build (arm64)")
@@ -130,347 +288,483 @@ Deno.test("findArm64BuildViolations - reports an arm64 job that never builds the
     "the line after the arm64 echo is not the docker build command",
   );
   lines[buildIndex] = `${lines[buildIndex]} || true`;
-  const mutated = lines.join("\n");
-  assert(mutated !== real, "short-circuiting did not change the workflow");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "never built");
-});
-
-Deno.test("findArm64BuildViolations - unreadable YAML is reported, never a clean pass", () => {
-  const violations = findArm64BuildViolations("jobs: [unclosed");
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "could not be read");
-  assertStringIncludes(violations[0]!, "(Issue #6016)");
-});
-
-Deno.test("findArm64BuildViolations - a node comparison block deleted from the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = removeComparisonBlock(real, "node");
-  assert(
-    mutated !== real,
-    "deleting the comparison did not change the workflow",
-  );
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(
-    violations[0]!,
-    "image's node --version differs from the node pin",
+  assertReports(
+    violationsOf(lines.join("\n")),
+    NOT_BUILT_MESSAGE,
+    UNREAD_MESSAGE,
   );
 });
 
-Deno.test("findArm64BuildViolations - a node comparison whose exit 1 became true is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = replaceComparisonExit(real, "node");
-  assert(mutated !== real, "replacing exit 1 did not change the workflow");
+/** Lines that make a step's verification or build unreachable or unreadable. */
+const UNREACHABLE_LINES: [string, string[]][] = [
+  ["an early successful exit", ["exit 0"]],
+  ["an early successful exit by status", ["exit"]],
+  ["an early return", ["return 0"]],
+  ["a no-op command", ["true"]],
+  ["a colon no-op", [":"]],
+  ["a trap that exits successfully", ["trap 'exit 0' EXIT"]],
+  ["a swallowed status", ["false || true"]],
+  ["a success exit in a block", ["{ exit 0; }"]],
+  ["an unconditional failure that hides the step's exit", ["set +e"]],
+  ["an exit under an always-true condition", [
+    "if true; then",
+    "exit 0",
+    "fi",
+  ]],
+  ["a verification inside an always-false wrapper", [
+    "if false; then",
+    "echo wrapped",
+    "fi",
+  ]],
+];
 
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(
-    violations[0]!,
-    "image's node --version differs from the node pin",
-  );
+Deno.test("findArm64BuildViolations - code that makes the verify step's checks unreachable is reported", () => {
+  for (const [name, lines] of UNREACHABLE_LINES) {
+    const violations = violationsOf(afterStrictMode(real, VERIFY_STEP, lines));
+    assertReports(violations, UNREAD_MESSAGE, NODE_MESSAGE, NPM_MESSAGE);
+    assert(violations.length > 0, name);
+  }
 });
 
-Deno.test("findArm64BuildViolations - an npm probe commented out of the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = mutateFirstLine(
-    real,
-    (line) => line.includes("npm_reported=$(docker run --rm --entrypoint npm"),
-    (line) => line.replace(/^(\s*)/, "$1# "),
-  );
-  assert(
-    mutated !== real,
-    "commenting out the npm probe did not change the workflow",
-  );
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(
-    violations[0]!,
-    "image's npm --version differs from the npm pin",
-  );
+Deno.test("findArm64BuildViolations - code that makes the build unreachable is reported", () => {
+  for (const [name, lines] of UNREACHABLE_LINES) {
+    const violations = violationsOf(afterStrictMode(real, BUILD_STEP, lines));
+    assertReports(violations, UNREAD_MESSAGE, NOT_BUILT_MESSAGE);
+    assert(violations.length > 0, name);
+  }
 });
 
-Deno.test("findArm64BuildViolations - an npm comparison block deleted from the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = removeComparisonBlock(real, "npm");
-  assert(
-    mutated !== real,
-    "deleting the comparison did not change the workflow",
-  );
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(
-    violations[0]!,
-    "image's npm --version differs from the npm pin",
-  );
-});
-
-Deno.test("findArm64BuildViolations - an if: key on the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - an early exit between the probes and the comparisons is reported", () => {
   const lines = real.split("\n");
-  const runsOn = lines.indexOf("    runs-on: ubuntu-24.04-arm");
-  assert(runsOn !== -1, "arm64 runs-on line not found in the workflow");
-  lines.splice(runsOn + 1, 0, "    if: false");
-  const mutated = lines.join("\n");
-  assert(mutated !== real, "inserting if: did not change the workflow");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "has an if: key");
+  const comparison = comparisonIndex(lines, "node");
+  lines.splice(comparison, 0, "          exit 0");
+  const violations = violationsOf(lines.join("\n"));
+  assertReports(violations, UNREAD_MESSAGE, NODE_MESSAGE, NPM_MESSAGE);
 });
 
-Deno.test("findArm64BuildViolations - continue-on-error on the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - the whole verification wrapped in a condition is reported", () => {
+  for (const condition of ["false", '[[ -z "${IMAGE}" ]]', "true"]) {
+    const wrapped = atEndOfStep(
+      afterStrictMode(real, VERIFY_STEP, [`if ${condition}; then`]),
+      VERIFY_STEP,
+      ["fi"],
+    );
+    assertReports(
+      violationsOf(wrapped),
+      UNREAD_MESSAGE,
+      NODE_MESSAGE,
+      NPM_MESSAGE,
+    );
+  }
+});
+
+Deno.test("findArm64BuildViolations - a reported version assigned from the pin beside an unused probe is reported", () => {
+  const probe = (line: string) =>
+    line.includes("node_reported=$(docker run --rm --entrypoint node");
   const lines = real.split("\n");
-  const runsOn = lines.indexOf("    runs-on: ubuntu-24.04-arm");
-  assert(runsOn !== -1, "arm64 runs-on line not found in the workflow");
-  lines.splice(runsOn + 1, 0, "    continue-on-error: true");
-  const mutated = lines.join("\n");
-  assert(
-    mutated !== real,
-    "inserting continue-on-error did not change the workflow",
-  );
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "sets continue-on-error");
+  const index = lines.findIndex(probe);
+  assert(index !== -1, "node probe not found");
+  lines.splice(index + 1, 0, '          node_reported="v${node_pin}"');
+  const violations = violationsOf(lines.join("\n"));
+  assertReports(violations, UNREAD_MESSAGE, NODE_MESSAGE);
 });
 
-Deno.test("findArm64BuildViolations - continue-on-error on an arm64 step is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - a comparison before its pin and probe are assigned is reported", () => {
   const lines = real.split("\n");
-  const build = lines.indexOf(
-    "      - name: Build the arm64 image with Docker",
+  const comparison = comparisonIndex(lines, "node");
+  const end = indexFrom(lines, comparison, "fi");
+  const block = lines.splice(comparison, end - comparison + 1);
+  const strict = indexFrom(
+    lines,
+    stepIndex(lines, VERIFY_STEP),
+    "set -euo pipefail",
   );
-  assert(build !== -1, "arm64 build step not found in the workflow");
-  lines.splice(build + 1, 0, "        continue-on-error: true");
-  const mutated = lines.join("\n");
-  assert(
-    mutated !== real,
-    "inserting continue-on-error did not change the workflow",
-  );
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "has a step with continue-on-error");
+  lines.splice(strict + 1, 0, ...block);
+  const violations = violationsOf(lines.join("\n"));
+  assertReports(violations, "compares before", NODE_MESSAGE);
 });
 
-/** The workflow with the first `if: env.IMAGE_CHANGED == 'true'` after `stepName` set to `gate`. */
-function regateStep(text: string, stepName: string, gate: string): string {
-  const lines = text.split("\n");
-  const step = lines.indexOf(`      - name: ${stepName}`);
-  assert(step !== -1, `step "${stepName}" not found in the workflow`);
-  const gateLine = indexFrom(lines, step, "if: env.IMAGE_CHANGED == 'true'");
-  lines[gateLine] = `        if: ${gate}`;
-  return lines.join("\n");
-}
-
-Deno.test("findArm64BuildViolations - a step-level if: false on the arm64 build step is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = regateStep(
-    real,
-    "Build the arm64 image with Docker",
-    "false",
-  );
-  assert(mutated !== real, "re-gating the build step did not change it");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "never runs docker build -f");
-});
-
-Deno.test("findArm64BuildViolations - a step-level if: false on the arm64 verify step is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = regateStep(
-    real,
-    "Verify the arm64 Node runtime against the manifest",
-    "false",
-  );
-  assert(mutated !== real, "re-gating the verify step did not change it");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 2);
-  assertStringIncludes(
-    violations[0]!,
-    "image's node --version differs from the node pin",
-  );
-  assertStringIncludes(
-    violations[1]!,
-    "image's npm --version differs from the npm pin",
-  );
-});
-
-Deno.test("findArm64BuildViolations - the arm64 build step gated on the skip condition is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = regateStep(
-    real,
-    "Build the arm64 image with Docker",
-    "env.IMAGE_CHANGED != 'true'",
-  );
-  assert(mutated !== real, "re-gating the build step did not change it");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "never runs docker build -f");
-});
-
-Deno.test("findArm64BuildViolations - a step-level IMAGE_CHANGED override on the arm64 build step is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - a verify step that does not open with strict mode is reported", () => {
   const lines = real.split("\n");
-  const build = lines.indexOf(
-    "      - name: Build the arm64 image with Docker",
+  const [start] = stepRange(lines, VERIFY_STEP);
+  const strict = indexFrom(lines, start, "set -euo pipefail");
+  lines.splice(strict, 1);
+  assertReports(
+    violationsOf(lines.join("\n")),
+    "does not open with set -euo pipefail",
+    NODE_MESSAGE,
   );
-  assert(build !== -1, "arm64 build step not found in the workflow");
-  lines.splice(
-    build + 1,
-    0,
-    "        env:",
-    '          IMAGE_CHANGED: "false"',
-  );
-  const mutated = lines.join("\n");
-  assert(mutated !== real, "inserting a step env did not change the workflow");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "never runs docker build -f");
 });
 
-Deno.test("findArm64BuildViolations - a constant IMAGE_CHANGED on the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - an echo that redirects into a file or substitutes a command is reported", () => {
+  for (
+    const line of [
+      'echo "x" > /tmp/skip',
+      'echo "$(exit 0)"',
+      'echo "`true`"',
+      'echo "x" >> "$GITHUB_OUTPUT"',
+    ]
+  ) {
+    const violations = violationsOf(
+      afterStrictMode(real, VERIFY_STEP, [line]),
+    );
+    assertReports(violations, UNREAD_MESSAGE, NODE_MESSAGE);
+  }
+});
+
+Deno.test("findArm64BuildViolations - a verify step whose quoting cannot be read is reported", () => {
+  const violations = violationsOf(
+    afterStrictMode(real, VERIFY_STEP, ['echo "unclosed']),
+  );
+  assertReports(violations, UNREAD_MESSAGE, NODE_MESSAGE);
+});
+
+Deno.test("findArm64BuildViolations - a step-level if: false or skip condition on a build or verify step is reported", () => {
+  for (const gate of ["false", "env.IMAGE_CHANGED != 'true'"]) {
+    assertReports(
+      violationsOf(regateStep(real, BUILD_STEP, gate)),
+      `step "${BUILD_STEP}"'s if:`,
+      NOT_BUILT_MESSAGE,
+    );
+    assertReports(
+      violationsOf(regateStep(real, VERIFY_STEP, gate)),
+      `step "${VERIFY_STEP}"'s if:`,
+      NODE_MESSAGE,
+      NPM_MESSAGE,
+    );
+  }
+});
+
+Deno.test("findArm64BuildViolations - a wrapped ${{ }} step gate is not the exact image gate and is reported", () => {
+  assertReports(
+    violationsOf(
+      regateStep(real, BUILD_STEP, "${{ env.IMAGE_CHANGED == 'true' }}"),
+    ),
+    "must be absent or exactly",
+    NOT_BUILT_MESSAGE,
+  );
+});
+
+Deno.test("findArm64BuildViolations - an if:, continue-on-error or container: on the arm64 job is reported", () => {
+  assertReports(
+    violationsOf(insertInJob(real, ARM64_JOB, ["    if: false"])),
+    "must not have an if:",
+  );
+  assertReports(
+    violationsOf(
+      insertInJob(real, ARM64_JOB, ["    continue-on-error: true"]),
+    ),
+    "must not set continue-on-error",
+  );
+  assertReports(
+    violationsOf(insertInJob(real, ARM64_JOB, ["    container: alpine:3"])),
+    "must set no container",
+  );
+});
+
+Deno.test("findArm64BuildViolations - continue-on-error on an arm64 step is reported", () => {
+  for (const name of [BUILD_STEP, VERIFY_STEP]) {
+    assertReports(
+      violationsOf(
+        insertInStep(real, name, ["        continue-on-error: true"]),
+      ),
+      "must not set continue-on-error",
+    );
+  }
+});
+
+Deno.test("findArm64BuildViolations - an env: override on a build or verify step is reported", () => {
+  for (const name of [BUILD_STEP, VERIFY_STEP]) {
+    assertReports(
+      violationsOf(
+        insertInStep(real, name, [
+          "        env:",
+          '          IMAGE_CHANGED: "false"',
+        ]),
+      ),
+      "must not set env:",
+    );
+  }
+});
+
+Deno.test("findArm64BuildViolations - a constant IMAGE_CHANGED on the arm64 job is reported", () => {
   const mutated = real.replace(
     'IMAGE_CHANGED: "${{ needs.changes.outputs.image }}"',
     'IMAGE_CHANGED: "false"',
   );
-  assert(
-    mutated !== real,
-    "replacing IMAGE_CHANGED did not change the workflow",
-  );
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(
-    violations[0]!,
-    "IMAGE_CHANGED is not ${{ needs.changes.outputs.image }}",
-  );
+  assertReports(violationsOf(mutated), "must set env.IMAGE_CHANGED");
 });
 
-/** The workflow with `inserted` lines placed after the arm64 job's `afterLine`. */
-function insertAfter(
-  text: string,
-  afterLine: string,
-  inserted: string[],
-): string {
-  const lines = text.split("\n");
-  const index = lines.indexOf(afterLine);
-  assert(index !== -1, `"${afterLine}" not found in the workflow`);
-  lines.splice(index + 1, 0, ...inserted);
-  return lines.join("\n");
-}
-
-Deno.test("findArm64BuildViolations - an arm64 job that does not need changes is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const lines = real.split("\n");
-  const runsOn = lines.indexOf("    runs-on: ubuntu-24.04-arm");
-  assert(lines[runsOn - 1] === "    needs: changes", "arm64 needs not found");
-  lines.splice(runsOn - 1, 1);
-  const mutated = lines.join("\n");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "does not need changes");
+Deno.test("findArm64BuildViolations - an arm64 job that does not need changes is reported", () => {
+  const mutated = editJob(
+    real,
+    ARM64_JOB,
+    (lines) => lines.filter((line) => line !== "    needs: changes"),
+  );
+  assertReports(violationsOf(mutated), "must need changes");
 });
 
-Deno.test("findArm64BuildViolations - an arm64 step writing GITHUB_ENV is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
+Deno.test("findArm64BuildViolations - an arm64 step writing GITHUB_ENV is reported", () => {
   const mutated = mutateFirstLine(
     real,
     (line) => line.includes("the arm64 build is skipped (Issue #6016)"),
     (line) => `${line}\n          echo IMAGE_CHANGED=false >> "$GITHUB_ENV"`,
   );
-  assert(mutated !== real, "inserting a GITHUB_ENV write changed nothing");
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "writes GITHUB_ENV or GITHUB_PATH");
+  assertReports(violationsOf(mutated), "may write GITHUB_ENV or GITHUB_PATH");
 });
 
-Deno.test("findArm64BuildViolations - a shell: override on the arm64 verify step is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = insertAfter(
-    real,
-    "      - name: Verify the arm64 Node runtime against the manifest",
-    ["        shell: cat {0}"],
+Deno.test("findArm64BuildViolations - a BASH_ENV in the arm64 job env is reported", () => {
+  const mutated = insertInJob(real, ARM64_JOB, []).replace(
+    "      IMAGE: vibe-coder:ci-arm64",
+    "      IMAGE: vibe-coder:ci-arm64\n      BASH_ENV: /tmp/skip.sh",
   );
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 2);
-  assertStringIncludes(violations[0]!, "node --version differs");
-  assertStringIncludes(violations[1]!, "npm --version differs");
+  assertReports(violationsOf(mutated), "env must not set BASH_ENV");
 });
 
-Deno.test("findArm64BuildViolations - a default run shell on the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = insertAfter(real, "    runs-on: ubuntu-24.04-arm", [
-    "    defaults:",
-    "      run:",
+Deno.test("findArm64BuildViolations - a shell that does not run the body is reported, an explicit bash is accepted", () => {
+  const defaults = ["    defaults:", "      run:"];
+  const badStep = insertInStep(real, VERIFY_STEP, ["        shell: cat {0}"]);
+  assertReports(violationsOf(badStep), "shell", NODE_MESSAGE, NPM_MESSAGE);
+
+  const badJob = insertInJob(real, ARM64_JOB, [
+    ...defaults,
     "        shell: cat {0}",
   ]);
+  assertReports(violationsOf(badJob), "shell");
 
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "sets a default run shell");
+  for (
+    const shell of [
+      "bash",
+      "bash -e {0}",
+      "bash --noprofile --norc -eo pipefail {0}",
+    ]
+  ) {
+    assertEquals(
+      findArm64BuildViolations(
+        insertInStep(real, VERIFY_STEP, [`        shell: ${shell}`]),
+      ),
+      [],
+      shell,
+    );
+    assertEquals(
+      findArm64BuildViolations(
+        insertInJob(real, ARM64_JOB, [...defaults, `        shell: ${shell}`]),
+      ),
+      [],
+      shell,
+    );
+  }
 });
 
-Deno.test("findArm64BuildViolations - a wrapped ${{ }} step gate is not the exact image gate and is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = regateStep(
-    real,
-    "Build the arm64 image with Docker",
-    "${{ env.IMAGE_CHANGED == 'true' }}",
-  );
+/** The two production checkers of the container image gate. */
+const CHECKERS = [
+  {
+    label: "checkContainerBuildRunsAwsEmulator",
+    job: "container",
+    step: AGENT_STEP,
+    problems: (text: string) =>
+      checkContainerBuildRunsAwsEmulator(parseYaml(text)),
+  },
+  {
+    label: "findArm64BuildViolations",
+    job: ARM64_JOB,
+    step: VERIFY_STEP,
+    problems: (text: string) => findArm64BuildViolations(text),
+  },
+];
 
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "never runs docker build -f");
-});
+/** A gate configuration, as the mutation each checker's own job and step receive. */
+interface GateCase {
+  name: string;
+  accepted: boolean;
+  apply: (text: string, job: string, step: string) => string;
+}
 
-Deno.test("findArm64BuildViolations - an env: on the arm64 verify step is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = insertAfter(
-    real,
-    "      - name: Verify the arm64 Node runtime against the manifest",
-    ["        env:", "          IMAGE: some-other-image:arm64"],
-  );
+const GATE_CASES: GateCase[] = [
+  {
+    name: "explicit bash on the step",
+    accepted: true,
+    apply: (text, _job, step) =>
+      insertInStep(text, step, ["        shell: bash"]),
+  },
+  {
+    name: "explicit bash as the job's default shell",
+    accepted: true,
+    apply: (text, job) =>
+      insertInJob(text, job, [
+        "    defaults:",
+        "      run:",
+        "        shell: bash",
+      ]),
+  },
+  {
+    name: "explicit bash as the workflow's default shell",
+    accepted: true,
+    apply: (text) =>
+      text.replace(
+        "\npermissions:\n",
+        "\ndefaults:\n  run:\n    shell: bash\npermissions:\n",
+      ),
+  },
+  {
+    name: "a step shell that does not run the body",
+    accepted: false,
+    apply: (text, _job, step) =>
+      insertInStep(text, step, ["        shell: cat {0}"]),
+  },
+  {
+    name: "a step shell that only syntax-checks the body",
+    accepted: false,
+    apply: (text, _job, step) =>
+      insertInStep(text, step, ["        shell: bash -n {0}"]),
+  },
+  {
+    name: "a job default shell that does not run the body",
+    accepted: false,
+    apply: (text, job) =>
+      insertInJob(text, job, [
+        "    defaults:",
+        "      run:",
+        "        shell: bash -n {0}",
+      ]),
+  },
+  {
+    name: "a workflow default shell that does not run the body",
+    accepted: false,
+    apply: (text) =>
+      text.replace(
+        "\npermissions:\n",
+        "\ndefaults:\n  run:\n    shell: cat {0}\npermissions:\n",
+      ),
+  },
+  {
+    name: "an if: on the job",
+    accepted: false,
+    apply: (text, job) => insertInJob(text, job, ["    if: false"]),
+  },
+  {
+    name: "continue-on-error on the job",
+    accepted: false,
+    apply: (text, job) =>
+      insertInJob(text, job, ["    continue-on-error: true"]),
+  },
+  {
+    name: "continue-on-error on the step",
+    accepted: false,
+    apply: (text, _job, step) =>
+      insertInStep(text, step, ["        continue-on-error: true"]),
+  },
+  {
+    name: "an image gate on the step other than the exact one",
+    accepted: false,
+    apply: (text, _job, step) => regateStep(text, step, "false"),
+  },
+  {
+    name: "an env: on the step",
+    accepted: false,
+    apply: (text, _job, step) =>
+      insertInStep(text, step, ["        env:", "          IMAGE: other"]),
+  },
+  {
+    name: "a container: on the job",
+    accepted: false,
+    apply: (text, job) => insertInJob(text, job, ["    container: alpine:3"]),
+  },
+  {
+    name: "a BASH_ENV in the job env",
+    accepted: false,
+    apply: (text, job) =>
+      editJob(
+        text,
+        job,
+        (lines) =>
+          lines.flatMap((line) =>
+            line.startsWith("      IMAGE: ")
+              ? [line, "      BASH_ENV: /tmp/skip.sh"]
+              : [line]
+          ),
+      ),
+  },
+  {
+    name: "a constant IMAGE_CHANGED",
+    accepted: false,
+    apply: (text, job) =>
+      editJob(
+        text,
+        job,
+        (lines) =>
+          lines.map((line) =>
+            line.startsWith("      IMAGE_CHANGED:")
+              ? '      IMAGE_CHANGED: "false"'
+              : line
+          ),
+      ),
+  },
+  {
+    name: "no needs: changes",
+    accepted: false,
+    apply: (text, job) =>
+      editJob(
+        text,
+        job,
+        (lines) => lines.filter((line) => line !== "    needs: changes"),
+      ),
+  },
+  {
+    name: "a step that writes GITHUB_ENV",
+    accepted: false,
+    apply: (text, job) =>
+      editJob(
+        text,
+        job,
+        (lines) => {
+          const at = lines.indexOf("          set -euo pipefail");
+          assert(at !== -1, "no strict-mode line in the job");
+          return [
+            ...lines.slice(0, at + 1),
+            '          echo "IMAGE_CHANGED=false" >> "$GITHUB_ENV"',
+            ...lines.slice(at + 1),
+          ];
+        },
+      ),
+  },
+  {
+    name: "an if: on the changes job",
+    accepted: false,
+    apply: (text) => insertInJob(text, "changes", ["    if: false"]),
+  },
+  {
+    name: "a workflow env",
+    accepted: false,
+    apply: (text) =>
+      text.replace(
+        "\npermissions:\n",
+        "\nenv:\n  BASH_ENV: /tmp/skip.sh\npermissions:\n",
+      ),
+  },
+];
 
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 2);
-  assertStringIncludes(violations[0]!, "node --version differs");
-  assertStringIncludes(violations[1]!, "npm --version differs");
-});
-
-Deno.test("findArm64BuildViolations - a BASH_ENV in the arm64 job env is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = insertAfter(real, "      IMAGE: vibe-coder:ci-arm64", [
-    "      BASH_ENV: /tmp/skip.sh",
-  ]);
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "env sets BASH_ENV");
-});
-
-Deno.test("findArm64BuildViolations - a container: on the arm64 job is reported", async () => {
-  const real = await Deno.readTextFile(WORKFLOW_URL);
-  const mutated = insertAfter(real, "    runs-on: ubuntu-24.04-arm", [
-    "    container: alpine:3",
-  ]);
-
-  const violations = findArm64BuildViolations(mutated);
-  assertEquals(violations.length, 1);
-  assertStringIncludes(violations[0]!, "sets container:");
+Deno.test("the arm64 and container checkers agree on every shared image-gate configuration", () => {
+  for (const checker of CHECKERS) {
+    assertEquals(
+      checker.problems(real),
+      [],
+      `${checker.label} refuses the committed workflow`,
+    );
+  }
+  for (const gateCase of GATE_CASES) {
+    for (const checker of CHECKERS) {
+      const mutated = gateCase.apply(real, checker.job, checker.step);
+      assert(
+        mutated !== real,
+        `${gateCase.name}: the mutation changed nothing for ${checker.label}`,
+      );
+      const problems = checker.problems(mutated);
+      assertEquals(
+        problems.length === 0,
+        gateCase.accepted,
+        `${checker.label} on "${gateCase.name}": ${problems.join(" | ")}`,
+      );
+    }
+  }
 });
