@@ -87,6 +87,8 @@ export const PINNED_ACTIONS: Readonly<Record<string, ActionPin>> = {
   // Latest upstream release past the 24h quarantine. Refreshed from v6.0.0
   // for Issue #6017 to v6.3.0, the newest release outside the window on
   // 2026-12-19. The Java template passes only `distribution:`/`java-version:`.
+  // Issue #1822: the native check resolves "latest" from
+  // `github_actions_catalogue.ts` (`latestMajor: 4`); refreshing that is separate.
   "actions/setup-java": {
     sha: "d1374f8ac74474200d16ef8ecee22c7ae7a51880",
     version: "v6.3.0",

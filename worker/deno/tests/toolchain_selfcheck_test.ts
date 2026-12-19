@@ -263,7 +263,10 @@ function committedToolchain(id: string): Record<string, unknown> {
 
 /**
  * What each pinned toolchain's probe printed inside the fleet image
- * (vibe-coder:6824bdd1574c, 2026-09-15), captured verbatim.
+ * (vibe-coder:6824bdd1574c, 2026-09-15). The banner shapes were captured from
+ * that image; these entries' version tokens were moved to the manifest pins
+ * for Issue #6017 without a recapture, and the image build's own probe checks
+ * the real output.
  *
  * The version-token rule is judged against THESE shapes, not against what a
  * `--version` flag is assumed to print: the `v` on node's and
