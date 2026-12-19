@@ -44,13 +44,15 @@ parse. The rebuilt-image and CI evidence is not recorded yet. Part of #6016.
   spec reviewer called it traceable, but noted it goes beyond a test and
   overlaps the #4403 invariant. It is a gate rule rather than a test-only helper
   because `CODING-STANDARDS.md` forbids test-only production members.
-- `toolchain_selfcheck_test.ts` now builds its `node --version` fixture from the
-  committed manifest entry, like the `uv` fixture next to it. No 24.24.0 image
-  output was captured here.
+- The `findNodeVersionDrift` unit test lives in its own file,
+  `node_version_drift_6016_test.ts`. The floor and checksum tests must still
+  load when the base production files are restored: an import of an export the
+  base lacks would stop the whole file before any test runs. Cited test names
+  carry no apostrophe, which the worker's name extraction stops at.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@07adc3cef587 — since
+- Intent revalidation: unverified — reviewed main@2758a5a100c7 — since
   2026-12-18T21:39:54Z (issue opened). The worker's own check was unverified.
   - I listed the commits myself with
     `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-18T21:39:54Z&path=<file>"`
@@ -142,10 +144,10 @@ flowchart LR
   provider/tool smoke tests with synthetic inputs, no live credentials —
   evidence:
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`,
-  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the release's signed SHASUMS256`,
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the signed SHASUMS256 of the release`,
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::findContainerfileViolations - reports a Node version or checksum ARG that drifts from the manifest`,
-  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::findNodeVersionDrift - reports a .node-version that drifts from the manifest's Node`,
-  `worker/deno/tests/supply_chain_gate_test.ts::supply-chain-gate: a .node-version that differs from the manifest's node toolchain fails with node-version-drift (Issue #6016)`,
+  `worker/deno/tests/node_version_drift_6016_test.ts::findNodeVersionDrift - reports a .node-version that drifts from the Node in the manifest`,
+  `worker/deno/tests/supply_chain_gate_test.ts::supply-chain-gate: a .node-version that differs from the node toolchain in the manifest fails with node-version-drift (Issue #6016)`,
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the adopted release cleared the 24-hour release-age window`,
   `worker/deno/tests/workflow_hardening_test.ts::.deno-version / .node-version - agree with the container image's pins (Issue #4403)`
   — reviewer: partial — reason: done here: the consistency and checksum tests
@@ -182,7 +184,7 @@ flowchart LR
 - **met** — Obtain the real official AMD64 and ARM64 release archive checksums
   from upstream authenticated release metadata; validate both, and retain the
   checksum verification during build — evidence:
-  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the release's signed SHASUMS256`,
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the signed SHASUMS256 of the release`,
   `container/Containerfile` `sha256sum -c` — reviewer: met (per the PR's record;
   the reviewer could not re-fetch nodejs.org)
 - **met** — Record the advisory and affected/fixed versions (owner
@@ -210,11 +212,11 @@ flowchart LR
   `findNodeVersionDrift` return no finding — evidence:
   `worker/deno/lib/supply_chain_gate.ts` (`findNodeVersionDrift`) — reason:
   fixed in this diff (a parse failure is now a `node-version-drift` finding on
-  `container/tools.json`, tested in `node_runtime_24_pin_6016_test.ts`)
+  `container/tools.json`, tested in `node_version_drift_6016_test.ts`)
 - **violation** — twinned rule: the `.node-version` agreement is now owned by
   `node-version-drift`, but the 6016 test comment named only the older checks,
   and the `workflow_hardening_test.ts` equality assertion remains — evidence:
-  `worker/deno/tests/node_runtime_24_pin_6016_test.ts:69`,
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts:67`,
   `worker/deno/tests/workflow_hardening_test.ts:99` — reason: comment fixed in
   this diff; the #4403 assertion is left as is. It compares against the
   Containerfile ARG, not the manifest, and removing an existing test was out of
@@ -249,11 +251,13 @@ flowchart LR
 
 ## Test Plan
 
-- Added `worker/deno/tests/node_runtime_24_pin_6016_test.ts` with five tests:
+- Added `worker/deno/tests/node_runtime_24_pin_6016_test.ts` with four tests. It
+  imports only exports the base branch already has, so it loads when the base
+  production files are restored:
   - **`Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`:**
     each of the three committed values parses, is on the 24 line and is at least
     24.24.0.
-  - **`Node pin - checksums match the digests recorded from the release's signed SHASUMS256`:**
+  - **`Node pin - checksums match the digests recorded from the signed SHASUMS256 of the release`:**
     the manifest and Containerfile digests equal the recorded signed values.
   - **`findContainerfileViolations - reports a Node version or checksum ARG that drifts from the manifest`:**
     the committed files report no `NODE_` violation (allowed control). A stale
@@ -261,12 +265,13 @@ flowchart LR
   - **`Node pin - the adopted release cleared the 24-hour release-age window`:**
     the release clears the window at adoption (positive case) but not 23 hours
     after publication (negative case).
-  - **`findNodeVersionDrift - reports a .node-version that drifts from the manifest's Node`:**
-    the committed `.node-version` gives no finding (allowed control). `24.22.1`
-    gives one `node-version-drift` finding on `.node-version`. A manifest that
-    does not parse gives one finding on `container/tools.json`.
+- Added `worker/deno/tests/node_version_drift_6016_test.ts` with
+  **`findNodeVersionDrift - reports a .node-version that drifts from the Node in the manifest`:**
+  the committed `.node-version` gives no finding (allowed control). `24.22.1`
+  gives one `node-version-drift` finding on `.node-version`. A manifest that
+  does not parse gives one finding on `container/tools.json`.
 - Added to `worker/deno/tests/supply_chain_gate_test.ts`:
-  **`supply-chain-gate: a .node-version that differs from the manifest's node toolchain fails with node-version-drift (Issue #6016)`**.
+  **`supply-chain-gate: a .node-version that differs from the node toolchain in the manifest fails with node-version-drift (Issue #6016)`**.
   It runs the whole gate on fixture trees (built with the shared
   `makeCleanTreeWithInventory`) that have a `node` toolchain at 24.24.0. With
   `.node-version` at 24.19.0 the only finding is `node-version-drift`; with
@@ -274,22 +279,28 @@ flowchart LR
 - **Red with the rule disabled:** with `findNodeVersionDrift` forced to return
   no findings, both drift tests failed (63 passed, 2 failed). Restored, all
   passed. This was checked before the parse-failure case was added.
-- **Red on base:** with `container/tools.json`, `container/Containerfile` and
-  `.node-version` restored from `origin/main`, the first four tests failed. The
-  floor, checksum and release-age tests failed on 24.22.1. The drift test also
-  failed, because its stale-value substitution is a no-op at 24.22.1. At the
-  head all five pass.
+- **Red on base, green at head (the security-fix replay):** in a disposable
+  clone at the head, the base versions of every modified non-test file
+  (`.node-version`, `container/Containerfile`, `container/tools.json`,
+  `docs/SUPPLY-CHAIN-GATE.md`, `docs/audits/dependency-inventory.md`,
+  `worker/deno/lib/supply_chain_gate.ts`) were restored and each test below was
+  run with `deno test --no-check -A --filter <name>`, as the worker's
+  discrimination run does. Each reported `... FAILED` on the base files and
+  `... ok` at the head:
+  - `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`
+  - `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the signed SHASUMS256 of the release`
+  - `worker/deno/tests/supply_chain_gate_test.ts::supply-chain-gate: a .node-version that differs from the node toolchain in the manifest fails with node-version-drift (Issue #6016)`
 - **Edited existing test:** `worker/deno/tests/toolchain_selfcheck_test.ts` now
   builds its `node` fixture from the committed manifest entry. Its behaviour
   assertions are unchanged, and it still exercises the `v`-prefixed
   version-token rule. It no longer fails on a bump without a fixture edit; that
   check only ever detected a change, and the image build's own `node --version`
   probe stays the check on real output.
-- **Targeted runs at the final head:** the five tests in
-  `node_runtime_24_pin_6016_test.ts`, plus `supply_chain_gate_test.ts`,
-  `workflow_hardening_test.ts`, `container_manifest_test.ts` and
-  `toolchain_selfcheck_test.ts`, all passed. `deno fmt`, `deno lint` and
-  `deno check` were clean on the touched files.
+- **Targeted runs at the final head:** the tests in
+  `node_runtime_24_pin_6016_test.ts` and `node_version_drift_6016_test.ts`, plus
+  `supply_chain_gate_test.ts`, `workflow_hardening_test.ts`,
+  `container_manifest_test.ts` and `toolchain_selfcheck_test.ts`, all passed.
+  `deno fmt`, `deno lint` and `deno check` were clean on the touched files.
 - **Left as is:** the `.node-version` equality assertion in
   `workflow_hardening_test.ts` (Issue #4403). The standards reviewer flagged it
   as a second copy of the rule that `node-version-drift` now owns. It checks
