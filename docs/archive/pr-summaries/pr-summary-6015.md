@@ -187,7 +187,7 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
   observed-versus-inferred report is in Evidence.
 - **partial** — All tests and CI pass. No live credentials or production data
   required. No changes to trading policy. — evidence: full `./quality.sh` passed
-  at `1fb59c61a1`, and a targeted run of 8 files gave 280 passed, 0 failed; no
+  at code head `60165e1b`, and a targeted run of 8 files gave 288 passed, 0 failed; no
   credentials, production data or trading code in the diff — reviewer: partial —
   reason: CI not yet verified — remaining: merge-verification-only
 - **unrequested** — the check also reports a `node-version-file`, a non-matrix
@@ -241,7 +241,7 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
 
 ## Test Plan
 
-- New: `worker/deno/tests/node_runtime_pins_6015_test.ts`, 25 tests:
+- New: `worker/deno/tests/node_runtime_pins_6015_test.ts`, 27 tests:
   - `assessNodeVersion` verdicts: vulnerable 26.x, patched releases per line,
     unsupported lines, floating aliases.
   - The `node-runtime-pins` check through `WORKFLOW_FILE_CHECKS`. Every flagged
@@ -256,7 +256,7 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
 - Red against base: with `worker/deno/lib/workflow_definitions.ts` restored to
   `07adc3cef5` and the new modules kept,
   `worker/deno/tests/node_runtime_pins_6015_test.ts::rendered templates pin the patched Node and assert the runtime`
-  failed (18 passed, 1 failed). With every changed non-test file restored to
+  failed (26 passed, 1 failed). With every changed non-test file restored to
   base, the test file cannot import the new modules and fails. It passes at the
   head.
 - Edited existing tests, all additive (no assertion removed):
