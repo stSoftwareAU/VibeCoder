@@ -10,6 +10,7 @@ import {
   findContainerfileViolations,
   parseContainerManifest,
 } from "../lib/container_manifest.ts";
+import { versionMatchesRequirement } from "../lib/cargo_requirements.ts";
 import { compareSemver, parseSemver } from "../lib/osv_advisory_scan.ts";
 import {
   clearsMinimumAge,
@@ -154,5 +155,48 @@ Deno.test("Node pin - the adopted release cleared the 24-hour release-age window
       DEFAULT_TOOL_QUARANTINE_HOURS,
     ),
     false,
+  );
+});
+
+// npm is pinned separately from Node (Issue #475). The `engines.node` range and
+// tarball digest of each pinned npm release were read from
+// registry.npmjs.org/npm/<version> and the tarball itself when this pin was
+// raised, and are recorded here as published.
+const RECORDED_NPM_RELEASES: Record<
+  string,
+  { sha256: string; enginesNode: string }
+> = {
+  "12.2.1": {
+    sha256: "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67",
+    enginesNode: "^22.22.2 || ^24.15.0 || >=26.0.0",
+  },
+};
+
+function enginesAcceptNode(enginesNode: string, nodeVersion: string): boolean {
+  return enginesNode.split("||").some((r) =>
+    versionMatchesRequirement(r.trim(), nodeVersion) === true
+  );
+}
+
+Deno.test("npm pin - the separately pinned npm accepts the pinned Node and keeps its own checksum", async () => {
+  const c = await readCommitted();
+  const npm = c.manifest.toolchains.find((t) => t.id === "npm");
+  assert(npm, "container/tools.json has no npm toolchain");
+  const recorded = RECORDED_NPM_RELEASES[npm.version];
+  assert(recorded, `npm ${npm.version} has no recorded engines range`);
+  assertEquals(
+    (npm.sha256 as Record<string, string>)["noarch"],
+    recorded.sha256,
+  );
+  assert(
+    enginesAcceptNode(recorded.enginesNode, c.version),
+    `npm ${npm.version} does not accept the pinned Node ${c.version}`,
+  );
+  // Control: the range check rejects a Node 24 release below npm's floor.
+  assertEquals(enginesAcceptNode(recorded.enginesNode, "24.14.0"), false);
+  assertEquals(
+    findContainerfileViolations(c.containerfile, c.manifest)
+      .filter((v) => v.includes("NPM_")),
+    [],
   );
 });

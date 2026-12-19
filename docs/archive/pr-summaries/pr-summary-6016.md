@@ -11,7 +11,9 @@ unchanged. A new test holds all three pins at or above the 24.24.0 floor on the
 24 line and checks the digests against the signed values. A new supply-chain
 gate rule, `node-version-drift`, fails when `.node-version` names a different
 release from the manifest's `node` toolchain, or when the manifest does not
-parse. The rebuilt-image and CI evidence is not recorded yet. Part of #6016.
+parse. A further test checks that the separately pinned npm 12.2.1 keeps its own
+checksum and that its published `engines.node` range accepts the pinned Node.
+The rebuilt-image and CI evidence is not recorded yet. Part of #6016.
 
 ## Spec
 
@@ -92,11 +94,14 @@ Backend, container-definition and test change; no UI file is touched.
   `container_image_hash_test.ts::computeContainerImageHash - changing any enumerated input changes the hash`
   and `::container/ - every committed container file is enumerated`. The changed
   `ARG` values also invalidate the Node layer cache.
-- **npm stays on its own pin:** npm 12.2.1 is unchanged, and its `engines`
-  (`^24.15.0`) accept 24.24.0. The cspell (`node >=22.18.0`) and npm notes in
-  `tools.json` now name 24.24.0. Graft's header rebuild, the Playwright launch
-  probe and the provider layer are unchanged Containerfile steps that run in the
-  image build.
+- **npm stays on its own pin:** npm 12.2.1 is unchanged. This run read
+  `registry.npmjs.org/npm/12.2.1`, which reports `engines.node`
+  `^22.22.2 || ^24.15.0 || >=26.0.0`, and downloaded `npm-12.2.1.tgz`. Its
+  SHA-256, `228bd64a…adab9a67`, equals the manifest's `noarch` pin. The new
+  `npm pin` test records both values and checks that the range accepts the
+  pinned Node. The cspell (`node >=22.18.0`) and npm notes in `tools.json` now
+  name 24.24.0. Graft's header rebuild, the Playwright launch probe and the
+  provider layer are unchanged Containerfile steps that run in the image build.
 - **Gate on the real tree:** `supply-chain-gate --repo ../..` reported no
   findings at the head. With `.node-version` temporarily set to `24.22.1` it
   reported
@@ -161,21 +166,24 @@ flowchart LR
     `ubuntu-latest`.
   - The markdown-lint CI run on 24.24.0 and the provider/tool smoke tests
     (Gemini, Playwright, markdownlint-cli2, Graft) wait for the PR's CI.
-- **missing** — Verify npm remains governed by its own pin and is compatible;
+  - The spec review was re-run over the diff that has the new npm test, and
+    still returned partial for these reasons.
+- **partial** — Verify npm remains governed by its own pin and is compatible;
   preserve Graft's header installation and provider CLI/toolchain compatibility
   (Gemini, Playwright, markdownlint-cli2). Rebuild and publish through the
   standard container release pipeline, ensuring neither cached old layers nor
   stale image tags silently preserve the vulnerable runtime — evidence:
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::npm pin - the separately pinned npm accepts the pinned Node and keeps its own checksum`,
   `worker/deno/tests/container_image_hash_test.ts::computeContainerImageHash - changing any enumerated input changes the hash`
-  — reviewer: missing (partly guarded) — reason:
-  - Stale tags: the reviewer counted a Node-specific stale-tag test. The
-    standards review then found it duplicated the generic test above, so it was
-    removed. That generic test is what now guards stale tags.
-  - Still outstanding: no rebuild or publish has happened (after merge, #6022).
-  - Layer-cache invalidation follows from the changed `ARG` values but is not
-    tested.
-  - npm compatibility rests on the `engines` notes, and Graft/provider
-    compatibility is only proven by a CI image build.
+  — reviewer: partial — reason: done here: the new test shows npm keeps its own
+  pin and checksum (equal to the registry tarball's SHA-256), and that npm
+  12.2.1's published `engines.node` accepts Node 24.24.0 and rejects 24.14.0.
+  The generic image-hash test guards against a stale tag. Still outstanding:
+  - Graft's header install, Gemini, Playwright and markdownlint-cli2 have not
+    been checked in a built image; no image could be built here.
+  - Nothing has been rebuilt or published through the container release pipeline
+    (after merge, #6022).
+  - No test shows that cached old layers cannot keep the vulnerable runtime.
 - **met** — Stay on Node 24 LTS and update to >=24.24.0 (newest appropriate
   patched 24.x version under the existing release-age policy), keeping the
   manifest, Containerfile ARG and .node-version synchronised — evidence:
@@ -208,6 +216,11 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
+- **violation** — DRY: the new npm test hand-copied npm's `engines.node` into
+  range objects and re-implemented caret / `>=` matching — evidence:
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts` (`enginesAcceptNode`) —
+  reason: fixed in this diff (the published range string is recorded as is and
+  checked with `versionMatchesRequirement` from `lib/cargo_requirements.ts`)
 - **violation** — fail loud: an unparseable `container/tools.json` made
   `findNodeVersionDrift` return no finding — evidence:
   `worker/deno/lib/supply_chain_gate.ts` (`findNodeVersionDrift`) — reason:
@@ -251,7 +264,7 @@ flowchart LR
 
 ## Test Plan
 
-- Added `worker/deno/tests/node_runtime_24_pin_6016_test.ts` with four tests. It
+- Added `worker/deno/tests/node_runtime_24_pin_6016_test.ts` with five tests. It
   imports only exports the base branch already has, so it loads when the base
   production files are restored:
   - **`Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`:**
@@ -265,6 +278,12 @@ flowchart LR
   - **`Node pin - the adopted release cleared the 24-hour release-age window`:**
     the release clears the window at adoption (positive case) but not 23 hours
     after publication (negative case).
+  - **`npm pin - the separately pinned npm accepts the pinned Node and keeps its own checksum`:**
+    the manifest's npm `noarch` digest equals the registry tarball's recorded
+    SHA-256. The recorded `engines.node` range accepts the pinned Node and
+    rejects 24.14.0 (control). The Containerfile `NPM_` ARGs agree with the
+    manifest. It passes on the base files too (24.22.1 is also accepted), so it
+    guards compatibility rather than the security fix.
 - Added `worker/deno/tests/node_version_drift_6016_test.ts` with
   **`findNodeVersionDrift - reports a .node-version that drifts from the Node in the manifest`:**
   the committed `.node-version` gives no finding (allowed control). `24.22.1`
@@ -296,6 +315,10 @@ flowchart LR
   version-token rule. It no longer fails on a bump without a fixture edit; that
   check only ever detected a change, and the image build's own `node --version`
   probe stays the check on real output.
+- **npm test run:** all five tests in `node_runtime_24_pin_6016_test.ts` passed
+  after the npm test was added. `deno fmt`, `deno lint` and `deno check` were
+  clean on the file. The full quality gate below predates this test; the worker
+  re-runs it.
 - **Targeted runs at the final head:** the tests in
   `node_runtime_24_pin_6016_test.ts` and `node_version_drift_6016_test.ts`, plus
   `supply_chain_gate_test.ts`, `workflow_hardening_test.ts`,
@@ -332,6 +355,9 @@ flowchart LR
   was recorded; this is external, as above. The arm64 build has no CI builder.
 - The advisory-exemption path was not exercised, because it covers only npm and
   crates.io and no exemption was needed.
+- npm compatibility is checked against npm's published `engines.node` range
+  only. npm has not been run on Node 24.24.0, because no 24.24.0 binary could be
+  fetched here.
 - No rebuild or publish through the release pipeline. Layer-cache invalidation
   is not tested; only the stale-tag case is, by the existing hash tests. Graft
   and provider compatibility, and the markdown-lint and smoke-test runs, wait
