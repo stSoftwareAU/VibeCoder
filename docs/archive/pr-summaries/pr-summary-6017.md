@@ -120,17 +120,19 @@ Gemini). "Eligible" means stable and published at least 24 hours earlier.
 
 ### CI/worker parity
 
-| Tool or action               | Container / catalogue | CI                                                       | Drift guarded by                                                                                                                      |
-| ---------------------------- | --------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| shellcheck                   | 0.11.0                | `validate-scripts.yml` 0.11.0, same amd64 sha256         | `worker/deno/tests/workflow_definitions_test.ts` ("validate-scripts.yml installs the same pinned shellcheck as container/tools.json") |
-| actionlint                   | 1.7.12                | `validate-scripts.yml` 1.7.12, same amd64 sha256         | `worker/deno/tests/ci_container_parity_6017_test.ts` (new)                                                                            |
-| markdownlint-cli2            | 0.24.2                | `markdown-lint.yml` `@0.24.2`; generated template 0.24.2 | new test (committed workflow); `worker/deno/tests/workflow_template_audit_conformance_test.ts` (template)                             |
-| gitleaks                     | 8.30.1                | `gitleaks.yml` 8.30.1, same sha256                       | `worker/deno/tests/container_manifest_test.ts` (Issue #1596 test)                                                                     |
-| semgrep                      | 1.182.1 wheel         | image tag 1.182.1 (different artefact, same version)     | `worker/deno/tests/container_manifest_test.ts` (Issue #650 test), `worker/deno/tests/pinned_actions_test.ts`                          |
-| shared Actions               | `PINNED_ACTIONS`      | 16 workflows                                             | new test (SHA + version label)                                                                                                        |
-| pwsh                         | 7.6.11                | runner-provided; presence check only                     | Deliberate difference, not closed here                                                                                                |
-| npm                          | 12.2.3                | npm bundled with setup-node                              | Not compared; the issue says the bundled npm "need not match"                                                                         |
-| cspell, Rust/clippy, Checkov | container pins        | not run in this repository's CI, or floating stable      | Not compared here                                                                                                                     |
+| Tool or action    | Container / catalogue | CI                                                                                                                                                                  | Drift guarded by                                                                                                                      |
+| ----------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| shellcheck        | 0.11.0                | `validate-scripts.yml` 0.11.0, same amd64 sha256                                                                                                                    | `worker/deno/tests/workflow_definitions_test.ts` ("validate-scripts.yml installs the same pinned shellcheck as container/tools.json") |
+| actionlint        | 1.7.12                | `validate-scripts.yml` 1.7.12, same amd64 sha256                                                                                                                    | `worker/deno/tests/ci_container_parity_6017_test.ts` (new)                                                                            |
+| markdownlint-cli2 | 0.24.2                | `markdown-lint.yml` `@0.24.2`; generated template 0.24.2                                                                                                            | new test (committed workflow); `worker/deno/tests/workflow_template_audit_conformance_test.ts` (template)                             |
+| gitleaks          | 8.30.1                | `gitleaks.yml` 8.30.1, same sha256                                                                                                                                  | `worker/deno/tests/container_manifest_test.ts` (Issue #1596 test)                                                                     |
+| semgrep           | 1.182.1 wheel         | image tag 1.182.1 (different artefact, same version)                                                                                                                | `worker/deno/tests/container_manifest_test.ts` (Issue #650 test), `worker/deno/tests/pinned_actions_test.ts`                          |
+| shared Actions    | `PINNED_ACTIONS`      | 16 workflows                                                                                                                                                        | new test (SHA + version label)                                                                                                        |
+| pwsh              | 7.6.11                | runner-provided; presence check only                                                                                                                                | Deliberate difference, not closed here                                                                                                |
+| npm               | 12.2.3                | npm bundled with setup-node                                                                                                                                         | Not compared; the issue says the bundled npm "need not match"                                                                         |
+| cspell            | 10.7.0                | not run in this repository's CI (no workflow runs cspell)                                                                                                           | Nothing to compare                                                                                                                    |
+| Rust/clippy       | 1.99.1                | `container-build.yml` runs clippy inside the built image (1.99.1); `cargo-audit.yml`/`cargo-upgrade.yml` use floating `stable` via rust-toolchain `v1`              | Not compared: the floating `stable` is a deliberate difference, not closed here                                                       |
+| Checkov           | no container pin      | `checkov.yml` `bridgecrew/checkov:3.3.29@sha256:3cc125b5…`, the same digest as `CHECKOV_IMAGE_DIGEST` in `worker/deno/lib/pinned_actions.ts` used by the local gate | `worker/deno/tests/checkov_workflow_test.ts` (CI/gate lock-step; existing, unchanged)                                                 |
 
 Action pins (each tag resolved with
 `gh api repos/<o>/<r>/commits/<tag> --jq .sha`):
@@ -197,12 +199,14 @@ flowchart LR
   covered here, and shellcheck, gitleaks and semgrep by existing tests; pwsh,
   npm, cspell, Rust/clippy and Checkov parity are not, and pwsh CI still uses
   the runner's binary.
-- **met** — Provide a CI/worker parity table with verified versions, checks and
-  deliberate differences. — evidence:
+- **partial** — Provide a CI/worker parity table with verified versions, checks
+  and deliberate differences. — evidence:
   `docs/archive/pr-summaries/pr-summary-6017.md` (CI/worker parity table) —
   reviewer: missing — reason: the reviewer judged a diff that excluded this
-  summary; the table is present, while the CI changes it says are not closed are
-  recorded under the drift-test criterion.
+  summary; every row now names its versions and the Checkov row is corrected (CI
+  image 3.3.29 by digest, guarded by `checkov_workflow_test.ts`, no container
+  pin), but the pwsh, npm and floating-`stable` Rust differences are recorded
+  rather than closed.
 - **met** — Reconcile these pins to the verified current eligible releases —
   evidence: `worker/deno/lib/pinned_actions.ts`,
   `.github/workflows/cargo-upgrade.yml` — reviewer: met
