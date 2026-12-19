@@ -726,3 +726,20 @@ jobs:
           fi
           image_id=$(docker image inspect --format '{{.Id}}' "${IMAGE}")
           echo "arm64 image id: ${image_id}"
+
+      # Issue #6016: installs the Gemini CLI provider with its real fragment
+      # (checksum-verified) in a throwaway container from the built image, on
+      # the image's own Node, with no credentials in the environment. The
+      # contains match mirrors gemini.sh and the amd64 provider check.
+      - name: Smoke-test the Gemini CLI provider on the arm64 Node runtime
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          echo "=== Gemini CLI provider on the pinned Node, no credentials (Issue #6016) ==="
+          gemini_pin=$(jq -r '.providers[] | select(.id == "gemini") | .version' container/tools.json)
+          gemini_reported=$(docker run --rm --user root --volume "${GITHUB_WORKSPACE}/container:/src:ro" --env AGENT_PROVIDER_MANIFEST=/src/tools.json --entrypoint bash "${IMAGE}" -c 'bash /src/providers/gemini.sh > /dev/null && gemini --version' < /dev/null)
+          echo "arm64 gemini --version -> ${gemini_reported} (pinned ${gemini_pin})"
+          if [[ "${gemini_reported}" != *"${gemini_pin}"* ]]; then
+            echo "FAILED: arm64 gemini reports '${gemini_reported}', expected a version containing ${gemini_pin}" >&2
+            exit 1
+          fi

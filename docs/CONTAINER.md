@@ -29,8 +29,12 @@ scheduled sweep rather than of every pull request.
 The same change detection also runs a `container-arm64` job on GitHub's hosted
 `ubuntu-24.04-arm` runner (Issue #6016). It builds the image for arm64 and
 fails unless the image's `node --version` and `npm --version` match the `node`
-and `npm` pins in [`container/tools.json`](../container/tools.json). The amd64
-`container` job remains the one that runs the full set of image checks.
+and `npm` pins in [`container/tools.json`](../container/tools.json). It also
+installs the Gemini CLI provider with its own fragment (checksum-verified) in a
+throwaway container from the built image, on the image's Node and with no
+credentials in the environment, and fails unless `gemini --version` contains the
+`gemini` pin. The amd64 `container` job remains the one that runs the full set
+of image checks.
 The `arm64-ci-build` supply-chain rule keeps that job honest: it shares the
 `container` job's image-gate rules and accepts only a fixed shape for the build
 and check steps (see [`SUPPLY-CHAIN-GATE.md`](SUPPLY-CHAIN-GATE.md)).

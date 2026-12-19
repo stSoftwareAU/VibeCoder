@@ -103,11 +103,14 @@ function editJob(
   ].join("\n");
 }
 
-/** The step's `[start, end)` line range: its `- name:` line to the next step. */
+/**
+ * The step's `[start, end)` line range: its `- name:` line to the next step or
+ * the comment that introduces the next step (Issue #6016).
+ */
 function stepRange(lines: string[], name: string): [number, number] {
   const start = stepIndex(lines, name);
   let end = lines.findIndex((line, i) =>
-    i > start && /^ {6}- name:/.test(line)
+    i > start && /^ {6}(- name:|#)/.test(line)
   );
   if (end === -1) end = lines.length;
   return [start, end];
@@ -767,4 +770,115 @@ Deno.test("the arm64 and container checkers agree on every shared image-gate con
       );
     }
   }
+});
+
+const GEMINI_STEP =
+  "Smoke-test the Gemini CLI provider on the arm64 Node runtime";
+const GEMINI_MESSAGE =
+  "the Gemini CLI provider's --version does not contain the gemini pin";
+const GEMINI_PROBE_PREFIX = "gemini_reported=$(docker run";
+
+/** Whether a line is the arm64 job's Gemini CLI probe. */
+const isGeminiProbe = (line: string) => line.includes(GEMINI_PROBE_PREFIX);
+
+Deno.test("findArm64BuildViolations - the committed workflow smoke-tests the Gemini CLI provider", () => {
+  assertStringIncludes(real, `      - name: ${GEMINI_STEP}`);
+  assertEquals(findArm64BuildViolations(real), []);
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI smoke step deleted is reported", () => {
+  const lines = real.split("\n");
+  const [start, end] = stepRange(lines, GEMINI_STEP);
+  lines.splice(start, end - start);
+  const violations = violationsOf(lines.join("\n"));
+  assertEquals(violations.length, 1);
+  assertReports(violations, GEMINI_MESSAGE);
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI probe commented out is reported", () => {
+  const commented = violationsOf(
+    mutateFirstLine(
+      real,
+      isGeminiProbe,
+      (line) => line.replace(/^(\s*)/, "$1# "),
+    ),
+  );
+  assertReports(commented, GEMINI_MESSAGE, UNREAD_MESSAGE);
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI probe that does not run the fragment is reported", () => {
+  const unfragmented = violationsOf(
+    mutateFirstLine(
+      real,
+      isGeminiProbe,
+      (line) =>
+        line.replace("bash /src/providers/gemini.sh > /dev/null && ", ""),
+    ),
+  );
+  assertReports(unfragmented, GEMINI_MESSAGE, UNREAD_MESSAGE);
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI comparison whose exit 1 became true is reported", () => {
+  assertReports(
+    violationsOf(replaceComparisonExit(real, "gemini")),
+    GEMINI_MESSAGE,
+    UNREAD_MESSAGE,
+  );
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI comparison deleted is reported", () => {
+  const violations = violationsOf(removeComparisonBlock(real, "gemini"));
+  assertEquals(violations.length, 1);
+  assertReports(violations, GEMINI_MESSAGE);
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI pin read from toolchains or an exact compare is reported", () => {
+  const fromToolchains = mutateFirstLine(
+    real,
+    (line) => line.startsWith("          gemini_pin=$(jq"),
+    (line) => line.replace(".providers[]", ".toolchains[]"),
+  );
+  assertReports(
+    violationsOf(fromToolchains),
+    GEMINI_MESSAGE,
+    UNREAD_MESSAGE,
+  );
+
+  const exactCompare = mutateFirstLine(
+    real,
+    (line) => line.includes('if [[ "${gemini_reported}"'),
+    () => '          if [[ "${gemini_reported}" != "${gemini_pin}" ]]; then',
+  );
+  assertReports(violationsOf(exactCompare), GEMINI_MESSAGE, UNREAD_MESSAGE);
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI comparison before its probe is reported", () => {
+  const lines = real.split("\n");
+  const comparison = comparisonIndex(lines, "gemini");
+  const end = indexFrom(lines, comparison, "fi");
+  const block = lines.splice(comparison, end - comparison + 1);
+  const probe = lines.findIndex(isGeminiProbe);
+  assert(probe !== -1, "gemini probe not found");
+  lines.splice(probe, 0, ...block);
+  assertReports(
+    violationsOf(lines.join("\n")),
+    "compares before",
+    GEMINI_MESSAGE,
+  );
+});
+
+Deno.test("findArm64BuildViolations - an early exit 0 in the Gemini CLI step is reported", () => {
+  assertReports(
+    violationsOf(afterStrictMode(real, GEMINI_STEP, ["exit 0"])),
+    UNREAD_MESSAGE,
+    GEMINI_MESSAGE,
+  );
+});
+
+Deno.test("findArm64BuildViolations - a Gemini CLI step gated if: false is reported", () => {
+  assertReports(
+    violationsOf(regateStep(real, GEMINI_STEP, "false")),
+    `step "${GEMINI_STEP}"'s if:`,
+    GEMINI_MESSAGE,
+  );
 });
