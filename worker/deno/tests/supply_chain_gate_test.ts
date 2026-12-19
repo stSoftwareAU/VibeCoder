@@ -182,8 +182,10 @@ async function makeTree(files: Record<string, string>): Promise<string> {
 }
 
 /** Build a clean tree with a current inventory committed. */
-async function makeCleanTreeWithInventory(): Promise<string> {
-  const root = await makeTree(cleanTree());
+async function makeCleanTreeWithInventory(
+  tree: Record<string, string> = cleanTree(),
+): Promise<string> {
+  const root = await makeTree(tree);
   const inventory = await buildDependencyInventory(root);
   await Deno.mkdir(`${root}/docs/audits`, { recursive: true });
   await Deno.writeTextFile(
@@ -690,6 +692,34 @@ Deno.test("supply-chain-gate: a missing inventory fails with inventory-stale", a
   const root = await makeTree(cleanTree());
   const report = await runSupplyChainGate({ repoDir: root });
   assertEquals(rules(report.findings), ["inventory-stale"]);
+});
+
+Deno.test("supply-chain-gate: a .node-version that differs from the node toolchain in the manifest fails with node-version-drift (Issue #6016)", async () => {
+  const manifest = JSON.parse(CLEAN_TOOLS_JSON);
+  manifest.toolchains.push({
+    id: "node",
+    version: "24.24.0",
+    sha256: { amd64: "ee", arm64: "ff" },
+  });
+  const tree = {
+    ...cleanTree(),
+    "container/tools.json": JSON.stringify(manifest, null, 2),
+  };
+
+  // The fixture's .node-version (24.19.0) lags the manifest's 24.24.0.
+  const drifted = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory(tree),
+  });
+  assertEquals(rules(drifted.findings), ["node-version-drift"]);
+  assertEquals(drifted.findings[0]!.file, ".node-version");
+  assertStringIncludes(drifted.findings[0]!.message, "24.19.0");
+  assertStringIncludes(drifted.findings[0]!.message, "24.24.0");
+
+  const agreed = await makeCleanTreeWithInventory({
+    ...tree,
+    ".node-version": "24.24.0\n",
+  });
+  assertEquals((await runSupplyChainGate({ repoDir: agreed })).findings, []);
 });
 
 Deno.test("supply-chain-gate: introducing actions/checkout@v4 fails naming file, line and rule", async () => {

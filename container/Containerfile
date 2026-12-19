@@ -95,9 +95,9 @@ RUN set -eu; \
 # install time — the fragment proves the agent runs before the build moves on.
 # The image content is unchanged by the position; only the layer order is.
 # markdownlint-cli2 and Playwright, further down, use the same runtime.
-ARG NODE_VERSION="24.22.1"
-ARG NODE_SHA256_AMD64="6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6"
-ARG NODE_SHA256_ARM64="dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e"
+ARG NODE_VERSION="24.24.0"
+ARG NODE_SHA256_AMD64="e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
+ARG NODE_SHA256_ARM64="1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
 
 RUN set -eu; \
     arch="$(uname -m)"; \

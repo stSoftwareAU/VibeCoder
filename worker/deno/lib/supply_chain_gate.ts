@@ -35,6 +35,9 @@
  *                             `vulnerabilityAlerts`, a null or sub-24h age is
  *                             allowed only in a packageRules entry scoped to
  *                             first-party stSoftwareAU names (Issue #5120).
+ *   - `node-version-drift`    `.node-version` (what CI's setup-node installs)
+ *                             names the same release as the `node` toolchain
+ *                             in `container/tools.json` (Issue #6016).
  *   - `inventory-stale`       `docs/audits/dependency-inventory.md` matches
  *                             what {@link buildDependencyInventory} generates
  *                             from the tree, so the audit record is diffable
@@ -70,6 +73,7 @@ export type GateRule =
   | "renovate-automerge"
   | "renovate-release-age"
   | "renovate-parse"
+  | "node-version-drift"
   | "inventory-stale";
 
 /** One failing check, precise enough to act on from a CI log. */
@@ -1278,6 +1282,48 @@ export function checkInventoryCurrent(
   }];
 }
 
+/**
+ * `.node-version` must name the release the container's `node` toolchain pins
+ * (Issue #6016), so CI never lints on an older Node than the image ships. A
+ * tree with no `.node-version`, no manifest, or no `node` toolchain has
+ * nothing to compare. A manifest that does not parse is a finding, not a pass.
+ */
+export function findNodeVersionDrift(
+  nodeVersionFile: string | null,
+  manifestText: string | null,
+): GateFinding[] {
+  if (nodeVersionFile === null || manifestText === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(manifestText);
+  } catch (error) {
+    return [{
+      rule: "node-version-drift",
+      file: "container/tools.json",
+      line: 1,
+      message: `container/tools.json did not parse, so .node-version cannot ` +
+        `be compared with its node toolchain: ${(error as Error).message}`,
+    }];
+  }
+  const toolchains = isRecord(parsed) ? parsed["toolchains"] : undefined;
+  if (!Array.isArray(toolchains)) return [];
+  const node = toolchains.find((t) => isRecord(t) && t["id"] === "node");
+  const pinned = isRecord(node) && typeof node["version"] === "string"
+    ? node["version"]
+    : null;
+  if (pinned === null) return [];
+  const declared = nodeVersionFile.trim();
+  if (declared === pinned) return [];
+  return [{
+    rule: "node-version-drift",
+    file: ".node-version",
+    line: 1,
+    message:
+      `.node-version names Node "${declared}" but container/tools.json ` +
+      `pins ${pinned}; set both to the same release`,
+  }];
+}
+
 /** Run every check over the tree and return the structured report. */
 export async function runSupplyChainGate(
   options: GateOptions,
@@ -1328,6 +1374,13 @@ export async function runSupplyChainGate(
     checked.renovateConfig = true;
     findings.push(...evaluateRenovate("renovate.json", renovate));
   }
+
+  findings.push(
+    ...findNodeVersionDrift(
+      await readOptional(repoDir, ".node-version"),
+      await readOptional(repoDir, "container/tools.json"),
+    ),
+  );
 
   const inventory = await buildDependencyInventory(repoDir);
   findings.push(
