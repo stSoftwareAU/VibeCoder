@@ -42,15 +42,16 @@ belongs to #6016. Part of #6015.
   checkout, so it reads the named file (`readRepoTextFile`, which refuses
   absolute and `..` paths) and judges a plain version file by its content
   through `assessNodeVersion`: a patched `.node-version` files nothing, and a
-  finding names the value read when the file is missing, unreadable, not a
-  plain exact version, or below its line's floor (verifier finding; tests
+  finding names the value read when the file is missing, unreadable, not a plain
+  exact version, or below its line's floor (verifier finding; tests
   `scanNodeRuntimePins - a patched node-version-file passes when the file is read`,
   `... a vulnerable, missing or non-plain node-version-file is reported naming the value`,
-  and `runTask - node-runtime pre-filer reads node-version-file from the checkout`). The prompt
-  names the existing exception: this repository's own workflows keep reading
-  `.node-version`, as `worker/deno/tests/workflow_hardening_test.ts` requires.
-  The changed-workflow gate is baseline-diffed, so that existing step does not
-  block an unrelated PR.
+  and
+  `runTask - node-runtime pre-filer reads node-version-file from the checkout`).
+  The prompt names the existing exception: this repository's own workflows keep
+  reading `.node-version`, as `worker/deno/tests/workflow_hardening_test.ts`
+  requires. The changed-workflow gate is baseline-diffed, so that existing step
+  does not block an unrelated PR.
 - Scope: setup-node's installed runtime only. The Node a JavaScript action's
   `runs.using` embeds ships with the GitHub runner and cannot be pinned from
   workflow YAML. The finding text says so, and no action pin was changed.
