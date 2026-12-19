@@ -11,10 +11,13 @@ PR #6027 (merged as `6c3cf2fc`) raised the container's Node.js runtime to
 `container/tools.json`. A new validator, `findArm64BuildViolations` in
 `worker/deno/lib/container_manifest.ts`, is wired into the supply-chain gate as
 the `arm64-ci-build` rule. It fails when that job, its build or either
-comparison is missing, short-circuited or skippable. The summary also records
-the image evidence that #6027's own CI produced. The arm64 build has not run yet
-(it first runs on this PR's CI), the advisory exemption is still not exercised
-for Node, and publishing waits for #6022. Part of #6016.
+comparison is missing or short-circuited, or when the job, the build step or the
+verify step can be skipped by anything other than an unchanged image or moved
+off bash. It matches text, so code made unreachable inside a step is not
+detected. The summary also records the image evidence that #6027's own CI
+produced. The arm64 build has not run yet (it first runs on this PR's CI), the
+advisory exemption is still not exercised for Node, and publishing waits for
+#6022. Part of #6016.
 
 ## Spec
 
@@ -33,7 +36,18 @@ for Node, and publishing waits for #6022. Part of #6016.
 - The job reads the pins from `container/tools.json` with `jq`, so the manifest
   stays the single source of truth. Like the `container` job, it always runs and
   its steps skip when no image-affecting path changed. The validator therefore
-  refuses a job-level `if:` and any `continue-on-error`.
+  refuses a job-level `if:` and any `continue-on-error`. A step counts towards
+  the build or a comparison only when its `if:` is absent or exactly
+  `env.IMAGE_CHANGED == 'true'` (the same exact string the `container` job's
+  agent-run step must carry) and it sets no `shell:` and no `env:`. The job must
+  have `needs: changes`, an `IMAGE_CHANGED` of exactly
+  `${{ needs.changes.outputs.image }}`, no env beyond `IMAGE` and
+  `IMAGE_CHANGED`, and no `container:`. No step may write `GITHUB_ENV` or
+  `GITHUB_PATH`, and neither the job nor the workflow may set a default run
+  shell. These mirror the `container` job's rules in
+  `worker/deno/lib/aws_emulator_workflow_check.ts`. That checker's helpers are
+  written for the `container` job and its agent-run step, so they are mirrored
+  here rather than reused.
 - `findArm64BuildViolations` reads the workflow as YAML, never as raw text. A
   workflow that does not parse is a violation, never a pass. Its production
   caller is the supply-chain gate (`findArm64CiBuildGaps`), which CI runs in
@@ -106,7 +120,7 @@ flowchart LR
     T --> R["container-arm64 job<br/>ubuntu-24.04-arm"]
     R --> B["docker build"] --> V["uname -m = aarch64<br/>node/npm --version = pins<br/>else exit 1"]
     W["container-build.yml"] --> G["supply-chain gate<br/>arm64-ci-build rule"]
-    G -- "job, build or comparison missing,<br/>if:, continue-on-error" --> F["finding → CI fails"]
+    G -- "job, build or comparison missing,<br/>job or step if:, constant IMAGE_CHANGED,<br/>continue-on-error" --> F["finding → CI fails"]
 ```
 
 - **Original trigger closed:** the trigger is an image whose Node runtime
@@ -114,11 +128,26 @@ flowchart LR
   closes the remaining arm64 gap: the arm64 image is now built in CI and the job
   exits 1 unless its `node --version` is exactly `v` plus the manifest pin. The
   supply-chain gate fails if the job, its build or its comparison is removed,
-  commented out, short-circuited with `|| true`, made skippable with a job-level
-  `if:`, or tolerated with `continue-on-error`. No equivalent bypass remains in
-  the workflow file itself; a change to `quality.yml` that stopped calling
-  `container-build.yml` would remove every container check at once and is out of
-  this rule's scope.
+  commented out, short-circuited with `|| true`, or tolerated with
+  `continue-on-error`. It also fails if the job is made skippable: a job-level
+  `if:`, a step-level `if:` other than `env.IMAGE_CHANGED == 'true'` on the
+  build or verify step (`if: false`, or the skip notice's `!= 'true'`), a
+  step-level `IMAGE_CHANGED` override, or a job `IMAGE_CHANGED` that is not
+  `${{ needs.changes.outputs.image }}`, a missing `needs: changes`, a step that
+  writes `GITHUB_ENV` or `GITHUB_PATH`, a `shell:` or `env:` on a counted step,
+  a default run shell on the job or workflow, a job `container:`, or job env
+  beyond `IMAGE` and `IMAGE_CHANGED` (such as `BASH_ENV`). Bypasses that remain:
+  - The rule matches text, so it cannot see code made unreachable inside a
+    counted step (an early `exit 0`, or an `if false; then … fi` wrapper). It
+    also cannot see a `node_reported` assigned from the pin instead of the probe
+    while an unused probe line remains, an obfuscated `GITHUB_ENV` write, a
+    `docker` shim installed with sudo, or a `uses:` action that exports
+    environment. Each needs a deliberate edit to the arm64 job, visible in
+    review.
+  - Out of scope: the `changes` job's own path filter, which the `container`
+    job's checker already guards, and a change to `quality.yml` that stopped
+    calling `container-build.yml`, which would remove every container check at
+    once.
 - **Issue numbers this diff adds as provenance:**
   - #6016: Security: update VibeCoder Node.js 24 runtime and container to
     patched 24.24.0 or later
@@ -146,6 +175,8 @@ flowchart LR
     `node --version` or digest is recorded here.
   - The advisory exemption is not exercised for Node; see Essential Design
     Decisions for why.
+  - The provider and tool smoke tests ran on amd64 only, and there is no Gemini
+    smoke test.
 - **partial** — Verify npm remains governed by its own pin and is compatible;
   preserve Graft's header installation and provider CLI/toolchain compatibility
   (Gemini, Playwright, markdownlint-cli2). Rebuild and publish through the
@@ -159,7 +190,8 @@ flowchart LR
   - Gemini is not in `installedProviders`, so the default image does not carry
     it and `container-build.yml` never installs or runs it.
   - external: publishing runs through the release pipeline after merge; #6022
-    verifies the deployed image.
+    verifies the deployed image. The only cache evidence is one amd64 Node layer
+    logged as not `CACHED`, and nothing here guards against a stale image tag.
 - **met** — Stay on Node 24 LTS and update to >=24.24.0 (newest appropriate
   patched 24.x version under the existing release-age policy), keeping the
   manifest, Containerfile ARG and .node-version synchronised — evidence:
@@ -189,17 +221,33 @@ flowchart LR
 - **violation** — Writing a gate over text: the validator passed when the Node
   comparison was deleted, its `exit 1` became `true`, or the job gained
   `if: false` or `continue-on-error: true` — evidence:
-  `worker/deno/lib/container_manifest.ts:1399` — reason: fixed in this diff (the
+  `worker/deno/lib/container_manifest.ts:1407` — reason: fixed in this diff (the
   job is now judged per step, and each edit has a test)
 - **violation** — documented contract: the doc comment and `docs/CONTAINER.md`
   said npm was checked, but the validator had no npm rule — evidence:
-  `worker/deno/lib/container_manifest.ts:1334` — reason: fixed in this diff (npm
+  `worker/deno/lib/container_manifest.ts:1335` — reason: fixed in this diff (npm
   gets the same three requirements as node)
 - **violation** — nothing exists only for a test to read:
   `findArm64BuildViolations` had no production caller — evidence:
-  `worker/deno/lib/container_manifest.ts:1342` — reason: fixed in this diff
+  `worker/deno/lib/container_manifest.ts:1360` — reason: fixed in this diff
   (`findArm64CiBuildGaps` in `worker/deno/lib/supply_chain_gate.ts` calls it for
   the `arm64-ci-build` rule)
+- **violation** — Writing a gate over text: the arm64 validator ignored a step's
+  `if:`, `shell:` and `env:`, the job's `IMAGE_CHANGED`, `needs`, env and
+  `container:`, and `GITHUB_ENV` writes, so `if: false` on the build or verify
+  step or a constant `IMAGE_CHANGED` passed — evidence:
+  `worker/deno/lib/container_manifest.ts:1407` — reason: fixed in this diff
+  (each bypass has a failing-first test in `container_arm64_build_6016_test.ts`;
+  the remaining text-matching limits are listed under Evidence and in
+  `docs/SUPPLY-CHAIN-GATE.md`)
+- **violation** — DRY, one owner per rule: the `IMAGE_CHANGED` gate, step
+  `env:`, `GITHUB_ENV` and job-env rules restate private checks in
+  `worker/deno/lib/aws_emulator_workflow_check.ts` (`imageGateProblems` and the
+  agent-run step checks) instead of exporting them — evidence:
+  `worker/deno/lib/container_manifest.ts:1541` — reason: not fixed in this diff;
+  the two copies now use the same exact strings, but a change to the gate must
+  still land in both. Extracting a shared job-gate helper from the `container`
+  job's checker is left to the reviewer's call.
 - **clean** — the reviewer checked these and found them compliant: Australian
   English; reuse of `codeOf`, `checksWithoutShortCircuit` and `@std/yaml/parse`
   (already in the import map and lockfile); fail-closed handling of unreadable
@@ -207,11 +255,12 @@ flowchart LR
   workflow hardening (SHA pins, `persist-credentials:
   false`, timeout,
   inherited read-only permissions, `set -euo pipefail`, `< /dev/null`); no
-  existing test edited.
+  existing test edited. On re-review: every new gate branch has a negative test,
+  and the `docs/SUPPLY-CHAIN-GATE.md` row and the JSDoc match the code.
 
 ## Test Plan
 
-- Added `worker/deno/tests/container_arm64_build_6016_test.ts` (12 tests). Each
+- Added `worker/deno/tests/container_arm64_build_6016_test.ts` (25 tests). Each
   reads the committed `container-build.yml` or an edited copy of it, and each
   edited copy is checked to differ from the original:
   - The committed workflow gives no violation (allowed control).
@@ -223,7 +272,22 @@ flowchart LR
     - the Node comparison block deleted, or its `exit 1` replaced by `true`;
     - the npm probe commented out, or the npm comparison block deleted;
     - a job-level `if: false`;
-    - `continue-on-error: true` on the job or on a step.
+    - `continue-on-error: true` on the job or on a step;
+    - a step-level `if: false` on the build step, or the build step gated on
+      `env.IMAGE_CHANGED != 'true'`;
+    - a step-level `IMAGE_CHANGED: "false"` on the build step;
+    - a job `IMAGE_CHANGED: "false"` in place of
+      `${{ needs.changes.outputs.image }}`;
+    - the build step gated on `${{ env.IMAGE_CHANGED == 'true' }}`, which is not
+      the exact gate string;
+    - `needs: changes` removed from the arm64 job;
+    - the skip-notice step writing `IMAGE_CHANGED=false` to `GITHUB_ENV`;
+    - a job-level `defaults.run.shell: cat {0}`;
+    - `BASH_ENV` added to the job env;
+    - a job `container: alpine:3`.
+  - A step-level `if: false`, `shell: cat {0}` or `env:` (a different `IMAGE`)
+    on the verify step gives exactly two violations, one for node and one for
+    npm.
   - YAML that does not parse gives a violation that quotes the parser message,
     not a pass.
 - Added to `worker/deno/tests/supply_chain_gate_test.ts`:
@@ -244,20 +308,34 @@ flowchart LR
   - `worker/deno/tests/container_arm64_build_6016_test.ts::findArm64BuildViolations - the committed workflow builds the arm64 image and checks its Node pin`:
     `FAILED` on the base files (the module has no `findArm64BuildViolations`
     export), `ok` at the head.
+- **Red before the step-gate hardening, green after:** the five step-gate and
+  `IMAGE_CHANGED` tests were added first and run against the validator at
+  `b4829623`. All five `FAILED` (`12 passed | 5 failed`), because the validator
+  then ignored a step's `if:` and the job's `IMAGE_CHANGED`. With
+  `runsWhenImageChanged` and the `IMAGE_CHANGED` check added, the file gives
+  `ok | 17 passed | 0 failed`. The standards review then named three more
+  bypasses (no `needs: changes`, a `GITHUB_ENV` write, a `shell:` override) and
+  a looser gate match than the `container` job's. Five more tests were added
+  first and gave `17 passed | 5 failed`. With those checks added, the file gives
+  `ok | 22 passed | 0 failed`. Its re-review named a step `env:` (`BASH_ENV`,
+  `IMAGE`), job env and a job `container:`. Three more tests gave
+  `22 passed | 3 failed` before the checks and `ok | 25 passed | 0 failed`
+  after.
 - **Existing tests:** none was edited. The first full gate run failed 8 tests in
   `worker/deno/tests/issue_5110_aws_emulator_workflow_test.ts`. That file edits
   `container-build.yml` at anchors that must occur once, and the new job
   repeated three of them. The arm64 job's text was made distinct instead: a
   `--tag` flag, a quoted `IMAGE_CHANGED` value and a different Deno step name.
   That file's tests were not changed, and all of them pass.
-- **Targeted runs at the final head:** `deno task test:unit` over
+- **Targeted runs at the final head:** `deno test --no-check -A` over
   `issue_5110_aws_emulator_workflow_test.ts`,
   `container_arm64_build_6016_test.ts`, `supply_chain_gate_test.ts`,
   `container_manifest_test.ts`, `workflow_hardening_test.ts`,
   `container_build_probe_paths_test.ts` and `actions_lockfile_test.ts` gave
-  `ok | 552 passed | 0 failed`. `actionlint` on the workflow printed nothing.
+  `ok | 565 passed | 0 failed`. `actionlint` on the workflow printed nothing.
   `supply-chain-gate --repo ../..` reported `no findings`.
-- **Full gate at the final code head:** `timeout 1750 ./quality.sh < /dev/null`
-  at `46a5d3ad` exited 0 with `Result: PASSED (with skipped checks)`. Config
-  integration and checkov were skipped by default, and checkov runs in CI. Deno
-  tests took 1023.2s.
+- **Full gate:** `timeout 1750 ./quality.sh < /dev/null` at `46a5d3ad` exited 0
+  with `Result: PASSED (with skipped checks)`. Config integration and checkov
+  were skipped by default, and checkov runs in CI. Deno tests took 1023.2s. It
+  was not re-run after the step-gate hardening; the worker re-runs the quality
+  gate before raising the pull request.

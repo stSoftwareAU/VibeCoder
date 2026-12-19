@@ -1341,7 +1341,17 @@ const ARM64_TOOLS = ["node", "npm"] as const;
  * build the image with `docker build -f`; for `node` and `npm` it must probe
  * the image's `--version` with `--entrypoint`, select the manifest pin, and
  * compare the two in a block that exits 1 on mismatch. It must have no job
- * `if:` and no `continue-on-error` on the job or any step. The workflow passes
+ * `if:` and no `continue-on-error` on the job or any step, and its
+ * `IMAGE_CHANGED` must be exactly `${{ needs.changes.outputs.image }}` with
+ * `needs: changes`; its env may set only `IMAGE` and `IMAGE_CHANGED`, and it
+ * may set no `container:`. No step may write `GITHUB_ENV` or `GITHUB_PATH`,
+ * and neither the job nor the workflow may set a default run shell. A step
+ * counts towards the build or a comparison only when its `if:` is absent or
+ * exactly `env.IMAGE_CHANGED == 'true'` and it sets no `shell:` and no `env:`.
+ * The checks match text, so they do not detect code made unreachable inside a
+ * counted step (an early `exit 0`), a `node_reported` assigned from the pin
+ * beside an unused probe, an obfuscated `GITHUB_ENV` write, a `docker` shim
+ * installed with sudo, or a `uses:` action that exports environment. The workflow passes
  * when one arm64 job has no problems; otherwise the first arm64 job's problems
  * are reported.
  *
@@ -1352,9 +1362,13 @@ const ARM64_TOOLS = ["node", "npm"] as const;
  */
 export function findArm64BuildViolations(workflowYaml: string): string[] {
   let jobs: unknown;
+  let workflowDefaults: unknown;
   try {
-    const workflow = parseYaml(workflowYaml) as { jobs?: unknown } | null;
+    const workflow = parseYaml(workflowYaml) as
+      | { jobs?: unknown; defaults?: unknown }
+      | null;
     jobs = workflow?.jobs;
+    workflowDefaults = workflow?.defaults;
   } catch (error) {
     return [
       "container-build.yml could not be read as YAML " +
@@ -1383,14 +1397,37 @@ export function findArm64BuildViolations(workflowYaml: string): string[] {
     ];
   }
 
-  const problems = arm64Jobs.map(arm64JobProblems);
+  const problems = arm64Jobs.map((job) =>
+    arm64JobProblems(job, workflowDefaults)
+  );
   return problems.find((found) => found.length === 0) ?? problems[0]!;
 }
 
 /** Problems with one arm64 job; empty when it builds and verifies the image. */
-function arm64JobProblems(job: unknown): string[] {
+function arm64JobProblems(job: unknown, workflowDefaults: unknown): string[] {
   const jobKeys = objectOf(job);
   const problems: string[] = [];
+
+  const needs = jobKeys["needs"];
+  if (
+    needs !== "changes" && !(Array.isArray(needs) && needs.includes("changes"))
+  ) {
+    problems.push(
+      "container-build.yml's arm64 job does not need changes, so " +
+        "needs.changes.outputs.image is empty and every arm64 step skips " +
+        "(Issue #6016)",
+    );
+  }
+  if (
+    [jobKeys["defaults"], workflowDefaults].some((defaults) =>
+      "shell" in objectOf(objectOf(defaults)["run"])
+    )
+  ) {
+    problems.push(
+      "container-build.yml's arm64 job sets a default run shell, so its " +
+        "build and checks may not run under bash (Issue #6016)",
+    );
+  }
 
   if ("if" in jobKeys) {
     problems.push(
@@ -1406,16 +1443,61 @@ function arm64JobProblems(job: unknown): string[] {
     );
   }
 
+  if ("container" in jobKeys) {
+    problems.push(
+      "container-build.yml's arm64 job sets container:, so its docker and " +
+        "shell come from another image (Issue #6016)",
+    );
+  }
+  const extraEnv = Object.keys(objectOf(jobKeys["env"])).filter((key) =>
+    key !== "IMAGE" && key !== "IMAGE_CHANGED"
+  );
+  if (extraEnv.length > 0) {
+    problems.push(
+      `container-build.yml's arm64 job env sets ${extraEnv.join(", ")}: ` +
+        "only IMAGE and IMAGE_CHANGED are allowed, as BASH_ENV or DOCKER_HOST " +
+        "there would change what the arm64 steps run (Issue #6016)",
+    );
+  }
+
+  const imageChanged = objectOf(jobKeys["env"])["IMAGE_CHANGED"];
+  if (
+    imageChanged !== "${{ needs.changes.outputs.image }}"
+  ) {
+    problems.push(
+      "container-build.yml's arm64 job IMAGE_CHANGED is not " +
+        "${{ needs.changes.outputs.image }}, so a constant could skip the " +
+        "arm64 build and Node check (Issue #6016)",
+    );
+  }
+
   const steps: unknown[] = Array.isArray(jobKeys["steps"])
     ? jobKeys["steps"]
     : [];
   const stepLines: string[][] = [];
   let stepTolerated = false;
+  let envWritten = false;
   for (const step of steps) {
     const stepKeys = objectOf(step);
     if (isTolerated(stepKeys["continue-on-error"])) stepTolerated = true;
     const run = stepKeys["run"];
-    stepLines.push(typeof run === "string" ? codeLinesOf(run) : []);
+    if (typeof run === "string" && /GITHUB_(?:ENV|PATH)/.test(run)) {
+      envWritten = true;
+    }
+    // A step that can be skipped other than by the image-changed gate counts
+    // for nothing, so `if: false` on the build or verify step is reported.
+    stepLines.push(
+      typeof run === "string" && runsWhenImageChanged(stepKeys)
+        ? codeLinesOf(run)
+        : [],
+    );
+  }
+  if (envWritten) {
+    problems.push(
+      "container-build.yml's arm64 job has a step that writes GITHUB_ENV or " +
+        "GITHUB_PATH, which could reset IMAGE_CHANGED or the docker on the " +
+        "PATH for the later arm64 steps (Issue #6016)",
+    );
   }
   if (stepTolerated) {
     problems.push(
@@ -1448,6 +1530,18 @@ function arm64JobProblems(job: unknown): string[] {
   }
 
   return problems;
+}
+
+/**
+ * True when an arm64 step runs under bash whenever the image changed: its
+ * `if:` is absent or exactly `env.IMAGE_CHANGED == 'true'` (the same exact
+ * string the `container` job's agent-run step must carry), and it sets no
+ * `shell:` and no `env:` (Issue #6016).
+ */
+function runsWhenImageChanged(stepKeys: Record<string, unknown>): boolean {
+  if ("shell" in stepKeys || "env" in stepKeys) return false;
+  return !("if" in stepKeys) ||
+    stepKeys["if"] === "env.IMAGE_CHANGED == 'true'";
 }
 
 /** A YAML node as a plain object; anything else reads as having no keys. */
