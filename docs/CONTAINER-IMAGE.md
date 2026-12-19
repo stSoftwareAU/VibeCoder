@@ -65,7 +65,7 @@ binary honours that one. The second asks for RTK's daily missing-hook warning
 to stay off stderr — noise in a container where the hook reaches the agent CLI
 through an explicit `--settings` path rather than the CLI's own user settings
 file. v0.49.0 read no such variable (it throttled the warning by a stamp file
-under RTK's data dir); the 1.0.1 binary the image now pins does reference
+under RTK's data dir); the 1.0.1 binary referenced it and the 1.4.0 source the image now pins still reads
 it. Setting both before the install keeps the fragment's own
 `rtk --version` probe quiet too.
 
