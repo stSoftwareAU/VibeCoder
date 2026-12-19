@@ -296,8 +296,8 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
   288 passed, 0 failed (re-run after the PR #6023 review fix; the count rose
   with the new `node-version-file` tests). `deno task check:manifests`: 852
   passed, 0 failed (run before that fix).
-- Full `./quality.sh < /dev/null` at `1fb59c61a1` (before the PR #6023 review
-  fix to `readRepoTextFile` and its tests; not re-run since):
+- Full `./quality.sh < /dev/null` after the PR #6023 review fix (code head
+  `60165e1b`; only this summary changed since):
   `Result: PASSED (with skipped checks)`. The gate itself skipped config
   integration and checkov.
 
