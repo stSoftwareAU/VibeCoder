@@ -1336,9 +1336,6 @@ function checksWithoutShortCircuit(
   );
 }
 
-/** Tools whose arm64 `--version` the arm64 job must compare with its pin. */
-const ARM64_TOOLS = ["node", "npm"] as const;
-
 /** Prefix of every arm64 finding the shared image-gate helpers produce. */
 const ARM64_TAG = "[arm64-ci-build]";
 
@@ -1365,13 +1362,15 @@ const ARM64_TAG = "[arm64-ci-build]";
  * (comments dropped, continuations joined, quoting it cannot follow refused),
  * is one of {@link arm64BodyFacts}'s shapes: the strict-mode opener, the
  * `docker build -f` of the stripped Containerfile, the exact `<tool>_pin` and
- * `<tool>_reported` assignments, an `echo`, and `if` blocks whose condition is
- * one of the exact comparisons and whose body is `echo` and `exit 1`. Any other
- * line (an `exit 0` before the probes, an `if false`, a `true`, a `||` guard,
- * a `node_reported` assigned from the pin) makes the step unread, which is a
- * violation, never a pass. The job must build the image and, for `node` and
- * `npm`, assign the pin and the probed version and compare them in a block that
- * exits 1.
+ * `<tool>_reported` assignments of an {@link ARM64_TOOLS} entry, an `echo`, and
+ * `if` blocks whose condition is one of that tool's comparisons (exact for
+ * `node` and `npm`, a contains match for the Gemini CLI provider) and whose
+ * body is `echo` and `exit 1`. Any other line (an `exit 0` before the probes,
+ * an `if false`, a `true`, a `||` guard, a `node_reported` assigned from the
+ * pin, a Gemini pin read from `.toolchains`) makes the step unread, which is a
+ * violation, never a pass. The job must build the image and, for each
+ * {@link ARM64_TOOLS} entry, assign the pin and the probed version and compare
+ * them in a block that exits 1.
  *
  * The check does not detect a `docker` shim installed by another step with
  * sudo, or a `uses:` action that exports environment. The workflow passes
@@ -1470,11 +1469,10 @@ function arm64JobProblems(
         "(Issue #6016): the arm64 image is never built in CI",
     );
   }
-  for (const tool of ARM64_TOOLS) {
+  for (const [tool, check] of Object.entries(ARM64_TOOLS)) {
     if (!facts.some((fact) => fact.compared.includes(tool))) {
       problems.push(
-        `container-build.yml's arm64 job never fails when the image's ${tool} ` +
-          `--version differs from the ${tool} pin in container/tools.json ` +
+        `container-build.yml's arm64 job never fails when ${check.unchecked} ` +
           "(Issue #6016)",
       );
     }
@@ -1503,9 +1501,12 @@ const ARM64_ARCH_IF = 'if [[ "${arch}" != "aarch64" ]]; then';
 const ARM64_IMAGE_ID =
   `image_id=$(docker image inspect --format '{{.Id}}' "\${IMAGE}")`;
 
-/** The exact assignment of `<tool>_pin` from the manifest. */
-function arm64PinLine(tool: string): string {
-  return `${tool}_pin=$(jq -r '.toolchains[] | select(.id == "${tool}") | ` +
+/** The exact assignment of `<tool>_pin` from the manifest's `array`. */
+function arm64PinLine(
+  tool: string,
+  array: "toolchains" | "providers" = "toolchains",
+): string {
+  return `${tool}_pin=$(jq -r '.${array}[] | select(.id == "${tool}") | ` +
     `.version' container/tools.json)`;
 }
 
@@ -1523,14 +1524,68 @@ function arm64CompareLines(tool: string): string[] {
 }
 
 /**
+ * The exact `gemini_reported` probe: the image's own fragment, run in a
+ * throwaway container with no credentials, then `gemini --version`.
+ */
+const ARM64_GEMINI_PROBE =
+  `gemini_reported=$(docker run --rm --user root --volume "\${GITHUB_WORKSPACE}/container:/src:ro" ` +
+  `--env AGENT_PROVIDER_MANIFEST=/src/tools.json --entrypoint bash "\${IMAGE}" ` +
+  `-c 'bash /src/providers/gemini.sh > /dev/null && gemini --version' < /dev/null)`;
+
+/** The exact contains comparison of the Gemini CLI version with its pin. */
+const ARM64_GEMINI_COMPARE =
+  'if [[ "${gemini_reported}" != *"${gemini_pin}"* ]]; then';
+
+/** What the arm64 job must do for one tool (Issue #6016). */
+interface Arm64Tool {
+  /** Ends the violation reported when no step compares the tool. */
+  unchecked: string;
+  /** The exact `<tool>_pin` assignment, read from the manifest. */
+  pinLine: string;
+  /** The exact `<tool>_reported` assignment, probing the image's binary. */
+  probeLine: string;
+  /** The exact `if` lines accepted for the `<tool>_reported` comparison. */
+  compareLines: string[];
+}
+
+/**
+ * The tools the arm64 job must compare with their pins (Issue #6016): the
+ * image's Node and npm exactly, and the Gemini CLI provider by a contains
+ * match, as `gemini.sh` and the amd64 provider check do.
+ */
+const ARM64_TOOLS: Record<string, Arm64Tool> = {
+  node: {
+    unchecked:
+      "the image's node --version differs from the node pin in container/tools.json",
+    pinLine: arm64PinLine("node"),
+    probeLine: arm64ProbeLine("node"),
+    compareLines: arm64CompareLines("node"),
+  },
+  npm: {
+    unchecked:
+      "the image's npm --version differs from the npm pin in container/tools.json",
+    pinLine: arm64PinLine("npm"),
+    probeLine: arm64ProbeLine("npm"),
+    compareLines: arm64CompareLines("npm"),
+  },
+  gemini: {
+    unchecked:
+      "the Gemini CLI provider's --version does not contain the gemini pin in container/tools.json",
+    pinLine: arm64PinLine("gemini", "providers"),
+    probeLine: ARM64_GEMINI_PROBE,
+    compareLines: [ARM64_GEMINI_COMPARE],
+  },
+};
+
+/**
  * Reads an arm64 step's code lines as the fixed shape the arm64 job is allowed
  * to have, or says which line it cannot follow (Issue #6016). The first line
  * must be `set -euo pipefail`. Outside an `if`, a line is an `echo`, the
- * build, an exact probe or pin assignment, or an `if` opening a comparison; a
- * comparison counts only after its pin and probe were assigned. Inside an
- * `if`, a line is an `echo` or `exit 1`, until `fi`. Everything else is
- * refused, so no line can end the step early, skip a block or rewrite a
- * compared variable.
+ * build, an exact probe or pin assignment of an {@link ARM64_TOOLS} entry, or
+ * an `if` opening one of that entry's comparisons; a comparison counts only
+ * after its pin and probe were assigned. Inside an `if`, a line is an `echo`
+ * or `exit 1`, until `fi`. Everything else is refused, so no line can end the
+ * step early, skip a block or rewrite a compared variable.
  */
 function arm64BodyFacts(lines: string[]): Arm64BodyFacts {
   const unread = (reason: string): Arm64BodyFacts => ({
@@ -1569,16 +1624,17 @@ function arm64BodyFacts(lines: string[]): Arm64BodyFacts {
     } else if (line === ARM64_ARCH_IF) {
       open = { tool: null, exits: false };
     } else {
-      const tool = ARM64_TOOLS.find((name) =>
-        line === arm64PinLine(name) || line === arm64ProbeLine(name) ||
-        arm64CompareLines(name).includes(line)
+      const entry = Object.entries(ARM64_TOOLS).find(([, check]) =>
+        line === check.pinLine || line === check.probeLine ||
+        check.compareLines.includes(line)
       );
-      if (tool === undefined) {
+      if (entry === undefined) {
         return unread(`${JSON.stringify(line)} is not a known line`);
       }
-      if (line === arm64PinLine(tool)) {
+      const [tool, check] = entry;
+      if (line === check.pinLine) {
         pinned.add(tool);
-      } else if (line === arm64ProbeLine(tool)) {
+      } else if (line === check.probeLine) {
         probed.add(tool);
       } else if (pinned.has(tool) && probed.has(tool)) {
         open = { tool, exits: false };

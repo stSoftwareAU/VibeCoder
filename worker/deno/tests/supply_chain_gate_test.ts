@@ -700,6 +700,7 @@ Deno.test("supply-chain-gate: a .node-version that differs from the node toolcha
     id: "node",
     version: "24.24.0",
     sha256: { amd64: "ee", arm64: "ff" },
+    publishedAt: "2026-12-09T08:56:39Z",
   });
   const tree = {
     ...cleanTree(),
@@ -720,6 +721,48 @@ Deno.test("supply-chain-gate: a .node-version that differs from the node toolcha
     ".node-version": "24.24.0\n",
   });
   assertEquals((await runSupplyChainGate({ repoDir: agreed })).findings, []);
+});
+
+Deno.test("supply-chain-gate: a young node pin with no advisory fails with node-release-age, and an advisory naming the pin passes (Issue #6016)", async () => {
+  const now = new Date("2026-12-19T00:00:00Z");
+  const treeWith = (advisories: unknown[]) => {
+    const manifest = JSON.parse(CLEAN_TOOLS_JSON);
+    manifest.toolchains.push({
+      id: "node",
+      version: "24.24.0",
+      versionArg: "NODE_VERSION",
+      sha256: { amd64: "ee", arm64: "ff" },
+      publishedAt: "2026-12-18T22:00:00Z",
+      advisories,
+    });
+    return {
+      ...cleanTree(),
+      ".node-version": "24.24.0\n",
+      "container/tools.json": JSON.stringify(manifest, null, 2),
+    };
+  };
+
+  // Two hours old, no advisory: a routine bump inside the 24-hour window.
+  const young = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory(treeWith([])),
+    now,
+  });
+  assertEquals(rules(young.findings), ["node-release-age"]);
+  assertEquals(young.findings[0]!.file, "container/tools.json");
+  assertStringIncludes(young.findings[0]!.message, "release-age window");
+
+  // The same tree with an advisory naming the pin as its fix is admitted.
+  const exempt = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory(treeWith([{
+      id: "nodejs-security-release-2026-12-09",
+      url:
+        "https://nodejs.org/en/blog/vulnerability/december-2026-security-releases",
+      affected: "<24.24.0",
+      fixed: "24.24.0",
+    }])),
+    now,
+  });
+  assertEquals(rules(exempt.findings), []);
 });
 
 Deno.test("supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)", async () => {

@@ -243,12 +243,27 @@
       "commands": ["node"],
       "versionCommand": "node",
       "source": "https://nodejs.org/dist",
+      "publishedAt": "2026-12-09T08:56:39Z",
+      "advisories": [
+        {
+          "id": "nodejs-security-release-2026-12-09",
+          "url": "https://nodejs.org/en/blog/vulnerability/december-2026-security-releases",
+          "cves": [
+            "CVE-2026-143941",
+            "CVE-2026-143942",
+            "CVE-2026-143943",
+            "CVE-2026-143948"
+          ],
+          "affected": "<24.24.0",
+          "fixed": "24.24.0"
+        }
+      ],
       "sha256": {
         "amd64": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
         "arm64": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The runtime markdownlint-cli2, Graft, Playwright and the Gemini CLI provider need; the worker itself is Deno. Graft is the one consumer that also needs the headers this layer leaves in /usr/local/include/node, which is where its own rebuild compiles against (Issue #2097). Node 24 is the current LTS line. Its Containerfile layer sits before the coding-agent provider layer because a provider fragment whose CLI is a JavaScript bundle needs it at install time (Issue #4107). It ships an npm of its own, but the `npm` toolchain below owns that command (Issue #475) — one pin per command, so the version the image carries is never whatever the Node tarball happened to bundle. Raised from 24.22.1 to 24.24.0 on 2026-12-19 for the 9 December 2026 security release, which fixes four High CVEs (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948); earlier 24.x versions are affected. The digests are copied from the release's PGP-signed SHASUMS256 (signer key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356) and verified with gpg; it was released on 2026-12-09, so it already cleared the 24-hour window."
+      "notes": "The runtime markdownlint-cli2, Graft, Playwright and the Gemini CLI provider need; the worker itself is Deno. Graft is the one consumer that also needs the headers this layer leaves in /usr/local/include/node, which is where its own rebuild compiles against (Issue #2097). Node 24 is the current LTS line. Its Containerfile layer sits before the coding-agent provider layer because a provider fragment whose CLI is a JavaScript bundle needs it at install time (Issue #4107). It ships an npm of its own, but the `npm` toolchain below owns that command (Issue #475) — one pin per command, so the version the image carries is never whatever the Node tarball happened to bundle. Raised from 24.22.1 to 24.24.0 on 2026-12-19 for the 9 December 2026 security release, which fixes four High CVEs (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948); earlier 24.x versions are affected. The digests are copied from the release's PGP-signed SHASUMS256 (signer key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356) and verified with gpg; it was released on 2026-12-09, so it already cleared the 24-hour window. The `publishedAt` and `advisories` fields feed the supply-chain gate's `node-release-age` rule."
     },
     {
       "id": "npm",
