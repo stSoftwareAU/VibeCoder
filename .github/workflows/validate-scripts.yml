@@ -372,19 +372,6 @@ jobs:
           cd worker/deno
           deno task pr-summary-ci --base "$BASE_REF" --head-branch "$HEAD_REF"
 
-      # Issue #4066: the run.ps1 launcher tests only run where PowerShell
-      # exists, and a skipped test is not a passed one. The runner image ships
-      # PowerShell 7 — fail loud here if that ever changes, rather than letting
-      # the Windows launcher's containment go unverified.
-      - name: Check PowerShell is available
-        run: |
-          set -euo pipefail
-          if ! command -v pwsh > /dev/null 2>&1; then
-            echo "❌ pwsh not found — the run.ps1 launcher tests would skip" >&2
-            exit 1
-          fi
-          pwsh --version
-
       # The full Deno test suite moved to the sharded `tests` job below (Issue
       # #4325): it was ~5.5 of this job's ~7 minutes, serial, in one process.
       # `validate` stays the fast static gate its name promises.
@@ -494,7 +481,8 @@ jobs:
       # No PowerShell check here any more (PR #1170). Every suite that
       # spawns `pwsh` is an integration suite by the repository's own
       # classifier, and none of them run in this job — the `integration tests`
-      # job below is where that prerequisite is enforced.
+      # job below is where that prerequisite is enforced (it installs the
+      # container's pinned pwsh, Issue #6017).
       - name: Deno tests (shard ${{ matrix.shard }} of 4)
         run: |
           set -euo pipefail
