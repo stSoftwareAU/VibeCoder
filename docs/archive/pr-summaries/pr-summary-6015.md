@@ -16,6 +16,7 @@ own `isSetupNodeStep`, now exported from
 
 The fleet rollout is still outstanding: the repositories the issue names still
 select `lts/*` on their default branches, and this run cannot write to them.
+
 Part of #6015.
 
 ## Spec
