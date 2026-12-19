@@ -3096,6 +3096,20 @@ async function runClaudeWithTimeoutBody(
       if (noOutputMs <= 0) return;
       if (silenceWatchdog) clock.clearTimeout(silenceWatchdog);
       silenceWatchdog = clock.setTimeout(() => {
+        // A tool step or an assistant message in flight is silence on the
+        // wire, not a hung agent (Issue #6032): a multi-minute build, or a
+        // long API turn, produces no stdout until it finishes. Suspend the
+        // watchdog — re-armed for another full period — while the tracker
+        // says an activity is in flight. The hard budget and the cycle cap
+        // still bound the run.
+        if (progress.activityInFlight()) {
+          logger?.debug?.(
+            `silence watchdog suspended: an agent activity is in flight ` +
+              `(tool or assistant message); re-armed for ${noOutputTimeout}s`,
+          );
+          resetSilenceWatchdog();
+          return;
+        }
         fireKill(
           "no-output",
           `Claude produced no output for ${noOutputTimeout}s — killing process tree (PID ${childPid})`,

@@ -673,3 +673,59 @@ Deno.test({
     }
   },
 });
+
+// ---------------------------------------------------------------------------
+// In-flight activity for the silence watchdog (Issue #6032)
+// ---------------------------------------------------------------------------
+
+Deno.test("agent_progress - activityInFlight follows tool_use and tool_result", () => {
+  const tracker = new AgentProgressTracker({
+    phase: "test",
+    log: () => {},
+    now: () => 1000,
+  });
+  assertEquals(tracker.activityInFlight(), false);
+  tracker.feed(
+    `{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo build"}}]}}\n`,
+  );
+  assertEquals(tracker.activityInFlight(), true);
+  tracker.feed(
+    `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}\n`,
+  );
+  assertEquals(tracker.activityInFlight(), false);
+});
+
+Deno.test("agent_progress - activityInFlight follows assistant message boundaries", () => {
+  const tracker = new AgentProgressTracker({
+    phase: "test",
+    log: () => {},
+    now: () => 1000,
+  });
+  tracker.feed(
+    `{"type":"message_start","message":{"id":"m1","role":"assistant","model":"opus"}}\n`,
+  );
+  assertEquals(tracker.activityInFlight(), true);
+  tracker.feed(`{"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n`);
+  assertEquals(tracker.activityInFlight(), false);
+  tracker.feed(
+    `{"type":"message_start","message":{"id":"m2","role":"assistant","model":"opus"}}\n`,
+  );
+  tracker.feed(`{"type":"message_stop"}\n`);
+  assertEquals(tracker.activityInFlight(), false);
+});
+
+Deno.test("agent_progress - Codex item.started and item.completed bracket tool activity", () => {
+  const tracker = new AgentProgressTracker({
+    phase: "test",
+    log: () => {},
+    now: () => 1000,
+  });
+  tracker.feed(
+    `{"type":"item.started","item":{"id":"c1","item_type":"command_execution","command":"cargo build"}}\n`,
+  );
+  assertEquals(tracker.activityInFlight(), true);
+  tracker.feed(
+    `{"type":"item.completed","item":{"id":"c1","item_type":"command_execution","command":"cargo build"}}\n`,
+  );
+  assertEquals(tracker.activityInFlight(), false);
+});

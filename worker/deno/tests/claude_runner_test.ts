@@ -1561,3 +1561,94 @@ Deno.test({
     });
   },
 });
+
+Deno.test({
+  name:
+    "runClaudeWithTimeout - a silent in-flight tool step suspends the no-output watchdog (Issue #6032)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    // The stub emits one tool_use line, then blocks on the gate (the shape
+    // of a multi-minute build), then reports the tool result and exits. The
+    // watchdog must not kill the run while the tool is in flight.
+    const result = await withGatedStub(
+      [
+        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo build"}}]}}'`,
+        agentStubGate(),
+        `printf '%s\\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}'`,
+        `printf '%s\\n' '{"type":"result","result":"ok"}'`,
+        `exit 0`,
+      ].join("\n"),
+      async (stub) => {
+        const clock = fakeClock();
+        const run = runClaudeWithTimeout({
+          clock,
+          prompt: "test",
+          agentBinaryPath: stub.path,
+          timeoutSeconds: 30,
+          killAfterSeconds: 2,
+          noOutputTimeout: 2,
+        });
+        await clock.armedFor(2_000);
+        // Real time so the stdout pump has fed the tool_use line before the
+        // virtual clock crosses the watchdog point.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await clock.advance(2_000);
+        await releaseAgentStub(stub);
+        return await run;
+      },
+    );
+    assert(
+      result.ok,
+      `expected ok result, got ${!result.ok && result.error.message}`,
+    );
+    if (!result.ok) return;
+    assertEquals(result.value.timedOut, false);
+    assertEquals(result.value.timeoutReason, undefined);
+  },
+});
+
+Deno.test({
+  name:
+    "runClaudeWithTimeout - a silent in-flight assistant message suspends the no-output watchdog (Issue #6032)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    // message_start, then silence past the watchdog (the shape of a long API
+    // turn), then the message stops and the stub exits 0.
+    const result = await withGatedStub(
+      [
+        `printf '%s\\n' '{"type":"message_start","message":{"id":"m1","role":"assistant","model":"opus"}}'`,
+        agentStubGate(),
+        `printf '%s\\n' '{"type":"message_delta","delta":{"stop_reason":"end_turn"}}'`,
+        `printf '%s\\n' '{"type":"result","result":"ok"}'`,
+        `exit 0`,
+      ].join("\n"),
+      async (stub) => {
+        const clock = fakeClock();
+        const run = runClaudeWithTimeout({
+          clock,
+          prompt: "test",
+          agentBinaryPath: stub.path,
+          timeoutSeconds: 30,
+          killAfterSeconds: 2,
+          noOutputTimeout: 2,
+        });
+        await clock.armedFor(2_000);
+        // Real time so the stdout pump has fed the message_start line before
+        // the virtual clock crosses the watchdog point.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await clock.advance(2_000);
+        await releaseAgentStub(stub);
+        return await run;
+      },
+    );
+    assert(
+      result.ok,
+      `expected ok result, got ${!result.ok && result.error.message}`,
+    );
+    if (!result.ok) return;
+    assertEquals(result.value.timedOut, false);
+    assertEquals(result.value.timeoutReason, undefined);
+  },
+});

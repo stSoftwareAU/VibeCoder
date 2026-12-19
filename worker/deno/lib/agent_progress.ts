@@ -139,6 +139,22 @@ export class AgentProgressTracker {
   #toolCallKeys: string[] = [];
   /** Codex item ids already counted, so started+completed is not two calls. */
   #seenCodexItems = new Set<string>();
+  /**
+   * A tool step is in flight: a `tool_use` arrived and its `tool_result`
+   * has not (Claude), or a Codex `item.started` has no `item.completed` yet.
+   * The silence watchdog reads this through {@link activityInFlight}
+   * (Issue #6032), so the signal is control flow, not telemetry. A stream
+   * the tracker cannot parse leaves the flag unset and the watchdog behaves
+   * exactly as it did before the flag existed — the fail-safe direction.
+   */
+  #toolInFlight = false;
+  /**
+   * An assistant message is being generated: a `message_start` arrived and
+   * no `message_stop` or `stop_reason` delta has closed it. A long API turn
+   * is silence on the wire, not a hung agent, so the watchdog suspends for
+   * it too (Issue #6032).
+   */
+  #messageInFlight = false;
 
   constructor(options: AgentProgressTrackerOptions) {
     this.#phase = options.phase;
@@ -179,6 +195,15 @@ export class AgentProgressTracker {
    * @param sinceMs - Epoch-ms the window opens at, inclusive.
    * @returns How many tool calls fall inside the window.
    */
+  /**
+   * Whether an agent activity is in flight: a tool step without its result,
+   * or an assistant message whose generation has not stopped. The silence
+   * watchdog suspends while this is true (Issue #6032).
+   */
+  activityInFlight(): boolean {
+    return this.#toolInFlight || this.#messageInFlight;
+  }
+
   toolCallsSince(sinceMs: number): number {
     let count = 0;
     // Oldest first, so the first in-window entry ends the scan.
@@ -261,7 +286,14 @@ export class AgentProgressTracker {
     const pieces = this.#carry.split("\n");
     this.#carry = pieces.pop() ?? "";
     for (const line of pieces) {
-      if (line.includes('"tool_use"')) this.#recordToolUses(line, atMs);
+      if (line.includes('"tool_use"')) {
+        this.#recordToolUses(line, atMs);
+        this.#toolInFlight = true;
+      }
+      if (line.includes('"tool_result"')) this.#toolInFlight = false;
+      if (line.includes('"message_start"')) this.#messageInFlight = true;
+      if (line.includes('"message_stop"')) this.#messageInFlight = false;
+      if (line.includes('"stop_reason"')) this.#messageInFlight = false;
       if (
         line.includes('"item.started"') || line.includes('"item.completed"')
       ) {
@@ -321,6 +353,7 @@ export class AgentProgressTracker {
       ? msg.type
       : undefined;
     if (kind !== "item.started" && kind !== "item.completed") return;
+    this.#toolInFlight = kind === "item.started";
     const rawItem = record.item ?? msg?.item;
     if (
       typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)
