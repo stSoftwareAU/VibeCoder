@@ -282,7 +282,7 @@ const REAL_IMAGE_OUTPUT: Record<
   Partial<Record<ToolchainProbe["kind"], string>>
 > = {
   shellcheck: {
-    command: "ShellCheck - shell script analysis tool\nversion: 0.12.0\n" +
+    command: "ShellCheck - shell script analysis tool\nversion: 0.11.0\n" +
       "license: GNU General Public License, version 3\n" +
       "website: https://www.shellcheck.net\n",
   },
