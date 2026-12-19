@@ -41,10 +41,14 @@
  *   - `node-release-age`      the `node` toolchain's pin has cleared the
  *                             24-hour release-age window, or a recorded
  *                             advisory names that exact version as its fix
- *                             (SECURITY.md, Issue #5878); no recorded advisory
- *                             fixes a later version of the same major, and a
- *                             missing publish time or a malformed advisory is
- *                             a finding (Issue #6016).
+ *                             (SECURITY.md, Issue #5878); a pin below a
+ *                             well-formed advisory's fixed version on the same
+ *                             major is a finding. `publishedAt` must be a
+ *                             strict UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, and
+ *                             `advisories` is required: an array, empty when
+ *                             none applies. A missing or non-strict publish
+ *                             time, a missing `advisories` key or a malformed
+ *                             advisory is a finding (Issue #6016).
  *   - `arm64-ci-build`        `.github/workflows/container-build.yml` builds
  *                             the image on a GitHub-hosted arm64 runner and
  *                             fails when its node, npm or Gemini CLI version
@@ -1352,6 +1356,25 @@ export function findNodeVersionDrift(
 /** A plain stable release version: `X.Y.Z`, no pre-release or build suffix. */
 const PLAIN_RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
 
+/** A strict UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, no fraction (Issue #6016). */
+const STRICT_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * The epoch milliseconds of a strict UTC timestamp that names a real date, or
+ * null. The shape matches lifecycle_ledger.ts's TIMESTAMP_PATTERN, which is
+ * private. The round trip rejects a date Date.parse normalises (Feb 30 reads
+ * as Mar 2).
+ */
+function strictPublishedMs(value: unknown): number | null {
+  if (typeof value !== "string" || !STRICT_UTC_TIMESTAMP.test(value)) {
+    return null;
+  }
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const roundTrip = new Date(ms).toISOString().slice(0, 19) + "Z";
+  return roundTrip === value ? ms : null;
+}
+
 /** An advisory record that passed its shape checks (Issue #6016). */
 interface WellFormedAdvisory {
   id: string;
@@ -1388,11 +1411,15 @@ function advisoryShapeProblems(entry: unknown, at: string): string[] {
  * because no advisory feed covers Node. The publish time and the advisory
  * record are hand-recorded from the signed release metadata and reviewed like
  * the checksums. A pin inside the window is admitted only when a well-formed
- * advisory names that exact version as its fix (SECURITY.md, Issue #5878), and
- * no well-formed advisory may name a later version of the pin's major as fixed.
- * A missing or unparseable publish time, or a malformed advisory record, is a
- * finding and fails closed. A tree with no manifest or no `node` toolchain has
- * nothing to check. A manifest that does not parse is a finding, not a pass.
+ * advisory names that exact version as its fix (SECURITY.md, Issue #5878). A
+ * pin below a well-formed advisory's fixed version on the same major is a
+ * finding whether or not it clears the window. The publish time must be a
+ * strict UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp naming a real date, and
+ * `advisories` is required: an array, empty when no advisory applies. A missing
+ * or non-strict publish time, a missing `advisories` key, or a malformed
+ * advisory record is a finding and fails closed. A tree with no manifest or no
+ * `node` toolchain has nothing to check. A manifest that does not parse is a
+ * finding, not a pass.
  */
 export function findNodeReleaseAgeGaps(
   manifestText: string | null,
@@ -1437,7 +1464,12 @@ export function findNodeReleaseAgeGaps(
         fixed: record["fixed"] as string,
       });
     });
-  } else if (rawAdvisories !== undefined) {
+  } else if (rawAdvisories === undefined) {
+    findings.push(finding(
+      "advisories is missing from the node toolchain; record an array, " +
+        "empty when no advisory applies",
+    ));
+  } else {
     findings.push(finding(
       "advisories must be an array of advisory records naming the node " +
         "release each one fixes",
@@ -1471,14 +1503,13 @@ export function findNodeReleaseAgeGaps(
   }
 
   const publishedAt = node["publishedAt"];
-  const publishedMs = typeof publishedAt === "string"
-    ? Date.parse(publishedAt)
-    : Number.NaN;
-  if (Number.isNaN(publishedMs)) {
+  const publishedMs = strictPublishedMs(publishedAt);
+  if (publishedMs === null) {
     findings.push(finding(
       `node ${pin} has a missing or unparseable publishedAt in ` +
-        `container/tools.json, so its release age cannot be verified and ` +
-        `the release-age window fails closed`,
+        `container/tools.json (it must be a strict UTC ` +
+        `YYYY-MM-DDTHH:MM:SSZ timestamp naming a real date), so its release ` +
+        `age cannot be verified and the release-age window fails closed`,
     ));
     return findings;
   }

@@ -701,6 +701,7 @@ Deno.test("supply-chain-gate: a .node-version that differs from the node toolcha
     version: "24.24.0",
     sha256: { amd64: "ee", arm64: "ff" },
     publishedAt: "2026-12-09T08:56:39Z",
+    advisories: [],
   });
   const tree = {
     ...cleanTree(),
