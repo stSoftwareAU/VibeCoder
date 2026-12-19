@@ -238,11 +238,31 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Automated manifest/Containerfile/.node-version consistency and checksum validation tests pass; exercise mismatch failure and the advisory-aware release-age policy. Both architectures build/verify through normal CI; record image digest and node --version from rebuilt images (>=24.24.0). Verify new Vi — evidence: `worker/deno/tests/container_arm64_build_6016_test.ts; worker/deno/tests/supply_chain_gate_test.ts; worker/deno/lib/container_manifest.ts::findArm64BuildViolations; .github/workflows/container-build.yml (arm64 job); docs/archive/pr-summaries/pr-summary-6016.md (amd64 image digest sha256:585faa38…, no` — reviewer: partial — reason: the arm64 image's digest and node --version from a CI run are not recorded yet, and the provider/tool smoke tests ran on amd64 only, with no Gemini smoke test
+- **partial** — Automated manifest/Containerfile/.node-version consistency and
+  checksum validation tests pass; exercise mismatch failure and the
+  advisory-aware release-age policy. Both architectures build/verify through
+  normal CI; record image digest and node --version from rebuilt images
+  (>=24.24.0). Verify new Vi — evidence:
+  `worker/deno/tests/container_arm64_build_6016_test.ts; worker/deno/tests/supply_chain_gate_test.ts; worker/deno/lib/container_manifest.ts::findArm64BuildViolations; .github/workflows/container-build.yml (arm64 job); docs/archive/pr-summaries/pr-summary-6016.md (amd64 image digest sha256:585faa38…, no`
+  — reviewer: partial — reason: the arm64 image's digest and node --version from
+  a CI run are not recorded yet, and the provider/tool smoke tests ran on amd64
+  only, with no Gemini smoke test
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — DRY, one owner per rule: arm64JobProblems and runsWhenImageChanged in container_manifest.ts copy the container job's checks from aws_emulator_workflow_check.ts instead of exporting one shared job-gate helper and calling it from both places. The copied checks are: the step gate env.IMAGE_CHANGED == ' — evidence: `worker/deno/lib/container_manifest.ts:1541` — reason: not fixed in this diff: these lines are new in this diff, so the fix belongs in this PR, not a follow-up issue. This turn could not change code, so the PR must not be raised until one shared helper is extracted and both checkers call it
-- **clean** — Australian English in new identifiers and messages, TDD (container_arm64_build_6016_test.ts and supply_chain_gate_test.ts cover the new checks, including failure cases), errors fail loud (a workflow that cannot be parsed is reported as a violation), JSDoc on new exports, no secrets or live credentia
+- **violation** — DRY, one owner per rule: arm64JobProblems and
+  runsWhenImageChanged in container_manifest.ts copy the container job's checks
+  from aws_emulator_workflow_check.ts instead of exporting one shared job-gate
+  helper and calling it from both places. The copied checks are: the step gate
+  env.IMAGE_CHANGED == ' — evidence:
+  `worker/deno/lib/container_manifest.ts:1541` — reason: not fixed in this diff:
+  these lines are new in this diff, so the fix belongs in this PR, not a
+  follow-up issue. This turn could not change code, so the PR must not be raised
+  until one shared helper is extracted and both checkers call it
+- **clean** — Australian English in new identifiers and messages, TDD
+  (container_arm64_build_6016_test.ts and supply_chain_gate_test.ts cover the
+  new checks, including failure cases), errors fail loud (a workflow that cannot
+  be parsed is reported as a violation), JSDoc on new exports, no secrets or
+  live credentia
