@@ -511,8 +511,14 @@ Claude:
   a floating alias, an unsupported line, a release below its line's patched
   floor, an unverifiable value or absent. A `${{ matrix.<key> }}` reference is
   resolved to the matrix's literal values (including `include:` entries) and
-  each value is checked; any other expression, a matrix it cannot read or a
-  `node-version-file` is reported as unverifiable. `<job>` is `runs` for a composite action; the
+  each value is checked; any other expression or a matrix it cannot read is
+  reported as unverifiable. The audit reads a plain `node-version-file` from the
+  checkout through the confined reader and judges its single exact release like
+  `node-version`: a patched file files nothing, and a missing, refused (for
+  example a symlink resolving outside the checkout) or non-plain file is a
+  finding. The file-scoped `node-runtime-pins` check, which cannot read the
+  checkout, reports a `node-version-file` as unverifiable. `<job>` is `runs`
+  for a composite action; the
   `UNPARSEABLE` id covers a file that mentions `setup-node` but did not parse.
   `severity:high`. Reported by
   [`node_runtime_pin_scanner.ts`](../worker/deno/lib/node_runtime_pin_scanner.ts),
