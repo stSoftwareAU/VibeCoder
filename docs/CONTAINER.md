@@ -804,12 +804,19 @@ a prune told only the tag being run untagged its own base on every single
 launch (Issue #1059). Nothing special-cases two tags: the keep set is a list,
 so a deeper chain rides the same key.
 
+A worker launch's chain also carries the **review loop's image chain** from
+the same checkout. The review loop (`review-fleet-prs`) builds its own tag —
+the reviewer providers make it a different hash — and while it was left out,
+every hourly worker launch untagged it and the next review round rebuilt it:
+2.4 GB of image each time and a builder cache that grew to 35 GB. A review
+round's own plan carries only its own chain, since it never prunes.
+
 Three boundaries keep that safe on a machine nobody is watching:
 
 | Boundary                | Behaviour                                                                                            |
 | ----------------------- | ---------------------------------------------------------------------------------------------------- |
 | Only our own image      | Same repository as a kept reference (Podman's `localhost/` prefix included) and a tag none of them names. A foreign `vibe-coder` from a registry, a dangling `<none>` layer and every other image are untouched |
-| The builder cache stays | Never pruned — it is what makes a definition-change rebuild, or a rollback, cheap                     |
+| The builder cache stays | The tag prune never touches it — it is what makes a definition-change rebuild, or a rollback, cheap. The store prune (`container_store_prune.ts`) deletes the builder only when free space is below what the worker needs to claim every repository: its claiming floor plus the 25 GB cargo build headroom (Issue #4540) |
 | Fails loud | A refused listing, unreadable output, a `--keep` reference that does not parse, or a refused removal exits non-zero and is logged; the launcher treats it as a warning and launches anyway, and the next launch prunes again |
 
 `worker/deno/lib/container_image_prune.ts` owns the rule and each runtime's

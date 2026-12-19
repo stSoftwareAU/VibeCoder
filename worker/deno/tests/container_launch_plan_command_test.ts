@@ -102,6 +102,11 @@ Deno.test("review launch plan installs Claude and Codex without mounting worker 
       review.image !== worker.image,
       "a Claude-only cache must not satisfy a review image",
     );
+    // The worker's tag prune keeps the review image it would otherwise untag
+    // every launch for the next review round to rebuild; the review round's
+    // own plan never prunes and keeps only its own chain.
+    assertEquals(worker.keepImages, [worker.image, review.image]);
+    assertEquals(review.keepImages, [review.image]);
     assertEquals(review.mounts, worker.mounts);
     assert(!review.mounts.some((m) => m.source.endsWith("/codex")));
     const allowedHosts = review.proxyRunArgs

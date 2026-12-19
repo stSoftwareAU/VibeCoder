@@ -181,13 +181,15 @@ grep container-image-prune "${LOG_DIR}"/cron.log | tail -n 20
 ```
 
 A build that dies mid-export with "No space left on device" is the same symptom
-seen from the other side. Check what the store actually holds, and remember the
-**builder cache** is deliberately never pruned — it is what keeps a
-definition-change rebuild cheap, and it is the operator's call to clear:
+seen from the other side. Check what the store actually holds. The **builder
+cache** is kept while the host has room — it is what keeps a definition-change
+rebuild cheap — and the launch's store prune deletes the builder once free
+space falls below the worker's claiming floor plus the 25 GB cargo build
+headroom (Issue #4540). Clearing it sooner is the operator's call:
 
 ```bash
 docker image ls        # container image list / podman image ls
-docker builder prune   # operator-only: the launcher never touches the cache
+docker builder prune   # container builder stop && container builder delete
 ```
 
 ### Where the logs land on the host

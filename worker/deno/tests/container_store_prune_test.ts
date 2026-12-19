@@ -149,23 +149,39 @@ Deno.test("builderDeleteReason - keeps the builder with room, deletes it below t
       { availableBytes: 5 * GB, totalBytes: 100 * GB },
       WORKER_FLOORS,
     )!,
-    "below the 20.0 GB floor the worker stops claiming at",
+    "below the 45.0 GB the worker needs to claim every repository",
   );
   assertEquals(builderDeleteReason(null, WORKER_FLOORS), null);
 });
 
-Deno.test("builderDeleteReason - keeps the builder on a host the worker is still claiming on (Issue #493)", () => {
-  // GRQ-23 on 2026-08-28: 56.3 GB free of 460.4 GB. The worker's floor is
-  // 46.0 GB, so it was claiming and running happily — and the old hardcoded
-  // 20% builder floor (92.1 GB) deleted the build cache on every launch,
-  // making every image-definition change pay a full cold rebuild.
+Deno.test("builderDeleteReason - keeps the builder on a host the worker claims everything on (Issue #493)", () => {
+  // Issue #493's rule: the builder goes only where the worker itself
+  // considers the host short, never on a host it is happily claiming on —
+  // the old hardcoded 20% floor (92.1 GB) deleted the build cache on every
+  // launch of a healthy host. 80 GB free of 460.4 GB clears the 46.0 GB
+  // claiming floor and the 25 GB cargo build headroom (Issue #4540) both.
   assertEquals(
     builderDeleteReason(
-      { availableBytes: 56.3 * GB, totalBytes: 460.4 * GB },
+      { availableBytes: 80 * GB, totalBytes: 460.4 * GB },
       WORKER_FLOORS,
     ),
     null,
   );
+});
+
+Deno.test("builderDeleteReason - deletes the builder where the worker refuses cargo builds for want of disk", () => {
+  // 2026-12-19: 59 GB free of 460.4 GB — above the 46.0 GB claiming floor, so
+  // the builder was kept, yet short of the floor plus the 25 GB cargo build
+  // headroom, so the worker refused every Rust repository (Issue #4540)
+  // while a 35 GB build cache sat untouched. The host-cache reclaim already
+  // reclaims toward floor + headroom; the builder now goes at the same line.
+  const reason = builderDeleteReason(
+    { availableBytes: 59 * GB, totalBytes: 460.4 * GB },
+    WORKER_FLOORS,
+  )!;
+  assertStringIncludes(reason, "59.0 GB free");
+  assertStringIncludes(reason, "71.0 GB the worker needs");
+  assertStringIncludes(reason, "25.0 GB cargo build headroom");
 });
 
 Deno.test("builderDeleteReason - names the floor it measured against, in the worker's units (Issue #493)", () => {
@@ -187,7 +203,7 @@ Deno.test("builderDeleteReason - an explicit percent override still deletes earl
   };
   assertStringIncludes(
     builderDeleteReason(
-      { availableBytes: 56.3 * GB, totalBytes: 460.4 * GB },
+      { availableBytes: 100 * GB, totalBytes: 460.4 * GB },
       eager,
     )!,
     "92.1 GB floor",

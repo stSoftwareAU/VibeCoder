@@ -1850,6 +1850,33 @@ Deno.test("buildContainerLaunchPlan - the keep chain carries the layer and its b
   );
 });
 
+Deno.test("buildContainerLaunchPlan - the keep chain also carries the review loop's images, so the worker's prune never untags them", () => {
+  // The review loop builds its own tag from this same checkout (the extra
+  // reviewer providers make it a different hash). Left out of the chain, the
+  // worker's per-launch prune untagged it every hour and the next review
+  // round rebuilt it — 2.4 GB of image each time, and a build cache that grew
+  // to 35 GB on 2026-12-19.
+  assertEquals(
+    buildContainerLaunchPlan(
+      inputs({ siblingImages: ["vibe-coder:aaaaaaaaaaaa"] }),
+    ).keepImages,
+    ["vibe-coder:0123456789ab", "vibe-coder:aaaaaaaaaaaa"],
+  );
+  // The worker's own chain stays first, deepest last; a sibling already in
+  // the chain is not repeated.
+  assertEquals(
+    buildContainerLaunchPlan({
+      ...extensionInputs(),
+      siblingImages: ["vibe-coder:0123456789ab", "vibe-coder:bbbbbbbbbbbb"],
+    }).keepImages,
+    [
+      "vibe-coder:fedcba987654",
+      "vibe-coder:0123456789ab",
+      "vibe-coder:bbbbbbbbbbbb",
+    ],
+  );
+});
+
 Deno.test("buildContainerLaunchPlan - a declared start script rides the extension build (Issue #980)", () => {
   const plan = buildContainerLaunchPlan(
     extensionInputs({
