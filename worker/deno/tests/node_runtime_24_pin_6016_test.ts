@@ -13,6 +13,10 @@ import {
 import { compareSemver, parseSemver } from "../lib/osv_advisory_scan.ts";
 import { findNodeVersionDrift } from "../lib/supply_chain_gate.ts";
 import {
+  CONTAINER_IMAGE_INPUTS,
+  resolveContainerImageReference,
+} from "../lib/container_image_hash.ts";
+import {
   clearsMinimumAge,
   DEFAULT_TOOL_QUARANTINE_HOURS,
 } from "../lib/tool_release_age.ts";
@@ -163,4 +167,39 @@ Deno.test("Node pin - the adopted release cleared the 24-hour release-age window
     ),
     false,
   );
+});
+
+Deno.test("Node pin - the old 24.22.1 definition cannot reuse the committed image tag", async () => {
+  // A stale vibe-coder:<hash> tag built on 24.22.1 must not satisfy the
+  // committed definition, so the image is rebuilt rather than reused.
+  const c = await readCommitted();
+  const root = await Deno.makeTempDir({ prefix: "node-pin-6016-" });
+  try {
+    for (const input of CONTAINER_IMAGE_INPUTS) {
+      const target = `${root}/${input}`;
+      await Deno.mkdir(target.slice(0, target.lastIndexOf("/")), {
+        recursive: true,
+      });
+      await Deno.copyFile(new URL(input, REPO_ROOT), target);
+    }
+    const committed = await resolveContainerImageReference(root);
+    assertEquals(
+      committed,
+      await resolveContainerImageReference(new URL(".", REPO_ROOT).pathname),
+    );
+
+    for (const input of ["container/Containerfile", "container/tools.json"]) {
+      const text = await Deno.readTextFile(`${root}/${input}`);
+      const stale = text.replaceAll(`"${c.version}"`, `"24.22.1"`);
+      assert(stale !== text, `${input} does not name ${c.version}`);
+      await Deno.writeTextFile(`${root}/${input}`, stale);
+    }
+    const old = await resolveContainerImageReference(root);
+    assert(
+      old !== committed,
+      `24.22.1 and ${c.version} both resolve to ${committed}`,
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
 });
