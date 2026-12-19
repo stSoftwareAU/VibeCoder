@@ -15,6 +15,8 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { parse as parseYaml } from "@std/yaml/parse";
+
 /** A container image pinned by immutable digest. */
 export interface ContainerImagePin {
   /**
@@ -1325,6 +1327,87 @@ function checksWithoutShortCircuit(
   return codeLines.some((line) =>
     line.includes(substring) && !/\|\|\s*true\b/.test(line)
   );
+}
+
+/**
+ * Checks that `container-build.yml` builds the image on a GitHub-hosted arm64
+ * runner and checks its Node and npm pins (Issue #6016), so the arm64 image is
+ * verified in CI as well as the amd64 one.
+ *
+ * Fails loud: a workflow that cannot be read is a violation, never a pass.
+ *
+ * @param workflowYaml - Raw `.github/workflows/container-build.yml` text.
+ * @returns Human-readable violations; empty when every check is present.
+ */
+export function findArm64BuildViolations(workflowYaml: string): string[] {
+  const violations: string[] = [];
+
+  let jobs: unknown;
+  try {
+    const workflow = parseYaml(workflowYaml) as { jobs?: unknown } | null;
+    jobs = workflow?.jobs;
+  } catch {
+    jobs = undefined;
+  }
+  if (typeof jobs !== "object" || jobs === null) {
+    violations.push(
+      "container-build.yml could not be read as a workflow with a jobs " +
+        "object, so arm64 verification is not checked (Issue #6016)",
+    );
+    return violations;
+  }
+
+  const arm64Jobs: unknown[] = [];
+  for (const job of Object.values(jobs as Record<string, unknown>)) {
+    const runsOn = (job as { "runs-on"?: unknown } | null)?.["runs-on"];
+    if (typeof runsOn === "string" && runsOn.endsWith("-arm")) {
+      arm64Jobs.push(job);
+    }
+  }
+  if (arm64Jobs.length === 0) {
+    violations.push(
+      "container-build.yml has no job on a GitHub-hosted arm64 runner " +
+        "(runs-on ending in -arm), so the arm64 image is never built in CI " +
+        "(Issue #6016)",
+    );
+    return violations;
+  }
+
+  const codeLines: string[] = [];
+  for (const job of arm64Jobs) {
+    const steps = (job as { steps?: unknown } | null)?.steps;
+    if (!Array.isArray(steps)) continue;
+    for (const step of steps) {
+      const run = (step as { run?: unknown } | null)?.run;
+      if (typeof run !== "string") continue;
+      codeLines.push(
+        ...run.split("\n").map(codeOf).filter((line) =>
+          line !== "" && !line.startsWith("#")
+        ),
+      );
+    }
+  }
+
+  // Matches the command, not the echo line that also names "docker build".
+  if (!checksWithoutShortCircuit(codeLines, "docker build -f")) {
+    violations.push(
+      "container-build.yml's arm64 job never runs docker build -f " +
+        "(Issue #6016): the arm64 image is never built in CI",
+    );
+  }
+
+  if (
+    !checksWithoutShortCircuit(codeLines, "--entrypoint node") ||
+    !checksWithoutShortCircuit(codeLines, 'select(.id == "node")')
+  ) {
+    violations.push(
+      "container-build.yml's arm64 job never compares arm64 node --version " +
+        "with the node pin in container/tools.json (Issue #6016): the arm64 " +
+        "Node runtime is never checked",
+    );
+  }
+
+  return violations;
 }
 
 /** Manifest tool name carrying the pinned Playwright browser install. */

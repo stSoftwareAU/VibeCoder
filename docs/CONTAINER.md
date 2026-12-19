@@ -26,6 +26,12 @@ suite — the unit suite runs on the same commit in the sharded
 non-required `integration tests` job (PR #1170). The second-engine (Podman) build is an acceptance criterion of the
 scheduled sweep rather than of every pull request.
 
+The same change detection also runs a `container-arm64` job on GitHub's hosted
+`ubuntu-24.04-arm` runner (Issue #6016). It builds the image for arm64 and
+fails unless the image's `node --version` and `npm --version` match the `node`
+and `npm` pins in [`container/tools.json`](../container/tools.json). The amd64
+`container` job remains the one that runs the full set of image checks.
+
 **Container is the only mode** (Issue #4). The former host-native
 opt-in and the macOS `seatbelt` profile were
 removed by Issue #4 — containment is mandatory. A configuration that still
