@@ -41,6 +41,7 @@ import {
   type GitHubActionsAuditTemplateDeps,
   isNotPermittedLookup,
   permissionNeededFor,
+  readRepoTextFile,
   renderGitHubActionsAuditSummary,
   runGitHubActionsAuditScan,
 } from "../lib/idle_task_templates/github_actions_audit_template.ts";
@@ -4420,6 +4421,8 @@ Deno.test(
       "      - uses: actions/checkout@v4",
       "        with: { persist-credentials: false }",
       "      - uses: actions/setup-node@v4",
+      // Pinned so the Node runtime pre-filer (Issue #6015) stays quiet.
+      "        with: { node-version: '26.15.1' }",
     ].join("\n");
     const lock = parseActionsLockfile(LOCK_CHECKOUT_ONLY);
     assertEquals(lock.kind, "valid");
@@ -4460,3 +4463,167 @@ Deno.test(
     assert(!creates.some((x) => x.body.includes("BP-SHA-PIN-")));
   },
 );
+
+/** A workflow with one SHA-pinned setup-node step selecting `nodeVersion`. */
+function nodeRuntimeFixture(nodeVersion: string) {
+  const rawText = [
+    "name: Node",
+    "on:",
+    "  pull_request:",
+    "    branches: [Develop, main, milestone/*]",
+    "permissions:",
+    "  contents: read",
+    "jobs:",
+    "  node:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - uses: actions/setup-node@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.0",
+    "        with:",
+    `          node-version: "${nodeVersion}"`,
+  ].join("\n");
+  return {
+    path: ".github/workflows/node.yml",
+    rawText,
+    parsed: parseYaml(rawText),
+    kind: "workflow" as const,
+  };
+}
+
+Deno.test(
+  "runTask - node-runtime pre-filer files a floating `lts/*` setup-node step (Issue #6015)",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [974],
+      knownOpen: [],
+      issueCreateNumbers: [974],
+    });
+    let scanReceived: { knownOpen: string[] } | undefined;
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([nodeRuntimeFixture("lts/*")]),
+      runScanFn: (opts) => {
+        scanReceived = { knownOpen: [...opts.knownOpenFindingIds] };
+        return Promise.resolve({ ok: true, value: true });
+      },
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assertEquals(creates.length, 1);
+    const c = creates[0]!;
+    assertStringIncludes(
+      c.body,
+      "<!-- finding-id: BP-NODE-RUNTIME-node-node-0 -->",
+    );
+    assert(c.labels.includes("severity:high"));
+    assert(scanReceived !== undefined);
+    assert(scanReceived!.knownOpen.includes("BP-NODE-RUNTIME-node-node-0"));
+  },
+);
+
+Deno.test(
+  "runTask - node-runtime pre-filer files nothing for a step pinned to 26.15.1 (Issue #6015)",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [],
+      knownOpen: [],
+      issueCreateNumbers: [],
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () =>
+        Promise.resolve([nodeRuntimeFixture("26.15.1")]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assertEquals(creates.length, 0);
+  },
+);
+
+/** A workflow whose setup-node step reads `.node-version` (Issue #4403). */
+function nodeVersionFileFixture() {
+  const fixture = nodeRuntimeFixture("x");
+  const rawText = fixture.rawText.replace(
+    '          node-version: "x"',
+    "          node-version-file: .node-version",
+  );
+  return { ...fixture, rawText, parsed: parseYaml(rawText) };
+}
+
+for (
+  const [content, expectedCreates] of [
+    ["24.24.0\n", 0],
+    ["24.22.1\n", 1],
+    [null, 1],
+  ] as const
+) {
+  Deno.test(
+    `runTask - node-runtime pre-filer reads node-version-file from the checkout (${content}) (Issue #6015)`,
+    async () => {
+      const { gh, creates } = makeGhStub({
+        beforeSnapshot: [],
+        afterSnapshot: expectedCreates === 0 ? [] : [975],
+        knownOpen: [],
+        issueCreateNumbers: expectedCreates === 0 ? [] : [975],
+      });
+      const reads: string[] = [];
+      const t = makeAuditTemplate({
+        ghCommandFn: gh,
+        loadPromptFn: okPrompt,
+        ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+        checkLinterInCIFn: linterOk,
+        scanRunnerDeprecationsFn: () => Promise.resolve([]),
+        getDefaultBranchFn: branchMain,
+        readWorkflowFilesFn: () => Promise.resolve([nodeVersionFileFixture()]),
+        readRepoTextFileFn: (_repoPath, relPath) => {
+          reads.push(relPath);
+          return Promise.resolve(content);
+        },
+        runScanFn: () => Promise.resolve({ ok: true, value: true }),
+      });
+
+      const result = await t.runTask({
+        repo: "org/repo",
+        workDir: "/tmp/repo",
+        idleTaskIssueNumber: 50,
+      });
+
+      assert(result.ok);
+      assertEquals(reads, [".node-version"]);
+      assertEquals(creates.length, expectedCreates);
+      if (expectedCreates === 1) {
+        assertStringIncludes(creates[0]!.title, "`.node-version`");
+      }
+    },
+  );
+}
+
+Deno.test("readRepoTextFile - refuses paths that escape the checkout (Issue #6015)", async () => {
+  assertEquals(await readRepoTextFile("/tmp", "../etc/passwd"), null);
+  assertEquals(await readRepoTextFile("/tmp", "/etc/passwd"), null);
+  assertEquals(await readRepoTextFile("/tmp", "no-such-file-6015"), null);
+});
