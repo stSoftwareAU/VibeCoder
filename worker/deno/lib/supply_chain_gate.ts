@@ -38,6 +38,10 @@
  *   - `node-version-drift`    `.node-version` (what CI's setup-node installs)
  *                             names the same release as the `node` toolchain
  *                             in `container/tools.json` (Issue #6016).
+ *   - `arm64-ci-build`        `.github/workflows/container-build.yml` builds
+ *                             the image on a GitHub-hosted arm64 runner and
+ *                             fails when its node or npm differs from
+ *                             `container/tools.json` (Issue #6016).
  *   - `inventory-stale`       `docs/audits/dependency-inventory.md` matches
  *                             what {@link buildDependencyInventory} generates
  *                             from the tree, so the audit record is diffable
@@ -50,7 +54,10 @@
  */
 
 import { extractUsesValue } from "./action_pin_scanner.ts";
-import { isRegistryQualifiedImage } from "./container_manifest.ts";
+import {
+  findArm64BuildViolations,
+  isRegistryQualifiedImage,
+} from "./container_manifest.ts";
 import { findReleaseAgeProblems } from "./renovate_release_age.ts";
 import {
   leadingVersion,
@@ -74,6 +81,7 @@ export type GateRule =
   | "renovate-release-age"
   | "renovate-parse"
   | "node-version-drift"
+  | "arm64-ci-build"
   | "inventory-stale";
 
 /** One failing check, precise enough to act on from a CI log. */
@@ -1324,6 +1332,24 @@ export function findNodeVersionDrift(
   }];
 }
 
+/**
+ * The container build must run its arm64 image through the Node and npm pin
+ * checks (Issue #6016). A tree with no container build workflow or no manifest
+ * has nothing to check, so it yields no findings.
+ */
+export function findArm64CiBuildGaps(
+  workflowText: string | null,
+  manifestText: string | null,
+): GateFinding[] {
+  if (workflowText === null || manifestText === null) return [];
+  return findArm64BuildViolations(workflowText).map((message) => ({
+    rule: "arm64-ci-build",
+    file: ".github/workflows/container-build.yml",
+    line: 1,
+    message,
+  }));
+}
+
 /** Run every check over the tree and return the structured report. */
 export async function runSupplyChainGate(
   options: GateOptions,
@@ -1378,6 +1404,13 @@ export async function runSupplyChainGate(
   findings.push(
     ...findNodeVersionDrift(
       await readOptional(repoDir, ".node-version"),
+      await readOptional(repoDir, "container/tools.json"),
+    ),
+  );
+
+  findings.push(
+    ...findArm64CiBuildGaps(
+      await readOptional(repoDir, ".github/workflows/container-build.yml"),
       await readOptional(repoDir, "container/tools.json"),
     ),
   );

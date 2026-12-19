@@ -87,6 +87,12 @@
  * check passes without the run.
  * The check is textual and does not prove that the script itself is sound.
  *
+ * The image-gate rules for a job that builds or runs the image have one owner
+ * here, `imageGatedJobProblems` and `imageGatedStepProblems`: job `container`
+ * calls them, and so does the arm64 validator of Issue #6016
+ * (`findArm64BuildViolations` in container_manifest.ts), so a repair to the
+ * gate lands once.
+ *
  * Each finding names its invariant in square brackets, e.g. `[test-step]`.
  *
  * No I/O: callers parse the YAML and pass the parsed value in.
@@ -113,7 +119,7 @@ const CHECKOUT_PREFIX = "actions/checkout@";
 /** The `uses` value of the quality.yml job that calls this workflow. */
 export const AWS_EMULATOR_USES = "./.github/workflows/aws-emulator.yml";
 
-function isObject(value: unknown): value is Record<string, unknown> {
+export function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -123,7 +129,7 @@ function runOf(step: unknown): string {
 }
 
 /** The steps of a job, or [] when absent. */
-function stepsOf(job: Record<string, unknown>): unknown[] {
+export function stepsOf(job: Record<string, unknown>): unknown[] {
   return Array.isArray(job.steps) ? job.steps : [];
 }
 
@@ -875,7 +881,7 @@ const FILTER_CODE = [
  * same way, with `["invalid comment continuation"]`, because Bash ends the
  * comment at its newline and the next line is its own command (Issue #5348).
  */
-function codeLines(step: unknown): string[] {
+export function codeLines(step: unknown): string[] {
   const code = runOf(step);
   const logical: string[] = [];
   let continued = "";
@@ -993,24 +999,23 @@ function setsWorkingDirectory(
 }
 
 /**
- * Findings for the `changes` job and `container`'s `needs`: together they
- * decide `IMAGE_CHANGED`, which gates the agent run.
+ * Findings for the `changes` job and the gated job's `needs`: together they
+ * decide `IMAGE_CHANGED`, which gates the image steps of job `jobId`.
  */
 function imageGateProblems(
   workflow: Record<string, unknown>,
   tag: string,
   jobs: [string, Record<string, unknown>][],
-  container: Record<string, unknown>,
+  jobId: string,
+  gated: Record<string, unknown>,
 ): string[] {
   const problems: string[] = [];
   const skipNote =
     "so needs.changes.outputs.image is not 'true', every image step and the agent run skip and the required check passes";
-  const needs = Array.isArray(container.needs)
-    ? container.needs
-    : [container.needs];
+  const needs = Array.isArray(gated.needs) ? gated.needs : [gated.needs];
   if (!needs.includes("changes")) {
     problems.push(
-      `${tag} job container must need changes: without it needs.changes.outputs.image is empty, ${skipNote}`,
+      `${tag} job ${jobId} must need changes: without it needs.changes.outputs.image is empty, ${skipNote}`,
     );
   }
   const changes = jobs.find(([id]) => id === "changes")?.[1];
@@ -1104,6 +1109,133 @@ function imageGateProblems(
   return problems;
 }
 
+/** The only `if:` an image-gated step may carry: the job's image gate. */
+export const IMAGE_GATE_IF = "env.IMAGE_CHANGED == 'true'";
+
+/** The only `IMAGE_CHANGED` an image-gated job may set. */
+export const IMAGE_CHANGED_EXPRESSION = "${{ needs.changes.outputs.image }}";
+
+/**
+ * The one owner of the image-gate rules for a job that builds or runs the
+ * container image (job `container`, and the arm64 job of Issue #6016): the
+ * `changes` job and the job's `needs`; no `if:`, `continue-on-error` or
+ * `container:` on the job; `env.IMAGE_CHANGED` exactly
+ * {@link IMAGE_CHANGED_EXPRESSION}; `env.IMAGE` a string; no job env that
+ * reaches a step's shell or docker ({@link INHERITED_ENV_REFUSED}); and no
+ * step that writes `GITHUB_ENV` or `GITHUB_PATH`. `hides` completes "a skipped
+ * job hides …" in the findings. Per-step rules are
+ * {@link imageGatedStepProblems}.
+ */
+export function imageGatedJobProblems(
+  workflow: Record<string, unknown>,
+  tag: string,
+  jobId: string,
+  job: Record<string, unknown>,
+  hides: string,
+): string[] {
+  const problems = imageGateProblems(
+    workflow,
+    tag,
+    jobEntries(workflow),
+    jobId,
+    job,
+  );
+  if (setsSoftContinueOnError(job)) {
+    problems.push(
+      `${tag} job ${jobId} must not set continue-on-error: a soft-failing job hides ${hides}`,
+    );
+  }
+  if (job.if !== undefined) {
+    problems.push(
+      `${tag} job ${jobId} must not have an if:: a skipped job hides ${hides}`,
+    );
+  }
+  if (job.container !== undefined) {
+    problems.push(
+      `${tag} job ${jobId} must set no container: its docker and shell would come from another image`,
+    );
+  }
+  // Workflow env is rejected categorically by imageGateProblems because it
+  // also reaches the changes filter. Check only the job here so one unsafe
+  // workflow variable produces one actionable finding.
+  const inherited = isObject(job.env)
+    ? Object.keys(job.env).filter((key) => INHERITED_ENV_REFUSED.includes(key))
+    : [];
+  if (inherited.length > 0) {
+    problems.push(
+      `${tag} job ${jobId} env must not set ${
+        inherited.join(", ")
+      }: each reaches the image steps and could replace their shell start-up, docker or daemon`,
+    );
+  }
+  const steps = stepsOf(job);
+  if (steps.some((s) => /GITHUB_(?:ENV|PATH)/.test(codeOf(s)))) {
+    problems.push(
+      `${tag} no step in job ${jobId} may write GITHUB_ENV or GITHUB_PATH: either could change IMAGE, IMAGE_CHANGED or the docker on the PATH for ${hides}`,
+    );
+  }
+  if (!isObject(job.env) || typeof job.env.IMAGE !== "string") {
+    problems.push(
+      `${tag} job ${jobId} must set env.IMAGE to the tag its docker build step builds`,
+    );
+  }
+  if (
+    !isObject(job.env) || job.env.IMAGE_CHANGED !== IMAGE_CHANGED_EXPRESSION
+  ) {
+    problems.push(
+      `${tag} job ${jobId} must set env.IMAGE_CHANGED to exactly \${{ needs.changes.outputs.image }}: a constant would skip the build and ${hides}`,
+    );
+  }
+  return problems;
+}
+
+/**
+ * The step-level image-gate rules shared by every step that counts towards
+ * building or running the image (the agent-run step, and the arm64 build and
+ * verify steps): no `continue-on-error`; an `if:` that is absent or exactly
+ * {@link IMAGE_GATE_IF}; no `env:`, since `IMAGE`, `BASH_ENV` or `DOCKER_HOST`
+ * there would change what runs; and an effective shell (step, job or workflow
+ * `defaults.run.shell`) that runs the body. `label` names the step in the
+ * findings. An empty list means the step runs, under bash, whenever the image
+ * changed.
+ */
+export function imageGatedStepProblems(
+  workflow: Record<string, unknown>,
+  tag: string,
+  job: Record<string, unknown>,
+  step: unknown,
+  label: string,
+): string[] {
+  if (!isObject(step)) return [`${tag} ${label} is not a mapping`];
+  const problems: string[] = [];
+  if (setsSoftContinueOnError(step)) {
+    problems.push(
+      `${tag} ${label} must not set continue-on-error: a failed run must fail the check`,
+    );
+  }
+  if (step.if !== undefined && step.if !== IMAGE_GATE_IF) {
+    problems.push(
+      `${tag} ${label}'s if: must be absent or exactly ${IMAGE_GATE_IF}, the job's image gate; got ${
+        JSON.stringify(step.if)
+      }`,
+    );
+  }
+  if (step.env !== undefined) {
+    problems.push(
+      `${tag} ${label} must not set env: IMAGE, BASH_ENV or DOCKER_HOST there would change what runs`,
+    );
+  }
+  const shell = effectiveShell(workflow, job, step);
+  if (!shell.runsBody) {
+    problems.push(
+      `${tag} ${label}'s shell (step, job or workflow defaults.run.shell) must be bash or sh that runs the body; got ${
+        JSON.stringify(shell.value)
+      }`,
+    );
+  }
+  return problems;
+}
+
 /**
  * Check a parsed container-build.yml: job `container` has a step that runs the
  * AWS Emulator reference command as `agent` in a fresh container, with its
@@ -1135,81 +1267,22 @@ export function checkContainerBuildRunsAwsEmulator(
       `${tag} no step in job container runs the AWS Emulator reference command as agent (docker run --rm --user agent, exactly one read-only infra/cloudformation volume at D, --entrypoint D/test-aws-emulator.sh, image \${IMAGE}) with its exit status intact`,
     ];
   }
-  const problems: string[] = imageGateProblems(
+  const problems: string[] = imageGatedJobProblems(
     workflow,
     tag,
-    jobEntries(workflow),
+    "container",
     job,
+    "the agent run",
   );
-  if (
-    job["continue-on-error"] !== undefined &&
-    job["continue-on-error"] !== false
-  ) {
-    problems.push(
-      `${tag} job container must not set continue-on-error: a soft-failing job hides the agent run`,
-    );
-  }
-  if (job.if !== undefined) {
-    problems.push(
-      `${tag} job container must not have an if:: a skipped job hides the agent run`,
-    );
-  }
-  const coe = step["continue-on-error"];
-  if (coe !== undefined && coe !== false) {
-    problems.push(
-      `${tag} the agent-run step must not set continue-on-error: a failed run must fail the check`,
-    );
-  }
-  if (step.if !== undefined && step.if !== "env.IMAGE_CHANGED == 'true'") {
-    problems.push(
-      `${tag} the agent-run step's if: must be absent or exactly env.IMAGE_CHANGED == 'true', the job's image gate; got ${
-        JSON.stringify(step.if)
-      }`,
-    );
-  }
+  problems.push(
+    ...imageGatedStepProblems(workflow, tag, job, step, "the agent-run step"),
+  );
   const steps = stepsOf(job);
   const stepIndex = steps.indexOf(step);
-  if (step.env !== undefined) {
-    problems.push(
-      `${tag} the agent-run step must not set env: IMAGE, BASH_ENV or DOCKER_HOST there would change what runs`,
-    );
-  }
-  // Workflow env is rejected categorically by imageGateProblems because it
-  // also reaches the changes filter. Check only the container job here so one
-  // unsafe workflow variable produces one actionable finding.
-  const inherited = isObject(job.env)
-    ? Object.keys(job.env).filter((key) => INHERITED_ENV_REFUSED.includes(key))
-    : [];
-  if (inherited.length > 0) {
-    problems.push(
-      `${tag} job container env must not set ${
-        inherited.join(", ")
-      }: each reaches the agent-run step and could replace its shell start-up, docker or daemon`,
-    );
-  }
-  const envWriter = steps.find((s) => /GITHUB_(?:ENV|PATH)/.test(codeOf(s)));
-  if (envWriter !== undefined) {
-    problems.push(
-      `${tag} no step in job container may write GITHUB_ENV or GITHUB_PATH: either could change IMAGE, IMAGE_CHANGED or the docker on the PATH for the agent run`,
-    );
-  }
   const jobEnv = job.env;
   const jobTag = isObject(jobEnv) && typeof jobEnv.IMAGE === "string"
     ? jobEnv.IMAGE
     : "";
-  if (jobTag === "") {
-    problems.push(
-      `${tag} job container must set env.IMAGE to the tag its docker build step builds`,
-    );
-  }
-  if (
-    !isObject(jobEnv) ||
-    jobEnv.IMAGE_CHANGED !== "${{ needs.changes.outputs.image }}"
-  ) {
-    problems.push(
-      `${tag} job container must set env.IMAGE_CHANGED to exactly \${{ needs.changes.outputs.image }}: a constant would skip the build and the agent run`,
-    );
-  }
   const buildIndex = steps.findIndex((s, k) =>
     k < stepIndex && !stepOverridesImage(s) &&
     segmentsOf(s).some(segmentBuildsImage)
@@ -1225,14 +1298,6 @@ export function checkContainerBuildRunsAwsEmulator(
   ) {
     problems.push(
       `${tag} a step between the docker build and the agent run builds, tags, pulls, loads, imports or commits an image, so \${IMAGE} may no longer be the image just built`,
-    );
-  }
-  const shell = effectiveShell(workflow, job, step);
-  if (!shell.runsBody) {
-    problems.push(
-      `${tag} the agent-run step's shell (step, job or workflow defaults.run.shell) must be bash or sh that runs the body; got ${
-        JSON.stringify(shell.value)
-      }`,
     );
   }
   if (hasNonPlainCheckout(job)) {
