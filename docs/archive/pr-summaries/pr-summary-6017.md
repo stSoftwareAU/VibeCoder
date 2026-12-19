@@ -215,4 +215,8 @@ checksum.
   reported 0 issues on `docs/CONTAINER.md`.
 - The CI install step itself was not run here, because this host has no GitHub
   runner. The `integration-tests` job on this PR's head is its first execution.
-- The full quality gate result is recorded below once it has run on the head.
+- `./quality.sh < /dev/null` on head `bf28dbcc` reported "Result: PASSED (with
+  skipped checks)", with every stage passing except two that were skipped:
+  config integration (no `.config.json` on this host) and checkov (not
+  installed). The first attempt hit the 900-second cap I set while the
+  uncached Deno suite was running, so I re-ran it with a 2,400-second cap.
