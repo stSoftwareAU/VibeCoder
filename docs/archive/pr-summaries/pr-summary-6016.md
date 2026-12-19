@@ -18,16 +18,21 @@ the gaps the #6028 review left open:
   pin below a recorded fixed version on the same major line. A missing or
   non-strict publish time, a missing `advisories` key or a malformed advisory
   fails closed.
-- **The Gemini CLI provider is smoke-tested on arm64.** The `container-arm64`
-  job installs Gemini with its real fragment (`container/providers/gemini.sh`,
+- **A CI step smoke-tests the Gemini CLI provider on arm64.** That step has not
+  run yet; its first run is this PR's CI. The `container-arm64` job now installs
+  Gemini with its real fragment (`container/providers/gemini.sh`,
   checksum-verified) in a throwaway container from the built image, on the
   image's own Node, with no credentials. It fails unless `gemini --version`
   contains the pin. The `arm64-ci-build` rule (`findArm64BuildViolations` in
   `worker/deno/lib/container_manifest.ts`) now requires that step, read as a
   fixed shape like the node and npm checks.
 
-This head has not run in CI yet, so there is no rebuilt-image evidence for it.
-Publishing waits for #6022. Part of #6016.
+Both architectures' rebuilt 24.24.0 images (the arm64 image id and the amd64
+manifest digests), `node --version` and the markdown-lint runtime are recorded
+below. They come from the CI run of #6028, whose tree is this branch's base. The
+fragment the new Gemini step runs was also run by hand on an arm64 host with
+Node v24.24.0 and no credentials. This head's own CI has not run yet. Publishing
+waits for #6022. Part of #6016.
 
 ## Spec
 
@@ -88,8 +93,14 @@ Publishing waits for #6022. Part of #6016.
   `You've reached your Fable limit` (HTTP 429). Both reviews ran as
   general-purpose Opus sub-agents with the same brief and only the diff (plus
   the issue body or `CODING-STANDARDS.md`).
-- This sandbox has no Docker and no arm64 runner, so the new Gemini step has not
-  run. Its first run is this PR's CI.
+- This sandbox is an arm64 host (`uname -m` = `aarch64`) with Node v24.24.0 but
+  no Docker, so the new workflow step itself has not run. Its first run is this
+  PR's CI. The fragment that step runs was run here by hand (see Evidence).
+- `git diff e0b095f8 b2034656` is empty: #6028's CI-tested head and its merge,
+  this branch's base, have the same tree. Against that base, this branch changes
+  only one image input, `container/tools.json`. The `node` entry gains
+  `publishedAt` and `advisories`; no version or checksum changes. So this head's
+  image digests will differ from #6028's, but its Node binary will not.
 
 ## Evidence
 
@@ -106,6 +117,34 @@ with `deno test --no-check -A --filter`:
 - With the base files, both failed (`FAILED | 0 passed | 1 failed`). Base has no
   `findNodeReleaseAgeGaps`, and its arm64 job has no Gemini step.
 - At this head, both pass (`ok | 1 passed | 0 failed`).
+
+**Rebuilt images on both architectures.** These lines come from #6028's CI run
+[50470247504](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50470247504)
+(head `e0b095f8`; every job that ran passed, and two conditional jobs were
+skipped). I read the job logs with
+`gh api repos/stSoftwareAU/VibeCoder/actions/jobs/<id>/logs`.
+
+| Job                               | Record                                                                                                                                                                                                                                                                                                                  |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `container-arm64` (155729596418)  | image id `sha256:f6abb00ad120616b9fdb7196f611178395145c41ed79724ffcefaf87f9ef88a2`; `arm64 node --version -> v24.24.0 (pinned 24.24.0)`; `arm64 npm --version -> 12.2.1`                                                                                                                                                |
+| `container-arm64` build steps     | `[claude] Installed 2.1.322`; `markdownlint-cli2 v0.24.1`; `graft native modules ok: tree-sitter …`; `headless Chromium launched from /usr/local/bin/chromium` (synthetic `<h1>baked</h1>` page)                                                                                                                        |
+| `container` (amd64, 155729596503) | manifest `sha256:0267d779c687edecb605bd57810e87fa0a810dfb71d05a81481c7675c2d98c53`, manifest list `sha256:daa8d1ecd8ed21c50349c8a1e2b6aa0b6a85504cd881624bb6c8b0ec9dd38c46`; `node: node --version -> v24.24.0`; `npm: 12.2.1`; `markdownlint-cli2 v0.24.1`; `graft: 0.25.0`; `claude: claude -> 2.1.322 (Claude Code)` |
+| `markdown-lint` (155729448084)    | `Resolved .node-version as 24.24.0`; `node: v24.24.0`; `markdownlint-cli2 v0.24.1 (markdownlint v0.42.1)`                                                                                                                                                                                                               |
+
+**The Gemini fragment run by hand on arm64 with no credentials.** The host is
+`aarch64` with Node `v24.24.0` (`process.arch` `arm64`). I ran
+`container/providers/gemini.sh` with only `INSTALL_DIR` and the launcher path
+moved from `/usr/local` to a temp directory; the `sed` diff touches lines 39,
+101, 106 and 109 only. It ran under `env -i`, with only `PATH`, an empty `HOME`,
+the egress proxy and `AGENT_PROVIDER_MANIFEST=container/tools.json`:
+
+- `[gemini] Installing gemini 0.68.0 for arm64`, then `gemini-cli.tgz: OK` (the
+  checksum from `container/tools.json`), then
+  `[gemini] Installed gemini 0.68.0`. The fragment exited 0.
+- `gemini --version` gave `0.68.0`, which contains the pin.
+- A synthetic prompt, `gemini -p "synthetic smoke input"`, exited 41 with
+  `Please set an Auth method … GEMINI_API_KEY, GOOGLE_GENAI_USE_VERTEXAI, GOOGLE_GENAI_USE_GCA`.
+  With no credentials, it fails cleanly at the auth check and does not crash.
 
 ```mermaid
 flowchart LR
@@ -141,7 +180,7 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **partial** — Automated manifest/Containerfile/.node-version consistency and
+- **met** — Automated manifest/Containerfile/.node-version consistency and
   checksum validation tests pass; exercise mismatch failure and the
   advisory-aware release-age policy. Both architectures build/verify through
   normal CI; record image digest and `node --version` from rebuilt images
@@ -149,15 +188,20 @@ flowchart LR
   provider/tool smoke tests with synthetic inputs, no live credentials. —
   evidence:
   `worker/deno/tests/node_release_age_advisory_6016_test.ts::node-release-age - a young routine bump with no advisory waits for the window, and clears at 24 hours`,
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::findContainerfileViolations - reports a Node version or checksum ARG that drifts from the manifest`,
   `worker/deno/tests/container_arm64_build_6016_test.ts::findArm64BuildViolations - the committed workflow smoke-tests the Gemini CLI provider`,
-  `.github/workflows/container-build.yml` (the Gemini step in `container-arm64`)
-  — reviewer: partial — reason: CI not yet verified for this head, so there is
-  no rebuilt-image digest, `node --version` or Gemini smoke result from it. The
-  new smoke test checks only `gemini --version`, and Playwright,
-  markdownlint-cli2 and Graft are smoke-tested on amd64 only. The reviewer rated
-  the consistency/checksum and advisory-policy clauses met, and the
-  markdown-lint runtime not demonstrable from this diff. #6027's CI already
-  showed it as `node: v24.24.0`.
+  #6028 CI run 50470247504: arm64 image id `sha256:f6abb00a…88a2` and amd64
+  manifest `sha256:0267d779…8c53`, both `node --version -> v24.24.0`;
+  markdown-lint `node: v24.24.0`; build-time smoke of claude, markdownlint-cli2,
+  Graft and headless Chromium on a synthetic page on both architectures. Also
+  the Gemini fragment run by hand on arm64 Node v24.24.0 with no credentials:
+  checksum `OK`, `0.68.0`, and a synthetic prompt exits 41 at the auth check
+  (all under Evidence) — reviewer: met. The reviewer re-ran the tests and the
+  Gemini fragment and checked the CI lines against freshly fetched job logs.
+  #6028's tree equals this branch's base, and this head leaves the Node version
+  and checksums unchanged. The new arm64 Gemini CI step has not run yet. It runs
+  in this PR's CI, which merging requires; the reviewer judged that this leaves
+  no gap in the criterion.
 - **unrequested** — `ARM64_TOOLS` in `container_manifest.ts` becomes a per-tool
   table (pin line, probe line, exact or contains comparison) — reviewer:
   unrequested — reason: generalises the existing reader so the Gemini check
@@ -256,5 +300,13 @@ flowchart LR
 - **Full gate:** `./quality.sh < /dev/null` at the head's code (`355fe76e`)
   exited 0 with `Result: PASSED (with skipped checks)`. Config integration and
   checkov are skipped by default.
-- **Not run here:** the Gemini CI step itself (no Docker or arm64 runner in this
-  sandbox). Its first run is this PR's CI.
+- **Re-run for the acceptance-criteria retry:** `deno test --no-check -A` over
+  `node_release_age_advisory_6016_test.ts`,
+  `container_arm64_build_6016_test.ts`, `supply_chain_gate_test.ts`,
+  `node_runtime_24_pin_6016_test.ts` and `container_manifest_test.ts` gave
+  `ok | 272 passed | 0 failed`. `supply-chain-gate` again reported
+  `no findings`.
+- **Run by hand on arm64:** the Gemini fragment on Node v24.24.0 with no
+  credentials (see Evidence).
+- **Not run here:** the Gemini CI step itself, because this sandbox has no
+  Docker. Its first run is this PR's CI.
