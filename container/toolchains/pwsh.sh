@@ -2,8 +2,9 @@
 # PowerShell 7 toolchain installation fragment (Issue #1596, parent #1574).
 #
 # This repository ships .ps1 launchers (run.ps1, setup.ps1, loop.ps1) whose
-# suites .github/workflows/validate-scripts.yml refuses to skip: without pwsh
-# that job fails loud. The local gate excludes those suites (Issue #971), so
+# suites .github/workflows/validate-scripts.yml refuses to skip: its
+# integration-tests job installs PowerShell through this same fragment
+# (Issue #6017). The local gate excludes those suites (Issue #971), so
 # pwsh is the one user-directed exception to "the gate runs it".
 #
 # Pins live in container/tools.json, read here with jq rather than restated.
