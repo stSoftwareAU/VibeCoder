@@ -13,10 +13,6 @@ import {
 import { compareSemver, parseSemver } from "../lib/osv_advisory_scan.ts";
 import { findNodeVersionDrift } from "../lib/supply_chain_gate.ts";
 import {
-  CONTAINER_IMAGE_INPUTS,
-  resolveContainerImageReference,
-} from "../lib/container_image_hash.ts";
-import {
   clearsMinimumAge,
   DEFAULT_TOOL_QUARANTINE_HOURS,
 } from "../lib/tool_release_age.ts";
@@ -69,8 +65,9 @@ async function readCommitted() {
 }
 
 Deno.test("Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor", async () => {
-  // Agreement between the three is checked by workflow_hardening_test.ts
-  // (Issue #4403) and findContainerfileViolations; this checks only the floor.
+  // Agreement between the three is checked by the supply-chain gate's
+  // node-version-drift rule, findContainerfileViolations and
+  // workflow_hardening_test.ts (Issue #4403); this checks only the floor.
   const c = await readCommitted();
   const floor = parseSemver(SECURITY_FLOOR);
   assert(floor, `security floor "${SECURITY_FLOOR}" must parse`);
@@ -143,6 +140,8 @@ Deno.test("findNodeVersionDrift - reports a .node-version that drifts from the m
   const drift = findNodeVersionDrift("24.22.1\n", c.manifestText);
   assertEquals(drift.map((f) => f.rule), ["node-version-drift"]);
   assertEquals(drift[0]!.file, ".node-version");
+  const unreadable = findNodeVersionDrift(c.nodeVersionFile, "{");
+  assertEquals(unreadable.map((f) => f.file), ["container/tools.json"]);
 });
 
 Deno.test("Node pin - the adopted release cleared the 24-hour release-age window", async () => {
@@ -167,39 +166,4 @@ Deno.test("Node pin - the adopted release cleared the 24-hour release-age window
     ),
     false,
   );
-});
-
-Deno.test("Node pin - the old 24.22.1 definition cannot reuse the committed image tag", async () => {
-  // A stale vibe-coder:<hash> tag built on 24.22.1 must not satisfy the
-  // committed definition, so the image is rebuilt rather than reused.
-  const c = await readCommitted();
-  const root = await Deno.makeTempDir({ prefix: "node-pin-6016-" });
-  try {
-    for (const input of CONTAINER_IMAGE_INPUTS) {
-      const target = `${root}/${input}`;
-      await Deno.mkdir(target.slice(0, target.lastIndexOf("/")), {
-        recursive: true,
-      });
-      await Deno.copyFile(new URL(input, REPO_ROOT), target);
-    }
-    const committed = await resolveContainerImageReference(root);
-    assertEquals(
-      committed,
-      await resolveContainerImageReference(new URL(".", REPO_ROOT).pathname),
-    );
-
-    for (const input of ["container/Containerfile", "container/tools.json"]) {
-      const text = await Deno.readTextFile(`${root}/${input}`);
-      const stale = text.replaceAll(`"${c.version}"`, `"24.22.1"`);
-      assert(stale !== text, `${input} does not name ${c.version}`);
-      await Deno.writeTextFile(`${root}/${input}`, stale);
-    }
-    const old = await resolveContainerImageReference(root);
-    assert(
-      old !== committed,
-      `24.22.1 and ${c.version} both resolve to ${committed}`,
-    );
-  } finally {
-    await Deno.remove(root, { recursive: true });
-  }
 });

@@ -8,8 +8,10 @@ Containerfile `NODE_VERSION` / `NODE_SHA256_*` build arguments and
 `.node-version` move together. The AMD64 and ARM64 digests are copied from the
 release's PGP-signed SHASUMS256, and the build's `sha256sum -c` check is
 unchanged. A new test holds all three pins at or above the 24.24.0 floor on the
-24 line and checks the digests against the signed values. The rebuilt-image and
-CI evidence is not recorded yet. Part of #6016.
+24 line and checks the digests against the signed values. A new supply-chain
+gate rule, `node-version-drift`, fails when `.node-version` names a different
+release from the manifest's `node` toolchain, or when the manifest does not
+parse. The rebuilt-image and CI evidence is not recorded yet. Part of #6016.
 
 ## Spec
 
@@ -33,6 +35,15 @@ CI evidence is not recorded yet. Part of #6016.
 - No release-age exemption was used. 24.24.0 was ten days old when adopted, so
   it cleared the routine 24-hour window. The Issue #5878 advisory exemption
   (`quarantine_exemption.ts`) covers only npm and crates.io and was not needed.
+- `.node-version` gets a production validator. Before, the only check that it
+  agreed with the image was an inline equality in `workflow_hardening_test.ts`,
+  which no test can feed a mismatched input. `findNodeVersionDrift` in
+  `worker/deno/lib/supply_chain_gate.ts` is now the gate's `node-version-drift`
+  rule, and the tests drive it with a drifted value. It compares against the
+  manifest, while the #4403 test compares against the Containerfile ARG. The
+  spec reviewer called it traceable, but noted it goes beyond a test and
+  overlaps the #4403 invariant. It is a gate rule rather than a test-only helper
+  because `CODING-STANDARDS.md` forbids test-only production members.
 - `toolchain_selfcheck_test.ts` now builds its `node --version` fixture from the
   committed manifest entry, like the `uv` fixture next to it. No 24.24.0 image
   output was captured here.
@@ -74,13 +85,20 @@ Backend, container-definition and test change; no UI file is touched.
 - **Stale images:** `container/Containerfile` and `container/tools.json` are
   enumerated inputs of the image hash
   (`worker/deno/lib/container_image_hash.ts`), so the bump yields a new
-  `vibe-coder:<hash>` tag rather than reusing a cached 24.22.1 image. The
-  changed `ARG` values also invalidate the Node layer cache.
+  `vibe-coder:<hash>` tag rather than reusing a cached 24.22.1 image. This is
+  covered by the existing
+  `container_image_hash_test.ts::computeContainerImageHash - changing any enumerated input changes the hash`
+  and `::container/ - every committed container file is enumerated`. The changed
+  `ARG` values also invalidate the Node layer cache.
 - **npm stays on its own pin:** npm 12.2.1 is unchanged, and its `engines`
   (`^24.15.0`) accept 24.24.0. The cspell (`node >=22.18.0`) and npm notes in
   `tools.json` now name 24.24.0. Graft's header rebuild, the Playwright launch
   probe and the provider layer are unchanged Containerfile steps that run in the
   image build.
+- **Gate on the real tree:** `supply-chain-gate --repo ../..` reported no
+  findings at the head. With `.node-version` temporarily set to `24.22.1` it
+  reported
+  `.node-version:1: [node-version-drift] .node-version names Node "24.22.1" but container/tools.json pins 24.24.0; set both to the same release`.
 - **Regenerated inventory:** `docs/audits/dependency-inventory.md` was
   regenerated with `supply-chain-gate --write-inventory`; only the two Node rows
   changed.
@@ -116,57 +134,60 @@ flowchart LR
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
-- **met** — Automated manifest/Containerfile/.node-version consistency and
-  checksum validation tests pass — evidence:
+- **partial** — Automated manifest/Containerfile/.node-version consistency and
+  checksum validation tests pass; exercise mismatch failure and the
+  advisory-aware release-age policy. Both architectures build/verify through
+  normal CI; record image digest and `node --version` from rebuilt images
+  (>=24.24.0). Verify new VibeCoder markdown-lint CI runtime and run relevant
+  provider/tool smoke tests with synthetic inputs, no live credentials —
+  evidence:
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`,
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the release's signed SHASUMS256`,
-  `worker/deno/tests/workflow_hardening_test.ts`,
-  `worker/deno/tests/container_manifest_test.ts` — reviewer: met
-- **partial** — exercise mismatch failure and the advisory-aware release-age
-  policy — evidence:
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::findContainerfileViolations - reports a Node version or checksum ARG that drifts from the manifest`,
-  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the adopted release cleared the 24-hour release-age window`
-  — reviewer: partial — reason: the version and checksum mismatch is exercised
-  through the production validator. Still left: the `.node-version` mismatch is
-  guarded only by the existing inline equality test, with no validator function
-  to drive with a bad input, and the advisory exemption is not exercised because
-  it covers only npm and crates.io and 24.24.0 cleared the routine window.
-- **missing** — Both architectures build/verify through normal CI; record image
-  digest and `node --version` from rebuilt images (>=24.24.0) — reviewer:
-  missing — reason: external: this run's egress proxy refuses nodejs.org
-  (CONNECT 403), so no image could be built here. The PR's Container Build job
-  (`quality.yml` → `container-build.yml`, amd64) must build the image and record
-  its digest and `node --version`, and an arm64 host must run
-  `podman build -f container/Containerfile container/` and record the same;
-  post-release checks are tracked in #6022.
-- **missing** — Verify new VibeCoder markdown-lint CI runtime — reviewer:
-  missing — reason: CI not yet verified — remaining: merge-verification-only
-- **missing** — run relevant provider/tool smoke tests with synthetic inputs, no
-  live credentials — reviewer: missing — reason: CI not yet verified —
-  remaining: merge-verification-only. The image build's own probes (the
-  `node --version`, graft native-module and headless-Chromium launch steps in
-  `container/Containerfile`) and the quality gate inside the image run in the
-  PR's Container Build job.
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::findNodeVersionDrift - reports a .node-version that drifts from the manifest's Node`,
+  `worker/deno/tests/supply_chain_gate_test.ts::supply-chain-gate: a .node-version that differs from the manifest's node toolchain fails with node-version-drift (Issue #6016)`,
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the adopted release cleared the 24-hour release-age window`,
+  `worker/deno/tests/workflow_hardening_test.ts::.deno-version / .node-version - agree with the container image's pins (Issue #4403)`
+  — reviewer: partial — reason: done here: the consistency and checksum tests
+  pass, and mismatch failure is exercised for the Containerfile ARGs and
+  `.node-version`. Still outstanding:
+  - The release-age test covers only the routine 24-hour window. The advisory
+    exemption is not exercised for Node; it covers only npm and crates.io.
+  - No image was built (no container runtime here, and nodejs.org is refused
+    with CONNECT 403). So no image digest or `node --version` is recorded.
+  - Normal CI has no arm64 builder; `container-build.yml` runs only on
+    `ubuntu-latest`.
+  - The markdown-lint CI run on 24.24.0 and the provider/tool smoke tests
+    (Gemini, Playwright, markdownlint-cli2, Graft) wait for the PR's CI.
+- **missing** — Verify npm remains governed by its own pin and is compatible;
+  preserve Graft's header installation and provider CLI/toolchain compatibility
+  (Gemini, Playwright, markdownlint-cli2). Rebuild and publish through the
+  standard container release pipeline, ensuring neither cached old layers nor
+  stale image tags silently preserve the vulnerable runtime — evidence:
+  `worker/deno/tests/container_image_hash_test.ts::computeContainerImageHash - changing any enumerated input changes the hash`
+  — reviewer: missing (partly guarded) — reason:
+  - Stale tags: the reviewer counted a Node-specific stale-tag test. The
+    standards review then found it duplicated the generic test above, so it was
+    removed. That generic test is what now guards stale tags.
+  - Still outstanding: no rebuild or publish has happened (after merge, #6022).
+  - Layer-cache invalidation follows from the changed `ARG` values but is not
+    tested.
+  - npm compatibility rests on the `engines` notes, and Graft/provider
+    compatibility is only proven by a CI image build.
 - **met** — Stay on Node 24 LTS and update to >=24.24.0 (newest appropriate
   patched 24.x version under the existing release-age policy), keeping the
   manifest, Containerfile ARG and .node-version synchronised — evidence:
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`
-  — reviewer: partial — reason: the reviewer had only the diff and could not see
-  that 24.24.0 is the newest 24.x. The `nodejs/node` releases API (v24.24.0 on
-  2026-12-09 is the latest 24.x) is recorded under Spec, and the review-fix
-  commit replaced the test-local helper it flagged with the existing validators.
+  — reviewer: met
 - **met** — Obtain the real official AMD64 and ARM64 release archive checksums
   from upstream authenticated release metadata; validate both, and retain the
   checksum verification during build — evidence:
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the release's signed SHASUMS256`,
-  `container/Containerfile` `sha256sum -c` — reviewer: met
-- **partial** — Rebuild and publish through the standard container release
-  pipeline, ensuring neither cached old layers nor stale image tags silently
-  preserve the vulnerable runtime — evidence:
-  `worker/deno/lib/container_image_hash.ts` (unchanged; hashes both changed
-  files) — reviewer: partial — reason: the new image tag and layer-cache
-  invalidation follow from the changed inputs, but the rebuild and publish
-  happen in the release pipeline after merge (#6022).
+  `container/Containerfile` `sha256sum -c` — reviewer: met (per the PR's record;
+  the reviewer could not re-fetch nodejs.org)
+- **met** — Record the advisory and affected/fixed versions (owner
+  clarification) — evidence: the `node` notes in `container/tools.json` —
+  reviewer: met
 - **met** — Keep the generated/floating CI workflow rollout separate from this
   exact runtime pin fix — evidence: the diff touches nothing under
   `.github/workflows/` or `workflow_definitions.ts` — reviewer: met
@@ -185,30 +206,50 @@ flowchart LR
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
+- **violation** — fail loud: an unparseable `container/tools.json` made
+  `findNodeVersionDrift` return no finding — evidence:
+  `worker/deno/lib/supply_chain_gate.ts` (`findNodeVersionDrift`) — reason:
+  fixed in this diff (a parse failure is now a `node-version-drift` finding on
+  `container/tools.json`, tested in `node_runtime_24_pin_6016_test.ts`)
+- **violation** — twinned rule: the `.node-version` agreement is now owned by
+  `node-version-drift`, but the 6016 test comment named only the older checks,
+  and the `workflow_hardening_test.ts` equality assertion remains — evidence:
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts:69`,
+  `worker/deno/tests/workflow_hardening_test.ts:99` — reason: comment fixed in
+  this diff; the #4403 assertion is left as is. It compares against the
+  Containerfile ARG, not the manifest, and removing an existing test was out of
+  scope.
+- **violation** — redundant test: the Node-specific stale-tag test proved only
+  what `container_image_hash_test.ts` already proves — evidence:
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts` (removed test) — reason:
+  fixed in this diff (test removed)
+- **violation** — the new gate test re-implemented `makeCleanTreeWithInventory`
+  — evidence: `worker/deno/tests/supply_chain_gate_test.ts:185` — reason: fixed
+  in this diff (the helper takes an optional tree and the test uses it)
 - **violation** — a test exercising only a test-local helper
   (`nodePinDisagreements`) — evidence:
   `worker/deno/tests/node_runtime_24_pin_6016_test.ts:131` — reason: fixed in
-  this diff (helper and test removed; agreement stays with the existing
-  validators)
-- **violation** — re-implemented existing in-repo checks instead of calling them
-  — evidence: `worker/deno/tests/node_runtime_24_pin_6016_test.ts:50` — reason:
-  fixed in this diff
-- **violation** — hand-written copies of `parseSemver` / `compareSemver` —
-  evidence: `worker/deno/tests/node_runtime_24_pin_6016_test.ts:35` — reason:
-  fixed in this diff (imported from `worker/deno/lib/osv_advisory_scan.ts`)
-- **clean** — version and digest agreement across `.node-version`, the
-  Containerfile ARGs, `tools.json` and the inventory; docs sweep (remaining
-  24.22.1 / 24.19.0 mentions are history notes); Australian English;
-  `@std/assert` only and no test-only production members; no source-text grep
-  tests; the new pin tests fail on the base pin; the edited
-  `toolchain_selfcheck_test.ts` fixture still guards the `v`-prefixed
-  version-token rule; commit safety; exact-version plus SHA-256 verification
-  retained. The review-enforced rules checked were dummy/"how" tests and "an
-  in-repo helper … copied or re-implemented".
+  this diff (an earlier review)
+- **violation** — re-implemented existing in-repo checks and hand-written copies
+  of `parseSemver` / `compareSemver` — evidence:
+  `worker/deno/tests/node_runtime_24_pin_6016_test.ts:35` — reason: fixed in
+  this diff (an earlier review)
+- **clean** — the reviewer checked these and found them compliant:
+  - Australian English in every added line.
+  - Docs in sync: the gate header comment, the `GateRule` union and the
+    `docs/SUPPLY-CHAIN-GATE.md` table all list `node-version-drift`.
+  - Naming follows the module's `find*` convention.
+  - No test-only production members: `findNodeVersionDrift` is used by
+    `runSupplyChainGate`.
+  - No source-text grep tests and no dummy assertions; the drift tests have
+    passing and failing cases.
+  - The gate wiring is covered end to end.
+  - Commit safety and attribution lines.
+  - The lenient manifest parse matches `containerToolsSection`.
 
 ## Test Plan
 
-- Added `worker/deno/tests/node_runtime_24_pin_6016_test.ts` with four tests:
+- Added `worker/deno/tests/node_runtime_24_pin_6016_test.ts` with five tests:
   - **`Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`:**
     each of the three committed values parses, is on the 24 line and is at least
     24.24.0.
@@ -220,23 +261,47 @@ flowchart LR
   - **`Node pin - the adopted release cleared the 24-hour release-age window`:**
     the release clears the window at adoption (positive case) but not 23 hours
     after publication (negative case).
+  - **`findNodeVersionDrift - reports a .node-version that drifts from the manifest's Node`:**
+    the committed `.node-version` gives no finding (allowed control). `24.22.1`
+    gives one `node-version-drift` finding on `.node-version`. A manifest that
+    does not parse gives one finding on `container/tools.json`.
+- Added to `worker/deno/tests/supply_chain_gate_test.ts`:
+  **`supply-chain-gate: a .node-version that differs from the manifest's node toolchain fails with node-version-drift (Issue #6016)`**.
+  It runs the whole gate on fixture trees (built with the shared
+  `makeCleanTreeWithInventory`) that have a `node` toolchain at 24.24.0. With
+  `.node-version` at 24.19.0 the only finding is `node-version-drift`; with
+  24.24.0 there are no findings.
+- **Red with the rule disabled:** with `findNodeVersionDrift` forced to return
+  no findings, both drift tests failed (63 passed, 2 failed). Restored, all
+  passed. This was checked before the parse-failure case was added.
 - **Red on base:** with `container/tools.json`, `container/Containerfile` and
-  `.node-version` restored from `origin/main`, all four tests failed. The floor,
-  checksum and release-age tests failed on 24.22.1. The drift test also failed,
-  because its stale-value substitution is a no-op at 24.22.1. At the head all
-  four pass.
+  `.node-version` restored from `origin/main`, the first four tests failed. The
+  floor, checksum and release-age tests failed on 24.22.1. The drift test also
+  failed, because its stale-value substitution is a no-op at 24.22.1. At the
+  head all five pass.
 - **Edited existing test:** `worker/deno/tests/toolchain_selfcheck_test.ts` now
   builds its `node` fixture from the committed manifest entry. Its behaviour
   assertions are unchanged, and it still exercises the `v`-prefixed
   version-token rule. It no longer fails on a bump without a fixture edit; that
   check only ever detected a change, and the image build's own `node --version`
   probe stays the check on real output.
-- **Targeted runs on the final head:** the new test file plus
+- **Targeted runs at the final head:** the five tests in
+  `node_runtime_24_pin_6016_test.ts`, plus `supply_chain_gate_test.ts`,
+  `workflow_hardening_test.ts`, `container_manifest_test.ts` and
+  `toolchain_selfcheck_test.ts`, all passed. `deno fmt`, `deno lint` and
+  `deno check` were clean on the touched files.
+- **Left as is:** the `.node-version` equality assertion in
+  `workflow_hardening_test.ts` (Issue #4403). The standards reviewer flagged it
+  as a second copy of the rule that `node-version-drift` now owns. It checks
+  against the Containerfile ARG rather than the manifest, and removing an
+  existing test was out of scope for this pass.
+- **Targeted runs before this pass:** the new test file plus
   `container_manifest_test.ts`, `workflow_hardening_test.ts`,
   `toolchain_selfcheck_test.ts` and `supply_chain_gate_test.ts` all passed.
   `deno fmt --check`, `deno lint` and `deno check` were clean on the touched
   tests. `semgrep --config p/default` reported 0 findings on the new test.
-- **Full gate:** `./quality.sh < /dev/null` at `397667899e` gave
+- **Full gate:** not re-run on this pass's commits; the worker re-runs it.
+  `./quality.sh < /dev/null` at `397667899e` gave
   `Result: PASSED (with skipped checks)`. Config integration and checkov were
   skipped, as by default: checkov is not on PATH and CI runs it.
   - The first run at `ab5bb8e010` failed on semgrep `detect-non-literal-regexp`
@@ -255,5 +320,9 @@ flowchart LR
   was recorded; this is external, as above. The arm64 build has no CI builder.
 - The advisory-exemption path was not exercised, because it covers only npm and
   crates.io and no exemption was needed.
+- No rebuild or publish through the release pipeline. Layer-cache invalidation
+  is not tested; only the stale-tag case is, by the existing hash tests. Graft
+  and provider compatibility, and the markdown-lint and smoke-test runs, wait
+  for the PR's CI and #6022.
 - The CVE identifiers were taken from the `nodejs/node` v24.24.0 release notes
   and not cross-checked against a CVE database.

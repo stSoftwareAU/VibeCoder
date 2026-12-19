@@ -1286,7 +1286,7 @@ export function checkInventoryCurrent(
  * `.node-version` must name the release the container's `node` toolchain pins
  * (Issue #6016), so CI never lints on an older Node than the image ships. A
  * tree with no `.node-version`, no manifest, or no `node` toolchain has
- * nothing to compare; an unparseable manifest is `inventory-stale`'s concern.
+ * nothing to compare. A manifest that does not parse is a finding, not a pass.
  */
 export function findNodeVersionDrift(
   nodeVersionFile: string | null,
@@ -1296,8 +1296,14 @@ export function findNodeVersionDrift(
   let parsed: unknown;
   try {
     parsed = JSON.parse(manifestText);
-  } catch {
-    return [];
+  } catch (error) {
+    return [{
+      rule: "node-version-drift",
+      file: "container/tools.json",
+      line: 1,
+      message: `container/tools.json did not parse, so .node-version cannot ` +
+        `be compared with its node toolchain: ${(error as Error).message}`,
+    }];
   }
   const toolchains = isRecord(parsed) ? parsed["toolchains"] : undefined;
   if (!Array.isArray(toolchains)) return [];
