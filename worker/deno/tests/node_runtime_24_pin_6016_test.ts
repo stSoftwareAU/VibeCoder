@@ -166,8 +166,8 @@ const RECORDED_NPM_RELEASES: Record<
   string,
   { sha256: string; enginesNode: string }
 > = {
-  "12.2.1": {
-    sha256: "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67",
+  "12.2.3": {
+    sha256: "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897",
     enginesNode: "^22.22.2 || ^24.15.0 || >=26.0.0",
   },
 };
