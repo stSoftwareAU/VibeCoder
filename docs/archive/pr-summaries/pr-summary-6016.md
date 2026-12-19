@@ -155,8 +155,8 @@ flowchart LR
   comparison — reviewer: partial — reason: done: npm keeps its own pin in both
   images, and Graft, Playwright and markdownlint-cli2 pass in the amd64 image.
   Still outstanding:
-  - Gemini is not in `installedProviders`, so no default image carries it and CI
-    never runs it.
+  - Gemini is not in `installedProviders`, so the default image does not carry
+    it and `container-build.yml` never installs or runs it.
   - external: publishing runs through the release pipeline after merge;
     #6022 verifies the deployed image.
 - **met** — Stay on Node 24 LTS and update to >=24.24.0 (newest appropriate
@@ -190,12 +190,16 @@ flowchart LR
   comparison was deleted, its `exit 1` became `true`, or the job gained
   `if: false` or `continue-on-error: true` — evidence:
   `worker/deno/lib/container_manifest.ts:1399` — reason: fixed in this diff
+  (the job is now judged per step, and each edit has a test)
 - **violation** — documented contract: the doc comment and `docs/CONTAINER.md`
   said npm was checked, but the validator had no npm rule — evidence:
   `worker/deno/lib/container_manifest.ts:1334` — reason: fixed in this diff
+  (npm gets the same three requirements as node)
 - **violation** — nothing exists only for a test to read:
   `findArm64BuildViolations` had no production caller — evidence:
   `worker/deno/lib/container_manifest.ts:1342` — reason: fixed in this diff
+  (`findArm64CiBuildGaps` in `worker/deno/lib/supply_chain_gate.ts` calls it
+  for the `arm64-ci-build` rule)
 - **clean** — the reviewer checked these and found them compliant: Australian
   English; reuse of `codeOf`, `checksWithoutShortCircuit` and
   `@std/yaml/parse` (already in the import map and lockfile); fail-closed
@@ -206,17 +210,53 @@ flowchart LR
 
 ## Test Plan
 
-- Added `worker/deno/tests/container_arm64_build_6016_test.ts`. Each test reads
-  the committed `container-build.yml` or an edited copy of it:
-  - The committed workflow gives no violation.
-  - Each of these edits gives exactly one violation: no arm64 job; the Node
-    probe commented out or short-circuited; the build short-circuited; the Node
-    comparison deleted; its `exit 1` replaced by `true`; the npm probe commented
-    out; a job-level `if: false`; job-level `continue-on-error: true`.
-  - YAML that does not parse gives a violation, not a pass.
+- Added `worker/deno/tests/container_arm64_build_6016_test.ts` (12 tests). Each
+  reads the committed `container-build.yml` or an edited copy of it, and each
+  edited copy is checked to differ from the original:
+  - The committed workflow gives no violation (allowed control).
+  - Each of these edits gives exactly one violation, matched on a distinctive
+    phrase:
+    - no arm64 job;
+    - the Node probe commented out or short-circuited with `|| true`;
+    - the build short-circuited;
+    - the Node comparison block deleted, or its `exit 1` replaced by `true`;
+    - the npm probe commented out, or the npm comparison block deleted;
+    - a job-level `if: false`;
+    - `continue-on-error: true` on the job or on a step.
+  - YAML that does not parse gives a violation that quotes the parser message,
+    not a pass.
 - Added to `worker/deno/tests/supply_chain_gate_test.ts`:
   **`supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)`**.
-  A fixture tree whose `container-build.yml` has only an `ubuntu-latest` job
-  gives only `arm64-ci-build`. The committed workflow gives no `arm64-ci-build`
-  finding (allowed control).
-- No existing test was edited.
+  It runs the whole gate on fixture trees built with `makeCleanTreeWithInventory`.
+  A `container-build.yml` with only an `ubuntu-latest` job gives only
+  `arm64-ci-build`. The committed workflow gives no `arm64-ci-build` finding
+  (allowed control).
+- **Red on base, green at head (the security-fix replay):** in a disposable
+  worktree at the head, the base versions of every changed non-test file
+  (`.github/workflows/container-build.yml`, `docs/CONTAINER.md`,
+  `docs/SUPPLY-CHAIN-GATE.md`, `worker/deno/lib/container_manifest.ts`,
+  `worker/deno/lib/supply_chain_gate.ts`) were restored. Each test was run with
+  `deno test --no-check -A --filter <name>`:
+  - `worker/deno/tests/supply_chain_gate_test.ts::supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)`:
+    `FAILED` on the base files (`AssertionError: Values are not equal`), `ok`
+    at the head.
+  - `worker/deno/tests/container_arm64_build_6016_test.ts::findArm64BuildViolations - the committed workflow builds the arm64 image and checks its Node pin`:
+    `FAILED` on the base files (the module has no `findArm64BuildViolations`
+    export), `ok` at the head.
+- **Existing tests:** none was edited. The first full gate run failed 8 tests
+  in `worker/deno/tests/issue_5110_aws_emulator_workflow_test.ts`. That file
+  edits `container-build.yml` at anchors that must occur once, and the new job
+  repeated three of them. The arm64 job's text was made distinct instead: a
+  `--tag` flag, a quoted `IMAGE_CHANGED` value and a different Deno step name.
+  That file's tests were not changed, and all of them pass.
+- **Targeted runs at the final head:** `deno task test:unit` over
+  `issue_5110_aws_emulator_workflow_test.ts`,
+  `container_arm64_build_6016_test.ts`, `supply_chain_gate_test.ts`,
+  `container_manifest_test.ts`, `workflow_hardening_test.ts`,
+  `container_build_probe_paths_test.ts` and `actions_lockfile_test.ts` gave
+  `ok | 552 passed | 0 failed`. `actionlint` on the workflow printed nothing.
+  `supply-chain-gate --repo ../..` reported `no findings`.
+- **Full gate at the final code head:** `timeout 1750 ./quality.sh < /dev/null`
+  at `46a5d3ad` exited 0 with `Result: PASSED (with skipped checks)`. Config
+  integration and checkov were skipped by default, and checkov runs in CI.
+  Deno tests took 1023.2s.
