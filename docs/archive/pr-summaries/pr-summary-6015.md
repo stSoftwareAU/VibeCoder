@@ -150,7 +150,7 @@ here and is the #6016 remediation. The test fixtures that pin Node use
 
 - **met** — Deterministic tests for affected 26.15.0 and older 26.x, patched 26.15.1+, unsupported versions, floating aliases and deliberately selected patched supported releases. Exercise actual workflow rendering and validation, not just a comparison helper; test tool-cache resolution or assert the effective runtime before inputs are processed. — evidence: `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - flags unsupported and older 26.x pins in a workflow`, `worker/deno/tests/node_runtime_pins_6015_test.ts::rendered templates pin the patched Node and assert the runtime`, `worker/deno/tests/node_runtime_pins_6015_test.ts::runtime-assert validator rejects a setup-node step without the assert`, `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - leaves compliant pins alone` — reviewer: partial — reason: the reviewer's gap (unsupported lines and older 26.x tested only through `assessNodeVersion`) was fixed after review by the workflow-validation test named first. The runtime assertion is rendered into every generated setup-node step and checked by a validator with negative cases.
 - **missing** — Affected repositories have either a merged safe workflow fix or an explicitly linked remediation PR/issue with tracked rollout; report which CI versions were observed versus inferred. Verify Node version on fresh workflow runs and keep default branches green. — reviewer: missing — reason: external: this run's `gh` writes reach only VibeCoder, so it cannot open per-repo PRs or issues. Once this PR merges and deploys, the github-actions-audit idle task's pre-filer 5h2c files one `BP-NODE-RUNTIME-…` finding in each affected repository, and fresh-run verification follows each per-repo fix. VibeCoder's own pin is tracked by open #6016. The observed-versus-inferred report is in Evidence.
-- **partial** — All tests and CI pass. No live credentials or production data required. No changes to trading policy. — evidence: targeted run of 8 files (280 passed, 0 failed) on the final head; no credentials, production data or trading code in the diff — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
+- **partial** — All tests and CI pass. No live credentials or production data required. No changes to trading policy. — evidence: full `./quality.sh` passed at `1fb59c61a1`, and a targeted run of 8 files gave 280 passed, 0 failed; no credentials, production data or trading code in the diff — reviewer: partial — reason: CI not yet verified — remaining: merge-verification-only
 - **unrequested** — the check also reports a `node-version-file`, a non-matrix `${{ }}` expression and a step with no version, at `severity:high` — reviewer: unrequested — reason: kept on purpose. The repository's gate-over-text standard requires input the check cannot read to fail closed, never to pass clean, and each of these can select an unpatched runtime.
 - **unrequested** — the hostile-input (catastrophic backtracking) cases in `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - hostile whitespace cannot cause backtracking` — reviewer: unrequested — reason: the repository's standards require one hostile case per regex that runs on untrusted text (workflow YAML from other repositories).
 
@@ -215,11 +215,9 @@ here and is the #6016 remediation. The test fixtures that pin Node use
   `tests/issue_prompt_workflow_files_test.ts`,
   `tests/workflow_definitions_test.ts` and `tests/workflow_hardening_test.ts`:
   280 passed, 0 failed. `deno task check:manifests`: 852 passed, 0 failed.
-- Full `./quality.sh` at `2111d890d4` failed only on
-  `tests/issue_prompt_workflow_files_test.ts` (the prompt bullet did not state
-  the check label verbatim; 39690 passed, 1 failed). `dae244b1ae` fixes the
-  bullet, and that file now passes (5 passed). Every other stage passed;
-  config integration and checkov were skipped by the gate itself.
+- Full `./quality.sh < /dev/null` at `1fb59c61a1` (the code is unchanged
+  since): `Result: PASSED (with skipped checks)`. The gate itself skipped
+  config integration and checkov.
 
 ## Merge verification
 
