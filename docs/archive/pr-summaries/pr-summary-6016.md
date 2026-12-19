@@ -18,8 +18,8 @@ the gaps the #6028 review left open:
   pin below a recorded fixed version on the same major line. A missing or
   non-strict publish time, a missing `advisories` key or a malformed advisory
   fails closed.
-- **A CI step smoke-tests the Gemini CLI provider on arm64.** That step has not
-  run yet; its first run is this PR's CI. The `container-arm64` job now installs
+- **A CI step smoke-tests the Gemini CLI provider on arm64.** It ran in this
+  PR's CI on head `0ed9bac3` and passed (see Evidence). The `container-arm64` job now installs
   Gemini with its real fragment (`container/providers/gemini.sh`,
   checksum-verified) in a throwaway container from the built image, on the
   image's own Node, with no credentials. It fails unless `gemini --version`
@@ -29,10 +29,11 @@ the gaps the #6028 review left open:
 
 Both architectures' rebuilt 24.24.0 images (the arm64 image id and the amd64
 manifest digests), `node --version` and the markdown-lint runtime are recorded
-below. They come from the CI run of #6028, whose tree is this branch's base. The
-fragment the new Gemini step runs was also run by hand on an arm64 host with
-Node v24.24.0 and no credentials. This head's own CI has not run yet. Publishing
-waits for #6022. Part of #6016.
+below. They come from the CI run of #6028, whose tree is this branch's base. This
+head's own arm64 job (run 50478850180, head `0ed9bac3`) also built the image,
+reported Node v24.24.0 and npm 12.2.1, and passed the new Gemini step with
+`0.68.0`. The fragment the Gemini step runs was also run by hand on an arm64
+host with Node v24.24.0 and no credentials. Publishing waits for #6022.
 
 ## Spec
 
@@ -94,8 +95,8 @@ waits for #6022. Part of #6016.
   general-purpose Opus sub-agents with the same brief and only the diff (plus
   the issue body or `CODING-STANDARDS.md`).
 - This sandbox is an arm64 host (`uname -m` = `aarch64`) with Node v24.24.0 but
-  no Docker, so the new workflow step itself has not run. Its first run is this
-  PR's CI. The fragment that step runs was run here by hand (see Evidence).
+  no Docker, so it could not run the new workflow step. That step ran in this
+  PR's CI instead (see Evidence). The fragment it runs was also run here by hand.
 - `git diff e0b095f8 b2034656` is empty: #6028's CI-tested head and its merge,
   this branch's base, have the same tree. Against that base, this branch changes
   only one image input, `container/tools.json`. The `node` entry gains
@@ -130,6 +131,21 @@ skipped). I read the job logs with
 | `container-arm64` build steps     | `[claude] Installed 2.1.322`; `markdownlint-cli2 v0.24.1`; `graft native modules ok: tree-sitter …`; `headless Chromium launched from /usr/local/bin/chromium` (synthetic `<h1>baked</h1>` page)                                                                                                                        |
 | `container` (amd64, 155729596503) | manifest `sha256:0267d779c687edecb605bd57810e87fa0a810dfb71d05a81481c7675c2d98c53`, manifest list `sha256:daa8d1ecd8ed21c50349c8a1e2b6aa0b6a85504cd881624bb6c8b0ec9dd38c46`; `node: node --version -> v24.24.0`; `npm: 12.2.1`; `markdownlint-cli2 v0.24.1`; `graft: 0.25.0`; `claude: claude -> 2.1.322 (Claude Code)` |
 | `markdown-lint` (155729448084)    | `Resolved .node-version as 24.24.0`; `node: v24.24.0`; `markdownlint-cli2 v0.24.1 (markdownlint v0.42.1)`                                                                                                                                                                                                               |
+
+**This head's arm64 job, including the new Gemini step.** Run
+[50478850180](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50478850180),
+job `container-arm64` (155756417873), head `0ed9bac3`, passed. I read the job log
+with `gh api repos/stSoftwareAU/VibeCoder/actions/jobs/155756417873/logs`:
+
+- `writing image sha256:9dd6339e68079c53cca266f0ff1ef717e4b3f8b1f5750d1bc7f2b31f75c5c804`
+- `arm64 node --version -> v24.24.0 (pinned 24.24.0)`
+- `arm64 npm --version -> 12.2.1 (pinned 12.2.1)`
+- `arm64 gemini --version -> 0.68.0 (pinned 0.68.0)`, from the new step run on
+  the pinned Node with no credentials.
+
+The amd64 `container` job of that run had not finished when this was written, so
+the amd64 digests above remain #6028's. The next commit changes only this
+summary, which is not an image input.
 
 **The Gemini fragment run by hand on arm64 with no credentials.** The host is
 `aarch64` with Node `v24.24.0` (`process.arch` `arm64`). I ran
@@ -196,12 +212,11 @@ flowchart LR
   Graft and headless Chromium on a synthetic page on both architectures. Also
   the Gemini fragment run by hand on arm64 Node v24.24.0 with no credentials:
   checksum `OK`, `0.68.0`, and a synthetic prompt exits 41 at the auth check
-  (all under Evidence) — reviewer: met. The reviewer re-ran the tests and the
-  Gemini fragment and checked the CI lines against freshly fetched job logs.
-  #6028's tree equals this branch's base, and this head leaves the Node version
-  and checksums unchanged. The new arm64 Gemini CI step has not run yet. It runs
-  in this PR's CI, which merging requires; the reviewer judged that this leaves
-  no gap in the criterion.
+  (all under Evidence). This head's arm64 job also ran the new Gemini step:
+  image id `sha256:9dd6339e…5c804`, `v24.24.0`, `0.68.0` — reviewer: met. The
+  reviewer re-ran the tests and the Gemini fragment and checked the CI lines
+  against freshly fetched job logs. #6028's tree equals this branch's base, and
+  this head leaves the Node version and checksums unchanged.
 - **unrequested** — `ARM64_TOOLS` in `container_manifest.ts` becomes a per-tool
   table (pin line, probe line, exact or contains comparison) — reviewer:
   unrequested — reason: generalises the existing reader so the Gemini check
@@ -309,4 +324,4 @@ flowchart LR
 - **Run by hand on arm64:** the Gemini fragment on Node v24.24.0 with no
   credentials (see Evidence).
 - **Not run here:** the Gemini CI step itself, because this sandbox has no
-  Docker. Its first run is this PR's CI.
+  Docker. It ran and passed in this PR's CI (see Evidence).
