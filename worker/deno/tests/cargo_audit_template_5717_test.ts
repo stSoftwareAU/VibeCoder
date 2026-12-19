@@ -2,7 +2,8 @@
 // exposure as existing exposure and fails new exposure (a new advisory, crate
 // version, dependent or dependency path to an affected crate) or an unreadable scan.
 // The tests need bash and jq on PATH, as CI provides. They run the real rendered "Audit dependencies" step under bash
-// with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract.
+// with a fake `cargo` that mirrors the observed cargo-audit 0.22.2 contract, which
+// 0.23.0 keeps: its JSON shape and exit 1 on a vulnerability were re-observed (Issue #6017).
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse } from "@std/yaml/parse";

@@ -138,17 +138,23 @@ added to one of the Containerfile's `install-toolchains.sh` runs.
 Ten consequences worth knowing:
 
 - **Rust is pinned to 1.99.1, not `stable`.** That is the 1.99 channel
-  NEAT-AI-scorer, NEAT-AI-Discovery, NEAT-AI-Lamarck and NEAT-AI-Backpropagation
-  pin in their `rust-toolchain.toml`; they also declare `rust-version = "1.99"`,
+  NEAT-AI-scorer, NEAT-AI-Discovery, NEAT-AI-Lamarck, NEAT-AI-Backpropagation
+  and NEAT-AI-Forests pin in their `rust-toolchain.toml`; they also declare `rust-version = "1.99"`,
   so on the 1.98.0 image every `cargo check` on them failed with exit 101
-  (Issue #3258). NEAT-AI-Forests, NEAT-AI-Ockham, NEAT-AI-Rebase and
-  NEAT-AI-Refinery have their 1.99.0 pin open as PRs under NEAT-AI-core#747;
+  (Issue #3258). NEAT-AI-Ockham, NEAT-AI-Rebase and NEAT-AI-Refinery have
+  their 1.99.0 pin open as PRs under NEAT-AI-core#747;
   GRQ-AutoTrader, GRQ-AutoTraderBackTesting and template-rust still pin
   1.98.0 (Issue #309 enumerated `rust-toolchain.toml` across the fleet).
   There is no `rustup` in the image, so that file is not consulted here and
   every crate builds with the baked 1.99.1. Bump those repos and this pin
   together — a new stable's clippy lints break their `-D warnings` gates with
-  no code change.
+  no code change. Stable 1.100.1 was checked against the fleet for Issue #6017
+  and held: its clippy fails NEAT-AI-Discovery's and NEAT-AI-Lamarck's
+  `-D warnings` gates (`map_unwrap_or`, `redundant_clone`, `needless_bool`,
+  `needless_range_loop`), which pass on 1.99.1, so those crates are fixed and
+  their pins raised before this one moves. CI's `cargo-audit.yml` and
+  `cargo-upgrade.yml` read this same version from `container/tools.json`
+  rather than a floating `stable`.
 - **There is no `rustup`.** The toolchain is installed into `/usr/local`, so
   nothing updates at run time. FLEET-taxation's gate would otherwise call
   `rustup update stable`, so the image sets `QUALITY_SKIP_RUST_UPDATE=1` and

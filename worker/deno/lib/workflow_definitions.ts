@@ -116,7 +116,7 @@ const MARKDOWNLINT_CLI2_VERSION = "0.24.2";
  * Bump in lock-step with `.github/workflows/cargo-audit.yml`, which tests keep
  * equal to this constant, so bumps stay deliberate.
  */
-const CARGO_AUDIT_VERSION = "0.22.2";
+const CARGO_AUDIT_VERSION = "0.23.0";
 
 /**
  * setup-node pinned to the fleet's patched Node, then the effective runtime

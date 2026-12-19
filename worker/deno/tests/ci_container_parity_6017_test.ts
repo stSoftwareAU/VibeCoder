@@ -23,6 +23,10 @@
  *   `worker/deno/tests/pinned_actions_test.ts`,
  *   "pinned_actions - semgrep image is digest-pinned"
  *
+ * - the Rust toolchain: no existing test checks that a committed workflow
+ *   installs the container's pinned Rust (the `rust` toolchain in
+ *   container/tools.json), so the Rust toolchain rule below does.
+ *
  * No existing test owns the `ACTIONLINT_*` pins in validate-scripts.yml or
  * the markdownlint-cli2 pin in the committed markdown-lint.yml, so the tool
  * rules below check those two.
@@ -30,7 +34,11 @@
  * The drift rules are small pure helpers defined in this file, so nothing
  * exists in production only for a test to read. Every fixture test feeds them
  * literal YAML and a literal manifest, and asserts the exact finding text, so
- * the tests fail on altered sources rather than on comments. The Action rules
+ * the tests fail on altered sources rather than on comments. The Rust toolchain
+ * rule fails any `dtolnay/rust-toolchain` step that names a toolchain other
+ * than the container's pin (or no toolchain, or a reader step that does not
+ * read the pin from container/tools.json) and any `rustup` install outside the
+ * pin. The Action rules
  * read `uses:` lines through `collectActionPins`, the collector the
  * workflow-hygiene gate uses. The final block runs the same rules over the
  * committed repository.
@@ -464,6 +472,202 @@ function actionPinDrift(
     }
   }
   return { findings, compared: compared.size };
+}
+
+// ---------------------------------------------------------------------------
+// Rust toolchain rule: workflows install the container's pinned Rust
+// ---------------------------------------------------------------------------
+
+const RUST_ACTION_PREFIX = "dtolnay/rust-toolchain@";
+const RUST_READER_LINE =
+  `version="$(jq -er '.toolchains[] | select(.id == "rust") | .version' container/tools.json)"`;
+const RUST_OUTPUT_REFERENCE =
+  /^\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.version\s*\}\}$/;
+const RUSTUP_COMMANDS: readonly string[] = [
+  "rustup default",
+  "rustup toolchain install",
+  "rustup install",
+  "rustup update",
+];
+
+/** One `dtolnay/rust-toolchain` step. `toolchain` is undefined when none is named. */
+interface RustStep {
+  file: string;
+  toolchain: string | undefined;
+  /** Index of the step's first line in `lines`. */
+  start: number;
+  /** The workflow's lines, comment lines blanked so line numbers stay true. */
+  lines: readonly string[];
+}
+
+function indentOf(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/** The line's YAML key text, without indentation or a leading `- `. */
+function keyOf(line: string): string {
+  const t = line.trimStart();
+  return t.startsWith("- ") ? t.slice(2).trimStart() : t;
+}
+
+/** Index range `[start, end)` of the step that contains line `idx`. */
+function stepBlock(
+  lines: readonly string[],
+  idx: number,
+): { start: number; end: number } {
+  const line = lines[idx] ?? "";
+  let start = idx;
+  let dashIndent = indentOf(line);
+  if (!line.trimStart().startsWith("- ")) {
+    dashIndent -= 2;
+    for (let i = idx - 1; i >= 0; i--) {
+      const l = lines[i] ?? "";
+      if (l.trim() === "") continue;
+      if (indentOf(l) === dashIndent && l.trimStart().startsWith("- ")) {
+        start = i;
+        break;
+      }
+      if (indentOf(l) < dashIndent) break;
+    }
+  }
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    const l = lines[i] ?? "";
+    if (l.trim() !== "" && indentOf(l) <= dashIndent) {
+      end = i;
+      break;
+    }
+  }
+  return { start, end };
+}
+
+/** A scalar value without a trailing ` # comment` or surrounding quotes. */
+function scalarValue(raw: string): string {
+  const hash = raw.indexOf(" #");
+  const v = (hash === -1 ? raw : raw.slice(0, hash)).trim();
+  if (v.startsWith("#")) return "";
+  const q = v[0];
+  if (v.length >= 2 && (q === '"' || q === "'") && v.endsWith(q)) {
+    return v.slice(1, -1).trim();
+  }
+  return v;
+}
+
+/** The workflow's lines with comment lines blanked, so line numbers stay true. */
+function blankComments(text: string): string[] {
+  return text.split(/\r?\n/).map((l) => l.trimStart().startsWith("#") ? "" : l);
+}
+
+/** Every `dtolnay/rust-toolchain` step in one workflow, comments ignored. */
+function rustStepsIn(file: string, text: string): RustStep[] {
+  const lines = blankComments(text);
+  const steps: RustStep[] = [];
+  lines.forEach((line, i) => {
+    const key = keyOf(line);
+    if (!key.startsWith("uses:")) return;
+    if (!scalarValue(key.slice(5)).startsWith(RUST_ACTION_PREFIX)) return;
+    const block = stepBlock(lines, i);
+    let toolchain: string | undefined;
+    for (let j = block.start; j < block.end; j++) {
+      const k = keyOf(lines[j] ?? "");
+      if (k.startsWith("toolchain:")) {
+        const value = scalarValue(k.slice("toolchain:".length));
+        toolchain = value === "" ? undefined : value;
+        break;
+      }
+    }
+    steps.push({ file, toolchain, start: block.start, lines });
+  });
+  return steps;
+}
+
+/** The `dtolnay/rust-toolchain` steps of every workflow, sorted by file. */
+function rustToolchainSteps(
+  workflows: Workflows,
+): { file: string; toolchain: string | undefined }[] {
+  return Object.keys(workflows).sort().flatMap((file) =>
+    rustStepsIn(file, workflows[file] ?? "").map(({ toolchain }) => ({
+      file,
+      toolchain,
+    }))
+  );
+}
+
+/** Findings for a toolchain read from `steps.<id>.outputs.version`. */
+function rustReaderFindings(step: RustStep, id: string): string[] {
+  const { file, lines } = step;
+  const readers: { start: number; end: number }[] = [];
+  for (let i = 0; i < step.start; i++) {
+    if (keyOf(lines[i] ?? "").trimEnd() !== `id: ${id}`) continue;
+    const block = stepBlock(lines, i);
+    const body = lines.slice(block.start, block.end).map((l) => l.trim());
+    const reads = body.includes(RUST_READER_LINE);
+    const writes = body.some((l) =>
+      l.includes("version=") && l.includes('"$GITHUB_OUTPUT"')
+    );
+    if (reads && writes) readers.push(block);
+  }
+  const reader = readers[0];
+  if (reader === undefined) {
+    return [
+      `${file}: toolchain reads steps.${id}.outputs.version but no earlier step ${id} reads the rust version from container/tools.json`,
+    ];
+  }
+  const silent = lines.slice(reader.start, reader.end).some((l) =>
+    keyOf(l).startsWith("continue-on-error:")
+  );
+  return silent
+    ? [
+      `${file}: step ${id} reading the rust version may fail silently (continue-on-error)`,
+    ]
+    : [];
+}
+
+/**
+ * Rust toolchain drift findings. A `dtolnay/rust-toolchain` step must install
+ * the container's pinned Rust: a literal equal to the manifest version, or the
+ * output of an earlier step that reads it from container/tools.json. Any
+ * `rustup` install is a finding. YAML comment lines are never read.
+ */
+function rustToolchainDrift(
+  manifest: ToolManifest,
+  workflows: Workflows,
+): string[] {
+  const rust = manifest.toolchains.find((t) => t.id === "rust");
+  if (rust === undefined) {
+    throw new Error("container/tools.json: no rust toolchain to check against");
+  }
+  const findings: string[] = [];
+  for (const file of Object.keys(workflows).sort()) {
+    const text = workflows[file] ?? "";
+    for (const step of rustStepsIn(file, text)) {
+      const value = step.toolchain;
+      if (value === undefined) {
+        findings.push(
+          `${file}: dtolnay/rust-toolchain names no toolchain; container/tools.json pins Rust ${rust.version}`,
+        );
+        continue;
+      }
+      const ref = RUST_OUTPUT_REFERENCE.exec(value);
+      if (ref !== null) {
+        findings.push(...rustReaderFindings(step, ref[1] ?? ""));
+      } else if (value !== rust.version) {
+        findings.push(
+          `${file}: installs Rust toolchain "${value}"; container/tools.json pins ${rust.version}`,
+        );
+      }
+    }
+    blankComments(text).forEach((line, i) => {
+      if (RUSTUP_COMMANDS.some((c) => line.includes(c))) {
+        findings.push(
+          `${file}: line ${
+            i + 1
+          } installs Rust through rustup outside the manifest pin`,
+        );
+      }
+    });
+  }
+  return findings;
 }
 
 // ---------------------------------------------------------------------------
@@ -1121,6 +1325,218 @@ Deno.test("ci parity - a 50,000-character whitespace line in integration-tests s
 });
 
 // ---------------------------------------------------------------------------
+// Fixture tests: Rust toolchain rule
+// ---------------------------------------------------------------------------
+
+const RUST_MANIFEST: ToolManifest = {
+  toolchains: [{ id: "rust", version: "1.99.1", sha256: {} }],
+};
+const RUST_SHA = "d915a31d3cb64096b97269d1c7dd6373c82e7d31";
+const RUST_FILE = "cargo-audit.yml";
+const RUST_OUTPUT = "${{ steps.rust.outputs.version }}";
+
+const RUST_READER_STEP = [
+  "      - name: Read the container's pinned Rust version",
+  "        id: rust",
+  "        if: hashFiles('Cargo.lock') != ''",
+  "        run: |",
+  "          set -euo pipefail",
+  `          ${RUST_READER_LINE}`,
+  '          echo "version=${version}" >> "$GITHUB_OUTPUT"',
+];
+
+function rustInstallStep(withLines: readonly string[]): string[] {
+  return [
+    `      - uses: dtolnay/rust-toolchain@${RUST_SHA} # v1`,
+    "        if: hashFiles('Cargo.lock') != ''",
+    ...withLines,
+  ];
+}
+
+function rustWorkflow(...steps: readonly (readonly string[])[]): string {
+  return [
+    "jobs:",
+    "  audit:",
+    "    steps:",
+    "      - uses: actions/checkout@" + SHA_A + " # v7.0.1",
+    ...steps.flat(),
+    "      - run: cargo audit",
+  ].join("\n");
+}
+
+function rustDrift(yaml: string): string[] {
+  return rustToolchainDrift(RUST_MANIFEST, { [RUST_FILE]: yaml });
+}
+
+function rustLiteral(toolchain: string): string {
+  return rustWorkflow(rustInstallStep(["        with:", toolchain]));
+}
+
+Deno.test("ci parity - a rust toolchain read from the manifest by an earlier step yields no findings (Issue #6017)", () => {
+  assertEquals(
+    rustDrift(
+      rustWorkflow(
+        RUST_READER_STEP,
+        rustInstallStep([
+          "        with:",
+          `          toolchain: ${RUST_OUTPUT}`,
+        ]),
+      ),
+    ),
+    [],
+  );
+});
+
+Deno.test("ci parity - a rust toolchain literal equal to the manifest version yields no findings (Issue #6017)", () => {
+  assertEquals(rustDrift(rustLiteral("          toolchain: 1.99.1")), []);
+});
+
+Deno.test("ci parity - a floating stable rust toolchain is reported (Issue #6017)", () => {
+  assertEquals(rustDrift(rustLiteral("          toolchain: stable")), [
+    `${RUST_FILE}: installs Rust toolchain "stable"; container/tools.json pins 1.99.1`,
+  ]);
+});
+
+Deno.test("ci parity - a quoted rust toolchain with a trailing comment is read without both (Issue #6017)", () => {
+  assertEquals(
+    rustDrift(rustLiteral('          toolchain: "stable" # floating')),
+    [
+      `${RUST_FILE}: installs Rust toolchain "stable"; container/tools.json pins 1.99.1`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a rust toolchain other than the manifest version is reported (Issue #6017)", () => {
+  assertEquals(rustDrift(rustLiteral("          toolchain: 1.100.1")), [
+    `${RUST_FILE}: installs Rust toolchain "1.100.1"; container/tools.json pins 1.99.1`,
+  ]);
+});
+
+Deno.test("ci parity - a dtolnay step naming no toolchain is reported (Issue #6017)", () => {
+  assertEquals(rustDrift(rustWorkflow(rustInstallStep([]))), [
+    `${RUST_FILE}: dtolnay/rust-toolchain names no toolchain; container/tools.json pins Rust 1.99.1`,
+  ]);
+});
+
+const RUST_OUTPUT_WITH = [
+  "        with:",
+  `          toolchain: ${RUST_OUTPUT}`,
+];
+const NO_READER_FINDING =
+  `${RUST_FILE}: toolchain reads steps.rust.outputs.version but no earlier step rust reads the rust version from container/tools.json`;
+
+Deno.test("ci parity - an output reference with no reader step is reported (Issue #6017)", () => {
+  assertEquals(rustDrift(rustWorkflow(rustInstallStep(RUST_OUTPUT_WITH))), [
+    NO_READER_FINDING,
+  ]);
+});
+
+Deno.test("ci parity - a reader step that selects another toolchain is reported (Issue #6017)", () => {
+  const node = RUST_READER_STEP.map((l) =>
+    l.replace('.id == "rust"', '.id == "node"')
+  );
+  assertEquals(
+    rustDrift(rustWorkflow(node, rustInstallStep(RUST_OUTPUT_WITH))),
+    [NO_READER_FINDING],
+  );
+});
+
+Deno.test("ci parity - a reader step placed after the dtolnay step is reported (Issue #6017)", () => {
+  assertEquals(
+    rustDrift(
+      rustWorkflow(rustInstallStep(RUST_OUTPUT_WITH), RUST_READER_STEP),
+    ),
+    [NO_READER_FINDING],
+  );
+});
+
+Deno.test("ci parity - a reader step with continue-on-error is reported (Issue #6017)", () => {
+  const silent = [
+    ...RUST_READER_STEP.slice(0, 3),
+    "        continue-on-error: true",
+    ...RUST_READER_STEP.slice(3),
+  ];
+  assertEquals(
+    rustDrift(rustWorkflow(silent, rustInstallStep(RUST_OUTPUT_WITH))),
+    [
+      `${RUST_FILE}: step rust reading the rust version may fail silently (continue-on-error)`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a commented-out rust toolchain is never read (Issue #6017)", () => {
+  assertEquals(
+    rustDrift(
+      rustWorkflow(
+        rustInstallStep([
+          "        with:",
+          "          # toolchain: 1.99.1",
+          "          toolchain: stable",
+        ]),
+      ),
+    ),
+    [
+      `${RUST_FILE}: installs Rust toolchain "stable"; container/tools.json pins 1.99.1`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a rustup default in a run block is reported with its line (Issue #6017)", () => {
+  const yaml = [
+    "jobs:",
+    "  audit:",
+    "    steps:",
+    "      # Install Rust the floating way",
+    "      - name: Install Rust",
+    "        run: |",
+    "          rustup default stable",
+  ].join("\n");
+  assertEquals(rustDrift(yaml), [
+    `${RUST_FILE}: line 7 installs Rust through rustup outside the manifest pin`,
+  ]);
+});
+
+Deno.test("ci parity - a non-rust action with a toolchain input is not a rust finding (Issue #6017)", () => {
+  const yaml = [
+    "jobs:",
+    "  build:",
+    "    steps:",
+    `      - uses: example/setup-go@${SHA_B} # v1`,
+    "        with:",
+    "          toolchain: stable",
+  ].join("\n");
+  assertEquals(rustDrift(yaml), []);
+});
+
+Deno.test("ci parity - 50,000-space toolchain and uses lines give the exact finding (Issue #6017)", () => {
+  const yaml = [
+    "jobs:",
+    "  audit:",
+    "    steps:",
+    `      - uses: dtolnay/rust-toolchain@${RUST_SHA} # v1` +
+    " ".repeat(50000),
+    "        with:",
+    "          toolchain:" + " ".repeat(50000) + "x",
+  ].join("\n");
+  assertEquals(rustDrift(yaml), [
+    `${RUST_FILE}: installs Rust toolchain "x"; container/tools.json pins 1.99.1`,
+  ]);
+});
+
+Deno.test("ci parity - the rust rule throws when the manifest has no rust toolchain (Issue #6017)", () => {
+  let message = "";
+  try {
+    rustToolchainDrift({ toolchains: [] }, {});
+  } catch (e) {
+    message = (e as Error).message;
+  }
+  assertEquals(
+    message,
+    "container/tools.json: no rust toolchain to check against",
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Live repository
 // ---------------------------------------------------------------------------
 
@@ -1181,4 +1597,20 @@ Deno.test("ci parity - live integration-tests and tests shards install the conta
   assertStringIncludes(shardBlock, SHARD_RUN);
   assertStringIncludes(shardBlock, PWSH_INSTALL);
   assertEquals(pwshInstallDrift(workflows), []);
+});
+
+Deno.test("ci parity - live workflows install the container's pinned Rust toolchain (Issue #6017)", async () => {
+  const manifest = parseContainerManifest(
+    await Deno.readTextFile(new URL("container/tools.json", REPO_ROOT)),
+  );
+  const workflows = await loadLiveWorkflows();
+  // Positive control: both cargo workflows must be parsed, so the rule cannot
+  // pass vacuously on a renamed action or a moved toolchain input.
+  const steps = rustToolchainSteps(workflows);
+  for (const name of ["cargo-audit.yml", "cargo-upgrade.yml"]) {
+    const step = steps.find((s) => s.file.endsWith(`/${name}`));
+    assert(step !== undefined, `no dtolnay/rust-toolchain step in ${name}`);
+    assertEquals(step.toolchain, "${{ steps.rust.outputs.version }}");
+  }
+  assertEquals(rustToolchainDrift(manifest, workflows), []);
 });
