@@ -124,13 +124,14 @@ flowchart TD
   passed, 0 failed).
 - `deno fmt --check`, `deno lint` and `deno check` are clean on the changed lib
   and test file. markdownlint is clean on the two edited Markdown files.
-- `./quality.sh < /dev/null` passed on this head (`Result: PASSED (with skipped
-  checks)`): every stage passed, including deno tests (1,645 s), deno lint, type
-  check and fmt, semgrep, gitleaks, markdownlint and mermaid. Only config
-  integration and checkov were skipped, by the gate itself.
+- `./quality.sh < /dev/null` passed on this head
+  (`Result: PASSED (with skipped
+  checks)`): every stage passed, including deno
+  tests (1,645 s), deno lint, type check and fmt, semgrep, gitleaks,
+  markdownlint and mermaid. Only config integration and checkov were skipped, by
+  the gate itself.
 
 Not done or not checked: none beyond the two stages the gate skipped. Remaining
-risk: a fleet workflow whose `run` heredoc writes a
-config file with a non-package URL now draws a finding. That is the fail-closed
-behaviour the issue asks for, but this repository's own workflows hold no such
-row.
+risk: a fleet workflow whose `run` heredoc writes a config file with a
+non-package URL now draws a finding. That is the fail-closed behaviour the issue
+asks for, but this repository's own workflows hold no such row.
