@@ -282,7 +282,7 @@ const REAL_IMAGE_OUTPUT: Record<
   Partial<Record<ToolchainProbe["kind"], string>>
 > = {
   shellcheck: {
-    command: "ShellCheck - shell script analysis tool\nversion: 0.11.0\n" +
+    command: "ShellCheck - shell script analysis tool\nversion: 0.12.0\n" +
       "license: GNU General Public License, version 3\n" +
       "website: https://www.shellcheck.net\n",
   },
@@ -304,7 +304,7 @@ const REAL_IMAGE_OUTPUT: Record<
   node: { command: "v24.22.1\n" },
   npm: { command: "12.2.1\n" },
   "markdownlint-cli2": {
-    command: "markdownlint-cli2 v0.24.1 (markdownlint v0.42.1)\n" +
+    command: "markdownlint-cli2 v0.24.2 (markdownlint v0.42.2)\n" +
       "Finding: --version\nLinting: 0 files\nSummary: 0 issues in 0 files\n",
   },
   // `cspell --version` prints the bare version (Issue #3689).

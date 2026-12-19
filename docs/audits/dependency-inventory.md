@@ -17,9 +17,9 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | aquasecurity/trivy-action | v0.36.0 | ed142fd0673e97e23eac54620cfb913e5ce36c25 | .github/workflows/dependency-audit.yml | pinned to commit SHA |
 | denoland/setup-deno | v2.0.5 | 22d081ff2d3a40755e97629de92e3bcbfa7cf2ed | .github/workflows/advisory-qualification.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
 | dtolnay/rust-toolchain | v1 | d915a31d3cb64096b97269d1c7dd6373c82e7d31 | .github/workflows/cargo-audit.yml, .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
-| github/codeql-action/analyze | v4.39.6 | 819595899d1cfe1cc8699600736abce75d59edb3 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
-| github/codeql-action/init | v4.39.6 | 819595899d1cfe1cc8699600736abce75d59edb3 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
-| peter-evans/create-pull-request | v8.1.3 | 3ffccacd46053766916f087ce41d627c0b8cf2d1 | .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
+| github/codeql-action/analyze | v4.39.7 | 536ab0cf61cdc964bbc218ac93b5274e7c297b2c | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
+| github/codeql-action/init | v4.39.7 | 536ab0cf61cdc964bbc218ac93b5274e7c297b2c | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
+| peter-evans/create-pull-request | v8.1.4 | 197560e40247a4a511e4a792e6dbcfbcabd37b03 | .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
 
 ## Container base images
 
@@ -37,7 +37,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | codex | provider | 0.167.2 | amd64: 8246e846c550ea21197fcc4067bc270dca895e94ea42ed6a282e6f4e0125b15f<br>arm64: ed81fa2c7d209689af061b6f305ed554218de92a1c2c4019142b28f66fa64add | exact version + SHA-256 verified |
 | deepseek | provider | 2.1.322 | amd64: bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478<br>arm64: f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd | exact version + SHA-256 verified |
 | gemini | provider | 0.68.0 | noarch: 325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006 | exact version + SHA-256 verified |
-| gh | tool | 2.103.2 | amd64: 62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8<br>arm64: 4c3e99a50bd8b181a3fe9d69b25dd978bac768148d88f01507c6b4d1ef61a443 | exact version + SHA-256 verified |
+| gh | tool | 2.108.0 | amd64: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e<br>arm64: 46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 | exact version + SHA-256 verified |
 | jq | tool | 1.8.2 | amd64: b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f<br>arm64: 8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309 | exact version + SHA-256 verified |
 | pip | tool | 26.2.2 | noarch: fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 | exact version + SHA-256 verified |
 | playwright-core | tool | 1.61.0-alpha-1778188671000 | chromium_amd64: 4f5dfbb09cc103573be201e870573fe53f36b1de076ac649049c421bb5b31e69<br>chromium_arm64: 549844a1f15687f91486645079ec0e495a880687e6813e2d42ef4d044782d589<br>ffmpeg_amd64: ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc<br>ffmpeg_arm64: 2628c03f05318ff812c8c9baaf207dea2ddf53e818c0dc936714b0fbe3afb009<br>headless_shell_amd64: 1f56c33a82881212d708748b9975292d40ab403b7caee16451e32eabec94c0cb<br>headless_shell_arm64: 4cd3d333c78771a29ae56506f26c54a225d4e3d8fc716165c012e8922e10bb61<br>noarch: d714ab4fb6571698e01ebac8a14c7c448b5fa072eaf99398fa24cf34ce54c516 | exact version + SHA-256 verified |
@@ -52,7 +52,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | floci | toolchain | 2.3.0 | amd64: bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514<br>arm64: ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600 | exact version + SHA-256 verified |
 | gitleaks | toolchain | 8.30.1 | amd64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb<br>arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 | exact version + SHA-256 verified |
 | graft | toolchain | 0.25.0 | noarch: 685f2af74ab4ded3b2af01d92f25877648e78cf00c4db99baa5c0e732f8ef35e | exact version + SHA-256 verified |
-| markdownlint-cli2 | toolchain | 0.24.1 | noarch: dea9b1cc84c9247f82bdf73e6090c7166fc6cf8e72fd89a2f8d149f5b80e7436 | exact version + SHA-256 verified |
+| markdownlint-cli2 | toolchain | 0.24.2 | noarch: 4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b | exact version + SHA-256 verified |
 | node | toolchain | 24.22.1 | amd64: 6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6<br>arm64: dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e | exact version + SHA-256 verified |
 | npm | toolchain | 12.2.1 | noarch: 228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67 | exact version + SHA-256 verified |
 | pwsh | toolchain | 7.6.8 | amd64: 59112e38ad83350e4f6dc0195953c66b5926792f300ca2e7691b8242e7a16e7f<br>arm64: 3179e07fd98f026d39c730ebcb7626d071aac3351b171dda13f9f38d99efcef0 | exact version + SHA-256 verified |
@@ -60,7 +60,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | rtk | toolchain | 1.0.1 | amd64: 5b919c3bccb799b67a61866d0e617410a4fcdf173e2614440e59de2fa2003436<br>arm64: cd627c4091ad90b5e5aca83ca5af66ee4b8aa8537a736533fa90544f461f1c2b | exact version + SHA-256 verified |
 | rust | toolchain | 1.99.1 | amd64: aded4e6c1d580415e7b594a3080d8e23e9cbe06f159f97e300aa6875211f71bf<br>arm64: 703b190f0d723ae68985797f3bb5f62f01b1723f138464c6f30f32b766eb0abf<br>clippy_amd64: 3c6d008544b6e456cc785c86f8ce3713f0d845b94be3a6c8a34662b8504561b5<br>clippy_arm64: e1082c9d61ce461d2f5cd1878c9efe8c3faf6a5b896e0807481e0301791de848<br>rustfmt_amd64: e3a88008061f485126fe24569c4d3e5a0f49462a06ee6339920f8f202124b13a<br>rustfmt_arm64: b61cf040e386c53732522066da16d2ba88d5766a743b3b411f1c66f3d0cb97e2 | exact version + SHA-256 verified |
 | semgrep | toolchain | 1.182.1 | amd64: bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40<br>arm64: 3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3 | exact version + SHA-256 verified |
-| shellcheck | toolchain | 0.11.0 | amd64: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198<br>arm64: 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 | exact version + SHA-256 verified |
+| shellcheck | toolchain | 0.12.0 | amd64: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754<br>arm64: ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491 | exact version + SHA-256 verified |
 | tokeneconomizer | toolchain | 0.1.0 | noarch: 4ace6dc1c945e79841163279d0d54a58fab71cbcab08569e6941b63c26154f9a | exact version + SHA-256 verified |
 | uv | toolchain | 0.13.14 | amd64: 85c4e2d5f0523ada5960ac12795462083e0b5a28a32498637563704d7bff4632<br>arm64: 98ca7cfb83b47c85dd565ff4f208d35abdfaca98c62ed71a49262108ee51b63d | exact version + SHA-256 verified |
 

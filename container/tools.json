@@ -112,14 +112,14 @@
   "toolchains": [
     {
       "id": "shellcheck",
-      "version": "0.11.0",
+      "version": "0.12.0",
       "fragment": "toolchains/shellcheck.sh",
       "commands": ["shellcheck"],
       "versionCommand": "shellcheck",
       "source": "https://github.com/koalaman/shellcheck/releases",
       "sha256": {
-        "amd64": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
-        "arm64": "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
+        "amd64": "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754",
+        "arm64": "ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491"
       },
       "repos": [
         "stSoftwareAU/private-repo-9",
@@ -265,17 +265,17 @@
     },
     {
       "id": "markdownlint-cli2",
-      "version": "0.24.1",
+      "version": "0.24.2",
       "versionArg": "MARKDOWNLINT_CLI2_VERSION",
       "commands": ["markdownlint-cli2"],
       "versionCommand": "markdownlint-cli2",
       "versionArgs": ["--no-globs", "--version"],
       "source": "https://registry.npmjs.org/markdownlint-cli2",
       "sha256": {
-        "noarch": "dea9b1cc84c9247f82bdf73e6090c7166fc6cf8e72fd89a2f8d149f5b80e7436"
+        "noarch": "4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "Drives the check-markdownlint gate stage against .markdownlint-cli2.jsonc; without it the stage SKIPs and structural Markdown breakage reaches merge. Pure JavaScript, so one noarch checksum covers both architectures — the pin matches .github/workflows/markdown-lint.yml so the container and CI report identical findings. It has no version flag: every argument is a glob, and a bare `--version` lints whatever the working directory's .markdownlint-cli2.* names — 134 files in the worker's own checkout, failing the start-up self-check on the first lint finding (Issues #2070–#2073). `--no-globs` drops the configured globs and `--version` matches no file, so the probe prints the banner (`markdownlint-cli2 v0.24.0 (…)`), lints nothing and exits 0 wherever it runs. Raised to 0.24.1 on 2026-11-12."
+      "notes": "Drives the check-markdownlint gate stage against .markdownlint-cli2.jsonc; without it the stage SKIPs and structural Markdown breakage reaches merge. Pure JavaScript, so one noarch checksum covers both architectures — the pin matches .github/workflows/markdown-lint.yml so the container and CI report identical findings. It has no version flag: every argument is a glob, and a bare `--version` lints whatever the working directory's .markdownlint-cli2.* names — 134 files in the worker's own checkout, failing the start-up self-check on the first lint finding (Issues #2070–#2073). `--no-globs` drops the configured globs and `--version` matches no file, so the probe prints the banner (`markdownlint-cli2 v0.24.0 (…)`), lints nothing and exits 0 wherever it runs. Raised to 0.24.2 on 2026-12-19."
     },
     {
       "id": "cspell",
@@ -448,12 +448,12 @@
   "tools": [
     {
       "name": "gh",
-      "version": "2.103.2",
+      "version": "2.108.0",
       "versionArg": "GH_VERSION",
       "source": "https://github.com/cli/cli/releases",
       "sha256": {
-        "amd64": "62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8",
-        "arm64": "4c3e99a50bd8b181a3fe9d69b25dd978bac768148d88f01507c6b4d1ef61a443"
+        "amd64": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+        "arm64": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
       }
     },
     {

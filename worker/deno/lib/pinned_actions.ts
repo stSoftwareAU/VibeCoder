@@ -69,38 +69,31 @@ export const PINNED_ACTIONS: Readonly<Record<string, ActionPin>> = {
     version: "v7.0.1",
   },
   "actions/setup-node": {
-    sha: "820762786026740c76f36085b0efc47a31fe5020",
-    version: "v7.0.0",
+    sha: "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+    version: "v7.2.0",
   },
   "actions/upload-artifact": {
-    sha: "043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
-    version: "v7.0.1",
+    sha: "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    version: "v7.0.2",
   },
   "denoland/setup-deno": {
-    sha: "667a34cdef165d8d2b2e98dde39547c9daac7282",
-    version: "v2.0.4",
+    sha: "22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
+    version: "v2.0.5",
   },
   "gitleaks/gitleaks-action": {
     sha: "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e",
     version: "v3.0.0",
   },
-  // Latest upstream release at time of pinning.
-  // Issue #1822: the one-off review against audit check 16 (a pinned action
-  // a major behind the latest) found v5.6.0 behind upstream's v6 line. The
-  // native check resolves "latest" from `github_actions_catalogue.ts`,
-  // which still records `latestMajor: 4` here, so it would not have fired —
-  // the finding is against real upstream state, and refreshing that
-  // catalogue is its own change. v6.0.0 is the newest release outside the
-  // 24h supply-chain quarantine (v6.0.1 published the same day); upstream
-  // records the v6 ESM migration as not user-facing breaking, and the Java
-  // template passes only `distribution:`/`java-version:`.
+  // Latest upstream release past the 24h quarantine. Refreshed from v6.0.0
+  // for Issue #6017 to v6.3.0, the newest release outside the window on
+  // 2026-12-19. The Java template passes only `distribution:`/`java-version:`.
   "actions/setup-java": {
-    sha: "dd06d9cba3e5552c54d9f8ea23572deb30010f7c",
-    version: "v6.0.0",
+    sha: "d1374f8ac74474200d16ef8ecee22c7ae7a51880",
+    version: "v6.3.0",
   },
   "actions/dependency-review-action": {
-    sha: "a1d282b36b6f3519aa1f3fc636f609c47dddb294",
-    version: "v5.0.0",
+    sha: "bbc44d14a204704ccc493733616cd1e93a0321ec",
+    version: "v5.0.1",
   },
   // The ref no longer names the toolchain once pinned, so consumers must
   // pass an explicit `toolchain:` input (see the Rust templates).
@@ -110,24 +103,25 @@ export const PINNED_ACTIONS: Readonly<Record<string, ActionPin>> = {
   // cut, so the resolver has nothing to select and would log a fallback on
   // every sync. Verified against `gh api repos/dtolnay/rust-toolchain/releases`
   // (Issue #1823); revisit if upstream ever starts cutting semver releases.
+  // The SHA is the current `v1` tag head, refreshed for Issue #6017.
   "dtolnay/rust-toolchain": {
-    sha: "e97e2d8cc328f1b50210efc529dca0028893a2d9",
+    sha: "d915a31d3cb64096b97269d1c7dd6373c82e7d31",
     version: "v1",
     resolution: "catalogue",
   },
   // The ref no longer names the tool once pinned, so consumers must pass
   // an explicit `tool:` input (see the Rust quality template).
   "taiki-e/install-action": {
-    sha: "6a1bd70eaac3c8bdf093356838d7ee09fda951cf",
-    version: "v2.85.5",
+    sha: "501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c",
+    version: "v2.91.3",
   },
   "codecov/codecov-action": {
-    sha: "fb8b3582c8e4def4969c97caa2f19720cb33a72f",
-    version: "v7.0.0",
+    sha: "303a32d7a59b442fa8d48b6a1cc6825c09c847a5",
+    version: "v7.1.1",
   },
   "peter-evans/create-pull-request": {
-    sha: "5f6978faf089d4d20b00c7766989d076bb2fc7f1",
-    version: "v8.1.1",
+    sha: "197560e40247a4a511e4a792e6dbcfbcabd37b03",
+    version: "v8.1.4",
   },
   // Branch HEAD: upstream's newest release (1.1.0, 2021) predates years of
   // fixes on the default branch that the previous `@main` ref picked up.
