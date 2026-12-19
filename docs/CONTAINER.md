@@ -179,9 +179,11 @@ Ten consequences worth knowing:
   `worker/deno/lib/integration_test_manifest.ts`), and
   `worker/deno/tests/pwsh_suites_in_the_gate_test.ts` fails the gate on a host
   without PowerShell rather than letting them report "ignored". The `setup.ps1`
-  suites stay integration tests: the `integration-tests` job in
-  `.github/workflows/validate-scripts.yml` installs the same pinned PowerShell
-  through `container/toolchains/pwsh.sh` (Issue #6017). The image sets `POWERSHELL_UPDATECHECK=Off` and
+  suites stay integration tests. In CI, the `validate (tests N/4)` shards and
+  the `run-mode` legs (which run the `run.ps1` suites) and the
+  `integration-tests` job in `.github/workflows/validate-scripts.yml` all
+  install the same pinned PowerShell through `container/toolchains/pwsh.sh`
+  (Issue #6017). The image sets `POWERSHELL_UPDATECHECK=Off` and
   `POWERSHELL_TELEMETRY_OPTOUT=1`: no update nag and no telemetry round trip
   from an unattended container, the same reasoning as
   `SEMGREP_ENABLE_VERSION_CHECK`. No apt step either — the runtime libraries

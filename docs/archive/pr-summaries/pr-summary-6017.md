@@ -2,18 +2,26 @@
 
 ## Summary
 
-The `integration-tests` job in `.github/workflows/validate-scripts.yml` used the
-runner's preinstalled PowerShell, while the container pins pwsh 7.6.11. That job
-now installs the container's pinned PowerShell through
+Three jobs in `.github/workflows/validate-scripts.yml` ran PowerShell suites on
+the runner's preinstalled pwsh, while the container pins pwsh 7.6.11:
+
+- the required `validate (tests N/4)` shards, which run the `run.ps1` launcher
+  suites kept in the gate (`IN_GATE_SCRIPT_SUITES`);
+- the required `validate (container)` / `validate (no-runtime)` legs of
+  `run-mode`, whose `test:run-mode` task includes those `run.ps1` suites;
+- the `integration-tests` job, which runs the `setup.ps1` suites.
+
+All three jobs now install the container's pinned PowerShell through
 `container/toolchains/pwsh.sh`, which reads the version and sha256 from
-`container/tools.json`. It then checks that `pwsh --version` on `PATH` matches
+`container/tools.json`. Each then checks that `pwsh --version` on `PATH` matches
 the manifest.
 
 - The `validate` job's presence-only check is removed. It checked the runner's
   pwsh, and nothing in that job runs pwsh.
-- The parity drift test now fails when the install is missing, conditional,
-  loosened, out of order or reads another manifest, or when another job calls
-  the runner's pwsh.
+- The parity drift test now fails when either job's install is missing,
+  conditional, loosened, out of order or reads another manifest. It also fails
+  when a pwsh job is not on an Ubuntu runner, or when any other job calls pwsh,
+  the shard script or `deno task test:integration`.
 
 This builds on #6030, which already merged the refresh of nine components, the
 Action catalogue reconciliation and the first drift test. Most of the issue's
@@ -26,9 +34,10 @@ Part of #6017.
 ### Intent and Rationale
 
 - The issue says: "make the Linux runner use the same version for comparable
-  tests … Do not depend silently on preinstalled runner tools". The pwsh
-  launcher suites run only in `integration-tests`, so that job now gets the same
-  pwsh as the container.
+  tests … Do not depend silently on preinstalled runner tools". The `run.ps1`
+  launcher suites run in the `validate (tests N/4)` shards (shard plan from
+  `test_shard_files.ts`) and in `run-mode`, and the `setup.ps1` suites run in
+  `integration-tests`. All three jobs now get the same pwsh as the container.
 - The job reuses the container's install script rather than restating the
   version in YAML. The issue asks to "use the manifest and shared installer
   fragments wherever possible", and `aws-emulator.yml` already installs the AWS
@@ -45,10 +54,15 @@ Part of #6017.
     symlink and the new `/usr/local/bin/pwsh` both resolve to the pinned
     release.
 - `integration-tests` keeps its existing `continue-on-error: true` (PR #1170:
-  not a required check). A pwsh version mismatch therefore turns that job red
-  but does not block a merge. That is a deliberate, recorded difference.
-- No workflow in this repository runs on a Windows or macOS runner; every job
-  uses `ubuntu-latest`. So the only runner OS to handle is Linux x64.
+  not a required check). A pwsh mismatch there turns that job red but does not
+  block a merge. In the `validate (tests N/4)` shards, which are required
+  checks, a failed install or a version mismatch blocks the merge.
+- No workflow in this repository runs on a Windows or macOS runner. Every job
+  uses `ubuntu-latest`, except `container-build.yml`'s arm64 leg on
+  `ubuntu-24.04-arm`, which runs no pwsh. `container/toolchains/pwsh.sh`
+  installs only the Linux tarball, so the drift test requires each pwsh job to
+  name an `ubuntu-*` runner. A Windows, macOS or matrix-expression runner is a
+  finding.
 
 ### Undiscoverable Facts
 
@@ -76,26 +90,28 @@ Backend/CI change, so no UI evidence applies.
 flowchart LR
     M[container/tools.json<br/>pwsh 7.6.11 + sha256] --> F[container/toolchains/pwsh.sh]
     F --> C[Container image build]
+    F --> S["validate-scripts.yml<br/>tests shards (required)"]
     F --> I["validate-scripts.yml<br/>integration-tests job"]
-    I --> V{"pwsh --version ==<br/>manifest version?"}
-    V -- yes --> T[deno task test:integration]
+    S --> V{"pwsh --version ==<br/>manifest version?"}
+    I --> V
+    V -- yes --> T["deno-test-shard.sh /<br/>deno task test:integration"]
     V -- no --> X[step fails loud]
 ```
 
 ### CI/worker parity (head of this PR)
 
-| Tool or action    | Container / catalogue | CI                                                                                                                    | Drift guarded by                                                                                      |
-| ----------------- | --------------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| pwsh              | 7.6.11                | `integration-tests` installs 7.6.11 through the same fragment and sha256; `pwsh --version` checked                    | `worker/deno/tests/ci_container_parity_6017_test.ts` (this PR)                                        |
-| shellcheck        | 0.11.0                | `validate-scripts.yml` 0.11.0, same amd64 sha256                                                                      | `worker/deno/tests/workflow_definitions_test.ts` (existing)                                           |
-| actionlint        | 1.7.12                | `validate-scripts.yml` 1.7.12, same amd64 sha256                                                                      | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
-| markdownlint-cli2 | 0.24.2                | `markdown-lint.yml` `@0.24.2`                                                                                         | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
-| gitleaks          | 8.30.1                | `gitleaks.yml` 8.30.1, same sha256                                                                                    | `worker/deno/tests/container_manifest_test.ts` (existing)                                             |
-| semgrep           | 1.182.1 wheel         | image tag 1.182.1 (different artefact, same version)                                                                  | `worker/deno/tests/container_manifest_test.ts`, `worker/deno/tests/pinned_actions_test.ts` (existing) |
-| shared Actions    | `PINNED_ACTIONS`      | every workflow under `.github/workflows/`                                                                             | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
-| npm               | 12.2.3                | npm bundled with setup-node                                                                                           | Not compared: the issue says the bundled npm "need not match"                                         |
-| cspell            | 10.7.0                | no workflow runs cspell                                                                                               | Nothing to compare                                                                                    |
-| Rust/clippy       | 1.99.1                | `container-build.yml` runs clippy inside the built image; `cargo-audit.yml`/`cargo-upgrade.yml` use floating `stable` | Not compared: deliberate difference, not closed                                                       |
+| Tool or action    | Container / catalogue | CI                                                                                                                        | Drift guarded by                                                                                      |
+| ----------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| pwsh              | 7.6.11                | `tests`, `run-mode` and `integration-tests` install 7.6.11 through the same fragment and sha256; `pwsh --version` checked | `worker/deno/tests/ci_container_parity_6017_test.ts` (this PR)                                        |
+| shellcheck        | 0.11.0                | `validate-scripts.yml` 0.11.0, same amd64 sha256                                                                          | `worker/deno/tests/workflow_definitions_test.ts` (existing)                                           |
+| actionlint        | 1.7.12                | `validate-scripts.yml` 1.7.12, same amd64 sha256                                                                          | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
+| markdownlint-cli2 | 0.24.2                | `markdown-lint.yml` `@0.24.2`                                                                                             | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
+| gitleaks          | 8.30.1                | `gitleaks.yml` 8.30.1, same sha256                                                                                        | `worker/deno/tests/container_manifest_test.ts` (existing)                                             |
+| semgrep           | 1.182.1 wheel         | image tag 1.182.1 (different artefact, same version)                                                                      | `worker/deno/tests/container_manifest_test.ts`, `worker/deno/tests/pinned_actions_test.ts` (existing) |
+| shared Actions    | `PINNED_ACTIONS`      | every workflow under `.github/workflows/`                                                                                 | `worker/deno/tests/ci_container_parity_6017_test.ts` (#6030)                                          |
+| npm               | 12.2.3                | npm bundled with setup-node                                                                                               | Not compared: the issue says the bundled npm "need not match"                                         |
+| cspell            | 10.7.0                | no workflow runs cspell                                                                                                   | Nothing to compare                                                                                    |
+| Rust/clippy       | 1.99.1                | `container-build.yml` runs clippy inside the built image; `cargo-audit.yml`/`cargo-upgrade.yml` use floating `stable`     | Not compared: deliberate difference, not closed                                                       |
 
 Component versions are the same as at #6030. The before/after audit for those
 components is in that PR's summary, in the history of
@@ -142,17 +158,18 @@ checksum.
   reviewer: missing — reason: the reviewer judged the diff without this summary.
   The table now records pwsh as matched, but the floating `stable` Rust in
   `cargo-audit.yml` and `cargo-upgrade.yml` is recorded, not closed.
-- **met** — PowerShell currently checks only presence/version output of the
+- **partial** — PowerShell currently checks only presence/version output of the
   runner-provided binary, whereas container pins 7.6.8: make the Linux runner
   use the same version for comparable tests, and explicitly handle/test
   supported OS-specific runners. Do not depend silently on preinstalled runner
   tools. — evidence: `.github/workflows/validate-scripts.yml` (Install the
-  pinned PowerShell step),
-  `worker/deno/tests/ci_container_parity_6017_test.ts::ci parity - pwsh used in another job is a runner-pwsh finding (Issue #6017)`
-  — reviewer: partial — reason: both of the reviewer's gaps are fixed in this
-  diff. The stale `validate` check was removed and the drift test now flags any
-  runner-pwsh use. On OS-specific runners, no workflow targets Windows or macOS,
-  which is recorded under Essential Design Decisions.
+  pinned PowerShell step in `tests`, `run-mode` and `integration-tests`),
+  `worker/deno/tests/ci_container_parity_6017_test.ts::ci parity - live integration-tests and tests shards install the container's pinned pwsh (Issue #6017)`,
+  `ci parity - a pwsh job on a Windows or macOS runner is a runner-OS finding (Issue #6017)`
+  — reviewer: partial — reason: the reviewer's gap was that no test checked the
+  pwsh jobs' runner OS. The `runs-on` check now closes it, and the standards
+  reviewer's `run-mode` gap is fixed too. Both fixes came after that review, and
+  no reviewer has re-checked this entry yet.
 - **unrequested** — a hostile 50,000-character whitespace line in the pwsh drift
   fixtures — reviewer: unrequested — reason: the coding standards require one
   hostile case per regex that runs on repository text, and the drift test adds
@@ -161,6 +178,28 @@ checksum.
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — Writing a gate over text (fail closed): the `run-mode` job
+  runs `test:run-mode`, which includes `run_ps1_launcher_test.ts`, on the
+  runner's pwsh, and `pwshInstallDrift` did not cover it — evidence:
+  `.github/workflows/validate-scripts.yml` (`run-mode` job),
+  `worker/deno/tests/ci_container_parity_6017_test.ts` (`PWSH_JOBS`) — reason:
+  fixed in this diff. The job installs the pinned pwsh, and the drift test
+  requires it (red with the step removed).
+- **violation** — Comments match the code: the `tests` comment said
+  `deno-test-shard.sh` fails loud without pwsh — evidence:
+  `.github/workflows/validate-scripts.yml` (`tests` job) — reason: fixed in this
+  diff. It now names `pwsh_suites_in_the_gate_test.ts`.
+- **violation** — A code change owes a docs change: the `integration-tests`
+  comment and this summary said only `integration-tests` provisions pwsh —
+  evidence: `.github/workflows/validate-scripts.yml` (`integration-tests`
+  comment), this file — reason: fixed in this diff.
+- **violation** — DRY: the same install step is written out in three jobs —
+  evidence: `.github/workflows/validate-scripts.yml` (`tests`, `run-mode`,
+  `integration-tests`) — reason: not fixed. The drift test checks that each copy
+  installs from the manifest, unconditionally, before its suites, but not that
+  the `rm` line or the version check match. A shared script or composite action
+  is still to be done.
 
 - **violation** — Writing a gate over text: `pwshInstallDrift` passed an install
   step that was guarded by `if:`, loosened with `|| true`, or only quoted in
@@ -185,7 +224,7 @@ checksum.
 ## Test Plan
 
 - `worker/deno/tests/ci_container_parity_6017_test.ts` (edited) adds the pwsh
-  rule and 15 tests, 35 tests in the file. They cover:
+  rule and 21 tests, 41 tests in the file. They cover:
   - a well-formed fixture, and the live workflow with a positive control;
   - a presence check without the install;
   - an install after the integration run, a commented-out install, and an
@@ -196,14 +235,30 @@ checksum.
     inside `echo`;
   - a `validate` job running `pwsh --version`, plus a `pwsh.sh` look-alike that
     must not fire;
-  - a hostile 50,000-character line.
+  - a hostile 50,000-character line;
+  - a `tests` shard job without the install, with the install after the shard
+    run, or with the install guarded by `if:`;
+  - the shard script run from a job that has no install;
+  - a pwsh job on `windows-latest`, `macos-14` or a matrix expression, and one
+    on `ubuntu-24.04-arm` that must not fire.
 
   No existing test in the file changed its expectations; only its `@std/assert`
   import was extended.
 - Red/green: with `.github/workflows/validate-scripts.yml` restored to
-  `origin/main`,
-  `ci parity - live integration-tests installs the container's pinned pwsh (Issue #6017)`
-  failed. It passes at the head.
+  `origin/main`, the live pwsh test failed. With it restored to `312ed266`,
+  where only `integration-tests` installed pwsh,
+  `ci parity - live integration-tests and tests shards install the container's pinned pwsh (Issue #6017)`
+  also failed (38 passed, 1 failed). It passes at the head (41 passed).
+- At the head (`deno test -A`, stdin from `/dev/null`), 278 tests passed, 0
+  failed, across:
+  - `container_manifest_test.ts`
+  - `pr_check_contexts_test.ts`
+  - `test_shard_plan_test.ts`
+  - `workflow_definitions_test.ts`
+  - `pwsh_suites_in_the_gate_test.ts`
+  - `issue_3333_validate_scripts_pr_only_test.ts`
+  - `run_mode_ci_coverage_test.ts`
+  - `pr_summary_ci_workflow_3768_test.ts`
 - Run on the head (`deno test -A`, stdin from `/dev/null`): the parity test and
   five related tests passed, 246 tests in all, 0 failed:
   - `worker/deno/tests/pr_summary_ci_workflow_3768_test.ts`
@@ -214,7 +269,8 @@ checksum.
 - `actionlint .github/workflows/validate-scripts.yml` exited 0. markdownlint
   reported 0 issues on `docs/CONTAINER.md`.
 - The CI install step itself was not run here, because this host has no GitHub
-  runner. The `integration-tests` job on this PR's head is its first execution.
+  runner. The `tests` and `integration-tests` jobs on this PR's head are its
+  first execution.
 - `./quality.sh < /dev/null` on head `bf28dbcc` reported "Result: PASSED (with
   skipped checks)", with every stage passing except two that were skipped:
   config integration (no `.config.json` on this host) and checkov (not
