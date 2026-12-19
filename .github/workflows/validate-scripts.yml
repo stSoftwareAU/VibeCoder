@@ -523,7 +523,10 @@ jobs:
   integration-tests:
     name: integration tests (not a required check)
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # A timeout cancels the job, and a cancelled job closes `gate` even with
+    # `continue-on-error`. The suites ran 15-19m45s on recent PRs (799 passed at
+    # 19m45s against the old 20-minute cap), so the cap leaves real headroom.
+    timeout-minutes: 30
     # Not required today, and the quality gate must keep it that way: a
     # called workflow's conclusion is what `gate` sees, so a failure here
     # must not fail the run. The job still runs and its result is still read.

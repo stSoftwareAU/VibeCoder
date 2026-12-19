@@ -27,6 +27,7 @@
  */
 
 import type { Result } from "../types.ts";
+import { POOL_LABEL_PATTERN } from "./claude_pool_state.ts";
 import { atomicWrite } from "./file_utils.ts";
 
 /**
@@ -64,6 +65,15 @@ export interface QuotaPauseMarker {
   resetEpochMs?: number;
   /** The run's own words for why it paused, carried into the self-heal log. */
   reason: string;
+  /**
+   * The Claude pool credential the run held and found spent, by label (its
+   * file stem, never a value), when the run ended so the host launcher selects
+   * another (Issue #5973), with when its window reopens in epoch
+   * milliseconds. The host records it and leaves that label out of its next
+   * selection until then, as the worker did in-container from its usage-limit
+   * signal (Issue #2002).
+   */
+  spentCredential?: { label: string; resetEpochMs: number };
 }
 
 /** Path of the quota-pause marker inside a log directory. */
@@ -196,5 +206,18 @@ export async function consumeQuotaPauseMarker(
     reason: typeof parsed.reason === "string" && parsed.reason.trim()
       ? parsed.reason
       : "quota exhausted",
+    // The log directory is shared with the container, so only a label that
+    // is a safe file stem is carried; anything else is dropped (Issue #5973).
+    ...(typeof parsed.spentCredential?.label === "string" &&
+        POOL_LABEL_PATTERN.test(parsed.spentCredential.label) &&
+        typeof parsed.spentCredential.resetEpochMs === "number" &&
+        Number.isFinite(parsed.spentCredential.resetEpochMs)
+      ? {
+        spentCredential: {
+          label: parsed.spentCredential.label,
+          resetEpochMs: parsed.spentCredential.resetEpochMs,
+        },
+      }
+      : {}),
   };
 }

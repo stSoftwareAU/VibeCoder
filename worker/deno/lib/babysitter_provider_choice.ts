@@ -1,10 +1,12 @@
 /** Provider policy for fleet babysitter repairs (Issue #4766). */
 
 import {
+  CLAUDE_PROVIDER_ID,
   DEEPSEEK_PROVIDER_ID,
   resolveAgentProvider,
   resolveAgentProviderId,
 } from "./agent_provider.ts";
+import { createClaudeCredentialPool } from "./claude_credential_pool.ts";
 import { applyProviderCredentialEnv } from "./credential_preflight.ts";
 import { buildDeepSeekChildEnv } from "./deepseek_env.ts";
 import type { EnvLookup } from "./env_lookup.ts";
@@ -28,6 +30,42 @@ export interface BabysitterProviderChoiceDeps {
   ) => Promise<string[]>;
   readonly readEnvironment?: () => Record<string, string>;
   readonly log?: (message: string) => void;
+  /**
+   * Another host pool label with budget that this container does not hold,
+   * read from the host's non-secret pool state (Issue #5973). Production
+   * reads the staged `claude/pool-state.json`.
+   */
+  readonly relaunchLabel?: () => Promise<string | null>;
+}
+
+/**
+ * The container holds one Claude token, but another subscription in the
+ * host's pool still has budget (Issue #5973). The repair is deferred so the
+ * next launch's plan selects that token, rather than buying paid overflow.
+ */
+export class BabysitterRelaunchForCredential extends Error {
+  constructor(label: string) {
+    super(
+      `the Claude credential this repair holds is spent but ${label} in the ` +
+        `host pool still has budget — deferring so the next launch selects ` +
+        `it rather than buying paid overflow (Issue #5973)`,
+    );
+    this.name = "BabysitterRelaunchForCredential";
+  }
+}
+
+/** The production {@link BabysitterProviderChoiceDeps.relaunchLabel}. */
+async function stagedPoolRelaunchLabel(
+  env: EnvLookup,
+  now: number,
+  log: (message: string) => void,
+): Promise<string | null> {
+  return await createClaudeCredentialPool({
+    provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
+    env,
+    now: () => now,
+    log,
+  }).relaunchLabel();
 }
 
 /** Provider selected for one babysitter repair. */
@@ -177,6 +215,15 @@ export async function chooseBabysitterProvider(
         `(${rankedExclusions(selection)})`,
     );
   }
+
+  const relaunch = await (deps.relaunchLabel ??
+    (() =>
+      stagedPoolRelaunchLabel(
+        env,
+        deps.now ?? Date.now(),
+        deps.log ?? ((message) => console.error(message)),
+      )))();
+  if (relaunch !== null) throw new BabysitterRelaunchForCredential(relaunch);
 
   const exportedValues: Record<string, string> = {};
   const exported =

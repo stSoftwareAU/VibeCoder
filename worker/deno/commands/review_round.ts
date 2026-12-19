@@ -23,6 +23,7 @@ import {
   type ReviewRoundDeps,
   runReviewRound,
 } from "../lib/review_round.ts";
+import { parseClaudeLabelList } from "../lib/claude_pool_state.ts";
 import { fingerprintWorkerReviewPolicy } from "../lib/pr_completion_report.ts";
 import { escalationHostId } from "../lib/host_escalation.ts";
 import { reportHostId } from "../lib/pr_discovery_events.ts";
@@ -69,10 +70,26 @@ export async function runReviewRoundCommand(
     return { success: false, message: "--prompt-file <path> is required" };
   }
   let claudeArgs: string[];
+  // Issue #5973: a relaunched round carries the subscriptions earlier
+  // containers tried for the model it resumes at.
+  let triedLabels: string[] = [];
   try {
     claudeArgs = parseClaudeArgs(args["claude-args"] ?? []);
+    if (typeof args["tried-labels"] === "string") {
+      triedLabels = parseClaudeLabelList(args["tried-labels"] as string);
+    }
   } catch (error) {
     return { success: false, message: (error as Error).message };
+  }
+  const startPhase = args["start-phase"];
+  if (
+    startPhase !== undefined && startPhase !== "primary" &&
+    startPhase !== "step-down"
+  ) {
+    return {
+      success: false,
+      message: "--start-phase must be primary or step-down",
+    };
   }
   const prompt = await Deno.readTextFile(promptFile);
   const code = await runReviewRound(
@@ -82,6 +99,13 @@ export async function runReviewRoundCommand(
     // The prompt sits in the round's own directory, which also holds the
     // round's attempt log and each attempt's stream.
     {
+      // Issue #5973: the runner passes --relaunched on its last relaunch, so
+      // that round takes the fallback chain rather than asking again.
+      ...(args["relaunched"] === true || args["relaunched"] === "true"
+        ? { relaunched: true }
+        : {}),
+      ...(triedLabels.length > 0 ? { triedLabels } : {}),
+      ...(startPhase === "step-down" ? { startPhase } : {}),
       roundDir: promptFile.includes("/")
         ? promptFile.replace(/\/[^/]*$/, "") || "/"
         : ".",
