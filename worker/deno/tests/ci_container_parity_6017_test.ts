@@ -3,16 +3,46 @@
  * `container/tools.json` and the Action catalogue in
  * `worker/deno/lib/pinned_actions.ts` (Issue #6017).
  *
+ * Shared CI/container pins that an existing test already owns, so this file
+ * does not re-check them:
+ * - shellcheck (`SHELLCHECK_VERSION` / `SHELLCHECK_SHA256` in
+ *   validate-scripts.yml vs container/tools.json):
+ *   `worker/deno/tests/workflow_definitions_test.ts`,
+ *   "validate-scripts.yml installs the same pinned shellcheck as container/tools.json"
+ * - markdownlint-cli2 (the emitted template's pin vs container/tools.json; it
+ *   does not read the committed markdown-lint.yml):
+ *   `worker/deno/tests/workflow_template_audit_conformance_test.ts`,
+ *   "workflow templates - the markdownlint-cli2 pin matches the fleet's pin"
+ * - gitleaks (`GITLEAKS_VERSION` / `GITLEAKS_SHA256` in gitleaks.yml vs
+ *   container/tools.json):
+ *   `worker/deno/tests/container_manifest_test.ts`,
+ *   "container/ - the gitleaks pin matches the CI workflow's gitleaks CLI (Issue #1596)"
+ * - semgrep (container/tools.json version vs `SEMGREP_IMAGE_TAG`):
+ *   `worker/deno/tests/container_manifest_test.ts`,
+ *   "container/ - semgrep is pinned at the version CI runs (Issue #650)";
+ *   `worker/deno/tests/pinned_actions_test.ts`,
+ *   "pinned_actions - semgrep image is digest-pinned"
+ *
+ * No existing test owns the `ACTIONLINT_*` pins in validate-scripts.yml or
+ * the markdownlint-cli2 pin in the committed markdown-lint.yml, so the tool
+ * rules below check those two.
+ *
  * The drift rules are small pure helpers defined in this file, so nothing
  * exists in production only for a test to read. Every fixture test feeds them
  * literal YAML and a literal manifest, and asserts the exact finding text, so
- * the tests fail on altered sources rather than on comments. The final block
- * runs the same rules over the committed repository.
+ * the tests fail on altered sources rather than on comments. The Action rules
+ * read `uses:` lines through `collectActionPins`, the collector the
+ * workflow-hygiene gate uses. The final block runs the same rules over the
+ * committed repository.
  */
 
 import { assert, assertEquals } from "@std/assert";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { PINNED_ACTIONS } from "../lib/pinned_actions.ts";
+import {
+  type ActionPinComment,
+  collectActionPins,
+} from "../lib/workflow_hygiene_check.ts";
 
 const REPO_ROOT = new URL("../../../", import.meta.url);
 
@@ -34,7 +64,7 @@ type ActionCatalogue = Readonly<
 type Workflows = Readonly<Record<string, string>>;
 
 // ---------------------------------------------------------------------------
-// Tool rules: shellcheck and actionlint env pins, markdownlint-cli2 npm pin
+// Tool rules: actionlint env pins and markdownlint-cli2 npm pin
 // ---------------------------------------------------------------------------
 
 type ToolRule =
@@ -42,12 +72,6 @@ type ToolRule =
   | { tool: string; workflow: string; kind: "npm" };
 
 const TOOL_RULES: readonly ToolRule[] = [
-  {
-    tool: "shellcheck",
-    workflow: "validate-scripts.yml",
-    kind: "env",
-    envPrefix: "SHELLCHECK",
-  },
   {
     tool: "actionlint",
     workflow: "validate-scripts.yml",
@@ -95,8 +119,6 @@ const MARKDOWNLINT_PIN = /markdownlint-cli2@([^\s'"`]+)/g;
  * one per env key the tool rules read. Looked up by key, never built from it.
  */
 const ENV_PIN_PATTERNS: Readonly<Record<string, RegExp>> = {
-  SHELLCHECK_VERSION: /^[ \t]*SHELLCHECK_VERSION:[ \t]*(["'])([^"'\n]*)\1/gm,
-  SHELLCHECK_SHA256: /^[ \t]*SHELLCHECK_SHA256:[ \t]*(["'])([^"'\n]*)\1/gm,
   ACTIONLINT_VERSION: /^[ \t]*ACTIONLINT_VERSION:[ \t]*(["'])([^"'\n]*)\1/gm,
   ACTIONLINT_SHA256: /^[ \t]*ACTIONLINT_SHA256:[ \t]*(["'])([^"'\n]*)\1/gm,
 };
@@ -222,142 +244,47 @@ function toolPinDrift(manifest: ToolManifest, workflows: Workflows): string[] {
 }
 
 // ---------------------------------------------------------------------------
-// Action rules: every `uses:` line against the PINNED_ACTIONS catalogue
+// Action rules: every SHA-pinned `uses:` line against the PINNED_ACTIONS catalogue
 // ---------------------------------------------------------------------------
 
-/** `uses:` key, optionally a list item; group 1 is the rest of the line. */
-const USES_KEY = /^(?:- +)?uses:(.*)$/;
-
 /**
- * An optionally quoted scalar `owner/repo[/path]@ref`, then an optional
- * trailing `# label` comment. Group 2 is the reference, group 3 the label.
- */
-const USES_VALUE = /^(["']?)([^\s"'#]+)\1[ \t]*(?:#(.*))?$/;
-
-const SHA_RE = /^[0-9a-f]{40}$/i;
-
-interface UsesEntry {
-  file: string;
-  line: number;
-  coord: string;
-  ref: string;
-  label: string | undefined;
-}
-
-function isBlankOrComment(line: string): boolean {
-  const trimmed = line.trim();
-  return trimmed === "" || trimmed.startsWith("#");
-}
-
-/** Shortens a value for a finding message so hostile input cannot flood it. */
-function short(value: string): string {
-  return value.slice(0, 60);
-}
-
-/**
- * Parses every `uses:` line in one workflow. Handles the `- uses:` list form,
- * a bare `uses:` key, a value on the line after a bare key, and single- or
- * double-quoted values. Local `./` actions and `docker://` refs are skipped.
- */
-function parseUses(
-  file: string,
-  text: string,
-  findings: string[],
-): UsesEntry[] {
-  const lines = text.split(/\r?\n/);
-  const entries: UsesEntry[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = (lines[i] ?? "").trim();
-    if (isBlankOrComment(trimmed)) continue;
-    const key = USES_KEY.exec(trimmed);
-    if (key === null) continue;
-    const [, keyRest = ""] = key;
-    let rest = keyRest.trim();
-    let lineNo = i + 1;
-    if (rest === "") {
-      let j = i + 1;
-      while (j < lines.length && isBlankOrComment(lines[j] ?? "")) j++;
-      if (j === lines.length) {
-        findings.push(`${file}:${lineNo}: uses has no value`);
-        continue;
-      }
-      rest = (lines[j] ?? "").trim();
-      lineNo = j + 1;
-    }
-    const value = USES_VALUE.exec(rest);
-    if (value === null) {
-      findings.push(
-        `${file}:${lineNo}: uses value "${
-          short(rest)
-        }" is not a plain or quoted scalar`,
-      );
-      continue;
-    }
-    const ref = value[2] ?? "";
-    if (ref.startsWith("./") || ref.startsWith("docker://")) continue;
-    const at = ref.indexOf("@");
-    if (at < 0) {
-      findings.push(
-        `${file}:${lineNo}: uses value "${short(ref)}" has no @ref`,
-      );
-      continue;
-    }
-    entries.push({
-      file,
-      line: lineNo,
-      coord: ref.slice(0, at).split("/").slice(0, 2).join("/"),
-      ref: ref.slice(at + 1),
-      label: value[3] === undefined ? undefined : value[3].trim(),
-    });
-  }
-  return entries;
-}
-
-/**
- * Action-pin drift findings. `compared` counts the distinct catalogue
- * coordinates that were actually found in the workflows, so a pass cannot be
- * vacuous.
+ * Action-pin drift findings. Reads through `collectActionPins`, which yields
+ * only SHA-pinned `uses:` lines; tag refs are refused by the `action-pins`
+ * check in `worker/deno/lib/workflow_file_checks.ts`, not here. `compared`
+ * counts the distinct catalogue coordinates that were actually found in the
+ * workflows, so a pass cannot be vacuous.
  */
 function actionPinDrift(
   catalogue: ActionCatalogue,
   workflows: Workflows,
 ): { findings: string[]; compared: number } {
   const findings: string[] = [];
-  const entries: UsesEntry[] = [];
-  const sorted = Object.entries(workflows).sort(([a], [b]) =>
-    a < b ? -1 : a > b ? 1 : 0
-  );
-  for (const [file, text] of sorted) {
-    entries.push(...parseUses(file, text, findings));
+  const pins: ActionPinComment[] = [];
+  for (const file of Object.keys(workflows).sort()) {
+    pins.push(...collectActionPins(workflows[file] ?? "", file));
   }
 
   const compared = new Set<string>();
   const shasByCoord = new Map<string, Set<string>>();
-  for (const e of entries) {
-    if (SHA_RE.test(e.ref)) {
-      const shas = shasByCoord.get(e.coord) ?? new Set<string>();
-      shas.add(e.ref);
-      shasByCoord.set(e.coord, shas);
-    }
-    const cat = Object.hasOwn(catalogue, e.coord)
-      ? catalogue[e.coord]
-      : undefined;
+  for (const pin of pins) {
+    const coord = pin.action.split("/").slice(0, 2).join("/");
+    const shas = shasByCoord.get(coord) ?? new Set<string>();
+    shas.add(pin.sha);
+    shasByCoord.set(coord, shas);
+
+    const cat = Object.hasOwn(catalogue, coord) ? catalogue[coord] : undefined;
     if (cat === undefined) continue;
-    compared.add(e.coord);
-    const where = `${e.file}:${e.line}`;
-    if (!SHA_RE.test(e.ref)) {
+    compared.add(coord);
+    const where = `${pin.file}:${pin.line}`;
+    if (pin.sha !== cat.sha) {
       findings.push(
-        `${where}: ${e.coord} ref "${e.ref}" is not a 40-character SHA`,
-      );
-    } else if (e.ref !== cat.sha) {
-      findings.push(
-        `${where}: ${e.coord} pinned to "${e.ref}" but the catalogue SHA is "${cat.sha}"`,
+        `${where}: ${coord} pinned to "${pin.sha}" but the catalogue SHA is "${cat.sha}"`,
       );
     }
-    if (e.label !== cat.version) {
-      const shown = e.label === undefined ? "missing" : `"${e.label}"`;
+    if (pin.version !== cat.version) {
+      const shown = pin.version === undefined ? "missing" : `"${pin.version}"`;
       findings.push(
-        `${where}: ${e.coord} label ${shown} but the catalogue version is "${cat.version}"`,
+        `${where}: ${coord} label ${shown} but the catalogue version is "${cat.version}"`,
       );
     }
   }
@@ -378,9 +305,8 @@ function actionPinDrift(
 // Literal fixtures (not read from the repository)
 // ---------------------------------------------------------------------------
 
-const SHELLCHECK_SHA = "1".repeat(64);
-const SHELLCHECK_SHA_OTHER = "2".repeat(64);
 const ACTIONLINT_SHA = "3".repeat(64);
+const ACTIONLINT_SHA_OTHER = "7".repeat(64);
 const SHA_A = "a".repeat(40);
 const SHA_B = "b".repeat(40);
 const SHA_C = "c".repeat(40);
@@ -388,11 +314,6 @@ const SHA_C = "c".repeat(40);
 function fixtureManifest(): ToolManifest {
   return {
     toolchains: [
-      {
-        id: "shellcheck",
-        version: "0.11.0",
-        sha256: { amd64: SHELLCHECK_SHA, arm64: "4".repeat(64) },
-      },
       {
         id: "actionlint",
         version: "1.7.12",
@@ -407,17 +328,6 @@ function fixtureManifest(): ToolManifest {
   };
 }
 
-function shellcheckStep(version: string, sha: string): string {
-  return [
-    "      - name: Install shellcheck",
-    "        env:",
-    `          SHELLCHECK_VERSION: "${version}"`,
-    `          SHELLCHECK_SHA256: "${sha}"`,
-    "        run: |",
-    "          shellcheck --version",
-  ].join("\n");
-}
-
 function actionlintStep(version: string, sha: string): string {
   return [
     "      - name: Install actionlint",
@@ -430,13 +340,10 @@ function actionlintStep(version: string, sha: string): string {
 }
 
 function validateScripts(
-  shellcheckVersion = "0.11.0",
-  shellcheckSha = SHELLCHECK_SHA,
+  actionlintVersion = "1.7.12",
+  actionlintSha = ACTIONLINT_SHA,
 ): string {
-  return [
-    shellcheckStep(shellcheckVersion, shellcheckSha),
-    actionlintStep("1.7.12", ACTIONLINT_SHA),
-  ].join("\n");
+  return actionlintStep(actionlintVersion, actionlintSha);
 }
 
 function markdownLint(version: string): string {
@@ -479,33 +386,32 @@ Deno.test("ci parity - matching tool pins in every workflow yield no findings (I
   );
 });
 
-Deno.test("ci parity - an altered shellcheck version is reported with both values (Issue #6017)", () => {
+Deno.test("ci parity - an altered actionlint version is reported with both values (Issue #6017)", () => {
   assertEquals(
     toolPinDrift(fixtureManifest(), {
-      "validate-scripts.yml": validateScripts("0.10.0"),
+      "validate-scripts.yml": validateScripts("1.7.11"),
       "markdown-lint.yml": markdownLint("0.24.1"),
     }),
     [
-      'validate-scripts.yml: shellcheck SHELLCHECK_VERSION "0.10.0" disagrees with container/tools.json version "0.11.0"',
+      'validate-scripts.yml: actionlint ACTIONLINT_VERSION "1.7.11" disagrees with container/tools.json version "1.7.12"',
     ],
   );
 });
 
-Deno.test("ci parity - an altered shellcheck sha256 is reported with both values (Issue #6017)", () => {
+Deno.test("ci parity - an altered actionlint sha256 is reported with both values (Issue #6017)", () => {
   assertEquals(
     toolPinDrift(fixtureManifest(), {
-      "validate-scripts.yml": validateScripts("0.11.0", SHELLCHECK_SHA_OTHER),
+      "validate-scripts.yml": validateScripts("1.7.12", ACTIONLINT_SHA_OTHER),
       "markdown-lint.yml": markdownLint("0.24.1"),
     }),
     [
-      `validate-scripts.yml: shellcheck SHELLCHECK_SHA256 "${SHELLCHECK_SHA_OTHER}" disagrees with container/tools.json sha256.amd64 "${SHELLCHECK_SHA}"`,
+      `validate-scripts.yml: actionlint ACTIONLINT_SHA256 "${ACTIONLINT_SHA_OTHER}" disagrees with container/tools.json sha256.amd64 "${ACTIONLINT_SHA}"`,
     ],
   );
 });
 
 Deno.test("ci parity - an altered second actionlint version is reported when the first matches (Issue #6017)", () => {
   const validate = [
-    shellcheckStep("0.11.0", SHELLCHECK_SHA),
     actionlintStep("1.7.12", ACTIONLINT_SHA),
     actionlintStep("1.7.11", ACTIONLINT_SHA),
   ].join("\n");
@@ -534,17 +440,18 @@ Deno.test("ci parity - an altered markdownlint-cli2 install version is reported 
 
 Deno.test("ci parity - a missing pin fails closed (Issue #6017)", () => {
   const validate = [
-    "      - name: Install shellcheck",
+    "      - name: Install actionlint",
     "        env:",
-    `          SHELLCHECK_SHA256: "${SHELLCHECK_SHA}"`,
-    actionlintStep("1.7.12", ACTIONLINT_SHA),
+    `          ACTIONLINT_SHA256: "${ACTIONLINT_SHA}"`,
+    "        run: |",
+    "          actionlint -version",
   ].join("\n");
   assertEquals(
     toolPinDrift(fixtureManifest(), {
       "validate-scripts.yml": validate,
       "markdown-lint.yml": markdownLint("0.24.1"),
     }),
-    ["validate-scripts.yml: no SHELLCHECK_VERSION pin found"],
+    ["validate-scripts.yml: no ACTIONLINT_VERSION pin found"],
   );
 });
 
@@ -583,7 +490,7 @@ Deno.test("ci parity - an altered re-wrapped npm install version is reported (Is
 
 Deno.test("ci parity - commented-out tool pins are ignored (Issue #6017)", () => {
   const validate = [
-    `      # SHELLCHECK_VERSION: "0.10.0"`,
+    `      # ACTIONLINT_VERSION: "1.7.11"`,
     validateScripts(),
   ].join("\n");
   const markdown = [
@@ -599,19 +506,18 @@ Deno.test("ci parity - commented-out tool pins are ignored (Issue #6017)", () =>
   );
 });
 
-Deno.test("ci parity - a huge unterminated SHELLCHECK_VERSION value is a bounded missing-pin finding (Issue #6017)", () => {
-  const hostile = 'SHELLCHECK_VERSION: "' + " ".repeat(50000);
+Deno.test("ci parity - a huge unterminated ACTIONLINT_VERSION value is a bounded missing-pin finding (Issue #6017)", () => {
+  const hostile = 'ACTIONLINT_VERSION: "' + " ".repeat(50000);
   const validate = [
     hostile,
-    `          SHELLCHECK_SHA256: "${SHELLCHECK_SHA}"`,
-    actionlintStep("1.7.12", ACTIONLINT_SHA),
+    `          ACTIONLINT_SHA256: "${ACTIONLINT_SHA}"`,
   ].join("\n");
   assertEquals(
     toolPinDrift(fixtureManifest(), {
       "validate-scripts.yml": validate,
       "markdown-lint.yml": markdownLint("0.24.1"),
     }),
-    ["validate-scripts.yml: no SHELLCHECK_VERSION pin found"],
+    ["validate-scripts.yml: no ACTIONLINT_VERSION pin found"],
   );
 });
 
@@ -630,21 +536,24 @@ Deno.test("ci parity - a huge markdownlint-cli2@ run with no version is a bounde
 // Fixture tests: Action rules
 // ---------------------------------------------------------------------------
 
-Deno.test("ci parity - matching Action SHAs and labels in every syntax form yield no findings (Issue #6017)", () => {
+Deno.test("ci parity - matching Action SHAs and labels in trailing and leading comment forms yield no findings (Issue #6017)", () => {
   const ci = [
     "jobs:",
     "  build:",
     "    steps:",
-    `      - uses: "actions/checkout@${SHA_A}" # v7.0.1`,
-    "      - name: again",
-    `        uses: 'actions/checkout@${SHA_A}' # v7.0.1`,
-    "      - uses:",
-    `          actions/checkout@${SHA_A} # v7.0.1`,
+    `      - uses: actions/checkout@${SHA_A} # v7.0.1`,
   ].join("\n");
-  assertEquals(actionPinDrift(CATALOGUE, { "ci.yml": ci }), {
-    findings: [],
-    compared: 1,
-  });
+  const release = [
+    "jobs:",
+    "  release:",
+    "    steps:",
+    "      # actions/checkout@v7.0.1",
+    `      - uses: actions/checkout@${SHA_A}`,
+  ].join("\n");
+  assertEquals(
+    actionPinDrift(CATALOGUE, { "ci.yml": ci, "release.yml": release }),
+    { findings: [], compared: 1 },
+  );
 });
 
 Deno.test("ci parity - a catalogue SHA that differs is reported (Issue #6017)", () => {
@@ -675,14 +584,14 @@ Deno.test("ci parity - a label that differs with the same SHA is reported (Issue
   );
 });
 
-Deno.test("ci parity - a tag ref for a catalogue action is reported (Issue #6017)", () => {
+Deno.test("ci parity - a catalogue pin with no version comment is reported as a missing label (Issue #6017)", () => {
   assertEquals(
     actionPinDrift(CATALOGUE, {
-      "ci.yml": "- uses: actions/checkout@v4 # v7.0.1",
+      "ci.yml": `- uses: actions/checkout@${SHA_A}`,
     }),
     {
       findings: [
-        'ci.yml:1: actions/checkout ref "v4" is not a 40-character SHA',
+        'ci.yml:1: actions/checkout label missing but the catalogue version is "v7.0.1"',
       ],
       compared: 1,
     },
@@ -704,37 +613,12 @@ Deno.test("ci parity - a non-catalogue action used with two SHAs across workflow
   );
 });
 
-Deno.test("ci parity - commented-out uses lines are ignored (Issue #6017)", () => {
-  const ci = [
-    "      # uses: actions/checkout@deadbeef # v9",
-    `      - uses: actions/checkout@${SHA_A} # v7.0.1`,
-  ].join("\n");
-  assertEquals(actionPinDrift(CATALOGUE, { "ci.yml": ci }), {
-    findings: [],
-    compared: 1,
-  });
-});
-
-Deno.test("ci parity - a non-catalogue action used consistently, plus local and docker refs, yields no findings (Issue #6017)", () => {
-  const ci = [
-    `- uses: owner/tool@${SHA_C} # v1.2.3`,
-    "- uses: ./.github/actions/local",
-    "- uses: docker://alpine:3.20",
-  ].join("\n");
+Deno.test("ci parity - a non-catalogue action used consistently across workflows yields no findings (Issue #6017)", () => {
+  const ci = `- uses: owner/tool@${SHA_C} # v1.2.3`;
   const release = `- uses: owner/tool/sub@${SHA_C} # v1.2.3`;
   assertEquals(
     actionPinDrift(CATALOGUE, { "ci.yml": ci, "release.yml": release }),
     { findings: [], compared: 0 },
-  );
-});
-
-Deno.test("ci parity - a huge unterminated uses value is a bounded no-ref finding (Issue #6017)", () => {
-  assertEquals(
-    actionPinDrift(CATALOGUE, { "ci.yml": "- uses: " + "a".repeat(50000) }),
-    {
-      findings: [`ci.yml:1: uses value "${"a".repeat(60)}" has no @ref`],
-      compared: 0,
-    },
   );
 });
 
@@ -760,10 +644,10 @@ Deno.test("ci parity - live tool pins agree with container/tools.json (Issue #60
     await Deno.readTextFile(new URL("container/tools.json", REPO_ROOT)),
   );
   const workflows = await loadLiveWorkflows();
-  // Positive control: each shared tool must be parsed, so the drift check
-  // cannot pass vacuously on a renamed env key or a moved install line.
+  // Positive control: each tool this file checks must be parsed, so the drift
+  // check cannot pass vacuously on a renamed env key or a moved install line.
   const pins = collectToolPins(workflows);
-  for (const tool of ["shellcheck", "actionlint", "markdownlint-cli2"]) {
+  for (const tool of ["actionlint", "markdownlint-cli2"]) {
     assert(
       pins.some((p) => p.tool === tool),
       `no ${tool} pin was parsed from the live workflows`,
