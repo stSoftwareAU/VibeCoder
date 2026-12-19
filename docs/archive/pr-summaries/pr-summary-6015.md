@@ -10,9 +10,9 @@ A shared test validator, `worker/deno/tests/support/node_runtime_assert.ts`, now
 checks this repository's workflows and the rendered templates alike. Each
 setup-node step must be followed by an assert of the runtime it selected. The
 assert step may carry only `name` and `run`, so `if:`, `continue-on-error:` or
-`shell:` cannot disable it. Setup-node steps are matched through the scanner's
-own `isSetupNodeStep`, now exported from
-`worker/deno/lib/node_runtime_pin_scanner.ts`.
+`shell:` cannot disable it. Setup-node steps are matched through
+`isSetupNodeStep` in the new `worker/deno/lib/setup_node_step.ts`, which the
+scanner `worker/deno/lib/node_runtime_pin_scanner.ts` now uses too.
 
 The fleet rollout is still outstanding: the repositories the issue names still
 select `lts/*` on their default branches, and this run cannot write to them.
@@ -80,7 +80,7 @@ flowchart LR
     AS -->|mismatch| F["job fails before any input"]
     AS -->|match| ML["markdownlint-cli2"]
     V["tests/support/node_runtime_assert.ts"] -.checks.-> AS
-    S["isSetupNodeStep<br/>(node_runtime_pin_scanner.ts)"] --> V
+    S["isSetupNodeStep<br/>(setup_node_step.ts)"] --> V
 ```
 
 **Original trigger closed.** On the base branch, VibeCoder's `markdown-lint.yml`
@@ -99,13 +99,16 @@ actions, and the self-test reads every workflow file under `.github/workflows/`.
 Its positive control fails the test if no setup-node step is found.
 
 Security-fix regression test:
-`worker/deno/tests/node_runtime_self_6015_test.ts::VibeCoder's own workflows assert the effective Node runtime after setup-node`.
+`worker/deno/tests/node_runtime_self_6015_test.ts::VibeCoder workflows assert the effective Node runtime after setup-node`.
 
-- With `.github/workflows/markdown-lint.yml` restored to `origin/main` and the
-  new scanner kept, it failed (`FAILED | 10 passed | 1 failed`).
-- With both changed non-test files restored to base, the test module failed to
-  load, because `isSetupNodeStep` is not exported there.
-- At the head it passes.
+- In a fresh clone at code head `33af8c0c`, with the changed non-test files that
+  exist at base (`.github/workflows/markdown-lint.yml` and
+  `worker/deno/lib/node_runtime_pin_scanner.ts`) restored to merge-base
+  `a7408b69`, the test loaded and failed on its assertion
+  (`markdownlint step 1: next step does not assert test "$(node --version)" = "v$(cat .node-version)"`;
+  `FAILED | 0 passed | 1 failed`). `worker/deno/lib/setup_node_step.ts` is new,
+  so it has no base version.
+- At the head it passes (`ok | 1 passed | 0 failed`).
 
 **Fleet inventory**, default branches. OBSERVED means the version was read from
 a job log; INFERRED means it was not.
@@ -144,7 +147,7 @@ PR adds no rule to a prompt or standard.
   effective runtime before inputs are processed. — evidence:
   `worker/deno/tests/node_runtime_pins_6015_test.ts::rendered templates pin the patched Node and assert the runtime`,
   `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - flags unsupported and older 26.x pins in a workflow`,
-  `worker/deno/tests/node_runtime_self_6015_test.ts::VibeCoder's own workflows assert the effective Node runtime after setup-node`
+  `worker/deno/tests/node_runtime_self_6015_test.ts::VibeCoder workflows assert the effective Node runtime after setup-node`
   — reviewer: met
 - **partial** — Affected repositories have either a merged safe workflow fix or
   an explicitly linked remediation PR/issue with tracked rollout; report which
@@ -179,9 +182,8 @@ PR adds no rule to a prompt or standard.
 - **violation** — DRY, one owner per rule: the setup-node match was restated
   case-sensitively and missed `Actions/Setup-Node@…` — evidence:
   `worker/deno/tests/support/node_runtime_assert.ts:32` — reason: fixed in this
-  diff. `isSetupNodeStep` is exported from
-  `worker/deno/lib/node_runtime_pin_scanner.ts`, `collectSteps` uses it, and
-  both test helpers import it. Test
+  diff. `isSetupNodeStep` lives in `worker/deno/lib/setup_node_step.ts`; the
+  scanner's `collectSteps` uses it, and both test helpers import it. Test
   `runtime-assert validator matches setup-node case-insensitively, like the scanner`.
 - **clean** — Australian English; a workflow behaviour change extends the
   validator, with positive and negative tests; no dummy or "how" tests; the new
@@ -195,10 +197,10 @@ PR adds no rule to a prompt or standard.
 ## Test Plan
 
 - New `worker/deno/tests/node_runtime_self_6015_test.ts`, 11 tests:
-  - `VibeCoder's own workflows assert the effective Node runtime after setup-node`
+  - `VibeCoder workflows assert the effective Node runtime after setup-node`
     reads every workflow under `.github/workflows/`, with a positive control
     that at least one setup-node step exists.
-  - `VibeCoder's .node-version is a patched release under the fleet Node policy`
+  - `VibeCoder .node-version is a patched release under the fleet Node policy`
     runs `assessNodeVersion` on the real file. It is expected green on base,
     since #6016 already set 24.24.0, and pins that state.
   - Validator cases for a `node-version-file` step. Accepted: the single-line
@@ -221,9 +223,11 @@ PR adds no rule to a prompt or standard.
   step followed by the assert` ([]) and the rendered-template test
   (4 steps, no problems) still pass, and each still fails with the validator
   broken.
-- Edited `worker/deno/lib/node_runtime_pin_scanner.ts`: `collectSteps` now calls
-  the exported `isSetupNodeStep`, with the same condition as before. The scanner
-  suites below pass unchanged.
+- New `worker/deno/lib/setup_node_step.ts` holds `isSetupNodeStep`, moved there
+  so the test support module does not depend on the scanner's base version.
+  Edited `worker/deno/lib/node_runtime_pin_scanner.ts`: `collectSteps` now calls
+  it, with the same condition as before. The scanner suites below pass
+  unchanged.
 - Corpus run over this repository's workflow files. One file has setup-node. On
   base the validator reports it (`markdown-lint.yml`, a true positive); at head
   it reports nothing. The rendered templates have 4 setup-node steps and 0
