@@ -167,6 +167,7 @@ import {
 } from "../idle_task_snapshot.ts";
 import { ensureLabelExists as defaultEnsureLabelExists } from "../label_operations.ts";
 import { repoCheckoutPath } from "../repo_checkout_path.ts";
+import { readConfinedTextFile } from "../configured_dependency_age.ts";
 import {
   renderCostCandidates,
   scanWorkflowCost,
@@ -899,10 +900,14 @@ export async function runGitHubActionsAuditScan(
 // Template factory
 // ---------------------------------------------------------------------------
 
+/** Largest `node-version-file` the pre-filer will read (64 KiB). */
+const MAX_NODE_VERSION_FILE_BYTES = 64 * 1024;
+
 /**
- * Read a repo-relative text file from a checkout (Issue #6015). An absolute
- * path or one that climbs out with `..` resolves `null`, as does a missing or
- * unreadable file.
+ * Read a repo-relative text file from a checkout (Issue #6015). A path that
+ * is absolute, climbs out with `..` or resolves (through a symlink) outside
+ * the checkout, and a missing, oversized or unreadable file, all resolve
+ * `null`; the confinement is `readConfinedTextFile`'s.
  */
 export async function readRepoTextFile(
   repoPath: string,
@@ -912,8 +917,13 @@ export async function readRepoTextFile(
     return null;
   }
   try {
-    return await Deno.readTextFile(`${repoPath}/${relPath}`);
+    return await readConfinedTextFile(
+      repoPath,
+      relPath,
+      MAX_NODE_VERSION_FILE_BYTES,
+    );
   } catch {
+    // Missing or refused: the caller files the "no readable version" finding.
     return null;
   }
 }
