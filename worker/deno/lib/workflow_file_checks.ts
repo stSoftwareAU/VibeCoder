@@ -56,6 +56,7 @@ import {
   scanArtifactUploads,
 } from "./artifact_upload_scanner.ts";
 import { scanGitleaksDrift } from "./gitleaks_drift_scanner.ts";
+import { scanNodeRuntimePins } from "./node_runtime_pin_scanner.ts";
 import { scanSemgrepTokenDrift } from "./semgrep_token_drift_scanner.ts";
 import {
   collectActionPins,
@@ -255,6 +256,12 @@ export const WORKFLOW_FILE_CHECKS: readonly WorkflowFileCheck[] = [
     label:
       "no `semgrep ci --config` step has `SEMGREP_APP_TOKEN` in scope (`semgrep ci` rejects the pair)",
     run: (files) => scanSemgrepTokenDrift(files).map(fromScanner),
+  },
+  {
+    id: "node-runtime-pins",
+    label:
+      "every `actions/setup-node` step pins an exact Node release at or above its line's patched floor",
+    run: (files) => scanNodeRuntimePins(files).map(fromScanner),
   },
   {
     id: "strict-mode",
