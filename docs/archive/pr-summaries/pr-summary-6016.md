@@ -152,112 +152,6 @@ flowchart LR
   - #6016: Security: update VibeCoder Node.js 24 runtime and container to
     patched 24.24.0 or later
 
-## Acceptance Criteria
-
-<!-- vibe-spec-review inputs="diff+issue-body" -->
-
-- **partial** — Automated manifest/Containerfile/.node-version consistency and
-  checksum validation tests pass; exercise mismatch failure and the
-  advisory-aware release-age policy. Both architectures build/verify through
-  normal CI; record image digest and `node --version` from rebuilt images
-  (>=24.24.0). Verify new VibeCoder markdown-lint CI runtime and run relevant
-  provider/tool smoke tests with synthetic inputs, no live credentials —
-  evidence:
-  `worker/deno/tests/supply_chain_gate_test.ts::supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)`,
-  `worker/deno/tests/container_arm64_build_6016_test.ts::findArm64BuildViolations - the committed workflow builds the arm64 image and checks its Node pin`,
-  the amd64 and markdown-lint log lines under Evidence, and #6027's tests
-  (`worker/deno/tests/node_runtime_24_pin_6016_test.ts`,
-  `worker/deno/tests/node_version_drift_6016_test.ts`) — reviewer: partial —
-  reason: done: the consistency, checksum and mismatch tests (#6027); the arm64
-  CI build with its Node check (this PR); the amd64 `node --version`, image
-  digest and tool smoke results; markdown-lint on 24.24.0. Still outstanding:
-  - The arm64 job has not run yet. Its first run is this PR's CI, so no arm64
-    `node --version` or digest is recorded here.
-  - The advisory exemption is not exercised for Node; see Essential Design
-    Decisions for why.
-  - The provider and tool smoke tests ran on amd64 only, and there is no Gemini
-    smoke test.
-- **partial** — Verify npm remains governed by its own pin and is compatible;
-  preserve Graft's header installation and provider CLI/toolchain compatibility
-  (Gemini, Playwright, markdownlint-cli2). Rebuild and publish through the
-  standard container release pipeline, ensuring neither cached old layers nor
-  stale image tags silently preserve the vulnerable runtime — evidence: the
-  amd64 log lines under Evidence (npm 12.2.1, Graft, Playwright,
-  markdownlint-cli2, the uncached Node layer) and the arm64 job's npm comparison
-  — reviewer: partial — reason: done: npm keeps its own pin in both images, and
-  Graft, Playwright and markdownlint-cli2 pass in the amd64 image. Still
-  outstanding:
-  - Gemini is not in `installedProviders`, so the default image does not carry
-    it and `container-build.yml` never installs or runs it.
-  - external: publishing runs through the release pipeline after merge; #6022
-    verifies the deployed image. The only cache evidence is one amd64 Node layer
-    logged as not `CACHED`, and nothing here guards against a stale image tag.
-- **met** — Stay on Node 24 LTS and update to >=24.24.0 (newest appropriate
-  patched 24.x version under the existing release-age policy), keeping the
-  manifest, Containerfile ARG and .node-version synchronised — evidence:
-  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - the image, manifest and .node-version are at or above the 24.24.0 security floor`
-  (PR #6027) — reviewer: met
-- **met** — Obtain the real official AMD64 and ARM64 release archive checksums
-  from upstream authenticated release metadata; validate both, and retain the
-  checksum verification during build — evidence:
-  `worker/deno/tests/node_runtime_24_pin_6016_test.ts::Node pin - checksums match the digests recorded from the signed SHASUMS256 of the release`
-  (PR #6027); the amd64 build's `/tmp/node.tar.xz: OK`; the arm64 job now runs
-  the arm64 digest check in CI — reviewer: met
-- **met** — Keep the generated/floating CI workflow rollout separate from this
-  exact runtime pin fix — evidence: the diff changes only `container-build.yml`
-  and no generated or floating workflow pin — reviewer: met
-- **met** — Record the advisory and affected/fixed versions (owner
-  clarification) — evidence: the `node` notes in `container/tools.json` (PR
-  #6027) — reviewer: met
-- **unrequested** — the `arm64-ci-build` supply-chain gate rule and
-  `findArm64BuildViolations` — reviewer: unrequested — reason: the repository's
-  standards require a workflow behaviour change to extend the workflow
-  validator, and the gate is the validator's production caller.
-
-## Standards Review
-
-<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
-
-- **violation** — Writing a gate over text: the validator passed when the Node
-  comparison was deleted, its `exit 1` became `true`, or the job gained
-  `if: false` or `continue-on-error: true` — evidence:
-  `worker/deno/lib/container_manifest.ts:1407` — reason: fixed in this diff (the
-  job is now judged per step, and each edit has a test)
-- **violation** — documented contract: the doc comment and `docs/CONTAINER.md`
-  said npm was checked, but the validator had no npm rule — evidence:
-  `worker/deno/lib/container_manifest.ts:1335` — reason: fixed in this diff (npm
-  gets the same three requirements as node)
-- **violation** — nothing exists only for a test to read:
-  `findArm64BuildViolations` had no production caller — evidence:
-  `worker/deno/lib/container_manifest.ts:1360` — reason: fixed in this diff
-  (`findArm64CiBuildGaps` in `worker/deno/lib/supply_chain_gate.ts` calls it for
-  the `arm64-ci-build` rule)
-- **violation** — Writing a gate over text: the arm64 validator ignored a step's
-  `if:`, `shell:` and `env:`, the job's `IMAGE_CHANGED`, `needs`, env and
-  `container:`, and `GITHUB_ENV` writes, so `if: false` on the build or verify
-  step or a constant `IMAGE_CHANGED` passed — evidence:
-  `worker/deno/lib/container_manifest.ts:1407` — reason: fixed in this diff
-  (each bypass has a failing-first test in `container_arm64_build_6016_test.ts`;
-  the remaining text-matching limits are listed under Evidence and in
-  `docs/SUPPLY-CHAIN-GATE.md`)
-- **violation** — DRY, one owner per rule: the `IMAGE_CHANGED` gate, step
-  `env:`, `GITHUB_ENV` and job-env rules restate private checks in
-  `worker/deno/lib/aws_emulator_workflow_check.ts` (`imageGateProblems` and the
-  agent-run step checks) instead of exporting them — evidence:
-  `worker/deno/lib/container_manifest.ts:1541` — reason: not fixed in this diff;
-  the two copies now use the same exact strings, but a change to the gate must
-  still land in both. Extracting a shared job-gate helper from the `container`
-  job's checker is left to the reviewer's call.
-- **clean** — the reviewer checked these and found them compliant: Australian
-  English; reuse of `codeOf`, `checksWithoutShortCircuit` and `@std/yaml/parse`
-  (already in the import map and lockfile); fail-closed handling of unreadable
-  YAML; behaviour tests through the public function with no source-text grep;
-  workflow hardening (SHA pins, `persist-credentials:
-  false`, timeout,
-  inherited read-only permissions, `set -euo pipefail`, `< /dev/null`); no
-  existing test edited. On re-review: every new gate branch has a negative test,
-  and the `docs/SUPPLY-CHAIN-GATE.md` row and the JSDoc match the code.
-
 ## Test Plan
 
 - Added `worker/deno/tests/container_arm64_build_6016_test.ts` (25 tests). Each
@@ -339,3 +233,16 @@ flowchart LR
   were skipped by default, and checkov runs in CI. Deno tests took 1023.2s. It
   was not re-run after the step-gate hardening; the worker re-runs the quality
   gate before raising the pull request.
+
+## Acceptance Criteria
+
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — Automated manifest/Containerfile/.node-version consistency and checksum validation tests pass; exercise mismatch failure and the advisory-aware release-age policy. Both architectures build/verify through normal CI; record image digest and node --version from rebuilt images (>=24.24.0). Verify new Vi — evidence: `worker/deno/tests/container_arm64_build_6016_test.ts; worker/deno/tests/supply_chain_gate_test.ts; worker/deno/lib/container_manifest.ts::findArm64BuildViolations; .github/workflows/container-build.yml (arm64 job); docs/archive/pr-summaries/pr-summary-6016.md (amd64 image digest sha256:585faa38…, no` — reviewer: partial — reason: the arm64 image's digest and node --version from a CI run are not recorded yet, and the provider/tool smoke tests ran on amd64 only, with no Gemini smoke test
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — DRY, one owner per rule: arm64JobProblems and runsWhenImageChanged in container_manifest.ts copy the container job's checks from aws_emulator_workflow_check.ts instead of exporting one shared job-gate helper and calling it from both places. The copied checks are: the step gate env.IMAGE_CHANGED == ' — evidence: `worker/deno/lib/container_manifest.ts:1541` — reason: not fixed in this diff: these lines are new in this diff, so the fix belongs in this PR, not a follow-up issue. This turn could not change code, so the PR must not be raised until one shared helper is extracted and both checkers call it
+- **clean** — Australian English in new identifiers and messages, TDD (container_arm64_build_6016_test.ts and supply_chain_gate_test.ts cover the new checks, including failure cases), errors fail loud (a workflow that cannot be parsed is reported as a violation), JSDoc on new exports, no secrets or live credentia
