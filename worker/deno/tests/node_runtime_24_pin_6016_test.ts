@@ -11,6 +11,7 @@ import {
   parseContainerManifest,
 } from "../lib/container_manifest.ts";
 import { compareSemver, parseSemver } from "../lib/osv_advisory_scan.ts";
+import { findNodeVersionDrift } from "../lib/supply_chain_gate.ts";
 import {
   clearsMinimumAge,
   DEFAULT_TOOL_QUARANTINE_HOURS,
@@ -49,6 +50,7 @@ async function readCommitted() {
     await Deno.readTextFile(new URL(".node-version", REPO_ROOT))
   ).trim();
   return {
+    manifestText,
     manifest,
     containerfile,
     version: node.version,
@@ -129,6 +131,14 @@ Deno.test("findContainerfileViolations - reports a Node version or checksum ARG 
       .some((v) => v.includes("NODE_SHA256_ARM64")),
     "a drifted NODE_SHA256_ARM64 must be reported",
   );
+});
+
+Deno.test("findNodeVersionDrift - reports a .node-version that drifts from the manifest's Node", async () => {
+  const c = await readCommitted();
+  assertEquals(findNodeVersionDrift(c.nodeVersionFile, c.manifestText), []);
+  const drift = findNodeVersionDrift("24.22.1\n", c.manifestText);
+  assertEquals(drift.map((f) => f.rule), ["node-version-drift"]);
+  assertEquals(drift[0]!.file, ".node-version");
 });
 
 Deno.test("Node pin - the adopted release cleared the 24-hour release-age window", async () => {
