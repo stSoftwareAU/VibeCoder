@@ -44,17 +44,20 @@
  *     read still fails closed. A network
  *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
- *     with no YAML key, or whose key is `run` or `script`) that names such a
+ *     with no YAML key, whose key is `run` or `script`, or inside a `run` or
+ *     `script` block) that names such a
  *     host, whatever it calls, unless every command on it is `echo` or
  *     `printf` (a row that names no command, such as a bare `HOST="x"`, is
  *     code, so an assigned host on it is judged). Comments and value rows
  *     (`name:`, `uses:`, `url:` under
- *     `environment:`, `env:` values …) are not shell code. A key-less row is
- *     shell only when the nearest block-scalar opener above it in the hunk
- *     (`key: |` or `key: >` at a shallower indent) is `run` or `script`; a row
- *     under any other opener (`body: |`, an `env:` variable) is not, and with
- *     no opener visible (the hunk starts mid-block) it is, so the scan fails
- *     closed. The command words are
+ *     `environment:`, `env:` values …) are not shell code. Every line of a
+ *     visible block scalar owned by `run` or `script` is a shell or script row,
+ *     key-shaped or not (an object-literal property, a label line; Issue
+ *     #5965). Otherwise a key-less row is shell unless the nearest opener above
+ *     it in the hunk (`key: |` or `key: >` at a shallower indent) is another
+ *     key's (`body: |`, an `env:` variable); with no opener visible (the hunk
+ *     starts mid-block) a key-less row is shell, so the scan fails closed, and
+ *     a key-shaped row is read as a YAML key. The command words are
  *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
  *     `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`,
  *     `dig` and `nslookup`. The last eight are host-only tools
@@ -915,34 +918,50 @@ function shellCommandsIn(body: string): ShellCommand[] {
 }
 
 /**
- * The shell text of a logical row: the value of its `run:` or `script:` key, or
- * the row itself for a line of a block (a row with no YAML key) when
- * `keylessIsShell` (the block's owner is `run`, `script` or not visible). Null
- * for a comment, a row under any other key, or a key-less row of another
- * key's block.
+ * Who owns the block scalar a row sits in: the nearest visible opener above it.
+ * `"shell"`: a `run:` or `script:` opener, so the row is a line of that block.
+ * `"other"`: another key's block (`body: |`, an `env:` variable). `"unseen"`:
+ * no opener is visible (the hunk starts mid-block).
  */
-function shellBodyOf(text: string, keylessIsShell = true): string | null {
+type BlockOwner = "shell" | "other" | "unseen";
+
+/**
+ * The shell text of a logical row: the value of its `run:` or `script:` key, or
+ * the row itself for a line of a block. A `run:` or `script:` row is always
+ * read by its value, whatever the owner, so its command word is the real
+ * command (a heredoc line writing a workflow, `run: gh secret set …`). Issue
+ * #5965: every other line of a `run` or `script` block (`owner` is `"shell"`)
+ * is shell, key-shaped or not (an object-literal property, a heredoc label).
+ * Otherwise a keyed row is not shell, and a key-less row is shell unless
+ * `owner` is `"other"`. Null for a comment or any row that is not shell.
+ */
+function shellBodyOf(
+  text: string,
+  owner: BlockOwner = "unseen",
+): string | null {
   if (text.trimStart().startsWith("#")) return null;
-  let body = text.slice((YAML_PREFIX.exec(text) as RegExpExecArray)[0].length);
+  const prefix = (YAML_PREFIX.exec(text) as RegExpExecArray)[0].length;
+  const body = text.slice(prefix);
   const key = YAML_KEY.exec(body);
-  if (key) {
-    if (key[1] !== "run" && key[1] !== "script") return null;
-    body = body.slice(key[0].length);
-  } else if (!keylessIsShell) {
-    return null;
+  if (key && (key[1] === "run" || key[1] === "script")) {
+    return body.slice(key[0].length);
   }
-  return body;
+  if (owner === "shell") return body;
+  return key || owner === "other" ? null : body;
 }
 
 /**
- * For each row of a hunk (by line), whether a key-less row there counts as
- * shell: the nearest block-scalar opener above it (a `key: |` or `key: >` row
- * at a shallower indent, among the hunk's new-side rows) is `run` or `script`.
- * With no opener visible (the hunk starts mid-block) it counts, fail closed.
+ * For each row of a hunk (by line), the owner of the nearest block-scalar
+ * opener above it (a `key: |` or `key: >` row whose key column is shallower
+ * than the row's indent, among the hunk's new-side rows). An opener's indent is
+ * its key column, so a `- run: |` sibling key such as `env:` ends the block. A
+ * row under a `run` or `script` opener is a line of that block: it is `"shell"`
+ * and never a new opener, even if it looks like `key: |`. With no opener
+ * visible the owner is `"unseen"`.
  */
-function keylessShellRows(rows: Row[]): Map<number, boolean> {
-  const out = new Map<number, boolean>();
-  const openers: { indent: number; shell: boolean }[] = [];
+function blockOwners(rows: Row[]): Map<number, BlockOwner> {
+  const out = new Map<number, BlockOwner>();
+  const openers: { indent: number; owner: BlockOwner }[] = [];
   for (const row of rows) {
     if (row.text.trim() === "") continue;
     const indent = indentOf(row.text);
@@ -951,18 +970,19 @@ function keylessShellRows(rows: Row[]): Map<number, boolean> {
     ) {
       openers.pop();
     }
-    out.set(row.line, openers[openers.length - 1]?.shell ?? true);
-    const body = row.text.slice(
-      (YAML_PREFIX.exec(row.text) as RegExpExecArray)[0].length,
-    );
+    const top = openers[openers.length - 1];
+    out.set(row.line, top?.owner ?? "unseen");
+    if (top?.owner === "shell") continue;
+    const prefix = (YAML_PREFIX.exec(row.text) as RegExpExecArray)[0].length;
+    const body = row.text.slice(prefix);
     const key = YAML_KEY.exec(body);
     if (
       key &&
       BLOCK_SCALAR.test(body.slice(key[0].length).split(" #")[0]!.trim())
     ) {
       openers.push({
-        indent,
-        shell: key[1] === "run" || key[1] === "script",
+        indent: prefix,
+        owner: key[1] === "run" || key[1] === "script" ? "shell" : "other",
       });
     }
   }
@@ -970,26 +990,31 @@ function keylessShellRows(rows: Row[]): Map<number, boolean> {
 }
 
 /** Whether a line runs a network command (not a `uses:`/`with:` value). */
-function networkCommandOn(text: string, keylessIsShell = true): boolean {
-  const body = shellBodyOf(text, keylessIsShell);
+function networkCommandOn(text: string, owner: BlockOwner = "unseen"): boolean {
+  const body = shellBodyOf(text, owner);
   return body !== null &&
     shellCommandsIn(body).some((c) => NETWORK_COMMANDS.has(c.name));
 }
 
 /**
  * Whether a line is code: not a comment (`#` or `//` start) and not a metadata
- * value (`name:`, `uses:` and the like).
+ * value (`name:`, `uses:` and the like). A line of a `run` or `script` block
+ * (`owner` is `"shell"`) is never a metadata value, whatever its key.
  */
-function isCodeRow(text: string): boolean {
+function isCodeRow(text: string, owner: BlockOwner = "unseen"): boolean {
   const trimmed = text.trimStart();
   if (trimmed.startsWith("#") || trimmed.startsWith("//")) return false;
+  if (owner === "shell") return true;
   const key = YAML_KEY.exec(text.replace(YAML_PREFIX, ""));
   return !(key && METADATA_KEYS.has(key[1] as string));
 }
 
 /** Whether a line calls an interpreter's network API (code only). */
-function interpreterNetworkOn(text: string): boolean {
-  return isCodeRow(text) && INTERPRETER_NETWORK.test(text);
+function interpreterNetworkOn(
+  text: string,
+  owner: BlockOwner = "unseen",
+): boolean {
+  return isCodeRow(text, owner) && INTERPRETER_NETWORK.test(text);
 }
 
 /**
@@ -1041,9 +1066,9 @@ function apiSecretWrite(canon: string[]): boolean {
  */
 function secretScopeWriteOn(
   text: string,
-  keylessIsShell = true,
+  owner: BlockOwner = "unseen",
 ): string | null {
-  const body = shellBodyOf(text, keylessIsShell);
+  const body = shellBodyOf(text, owner);
   if (body === null) return null;
   for (const { name, args } of shellCommandsIn(body)) {
     if (name !== "gh") continue;
@@ -1164,9 +1189,9 @@ function wgetMethod(args: readonly string[]): string {
  */
 function shellSecretRequest(
   text: string,
-  keylessIsShell: boolean,
+  owner: BlockOwner,
 ): "read" | "write" | null {
-  const body = shellBodyOf(text, keylessIsShell);
+  const body = shellBodyOf(text, owner);
   if (body === null) return null;
   let named = false;
   for (const { name, args } of shellCommandsIn(body)) {
@@ -1203,10 +1228,10 @@ function shellSecretRequest(
  */
 function restSecretWriteOn(
   text: string,
-  keylessIsShell = true,
+  owner: BlockOwner = "unseen",
 ): string | null {
-  if (!isCodeRow(text)) return null;
-  const shell = shellSecretRequest(text, keylessIsShell);
+  if (!isCodeRow(text, owner)) return null;
+  const shell = shellSecretRequest(text, owner);
   if (shell === "read") return null;
   if (shell === "write") {
     return "a direct REST call to the repository or organisation secrets endpoint";
@@ -1236,8 +1261,8 @@ function restSecretWriteOn(
  * as `secretScopeWriteOn`/`restSecretWriteOn` read it). Its text can carry the
  * secret's literal value, which no signature redacts, so no finding quotes it.
  */
-function setsSecretOn(text: string, keylessIsShell: boolean): boolean {
-  const body = shellBodyOf(text, keylessIsShell);
+function setsSecretOn(text: string, owner: BlockOwner): boolean {
+  const body = shellBodyOf(text, owner);
   if (body !== null) {
     for (const { name, args } of shellCommandsIn(body)) {
       if (name !== "gh") continue;
@@ -1247,13 +1272,13 @@ function setsSecretOn(text: string, keylessIsShell: boolean): boolean {
       }
     }
   }
-  return secretScopeWriteOn(text, keylessIsShell) !== null ||
-    restSecretWriteOn(text, keylessIsShell) !== null;
+  return secretScopeWriteOn(text, owner) !== null ||
+    restSecretWriteOn(text, owner) !== null;
 }
 
 /** ` (`row`)` quoting an added row in a finding, or nothing on a secret-setting row. */
-function quoteRow(text: string, keylessIsShell: boolean): string {
-  return setsSecretOn(text, keylessIsShell) ? "" : ` (\`${snippet(text)}\`)`;
+function quoteRow(text: string, owner: BlockOwner): string {
+  return setsSecretOn(text, owner) ? "" : ` (\`${snippet(text)}\`)`;
 }
 
 /**
@@ -1715,14 +1740,14 @@ const isSkippedRow = (text: string) => {
  */
 function unmatchedCloseInFirstRun(
   rows: Row[],
-  keylessShell: Map<number, boolean>,
+  owners: Map<number, BlockOwner>,
 ): number {
   // Call parentheses carried from earlier rows of the run.
   let carried = 0;
   let unmatched = 0;
   for (const row of rows) {
     if (isSkippedRow(row.text)) continue;
-    if (shellBodyOf(row.text, keylessShell.get(row.line) ?? true) === null) {
+    if (shellBodyOf(row.text, owners.get(row.line) ?? "unseen") === null) {
       break;
     }
     // This row's own open parentheses: true for a call.
@@ -1746,8 +1771,9 @@ function unmatchedCloseInFirstRun(
  * For each code row of a hunk (by line), the call parentheses still open where
  * the row starts, carried from the code rows above it. A blank or comment row
  * (`#` or `//`) leaves the count as it is; a row that is not shell code
- * (`shellBodyOf` is null, such as a `name:` value) resets it to 0. Each row's
- * count is read over its own text, as `hostLiteralsIn` reads it.
+ * (`shellBodyOf` is null, such as a `name:` value outside a run or script
+ * block) resets it to 0. Each row's count is read over its own text, as
+ * `hostLiteralsIn` reads it.
  *
  * The hunk may start inside a call opened above it, so the walk starts with the
  * `unmatchedCloseInFirstRun` calls open: literals before those closes count
@@ -1758,13 +1784,13 @@ function unmatchedCloseInFirstRun(
  */
 function openCallsAtRowStarts(
   rows: Row[],
-  keylessShell: Map<number, boolean>,
+  owners: Map<number, BlockOwner>,
 ): Map<number, number> {
   const out = new Map<number, number>();
-  let open = unmatchedCloseInFirstRun(rows, keylessShell);
+  let open = unmatchedCloseInFirstRun(rows, owners);
   for (const row of rows) {
     if (isSkippedRow(row.text)) continue;
-    if (shellBodyOf(row.text, keylessShell.get(row.line) ?? true) === null) {
+    if (shellBodyOf(row.text, owners.get(row.line) ?? "unseen") === null) {
       open = 0;
       continue;
     }
@@ -1793,8 +1819,8 @@ function scanWorkflowHunk(
       all.some((r) => ENVIRONMENT_KEY.test(r.text.trim())));
   for (const hunk of hunks) {
     const rows = newSideRows(hunk);
-    const keylessShell = keylessShellRows(rows);
-    const openCalls = openCallsAtRowStarts(rows, keylessShell);
+    const owners = blockOwners(rows);
+    const openCalls = openCallsAtRowStarts(rows, owners);
     const added = rows.filter((r) => r.added);
     for (const row of added) {
       if (moved(row)) continue;
@@ -1803,7 +1829,7 @@ function scanWorkflowHunk(
         add(
           row.line,
           `Secret read added to a workflow: ${read}${
-            quoteRow(row.text, keylessShell.get(row.line) ?? true)
+            quoteRow(row.text, owners.get(row.line) ?? "unseen")
           }. This is ${RULE_REF}.`,
           "Remove the secret read; use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
         );
@@ -1820,15 +1846,15 @@ function scanWorkflowHunk(
       // A host counts only on shell or script code, and not on a row whose
       // every command is `echo` or `printf` (it prints the host, it calls none).
       // A row that names no command at all (a bare `HOST="x"`) is code.
-      const keyless = keylessShell.get(row.line) ?? true;
-      const shell = shellBodyOf(row.text, keyless);
+      const owner = owners.get(row.line) ?? "unseen";
+      const shell = shellBodyOf(row.text, owner);
       const commands = shell === null ? [] : shellCommandsIn(shell);
-      const codeShell = isCodeRow(row.text) && shell !== null &&
+      const codeShell = isCodeRow(row.text, owner) && shell !== null &&
         !(commands.length > 0 &&
           commands.every((c) => ECHO_COMMANDS.has(c.name)));
       const named = urlHosts.length > 0 && codeShell;
-      const networkCall = networkCommandOn(row.text, keyless) ||
-        interpreterNetworkOn(row.text);
+      const networkCall = networkCommandOn(row.text, owner) ||
+        interpreterNetworkOn(row.text, owner);
       const judged = named || networkCall;
       if (!judged && !(literalBad !== undefined && codeShell)) continue;
       const hosts = urlHosts.map((u) => u.host);
@@ -1865,7 +1891,7 @@ function scanWorkflowHunk(
         add(
           row.line,
           `Outbound network call to a non-package host added to a workflow: ${bad}${
-            quoteRow(row.text, keyless)
+            quoteRow(row.text, owner)
           }. This is ${RULE_REF}.`,
           "Remove the network call, or fetch only from a package registry host in the egress allowlist.",
         );
@@ -1874,8 +1900,8 @@ function scanWorkflowHunk(
     for (const row of logical) {
       if (!row.fresh) continue;
       const why =
-        secretScopeWriteOn(row.text, keylessShell.get(row.line) ?? true) ??
-          restSecretWriteOn(row.text, keylessShell.get(row.line) ?? true);
+        secretScopeWriteOn(row.text, owners.get(row.line) ?? "unseen") ??
+          restSecretWriteOn(row.text, owners.get(row.line) ?? "unseen");
       if (why !== null) {
         add(
           row.line,

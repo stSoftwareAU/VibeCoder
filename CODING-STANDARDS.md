@@ -2122,10 +2122,12 @@ does not depend on the agent noticing:
     or loopback literal or non-http URL also appears on the row. Only a URL
     whose scheme ends in `http` or `https` (`https`, `git+https`) on a package
     or loopback host is taken as such a call's target, as before;
-  - a shell or script row (`run:`, `script:`, or a line of a block scalar
-    whose owner is `run`/`script` or not visible in the hunk) that names a URL
-    under any scheme except `file://`, or a call-argument host literal, to a
-    host outside the package hosts (loopback aside, as above), unless every
+  - a shell or script row (`run:`, `script:`, every line of a visible block
+    scalar owned by `run`/`script` (key-shaped or not, such as an object-literal
+    property), or a key-less line of a block scalar whose owner is not visible
+    in the hunk) that names a URL under any scheme except `file://`, or a
+    call-argument host literal, to a host outside the package hosts (loopback
+    aside, as above), unless every
     command on the row is `echo` or `printf` (a row naming no command, such as
     a bare `HOST="x"` assignment, is still judged). Value rows (`name:`, an
     `env:` or `with:` value) are not judged. A line of a block scalar under another key
