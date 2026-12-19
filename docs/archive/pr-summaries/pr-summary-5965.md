@@ -124,16 +124,13 @@ flowchart TD
   passed, 0 failed).
 - `deno fmt --check`, `deno lint` and `deno check` are clean on the changed lib
   and test file. markdownlint is clean on the two edited Markdown files.
-- `./quality.sh < /dev/null` did not finish within my 1,500-second limit.
-  - Every stage it reported passed, through `release-tag ruleset`, including
-    semgrep, gitleaks, markdownlint and mermaid.
-  - It printed nothing further before the limit, in the Deno test stage that
-    follows.
+- `./quality.sh < /dev/null` passed on this head (`Result: PASSED (with skipped
+  checks)`): every stage passed, including deno tests (1,645 s), deno lint, type
+  check and fmt, semgrep, gitleaks, markdownlint and mermaid. Only config
+  integration and checkov were skipped, by the gate itself.
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh exceeded the 1500 s bound in its Deno test stage after every earlier stage passed; targeted fmt, lint, check and the touched tests passed; the worker re-runs the gate before the PR" -->
-
-Not done or not checked: the full Deno unit suite (the gate's Deno stage did not
-finish here). Remaining risk: a fleet workflow whose `run` heredoc writes a
+Not done or not checked: none beyond the two stages the gate skipped. Remaining
+risk: a fleet workflow whose `run` heredoc writes a
 config file with a non-package URL now draws a finding. That is the fail-closed
 behaviour the issue asks for, but this repository's own workflows hold no such
 row.
