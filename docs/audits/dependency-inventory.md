@@ -53,7 +53,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | gitleaks | toolchain | 8.30.1 | amd64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb<br>arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 | exact version + SHA-256 verified |
 | graft | toolchain | 0.25.0 | noarch: 685f2af74ab4ded3b2af01d92f25877648e78cf00c4db99baa5c0e732f8ef35e | exact version + SHA-256 verified |
 | markdownlint-cli2 | toolchain | 0.24.1 | noarch: dea9b1cc84c9247f82bdf73e6090c7166fc6cf8e72fd89a2f8d149f5b80e7436 | exact version + SHA-256 verified |
-| node | toolchain | 24.22.1 | amd64: 6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6<br>arm64: dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e | exact version + SHA-256 verified |
+| node | toolchain | 24.24.0 | amd64: e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17<br>arm64: 1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 | exact version + SHA-256 verified |
 | npm | toolchain | 12.2.1 | noarch: 228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67 | exact version + SHA-256 verified |
 | pwsh | toolchain | 7.6.8 | amd64: 59112e38ad83350e4f6dc0195953c66b5926792f300ca2e7691b8242e7a16e7f<br>arm64: 3179e07fd98f026d39c730ebcb7626d071aac3351b171dda13f9f38d99efcef0 | exact version + SHA-256 verified |
 | pyyaml | toolchain | 6.0.3 | amd64: 0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6<br>arm64: ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c | exact version + SHA-256 verified |
@@ -95,4 +95,4 @@ Top-level imports of `container/deno-seed/deno.json` resolved through `container
 | Tool | Version | Source | Verdict |
 | --- | --- | --- | --- |
 | Deno | 2.9.9 | .deno-version | exact version |
-| Node.js | 24.22.1 | .node-version | exact version |
+| Node.js | 24.24.0 | .node-version | exact version |

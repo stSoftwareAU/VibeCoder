@@ -238,17 +238,17 @@
     },
     {
       "id": "node",
-      "version": "24.22.1",
+      "version": "24.24.0",
       "versionArg": "NODE_VERSION",
       "commands": ["node"],
       "versionCommand": "node",
       "source": "https://nodejs.org/dist",
       "sha256": {
-        "amd64": "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6",
-        "arm64": "dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e"
+        "amd64": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+        "arm64": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The runtime markdownlint-cli2, Graft, Playwright and the Gemini CLI provider need; the worker itself is Deno. Graft is the one consumer that also needs the headers this layer leaves in /usr/local/include/node, which is where its own rebuild compiles against (Issue #2097). Node 24 is the current LTS line. Its Containerfile layer sits before the coding-agent provider layer because a provider fragment whose CLI is a JavaScript bundle needs it at install time (Issue #4107). It ships an npm of its own, but the `npm` toolchain below owns that command (Issue #475) — one pin per command, so the version the image carries is never whatever the Node tarball happened to bundle."
+      "notes": "The runtime markdownlint-cli2, Graft, Playwright and the Gemini CLI provider need; the worker itself is Deno. Graft is the one consumer that also needs the headers this layer leaves in /usr/local/include/node, which is where its own rebuild compiles against (Issue #2097). Node 24 is the current LTS line. Its Containerfile layer sits before the coding-agent provider layer because a provider fragment whose CLI is a JavaScript bundle needs it at install time (Issue #4107). It ships an npm of its own, but the `npm` toolchain below owns that command (Issue #475) — one pin per command, so the version the image carries is never whatever the Node tarball happened to bundle. Raised from 24.22.1 to 24.24.0 on 2026-12-19 for the 9 December 2026 security release, which fixes four High CVEs (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948); earlier 24.x versions are affected. The digests are copied from the release's PGP-signed SHASUMS256 (signer key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356) and verified with gpg; it was released on 2026-12-09, so it already cleared the 24-hour window."
     },
     {
       "id": "npm",
@@ -261,7 +261,7 @@
         "noarch": "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "Pinned separately from Node (Issue #475): the Node tarball bundles npm 11 (11.17.0 in Node 24.19.0, 11.19.1 in 24.22.1), so every build logged a 'New major version of npm available' notice and the image tracked whatever npm the runtime tarball carried. Installed over the bundled copy from a checksum-verified tarball, like the other npm-sourced tools. npm 12 requires node ^22.22.2 || ^24.15.0 || >=26.0.0, which the pinned Node 24.22.1 satisfies — bump the two together. Pure JavaScript, so one noarch checksum covers both architectures."
+      "notes": "Pinned separately from Node (Issue #475): the Node tarball bundles npm 11 (11.17.0 in Node 24.19.0, 11.19.1 in 24.22.1), so every build logged a 'New major version of npm available' notice and the image tracked whatever npm the runtime tarball carried. Installed over the bundled copy from a checksum-verified tarball, like the other npm-sourced tools. npm 12 requires node ^22.22.2 || ^24.15.0 || >=26.0.0, which the pinned Node 24.24.0 satisfies — bump the two together. Pure JavaScript, so one noarch checksum covers both architectures."
     },
     {
       "id": "markdownlint-cli2",
@@ -288,7 +288,7 @@
         "noarch": "38c4760a68a7c421c25c93d887885bcc84e6f4740a8377b8891c5fe264ed8501"
       },
       "repos": ["stSoftwareAU/GRQ"],
-      "notes": "Backs the pre-push gate's spelling stage (Issue #3689): when a repository tracks a cspell config (GRQ: docs/cspell.json) and its CI workflow runs cspell, the gate runs cspell over the changed files and fails closed if the binary is missing, so GRQ's CI Spelling workflow (streetsidesoftware/cspell-action) no longer fails on a PR the worker already pushed. Pure JavaScript and ESM, so one noarch checksum covers both architectures; cspell 10.4.0 declares engines node >=22.18.0, which the pinned Node 24.22.1 satisfies — check `engines` again when bumping either. Installed from a checksum-verified tarball with --ignore-scripts, like markdownlint-cli2; the sha256 was computed from the registry tarball and cross-checked against the registry's sha512 dist.integrity. `cspell --version` prints the bare version, so the manifest-derived start-up self-check needs no versionArgs. Raised to 10.4.1 on 2026-11-12."
+      "notes": "Backs the pre-push gate's spelling stage (Issue #3689): when a repository tracks a cspell config (GRQ: docs/cspell.json) and its CI workflow runs cspell, the gate runs cspell over the changed files and fails closed if the binary is missing, so GRQ's CI Spelling workflow (streetsidesoftware/cspell-action) no longer fails on a PR the worker already pushed. Pure JavaScript and ESM, so one noarch checksum covers both architectures; cspell 10.4.0 declares engines node >=22.18.0, which the pinned Node 24.24.0 satisfies — check `engines` again when bumping either. Installed from a checksum-verified tarball with --ignore-scripts, like markdownlint-cli2; the sha256 was computed from the registry tarball and cross-checked against the registry's sha512 dist.integrity. `cspell --version` prints the bare version, so the manifest-derived start-up self-check needs no versionArgs. Raised to 10.4.1 on 2026-11-12."
     },
     {
       "id": "graft",

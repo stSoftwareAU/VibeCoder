@@ -301,7 +301,8 @@ const REAL_IMAGE_OUTPUT: Record<
   // itself checks is recorded, built from the committed entry so a bump
   // cannot leave it stale. The image build's own probe checks the real output.
   uv: { command: `uv ${String(committedToolchain("uv")["version"])}\n` },
-  node: { command: "v24.22.1\n" },
+  // `node --version` prints `v<version>`; 24.24.0's output was not captured from a built image here.
+  node: { command: `v${String(committedToolchain("node")["version"])}\n` },
   npm: { command: "12.2.1\n" },
   "markdownlint-cli2": {
     command: "markdownlint-cli2 v0.24.1 (markdownlint v0.42.1)\n" +
