@@ -553,17 +553,25 @@ jobs:
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
           # Issue #4404 (GHA-SUPPLY-010): exact-key only, as in the shard jobs.
 
-      # Issue #4066: the run.ps1 launcher tests only run where PowerShell
-      # exists, and a skipped test is not a passed one. This is the job that
-      # owns that prerequisite now.
-      - name: Check PowerShell is available
+      # Issue #4066: the run.ps1/setup.ps1 launcher suites must not skip.
+      # Issue #6017: they run on the container's pinned PowerShell from
+      # container/tools.json, not the runner's preinstalled one. The runner's
+      # tree is removed first so the tarball does not overlay a different
+      # release (as aws-emulator.yml does for the AWS CLI).
+      - name: Install the pinned PowerShell
         run: |
           set -euo pipefail
-          if ! command -v pwsh > /dev/null 2>&1; then
-            echo "❌ pwsh not found — the run.ps1 launcher tests would skip" >&2
+          sudo rm -rf /opt/microsoft/powershell/7
+          sudo env CURL_RETRY="--retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20" \
+            TOOLCHAIN_MANIFEST="${GITHUB_WORKSPACE}/container/tools.json" \
+            bash container/toolchains/pwsh.sh
+          expected="PowerShell $(jq -er '.toolchains[] | select(.id == "pwsh") | .version' container/tools.json)"
+          actual="$(pwsh --version)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "❌ pwsh on PATH reports \"$actual\", expected \"$expected\"" >&2
             exit 1
           fi
-          pwsh --version
+          echo "$actual"
 
       # Same session containment as the shards (PR #498 CI): these suites
       # spawn real scripts, so a stray signal must not reach the runner.

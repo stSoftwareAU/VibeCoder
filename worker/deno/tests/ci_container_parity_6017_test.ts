@@ -36,7 +36,7 @@
  * committed repository.
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { PINNED_ACTIONS } from "../lib/pinned_actions.ts";
 import {
@@ -239,6 +239,77 @@ function toolPinDrift(manifest: ToolManifest, workflows: Workflows): string[] {
         }
       }
     }
+  }
+  return findings;
+}
+
+// ---------------------------------------------------------------------------
+// PowerShell rule: integration-tests installs the container's pwsh
+// ---------------------------------------------------------------------------
+
+const PWSH_INSTALL = "bash container/toolchains/pwsh.sh";
+const PWSH_MANIFEST_ENV =
+  'TOOLCHAIN_MANIFEST="${GITHUB_WORKSPACE}/container/tools.json"';
+const INTEGRATION_RUN = "deno task test:integration";
+
+/** The `integration-tests` job block of the active text, or undefined. */
+function integrationJobBlock(active: string): string | undefined {
+  const lines = active.split("\n");
+  const start = lines.findIndex((l) => l === "  integration-tests:");
+  if (start === -1) return undefined;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^(?: {2})?[A-Za-z0-9_-]+:/.test(lines[i] ?? "")) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join("\n");
+}
+
+/**
+ * PowerShell drift findings. Fails closed: the integration-tests job must
+ * install the container's pinned pwsh through the shared fragment, from the
+ * repository manifest, before it runs the integration suites.
+ */
+function pwshInstallDrift(workflows: Workflows): string[] {
+  const found = findWorkflow(workflows, "validate-scripts.yml");
+  if (found === undefined) {
+    return [
+      "validate-scripts.yml: workflow file missing, the pwsh install cannot be checked",
+    ];
+  }
+  const file = found.file;
+  const block = integrationJobBlock(activeText(found.text));
+  if (block === undefined) {
+    return [`${file}: no integration-tests job found`];
+  }
+  const findings: string[] = [];
+  const install = block.indexOf(PWSH_INSTALL);
+  if (install === -1) {
+    findings.push(
+      `${file}: integration-tests does not run "${PWSH_INSTALL}"`,
+    );
+  } else {
+    const step = block.slice(
+      Math.max(0, block.lastIndexOf("run:", install)),
+      install,
+    );
+    if (!step.includes(PWSH_MANIFEST_ENV)) {
+      findings.push(
+        `${file}: integration-tests pwsh install does not set ${PWSH_MANIFEST_ENV}`,
+      );
+    }
+  }
+  const run = block.indexOf(INTEGRATION_RUN);
+  if (run === -1) {
+    findings.push(
+      `${file}: integration-tests does not run "${INTEGRATION_RUN}"`,
+    );
+  } else if (install !== -1 && install > run) {
+    findings.push(
+      `${file}: integration-tests installs pwsh after "${INTEGRATION_RUN}"`,
+    );
   }
   return findings;
 }
@@ -623,6 +694,139 @@ Deno.test("ci parity - a non-catalogue action used consistently across workflows
 });
 
 // ---------------------------------------------------------------------------
+// Fixture tests: PowerShell rule
+// ---------------------------------------------------------------------------
+
+const PWSH_STEP = [
+  "      - name: Install the pinned PowerShell",
+  "        run: |",
+  "          set -euo pipefail",
+  "          sudo env CURL_RETRY=1 \\",
+  `            ${PWSH_MANIFEST_ENV} \\`,
+  `            ${PWSH_INSTALL}`,
+];
+const INTEGRATION_STEP = [
+  "      - name: Deno integration tests",
+  "        run: |",
+  `          ${INTEGRATION_RUN}`,
+];
+
+function pwshWorkflow(
+  integrationSteps: readonly string[],
+  validateSteps: readonly string[] = [],
+): string {
+  return [
+    "jobs:",
+    "  validate:",
+    "    steps:",
+    ...validateSteps,
+    "  integration-tests:",
+    "    steps:",
+    ...integrationSteps,
+    "  other:",
+    "    steps:",
+    "      - run: echo done",
+  ].join("\n");
+}
+
+const PWSH_FILE = "validate-scripts.yml";
+
+Deno.test("ci parity - a well-formed pwsh install in integration-tests yields no findings (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...PWSH_STEP, ...INTEGRATION_STEP]),
+    }),
+    [],
+  );
+});
+
+Deno.test("ci parity - a presence check without the install is a missing-install finding (Issue #6017)", () => {
+  const check = [
+    "      - name: Check PowerShell is available",
+    "        run: |",
+    "          command -v pwsh",
+    "          pwsh --version",
+  ];
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...check, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a pwsh install after the integration run is an ordering finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...INTEGRATION_STEP, ...PWSH_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests installs pwsh after "${INTEGRATION_RUN}"`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a commented-out pwsh install is a missing-install finding (Issue #6017)", () => {
+  const commented = PWSH_STEP.map((l) => `      # ${l.trim()}`);
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...commented, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a pwsh install pointing at another manifest is a manifest finding (Issue #6017)", () => {
+  const other = PWSH_STEP.map((l) =>
+    l.replace("container/tools.json", "other/tools.json")
+  );
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([...other, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests pwsh install does not set ${PWSH_MANIFEST_ENV}`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a pwsh install only in another job is a missing-install finding (Issue #6017)", () => {
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow(INTEGRATION_STEP, PWSH_STEP),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+Deno.test("ci parity - a missing workflow or job fails closed for pwsh (Issue #6017)", () => {
+  assertEquals(pwshInstallDrift({}), [
+    "validate-scripts.yml: workflow file missing, the pwsh install cannot be checked",
+  ]);
+  assertEquals(pwshInstallDrift({ [PWSH_FILE]: "jobs:\n  validate:\n" }), [
+    `${PWSH_FILE}: no integration-tests job found`,
+  ]);
+});
+
+Deno.test("ci parity - a 50,000-character whitespace line in integration-tests stays bounded for pwsh (Issue #6017)", () => {
+  const hostile = " ".repeat(50000) + "x";
+  assertEquals(
+    pwshInstallDrift({
+      [PWSH_FILE]: pwshWorkflow([hostile, ...INTEGRATION_STEP]),
+    }),
+    [
+      `${PWSH_FILE}: integration-tests does not run "${PWSH_INSTALL}"`,
+    ],
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Live repository
 // ---------------------------------------------------------------------------
 
@@ -665,4 +869,15 @@ Deno.test("ci parity - live workflow Action SHAs agree with the PINNED_ACTIONS c
     `only ${result.compared} catalogue coordinates were compared`,
   );
   assertEquals(result.findings, []);
+});
+
+Deno.test("ci parity - live integration-tests installs the container's pinned pwsh (Issue #6017)", async () => {
+  const workflows = await loadLiveWorkflows();
+  // Positive control: the live job block must contain the fragment invocation.
+  const live = findWorkflow(workflows, "validate-scripts.yml");
+  assert(live !== undefined, "validate-scripts.yml not found");
+  const block = integrationJobBlock(activeText(live.text));
+  assert(block !== undefined, "integration-tests job not found");
+  assertStringIncludes(block, PWSH_INSTALL);
+  assertEquals(pwshInstallDrift(workflows), []);
 });
