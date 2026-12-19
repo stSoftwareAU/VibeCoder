@@ -184,14 +184,14 @@
     },
     {
       "id": "pwsh",
-      "version": "7.6.8",
+      "version": "7.6.11",
       "fragment": "toolchains/pwsh.sh",
       "commands": ["pwsh"],
       "versionCommand": "pwsh",
       "source": "https://github.com/PowerShell/PowerShell/releases",
       "sha256": {
-        "amd64": "59112e38ad83350e4f6dc0195953c66b5926792f300ca2e7691b8242e7a16e7f",
-        "arm64": "3179e07fd98f026d39c730ebcb7626d071aac3351b171dda13f9f38d99efcef0"
+        "amd64": "8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798",
+        "arm64": "92e565d57588b625d3f086b94101bc5b1250cc22d07f50b02b1f7313fee7ebb0"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
       "notes": "PowerShell 7 for this repository's .ps1 launchers (Issue #1596). With the interpreter in the image the local gate runs the run.ps1 launcher suites itself (Issue #1598, IN_GATE_SCRIPT_SUITES in worker/deno/lib/integration_test_manifest.ts), and .github/workflows/validate-scripts.yml still fails loud when pwsh is absent, for the setup.ps1 suites. Checksums are the release's powershell-<version>-linux-x64/arm64.tar.gz entries from its hashes.sha256. No apt step: the runtime libraries the .NET host needs (libicu76, libssl3t64, libstdc++6, libgssapi-krb5-2) are already in the digest-pinned base, verified by running the extracted binary on the image."
@@ -252,13 +252,13 @@
     },
     {
       "id": "npm",
-      "version": "12.2.1",
+      "version": "12.2.3",
       "versionArg": "NPM_VERSION",
       "commands": ["npm"],
       "versionCommand": "npm",
       "source": "https://registry.npmjs.org/npm",
       "sha256": {
-        "noarch": "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67"
+        "noarch": "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
       "notes": "Pinned separately from Node (Issue #475): the Node tarball bundles npm 11 (11.17.0 in Node 24.19.0, 11.19.1 in 24.22.1), so every build logged a 'New major version of npm available' notice and the image tracked whatever npm the runtime tarball carried. Installed over the bundled copy from a checksum-verified tarball, like the other npm-sourced tools. npm 12 requires node ^22.22.2 || ^24.15.0 || >=26.0.0, which the pinned Node 24.22.1 satisfies — bump the two together. Pure JavaScript, so one noarch checksum covers both architectures."
@@ -279,16 +279,16 @@
     },
     {
       "id": "cspell",
-      "version": "10.4.1",
+      "version": "10.7.0",
       "versionArg": "CSPELL_VERSION",
       "commands": ["cspell"],
       "versionCommand": "cspell",
       "source": "https://registry.npmjs.org/cspell",
       "sha256": {
-        "noarch": "38c4760a68a7c421c25c93d887885bcc84e6f4740a8377b8891c5fe264ed8501"
+        "noarch": "a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
       },
       "repos": ["stSoftwareAU/GRQ"],
-      "notes": "Backs the pre-push gate's spelling stage (Issue #3689): when a repository tracks a cspell config (GRQ: docs/cspell.json) and its CI workflow runs cspell, the gate runs cspell over the changed files and fails closed if the binary is missing, so GRQ's CI Spelling workflow (streetsidesoftware/cspell-action) no longer fails on a PR the worker already pushed. Pure JavaScript and ESM, so one noarch checksum covers both architectures; cspell 10.4.0 declares engines node >=22.18.0, which the pinned Node 24.22.1 satisfies — check `engines` again when bumping either. Installed from a checksum-verified tarball with --ignore-scripts, like markdownlint-cli2; the sha256 was computed from the registry tarball and cross-checked against the registry's sha512 dist.integrity. `cspell --version` prints the bare version, so the manifest-derived start-up self-check needs no versionArgs. Raised to 10.4.1 on 2026-11-12."
+      "notes": "Backs the pre-push gate's spelling stage (Issue #3689): when a repository tracks a cspell config (GRQ: docs/cspell.json) and its CI workflow runs cspell, the gate runs cspell over the changed files and fails closed if the binary is missing, so GRQ's CI Spelling workflow (streetsidesoftware/cspell-action) no longer fails on a PR the worker already pushed. Pure JavaScript and ESM, so one noarch checksum covers both architectures; cspell 10.7.0 declares engines node >=22.18.0, which the pinned Node 24.22.1 satisfies — check `engines` again when bumping either. Installed from a checksum-verified tarball with --ignore-scripts, like markdownlint-cli2; the sha256 was computed from the registry tarball and cross-checked against the registry's sha512 dist.integrity. `cspell --version` prints the bare version, so the manifest-derived start-up self-check needs no versionArgs. Raised to 10.7.0 on 2026-12-19."
     },
     {
       "id": "graft",
@@ -360,14 +360,14 @@
     },
     {
       "id": "codegraph",
-      "version": "1.6.2",
+      "version": "1.6.7",
       "fragment": "toolchains/codegraph.sh",
       "commands": ["codegraph"],
       "versionCommand": "codegraph",
       "source": "https://github.com/colbymchenry/codegraph/releases",
       "sha256": {
-        "amd64": "ef0af416092128fb1ccc723786000b7edf4a6971fe604acd08bf966e4f37b828",
-        "arm64": "c8c6be292be21d00dea26bad8b28d434731cf612fb8cc475dc10f5b3038b5b64"
+        "amd64": "55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16",
+        "arm64": "bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
       "notes": "The code-structure indexer trialled as a second repo-context candidate (Issue #2153, parent #2145). Unlike every other entry here this toolchain exists for the worker's own trial, not for a monitored repository's quality gate — nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the release's own codegraph-linux-x64/arm64.tar.gz entries from its SHA256SUMS, copied rather than computed from a download. The release is not a bare binary: each tarball extracts a codegraph-linux-<asset arch>/ bundle carrying bin/codegraph (a POSIX shell launcher), its own node runtime and lib/, so the fragment installs the whole bundle under /opt/codegraph and symlinks /usr/local/bin/codegraph at it — the launcher resolves symlinks to find its own bundle directory, which is what makes the symlink work. `codegraph --version` prints the bare version, so the manifest needs no versionArgs and the start-up self-check probes it unchanged. Two consequences of the shape: the bundle is about 62 MB downloaded and 280 MB unpacked per architecture, well above every other fragment here bar rust and semgrep; and naming this repository in `repos` makes bakedToolsForRepo treat `codegraph` as baked for it, so a gate-skip finding for that command here would be suppressed — a no-op today, because no gate invokes it."
@@ -458,11 +458,11 @@
     },
     {
       "name": "pip",
-      "version": "26.2.2",
+      "version": "26.3.1",
       "versionArg": "PIP_VERSION",
       "source": "https://pypi.org/project/pip",
       "sha256": {
-        "noarch": "fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70"
+        "noarch": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
       },
       "notes": "Build-time only (Issue #650): the installer that puts the pinned semgrep wheel into the /opt/semgrep virtualenv. Debian's python3 ships no ensurepip, so pip is downloaded as its own checksum-verified wheel and run straight from that file as a zipapp — nothing installs pip into the image, and the system interpreter stays PEP 668 externally managed. Pure Python, so one noarch checksum covers both architectures. Bump it with the semgrep toolchain, or on its own when a pip release fixes an installer bug."
     },

@@ -118,8 +118,8 @@ RUN set -eu; \
 # rule as the other npm-sourced tools — verify the tarball, then install from
 # the local file. Bumping NODE_VERSION means checking npm's `engines` still
 # accepts it.
-ARG NPM_VERSION="12.2.1"
-ARG NPM_SHA256_NOARCH="228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67"
+ARG NPM_VERSION="12.2.3"
+ARG NPM_SHA256_NOARCH="fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
 
 RUN set -eu; \
     tarball="/tmp/npm.tgz"; \
@@ -235,8 +235,8 @@ RUN set -eu; \
 # markdownlint-cli2 bytes and fail its checksum.
 ARG MARKDOWNLINT_CLI2_VERSION="0.24.2"
 ARG MARKDOWNLINT_CLI2_SHA256_NOARCH="4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b"
-ARG CSPELL_VERSION="10.4.1"
-ARG CSPELL_SHA256_NOARCH="38c4760a68a7c421c25c93d887885bcc84e6f4740a8377b8891c5fe264ed8501"
+ARG CSPELL_VERSION="10.7.0"
+ARG CSPELL_SHA256_NOARCH="a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
 
 RUN set -eu; \
     for spec in "markdownlint-cli2 ${MARKDOWNLINT_CLI2_VERSION} ${MARKDOWNLINT_CLI2_SHA256_NOARCH}" "cspell ${CSPELL_VERSION} ${CSPELL_SHA256_NOARCH}"; do \
@@ -317,8 +317,8 @@ RUN set -eu; \
 # out of it — a downloaded-to `sg.whl` fails with "Invalid wheel filename".
 # Only semgrep's own dependency wheels still come from the index unverified.
 # ~350 MB, nearly all of it the bundled semgrep-core — docs/CONTAINER-IMAGE.md.
-ARG PIP_VERSION="26.2.2"
-ARG PIP_SHA256_NOARCH="fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70"
+ARG PIP_VERSION="26.3.1"
+ARG PIP_SHA256_NOARCH="5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
 ARG SEMGREP_VERSION="1.182.1"
 ARG SEMGREP_SHA256_AMD64="bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40"
 ARG SEMGREP_SHA256_ARM64="3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3"
