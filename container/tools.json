@@ -346,14 +346,14 @@
     },
     {
       "id": "pyyaml",
-      "version": "6.0.3",
+      "version": "6.0.5",
       "fragment": "toolchains/pyyaml.sh",
       "modules": ["yaml"],
       "versionModule": "yaml",
       "source": "https://pypi.org/project/PyYAML",
       "sha256": {
-        "amd64": "0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6",
-        "arm64": "ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c"
+        "amd64": "7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e",
+        "arm64": "3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36"
       },
       "repos": ["stSoftwareAU/NEAT-AI-core"],
       "notes": "The first library toolchain: it puts no command on the PATH, so it declares the modules it makes importable instead of `commands` (Issue #1628). With bats-core in the image (Issue #1595) NEAT-AI-core's `bats tests/scripts` suite executes rather than skips, and 31 of its tests then failed with ModuleNotFoundError: No module named 'yaml' — its workflow-assertion suites parse workflow YAML with an inline python3 script that imports PyYAML, which their CI runners carry and the image did not. Installed by the pinned pip with --target into the interpreter's own purelib directory, so `python3 -c \"import yaml\"` resolves it: a /opt/<tool> virtualenv, as codespell uses, would never satisfy that consumer, and --target leaves the PEP 668 externally-managed system environment untouched. PyYAML ships a C extension, so the wheel is per-architecture and its name carries the cp<major><minor> interpreter tag; the fragment derives that tag from the running python3 rather than restating it, so a base-image interpreter bump 404s the fetch instead of installing bytes this manifest never pinned. PyYAML declares no runtime dependencies, so --no-deps is a fully pinned install. Verified twice: the image build itself (container/toolchains/pyyaml.sh imports the module and compares the reported version with this pin, so a broken install fails the build) and the container-build workflow's module loop, which imports each declared module through the image's own python3 and counts what it verified against this manifest (Issue #1705)."
@@ -374,17 +374,17 @@
     },
     {
       "id": "rtk",
-      "version": "1.0.1",
+      "version": "1.4.0",
       "fragment": "toolchains/rtk.sh",
       "commands": ["rtk"],
       "versionCommand": "rtk",
       "source": "https://github.com/rtk-ai/rtk/releases",
       "sha256": {
-        "amd64": "5b919c3bccb799b67a61866d0e617410a4fcdf173e2614440e59de2fa2003436",
-        "arm64": "cd627c4091ad90b5e5aca83ca5af66ee4b8aa8537a736533fa90544f461f1c2b"
+        "amd64": "de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9",
+        "arm64": "cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The RTK CLI trialled by the worker itself (Issue #2381, parent #2328). Like codegraph — and unlike every other entry here — this toolchain exists for the worker's own trial, not for a monitored repository's quality gate: nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the v1.0.1 release's own checksums.txt entries for rtk-x86_64-unknown-linux-musl.tar.gz and rtk-aarch64-unknown-linux-gnu.tar.gz, copied rather than computed from a download; the stable release is pinned, never a daily pre-release, and never built with cargo install. Each tarball carries a bare rtk binary at its top level (since 1.0.0 beside LICENSE and LICENSE-ENGINE), so the fragment installs it straight to /usr/local/bin/rtk and aborts if that layout ever changes. Since 1.0.0 the default rtk-<target> binary links the BUSL-1.1 rtk-engine, whose Additional Use Grant covers running rtk in production; the Apache-2.0-only rtk-oss-<target> edition ships alongside if that ever matters. The 1.0 CLI keeps everything rtk_output.ts drives — `rtk hook claude`, `rtk gain --all --format json` with summary.total_saved, `rtk recall` and the `rtk <version>` banner — verified against the 1.0.1 binary. `rtk --version` prints \"rtk <version>\", so the manifest needs no versionArgs and the start-up self-check probes it unchanged. The image also sets RTK_TELEMETRY_DISABLED and RTK_SUPPRESS_HOOK_WARNING: RTK does not honour DO_NOT_TRACK, so telemetry needs its own switch, which the binary honours. The second asks for RTK's daily missing-hook warning to stay off stderr — noise where the hook reaches the agent CLI through an explicit --settings path rather than the CLI's own user settings file — v0.49.0 read no such variable (the warning was throttled by a stamp file under RTK's data dir); the 1.0.1 binary does reference RTK_SUPPRESS_HOOK_WARNING."
+      "notes": "The RTK CLI trialled by the worker itself (Issue #2381, parent #2328). Like codegraph — and unlike every other entry here — this toolchain exists for the worker's own trial, not for a monitored repository's quality gate: nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the GitHub release API's asset `digest` for the v1.4.0 rtk-x86_64-unknown-linux-musl.tar.gz and rtk-aarch64-unknown-linux-gnu.tar.gz assets (Issue #6017), copied rather than computed from a download; the stable release is pinned, never a daily pre-release, and never built with cargo install. Each tarball carries a bare rtk binary at its top level (since 1.0.0 beside LICENSE and LICENSE-ENGINE), so the fragment installs it straight to /usr/local/bin/rtk and aborts if that layout ever changes. Since 1.0.0 the default rtk-<target> binary links the BUSL-1.1 rtk-engine, whose Additional Use Grant covers running rtk in production; the Apache-2.0-only rtk-oss-<target> edition ships alongside if that ever matters. The 1.0 CLI keeps everything rtk_output.ts drives — `rtk hook claude`, `rtk gain --all --format json` with summary.total_saved, `rtk recall` and the `rtk <version>` banner — verified against the 1.0.1 binary and, for 1.4.0, against the v1.4.0 source tag (src/hooks/constants.rs, src/analytics/gain.rs, tests/recall_accounting_test.rs); the 1.4.0 binary itself was not run before pinning (Issue #6017). `rtk --version` prints \"rtk <version>\", so the manifest needs no versionArgs and the start-up self-check probes it unchanged. The image also sets RTK_TELEMETRY_DISABLED and RTK_SUPPRESS_HOOK_WARNING: RTK does not honour DO_NOT_TRACK, so telemetry needs its own switch, which the binary honours. The second asks for RTK's daily missing-hook warning to stay off stderr — noise where the hook reaches the agent CLI through an explicit --settings path rather than the CLI's own user settings file — v0.49.0 read no such variable (the warning was throttled by a stamp file under RTK's data dir); the 1.0.1 binary does reference RTK_SUPPRESS_HOOK_WARNING, and the v1.4.0 source still reads it (src/core/config.rs) and RTK_TELEMETRY_DISABLED (src/core/telemetry_cmd.rs)."
     },
     {
       "id": "floci",

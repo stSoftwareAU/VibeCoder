@@ -317,15 +317,15 @@ const REAL_IMAGE_OUTPUT: Record<
   graft: { command: "0.25.0\n" },
   rust: { command: "cargo 1.99.1 (5f94df478 2026-08-27)\n" },
   semgrep: { command: "1.182.1\n" },
-  pyyaml: { module: "6.0.3\n" },
+  pyyaml: { module: "6.0.5\n" },
   // Captured by running the very tarball this manifest checksums, on the
   // architecture the image builds for: the toolchain is new (Issue #2153) and
   // the image above predates it, so there is no in-image capture to quote yet.
   codegraph: { command: "1.6.7\n" },
-  // Captured by running the very tarball this manifest checksums, on the
-  // architecture the image builds for (Issue #2381): the toolchain is new and
-  // the image above predates it, so there is no in-image capture to quote yet.
-  rtk: { command: "rtk 1.0.1\n" },
+  // The `rtk <version>` banner shape was captured from the 1.0.1 binary
+  // (Issue #2381); the version token follows the 1.4.0 pin (Issue #6017),
+  // whose binary was not run here.
+  rtk: { command: "rtk 1.4.0\n" },
   // The native binary has no --version flag, so container/toolchains/
   // floci.sh installs a /usr/local/bin/floci wrapper whose --version prints
   // "floci <pinned version>" (Issue #3367).
