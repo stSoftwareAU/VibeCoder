@@ -239,4 +239,17 @@ flowchart LR
   - markdownlint-cli2 0.24.1 and 0.24.2: 0 issues in 249 files.
   - cspell 10.4.1 and 10.7.0: identical output.
   - npm 12.2.3 and pip 26.3.1: version smoke.
-- `./quality.sh` on `0b702bd9`: see the gate line below.
+- `./quality.sh`, two runs:
+  - On `ae7abd10`, every stage passed except semgrep: one
+    `detect-non-literal-regexp` finding in the new test. The deno tests passed
+    there (parallel 12m55s, serial 4m18s). The finding was fixed, and the
+    rescan found 0 findings.
+  - The re-run at the summary commit passed every stage from benchmark audit
+    through the release-tag ruleset, semgrep included. The process was then
+    killed (exit 144) inside the deno test stage, about 17 minutes in.
+  - In both runs, config integration was skipped (no `.config.json` on this
+    host), and so was checkov (no binary or image).
+  - After the kill, the 10 touched or related test files passed (415 passed,
+    0 failed). `deno lint`, `deno check` and `deno fmt --check` were clean.
+
+<!-- vibe-quality-gate-skipped reason="the final full ./quality.sh run was killed in its deno test stage (exit 144) after every earlier stage passed; the touched tests, lint, type check and fmt were re-run and passed; the worker re-runs the gate before the PR" -->
