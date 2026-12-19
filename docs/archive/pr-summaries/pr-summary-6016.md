@@ -12,8 +12,8 @@ the gaps the #6028 review left open:
   `container/tools.json` now records its `publishedAt` and an `advisories`
   array. Each advisory records its id, URL, CVEs, `affected` and `fixed`
   versions. A new supply-chain gate rule, `node-release-age`
-  (`findNodeReleaseAgeGaps` in `worker/deno/lib/supply_chain_gate.ts`), admits
-  a Node pin still inside the 24-hour window only when a well-formed advisory
+  (`findNodeReleaseAgeGaps` in `worker/deno/lib/supply_chain_gate.ts`), admits a
+  Node pin still inside the 24-hour window only when a well-formed advisory
   names that exact version as its fix (SECURITY.md, Issue #5878). It refuses a
   pin below a recorded fixed version on the same major line. A missing or
   non-strict publish time, a missing `advisories` key or a malformed advisory
@@ -38,14 +38,14 @@ Publishing waits for #6022. Part of #6016.
   policy to it. The existing exemption (`quarantine_exemption.ts`) reads only
   npm and crates.io advisories.
 - A reviewed, structured record in the manifest is the smallest place the rule
-  can run on every PR. It sits beside the checksums, which are hand-recorded
-  and reviewed the same way. The gate rule reuses the one owner of the age
+  can run on every PR. It sits beside the checksums, which are hand-recorded and
+  reviewed the same way. The gate rule reuses the one owner of the age
   comparison (`clearsMinimumAge`, `DEFAULT_TOOL_QUARANTINE_HOURS`) and the
   existing `parseSemver`/`compareSemver`.
 - The issue names Gemini among the providers to smoke-test, but the default
   image installs Claude only. Running the real fragment inside the built image
-  tests Gemini on the pinned Node without a second full image build. Doing it
-  in the arm64 job also adds the arm64 provider smoke test that was missing.
+  tests Gemini on the pinned Node without a second full image build. Doing it in
+  the arm64 job also adds the arm64 provider smoke test that was missing.
 
 ### Essential Design Decisions
 
@@ -59,19 +59,19 @@ Publishing waits for #6022. Part of #6016.
   `"Dec 9 2026"` is refused, never read as an old date. `advisories` is
   required: an array, empty when none applies. The `affected` field is
   shape-checked only; the floor and the exemption use `fixed`.
-- **The floor is per major line.** An advisory whose `fixed` is on another
-  major (for example a Node 26 fix) sets no floor for a 24.x pin. This keeps
-  the issue's separate Node 26 JSON vulnerability apart from the 24.x pin.
-- **The Gemini comparison is a contains match**, the same as `gemini.sh` and
-  the amd64 provider check. Node and npm keep their exact comparisons. The
-  throwaway container runs as root only so the fragment can write
-  `/usr/local`; the source mount is read-only.
+- **The floor is per major line.** An advisory whose `fixed` is on another major
+  (for example a Node 26 fix) sets no floor for a 24.x pin. This keeps the
+  issue's separate Node 26 JSON vulnerability apart from the 24.x pin.
+- **The Gemini comparison is a contains match**, the same as `gemini.sh` and the
+  amd64 provider check. Node and npm keep their exact comparisons. The throwaway
+  container runs as root only so the fragment can write `/usr/local`; the source
+  mount is read-only.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed main@b20346565e09 — since
-  2026-12-18T21:39:54Z (issue opened). The worker's own check was unverified,
-  so I listed the commits myself with
+  2026-12-18T21:39:54Z (issue opened). The worker's own check was unverified, so
+  I listed the commits myself with
   `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-18T21:39:54Z&path=<file>"`.
   `container/tools.json`, `container/Containerfile` and `.node-version` each
   show only `6c3cf2fc57` (#6027, this issue's first PR), and `INTENT.md` shows
@@ -88,8 +88,8 @@ Publishing waits for #6022. Part of #6016.
   `You've reached your Fable limit` (HTTP 429). Both reviews ran as
   general-purpose Opus sub-agents with the same brief and only the diff (plus
   the issue body or `CODING-STANDARDS.md`).
-- This sandbox has no Docker and no arm64 runner, so the new Gemini step has
-  not run. Its first run is this PR's CI.
+- This sandbox has no Docker and no arm64 runner, so the new Gemini step has not
+  run. Its first run is this PR's CI.
 
 ## Evidence
 
@@ -100,11 +100,11 @@ Gate rule, workflow and manifest change; no UI file is touched.
 - `worker/deno/tests/container_arm64_build_6016_test.ts::findArm64BuildViolations - the committed workflow smoke-tests the Gemini CLI provider`
 
 **Red on base, green at head.** I added a disposable worktree at `origin/main`,
-copied in this branch's two test files, and ran the first and third tests
-above with `deno test --no-check -A --filter`:
+copied in this branch's two test files, and ran the first and third tests above
+with `deno test --no-check -A --filter`:
 
-- With the base files, both failed (`FAILED | 0 passed | 1 failed`). Base has
-  no `findNodeReleaseAgeGaps`, and its arm64 job has no Gemini step.
+- With the base files, both failed (`FAILED | 0 passed | 1 failed`). Base has no
+  `findNodeReleaseAgeGaps`, and its arm64 job has no Gemini step.
 - At this head, both pass (`ok | 1 passed | 0 failed`).
 
 ```mermaid
@@ -120,22 +120,22 @@ flowchart LR
 ```
 
 - **Original trigger closed:** the trigger is a Node pin that stays on, or moves
-  to, a vulnerable or unvetted runtime. A pin below the recorded 24.24.0 fix
-  now fails `node-release-age` in CI. A young pin is admitted only through an
-  exact advisory match. The arm64 image's Gemini CLI must start on the pinned
-  Node and report its pin. There is no trivial bypass: deleting `publishedAt`
-  or `advisories`, loosening the timestamp, mistyping an advisory field, or
-  editing out, commenting out or short-circuiting the Gemini step each produces
-  a finding (each case has a test). Two bypasses remain, and each needs a
-  reviewed manifest edit: a false hand-entered publish time or advisory
-  record, and removing the `node` toolchain entirely.
+  to, a vulnerable or unvetted runtime. A pin below the recorded 24.24.0 fix now
+  fails `node-release-age` in CI. A young pin is admitted only through an exact
+  advisory match. The arm64 image's Gemini CLI must start on the pinned Node and
+  report its pin. There is no trivial bypass: deleting `publishedAt` or
+  `advisories`, loosening the timestamp, mistyping an advisory field, or editing
+  out, commenting out or short-circuiting the Gemini step each produces a
+  finding (each case has a test). Two bypasses remain, and each needs a reviewed
+  manifest edit: a false hand-entered publish time or advisory record, and
+  removing the `node` toolchain entirely.
 - **Issue numbers this diff adds as provenance:**
   - #6016: Security: update VibeCoder Node.js 24 runtime and container to
     patched 24.24.0 or later
-  - #5878: Security fixes skip the 24h dependency quarantine; only routine
-    bumps wait
-  - #2097, #4107 and #475 appear only because the `node` entry's `notes` line
-    in `container/tools.json` was rewritten; that text is unchanged from base.
+  - #5878: Security fixes skip the 24h dependency quarantine; only routine bumps
+    wait
+  - #2097, #4107 and #475 appear only because the `node` entry's `notes` line in
+    `container/tools.json` was rewritten; that text is unchanged from base.
 
 ## Acceptance Criteria
 
@@ -150,22 +150,22 @@ flowchart LR
   evidence:
   `worker/deno/tests/node_release_age_advisory_6016_test.ts::node-release-age - a young routine bump with no advisory waits for the window, and clears at 24 hours`,
   `worker/deno/tests/container_arm64_build_6016_test.ts::findArm64BuildViolations - the committed workflow smoke-tests the Gemini CLI provider`,
-  `.github/workflows/container-build.yml` (the Gemini step in
-  `container-arm64`) — reviewer: partial — reason: CI not yet verified for this
-  head, so there is no rebuilt-image digest, `node --version` or Gemini smoke
-  result from it. The new smoke test checks only `gemini --version`, and
-  Playwright, markdownlint-cli2 and Graft are smoke-tested on amd64 only. The
-  reviewer rated the consistency/checksum and advisory-policy clauses met, and
-  the markdown-lint runtime not demonstrable from this diff. #6027's CI already
+  `.github/workflows/container-build.yml` (the Gemini step in `container-arm64`)
+  — reviewer: partial — reason: CI not yet verified for this head, so there is
+  no rebuilt-image digest, `node --version` or Gemini smoke result from it. The
+  new smoke test checks only `gemini --version`, and Playwright,
+  markdownlint-cli2 and Graft are smoke-tested on amd64 only. The reviewer rated
+  the consistency/checksum and advisory-policy clauses met, and the
+  markdown-lint runtime not demonstrable from this diff. #6027's CI already
   showed it as `node: v24.24.0`.
 - **unrequested** — `ARM64_TOOLS` in `container_manifest.ts` becomes a per-tool
   table (pin line, probe line, exact or contains comparison) — reviewer:
   unrequested — reason: generalises the existing reader so the Gemini check
   reuses it instead of copying it.
 - **unrequested** — `stepRange` in `container_arm64_build_6016_test.ts` also
-  ends a step at an indented comment line — reviewer: unrequested — reason:
-  test scaffolding needed because the commented Gemini step now follows the
-  Node verify step; no assertion changed.
+  ends a step at an indented comment line — reviewer: unrequested — reason: test
+  scaffolding needed because the commented Gemini step now follows the Node
+  verify step; no assertion changed.
 - **unrequested** — `GateOptions.now` clock option — reviewer: unrequested —
   reason: lets tests drive the release-age rule through `runSupplyChainGate`
   deterministically; production passes the current time.
@@ -178,14 +178,14 @@ flowchart LR
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
 - **violation** — Fail Loud / a gate never passes input it cannot read: a loose
-  `publishedAt` (`"2026"`, `"Dec 9 2026"`) parsed as an old date and cleared
-  the window — evidence: `worker/deno/lib/supply_chain_gate.ts:1506` — reason:
-  fixed in this diff
+  `publishedAt` (`"2026"`, `"Dec 9 2026"`) parsed as an old date and cleared the
+  window — evidence: `worker/deno/lib/supply_chain_gate.ts:1506` — reason: fixed
+  in this diff
 - **violation** — Every outcome of a branch needs a test: no test showed that a
   malformed advisory grants no exemption, and the empty `id`, `http://` URL,
   empty `affected` and non-plain pin refusals were untested — evidence:
-  `worker/deno/tests/node_release_age_advisory_6016_test.ts:245` — reason:
-  fixed in this diff
+  `worker/deno/tests/node_release_age_advisory_6016_test.ts:245` — reason: fixed
+  in this diff
 - **violation** — A Code Change Owes a Docs Change: SECURITY.md said the rule
   refuses "any pin below a recorded fixed version", but the floor is per major
   line — evidence: `SECURITY.md:198` — reason: fixed in this diff
@@ -196,16 +196,14 @@ flowchart LR
   tests; fail-closed parsing; the workflow step (strict mode, no secrets,
   read-only mount, `contents: read`). Review-enforced rules checked: DRY with
   one owner per rule (`clearsMinimumAge`, `compareSemver`, `parseSemver` and
-  `arm64PinLine` reused), Avoid over-engineering, Change every copy of a
-  twinned rule (header, docs table, CONTAINER.md, `tools.json` notes),
-  Replacing a rule deletes the old one (the old `ARM64_TOOLS` array is gone),
-  and Name the owner. The changed existing test still fails if its check is
-  broken.
+  `arm64PinLine` reused), Avoid over-engineering, Change every copy of a twinned
+  rule (header, docs table, CONTAINER.md, `tools.json` notes), Replacing a rule
+  deletes the old one (the old `ARM64_TOOLS` array is gone), and Name the owner.
+  The changed existing test still fails if its check is broken.
 
 ## Test Plan
 
-- **New:** `worker/deno/tests/node_release_age_advisory_6016_test.ts`, 17
-  tests:
+- **New:** `worker/deno/tests/node_release_age_advisory_6016_test.ts`, 17 tests:
   - the committed manifest at its own `publishedAt` + 25 hours (control)
   - a young routine bump that waits, and clears at 24 hours
   - a young exact-fix exemption
@@ -224,8 +222,8 @@ flowchart LR
   - a manifest that does not parse
 
   Result at head: `ok | 17 passed | 0 failed`.
-- **Extended:** `worker/deno/tests/container_arm64_build_6016_test.ts`, 39
-  tests (10 new):
+- **Extended:** `worker/deno/tests/container_arm64_build_6016_test.ts`, 39 tests
+  (10 new):
   - the committed workflow smoke-tests Gemini
   - the step deleted
   - the probe commented out
@@ -237,26 +235,26 @@ flowchart LR
   - an early `exit 0`
   - `if: false`
 
-  Each edited copy is asserted to differ from the original. `stepRange` now
-  also stops at an indented comment line. No existing expectation changed, and
-  the node and npm messages are word-for-word the same. Result at head:
+  Each edited copy is asserted to differ from the original. `stepRange` now also
+  stops at an indented comment line. No existing expectation changed, and the
+  node and npm messages are word-for-word the same. Result at head:
   `ok | 39 passed | 0 failed`.
 - **`worker/deno/tests/supply_chain_gate_test.ts`:**
   - New: `runSupplyChainGate` with a young node and no advisory gives a
     `node-release-age` finding; the same tree with an advisory naming the pin
     gives none.
-  - Edited fixture only: the existing `node-version-drift` test's node
-    toolchain gains `publishedAt` and `advisories: []`, because the contract now
-    requires them. Its assertion (exactly `["node-version-drift"]`, and the
-    matching tree clean) is unchanged and still fails if the drift check
-    breaks.
+  - Edited fixture only: the existing `node-version-drift` test's node toolchain
+    gains `publishedAt` and `advisories: []`, because the contract now requires
+    them. Its assertion (exactly `["node-version-drift"]`, and the matching tree
+    clean) is unchanged and still fails if the drift check breaks.
 - **Targeted runs at head:** `deno test --no-check -A` over the three files
   above plus `node_runtime_24_pin_6016_test.ts`, `container_manifest_test.ts`
   and `issue_5110_aws_emulator_workflow_test.ts` gave
-  `ok | 560 passed | 0 failed`. `deno run -A mod.ts supply-chain-gate --repo ../..`
-  reported `no findings`. `actionlint` on `container-build.yml` exited 0.
-- **Full gate:** `./quality.sh < /dev/null` at the head's code
-  (`355fe76e`) exited 0 with `Result: PASSED (with skipped checks)`. Config
-  integration and checkov are skipped by default.
-- **Not run here:** the Gemini CI step itself (no Docker or arm64 runner in
-  this sandbox). Its first run is this PR's CI.
+  `ok | 560 passed | 0 failed`.
+  `deno run -A mod.ts supply-chain-gate --repo ../..` reported `no findings`.
+  `actionlint` on `container-build.yml` exited 0.
+- **Full gate:** `./quality.sh < /dev/null` at the head's code (`355fe76e`)
+  exited 0 with `Result: PASSED (with skipped checks)`. Config integration and
+  checkov are skipped by default.
+- **Not run here:** the Gemini CI step itself (no Docker or arm64 runner in this
+  sandbox). Its first run is this PR's CI.
