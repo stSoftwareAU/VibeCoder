@@ -1,161 +1,136 @@
 ## Summary
 
-Generated fleet workflows no longer select Node through the floating `lts/*`
-alias. They pin Node 26.15.1, the JSON.parse advisory's fixed version, and the
-next step fails the job unless `node --version` matches the pin. A new
-`node-runtime-pins` file-scoped check flags every `actions/setup-node` step that
-does not pin an exact Node release at or above its line's patched floor. It runs
-in the provisioned-template conformance test, in the pre-PR changed-workflow
-gate and as github-actions-audit pre-filer 5h2c. The pre-filer is how each
-affected fleet repository gets its own remediation finding. Affected
-repositories are not remediated yet, and VibeCoder's own `.node-version` pin
-belongs to #6016. Part of #6015.
+VibeCoder's own CI now asserts the Node runtime that `actions/setup-node`
+actually installed. `markdown-lint.yml` gains an `Assert Node runtime` step
+straight after setup-node. It fails the job before any Markdown is read unless
+`node --version` equals `v$(cat .node-version)`. Rendered fleet templates have
+carried the same assert since PR #6023.
+
+A shared test validator, `worker/deno/tests/support/node_runtime_assert.ts`,
+now checks this repository's workflows and the rendered templates alike. Each
+setup-node step must be followed by an assert of the runtime it selected. The
+assert step may carry only `name` and `run`, so `if:`, `continue-on-error:` or
+`shell:` cannot disable it. Setup-node steps are matched through the scanner's
+own `isSetupNodeStep`, now exported from
+`worker/deno/lib/node_runtime_pin_scanner.ts`.
+
+The fleet rollout is still outstanding: the repositories the issue names still
+select `lts/*` on their default branches, and this run cannot write to them.
+Part of #6015.
 
 ## Spec
 
 ### Intent and Rationale
 
-- `lts/*` resolves to whatever Node the runner's tool cache holds. Recent fleet
-  CI logs show it installing 26.13.1 and 26.15.0, both affected. An exact pin
-  plus a runtime assertion removes the floating selection.
-- One owner for the rule: `worker/deno/lib/node_runtime_policy.ts`
-  (`NODE_RUNTIME_LINES`, `FLEET_NODE_VERSION`, `assessNodeVersion`). The
-  generator (`SETUP_NODE_STEPS` in `workflow_definitions.ts`) and the scanner
-  (`node_runtime_pin_scanner.ts`) both read it. No other copy of the floors
-  exists in code, and the prompt and docs name the module instead of restating
-  the numbers.
-- The audit pre-filer carries the rollout. Each repository gets its own finding
-  and its own per-repo PR, under the per-repo isolation rule, rather than a
-  cross-repo push this run cannot make: its `gh` writes reach only VibeCoder.
+- The issue keeps VibeCoder in scope and asks to "assert the effective runtime
+  before inputs are processed". #6016 already moved `.node-version` to 24.24.0,
+  but nothing in VibeCoder's own CI proved that the runner used it. setup-node
+  can serve a cached Node, and an assert is the only proof made inside the job.
+- The validator reuses the production setup-node match (`isSetupNodeStep`)
+  rather than a second copy. The first draft's case-sensitive copy missed
+  `Actions/Setup-Node@…`, which the scanner treats as setup-node.
 
 ### Essential Design Decisions
 
-- Generated workflows pin the 26 line, not 24, because `lts/*` already ran them
-  on 26.x (observed in CI). Pinning 24 would be a silent downgrade. A repo that
-  intentionally runs Node 24 or 22 is accepted at 24.24.0+ / 22.24.0+ and is
-  never moved to 26: the finding's suggested fix says so.
-- The check fails closed. A `${{ }}` expression, a matrix it cannot read
-  (including `include:` entries), a step with no version and a
-  `node-version-file` are all findings in the purely file-scoped callers
-  (template conformance, changed-workflow gate), which cannot read the file and
-  report it as unverifiable. The audit pre-filer (5h2c) runs inside the
-  checkout, so it reads the named file (`readRepoTextFile`, which refuses
-  absolute and `..` paths and, through `readConfinedTextFile`, a file that
-  resolves through a symlink outside the checkout or is over 64 KiB) and judges
-  a plain version file by its content through `assessNodeVersion`: a patched
-  `.node-version` files nothing, and a finding names the value read when the
-  file is missing, unreadable, not a plain exact version, or below its line's
-  floor (verifier finding; tests
-  `scanNodeRuntimePins - a patched node-version-file passes when the file is read`,
-  `... a vulnerable, missing or non-plain node-version-file is reported naming the value`,
-  `runTask - node-runtime pre-filer reads the checkout's node-version-file`
-  (patched, vulnerable, missing, driven through the real reader on a temporary
-  checkout) and `... refuses a node-version-file symlinked outside the checkout`
-  and `readRepoTextFile - confines reads to the checkout`, from PR #6023
-  review). The prompt names the existing exception: this repository's own
-  workflows keep reading `.node-version`, as
-  `worker/deno/tests/workflow_hardening_test.ts` requires. The changed-workflow
-  gate is baseline-diffed, so that existing step does not block an unrelated PR.
-- Scope: setup-node's installed runtime only. The Node a JavaScript action's
-  `runs.using` embeds ships with the GitHub runner and cannot be pinned from
-  workflow YAML. The finding text says so, and no action pin was changed.
-- 26.15.1 is the advisory's named fixed version, so the release-age window does
-  not hold it (SECURITY.md, Issue #5878). It was published 2026-12-17T15:17Z and
-  also clears the one-day window.
+- The assert reads `.node-version` itself rather than a literal. The pin stays
+  in one file, which tests already tie to the container image.
+- The assert step's keys are allowlisted (`name`, `run`) and the check fails
+  closed. Any other key is a problem, whether or not that key could actually
+  stop the step failing.
+- The runtime-assert validator stays in test support, not in the fleet-wide
+  `node-runtime-pins` check. Adding it to that check would file a new finding
+  in every fleet repository, which the issue does not ask for.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@07adc3cef587 — since
-  2026-12-18T21:39:53Z (issue opened). The worker's check was unverified. I
-  listed the commits myself with
-  `gh api
-  "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-18T21:39:53Z&path=…"`
-  for `worker/deno/lib/workflow_definitions.ts` and `INTENT.md`: none.
-  Classification: **actionable**.
-- `nodejs.org` returned HTTP 403 from the container. The release list (26.15.1
-  on 2026-12-17; 26.15.0, 24.24.0 and 22.24.0 on 2026-12-09) came from
-  `gh api repos/nodejs/node/releases`.
-- `gh run view --log` was refused (Forbidden). Versions were read from job logs
-  via `gh api repos/stSoftwareAU/<repo>/actions/jobs/<id>/logs`, each from a
-  "Found in cache @ /opt/hostedtoolcache/node/<ver>" line.
-- VibeCoder's container `NODE_VERSION` and `.node-version` (both 24.22.1, below
-  the 24.24.0 floor) are owned by open issue #6016, which the issue body calls
-  "the companion remediation". This PR leaves them unchanged.
+- Intent revalidation: review — reviewed main@910b284aa21a — since
+  2026-12-18T21:39:53Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **partially superseded**. #6029
+  (Issue #6016) delivered VibeCoder's patched 24.24.0 `.node-version` and
+  container pin (`main@8632765fbabc`, which touches `SECURITY.md`). This PR
+  builds on that pin and changes neither it nor `SECURITY.md`. The record's
+  INCOMPLETE entries (`26.x`, `Node.js`) are version names, not files, so there
+  was nothing further to list.
+- Observed on a fresh run: VibeCoder quality run 50525066867 (19 December
+  2026, 18:41Z, head `7f61e818c6`), job `markdown-lint / markdownlint`, logged
+  `Resolved .node-version as 24.24.0` and
+  `Found in cache @ /opt/hostedtoolcache/node/24.24.0/x64`. Read through
+  `gh api repos/stSoftwareAU/VibeCoder/actions/jobs/155898746582/logs`.
+- Re-checked on 19 December 2026 through `gh api …/contents/.github/workflows`:
+  the default branches of NEAT-AI, NEAT-AI-Rebase, GRQ-taxation (each
+  `markdown-lint.yml`), GRQ-AutoTrader (`quality.yml`),
+  GRQ-AutoTraderBackTesting, GRQ-validation (`a11y.yml`, `markdown-lint.yml`)
+  and template-rust still say `node-version: "lts/*"`.
+  `gh search issues "Node runtime not pinned to a patched release" --owner stSoftwareAU`
+  returned nothing, so the audit pre-filer has not filed its per-repo findings
+  yet.
+- The spec and standards reviewer agents returned HTTP 429 ("You've reached
+  your Fable limit"). Both reviews were re-run as general-purpose agents on
+  Opus with the same brief and only the diff.
 
 ## Evidence
 
-Backend and CLI change only; no UI file touched.
+Backend, CI and test change only; no UI file is touched.
 
 ```mermaid
 flowchart LR
-    P["node_runtime_policy.ts<br/>floors + FLEET_NODE_VERSION"] --> G["workflow_definitions.ts<br/>SETUP_NODE_STEPS: pin + assert"]
-    P --> S["node_runtime_pin_scanner.ts<br/>scanNodeRuntimePins"]
-    S --> T["WORKFLOW_FILE_CHECKS<br/>node-runtime-pins"]
-    T --> C["template conformance test"]
-    T --> W["changed-workflow gate (pre-PR)"]
-    S --> A["github-actions-audit 5h2c<br/>per-repo BP-NODE-RUNTIME finding"]
+    NV[".node-version (24.24.0)"] --> SN["setup-node<br/>node-version-file"]
+    SN --> AS["Assert Node runtime<br/>node --version = v$(cat .node-version)"]
+    AS -->|mismatch| F["job fails before any input"]
+    AS -->|match| ML["markdownlint-cli2"]
+    V["tests/support/node_runtime_assert.ts"] -.checks.-> AS
+    S["isSetupNodeStep<br/>(node_runtime_pin_scanner.ts)"] --> V
 ```
 
-**Original trigger closed.** Before this change, the generator emitted
-`node-version: "lts/*"` four times, so every provisioned or repaired workflow
-floated onto whatever 26.x the runner cached. Those four sites now render
-`SETUP_NODE_STEPS`, which pins `FLEET_NODE_VERSION` and asserts the runtime. A
-worker PR that writes a floating, unsupported or below-floor selection back into
-a workflow is now reported by the `node-runtime-pins` entry in the
-changed-workflow gate. The template conformance test fails if a template
-regresses. No equivalent bypass remains in the generator: every setup-node step
-in a template comes from the one constant, and
-`rendered templates pin the patched Node and assert the runtime` asserts all 4
-of them.
+**Original trigger closed.** On the base branch, VibeCoder's `markdown-lint.yml`
+let setup-node pick a runtime and went straight on to install and run
+markdownlint-cli2. Nothing in the job checked which Node it got. The new step
+fails the job unless the installed runtime is exactly the patched
+`.node-version` pin. The validator test fails the gate in four cases:
+- a setup-node step without that assert;
+- an assert of a different file or version;
+- an assert step carrying `if:`, `continue-on-error:` or `shell:`;
+- a setup-node step written in another letter case.
 
-**Fleet inventory** (read-only, default branches, 18 December 2026; the version
-is OBSERVED from the most recent completed or successful run's job log unless
-marked INFERRED):
+No equivalent bypass remains. VibeCoder has one setup-node step and no
+composite actions, and the self-test reads every workflow file under
+`.github/workflows/`. Its positive control fails the test if no setup-node step
+is found.
 
-| Repository and workflow                                                                                         | Selection                                    | Version seen                                                                                 | Verdict                                       |
-| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| VibeCoder `markdown-lint.yml`                                                                                   | `node-version-file: .node-version` (24.22.1) | INFERRED 24.22.1 (run 35023114959 log expired, HTTP 410)                                     | below 24.24.0; owned by #6016                 |
-| GRQ-AutoTrader `quality.yml`                                                                                    | `lts/*`                                      | 26.13.1 (run 50398249681)                                                                    | floating, affected                            |
-| GRQ-AutoTraderBackTesting `markdown-lint.yml`                                                                   | `lts/*`                                      | 26.13.1 (50405150898)                                                                        | floating, affected                            |
-| GRQ-validation `a11y.yml`, `markdown-lint.yml`                                                                  | `lts/*`                                      | 26.13.1 (50063310234, 50063309885)                                                           | floating, affected                            |
-| GRQ-taxation `markdown-lint.yml`                                                                                | `lts/*`                                      | 26.13.1 (49891384101)                                                                        | floating, affected                            |
-| template-rust `markdown-lint.yml`                                                                               | `lts/*`                                      | 26.13.1 (49229309702)                                                                        | floating, affected                            |
-| NEAT-AI, NEAT-AI-Rebase `markdown-lint.yml`                                                                     | `lts/*`                                      | 26.15.0 (50364993455, 50300444168)                                                           | floating, affected                            |
-| 29 further GRQ-* / NEAT-AI-* `markdown-lint.yml` / `a11y.yml` / `accessibility.yml` steps                       | `lts/*`                                      | 26.13.1 or 26.15.0 observed; GRQ-commodities 24.20.0 (35858886145, 2026-09-23, no later run) | floating, affected                            |
-| GRQ-FX-validation `accessibility.yml`, `ci.yml`; NEAT-AI-Discovery `markdown-lint.yml`, `renovate-validate.yml` | `"22"`                                       | 22.23.5, 22.24.0, 22.24.0, 22.23.4                                                           | floating; two runs below 22.24.0              |
-| GRQ `markdown-lint.yml`                                                                                         | no setup-node (runner's preinstalled Node)   | not visible in logs                                                                          | out of the check's reach (no setup-node step) |
+Security-fix regression test:
+`worker/deno/tests/node_runtime_self_6015_test.ts::VibeCoder's own workflows assert the effective Node runtime after setup-node`.
 
-Of 44 setup-node steps, 41 have an observed version and 3 are inferred. No
-composite action and no `node-version` matrix used setup-node. Apart from #6015
-and #6016, no open issue or PR in the org addresses a Node version.
-GRQ-WorldUncertaintyIndex, GRQ-k8s and NEAT-Integration-Testing run only
-gitleaks. 23 GRQ repositories have no workflows, and GRQ-Backtesting is empty.
+- With `.github/workflows/markdown-lint.yml` restored to `origin/main` and the
+  new scanner kept, it failed (`FAILED | 10 passed | 1 failed`).
+- With both changed non-test files restored to base, the test module failed to
+  load, because `isSetupNodeStep` is not exported there.
+- At the head it passes.
 
-Provenance numbers in this diff (looked up this run):
+**Fleet inventory**, default branches. OBSERVED means the version was read from
+a job log; INFERRED means it was not.
 
-- #6015: Security: prevent vulnerable Node.js versions in fleet CI and generated
-  workflows.
-- #6016: Security: update VibeCoder Node.js 24 runtime and container to patched
-  24.24.0 or later (open).
-- #5878: Security fixes skip the 24h dependency quarantine; only routine bumps
-  wait.
-- #4403: cited as the repository's existing label for the `.node-version` rule
-  (`.github/workflows/markdown-lint.yml`,
-  `worker/deno/tests/workflow_hardening_test.ts`). Its GitHub title, "Add
-  measured Apple egress containment before worker claims", does not match that
-  rule. The citation follows the existing code, not the title.
-- #3239: copied from the sibling pre-filer's existing per-repo isolation
-  citation (`semgrep_token_drift_scanner.ts`). Its title, "drift-pins-on-base
-  reports 'absent on base' …", does not match either.
+| Repository and workflow                                                       | Selection                                    | Version seen                                       | State                                                 |
+| ----------------------------------------------------------------------------- | -------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------- |
+| VibeCoder `markdown-lint.yml`                                                 | `node-version-file: .node-version` (24.24.0) | OBSERVED 24.24.0 (run 50525066867, 19 Dec)         | patched (#6016); runtime asserted by this PR          |
+| GRQ-AutoTrader `quality.yml`                                                  | `lts/*`                                      | OBSERVED 26.13.1 (run 50398249681, 18 Dec)         | floating, affected; unremediated on 19 Dec            |
+| GRQ-AutoTraderBackTesting `markdown-lint.yml`                                 | `lts/*`                                      | OBSERVED 26.13.1 (50405150898, 18 Dec)             | floating, affected; unremediated on 19 Dec            |
+| GRQ-validation `a11y.yml`, `markdown-lint.yml`                                | `lts/*`                                      | OBSERVED 26.13.1 (50063310234, 50063309885)        | floating, affected; unremediated on 19 Dec            |
+| GRQ-taxation `markdown-lint.yml`                                              | `lts/*`                                      | OBSERVED 26.13.1 (49891384101)                     | floating, affected; unremediated on 19 Dec            |
+| template-rust `markdown-lint.yml`                                             | `lts/*`                                      | OBSERVED 26.13.1 (49229309702)                     | floating, affected; unremediated on 19 Dec            |
+| NEAT-AI, NEAT-AI-Rebase `markdown-lint.yml`                                   | `lts/*`                                      | OBSERVED 26.15.0 (50364993455, 50300444168)        | floating, affected; unremediated on 19 Dec            |
+| 29 further GRQ-\* / NEAT-AI-\* setup-node steps                               | `lts/*`                                      | OBSERVED 26.13.1 or 26.15.0 (PR #6023's inventory) | not re-checked in this run                            |
+| GRQ-FX-validation `accessibility.yml`, `ci.yml`; NEAT-AI-Discovery two files | `"22"`                                       | OBSERVED 22.23.5, 22.24.0, 22.24.0, 22.23.4        | not re-checked in this run                            |
+| GRQ `markdown-lint.yml`                                                       | no setup-node (the runner's own Node)        | INFERRED (not visible in logs)                     | outside setup-node's reach                            |
 
-Related existing rules checked: the `prompts/issue/prompt.md` list of
-file-scoped checks (the new bullet is added there), the Issue #4403
-`.node-version` rule in `workflow_hardening_test.ts` (its exception is named in
-the new bullet), and SECURITY.md's release-age rule (Issue #5878, which agrees).
-Applied to this PR's own diff: the one workflow this repo owns that the rule
-flags is `markdown-lint.yml` (`node-version-file`). It is unchanged here and is
-the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
-`24.24.0`.
+Provenance numbers this diff adds: only #6015 ("Security: prevent vulnerable
+Node.js versions in fleet CI and generated workflows"). #4403 already appears
+in the workflow's existing comment.
+
+Related existing rules checked: the `node-runtime-pins` bullet in
+`prompts/issue/prompt.md`, which still says this repository's workflows keep
+reading `.node-version` (still true), and the Issue #4403 `.node-version` rule
+in `worker/deno/tests/workflow_hardening_test.ts` (unchanged and passing). This
+PR adds no rule to a prompt or standard.
 
 ## Acceptance Criteria
 
@@ -163,144 +138,111 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
 
 - **met** — Deterministic tests for affected 26.15.0 and older 26.x, patched
   26.15.1+, unsupported versions, floating aliases and deliberately selected
-  patched supported releases. Exercise actual workflow rendering and validation,
-  not just a comparison helper; test tool-cache resolution or assert the
-  effective runtime before inputs are processed. — evidence:
-  `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - flags unsupported and older 26.x pins in a workflow`,
+  patched supported releases. Exercise actual workflow rendering and
+  validation, not just a comparison helper; test tool-cache resolution or
+  assert the effective runtime before inputs are processed. — evidence:
   `worker/deno/tests/node_runtime_pins_6015_test.ts::rendered templates pin the patched Node and assert the runtime`,
-  `worker/deno/tests/node_runtime_pins_6015_test.ts::runtime-assert validator rejects a setup-node step without the assert`,
-  `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - leaves compliant pins alone`
-  — reviewer: partial — reason: the reviewer's gap (unsupported lines and older
-  26.x tested only through `assessNodeVersion`) was fixed after review by the
-  workflow-validation test named first. The runtime assertion is rendered into
-  every generated setup-node step and checked by a validator with negative
-  cases.
-- **missing** — Affected repositories have either a merged safe workflow fix or
-  an explicitly linked remediation PR/issue with tracked rollout; report which
-  CI versions were observed versus inferred. Verify Node version on fresh
-  workflow runs and keep default branches green. — reviewer: missing — reason:
-  external: this run's `gh` writes reach only VibeCoder, so it cannot open
-  per-repo PRs or issues. Once this PR merges and deploys, the
-  github-actions-audit idle task's pre-filer 5h2c files one `BP-NODE-RUNTIME-…`
-  finding in each affected repository, and fresh-run verification follows each
-  per-repo fix. VibeCoder's own pin is tracked by open #6016. The
-  observed-versus-inferred report is in Evidence.
+  `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - flags unsupported and older 26.x pins in a workflow`,
+  `worker/deno/tests/node_runtime_self_6015_test.ts::VibeCoder's own workflows assert the effective Node runtime after setup-node`
+  — reviewer: met
+- **partial** — Affected repositories have either a merged safe workflow fix
+  or an explicitly linked remediation PR/issue with tracked rollout; report
+  which CI versions were observed versus inferred. Verify Node version on fresh
+  workflow runs and keep default branches green. — evidence: the inventory
+  table in Evidence (observed versus inferred); VibeCoder's fresh run
+  50525066867 observed 24.24.0; `.github/workflows/markdown-lint.yml` asserts
+  it — reviewer: partial — reason: external: VibeCoder's own pin and runtime
+  assert are done. The named fleet repositories still select `lts/*`, and this
+  run's `gh` writes reach only VibeCoder. Each repository needs its own PR,
+  which the github-actions-audit pre-filer 5h2c (`BP-NODE-RUNTIME-…`) files as
+  a finding once the merged PR #6023 code is deployed and the audit runs.
+  Fresh runs in those repositories are checked after each fix lands.
 - **partial** — All tests and CI pass. No live credentials or production data
-  required. No changes to trading policy. — evidence: full `./quality.sh` passed
-  at code head `60165e1b`, and a targeted run of 8 files gave 288 passed, 0
-  failed; no credentials, production data or trading code in the diff —
-  reviewer: partial — reason: CI not yet verified — remaining:
+  required. No changes to trading policy. — evidence: `./quality.sh` passed at
+  code head `869acb83`; the diff has no credentials, production data or
+  trading code — reviewer: partial — reason: CI not yet verified — remaining:
   merge-verification-only
-- **unrequested** — the check also reports a `node-version-file`, a non-matrix
-  `${{ }}` expression and a step with no version, at `severity:high` — reviewer:
-  unrequested — reason: kept on purpose. The repository's gate-over-text
-  standard requires input the check cannot read to fail closed, never to pass
-  clean, and each of these can select an unpatched runtime.
-- **unrequested** — the hostile-input (catastrophic backtracking) cases in
-  `worker/deno/tests/node_runtime_pins_6015_test.ts::node-runtime-pins - hostile whitespace cannot cause backtracking`
-  — reviewer: unrequested — reason: the repository's standards require one
-  hostile case per regex that runs on untrusted text (workflow YAML from other
-  repositories).
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — two rules left disagreeing: `node-version-file` became a
-  finding while the Issue #4403 test requires this repository's workflows to
-  read `.node-version` — evidence: `prompts/issue/prompt.md:828` — reason: fixed
-  in this diff (the bullet now names the #4403 exception, and the
-  changed-workflow gate is baseline-diffed, so the existing step never blocks a
-  PR)
-- **violation** — gate-over-text corpus run missing, and this repository's own
-  workflow runs a Node below the declared floor — evidence:
-  `.github/workflows/markdown-lint.yml:54` — reason: pre-existing, filed #6016
-  (the corpus counts are now recorded in the Test Plan; the 24.22.1 pin predates
-  this diff and is #6016's remediation)
-- **violation** — a matrix `include:` entry or an empty matrix list let a
-  floating Node pass with no finding — evidence:
-  `worker/deno/lib/node_runtime_pin_scanner.ts:160` — reason: fixed in this diff
-  (include values are read; an empty, non-list or non-scalar matrix is
-  unverifiable; tests
-  `node-runtime-pins - flags a floating value added by matrix include` and
-  `node-runtime-pins - flags an empty matrix list`)
-- **violation** — the rendered `Assert Node runtime` step had no validator with
-  a negative test — evidence: `worker/deno/lib/workflow_definitions.ts:125` —
-  reason: fixed in this diff (`setupNodeStepsLackingRuntimeAssert` in
-  `worker/deno/tests/node_runtime_pins_6015_test.ts` validates every rendered
-  template, with rejecting cases for a missing assert and a wrong version)
-- **violation** — PR summary absent at review time — evidence:
-  `docs/archive/pr-summaries/pr-summary-6015.md:1` — reason: fixed in this diff
-  (this file)
-- **clean** — one owner for the version rule (`assessNodeVersion`), used by the
-  scanner, the check table and the audit template; literal expected values;
-  negative cases with allowed controls; fail-loud handling (the empty `catch {}`
-  the first draft had was removed before review); anchored bounded regexes;
-  Australian English; docs counts updated (`docs/EXTENDING.md` now says twelve
-  pre-filers, fourteen ids); and "Check where you insert" and the
-  documentation-drift rules checked as review-enforced rules.
+- **violation** — Writing a gate over text: an assert step with `if: false`,
+  `continue-on-error: true` or `shell: python {0}` passed the validator —
+  evidence: `worker/deno/tests/support/node_runtime_assert.ts:49` — reason:
+  fixed in this diff. The assert step may now carry only `name` and `run`.
+  Tests `runtime-assert validator rejects an assert step guarded by if: false`,
+  `… with continue-on-error` and `… run by another shell` cover the three
+  keys, and `… accepts a named assert written as a run block` covers the
+  `run: |` layout.
+- **violation** — DRY, one owner per rule: the setup-node match was restated
+  case-sensitively and missed `Actions/Setup-Node@…` — evidence:
+  `worker/deno/tests/support/node_runtime_assert.ts:32` — reason: fixed in this
+  diff. `isSetupNodeStep` is exported from
+  `worker/deno/lib/node_runtime_pin_scanner.ts`, `collectSteps` uses it, and
+  both test helpers import it. Test
+  `runtime-assert validator matches setup-node case-insensitively, like the scanner`.
+- **clean** — Australian English; a workflow behaviour change extends the
+  validator, with positive and negative tests; no dummy or "how" tests; the new
+  test goes red without its change and has a positive control; unreadable input
+  fails closed; nothing exists only for a test to read (`isSetupNodeStep` is
+  used by the production `collectSteps`); "A Code Change Owes a Docs Change"
+  (no doc statement made false). The edited `node_runtime_pins_6015_test.ts`
+  tests still fail with the validator broken. Optional: the different-file
+  test asserts only the problem count.
 
 ## Test Plan
 
-- New: `worker/deno/tests/node_runtime_pins_6015_test.ts`, 27 tests:
-  - `assessNodeVersion` verdicts: vulnerable 26.x, patched releases per line,
-    unsupported lines, floating aliases.
-  - The `node-runtime-pins` check through `WORKFLOW_FILE_CHECKS`. Every flagged
-    case asserts the value and its cause: quoted and re-wrapped `lts/*`, a YAML
-    number, 26.15.0, a version list, matrix list and `include:`, an empty
-    matrix, an expression, `node-version-file`, no `with`, odd YAML shapes, a
-    composite action, unparseable YAML, unsupported and older 26.x. The
-    look-alikes that must not fire are `setup-python`, `lts/*` inside a `run:`
-    script, a YAML comment, and exact patched pins.
-  - Hostile-input cases.
-  - The rendered-template pin and runtime-assert validator, with negative cases.
-- Red against base: with `worker/deno/lib/workflow_definitions.ts` restored to
-  `07adc3cef5` and the new modules kept,
-  `worker/deno/tests/node_runtime_pins_6015_test.ts::rendered templates pin the patched Node and assert the runtime`
-  failed (26 passed, 1 failed). With every changed non-test file restored to
-  base, the test file cannot import the new modules and fails. It passes at the
-  head.
-- Edited existing tests, all additive (no assertion removed):
-  - `worker/deno/tests/workflow_template_audit_conformance_test.ts`:
-    `node-runtime-pins` added to `EXPECTED_CHECK_IDS` and to the header list.
-  - `worker/deno/tests/workflow_file_checks_test.ts` and
-    `worker/deno/tests/changed_workflow_gate_test.ts`: a `node-runtime-pins`
-    fixture or seed row each, so their every-family loops cover the new check.
-  - `worker/deno/tests/github_actions_audit_template_test.ts`: new `runTask`
-    tests drive the production audit path. A floating `lts/*` step files the
-    finding and a 26.15.1 control files nothing. A `node-version-file` is read
-    through the real reader from a temporary checkout (patched files nothing;
-    vulnerable and missing each file one finding naming `.node-version`), and a
-    `.node-version` symlinked outside the checkout files an "unreadable" finding
-    without the outside content, whether that content is a clean version or a
-    secret. `readRepoTextFile - confines reads to the checkout` has an
-    in-repository control plus `..`, absolute, file-symlink, directory-symlink
-    and missing-then-`..` refusals. The Issue #5051 stale-lockfile test's
-    fixture step gained `node-version: '26.15.1'` so it stays about the
-    lockfile. Its assertions are unchanged, and it still goes red without the
-    #5051 code because `setup-node@v4` stays tag-pinned and unlocked.
-  - Red on the earlier head (`df1cf3a5cf`, before the review fix): the two
-    symlink `runTask` tests and the `readRepoTextFile` confinement test fail
-    there and pass now.
-- Corpus run of `scanNodeRuntimePins` over this repository's 16 workflow files
-  (identical on base and head; no workflow changed): 1 finding,
-  `.github/workflows/markdown-lint.yml:50` (`node-version-file`), a true
-  positive (the file holds 24.22.1, #6016). 0 false positives, 0 false
-  negatives. Rendered templates: 4 setup-node steps, 0 findings.
-- Final head (`dae244b1ae`): `deno test -A` over
-  `tests/node_runtime_pins_6015_test.ts`, `tests/workflow_file_checks_test.ts`,
-  `tests/changed_workflow_gate_test.ts`,
-  `tests/workflow_template_audit_conformance_test.ts`,
-  `tests/github_actions_audit_template_test.ts`,
-  `tests/issue_prompt_workflow_files_test.ts`,
-  `tests/workflow_definitions_test.ts` and `tests/workflow_hardening_test.ts`:
-  288 passed, 0 failed (re-run after the PR #6023 review fix; the count rose
-  with the new `node-version-file` tests). `deno task check:manifests`: 852
-  passed, 0 failed (run before that fix).
-- Full `./quality.sh < /dev/null` after the PR #6023 review fix (code head
-  `60165e1b`; only this summary changed since):
-  `Result: PASSED (with skipped checks)`. The gate itself skipped config
-  integration and checkov.
+- New `worker/deno/tests/node_runtime_self_6015_test.ts`, 11 tests:
+  - `VibeCoder's own workflows assert the effective Node runtime after setup-node`
+    reads every workflow under `.github/workflows/`, with a positive control
+    that at least one setup-node step exists.
+  - `VibeCoder's .node-version is a patched release under the fleet Node policy`
+    runs `assessNodeVersion` on the real file. It is expected green on base,
+    since #6016 already set 24.24.0, and pins that state.
+  - Validator cases for a `node-version-file` step. Accepted: the single-line
+    assert and a named `run: |` block. Rejected with an exact message: a
+    missing assert, no exact selection, `if: false`, `continue-on-error`,
+    `shell: python {0}`, and a mixed-case setup-node step with no assert. That
+    last case also counts one setup-node step. An assert of a different version
+    file is checked by its problem count (one).
+- New support module `worker/deno/tests/support/node_runtime_assert.ts`
+  (`setupNodeRuntimeAssertProblems`, `countSetupNodeSteps`).
+- Edited `worker/deno/tests/node_runtime_pins_6015_test.ts`: the file-local
+  `setupNodeStepsLackingRuntimeAssert` keeps its `26.15.1` pin check. Its inline
+  next-step check (`!== ASSERT_RUN`) is replaced by the shared validator, which
+  is now stricter: allowlisted keys and a case-insensitive match. No test
+  assertion or expected count changed. `rejects a setup-node step without the
+  assert` (1), `rejects an assert naming a different version` (1), `accepts a
+  step followed by the assert` ([]) and the rendered-template test (4 steps,
+  no problems) still pass, and each still fails with the validator broken.
+- Edited `worker/deno/lib/node_runtime_pin_scanner.ts`: `collectSteps` now
+  calls the exported `isSetupNodeStep`, with the same condition as before. The
+  scanner suites below pass unchanged.
+- Corpus run over this repository's workflow files. One file has setup-node.
+  On base the validator reports it (`markdown-lint.yml`, a true positive); at
+  head it reports nothing. The rendered templates have 4 setup-node steps and
+  0 problems. That gives 0 false positives and 0 false negatives. The archive
+  corpora do not apply, because the validator reads workflow YAML only.
+- Red against base: shown under Evidence.
+- At code head `869acb83`, from `worker/deno`:
+  - `deno test -A --no-check` over `tests/node_runtime_self_6015_test.ts`,
+    `tests/node_runtime_pins_6015_test.ts`, `tests/workflow_file_checks_test.ts`,
+    `tests/changed_workflow_gate_test.ts`,
+    `tests/workflow_template_audit_conformance_test.ts`,
+    `tests/github_actions_audit_template_test.ts` and
+    `tests/workflow_hardening_test.ts` gave 221 passed, 0 failed.
+  - The two 6015 files alone, after the red-on-base restore, gave 38 passed,
+    0 failed.
+- At commit `12d8241b`, before the review fix, a run over the tests that read
+  `markdown-lint.yml` gave 322 passed, 0 failed:
+  `ci_container_parity_6017`, `issue_3642_ci_install_pin`,
+  `issue_3332_markdown_lint_pr_only`, `masked_instructions`,
+  `workflow_auditor`, `workflow_definitions` and others. `actionlint` on
+  `markdown-lint.yml` exited 0.
+- Full `./quality.sh < /dev/null` at code head `869acb83`:
+  `Result: PASSED (with skipped checks)`. The gate skipped config integration
+  and checkov by default.
 
 ## Merge verification
 
@@ -309,10 +251,12 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
 
 ## Not done in this run
 
-- No per-repository PR or issue was opened (this run's writes reach only
-  VibeCoder). The audit pre-filer files them after deployment, and Node versions
-  on fresh runs are not yet verified.
-- VibeCoder's own `.node-version` and container pin stay at 24.22.1 under #6016.
-- A workflow that runs Node without setup-node (GRQ `markdown-lint.yml`) cannot
-  be pinned by this check.
-- Action-embedded runtimes (`runs.using`) were not changed.
+- No fleet repository was remediated, and no per-repo PR or issue was opened.
+  This run's writes reach only VibeCoder, and the 5h2c audit findings have not
+  been filed yet. Node versions on fresh runs in those repositories are not
+  yet verified.
+- The 29 further fleet steps and the four `"22"` selections were not
+  re-checked. Their rows come from PR #6023's inventory of 18 December.
+- The new assert step has not run in CI yet; it first runs on this PR.
+- Runtimes embedded in actions (`runs.using`) and the GRQ workflow that has no
+  setup-node step stay outside setup-node's reach.
