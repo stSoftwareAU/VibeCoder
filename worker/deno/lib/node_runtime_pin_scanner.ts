@@ -88,6 +88,16 @@ const SETUP_NODE_USES = /^actions\/setup-node@/i;
 const SETUP_NODE_LINE = /actions\/setup-node@/i;
 const MATRIX_REFERENCE = /^\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}$/;
 
+/**
+ * True for a step mapping whose `uses` names actions/setup-node. This is the
+ * one owner of that match (Issue #6015), shared with the test validators so
+ * they cannot drift from the scanner.
+ */
+export function isSetupNodeStep(step: unknown): boolean {
+  return isRecord(step) && typeof step["uses"] === "string" &&
+    SETUP_NODE_USES.test(step["uses"].trim());
+}
+
 function slug(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
     /^-+|-+$/g,
@@ -278,9 +288,8 @@ function collectSteps(parsed: Mapping, kind: WorkflowFile["kind"]): StepSite[] {
   const visit = (jobName: string, job: Mapping | null, steps: unknown) => {
     if (!Array.isArray(steps)) return;
     steps.forEach((step, index) => {
-      if (!isRecord(step) || typeof step["uses"] !== "string") return;
-      if (!SETUP_NODE_USES.test(step["uses"].trim())) return;
-      sites.push({ jobName, job, step, index });
+      if (!isSetupNodeStep(step)) return;
+      sites.push({ jobName, job, step: step as Mapping, index });
     });
   };
   if (kind === "composite-action") {

@@ -9,9 +9,11 @@
  */
 
 import { assert, assertEquals } from "@std/assert";
-import { parse as parseYaml } from "@std/yaml/parse";
 import { assessNodeVersion } from "../lib/node_runtime_policy.ts";
-import { setupNodeRuntimeAssertProblems } from "./support/node_runtime_assert.ts";
+import {
+  countSetupNodeSteps,
+  setupNodeRuntimeAssertProblems,
+} from "./support/node_runtime_assert.ts";
 
 /** `tests/` → repo root is three levels up. */
 const REPO_ROOT = new URL("../../../", import.meta.url);
@@ -24,34 +26,19 @@ const NODE_VERSION_FILE_WITH =
   "        with:\n          node-version-file: .node-version\n";
 
 /** A `lint` job holding one setup-node step, then the caller's next step. */
-function lintWorkflow(withBlock: string, nextStep: string): string {
+function lintWorkflow(
+  withBlock: string,
+  nextStep: string,
+  uses = SETUP_NODE_USES,
+): string {
   return `name: Lint
 on: push
 jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: ${SETUP_NODE_USES}
+      - uses: ${uses}
 ${withBlock}${nextStep}`;
-}
-
-/** Number of actions/setup-node steps in a workflow, counted by parsing it. */
-function countSetupNodeSteps(yamlText: string): number {
-  const doc = parseYaml(yamlText) as {
-    jobs?: Record<string, { steps?: unknown }>;
-  } | null;
-  let count = 0;
-  for (const job of Object.values(doc?.jobs ?? {})) {
-    const steps = job?.steps;
-    if (!Array.isArray(steps)) continue;
-    for (const step of steps) {
-      const uses = (step as { uses?: unknown } | null)?.uses;
-      if (typeof uses === "string" && uses.startsWith("actions/setup-node@")) {
-        count++;
-      }
-    }
-  }
-  return count;
 }
 
 Deno.test("VibeCoder's own workflows assert the effective Node runtime after setup-node", async () => {
@@ -106,5 +93,64 @@ Deno.test("runtime-assert validator rejects a setup-node step with no exact sele
   );
   assertEquals(setupNodeRuntimeAssertProblems(yaml), [
     "lint step 0: no exact node-version or node-version-file",
+  ]);
+});
+
+Deno.test("runtime-assert validator rejects an assert step guarded by if: false", () => {
+  const yaml = lintWorkflow(
+    NODE_VERSION_FILE_WITH,
+    `      - if: false
+        run: 'test "$(node --version)" = "v$(cat .node-version)"'
+`,
+  );
+  assertEquals(setupNodeRuntimeAssertProblems(yaml), [
+    "lint step 0: runtime assert step carries if, which can stop it failing the job",
+  ]);
+});
+
+Deno.test("runtime-assert validator rejects an assert step with continue-on-error", () => {
+  const yaml = lintWorkflow(
+    NODE_VERSION_FILE_WITH,
+    `      - continue-on-error: true
+        run: 'test "$(node --version)" = "v$(cat .node-version)"'
+`,
+  );
+  assertEquals(setupNodeRuntimeAssertProblems(yaml), [
+    "lint step 0: runtime assert step carries continue-on-error, which can stop it failing the job",
+  ]);
+});
+
+Deno.test("runtime-assert validator rejects an assert step run by another shell", () => {
+  const yaml = lintWorkflow(
+    NODE_VERSION_FILE_WITH,
+    `      - shell: python {0}
+        run: 'test "$(node --version)" = "v$(cat .node-version)"'
+`,
+  );
+  assertEquals(setupNodeRuntimeAssertProblems(yaml), [
+    "lint step 0: runtime assert step carries shell, which can stop it failing the job",
+  ]);
+});
+
+Deno.test("runtime-assert validator accepts a named assert written as a run block", () => {
+  const yaml = lintWorkflow(
+    NODE_VERSION_FILE_WITH,
+    `      - name: Assert Node runtime
+        run: |
+          test "$(node --version)" = "v$(cat .node-version)"
+`,
+  );
+  assertEquals(setupNodeRuntimeAssertProblems(yaml), []);
+});
+
+Deno.test("runtime-assert validator matches setup-node case-insensitively, like the scanner", () => {
+  const yaml = lintWorkflow(
+    NODE_VERSION_FILE_WITH,
+    "      - run: npm ci\n",
+    "Actions/Setup-Node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+  );
+  assertEquals(countSetupNodeSteps(yaml), 1);
+  assertEquals(setupNodeRuntimeAssertProblems(yaml), [
+    'lint step 0: next step does not assert test "$(node --version)" = "v$(cat .node-version)"',
   ]);
 });
