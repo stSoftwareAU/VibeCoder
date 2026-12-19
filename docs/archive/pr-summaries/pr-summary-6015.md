@@ -187,9 +187,10 @@ the #6016 remediation. The test fixtures that pin Node use `26.15.1` or
   observed-versus-inferred report is in Evidence.
 - **partial** — All tests and CI pass. No live credentials or production data
   required. No changes to trading policy. — evidence: full `./quality.sh` passed
-  at code head `60165e1b`, and a targeted run of 8 files gave 288 passed, 0 failed; no
-  credentials, production data or trading code in the diff — reviewer: partial —
-  reason: CI not yet verified — remaining: merge-verification-only
+  at code head `60165e1b`, and a targeted run of 8 files gave 288 passed, 0
+  failed; no credentials, production data or trading code in the diff —
+  reviewer: partial — reason: CI not yet verified — remaining:
+  merge-verification-only
 - **unrequested** — the check also reports a `node-version-file`, a non-matrix
   `${{ }}` expression and a step with no version, at `severity:high` — reviewer:
   unrequested — reason: kept on purpose. The repository's gate-over-text
