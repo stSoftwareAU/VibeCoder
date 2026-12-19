@@ -163,7 +163,7 @@ PR adds no rule to a prompt or standard.
   those repositories are checked after each fix lands.
 - **partial** — All tests and CI pass. No live credentials or production data
   required. No changes to trading policy. — evidence: `./quality.sh` passed at
-  code head `869acb83`; the diff has no credentials, production data or trading
+  code head `2cb4e37f`; the diff has no credentials, production data or trading
   code — reviewer: partial — reason: CI not yet verified — remaining:
   merge-verification-only
 
@@ -248,7 +248,7 @@ PR adds no rule to a prompt or standard.
   `issue_3642_ci_install_pin`, `issue_3332_markdown_lint_pr_only`,
   `masked_instructions`, `workflow_auditor`, `workflow_definitions` and others.
   `actionlint` on `markdown-lint.yml` exited 0.
-- Full `./quality.sh < /dev/null` at code head `869acb83`:
+- Full `./quality.sh < /dev/null` at code head `2cb4e37f`:
   `Result: PASSED (with skipped checks)`. The gate skipped config integration
   and checkov by default.
 
