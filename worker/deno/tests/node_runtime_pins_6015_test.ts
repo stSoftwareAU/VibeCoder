@@ -18,6 +18,7 @@ import {
   nodeVersionFilePaths,
   scanNodeRuntimePins,
 } from "../lib/node_runtime_pin_scanner.ts";
+import { setupNodeRuntimeAssertProblems } from "./support/node_runtime_assert.ts";
 
 const SHA = "3d3c42e5aac5ba805825da76410c181273ba90b1";
 const USES = `actions/setup-node@${SHA} # v6.0.0`;
@@ -287,12 +288,9 @@ function setupNodeStepsLackingRuntimeAssert(yamlText: string): string[] {
           `${jobName} step ${i}: node-version is ${JSON.stringify(version)}`,
         );
       }
-      if (job.steps[i + 1]?.run !== ASSERT_RUN) {
-        problems.push(`${jobName} step ${i}: next step is not the assert`);
-      }
     });
   }
-  return problems;
+  return problems.concat(setupNodeRuntimeAssertProblems(yamlText));
 }
 
 Deno.test("rendered templates pin the patched Node and assert the runtime", () => {
