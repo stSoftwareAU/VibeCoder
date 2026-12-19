@@ -2136,10 +2136,12 @@ does not depend on the agent noticing:
     comment are not targets. An interpreter network API is still judged by the
     URLs its row names, and a non-package URL anywhere on the row, or an
     unreadable URL host, still fires;
-  - a shell or script row (`run:`, `script:`, or a line of a block scalar
-    whose owner is `run`/`script` or not visible in the hunk) that names a URL
-    under any scheme except `file://`, or a call-argument host literal, to a
-    host outside the package hosts (loopback aside, as above), unless every
+  - a shell or script row (`run:`, `script:`, every line of a visible block
+    scalar owned by `run`/`script` (key-shaped or not, such as an object-literal
+    property), or a key-less line of a block scalar whose owner is not visible
+    in the hunk) that names a URL under any scheme except `file://`, or a
+    call-argument host literal, to a host outside the package hosts (loopback
+    aside, as above), unless every
     command on the row is `echo` or `printf` (a row naming no command, such as
     a bare `HOST="x"` assignment, is still judged). Value rows (`name:`, an
     `env:` or `with:` value) are not judged. A line of a block scalar under another key
