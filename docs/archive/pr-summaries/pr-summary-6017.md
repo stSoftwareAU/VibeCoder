@@ -228,3 +228,8 @@ flowchart LR
   - `deno fmt --check` and `deno check` on the changed `.ts` files: clean.
 - `supply-chain-gate --write-inventory`: no findings; the regenerated inventory
   matches the committed file.
+- `./quality.sh < /dev/null` at head `abe5d0c0` (the summary commit on top of
+  `82deef36`): `Result: PASSED (with skipped checks)`. Every stage passed,
+  including semgrep, gitleaks, workflow hygiene, deno tests, lint, type check
+  and fmt. Config integration and checkov were skipped because this host has
+  no `.config.json` and no checkov.
