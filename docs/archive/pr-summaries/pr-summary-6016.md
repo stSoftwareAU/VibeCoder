@@ -12,9 +12,9 @@ PR #6027 (merged as `6c3cf2fc`) raised the container's Node.js runtime to
 `worker/deno/lib/container_manifest.ts`, is wired into the supply-chain gate as
 the `arm64-ci-build` rule. It fails when that job, its build or either
 comparison is missing, short-circuited or skippable. The summary also records
-the image evidence that #6027's own CI produced. The arm64 build has not run
-yet (it first runs on this PR's CI), the advisory exemption is still not
-exercised for Node, and publishing waits for #6022. Part of #6016.
+the image evidence that #6027's own CI produced. The arm64 build has not run yet
+(it first runs on this PR's CI), the advisory exemption is still not exercised
+for Node, and publishing waits for #6022. Part of #6016.
 
 ## Spec
 
@@ -76,21 +76,22 @@ exercised for Node, and publishing waits for #6022. Part of #6016.
 
 Workflow, validator and gate change; no UI file is touched.
 
-**amd64 image built from #6027's head `a8628d9c`** (`container-build /
+**amd64 image built from #6027's head `a8628d9c`**
+(`container-build /
 container`, 2026-12-19, quoted from the job log):
 
-| What | Log line |
-| ---- | -------- |
-| Node tarball checksum | `#15 0.329 /tmp/node.tar.xz: OK` |
-| Build-time `node --version` | `#15 1.488 v24.24.0` (the layer ran; it was not `CACHED`) |
-| Image `node --version` | `node: node --version -> v24.24.0` |
-| Image `npm --version` | `npm: npm --version -> 12.2.1` |
-| Worker self-check | `toolchain-selfcheck: ok node 24.24.0`, `ok npm 12.2.1`, `ok graft 0.25.0`, `ok markdownlint-cli2 0.24.1` |
-| Graft headers | `graft native modules ok: tree-sitter tree-sitter-go …` |
-| Playwright | `playwright-core: Version 1.61.0-alpha-1778188671000 (pinned 1.61.0-alpha-1778188671000)`; the headless Chromium launch, screenshot and MCP navigate steps passed |
-| Provider | `claude: claude -> 2.1.322 (Claude Code)` |
-| Image manifest list | `sha256:585faa3885754da6f4f0a488fedc796325ece2d5b2a6d654e6326be1e5346c6f` |
-| Image config | `sha256:53a955163acea579d4fceb9d5b813fa1bff0e20b832542bdf77dc57c911b8bdc` |
+| What                        | Log line                                                                                                                                                          |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Node tarball checksum       | `#15 0.329 /tmp/node.tar.xz: OK`                                                                                                                                  |
+| Build-time `node --version` | `#15 1.488 v24.24.0` (the layer ran; it was not `CACHED`)                                                                                                         |
+| Image `node --version`      | `node: node --version -> v24.24.0`                                                                                                                                |
+| Image `npm --version`       | `npm: npm --version -> 12.2.1`                                                                                                                                    |
+| Worker self-check           | `toolchain-selfcheck: ok node 24.24.0`, `ok npm 12.2.1`, `ok graft 0.25.0`, `ok markdownlint-cli2 0.24.1`                                                         |
+| Graft headers               | `graft native modules ok: tree-sitter tree-sitter-go …`                                                                                                           |
+| Playwright                  | `playwright-core: Version 1.61.0-alpha-1778188671000 (pinned 1.61.0-alpha-1778188671000)`; the headless Chromium launch, screenshot and MCP navigate steps passed |
+| Provider                    | `claude: claude -> 2.1.322 (Claude Code)`                                                                                                                         |
+| Image manifest list         | `sha256:585faa3885754da6f4f0a488fedc796325ece2d5b2a6d654e6326be1e5346c6f`                                                                                         |
+| Image config                | `sha256:53a955163acea579d4fceb9d5b813fa1bff0e20b832542bdf77dc57c911b8bdc`                                                                                         |
 
 **markdown-lint CI on 24.24.0** (`markdown-lint / markdownlint`, job
 `155670226103`, same head): `Resolved .node-version as 24.24.0`,
@@ -116,8 +117,8 @@ flowchart LR
   commented out, short-circuited with `|| true`, made skippable with a job-level
   `if:`, or tolerated with `continue-on-error`. No equivalent bypass remains in
   the workflow file itself; a change to `quality.yml` that stopped calling
-  `container-build.yml` would remove every container check at once and is out
-  of this rule's scope.
+  `container-build.yml` would remove every container check at once and is out of
+  this rule's scope.
 - **Issue numbers this diff adds as provenance:**
   - #6016: Security: update VibeCoder Node.js 24 runtime and container to
     patched 24.24.0 or later
@@ -151,14 +152,14 @@ flowchart LR
   standard container release pipeline, ensuring neither cached old layers nor
   stale image tags silently preserve the vulnerable runtime — evidence: the
   amd64 log lines under Evidence (npm 12.2.1, Graft, Playwright,
-  markdownlint-cli2, the uncached Node layer) and the arm64 job's npm
-  comparison — reviewer: partial — reason: done: npm keeps its own pin in both
-  images, and Graft, Playwright and markdownlint-cli2 pass in the amd64 image.
-  Still outstanding:
+  markdownlint-cli2, the uncached Node layer) and the arm64 job's npm comparison
+  — reviewer: partial — reason: done: npm keeps its own pin in both images, and
+  Graft, Playwright and markdownlint-cli2 pass in the amd64 image. Still
+  outstanding:
   - Gemini is not in `installedProviders`, so the default image does not carry
     it and `container-build.yml` never installs or runs it.
-  - external: publishing runs through the release pipeline after merge;
-    #6022 verifies the deployed image.
+  - external: publishing runs through the release pipeline after merge; #6022
+    verifies the deployed image.
 - **met** — Stay on Node 24 LTS and update to >=24.24.0 (newest appropriate
   patched 24.x version under the existing release-age policy), keeping the
   manifest, Containerfile ARG and .node-version synchronised — evidence:
@@ -171,12 +172,11 @@ flowchart LR
   (PR #6027); the amd64 build's `/tmp/node.tar.xz: OK`; the arm64 job now runs
   the arm64 digest check in CI — reviewer: met
 - **met** — Keep the generated/floating CI workflow rollout separate from this
-  exact runtime pin fix — evidence: the diff changes only
-  `container-build.yml` and no generated or floating workflow pin —
-  reviewer: met
+  exact runtime pin fix — evidence: the diff changes only `container-build.yml`
+  and no generated or floating workflow pin — reviewer: met
 - **met** — Record the advisory and affected/fixed versions (owner
-  clarification) — evidence: the `node` notes in `container/tools.json`
-  (PR #6027) — reviewer: met
+  clarification) — evidence: the `node` notes in `container/tools.json` (PR
+  #6027) — reviewer: met
 - **unrequested** — the `arm64-ci-build` supply-chain gate rule and
   `findArm64BuildViolations` — reviewer: unrequested — reason: the repository's
   standards require a workflow behaviour change to extend the workflow
@@ -189,24 +189,25 @@ flowchart LR
 - **violation** — Writing a gate over text: the validator passed when the Node
   comparison was deleted, its `exit 1` became `true`, or the job gained
   `if: false` or `continue-on-error: true` — evidence:
-  `worker/deno/lib/container_manifest.ts:1399` — reason: fixed in this diff
-  (the job is now judged per step, and each edit has a test)
+  `worker/deno/lib/container_manifest.ts:1399` — reason: fixed in this diff (the
+  job is now judged per step, and each edit has a test)
 - **violation** — documented contract: the doc comment and `docs/CONTAINER.md`
   said npm was checked, but the validator had no npm rule — evidence:
-  `worker/deno/lib/container_manifest.ts:1334` — reason: fixed in this diff
-  (npm gets the same three requirements as node)
+  `worker/deno/lib/container_manifest.ts:1334` — reason: fixed in this diff (npm
+  gets the same three requirements as node)
 - **violation** — nothing exists only for a test to read:
   `findArm64BuildViolations` had no production caller — evidence:
   `worker/deno/lib/container_manifest.ts:1342` — reason: fixed in this diff
-  (`findArm64CiBuildGaps` in `worker/deno/lib/supply_chain_gate.ts` calls it
-  for the `arm64-ci-build` rule)
+  (`findArm64CiBuildGaps` in `worker/deno/lib/supply_chain_gate.ts` calls it for
+  the `arm64-ci-build` rule)
 - **clean** — the reviewer checked these and found them compliant: Australian
-  English; reuse of `codeOf`, `checksWithoutShortCircuit` and
-  `@std/yaml/parse` (already in the import map and lockfile); fail-closed
-  handling of unreadable YAML; behaviour tests through the public function with
-  no source-text grep; workflow hardening (SHA pins, `persist-credentials:
-  false`, timeout, inherited read-only permissions, `set -euo pipefail`,
-  `< /dev/null`); no existing test edited.
+  English; reuse of `codeOf`, `checksWithoutShortCircuit` and `@std/yaml/parse`
+  (already in the import map and lockfile); fail-closed handling of unreadable
+  YAML; behaviour tests through the public function with no source-text grep;
+  workflow hardening (SHA pins, `persist-credentials:
+  false`, timeout,
+  inherited read-only permissions, `set -euo pipefail`, `< /dev/null`); no
+  existing test edited.
 
 ## Test Plan
 
@@ -227,10 +228,10 @@ flowchart LR
     not a pass.
 - Added to `worker/deno/tests/supply_chain_gate_test.ts`:
   **`supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)`**.
-  It runs the whole gate on fixture trees built with `makeCleanTreeWithInventory`.
-  A `container-build.yml` with only an `ubuntu-latest` job gives only
-  `arm64-ci-build`. The committed workflow gives no `arm64-ci-build` finding
-  (allowed control).
+  It runs the whole gate on fixture trees built with
+  `makeCleanTreeWithInventory`. A `container-build.yml` with only an
+  `ubuntu-latest` job gives only `arm64-ci-build`. The committed workflow gives
+  no `arm64-ci-build` finding (allowed control).
 - **Red on base, green at head (the security-fix replay):** in a disposable
   worktree at the head, the base versions of every changed non-test file
   (`.github/workflows/container-build.yml`, `docs/CONTAINER.md`,
@@ -238,14 +239,14 @@ flowchart LR
   `worker/deno/lib/supply_chain_gate.ts`) were restored. Each test was run with
   `deno test --no-check -A --filter <name>`:
   - `worker/deno/tests/supply_chain_gate_test.ts::supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)`:
-    `FAILED` on the base files (`AssertionError: Values are not equal`), `ok`
-    at the head.
+    `FAILED` on the base files (`AssertionError: Values are not equal`), `ok` at
+    the head.
   - `worker/deno/tests/container_arm64_build_6016_test.ts::findArm64BuildViolations - the committed workflow builds the arm64 image and checks its Node pin`:
     `FAILED` on the base files (the module has no `findArm64BuildViolations`
     export), `ok` at the head.
-- **Existing tests:** none was edited. The first full gate run failed 8 tests
-  in `worker/deno/tests/issue_5110_aws_emulator_workflow_test.ts`. That file
-  edits `container-build.yml` at anchors that must occur once, and the new job
+- **Existing tests:** none was edited. The first full gate run failed 8 tests in
+  `worker/deno/tests/issue_5110_aws_emulator_workflow_test.ts`. That file edits
+  `container-build.yml` at anchors that must occur once, and the new job
   repeated three of them. The arm64 job's text was made distinct instead: a
   `--tag` flag, a quoted `IMAGE_CHANGED` value and a different Deno step name.
   That file's tests were not changed, and all of them pass.
@@ -258,5 +259,5 @@ flowchart LR
   `supply-chain-gate --repo ../..` reported `no findings`.
 - **Full gate at the final code head:** `timeout 1750 ./quality.sh < /dev/null`
   at `46a5d3ad` exited 0 with `Result: PASSED (with skipped checks)`. Config
-  integration and checkov were skipped by default, and checkov runs in CI.
-  Deno tests took 1023.2s.
+  integration and checkov were skipped by default, and checkov runs in CI. Deno
+  tests took 1023.2s.
