@@ -2918,3 +2918,147 @@ Deno.test("a quoted word shaped like a redirection is an argument, not a redirec
     diffOf(WF, ['      - run: curl https://registry.npmjs.org/x > "$OUT"']),
   );
 });
+
+const PACKAGE_ONLY_RULE = "is not an http(s) URL on a package or loopback host";
+
+Deno.test("a network command read ends at the `)` that closes its substitution or subshell (PR #6018 review)", () => {
+  for (
+    const run of [
+      "X=$( curl -s https://registry.npmjs.org/x )",
+      "X=$(curl -s https://registry.npmjs.org/x)",
+      "( curl -s https://registry.npmjs.org/x )",
+      "(curl -s https://registry.npmjs.org/x) && echo done",
+      'X="$( curl -s https://registry.npmjs.org/x )"',
+      'X=$( curl -s https://registry.npmjs.org/x -o "$(mktemp)" )',
+    ]
+  ) {
+    expectSilent(diffOf(WF, [`      - run: ${run}`]));
+  }
+  for (
+    const run of [
+      "X=$( curl -s $T ) && curl https://registry.npmjs.org/x",
+      "X=$( curl -s https://registry.npmjs.org/x $T )",
+      "( curl -s $T ) && curl https://registry.npmjs.org/x",
+      '( curl -s https://registry.npmjs.org/x "$T" )',
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [`      - run: ${run}`]),
+      WF,
+      2,
+      PACKAGE_ONLY_RULE,
+    );
+  }
+});
+
+Deno.test("a network command's words follow shell backslash escapes and single quotes (PR #6018 review)", () => {
+  // An escaped quote inside a double-quoted `-d` body neither closes it nor splits it.
+  expectSilent(diffOf(WF, [
+    "      - run: |",
+    '          curl -X POST https://api.github.com/repos/o/r/issues -d "{\\"title\\":\\"Build failed\\"}"',
+  ]));
+  // An escaped separator does not end the command, so the later target is judged.
+  for (const sep of [";", "&", "|"]) {
+    expectFinding(
+      diffOf(WF, [
+        `      - run: curl https://registry.npmjs.org/x \\${sep} "$T"`,
+      ]),
+      WF,
+      2,
+      PACKAGE_ONLY_RULE,
+    );
+  }
+  // A `$(` inside single quotes opens nothing, so the later target is judged.
+  expectFinding(
+    diffOf(WF, [
+      `      - run: curl https://registry.npmjs.org/x -H 'X: $(' "$T"`,
+    ]),
+    WF,
+    2,
+    "the target `$T` of `curl`",
+  );
+});
+
+Deno.test("a PowerShell value option's multi-word value is skipped through its closing word (PR #6018 review)", () => {
+  const row = (uri: string) =>
+    `          Invoke-RestMethod -Uri ${uri} -Headers @{ Authorization = "Bearer $env:GITHUB_TOKEN" }`;
+  expectSilent(diffOf(WF, [
+    "      - run: |",
+    row("https://api.github.com/repos/o/r/releases/latest"),
+  ]));
+  // With `-Uri $T` the row names no URL at all, so the row-wide check fires.
+  expectFinding(
+    diffOf(WF, ["      - run: |", row("$T")]),
+    WF,
+    3,
+    "no literal host could be read",
+  );
+  // Beside an allowed URL in a header value, the command's own `-Uri $T` still fires.
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      '          Invoke-RestMethod -Uri $T -Headers @{ Referer = "https://api.github.com" }',
+    ]),
+    WF,
+    3,
+    "the `-uri` value `$T` of `invoke-restmethod`",
+  );
+  for (
+    const run of [
+      "Invoke-RestMethod -Uri https://api.github.com/x -Body @( 1, 2 )",
+      "Invoke-RestMethod -Uri https://api.github.com/x -Body ( ConvertTo-Json $b )",
+      "Invoke-RestMethod -Uri https://api.github.com/x -Headers:@{ a = 1; b = 2 }",
+    ]
+  ) {
+    expectSilent(diffOf(WF, ["      - run: |", `          ${run}`]));
+  }
+  // A value that never closes fails closed.
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      "          Invoke-RestMethod -Uri https://api.github.com/x -Headers @{ a = 1",
+    ]),
+    WF,
+    3,
+    "the `-headers` value of `invoke-restmethod` never closes",
+  );
+});
+
+Deno.test("an option the command's table does not list fails closed when it carries a value (PR #6018 review)", () => {
+  // An unlisted option followed by a variable word: the word is a target.
+  expectFinding(
+    diffOf(WF, [
+      '      - run: curl --unlisted-flag "$T" https://registry.npmjs.org/x',
+    ]),
+    WF,
+    2,
+    "the target `$T` of `curl`",
+  );
+  // An unlisted (abbreviated) option with an attached value.
+  expectFinding(
+    diffOf(WF, [
+      "      - run: wget --inp=https://registry.npmjs.org/list https://registry.npmjs.org/x",
+    ]),
+    WF,
+    2,
+    "the option `--inp` of `wget` is not one the scan reads",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - run: |",
+      "          Invoke-WebRequest -U:$T https://registry.npmjs.org/x",
+    ]),
+    WF,
+    3,
+    "the option `-u` of `invoke-webrequest` is not one the scan reads",
+  );
+  // A listed value option with an attached value stays silent.
+  for (
+    const run of [
+      "wget --tries=3 https://registry.npmjs.org/x",
+      "Invoke-WebRequest -Uri https://registry.npmjs.org/x -OutFile:x.tgz",
+    ]
+  ) {
+    expectSilent(diffOf(WF, ["      - run: |", `          ${run}`]));
+  }
+});

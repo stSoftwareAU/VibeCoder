@@ -1035,18 +1035,62 @@ const URL_SCHEME_START = /^[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\//;
 type CommandWords = { words: string[]; end: number } | null;
 
 /**
+ * The end of the `$( … )` or `( … )` group whose `(` is at `open`: the index
+ * just after its closing `)`, or `stop` when it does not close first. Quotes
+ * and backslash escapes are read as `shellCommands` in shell_command_words.ts
+ * reads them: single quotes are literal, a backslash makes the next character
+ * literal, and a nested `$(` or `(` (inside double quotes too) opens a deeper
+ * group, so a quoted or escaped `)` does not close it. One linear pass.
+ */
+function groupEnd(text: string, open: number, stop: number): number {
+  const stack: string[] = [")"];
+  for (let i = open + 1; i < stop; i++) {
+    const c = text.charAt(i);
+    const top = stack[stack.length - 1];
+    if (top === "'") {
+      if (c === "'") stack.pop();
+    } else if (c === "\\") {
+      i++; // the escaped character is never a delimiter
+    } else if (top === '"') {
+      if (c === '"') stack.pop();
+      else if (text.startsWith("$(", i)) stack.push(")");
+    } else if (c === "'" || c === '"') {
+      stack.push(c);
+    } else if (c === "(") {
+      stack.push(")");
+    } else if (c === ")") {
+      stack.pop();
+      if (stack.length === 0) return i + 1;
+    }
+  }
+  return stop;
+}
+
+/** The characters a backslash escapes inside double quotes (as `shellCommands` reads them). */
+const DOUBLE_QUOTE_ESCAPES = '\\"$`';
+
+/**
  * The words after a command word, from `from` up to the end of that command, read
  * with shell quoting in one linear pass (no regex backtracking) that never reads
- * at or past `limit`. Quote characters are dropped and their content kept; an
- * unclosed quote runs to the end. A `$(...)` is kept verbatim to the `)` that
- * closes its depth, and a `${{ ... }}` to its `}}`, so a space or `;` inside
- * either stays in its word. An unquoted `;`, `|`, `&` or newline, or a `#` that
- * starts a word, ends the command; a `&` inside a redirection (`2>&1`, `&>f`) does
- * not, so it stays in its word. A `\` line continuation (followed only by blanks
- * to a newline or the end) separates words. Empty words are dropped, and a
- * redirection is dropped with its target; only a redirection whose operator is
- * unquoted counts (`">"` is an ordinary word). Returns null when the read
- * reaches `limit` before the text's end, so the caller can fail closed.
+ * at or past `limit`. Quotes and backslash escapes follow `shellCommands` in
+ * shell_command_words.ts: single quotes are literal; outside quotes a backslash
+ * makes the next character literal (an escaped `;` or space neither ends the
+ * command nor splits the word); inside double quotes it escapes `\`, `"`, `$`
+ * and a backtick. Quote characters and escaping backslashes are dropped and the
+ * content kept; an unclosed quote runs to the end. A `$( … )` outside single
+ * quotes is kept verbatim to the `)` that closes it (see `groupEnd`), and a
+ * `${{ … }}` to its `}}`, so a space or `;` inside either stays in its word.
+ * An unquoted `(` or `{` the command opens (a PowerShell `@{ … }` or `( … )`
+ * value) is kept in its word, and until it closes a `;`, `|` or `&` does not
+ * end the command. Otherwise an unquoted `;`, `|`, `&` or newline, a `#` that
+ * starts a word, or a `)` (the close of the `$( … )` or `( … )` the command
+ * sits in) ends the command; a `&` inside a redirection (`2>&1`, `&>f`) does
+ * not, so it stays in its word. A `\` line continuation (followed only by
+ * blanks to a newline or the end) separates words. Empty words are dropped, and
+ * a redirection is dropped with its target; only a redirection whose operator
+ * is unquoted and unescaped counts (`">"` is an ordinary word). Returns null
+ * when the read reaches `limit` before the text's end, so the caller can fail
+ * closed.
  */
 function commandWords(text: string, from: number, limit: number): CommandWords {
   const out: string[] = [];
@@ -1056,6 +1100,8 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
   let quote = "";
   // The length of the word before its first quoted part, or -1 when none is quoted.
   let unquoted = -1;
+  // The unquoted `(` and `{` this command opened that are not yet closed.
+  let groups = 0;
   const finish = () => {
     if (!started) return;
     const plain = unquoted < 0 ? word : word.slice(0, unquoted);
@@ -1074,25 +1120,42 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
   let i = from;
   while (i < stop) {
     const c = text.charAt(i);
-    if (text.startsWith("$(", i)) {
-      let depth = 0;
-      let j = i + 1;
-      for (; j < stop; j++) {
-        const ch = text.charAt(j);
-        if (ch === "(") depth++;
-        else if (ch === ")" && --depth === 0) break;
-      }
-      j = Math.min(j + 1, stop);
-      word += text.slice(i, j);
-      started = true;
-      i = j;
-    } else if (text.startsWith("${{", i)) {
+    if (text.startsWith("${{", i)) {
       let close = i + 3;
       while (close < stop && !text.startsWith("}}", close)) close++;
       const j = Math.min(close + 2, stop);
       word += text.slice(i, j);
       started = true;
       i = j;
+    } else if (quote === "'") {
+      if (c === "'") quote = "";
+      else word += c;
+      i++;
+    } else if (text.startsWith("$(", i)) {
+      const j = groupEnd(text, i + 1, stop);
+      word += text.slice(i, j);
+      started = true;
+      i = j;
+    } else if (c === "\\" && quote === "" && continuesLine(text, i + 1, stop)) {
+      finish();
+      i++;
+    } else if (c === "\\") {
+      const next = text.charAt(i + 1);
+      if (quote === "") {
+        // An escaped character is literal: it is part of the word, never a delimiter.
+        if (unquoted < 0) unquoted = word.length;
+        word += next === "" ? c : next;
+        started = true;
+        i += 2;
+      } else if (next !== "" && DOUBLE_QUOTE_ESCAPES.includes(next)) {
+        word += next;
+        i += 2;
+      } else if (next === "\n") {
+        i += 2; // a continuation inside double quotes is removed
+      } else {
+        word += c;
+        i++;
+      }
     } else if (quote !== "") {
       if (c === quote) quote = "";
       else word += c;
@@ -1106,11 +1169,12 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
       word += c;
       started = true;
       i++;
-    } else if (c === "\n" || c === ";" || c === "|" || c === "&") {
+    } else if (c === ")" && groups === 0) {
       return { words: (finish(), out), end: i };
-    } else if (c === "\\" && continuesLine(text, i + 1, stop)) {
-      finish();
-      i++;
+    } else if (
+      groups === 0 && (c === "\n" || c === ";" || c === "|" || c === "&")
+    ) {
+      return { words: (finish(), out), end: i };
     } else if (/\s/.test(c)) {
       finish();
       i++;
@@ -1120,7 +1184,11 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
       if (c === '"' || c === "'" || c === "`") {
         quote = c;
         if (unquoted < 0) unquoted = word.length;
-      } else word += c;
+      } else {
+        if (c === "(" || c === "{") groups++;
+        else if ((c === ")" || c === "}") && groups > 0) groups--;
+        word += c;
+      }
       started = true;
       i++;
     }
@@ -1137,16 +1205,46 @@ function continuesLine(text: string, from: number, stop: number): boolean {
   return j === stop || text.charAt(j) === "\n";
 }
 
-/** A target a command names: its text, and the option that names it (null when positional). */
+/**
+ * A target a command names: its text, and the option that names it (null when
+ * positional). `unread` marks a value the scan cannot judge, so it fails closed:
+ * `"unclosed"` for a PowerShell value that never closes, `"unlisted"` for the
+ * attached value of an option the command's table does not list.
+ */
 interface Target {
   text: string;
   option: string | null;
+  unread?: "unclosed" | "unlisted";
+}
+
+/** A PowerShell value that opens a group (`@{`, `@(` or `(`) written across words. */
+const POWERSHELL_GROUP_OPEN = /^(?:@[({]|\()/;
+
+/**
+ * The index of the word that closes a PowerShell value opened by `first` (the
+ * value's text in `words[at]`), counting `(`/`{` against `)`/`}` across words,
+ * or -1 when it never closes.
+ */
+function closingWord(words: string[], at: number, first: string): number {
+  let depth = 0;
+  for (let k = at; k < words.length; k++) {
+    for (const ch of k === at ? first : words[k]!) {
+      if (ch === "(" || ch === "{") depth++;
+      else if (ch === ")" || ch === "}") depth--;
+    }
+    if (depth <= 0) return k;
+  }
+  return -1;
 }
 
 /**
  * The targets among a command's words, by the options that name them. A word is
  * positional unless it is an option; a bare `--` makes every later word positional.
- * The values of other options are skipped, so a value is not read as a target.
+ * The values of other options are skipped, so a value is not read as a target. A
+ * PowerShell value that opens `@{`, `@(` or `(` is skipped through the word that
+ * closes it, and fails closed when it never closes. An option the table does not
+ * list (an abbreviation `wget` or PowerShell accepts, say) with an attached
+ * `=value` or `:value` fails closed, as its value may name a target.
  */
 function targetsOf(words: string[], opts: TargetOptions): Target[] {
   const out: Target[] = [];
@@ -1167,8 +1265,22 @@ function targetsOf(words: string[], opts: TargetOptions): Target[] {
       if (opts.target.has(name)) {
         const value = attached ?? words[++i];
         if (value !== undefined) out.push({ text: value, option: name });
-      } else if (opts.value.has(name) && attached === null) {
-        i++;
+      } else if (opts.value.has(name)) {
+        if (attached === null) i++;
+        const value = attached ?? words[i];
+        if (
+          opts.powershell && value !== undefined &&
+          POWERSHELL_GROUP_OPEN.test(value)
+        ) {
+          const close = closingWord(words, i, value);
+          if (close < 0) {
+            out.push({ text: value, option: name, unread: "unclosed" });
+            return out;
+          }
+          i = close;
+        }
+      } else if (attached !== null) {
+        out.push({ text: attached, option: name, unread: "unlisted" });
       }
     } else {
       // A GNU short cluster (`-abc`): its first letter that takes a value.
@@ -1211,8 +1323,14 @@ function networkTargetProblem(name: string, words: string[]): string | null {
     return `\`${name}\` names no target the scan can read`;
   }
   for (const target of targets) {
-    if (readableTarget(target.text)) continue;
     const shown = inlineSafe(redactSecrets(target.text), 80);
+    if (target.unread === "unclosed") {
+      return `the \`${target.option}\` value of \`${name}\` never closes, so the words after it cannot be read`;
+    }
+    if (target.unread === "unlisted") {
+      return `the option \`${target.option}\` of \`${name}\` is not one the scan reads, so its value \`${shown}\` is not checked`;
+    }
+    if (readableTarget(target.text)) continue;
     return target.option === null
       ? `the target \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`
       : `the \`${target.option}\` value \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`;

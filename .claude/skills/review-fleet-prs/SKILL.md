@@ -123,11 +123,16 @@ escalation.
      URL whose scheme ends in `http` or `https` (`https`, `git+https`) on a
      package or loopback host. A command with no target, or with any other
      target (a variable, a `$(…)` substitution, a `${{ }}` expression, a bare
-     host, or a word after an option the scan does not list as taking a value),
-     fails closed whatever other URLs the row names. The value of an option the
-     scan lists as taking a non-target value (`-o`, `-H`, `-d`, `--retry` and
-     the like), a redirection (`> out.json`) and a trailing `#` comment are not
-     targets. An interpreter network API is still judged by the URLs its row
+     host, or a word after an option the scan does not list as taking a value,
+     or the attached `=value` or `:value` of such an option), fails closed
+     whatever other URLs the row names. The value of an option the scan lists as
+     taking a non-target value (`-o`, `-H`, `-d`, `--retry` and the like), a
+     redirection (`> out.json`) and a trailing `#` comment are not targets. A
+     PowerShell value written across words (`@{ … }`, `@( … )`, `( … )`) is
+     skipped through the word that closes it, and fails closed when it never
+     closes. A command's words are read with shell quoting and backslash
+     escapes, and end at the `)` that closes the `$( … )` or `( … )` the command
+     sits in. An interpreter network API is still judged by the URLs its row
      names, and a non-package URL anywhere on the row, or an unreadable URL
      host, still fires;
    - an added shell or script row (`run:`, `script:`, every line of a visible
