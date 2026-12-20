@@ -1582,6 +1582,7 @@ Deno.test({
       ].join("\n"),
       async (stub) => {
         const clock = fakeClock();
+        const firstLine = Promise.withResolvers<void>();
         const run = runClaudeWithTimeout({
           clock,
           prompt: "test",
@@ -1589,11 +1590,11 @@ Deno.test({
           timeoutSeconds: 30,
           killAfterSeconds: 2,
           noOutputTimeout: 2,
+          onActivity: () => firstLine.resolve(),
         });
+        await firstLine.promise;
         await clock.armedFor(2_000);
-        // Real time so the stdout pump has fed the tool_use line before the
-        // virtual clock crosses the watchdog point.
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        // The stdout pump has consumed the tool event before time advances.
         await clock.advance(2_000);
         await releaseAgentStub(stub);
         return await run;
@@ -1627,6 +1628,7 @@ Deno.test({
       ].join("\n"),
       async (stub) => {
         const clock = fakeClock();
+        const firstLine = Promise.withResolvers<void>();
         const run = runClaudeWithTimeout({
           clock,
           prompt: "test",
@@ -1634,11 +1636,11 @@ Deno.test({
           timeoutSeconds: 30,
           killAfterSeconds: 2,
           noOutputTimeout: 2,
+          onActivity: () => firstLine.resolve(),
         });
+        await firstLine.promise;
         await clock.armedFor(2_000);
-        // Real time so the stdout pump has fed the message_start line before
-        // the virtual clock crosses the watchdog point.
-        await new Promise((resolve) => setTimeout(resolve, 300));
+        // The message-start event has reached the tracker before time advances.
         await clock.advance(2_000);
         await releaseAgentStub(stub);
         return await run;

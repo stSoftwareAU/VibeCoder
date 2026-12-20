@@ -97,3 +97,27 @@ Backend run-control change; no workflow or UI files.
 - `deno task check`, `deno fmt --check` and `deno lint` clean on the changed
   files.
 - CI runs the wide suites.
+
+### CI hang repair
+
+- CI job `156044193380` reached its 20-minute limit while the existing
+  progress-extension silence test waited for a kill. The same suite timed out
+  locally at 60 seconds before this repair.
+- The old fixture emitted a tool start and never its result. Issue #6032 says
+  "An in-flight tool step counts as activity for the no-output watchdog and the
+  progress-extension rule (or the watchdog is suspended while any tool step is
+  running), so a long silent build does not kill a working run." The
+  idle-timeout control now completes the tool before becoming silent. Its exact
+  `timedOut: true` and `timeoutReason: no-output` assertions remain, and it
+  still proves a hard-budget extension does not exempt an idle run.
+- The in-flight survival and bounded-wedge tests remain separate controls. The
+  two survival tests now wait for the runner's activity notification instead of
+  sleeping 300 ms before advancing their fake clock.
+- After repair, all 103 tests in the five affected suites passed. The
+  combined command still reported the pre-existing check-interval file above its
+  timing budget under local load. Both tests passed within budget when run
+  separately. No budget or CI timeout was increased.
+
+## Merge verification
+
+- Current-head CI and independent review: pending.
