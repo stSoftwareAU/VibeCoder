@@ -2,6 +2,8 @@
 
 ## Summary
 
+Closes #6032
+
 The no-output watchdog (600 s) kills the agent process tree when Claude Code
 produces no stdout. But an agent that is actively working can be legitimately
 silent for far longer than that: a multi-minute `cargo build` bash step produces
