@@ -20,10 +20,12 @@ rules let the Apple `container` store grow until an operator cleared it by hand:
    touched. `host-cache-reclaim` already reclaims toward floor + headroom; the
    builder now goes at the same line.
 
-Closes #4540. The issue's two expected behaviours (reclaim and claim at the
-cargo headroom) were delivered by #4541; this PR extends the same floor +
-headroom line to the builder delete and stops the review image rebuild loop, so
-no criterion of the issue remains unmet.
+Part of #4540
+
+Issue #4540 is already closed: its two expected behaviours (reclaim and claim
+at the cargo headroom) were delivered by #4541. This PR extends the same floor
++ headroom line to the builder delete and stops the review image rebuild loop,
+so no criterion of the issue remains unmet.
 
 ### Changes
 
@@ -53,8 +55,9 @@ no criterion of the issue remains unmet.
 - The review chain is resolved where the review tag is derived
   (`buildLaunchPlanForCommand`), so it cannot drift from what
   `ensureReviewImage` builds.
-- **Governing issue:** #4540 (author `nleck`, closed), linked above as
-  `Closes #4540`. Its verbatim text that requires the new builder threshold:
+- **Governing issue:** #4540 (author `nleck`, closed), linked above by the
+  anchored `Part of #4540` line. Its verbatim text that requires the new
+  builder threshold:
   "In the band between the floor and floor + 25 GB, the worker claims Rust
   issues it will refuse to build, and nothing reclaims the space that would let
   it build them." and "The host cache reclaim starts below floor +
