@@ -1,0 +1,13 @@
+{
+  "issue": 5973,
+  "chunk": "top-up-5973",
+  "title": "top-up: provider credential staging",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5973",
+  "definition": "modules added for staging only the selected provider token for the container: provider_credential_stage.ts, and the host pool's non-secret state the container reads: claude_pool_state.ts (#5973)",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/claude_pool_state.ts",
+    "worker/deno/lib/provider_credential_stage.ts"
+  ],
+  "sweptAt": "bb819eb4e48e4e85a86c319ddbf98534bc77de38"
+}

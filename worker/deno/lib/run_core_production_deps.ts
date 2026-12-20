@@ -860,14 +860,16 @@ export interface ProductionDepsOptions {
    * reading the credential directory; a wiring test injects one with known
    * figures.
    */
-  claudeCredentialPool?: Pick<
-    ClaudeCredentialPool,
-    | "recordExhaustion"
-    | "candidateCount"
-    | "selectAvailable"
-    | "applySelection"
-    | "readPoolBudgets"
-  >;
+  claudeCredentialPool?:
+    & Pick<
+      ClaudeCredentialPool,
+      | "recordExhaustion"
+      | "candidateCount"
+      | "selectAvailable"
+      | "applySelection"
+      | "readPoolBudgets"
+    >
+    & Partial<Pick<ClaudeCredentialPool, "relaunchLabel">>;
 
   /**
    * Establishes a variable in the run environment when the pool rotates the
@@ -1148,8 +1150,9 @@ export async function createProductionRunCoreDeps(
     );
     if (token === null) {
       logger.info(
-        `[provider-fallback] every Claude credential is exhausted on its ` +
-          `five-hour window or weekly limit (Issue #2637)`,
+        `[provider-fallback] every Claude credential in this container is ` +
+          `exhausted on its five-hour window or weekly limit (Issues #2637, ` +
+          `#5973)`,
       );
       return null;
     }
@@ -1165,6 +1168,22 @@ export async function createProductionRunCoreDeps(
       return null;
     }
     return token.label;
+  }
+
+  // Issue #5973: the container holds only the pool token the host launcher
+  // staged, so rotation above finds nothing in it. The host's staged pool
+  // state still names the other labels and their budgets at launch; one with
+  // budget ends the launch so the launcher selects it, ahead of any fallback.
+  async function relaunchForPreferredClaudeCredential(): Promise<
+    string | null
+  > {
+    if (providerFallback.preferred !== CLAUDE_PROVIDER_ID) return null;
+    const pool = claudeCredentialPool();
+    if (pool.relaunchLabel === undefined) return null;
+    const held = heldProviderCredentialLabel(CLAUDE_PROVIDER_ID);
+    return await pool.relaunchLabel(
+      held === undefined ? {} : { excludeLabels: [held] },
+    );
   }
 
   // --- Daily spend ceiling (Issue #3684) ---
@@ -2653,6 +2672,11 @@ export async function createProductionRunCoreDeps(
     // fallback provider, and find the way back once one reopens.
     selectPreferredCredential: ({ excludeHeld }) =>
       selectPreferredClaudeCredential(excludeHeld),
+    relaunchForPreferredCredential: relaunchForPreferredClaudeCredential,
+    heldPreferredCredentialLabel: () =>
+      providerFallback.preferred === CLAUDE_PROVIDER_ID
+        ? heldProviderCredentialLabel(CLAUDE_PROVIDER_ID)
+        : undefined,
     async tryModelAdaptation() {
       const provider = activeAgentProvider({ env });
       const failedModel = provider.resolveModel("health", env);

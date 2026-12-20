@@ -15,7 +15,9 @@
  * detection, label-adder trust, the stalled-restart re-queue label decision
  * (`planRequeueLabel`, Issue #2277) and the provisioner's redaction of a
  * refusal reason (`provisionAgentGhCredential`, which scrubs a synthetic
- * credential from the reason and keeps its cause). No network, no real
+ * credential from the reason and keeps its cause), and the production launch
+ * plan's per-launch Claude pool staging across a relaunch and a concurrent
+ * launch's cleanup (Issue #5973). No network, no real
  * credentials, no wall-clock sleeps.
  *
  * #5892, #5971 and #5895 are still open; this file does not exercise them yet.
@@ -66,6 +68,13 @@ import {
   planRequeueLabel,
 } from "../lib/conflict_abandon_restart.ts";
 import { REDACTION_PLACEHOLDER } from "../lib/secret_redaction.ts";
+import { buildLaunchPlanForCommand } from "../commands/container_launch_plan.ts";
+import type { ContainerLaunchPlan } from "../lib/container_launch.ts";
+import {
+  providerCredentialStageRoot,
+  removeStagedProviderCredentials,
+} from "../lib/provider_credential_stage.ts";
+import { REPO_ROOT as LAUNCHER_REPO_ROOT } from "./fixtures/launcher_harness.ts";
 import {
   CAPPED_PERMISSIONS,
   FakeClock,
@@ -912,4 +921,86 @@ Deno.test("Issue #5972: a mint refusal whose cause carries a synthetic credentia
   const plainReason = await refuseWith("HTTP 401 Bad credentials");
   assertStringIncludes(plainReason, "HTTP 401 Bad credentials");
   assertEquals(plainReason.includes(REDACTION_PLACEHOLDER), false);
+});
+
+Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mounts only the newly selected token, and ending one launch leaves a concurrent one's credentials (Issue #5973)", async () => {
+  await withTempDir(async (dir) => {
+    const TOKEN_1 = `${SYNTHETIC_PREFIX}pool-token-1`;
+    const TOKEN_2 = `${SYNTHETIC_PREFIX}pool-token-2`;
+    const credentialDir = `${dir}/credentials`;
+    for (const sub of ["gh", "claude", "codex", "deepseek"]) {
+      await Deno.mkdir(`${credentialDir}/${sub}`, { recursive: true });
+    }
+    for (
+      const [file, token] of [
+        ["provider.env", TOKEN_1],
+        ["provider-2.env", TOKEN_2],
+      ]
+    ) {
+      const path = `${credentialDir}/claude/${file}`;
+      await Deno.writeTextFile(path, `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`);
+      await Deno.chmod(path, 0o600);
+    }
+    await Deno.writeTextFile(`${dir}/config.json`, "{}");
+    const environment: Record<string, string> = {
+      HOME: dir,
+      VIBE_CREDENTIAL_DIR: credentialDir,
+      CONFIG_PATH: `${dir}/config.json`,
+      WORK_DIR: `${dir}/work`,
+    };
+    const launch = (containerName: string, label: string) =>
+      buildLaunchPlanForCommand(LAUNCHER_REPO_ROOT, containerName, {
+        env: (name: string) => environment[name],
+        probe: (candidate: { executable: string }) =>
+          Promise.resolve({
+            available: true,
+            path: `/usr/bin/${candidate.executable}`,
+          }),
+        selectProviderToken: (tokens) =>
+          tokens.find((token) => token.label === label) ?? null,
+      });
+    /** Every synthetic pool token readable through a plan's mounts. */
+    const exposed = async (plan: ContainerLaunchPlan): Promise<string[]> => {
+      const found: string[] = [];
+      const walk = async (path: string): Promise<void> => {
+        let info: Deno.FileInfo;
+        try {
+          info = await Deno.stat(path);
+        } catch {
+          return;
+        }
+        if (info.isDirectory) {
+          for await (const entry of Deno.readDir(path)) {
+            await walk(`${path}/${entry.name}`);
+          }
+          return;
+        }
+        const text = await Deno.readTextFile(path);
+        for (const token of [TOKEN_1, TOKEN_2]) {
+          if (text.includes(token)) found.push(token);
+        }
+      };
+      for (const mount of plan.mounts) {
+        // The checkout is this repository, whose sources name the literals.
+        if (mount.volume || mount.source === LAUNCHER_REPO_ROOT) continue;
+        await walk(mount.source);
+      }
+      return found;
+    };
+
+    // The first launch holds provider; its token is then spent, the run ends
+    // as a quota pause and the launcher relaunches selecting provider-2.
+    const first = await launch("vibe-holiday-1", "provider");
+    assertEquals(await exposed(first), [TOKEN_1]);
+    const relaunched = await launch("vibe-holiday-2", "provider-2");
+    assertEquals(await exposed(relaunched), [TOKEN_2]);
+
+    // The first launch's launcher exits and removes only its own copy.
+    await removeStagedProviderCredentials(
+      providerCredentialStageRoot(dir),
+      "vibe-holiday-1",
+    );
+    assertEquals(await exposed(first), []);
+    assertEquals(await exposed(relaunched), [TOKEN_2]);
+  });
 });

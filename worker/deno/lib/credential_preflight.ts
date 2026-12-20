@@ -709,29 +709,9 @@ export async function checkCredentialPreflight(
     // provider's own sub-directory at mode 0644 would otherwise pass the
     // preflight entirely unexamined.
     for (const provider of providers) {
-      for (const token of await discoverProviderTokenFiles(dir, provider)) {
-        if (token.name !== null) {
-          providerSources.set(provider.id, "directory");
-          failures.push(...(await permissionFailures(token.path)));
-          continue;
-        }
-        // A pool file that parses to nothing is a typo an operator made by
-        // hand and must hear about. The primary file keeps its long-standing
-        // path: its emptiness is already reported as
-        // provider-credentials-missing, so saying it twice would change what
-        // a single-token host sees.
-        if (token.primary) continue;
-        failures.push(...(await permissionFailures(token.path)));
-        failures.push({
-          code: "provider-token-file-unrecognised",
-          path: token.path,
-          provider: provider.id,
-          message:
-            `Token file ${token.path} holds no credential ${provider.displayName} recognises — it must set one of ${
-              runtimeCredentialEnvVars(provider).join("/")
-            }. Fix the variable name or remove the file.`,
-        });
-      }
+      const checked = await checkProviderTokenFiles(dir, provider);
+      if (checked.usable) providerSources.set(provider.id, "directory");
+      failures.push(...checked.failures);
     }
   }
 
@@ -803,6 +783,56 @@ export async function checkCredentialPreflight(
     })),
     failures,
   };
+}
+
+/**
+ * The preflight's rule for one provider's token files: every discovered file
+ * must be owner-only, and a pool file must carry a recognised credential.
+ *
+ * Shared with the host launch-plan command (Issue #5973), which stages only
+ * the selected token into the container and so must judge the whole pool on
+ * the host before copying — inside the container the worker's preflight sees
+ * the staged copy alone, forced to owner-only.
+ *
+ * Every discovered token file is permission-checked, not just the primary one
+ * (Issue #917): the unexpected-material check sees only the TOP level of the
+ * credential directory, so an added provider-2.env inside a provider's own
+ * sub-directory at mode 0644 would otherwise pass unexamined.
+ *
+ * @param dir - The credential directory.
+ * @param provider - The provider whose token files are checked.
+ * @returns The named failures (paths and labels, never values), and whether
+ *   any file holds a recognised credential.
+ */
+export async function checkProviderTokenFiles(
+  dir: string,
+  provider: AgentProviderDescriptor,
+): Promise<{ failures: CredentialFailure[]; usable: boolean }> {
+  const failures: CredentialFailure[] = [];
+  let usable = false;
+  for (const token of await discoverProviderTokenFiles(dir, provider)) {
+    if (token.name !== null) {
+      usable = true;
+      failures.push(...(await permissionFailures(token.path)));
+      continue;
+    }
+    // A pool file that parses to nothing is a typo an operator made by hand
+    // and must hear about. The primary file keeps its long-standing path: its
+    // emptiness is already reported as provider-credentials-missing, so
+    // saying it twice would change what a single-token host sees.
+    if (token.primary) continue;
+    failures.push(...(await permissionFailures(token.path)));
+    failures.push({
+      code: "provider-token-file-unrecognised",
+      path: token.path,
+      provider: provider.id,
+      message:
+        `Token file ${token.path} holds no credential ${provider.displayName} recognises — it must set one of ${
+          runtimeCredentialEnvVars(provider).join("/")
+        }. Fix the variable name or remove the file.`,
+    });
+  }
+  return { failures, usable };
 }
 
 /** Owner-only permission check for one credential file. */

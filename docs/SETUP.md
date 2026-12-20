@@ -1118,14 +1118,15 @@ key or token — behaves exactly as it always has.
 What that guarantee does and does not cover: the coding agent's environment
 carries the selected token and no other, and a suffixed or indexed variant of
 an accepted variable name (`CLAUDE_CODE_OAUTH_TOKEN_2`) is refused rather than
-inherited. It is an **environment** guarantee. The whole `claude/`
-sub-directory is mounted read-only into the container, so a process with
-filesystem read access inside the container can read every token file there,
-selected or not — recorded as residual risk R9 in
+inherited. It is an **environment** guarantee. Since Issue #5973 the
+launch-plan command selects one token on the host and mounts only that token
+file (a staged copy under `~/.vibe-coder/run-credentials/`, removed on exit; a
+`SIGKILL`ed launcher leaves it behind), so the unselected token files are not
+mounted, but a process with filesystem read access inside the container can still read the selected one — recorded as residual risk R9 in
 [the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks), where it is an open
 gap: the container's outbound network is not restricted, so a token read there
 can leave the container until egress is default-deny (#3698). Add a second
-subscription knowing that every token file in `claude/` carries that exposure,
+subscription knowing that the token the run selects carries that exposure,
 whatever the environment policy selected.
 
 **Writing the files is your own step.** `setup.sh` provisions
@@ -1182,21 +1183,41 @@ would stall on its first call is worse than staying put. A *start* never
 refuses: with every token low the run still begins, on the one whose five-hour
 window refills first.
 
-**Claude is drained before any fallback provider** (Issue #2637). When the
-cycle-start health check reports the held token usage-limited, the health
-gate asks the pool for another token that still has budget on **both** its
-five-hour window and its weekly limit, and switches the run to it; the
-`agent_provider_fallback` alternatives are probed only once every token in
-the pool is exhausted. A token is exhausted while one of its windows reads
-zero and has not yet reset; a token whose budget could not be measured is
-not switched to, so a failed probe cannot bounce the run between two spent
-subscriptions. While a fallback stands in, the gate re-checks the pool at
-most once every ten minutes and switches back as soon as one token's window
-has reopened. The log names each step:
+**Each launch holds one Claude token** (Issues #2637, #5973). The host
+launch-plan command selects one token from the pool with the start-up selector
+above (it probes each token's budget at `api.anthropic.com` and ranks them),
+and only that token file is staged and mounted, so inside the container the
+run cannot switch to another Claude subscription itself. Beside the token the
+launcher stages `pool-state.json`: every pool token's label and the budget
+figures measured at launch, never a token value. The weekly pace gate judges
+the whole pool from it, as it did before.
+A run that ends in a quota pause names its spent pool label (a credential file
+stem, never a value) in the quota-pause marker in the host log directory; the
+host restart backoff copies it to `~/.vibe-coder/run-credentials/.claude-spent.json`
+(outside every container mount) and the next launch records that label as spent
+before selecting, so a failed probe does not re-select it. The marker directory
+is container-writable, so the label is accepted only as a credential file stem
+and its reset time is capped, when the host accepts it, at seven days from
+then. That fixed expiry is what is kept, so a forged marker can at most hold one
+label out of selection for up to seven days however many launches read it, and
+can
+never stage more than one token. Claude is still
+drained before any fallback provider: when the staged token is spent and
+`pool-state.json` shows another pool token with budget on **both** its
+five-hour window and its weekly limit, the health gate ends the launch as a
+quota pause rather than probing `agent_provider_fallback`. Because that pause
+names the spent label, the host restart backoff restarts at the base cadence
+rather than the quota-pause cadence, whatever its own pool probe finds, and the
+next launch re-probes the pool live without the spent label: it runs on another
+token, takes the fallback provider, or ends in an ordinary quota pause of its
+own. A token whose budget could not be measured is not relaunched for. Only once no other pool token has budget does the run take the configured
+`agent_provider_fallback` provider, or else end as a quota pause. While a
+fallback stands in, the gate re-checks at most once every ten minutes and
+switches back as soon as the window has reopened. The log names each step:
 
 ```text
-[provider-fallback] the held credential is exhausted but provider-3 still has budget — rotating to it rather than switching provider (Issue #2637)
-[provider-fallback] every Claude credential is exhausted on its five-hour window or weekly limit (Issue #2637)
+[provider-fallback] the held credential is exhausted but provider-3 in the host pool still has budget — ending this launch as a quota pause so the launcher selects it (Issues #2637, #5973)
+[provider-fallback] every Claude credential in this container is exhausted on its five-hour window or weekly limit (Issues #2637, #5973)
 [provider-fallback] claude/provider has budget again — switching back from the fallback provider (Issue #2637)
 ```
 
@@ -1440,9 +1461,9 @@ full rules are in
 [Weekly Claude quota pace gate](workflows/issue-processing.md#-weekly-claude-quota-pace-gate-tiers-3-and-4).
 
 **What the choice isolates.** Selection decides what the run's *environment*
-carries — one token file's variables, and no other subscription's. It decides
-nothing about the credential *mount*, which still exposes every token file in
-`claude/` to the container. That boundary, and the residual risk R9 that
+carries — one token file's variables, and no other subscription's. Since Issue #5973 the
+same host-side selection also decides the credential *mount*: only the selected
+token file is staged and mounted, and the unselected ones stay on the host. That boundary, and the residual risk R9 that
 records the part of it which is not closed, are stated under
 [Several Claude tokens](#several-claude-tokens) above and in
 [the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks).
@@ -1499,9 +1520,12 @@ most left.
 **The remaining gap: a spawn is not yet quota-gated.** The runner now has a
 route back to the decision — the credential pool above re-ranks on demand,
 records an exhausted window from a usage-limit result without a probe, and
-switches the run's token in one call, and the cycle-start health gate now
-uses it to rotate off a spent token (Issue #2637) — but nothing consults it
-*before* an agent spawn yet. So a subscription that runs out mid-run still takes the retry
+switches the run's token in one call when the container's credential directory
+holds more than one pool token (a launch plan built without staging, for
+example the tabletop runner); a staged launch holds one token and relaunches
+instead (Issue #5973, see
+[Which Claude token a run uses](#which-claude-token-a-run-uses)) — but nothing
+consults it *before* an agent spawn yet. So a subscription that runs out mid-run still takes the retry
 ladder (two retries, roughly five then ten minutes) and then fails the run,
 even when another token in the pool is untouched. The next worker start
 reselects, ranks the spent token last and picks a fresh one, so the fleet

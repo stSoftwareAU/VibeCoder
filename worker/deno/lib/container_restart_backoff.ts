@@ -494,6 +494,17 @@ export function computeQuotaPauseSleepSeconds(
   // spent token — now measured at zero — ranks last. Nothing here chooses a
   // token: it only declines to wait for one that is not needed.
   if (anotherTokenHasBudget) return config.baseSleepSeconds;
+  // Issue #5973: a run that names its spent pool label ended only so the host
+  // reselects — the in-run health gate saw another label with budget in the
+  // launch-time pool state. That is a request to come round, not a wait for a
+  // reset: the next launch plan re-probes the pool live, leaves the spent
+  // label out, and runs on another token, takes the fallback provider, or
+  // ends in an ordinary quota pause of its own. Waiting the full pause here,
+  // whenever this host's own probe disagrees with the run's launch-time
+  // figures, would idle a pooled host for up to an hour where it used to
+  // rotate in-run. The base sleep is still the floor, so it is never a hot
+  // loop, and the spent record keeps the label out of the next selection.
+  if (quotaPause?.spentCredential) return config.baseSleepSeconds;
   const reset = quotaPause?.resetEpochMs;
   if (typeof reset === "number" && Number.isFinite(reset)) {
     const remaining = Math.ceil((reset - nowMs) / 1000);
@@ -1437,7 +1448,11 @@ export async function recordContainerRestartOutcome(
         options.quotaPause,
         isNetworkUnavailableLaunch(options.logTail),
         options.terminated,
-      ) === "quota_pause" && options.poolHasAnotherTokenWithBudget
+      ) === "quota_pause" &&
+    options.poolHasAnotherTokenWithBudget &&
+    // A reselection pause (Issue #5973) already takes the base cadence, and
+    // the next launch plan re-probes the pool live, so the probe is not paid.
+    !options.quotaPause?.spentCredential
   ) {
     try {
       anotherTokenHasBudget = await options.poolHasAnotherTokenWithBudget();
