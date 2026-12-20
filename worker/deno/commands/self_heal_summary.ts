@@ -3,7 +3,8 @@
  * (Issue #1497).
  *
  * Reads the structured events log at `${workDir}/logs/self-heal.jsonl`
- * and produces per-module counts, totals, and the most recent events.
+ * and produces per-module counts, totals, the most recent events, and the
+ * stranded draft PRs, each with its age, reason and next action (Issue #5996).
  */
 
 import type { Command, CommandResult, WorkerConfig } from "../types.ts";

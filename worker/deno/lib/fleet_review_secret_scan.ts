@@ -13,22 +13,57 @@
  *     than a literal `GITHUB_TOKEN` key; a `secrets[...]` key that is not a
  *     quoted literal is a read chosen at run time and counts; so do
  *     `toJSON(secrets)` and a `secrets: inherit` line;
- *   - an outbound network call whose URL hosts are not all package hosts (a
+ *   - an outbound network call whose hosts are not all package hosts (a
  *     loopback host, `localhost`, `127.x.x.x` or `[::1]`, never leaves the
  *     runner and is allowed), or whose host cannot be read (fail closed). A
- *     network command word (below) or an interpreter network API
+ *     host is the authority of a URL under any scheme except `file://`, or a
+ *     quoted host-name, bare or bracketed IPv6 (`[2001:db8::1]:443`) or IPv4
+ *     literal that is an argument of a
+ *     function call or the value of an assignment (`hostLiteralsIn`: a quoted
+ *     literal counts inside a call's parentheses, so `FTP('evil.example')` is
+ *     read but `dotnet test "MyApp.Tests"` is not; a call opened on an earlier
+ *     code row of the same hunk counts too, and so does a `)` with no opener in
+ *     the hunk, which is taken to close a call opened above it
+ *     (`openCallsAtRowStarts`); a literal after `=` in an assignment
+ *     (`h = 'evil.example'`, `h := ...`) counts when the name before the `=`
+ *     ends in a word character or `]`, so a single `=` whose left side is
+ *     quoted (`[ "$X" = "a.example" ]`) is a comparison, not an assignment, and
+ *     `==`, `!=`, `<=` and `>=` are never assignments; a literal whose last
+ *     label is one of a fixed list of file extensions (`FILE_EXTENSIONS`:
+ *     `.json`, `.yaml`, `.html` and others, each three or more letters), such as
+ *     `"deno.json"`, is a file name; a last label of two or more letters, or a
+ *     punycode `xn--` label, that is not listed is read as a host, so `"x.sh"`,
+ *     `"x.zip"` and `"evil.xn--p1ai"` fire (fail closed); a last label with a
+ *     digit or hyphen (`x.mp4`, `x.7z`) or a single letter (`main.c`) is not;
+ *     the first
+ *     literal of `require(`, `import(`, `__import__(` or
+ *     `importlib.import_module(` is a module specifier and is not read; a
+ *     host-shaped dotted argument such as `getInput('node.version')` fires,
+ *     since the scan cannot tell a config key from a host: fail closed). A
+ *     quoted literal only adds a finding and never clears one: a network command whose URL cannot be
+ *     read still fails closed. A network
+ *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
- *     with no YAML key, or whose key is `run` or `script`) that names an
- *     `http(s)://` URL, whatever it calls, unless every command on it is `echo`
- *     or `printf`. Comments and value rows (`name:`, `uses:`, `url:` under
- *     `environment:`, `env:` values …) are not shell code. A key-less row is
- *     shell only when the nearest block-scalar opener above it in the hunk
- *     (`key: |` or `key: >` at a shallower indent) is `run` or `script`; a row
- *     under any other opener (`body: |`, an `env:` variable) is not, and with
- *     no opener visible (the hunk starts mid-block) it is, so the scan fails
- *     closed. The command words are
+ *     with no YAML key, whose key is `run` or `script`, or inside a `run` or
+ *     `script` block) that names such a
+ *     host, whatever it calls, unless every command on it is `echo` or
+ *     `printf` (a row that names no command, such as a bare `HOST="x"`, is
+ *     code, so an assigned host on it is judged). Comments and value rows
+ *     (`name:`, `uses:`, `url:` under
+ *     `environment:`, `env:` values …) are not shell code. Every line of a
+ *     visible block scalar owned by `run` or `script` is a shell or script row,
+ *     key-shaped or not (an object-literal property, a label line; Issue
+ *     #5965). Otherwise a key-less row is shell unless the nearest opener above
+ *     it in the hunk (`key: |` or `key: >` at a shallower indent) is another
+ *     key's (`body: |`, an `env:` variable); with no opener visible (the hunk
+ *     starts mid-block) a key-less row is shell, so the scan fails closed, and
+ *     a key-shaped row is read as a YAML key. The command words are
  *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
- *     `nc`, `ncat` and `netcat`, recognised only as the command word of a
+ *     `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`,
+ *     `dig` and `nslookup`. The last eight are host-only tools
+ *     (`HOST_ONLY_COMMANDS`): they take a bare host, which is not read, so a
+ *     row that runs one fails closed, whatever URLs it also names. Each is
+ *     recognised only as the command word of a
  *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
  *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
  *     `do`, `else`, `command`, `nohup`, `env`, and the shells `bash`, `sh`,
@@ -38,7 +73,7 @@
  *   - in a deployment workflow under `.github/workflows/` only (one whose file
  *     name matches deploy, release or publish, or whose hunks show an
  *     `environment:` row; rows outside the hunks are not seen), an added
- *     `push` trigger that names a branch other than `main` or `master` (inline,
+ *     `push` trigger that names a branch other than the default branch (inline,
  *     as items under `branches:`, as rows of a multi-line flow sequence under
  *     `branches:` (`[`, `main,`, `dev,`, `]`), or as a one-row flow mapping
  *     such as `push: { branches: [dev] }`; quotes stripped), that carries
@@ -57,7 +92,11 @@
  *     row counts as moved only when a removed row with the same trimmed text
  *     had the same key path (the chain of ancestor keys visible in its hunk),
  *     so `dev` moved from `pull_request.branches` to `push.branches` is new.
- *     The default branch is `main` or `master`;
+ *     A branch is the default only when it equals the repository's default
+ *     branch (`defaultBranch`, read by the gate) exactly (case-sensitive),
+ *     so a case variant of the default branch is reported (fail closed); when GitHub returned no default-branch ref
+ *     (`null`) no branch is the default, so every named branch is reported
+ *     (fail closed);
  *   - a repository or organisation secret write: `gh secret set` without
  *     `--env`/`-e`, or with `--org`/`-o` (`--user`/`-u` is user scope, not
  *     judged), or a `gh api` write to a secrets path. The `gh` words are read
@@ -156,11 +195,115 @@ const WORKFLOW_PATH = /^\.github\/(?:workflows|actions)\//;
 const SECRET_DOT = /\bsecrets\.([A-Za-z_][A-Za-z0-9_-]*)/gi;
 const SECRET_BRACKET = /\bsecrets\s*\[/gi;
 const SECRETS_INHERIT = /^\s*secrets:\s*inherit\b/;
-const URL_AUTHORITY = /https?:\/\/([^\s/"'`\\)<>?#]*)/gi;
+/**
+ * A URL's scheme (group 1) and authority (group 2) under any scheme; `hostsIn`
+ * skips `file://`. The scheme is at most 32 characters, so each start position
+ * costs a bounded walk and the scan stays linear. A scheme run that is longer
+ * than that is read from its last 32 characters, which fails closed.
+ */
+const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 /** Splits a row into the words a URL can sit in (whitespace, quotes, backticks). */
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
-const URL_SCHEME = /https?:\/\//gi;
+/** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
+const URL_SCHEME = /[a-z][a-z0-9+.-]{0,31}:\/\//gi;
 const URL_PATH_END = /[?#)]/;
+/** A quoted literal over this many characters is not read as a host. */
+const MAX_HOST_LITERAL = 253;
+const PORT_SUFFIX = /^\d{1,5}$/;
+const IPV4_LITERAL = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const HOST_LABEL = /^[a-z0-9][a-z0-9-]*$/;
+/**
+ * A last label: two or more letters, or a punycode `xn--` label, at most 63
+ * characters in all. The alternatives start with different characters, so the
+ * match is linear.
+ */
+const HOST_TLD = /^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/;
+/** A bare IPv6 address as a quoted literal writes it: hex digits and colons. */
+const IPV6_BARE = /^[0-9a-f:]+$/;
+/** A bracketed IPv6 address as a URL writes it, with an optional port: `[::1]:443`. */
+const IPV6_BRACKETED = /^\[([0-9a-f:]+)\](?::\d{1,5})?$/;
+/**
+ * A scheme the base's `https?://` reader also matched: one that ends in `http`
+ * or `https` (`https`, `git+https`). A host under such a scheme can clear a
+ * network call's verdict, as it could on the base.
+ */
+const HTTP_SCHEME_END = /https?$/;
+/** One IPv6 group: one to four hex digits. */
+const IPV6_GROUP = /^[0-9a-f]{1,4}$/;
+/**
+ * File extensions (each three or more letters) that mark a quoted literal as a
+ * file name. A literal whose last label is in this fixed set is not read as a
+ * host; any other last label that `HOST_TLD` accepts (two or more letters, or a
+ * punycode `xn--` label), such as an unlisted `.zip`, `.sh` or `.md`, is read
+ * as a host.
+ */
+const FILE_EXTENSIONS: ReadonlySet<string> = new Set([
+  "json",
+  "jsonc",
+  "lock",
+  "toml",
+  "yml",
+  "yaml",
+  "mdx",
+  "txt",
+  "html",
+  "htm",
+  "css",
+  "scss",
+  "mjs",
+  "cjs",
+  "mts",
+  "cts",
+  "tsx",
+  "jsx",
+  "bash",
+  "zsh",
+  "java",
+  "cpp",
+  "hpp",
+  "php",
+  "lua",
+  "sql",
+  "xml",
+  "csv",
+  "tsv",
+  "log",
+  "sarif",
+  "cfg",
+  "ini",
+  "conf",
+  "env",
+  "pem",
+  "crt",
+  "sig",
+  "asc",
+  "png",
+  "jpg",
+  "jpeg",
+  "gif",
+  "svg",
+  "ico",
+  "webp",
+  "pdf",
+  "tgz",
+  "zst",
+  "tar",
+  "wasm",
+  "out",
+  "bin",
+  "exe",
+  "dll",
+  "deb",
+  "rpm",
+  "whl",
+  "jar",
+  "sum",
+  "mod",
+  "patch",
+  "diff",
+  "gradle",
+  "properties",
+]);
 /**
  * A canonical path of the repository or organisation secret endpoints: Actions,
  * Dependabot and Codespaces secrets under `repos/<owner>/<repo>/` or
@@ -184,6 +327,20 @@ const LIST_DASH = /^-\s+/;
 const LIST_ITEM = /^\s*-(?:\s|$)/;
 const NO_VARS: ReadonlySet<string> = new Set();
 const QUOTED_PATH_RISK = /\.github\/|test|spec|conftest|setup/i;
+/**
+ * Network tools that take a bare host, which the scan does not read: a row
+ * that runs one fails closed, whatever URLs it also names.
+ */
+const HOST_ONLY_COMMANDS: ReadonlySet<string> = new Set([
+  "ssh",
+  "scp",
+  "sftp",
+  "ftp",
+  "telnet",
+  "socat",
+  "dig",
+  "nslookup",
+]);
 const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "curl",
   "wget",
@@ -194,7 +351,98 @@ const NETWORK_COMMANDS: ReadonlySet<string> = new Set([
   "nc",
   "ncat",
   "netcat",
+  ...HOST_ONLY_COMMANDS,
 ]);
+/** A network command's options, read by `targetsOf` to find its targets. */
+interface TargetOptions {
+  /** Options whose value names where the call goes (a URL, proxy, resolve override, config or URL-list file). */
+  target: ReadonlySet<string>;
+  /** Options that take a value that is not a target. */
+  value: ReadonlySet<string>;
+  /** PowerShell style: `-Name value` or `-Name:value`, matched case-insensitively. */
+  powershell: boolean;
+}
+
+/** The option names in a space-separated list. */
+const optionSet = (names: string): ReadonlySet<string> =>
+  new Set(names.split(" "));
+
+const CURL_OPTIONS: TargetOptions = {
+  target: optionSet(
+    "-x -K --url --proxy --preproxy --proxy1.0 --socks4 --socks4a --socks5 " +
+      "--socks5-hostname --resolve --connect-to --config --doh-url --dns-servers",
+  ),
+  value: optionSet(
+    "-A -b -c -C -d -D -e -E -F -H -m -o -P -Q -r -t -T -u -U -w -X -y -Y -z " +
+      "--output --output-dir --header --proxy-header --data --data-raw " +
+      "--data-binary --data-urlencode --data-ascii --json --request --user " +
+      "--user-agent --referer --cookie --cookie-jar --write-out --form " +
+      "--form-string --retry --retry-delay --retry-max-time --max-time " +
+      "--connect-timeout --cacert --capath --cert --cert-type --key --key-type " +
+      "--upload-file --continue-at --range --time-cond --limit-rate " +
+      "--dump-header --max-filesize --max-redirs --proto --proto-redir " +
+      "--oauth2-bearer --proxy-user --speed-limit --speed-time " +
+      "--expect100-timeout --keepalive-time --trace --trace-ascii --stderr " +
+      "--variable --etag-save --etag-compare --tls-max --ciphers " +
+      "--pinnedpubkey --unix-socket --interface --netrc-file --aws-sigv4 " +
+      "--rate --parallel-max --happy-eyeballs-timeout-ms",
+  ),
+  powershell: false,
+};
+const WGET_OPTIONS: TargetOptions = {
+  target: optionSet("-i -e --input-file --execute"),
+  value: optionSet(
+    "-O -o -a -P -U -t -T -w -Q -l -A -R -D -I -X -B " +
+      "--output-document --output-file --append-output --directory-prefix " +
+      "--user-agent --tries --timeout --wait --waitretry --quota --level " +
+      "--accept --reject --domains --exclude-domains --include-directories " +
+      "--exclude-directories --base --header --user --password --http-user " +
+      "--http-password --post-data --post-file --body-data --body-file " +
+      "--method --load-cookies --save-cookies --ca-certificate " +
+      "--ca-directory --certificate --private-key --limit-rate " +
+      "--read-timeout --connect-timeout --dns-timeout --cut-dirs --referer " +
+      "--progress --default-page --max-redirect",
+  ),
+  powershell: false,
+};
+const POWERSHELL_OPTIONS: TargetOptions = {
+  target: optionSet("-uri -proxy"),
+  value: optionSet(
+    "-outfile -method -headers -body -contenttype -useragent -timeoutsec " +
+      "-maximumretrycount -retryintervalsec -credential -infile -websession " +
+      "-sessionvariable -maximumredirection -certificate " +
+      "-certificatethumbprint -form -transferencoding -authentication -token " +
+      "-custommethod -erroraction -proxycredential -connectiontimeoutseconds " +
+      "-operationtimeoutseconds -httpversion",
+  ),
+  powershell: true,
+};
+const NETCAT_OPTIONS: TargetOptions = {
+  target: optionSet("-x"),
+  value: optionSet("-w -p -s -i -q -X"),
+  powershell: false,
+};
+/** The option table of each network command that takes a target (not a host-only tool). */
+const TARGET_OPTIONS: ReadonlyMap<string, TargetOptions> = new Map<
+  string,
+  TargetOptions
+>([
+  ["curl", CURL_OPTIONS],
+  ["wget", WGET_OPTIONS],
+  ["invoke-webrequest", POWERSHELL_OPTIONS],
+  ["iwr", POWERSHELL_OPTIONS],
+  ["invoke-restmethod", POWERSHELL_OPTIONS],
+  ["irm", POWERSHELL_OPTIONS],
+  ["nc", NETCAT_OPTIONS],
+  ["ncat", NETCAT_OPTIONS],
+  ["netcat", NETCAT_OPTIONS],
+]);
+/** A command with no known options: every word is a positional target, so it fails closed. */
+const NO_TARGET_OPTIONS: TargetOptions = {
+  target: new Set<string>(),
+  value: new Set<string>(),
+  powershell: false,
+};
 /** Shell commands that only print: a URL named on a row of these is not a call. */
 const ECHO_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
 /**
@@ -246,8 +494,6 @@ const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
 const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
 const PATH_KEY = /^(\s*)path:([^\n]*)/;
 const ITEM_MARK = /^\s*-(?:\s+|$)/;
-/** The default branches; a deployment workflow may push to these only. */
-const DEFAULT_BRANCHES: ReadonlySet<string> = new Set(["main", "master"]); // allow-hardcoded-branch
 const DEPLOY_NAME = /deploy|release|publish/i;
 const SECRET_WRITE_METHODS: ReadonlySet<string> = new Set(["PUT", "POST"]);
 /** HTTP methods that only read; a direct REST call naming only these writes nothing. */
@@ -487,14 +733,35 @@ function secretReadOn(text: string): string | null {
 }
 
 /**
- * Hosts a logical line names; null entries are hosts that cannot be read. A
- * bracketed IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and
- * shaped hosts pass, so any other bracketed host stays unreadable.
+ * A host a URL names: `host` is null when it cannot be read, and `http` says
+ * whether the URL's scheme ends in http or https (`HTTP_SCHEME_END`).
  */
-function hostsIn(text: string): (string | null)[] {
-  const out: (string | null)[] = [];
-  for (const m of text.matchAll(URL_AUTHORITY)) {
-    let authority = m[1] as string;
+interface UrlHost {
+  host: string | null;
+  http: boolean;
+}
+
+/**
+ * Hosts a logical line names in a URL (any scheme but `file://`). A bracketed
+ * IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and shaped hosts
+ * pass, so any other bracketed host stays unreadable. Reading resumes right
+ * after a skipped `file://`, so a URL written directly after it is still read.
+ * Quoted literals are read by `hostLiteralsIn`.
+ */
+function hostsIn(text: string): UrlHost[] {
+  const out: UrlHost[] = [];
+  // `hostsIn` is the pattern's only user and runs synchronously; the walk
+  // starts at 0 and ends with `exec` returning null, which resets `lastIndex`.
+  URL_AUTHORITY.lastIndex = 0;
+  for (;;) {
+    const m = URL_AUTHORITY.exec(text);
+    if (m === null) break;
+    const scheme = (m[1] as string).toLowerCase();
+    if (scheme === "file") {
+      URL_AUTHORITY.lastIndex = m.index + "file://".length;
+      continue;
+    }
+    let authority = m[2] as string;
     authority = authority.slice(authority.lastIndexOf("@") + 1);
     const close = authority.startsWith("[") ? authority.indexOf("]") : -1;
     const colon = authority.indexOf(":");
@@ -503,7 +770,194 @@ function hostsIn(text: string): (string | null)[] {
       : colon < 0
       ? authority
       : authority.slice(0, colon)).toLowerCase();
-    out.push(HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null);
+    out.push({
+      host: HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null,
+      http: HTTP_SCHEME_END.test(scheme),
+    });
+  }
+  return out;
+}
+
+/**
+ * Whether hex digits and colons have the shape of an IPv6 address: eight
+ * groups of one to four hex digits, or fewer around a single `::`. A clock
+ * time (`08:00:00`) does not.
+ */
+function isIpv6(text: string): boolean {
+  const halves = text.split("::");
+  if (halves.length > 2) return false;
+  const groups = halves.map((h) => h === "" ? [] : h.split(":"));
+  const count = groups.reduce((n, g) => n + g.length, 0);
+  if (!groups.every((g) => g.every((x) => IPV6_GROUP.test(x)))) return false;
+  return halves.length === 2 ? count <= 7 : count === 8;
+}
+
+/**
+ * The host a quoted literal (already lowercased) names, without its port, or
+ * null when it is not a host: an IPv4 address, a bare IPv6 address (hex digits
+ * and colons with the shape `isIpv6` reads, returned in brackets as a URL
+ * writes it, so `::1` is `[::1]`, loopback), a bracketed IPv6 address of the
+ * same shape (`[2001:db8::1]` or `[2001:db8::1]:443`, returned as
+ * `[2001:db8::1]`), or a host name of two or
+ * more labels whose last label is a TLD (`HOST_TLD`) and not a file extension.
+ * One trailing dot (the
+ * absolute form) is dropped.
+ */
+function hostOfLiteral(literal: string): string | null {
+  if (IPV6_BARE.test(literal) && isIpv6(literal)) return `[${literal}]`;
+  const bracketed = IPV6_BRACKETED.exec(literal);
+  if (bracketed && isIpv6(bracketed[1]!)) return `[${bracketed[1]}]`;
+  let host = literal;
+  const colon = host.lastIndexOf(":");
+  if (colon >= 0 && PORT_SUFFIX.test(host.slice(colon + 1))) {
+    host = host.slice(0, colon);
+  }
+  if (host.endsWith(".")) host = host.slice(0, -1);
+  if (IPV4_LITERAL.test(host)) return host;
+  const labels = host.split(".");
+  if (labels.length < 2 || !labels.every((l) => HOST_LABEL.test(l))) {
+    return null;
+  }
+  const tld = labels[labels.length - 1]!;
+  return HOST_TLD.test(tld) && !FILE_EXTENSIONS.has(tld) ? host : null;
+}
+
+/** A character that can end a function name (`FTP(`, `connect(`). */
+const CALL_NAME_CHAR = /[A-Za-z0-9_]/;
+
+/**
+ * For each index of a row, whether it lies inside at least one open call
+ * parenthesis: a `(` directly preceded by a word character. Quotes are ignored
+ * here, because interpreter code sits inside a shell-quoted string. A `)`
+ * closes the innermost open parenthesis, call or not. `openCalls` is the number
+ * of call parentheses already open where the row starts (opened on an earlier
+ * code row of the hunk); a `)` closes each one like a call opened on this row.
+ * Returns the flags and the number of call parentheses still open at the row's
+ * end. One pass over the row.
+ */
+function insideCallAt(
+  text: string,
+  openCalls = 0,
+): { inside: boolean[]; openAtEnd: number } {
+  const out = new Array<boolean>(text.length);
+  const open: boolean[] = [];
+  // The carried calls are the outermost open parentheses, so a `)` reaches
+  // them only once this row's own stack is empty. `calls` counts both kinds.
+  let carried = openCalls;
+  let calls = openCalls;
+  for (let i = 0; i < text.length; i++) {
+    out[i] = calls > 0;
+    const ch = text.charAt(i);
+    if (ch === "(") {
+      const call = i > 0 && CALL_NAME_CHAR.test(text.charAt(i - 1));
+      open.push(call);
+      if (call) calls++;
+    } else if (ch === ")") {
+      if (open.length > 0) {
+        if (open.pop()) calls--;
+      } else if (carried > 0) {
+        carried--;
+        calls--;
+      }
+    }
+  }
+  return { inside: out, openAtEnd: calls };
+}
+
+/** A blank: a space or a tab. */
+const isBlank = (c: string) => c === " " || c === "\t";
+
+/** Calls whose first literal argument is a module specifier, not a host. */
+const MODULE_CALLS: ReadonlySet<string> = new Set([
+  "require",
+  "import",
+  "__import__",
+  "importlib.import_module",
+]);
+/** A character of a dotted call name (`importlib.import_module`). */
+const DOTTED_NAME_CHAR = /[A-Za-z0-9_.]/;
+
+/**
+ * Whether the quote at `quote` opens the first argument of a module-loading
+ * call (`require('x')`, `import('x')`, `__import__('x')`,
+ * `importlib.import_module('x')`): a module specifier names a package, not a
+ * host. It reads back over blanks to the `(`, then over the dotted call name,
+ * so each opening parenthesis is walked once and the scan stays linear.
+ */
+function moduleSpecifierAt(text: string, quote: number): boolean {
+  let open = quote - 1;
+  while (open >= 0 && isBlank(text.charAt(open))) open--;
+  if (text.charAt(open) !== "(") return false;
+  let start = open;
+  while (start > 0 && DOTTED_NAME_CHAR.test(text.charAt(start - 1))) start--;
+  return MODULE_CALLS.has(text.slice(start, open));
+}
+
+/** The characters that, before a `=`, make it a comparison (`==` and the rest). */
+const COMPARISON_LEAD: ReadonlySet<string> = new Set(["=", "!", "<", ">"]);
+
+/** The character an assignment's target ends with: a name, or the `]` of `d["k"]`. */
+const ASSIGNMENT_TARGET_END = /[A-Za-z0-9_\]]/;
+
+/**
+ * Whether the quote at `quote` opens the value of an assignment: the nearest
+ * non-blank character before it is `=`, the character before that `=` is not
+ * `=`, `!`, `<` or `>` (a comparison), and the name before the `=` (or before
+ * the `:` of `:=`) ends in a word character or `]`. So `[ "$X" = "a.example" ]`,
+ * whose left side is quoted, is a comparison, not an assignment. A backslash
+ * right before the quote (an escaped quote, `HOST=\"a.example\"`) is skipped.
+ * Blanks (spaces and tabs) are walked back over, so each run of blanks is
+ * walked once and the scan stays linear.
+ */
+function assignedAt(text: string, quote: number): boolean {
+  let eq = quote - 1;
+  if (text.charAt(eq) === "\\") eq--;
+  while (eq >= 0 && isBlank(text.charAt(eq))) eq--;
+  if (text.charAt(eq) !== "=") return false;
+  let end = eq - 1;
+  if (COMPARISON_LEAD.has(text.charAt(end))) return false;
+  if (text.charAt(end) === ":") end--;
+  while (end >= 0 && isBlank(text.charAt(end))) end--;
+  return ASSIGNMENT_TARGET_END.test(text.charAt(end));
+}
+
+/** A host a quoted literal names, and whether the literal is a call argument or an assigned value. */
+interface HostLiteral {
+  host: string;
+  assigned: boolean;
+}
+
+/**
+ * The hosts a row names as quoted literals (`"…"`, `'…'` or backtick) that are
+ * arguments of a function call or the values of an assignment (`assignedAt`).
+ * A call argument's opening quote lies inside a call's parentheses, where
+ * `openCalls` of them were already open at the row's start, so
+ * `FTP('evil.example')` and a tuple inside a call count, while `$(…)`, a bare
+ * `( … )` group and `dotnet test "MyApp.Tests"` do not. The first literal of
+ * `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
+ * module specifier, not read (the exception applies to calls only). Each quote
+ * opens a literal that runs to the next quote of the same kind, so a host quoted
+ * inside another literal (`"… ('evil.example') …"`) is read too. An unclosed
+ * quote, or a literal over MAX_HOST_LITERAL characters, is skipped. A
+ * backslash-escaped quote (`\"a.example\"`) closes at its escaped quote, so the
+ * trailing backslashes are dropped before the host is read. One
+ * pre-pass for the calls, then one index walk; each literal's span is visited
+ * once per quote kind. A literal never clears a finding (see `scanWorkflowHunk`).
+ */
+function hostLiteralsIn(text: string, openCalls = 0): HostLiteral[] {
+  const { inside } = insideCallAt(text, openCalls);
+  const out: HostLiteral[] = [];
+  for (let i = 0; i < text.length; i++) {
+    const quote = text.charAt(i);
+    if (quote !== '"' && quote !== "'" && quote !== "`") continue;
+    const argument = inside[i] && !moduleSpecifierAt(text, i);
+    if (!argument && !assignedAt(text, i)) continue;
+    const close = text.indexOf(quote, i + 1);
+    if (close < 0 || close - i - 1 > MAX_HOST_LITERAL) continue;
+    let end = close;
+    while (end > i + 1 && text.charAt(end - 1) === "\\") end--;
+    const host = hostOfLiteral(text.slice(i + 1, end).toLowerCase());
+    if (host !== null) out.push({ host, assigned: !argument });
   }
   return out;
 }
@@ -516,6 +970,8 @@ const allowedHost = (host: string) =>
 interface ShellCommand {
   name: string;
   args: string[];
+  /** The offset in the body just after the command word (its raw text, quotes included). */
+  end: number;
 }
 
 /**
@@ -526,14 +982,23 @@ interface ShellCommand {
  */
 function shellCommandsIn(body: string): ShellCommand[] {
   const out: ShellCommand[] = [];
-  for (const segment of body.split(SEGMENT_SPLIT)) {
-    const words = segment.split(WORD_SPLIT).filter((w) => w !== "").map(
-      trimQuotes,
-    );
+  const segments: { start: number; text: string }[] = [];
+  let start = 0;
+  for (const m of body.matchAll(new RegExp(SEGMENT_SPLIT.source, "g"))) {
+    segments.push({ start, text: body.slice(start, m.index) });
+    start = m.index + m[0].length;
+  }
+  segments.push({ start, text: body.slice(start) });
+  for (const segment of segments) {
+    const raws = segment.text.split(WORD_SPLIT).filter((w) => w !== "");
+    const words = raws.map(trimQuotes);
     let afterShell = false;
     let shellName = "";
+    // The end of the last raw word read, found from a running position.
+    let cursor = 0;
     for (let i = 0; i < words.length; i++) {
       const word = words[i]!;
+      cursor = segment.text.indexOf(raws[i]!, cursor) + raws[i]!.length;
       const lower = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
       if (afterShell && SHELL_COMMAND_FLAGS.has(lower)) {
         afterShell = false;
@@ -544,44 +1009,453 @@ function shellCommandsIn(body: string): ShellCommand[] {
       if (
         afterShell || COMMAND_PREFIXES.has(lower) || SHELL_ASSIGNMENT.test(word)
       ) continue;
-      out.push({ name: lower, args: words.slice(i + 1) });
+      out.push({
+        name: lower,
+        args: words.slice(i + 1),
+        end: segment.start + cursor,
+      });
       break;
     }
     // A shell with no command after it (`| sh`) runs whatever it is fed.
-    if (afterShell) out.push({ name: shellName, args: [] });
+    if (afterShell) {
+      out.push({ name: shellName, args: [], end: segment.start + cursor });
+    }
   }
   return out;
 }
 
+/** A redirection operator alone (`>`, `2>>`, `<`, `&>`): its target is the next word. */
+const REDIRECT_OPERATOR = /^(?:\d*|&)(?:>>?|<<?|>\|)$/;
+/** A redirection with its path attached (`2>/dev/null`, `2>&1`, `&>f`): dropped. */
+const REDIRECT_ATTACHED = /^(?:\d*|&)[<>]/;
+/** A URL's scheme and `://`: bounded, so each start position costs a bounded walk. */
+const URL_SCHEME_START = /^[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\//;
+
+/** The words a command names, or null when its read ran out of budget. */
+type CommandWords =
+  | { words: string[]; delimiters: string[]; end: number }
+  | null;
+
 /**
- * The shell text of a logical row: the value of its `run:` or `script:` key, or
- * the row itself for a line of a block (a row with no YAML key) when
- * `keylessIsShell` (the block's owner is `run`, `script` or not visible). Null
- * for a comment, a row under any other key, or a key-less row of another
- * key's block.
+ * The end of the `$( … )` or `( … )` group whose `(` is at `open`: the index
+ * just after its closing `)`, or `stop` when it does not close first. Quotes
+ * and backslash escapes are read as `shellCommands` in shell_command_words.ts
+ * reads them: single quotes are literal, a backslash makes the next character
+ * literal, and an unquoted `(` or a nested `$(` (inside double quotes too)
+ * opens a deeper group, so a quoted or escaped `)` does not close it. One
+ * linear pass.
  */
-function shellBodyOf(text: string, keylessIsShell = true): string | null {
-  if (text.trimStart().startsWith("#")) return null;
-  let body = text.slice((YAML_PREFIX.exec(text) as RegExpExecArray)[0].length);
-  const key = YAML_KEY.exec(body);
-  if (key) {
-    if (key[1] !== "run" && key[1] !== "script") return null;
-    body = body.slice(key[0].length);
-  } else if (!keylessIsShell) {
-    return null;
+function groupEnd(text: string, open: number, stop: number): number {
+  const stack: string[] = [")"];
+  for (let i = open + 1; i < stop; i++) {
+    const c = text.charAt(i);
+    const top = stack[stack.length - 1];
+    if (top === "'") {
+      if (c === "'") stack.pop();
+    } else if (c === "\\") {
+      i++; // the escaped character is never a delimiter
+    } else if (top === '"') {
+      if (c === '"') stack.pop();
+      else if (text.startsWith("$(", i)) {
+        stack.push(")");
+        i++; // consume the whole opener; its parenthesis opens only one frame
+      }
+    } else if (c === "'" || c === '"') {
+      stack.push(c);
+    } else if (c === "(") {
+      stack.push(")");
+    } else if (c === ")") {
+      stack.pop();
+      if (stack.length === 0) return i + 1;
+    }
   }
-  return body;
+  return stop;
+}
+
+/** The characters a backslash escapes inside double quotes (as `shellCommands` reads them). */
+const DOUBLE_QUOTE_ESCAPES = '\\"$`';
+
+/**
+ * The words after a command word, from `from` up to the end of that command, read
+ * with shell quoting in one linear pass (no regex backtracking) that never reads
+ * at or past `limit`. Quotes and backslash escapes follow `shellCommands` in
+ * shell_command_words.ts: single quotes are literal; outside quotes a backslash
+ * makes the next character literal (an escaped `;` or space neither ends the
+ * command nor splits the word); inside double quotes it escapes `\`, `"`, `$`
+ * and a backtick. Quote characters and escaping backslashes are dropped and the
+ * content kept; an unclosed quote runs to the end. A `$( … )` outside single
+ * quotes is kept verbatim to the `)` that closes it (see `groupEnd`), and a
+ * `${{ … }}` to its `}}`, so a space or `;` inside either stays in its word.
+ * An unquoted `(` or `{` the command opens (a PowerShell `@{ … }` or `( … )`
+ * value) is kept in its word, and until it closes a `;`, `|` or `&` does not
+ * end the command. Otherwise an unquoted `;`, `|`, `&` or newline, a `#` that
+ * starts a word, or a `)` (the close of the `$( … )` or `( … )` the command
+ * sits in) ends the command; a `&` inside a redirection (`2>&1`, `&>f`) does
+ * not, so it stays in its word. A `\` line continuation (followed only by
+ * blanks to a newline or the end) separates words. Empty words are dropped, and
+ * a redirection is dropped with its target; only a redirection whose operator
+ * is unquoted and unescaped counts (`">"` is an ordinary word). Returns null
+ * when the read reaches `limit` before the text's end, so the caller can fail
+ * closed. Alongside each word, records only its structural delimiters before
+ * quote removal. PowerShell backticks escape the following character outside
+ * single quotes, so escaped quotes and delimiters remain literal there too.
+ */
+function commandWords(
+  text: string,
+  from: number,
+  limit: number,
+  powershell: boolean,
+): CommandWords {
+  const out: string[] = [];
+  const delimiters: string[] = [];
+  let structural = "";
+  let word = "";
+  let started = false;
+  let skipNext = false;
+  let quote = "";
+  // The length of the word before its first quoted part, or -1 when none is quoted.
+  let unquoted = -1;
+  // The unquoted `(` and `{` this command opened that are not yet closed.
+  let groups = 0;
+  const finish = () => {
+    if (!started) return;
+    const plain = unquoted < 0 ? word : word.slice(0, unquoted);
+    if (skipNext) {
+      skipNext = false;
+    } else if (unquoted < 0 && REDIRECT_OPERATOR.test(word)) {
+      skipNext = true;
+    } else if (word !== "" && !REDIRECT_ATTACHED.test(plain)) {
+      out.push(word);
+      delimiters.push(structural);
+    }
+    structural = "";
+    word = "";
+    started = false;
+    unquoted = -1;
+  };
+  const stop = Math.min(limit, text.length);
+  let i = from;
+  while (i < stop) {
+    const c = text.charAt(i);
+    if (text.startsWith("${{", i)) {
+      let close = i + 3;
+      while (close < stop && !text.startsWith("}}", close)) close++;
+      const j = Math.min(close + 2, stop);
+      word += text.slice(i, j);
+      started = true;
+      i = j;
+    } else if (quote === "'") {
+      if (c === "'") quote = "";
+      else word += c;
+      i++;
+    } else if (powershell && c === "`") {
+      // PowerShell escapes the next character, including quotes and delimiters.
+      if (unquoted < 0) unquoted = word.length;
+      word += text.charAt(i + 1);
+      started = true;
+      i += 2;
+    } else if (text.startsWith("$(", i)) {
+      const j = groupEnd(text, i + 1, stop);
+      word += text.slice(i, j);
+      started = true;
+      i = j;
+    } else if (c === "\\" && quote === "" && continuesLine(text, i + 1, stop)) {
+      finish();
+      i++;
+    } else if (c === "\\") {
+      const next = text.charAt(i + 1);
+      if (quote === "") {
+        // An escaped character is literal: it is part of the word, never a delimiter.
+        if (unquoted < 0) unquoted = word.length;
+        word += next === "" ? c : next;
+        started = true;
+        i += 2;
+      } else if (next !== "" && DOUBLE_QUOTE_ESCAPES.includes(next)) {
+        word += next;
+        i += 2;
+      } else if (next === "\n") {
+        i += 2; // a continuation inside double quotes is removed
+      } else {
+        word += c;
+        i++;
+      }
+    } else if (quote !== "") {
+      if (c === quote) quote = "";
+      else word += c;
+      i++;
+    } else if (
+      c === "&" &&
+      ((unquoted < 0 && (word.endsWith(">") || word.endsWith("<"))) ||
+        (word === "" && text.charAt(i + 1) === ">"))
+    ) {
+      // A `&` in a redirection (`2>&1`, `>&2`, `&>f`) is part of the word.
+      word += c;
+      started = true;
+      i++;
+    } else if (c === ")" && groups === 0) {
+      return { words: (finish(), out), delimiters, end: i };
+    } else if (
+      groups === 0 && (c === "\n" || c === ";" || c === "|" || c === "&")
+    ) {
+      return { words: (finish(), out), delimiters, end: i };
+    } else if (/\s/.test(c)) {
+      finish();
+      i++;
+    } else if (c === "#" && !started) {
+      return { words: (finish(), out), delimiters, end: i };
+    } else {
+      if (c === '"' || c === "'" || c === "`") {
+        quote = c;
+        if (unquoted < 0) unquoted = word.length;
+      } else {
+        if (c === "(" || c === "{") {
+          groups++;
+          structural += c;
+        } else if (c === ")" || c === "}") {
+          if (groups > 0) groups--;
+          structural += c;
+        }
+        word += c;
+      }
+      started = true;
+      i++;
+    }
+  }
+  if (i < text.length) return null;
+  finish();
+  return { words: out, delimiters, end: i };
+}
+
+/** Whether only blanks follow `from` up to a newline or `stop` (a `\` continuation). */
+function continuesLine(text: string, from: number, stop: number): boolean {
+  let j = from;
+  while (j < stop && (text.charAt(j) === " " || text.charAt(j) === "\t")) j++;
+  return j === stop || text.charAt(j) === "\n";
 }
 
 /**
- * For each row of a hunk (by line), whether a key-less row there counts as
- * shell: the nearest block-scalar opener above it (a `key: |` or `key: >` row
- * at a shallower indent, among the hunk's new-side rows) is `run` or `script`.
- * With no opener visible (the hunk starts mid-block) it counts, fail closed.
+ * A target a command names: its text, and the option that names it (null when
+ * positional). `unread` marks a value the scan cannot judge, so it fails closed:
+ * `"unclosed"` for a PowerShell value that never closes, `"unlisted"` for the
+ * attached value of an option the command's table does not list.
  */
-function keylessShellRows(rows: Row[]): Map<number, boolean> {
-  const out = new Map<number, boolean>();
-  const openers: { indent: number; shell: boolean }[] = [];
+interface Target {
+  text: string;
+  option: string | null;
+  unread?: "unclosed" | "unlisted";
+}
+
+/** A PowerShell value that opens a group (`@{`, `@(` or `(`) written across words. */
+const POWERSHELL_GROUP_OPEN = /^(?:@[({]|\()/;
+
+/**
+ * The index of the word that closes a PowerShell value, or -1 if unclosed.
+ * Only delimiters recorded outside quotes and escapes by commandWords count;
+ * decoded literal braces and parentheses are data, never group boundaries.
+ */
+function closingWord(delimiters: string[], at: number): number {
+  const stack: string[] = [];
+  for (let k = at; k < delimiters.length; k++) {
+    for (const ch of delimiters[k]!) {
+      if (ch === "(") stack.push(")");
+      else if (ch === "{") stack.push("}");
+      else if (stack.pop() !== ch) return -1;
+    }
+    if (stack.length === 0) return k;
+  }
+  return -1;
+}
+
+/**
+ * The targets among a command's words, by the options that name them. A word is
+ * positional unless it is an option; a bare `--` makes every later word positional.
+ * The values of other options are skipped, so a value is not read as a target. A
+ * PowerShell value that opens `@{`, `@(` or `(` is skipped through the word that
+ * closes it, and fails closed when it never closes. An option the table does not
+ * list (an abbreviation `wget` or PowerShell accepts, say) with an attached
+ * `=value` or `:value` fails closed, as its value may name a target.
+ */
+function targetsOf(
+  words: string[],
+  delimiters: string[],
+  opts: TargetOptions,
+): Target[] {
+  const out: Target[] = [];
+  let bare = false;
+  for (let i = 0; i < words.length; i++) {
+    const word = words[i]!;
+    if (bare) {
+      out.push({ text: word, option: null });
+    } else if (word === "--") {
+      bare = true;
+    } else if (word.length < 2 || !word.startsWith("-")) {
+      out.push({ text: word, option: null });
+    } else if (opts.powershell || word.startsWith("--")) {
+      const cut = word.indexOf(opts.powershell ? ":" : "=");
+      const raw = cut < 0 ? word : word.slice(0, cut);
+      const name = opts.powershell ? raw.toLowerCase() : raw;
+      const attached = cut < 0 ? null : word.slice(cut + 1);
+      if (opts.target.has(name)) {
+        const value = attached ?? words[++i];
+        if (value !== undefined) out.push({ text: value, option: name });
+      } else if (opts.value.has(name)) {
+        if (attached === null) i++;
+        const value = attached ?? words[i];
+        if (
+          opts.powershell && value !== undefined &&
+          POWERSHELL_GROUP_OPEN.test(value)
+        ) {
+          const close = closingWord(delimiters, i);
+          if (close < 0) {
+            out.push({ text: value, option: name, unread: "unclosed" });
+            return out;
+          }
+          i = close;
+        }
+      } else if (attached !== null) {
+        out.push({ text: attached, option: name, unread: "unlisted" });
+      }
+    } else {
+      // A GNU short cluster (`-abc`): its first letter that takes a value.
+      for (let k = 1; k < word.length; k++) {
+        const flag = `-${word.charAt(k)}`;
+        const isTarget = opts.target.has(flag);
+        if (!isTarget && !opts.value.has(flag)) continue;
+        const attached = word.slice(k + 1);
+        const value = attached !== "" ? attached : words[++i];
+        if (isTarget && value !== undefined) {
+          out.push({ text: value, option: flag });
+        }
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether a target is a readable http(s) URL on an allowed host (its first URL is read). */
+function readableTarget(target: string): boolean {
+  if (!URL_SCHEME_START.test(target)) return false;
+  const first = hostsIn(target)[0];
+  return first !== undefined && first.http && first.host !== null &&
+    allowedHost(first.host);
+}
+
+/**
+ * The reason a network command's own targets fail, or null when each one is a
+ * readable http(s) URL on an allowed host. `words` are the words after the
+ * command word, so each command is judged by its own targets, whatever URLs the
+ * row also names (Issue #5964).
+ */
+function networkTargetProblem(
+  name: string,
+  words: string[],
+  delimiters: string[],
+): string | null {
+  const targets = targetsOf(
+    words,
+    delimiters,
+    TARGET_OPTIONS.get(name) ?? NO_TARGET_OPTIONS,
+  );
+  if (targets.length === 0) {
+    return `\`${name}\` names no target the scan can read`;
+  }
+  for (const target of targets) {
+    const shown = inlineSafe(redactSecrets(target.text), 80);
+    if (target.unread === "unclosed") {
+      return `the \`${target.option}\` value of \`${name}\` never closes, so the words after it cannot be read`;
+    }
+    if (target.unread === "unlisted") {
+      return `the option \`${target.option}\` of \`${name}\` is not one the scan reads, so its value \`${shown}\` is not checked`;
+    }
+    if (readableTarget(target.text)) continue;
+    return target.option === null
+      ? `the target \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`
+      : `the \`${target.option}\` value \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`;
+  }
+  return null;
+}
+
+/** How many times its own length a row's per-command target reads may read in total. */
+const TARGET_READ_BUDGET = 4;
+
+/**
+ * The first problem among the targets of the network commands in `shell`, or
+ * null. Every command start (`(`, a backtick, `$(`) begins a new read that can run
+ * to the end of the row, so the reads share one budget, a fixed multiple of the
+ * row's length; the total work stays linear (CODING-STANDARDS: a gate's matcher
+ * stays cheap on hostile input). A row that exhausts it fails closed.
+ */
+function networkTargetsProblem(
+  shell: string,
+  commands: ShellCommand[],
+): string | null {
+  let budget = TARGET_READ_BUDGET * shell.length + 1;
+  for (const c of commands) {
+    if (!NETWORK_COMMANDS.has(c.name) || HOST_ONLY_COMMANDS.has(c.name)) {
+      continue;
+    }
+    const read = commandWords(
+      shell,
+      c.end,
+      c.end + budget,
+      TARGET_OPTIONS.get(c.name)?.powershell ?? false,
+    );
+    if (read === null) {
+      return `\`${c.name}\` starts more nested commands on this row than the scan reads`;
+    }
+    budget -= read.end - c.end;
+    const problem = networkTargetProblem(c.name, read.words, read.delimiters);
+    if (problem !== null) return problem;
+  }
+  return null;
+}
+
+/**
+ * Who owns the block scalar a row sits in: the nearest visible opener above it.
+ * `"shell"`: a `run:` or `script:` opener, so the row is a line of that block.
+ * `"other"`: another key's block (`body: |`, an `env:` variable). `"unseen"`:
+ * no opener is visible (the hunk starts mid-block).
+ */
+type BlockOwner = "shell" | "other" | "unseen";
+
+/**
+ * The shell text of a logical row: the value of its `run:` or `script:` key, or
+ * the row itself for a line of a block. A `run:` or `script:` row is always
+ * read by its value, whatever the owner, so its command word is the real
+ * command (a heredoc line writing a workflow, `run: gh secret set …`). Issue
+ * #5965: every other line of a `run` or `script` block (`owner` is `"shell"`)
+ * is shell, key-shaped or not (an object-literal property, a heredoc label).
+ * Otherwise a keyed row is not shell, and a key-less row is shell unless
+ * `owner` is `"other"`. Null for a comment or any row that is not shell.
+ */
+function shellBodyOf(
+  text: string,
+  owner: BlockOwner = "unseen",
+): string | null {
+  if (text.trimStart().startsWith("#")) return null;
+  const prefix = (YAML_PREFIX.exec(text) as RegExpExecArray)[0].length;
+  const body = text.slice(prefix);
+  const key = YAML_KEY.exec(body);
+  if (key && (key[1] === "run" || key[1] === "script")) {
+    return body.slice(key[0].length);
+  }
+  if (owner === "shell") return body;
+  return key || owner === "other" ? null : body;
+}
+
+/**
+ * For each row of a hunk (by line), the owner of the nearest block-scalar
+ * opener above it (a `key: |` or `key: >` row whose key column is shallower
+ * than the row's indent, among the hunk's new-side rows). An opener's indent is
+ * its key column, so a `- run: |` sibling key such as `env:` ends the block. A
+ * row under a `run` or `script` opener is a line of that block: it is `"shell"`
+ * and never a new opener, even if it looks like `key: |`. With no opener
+ * visible the owner is `"unseen"`.
+ */
+function blockOwners(rows: Row[]): Map<number, BlockOwner> {
+  const out = new Map<number, BlockOwner>();
+  const openers: { indent: number; owner: BlockOwner }[] = [];
   for (const row of rows) {
     if (row.text.trim() === "") continue;
     const indent = indentOf(row.text);
@@ -590,18 +1464,19 @@ function keylessShellRows(rows: Row[]): Map<number, boolean> {
     ) {
       openers.pop();
     }
-    out.set(row.line, openers[openers.length - 1]?.shell ?? true);
-    const body = row.text.slice(
-      (YAML_PREFIX.exec(row.text) as RegExpExecArray)[0].length,
-    );
+    const top = openers[openers.length - 1];
+    out.set(row.line, top?.owner ?? "unseen");
+    if (top?.owner === "shell") continue;
+    const prefix = (YAML_PREFIX.exec(row.text) as RegExpExecArray)[0].length;
+    const body = row.text.slice(prefix);
     const key = YAML_KEY.exec(body);
     if (
       key &&
       BLOCK_SCALAR.test(body.slice(key[0].length).split(" #")[0]!.trim())
     ) {
       openers.push({
-        indent,
-        shell: key[1] === "run" || key[1] === "script",
+        indent: prefix,
+        owner: key[1] === "run" || key[1] === "script" ? "shell" : "other",
       });
     }
   }
@@ -609,26 +1484,31 @@ function keylessShellRows(rows: Row[]): Map<number, boolean> {
 }
 
 /** Whether a line runs a network command (not a `uses:`/`with:` value). */
-function networkCommandOn(text: string, keylessIsShell = true): boolean {
-  const body = shellBodyOf(text, keylessIsShell);
+function networkCommandOn(text: string, owner: BlockOwner = "unseen"): boolean {
+  const body = shellBodyOf(text, owner);
   return body !== null &&
     shellCommandsIn(body).some((c) => NETWORK_COMMANDS.has(c.name));
 }
 
 /**
  * Whether a line is code: not a comment (`#` or `//` start) and not a metadata
- * value (`name:`, `uses:` and the like).
+ * value (`name:`, `uses:` and the like). A line of a `run` or `script` block
+ * (`owner` is `"shell"`) is never a metadata value, whatever its key.
  */
-function isCodeRow(text: string): boolean {
+function isCodeRow(text: string, owner: BlockOwner = "unseen"): boolean {
   const trimmed = text.trimStart();
   if (trimmed.startsWith("#") || trimmed.startsWith("//")) return false;
+  if (owner === "shell") return true;
   const key = YAML_KEY.exec(text.replace(YAML_PREFIX, ""));
   return !(key && METADATA_KEYS.has(key[1] as string));
 }
 
 /** Whether a line calls an interpreter's network API (code only). */
-function interpreterNetworkOn(text: string): boolean {
-  return isCodeRow(text) && INTERPRETER_NETWORK.test(text);
+function interpreterNetworkOn(
+  text: string,
+  owner: BlockOwner = "unseen",
+): boolean {
+  return isCodeRow(text, owner) && INTERPRETER_NETWORK.test(text);
 }
 
 /**
@@ -680,9 +1560,9 @@ function apiSecretWrite(canon: string[]): boolean {
  */
 function secretScopeWriteOn(
   text: string,
-  keylessIsShell = true,
+  owner: BlockOwner = "unseen",
 ): string | null {
-  const body = shellBodyOf(text, keylessIsShell);
+  const body = shellBodyOf(text, owner);
   if (body === null) return null;
   for (const { name, args } of shellCommandsIn(body)) {
     if (name !== "gh") continue;
@@ -721,11 +1601,22 @@ function secretScopeWriteOn(
   return null;
 }
 
+/**
+ * Whether a URL found by the `URL_SCHEME` token walk names a repository or
+ * organisation secrets path. The walk reads any scheme except `file://`; a
+ * `gh api` endpoint (`apiSecretWrite`) is read by its path under any scheme,
+ * as before the walk was widened.
+ */
+function walkedSecretsUrl(url: string): boolean {
+  if (url.slice(0, url.indexOf("://")).toLowerCase() === "file") return false;
+  return urlSecretsPath(url, false);
+}
+
 /** Whether a word names a repository or organisation secrets URL. */
 function namesSecretsUrl(word: string): boolean {
   const starts = Array.from(word.matchAll(URL_SCHEME), (m) => m.index!);
   return starts.some((start, i) =>
-    urlSecretsPath(word.slice(start, starts[i + 1] ?? word.length), false)
+    walkedSecretsUrl(word.slice(start, starts[i + 1] ?? word.length))
   );
 }
 
@@ -792,9 +1683,9 @@ function wgetMethod(args: readonly string[]): string {
  */
 function shellSecretRequest(
   text: string,
-  keylessIsShell: boolean,
+  owner: BlockOwner,
 ): "read" | "write" | null {
-  const body = shellBodyOf(text, keylessIsShell);
+  const body = shellBodyOf(text, owner);
   if (body === null) return null;
   let named = false;
   for (const { name, args } of shellCommandsIn(body)) {
@@ -831,10 +1722,10 @@ function shellSecretRequest(
  */
 function restSecretWriteOn(
   text: string,
-  keylessIsShell = true,
+  owner: BlockOwner = "unseen",
 ): string | null {
-  if (!isCodeRow(text)) return null;
-  const shell = shellSecretRequest(text, keylessIsShell);
+  if (!isCodeRow(text, owner)) return null;
+  const shell = shellSecretRequest(text, owner);
   if (shell === "read") return null;
   if (shell === "write") {
     return "a direct REST call to the repository or organisation secrets endpoint";
@@ -851,7 +1742,7 @@ function restSecretWriteOn(
     for (let i = 0; i < starts.length; i++) {
       // Each candidate runs to the next scheme, so the walk stays linear.
       const url = token.slice(starts[i]!, starts[i + 1] ?? token.length);
-      if (urlSecretsPath(url, false)) {
+      if (walkedSecretsUrl(url)) {
         return "a direct REST call to the repository or organisation secrets endpoint";
       }
     }
@@ -864,8 +1755,8 @@ function restSecretWriteOn(
  * as `secretScopeWriteOn`/`restSecretWriteOn` read it). Its text can carry the
  * secret's literal value, which no signature redacts, so no finding quotes it.
  */
-function setsSecretOn(text: string, keylessIsShell: boolean): boolean {
-  const body = shellBodyOf(text, keylessIsShell);
+function setsSecretOn(text: string, owner: BlockOwner): boolean {
+  const body = shellBodyOf(text, owner);
   if (body !== null) {
     for (const { name, args } of shellCommandsIn(body)) {
       if (name !== "gh") continue;
@@ -875,13 +1766,13 @@ function setsSecretOn(text: string, keylessIsShell: boolean): boolean {
       }
     }
   }
-  return secretScopeWriteOn(text, keylessIsShell) !== null ||
-    restSecretWriteOn(text, keylessIsShell) !== null;
+  return secretScopeWriteOn(text, owner) !== null ||
+    restSecretWriteOn(text, owner) !== null;
 }
 
 /** ` (`row`)` quoting an added row in a finding, or nothing on a secret-setting row. */
-function quoteRow(text: string, keylessIsShell: boolean): string {
-  return setsSecretOn(text, keylessIsShell) ? "" : ` (\`${snippet(text)}\`)`;
+function quoteRow(text: string, owner: BlockOwner): string {
+  return setsSecretOn(text, owner) ? "" : ` (\`${snippet(text)}\`)`;
 }
 
 /**
@@ -958,27 +1849,47 @@ function flowMapOf(value: string, bare = false): FlowPair[] | null {
   return pairs;
 }
 
+/** The first branch a filter names that is not the default branch, if any. */
+const otherBranch = (names: string[], defaultBranch: string | null) =>
+  names.find((b) => b !== defaultBranch);
+
+/**
+ * Why a branch a filter names is not the default branch, for a finding: it
+ * names the default, or says the default branch could not be read (`null`).
+ */
+function notDefaultBranch(
+  branch: string,
+  defaultBranch: string | null,
+): string {
+  const named = `names \`${inlineSafe(branch, 60)}\``;
+  return defaultBranch === null
+    ? `${named}, and the repository's default branch could not be read`
+    : `${named}, which is not the default branch \`${
+      inlineSafe(defaultBranch, 60)
+    }\``;
+}
+
 /**
  * The reason a one-row `push: { … }` mapping is not a default-branch push, or
  * null. `branches-ignore` fires. A `branches` filter fires when it names a
- * branch other than `main` or `master`, and is silent otherwise. With no
- * `branches` filter, a `tags` filter is silent and neither filter fires.
+ * branch other than the default branch (`defaultBranch`, an exact match; with
+ * no default branch read, every named branch fires), and is silent otherwise.
+ * With no `branches` filter, a `tags` filter is silent and neither filter fires.
  */
-function flowPushReason(pairs: FlowPair[]): string | null {
+function flowPushReason(
+  pairs: FlowPair[],
+  defaultBranch: string | null,
+): string | null {
   const pair = (key: string) => pairs.find((p) => p.key === key);
   if (pair("branches-ignore") !== undefined) {
     return "`branches-ignore` runs on every branch except the listed ones";
   }
   const branches = pair("branches");
   if (branches !== undefined) {
-    const named = inlineValues(branches.value).find((b) =>
-      !DEFAULT_BRANCHES.has(b)
-    );
+    const named = otherBranch(inlineValues(branches.value), defaultBranch);
     return named === undefined
       ? null
-      : `a \`branches\` filter names \`${
-        inlineSafe(named, 60)
-      }\`, which is not \`main\` or \`master\``;
+      : `a \`branches\` filter ${notDefaultBranch(named, defaultBranch)}`;
   }
   return pair("tags") === undefined ? NO_FILTER : null;
 }
@@ -1033,15 +1944,17 @@ function removedKeyedRows(hunks: OldRow[][]): Set<string> {
 }
 
 /**
- * Deployment triggers on a branch other than `main` or `master` (see the
- * module doc). One linear walk over a hunk's new-side rows through
- * `keyWalker`. Only added rows that are not moved (same key path and text as a
- * removed row) are reported.
+ * Deployment triggers on a branch other than the default branch (see the
+ * module doc). `defaultBranch` is the repository's default branch name, or null
+ * when none was read, when every named branch is reported. One linear walk over
+ * a hunk's new-side rows through `keyWalker`. Only added rows that are not moved
+ * (same key path and text as a removed row) are reported.
  */
 function deployTriggersIn(
   rows: Row[],
   moved: (row: Row, path: readonly string[]) => boolean,
   add: (line: number, problem: string, fix: string) => void,
+  defaultBranch: string | null,
 ) {
   const walker = keyWalker();
   const keys = walker.keys;
@@ -1095,13 +2008,11 @@ function deployTriggersIn(
     // key-less rows that are not list items.
     const flowRow = r.key === null && !r.item;
     if (inTrigger && nearest === "branches" && (isEntry || flowRow)) {
-      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      const named = otherBranch(inlineValues(r.rest), defaultBranch);
       if (named !== undefined) {
         report(
           row,
-          `a \`branches\` filter names \`${
-            inlineSafe(named, 60)
-          }\`, which is not \`main\` or \`master\``,
+          `a \`branches\` filter ${notDefaultBranch(named, defaultBranch)}`,
         );
       }
     }
@@ -1119,7 +2030,9 @@ function deployTriggersIn(
       const push = flowMapOf(r.rest, true)?.find((p) => p.key === "push");
       if (push !== undefined) {
         const inner = flowMapOf(push.value);
-        const why = inner === null ? NO_FILTER : flowPushReason(inner);
+        const why = inner === null
+          ? NO_FILTER
+          : flowPushReason(inner, defaultBranch);
         if (why !== null) report(row, why);
       }
     }
@@ -1130,13 +2043,13 @@ function deployTriggersIn(
       (n === 0 ||
         (n === 1 && (nearest === "branches" || nearest === "branches-ignore")))
     ) {
-      const named = inlineValues(r.rest).find((b) => !DEFAULT_BRANCHES.has(b));
+      const named = otherBranch(inlineValues(r.rest), defaultBranch);
       if (named !== undefined) {
         report(
           row,
-          `a list item names \`${
-            inlineSafe(named, 60)
-          }\`, which is not \`main\` or \`master\`, and the list's parent key is outside the diff context, so a push branch cannot be ruled out`,
+          `a list item ${
+            notDefaultBranch(named, defaultBranch)
+          }, and the list's parent key is outside the diff context, so a push branch cannot be ruled out`,
         );
       }
     }
@@ -1158,7 +2071,7 @@ function deployTriggersIn(
       if (pairs === null) {
         pending = { row, indent: r.indent, children: null, filtered: false };
       } else {
-        const why = flowPushReason(pairs);
+        const why = flowPushReason(pairs, defaultBranch);
         if (why !== null) report(row, why);
       }
     }
@@ -1304,11 +2217,89 @@ function uploadFindings(
   }
 }
 
+/** A blank, `#` or `//` row: the open-call walk neither reads it nor resets it. */
+const isSkippedRow = (text: string) => {
+  const trimmed = text.trim();
+  return trimmed === "" || trimmed.startsWith("#") || trimmed.startsWith("//");
+};
+
+/**
+ * The `)` characters of the hunk's first contiguous run of code rows that close
+ * nothing opened above them in that run, so each is taken to close a call
+ * opened above the hunk. This mirrors the forward walk's per-row rules
+ * (`insideCallAt`): on each row a `)` closes the row's own innermost `(` first,
+ * then a call carried from an earlier row of the run; a non-call `(` still open
+ * at a row's end is not carried. A skipped row is passed over; a row that is not
+ * shell code ends the run. One pass over the run.
+ */
+function unmatchedCloseInFirstRun(
+  rows: Row[],
+  owners: Map<number, BlockOwner>,
+): number {
+  // Call parentheses carried from earlier rows of the run.
+  let carried = 0;
+  let unmatched = 0;
+  for (const row of rows) {
+    if (isSkippedRow(row.text)) continue;
+    if (shellBodyOf(row.text, owners.get(row.line) ?? "unseen") === null) {
+      break;
+    }
+    // This row's own open parentheses: true for a call.
+    const open: boolean[] = [];
+    for (let i = 0; i < row.text.length; i++) {
+      const ch = row.text.charAt(i);
+      if (ch === "(") {
+        open.push(i > 0 && CALL_NAME_CHAR.test(row.text.charAt(i - 1)));
+      } else if (ch === ")") {
+        if (open.length > 0) open.pop();
+        else if (carried > 0) carried--;
+        else unmatched++;
+      }
+    }
+    for (const isCall of open) if (isCall) carried++;
+  }
+  return unmatched;
+}
+
+/**
+ * For each code row of a hunk (by line), the call parentheses still open where
+ * the row starts, carried from the code rows above it. A blank or comment row
+ * (`#` or `//`) leaves the count as it is; a row that is not shell code
+ * (`shellBodyOf` is null, such as a `name:` value outside a run or script
+ * block) resets it to 0. Each row's count is read over its own text, as
+ * `hostLiteralsIn` reads it.
+ *
+ * The hunk may start inside a call opened above it, so the walk starts with the
+ * `unmatchedCloseInFirstRun` calls open: literals before those closes count
+ * (fail closed). A shell `case` pattern at the start of a hunk (`  *.md) echo
+ * md ;;`) is read the same way, so the rows before it count as inside a call;
+ * that is accepted fail-closed behaviour. One pass over the first run, then one
+ * over the rows, so the scan stays linear.
+ */
+function openCallsAtRowStarts(
+  rows: Row[],
+  owners: Map<number, BlockOwner>,
+): Map<number, number> {
+  const out = new Map<number, number>();
+  let open = unmatchedCloseInFirstRun(rows, owners);
+  for (const row of rows) {
+    if (isSkippedRow(row.text)) continue;
+    if (shellBodyOf(row.text, owners.get(row.line) ?? "unseen") === null) {
+      open = 0;
+      continue;
+    }
+    out.set(row.line, open);
+    open = insideCallAt(row.text, open).openAtEnd;
+  }
+  return out;
+}
+
 function scanWorkflowHunk(
   file: string,
   hunks: Hunk[],
   oldHunks: OldRow[][],
   add: (line: number, problem: string, fix: string) => void,
+  defaultBranch: string | null,
 ) {
   const removed = removedTexts(oldHunks);
   const all = hunks.flatMap(newSideRows);
@@ -1322,7 +2313,8 @@ function scanWorkflowHunk(
       all.some((r) => ENVIRONMENT_KEY.test(r.text.trim())));
   for (const hunk of hunks) {
     const rows = newSideRows(hunk);
-    const keylessShell = keylessShellRows(rows);
+    const owners = blockOwners(rows);
+    const openCalls = openCallsAtRowStarts(rows, owners);
     const added = rows.filter((r) => r.added);
     for (const row of added) {
       if (moved(row)) continue;
@@ -1331,7 +2323,7 @@ function scanWorkflowHunk(
         add(
           row.line,
           `Secret read added to a workflow: ${read}${
-            quoteRow(row.text, keylessShell.get(row.line) ?? true)
+            quoteRow(row.text, owners.get(row.line) ?? "unseen")
           }. This is ${RULE_REF}.`,
           "Remove the secret read; use the job's own `GITHUB_TOKEN`, or ask the owner to approve the new secret out of band.",
         );
@@ -1340,35 +2332,64 @@ function scanWorkflowHunk(
     const logical = logicalRows(added, moved);
     for (const row of logical) {
       if (!row.fresh) continue;
-      const hosts = hostsIn(row.text);
-      // A URL counts only on shell or script code, and not on a row whose
-      // every command is `echo` or `printf` (it prints the URL, it calls none).
-      const keyless = keylessShell.get(row.line) ?? true;
-      const shell = shellBodyOf(row.text, keyless);
-      const named = hosts.length > 0 && isCodeRow(row.text) &&
-        shell !== null &&
-        shellCommandsIn(shell).some((c) => !ECHO_COMMANDS.has(c.name));
-      if (
-        !named && !networkCommandOn(row.text, keyless) &&
-        !interpreterNetworkOn(row.text)
-      ) continue;
-      const bad = hosts.length === 0
+      const urlHosts = hostsIn(row.text);
+      // A quoted literal only adds a finding: it never clears the URL hosts'
+      // verdict, and a literal that is not a package host names itself.
+      const literalBad = hostLiteralsIn(row.text, openCalls.get(row.line) ?? 0)
+        .find((h) => !allowedHost(h.host));
+      // A host counts only on shell or script code, and not on a row whose
+      // every command is `echo` or `printf` (it prints the host, it calls none).
+      // A row that names no command at all (a bare `HOST="x"`) is code.
+      const owner = owners.get(row.line) ?? "unseen";
+      const shell = shellBodyOf(row.text, owner);
+      const commands = shell === null ? [] : shellCommandsIn(shell);
+      const codeShell = isCodeRow(row.text, owner) && shell !== null &&
+        !(commands.length > 0 &&
+          commands.every((c) => ECHO_COMMANDS.has(c.name)));
+      const named = urlHosts.length > 0 && codeShell;
+      const networkCall = networkCommandOn(row.text, owner) ||
+        interpreterNetworkOn(row.text, owner);
+      const judged = named || networkCall;
+      if (!judged && !(literalBad !== undefined && codeShell)) continue;
+      const hosts = urlHosts.map((u) => u.host);
+      const disallowed = hosts.find((h): h is string =>
+        h !== null && !allowedHost(h)
+      );
+      // A host read from a non-http scheme only adds a finding, as a quoted
+      // literal does: a network call with no http(s) URL keeps the verdict
+      // "no literal host could be read" even when its other URLs are allowed.
+      // Each network command is also judged by its own targets (Issue #5964).
+      const urlBad = hosts.length === 0
         ? "no literal host could be read"
-        : hosts.some((h) => h === null)
+        : hosts.includes(null)
         ? "a host could not be read"
-        : hosts.find((h) => !allowedHost(h as string)) !== undefined
-        ? `the host \`${
-          inlineSafe(
-            hosts.find((h) => !allowedHost(h as string)) as string,
-            80,
-          )
-        }\` is not a package host`
+        : disallowed !== undefined
+        ? `the host \`${inlineSafe(disallowed, 80)}\` is not a package host`
+        : networkCall && !urlHosts.some((u) => u.http)
+        ? "no literal host could be read"
+        : null;
+      const targetBad = shell === null || urlBad !== null
+        ? null
+        : networkTargetsProblem(shell, commands);
+      const hostOnly = commands.find((c) => HOST_ONLY_COMMANDS.has(c.name));
+      const bad = hostOnly !== undefined
+        ? `\`${hostOnly.name}\` names a host the scan cannot read`
+        : literalBad !== undefined
+        ? literalBad.assigned
+          ? `the quoted value \`${
+            inlineSafe(literalBad.host, 80)
+          }\` assigned to a variable reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
+          : `the quoted call argument \`${
+            inlineSafe(literalBad.host, 80)
+          }\` reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
+        : judged
+        ? urlBad ?? targetBad
         : null;
       if (bad !== null) {
         add(
           row.line,
           `Outbound network call to a non-package host added to a workflow: ${bad}${
-            quoteRow(row.text, keyless)
+            quoteRow(row.text, owner)
           }. This is ${RULE_REF}.`,
           "Remove the network call, or fetch only from a package registry host in the egress allowlist.",
         );
@@ -1377,8 +2398,8 @@ function scanWorkflowHunk(
     for (const row of logical) {
       if (!row.fresh) continue;
       const why =
-        secretScopeWriteOn(row.text, keylessShell.get(row.line) ?? true) ??
-          restSecretWriteOn(row.text, keylessShell.get(row.line) ?? true);
+        secretScopeWriteOn(row.text, owners.get(row.line) ?? "unseen") ??
+          restSecretWriteOn(row.text, owners.get(row.line) ?? "unseen");
       if (why !== null) {
         add(
           row.line,
@@ -1389,7 +2410,7 @@ function scanWorkflowHunk(
         );
       }
     }
-    if (deployment) deployTriggersIn(rows, movedAt, add);
+    if (deployment) deployTriggersIn(rows, movedAt, add, defaultBranch);
     uploadFindings(rows, before, add);
   }
   const envAdded = all.some((r) =>
@@ -1404,8 +2425,16 @@ function scanWorkflowHunk(
   }
 }
 
-/** Scan a unified diff for secret exposure in workflows and new test start-up code. */
-export function scanSecretExposure(diff: string): SecretExposureScan {
+/**
+ * Scan a unified diff for secret exposure in workflows and new test start-up
+ * code. `defaultBranch` is the repository's default branch name, or null when
+ * GitHub returned none; the deployment-trigger rule compares each pushed branch
+ * with it exactly, and with null every named branch is reported (fail closed).
+ */
+export function scanSecretExposure(
+  diff: string,
+  defaultBranch: string | null,
+): SecretExposureScan {
   const hunks = parseHunks(diff);
   const collected: SecretExposureFinding[] = [];
   const seen = new Set<string>();
@@ -1435,7 +2464,13 @@ export function scanSecretExposure(diff: string): SecretExposureScan {
       continue;
     }
     if (WORKFLOW_PATH.test(file)) {
-      scanWorkflowHunk(file, fileHunks, oldSide.get(file) ?? [], add);
+      scanWorkflowHunk(
+        file,
+        fileHunks,
+        oldSide.get(file) ?? [],
+        add,
+        defaultBranch,
+      );
     }
     if (fileHunks[0]!.isNew && isTestStartupFile(file)) {
       const rows = fileHunks.flatMap((h) => h.lines.filter((l) => l.added));

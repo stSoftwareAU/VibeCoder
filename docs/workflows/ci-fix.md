@@ -442,6 +442,14 @@ On timeout (exit code 124 or 137), the worker posts a PR comment with the last
   skipped list is kept; a job that ran and failed on a draft still goes to the
   fixer. The skip reason is `draft-by-design-ci`.
 
+- **Draft-state runs on any PR:** On any PR, ready or draft, a red `gate` (or
+  a check whose `needs:` were all skipped) is judged by its own workflow run:
+  when that run skipped every job it depends on, it is a draft-state run whose
+  re-run replays the draft event, so the scan drops it and never re-runs it.
+  The skip reason is `draft-state-run-ci`. A failure in a run whose jobs ran
+  still goes to the fixer (Issue #5966). The run's jobs are read page by page
+  until `total_count`; an incomplete read keeps the failure.
+
 - **No CI failures found:** Skip; no side effects.
 - **Spelling failure detected:** Excluded — handled at priority 1.5 by the
   spelling fix workflow. The test is the failing _step_, not the job name (Issue

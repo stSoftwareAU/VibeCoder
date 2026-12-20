@@ -93,6 +93,10 @@ const normaliseRuntimeInvocation = (
     (names.get(arg) ?? arg)
       .replaceAll(invocation.tmpDir, "<host>")
       .replace(
+        /\/run-credentials\/[A-Za-z0-9_.-]+\//g,
+        "/run-credentials/<container-name>/",
+      )
+      .replace(
         /^VIBE_HOST_DISK_AVAIL_BYTES=\d+$/,
         "VIBE_HOST_DISK_AVAIL_BYTES=<bytes>",
       )

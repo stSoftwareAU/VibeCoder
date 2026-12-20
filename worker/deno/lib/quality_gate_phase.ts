@@ -195,23 +195,39 @@ export function sudoCarriedEnv(
  * Like the cargo target and the proxy it is carried in argv, as it is
  * non-secret.
  *
- * Returns `{}` when the root is not an absolute path that
+ * The root entry is omitted when the root is not an absolute path that
  * {@link CARRIED_ENV_VALUE} accepts, so {@link carryEnvThroughSudo} never
- * throws on an odd path. A checkout whose path holds a space gets no entry,
- * and its build script then fails as it did before this change.
+ * throws on an odd path. A checkout whose path holds a space gets no root
+ * entry, and its build script then fails as it did before this change.
+ * Without `extra` that leaves `{}`.
+ *
+ * `extra` entries follow the root entry, indexed in order (Issue #5994). The
+ * cargo git mirrors (cargo_git_dependency_mirror.ts) pass theirs this way.
  *
  * @param cwd - The directory the command runs in, the checkout or a project
  *   directory beneath it.
- * @returns The three git config entries, or `{}`.
+ * @param extra - Further [key, value] git config entries to append.
+ * @returns The git config entries, or `{}` when there are none.
  */
-export function gitSafeDirectoryEnv(cwd: string): Record<string, string> {
+export function gitSafeDirectoryEnv(
+  cwd: string,
+  extra: readonly (readonly [string, string])[] = [],
+): Record<string, string> {
   const root = gitWorktreeRoot(cwd);
-  if (!root.startsWith("/") || !CARRIED_ENV_VALUE.test(root)) return {};
-  return {
-    GIT_CONFIG_COUNT: "1",
-    GIT_CONFIG_KEY_0: "safe.directory",
-    GIT_CONFIG_VALUE_0: root,
+  const entries: (readonly [string, string])[] = [];
+  if (root.startsWith("/") && CARRIED_ENV_VALUE.test(root)) {
+    entries.push(["safe.directory", root]);
+  }
+  entries.push(...extra);
+  if (entries.length === 0) return {};
+  const env: Record<string, string> = {
+    GIT_CONFIG_COUNT: String(entries.length),
   };
+  entries.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${index}`] = key;
+    env[`GIT_CONFIG_VALUE_${index}`] = value;
+  });
+  return env;
 }
 
 /**

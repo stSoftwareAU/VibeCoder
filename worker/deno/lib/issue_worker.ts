@@ -49,8 +49,8 @@ import {
 import { isGraftContextEnabled } from "./graft_context_config.ts";
 import { deleteResumeState } from "./resume_state_store.ts";
 import {
-  ADMIN_REPAIR_BLOCKER_RECHECK_DAYS,
   adminRepairBlockerComment,
+  adminRepairBlockerIsCurrent,
   isAdminOnlyRepoSettingsIssue,
   parseAdminRepairBlocker,
   type RecordedAdminRepairBlocker,
@@ -595,12 +595,7 @@ async function workOnIssueCore(
               // becoming available on the plan, an org ruleset removed) is
               // rechecked with one write at most weekly: an old or undated
               // record is not passed.
-              const postedAt = Date.parse(comment.createdAt ?? "");
-              if (
-                Number.isNaN(postedAt) ||
-                Date.now() - postedAt >
-                  ADMIN_REPAIR_BLOCKER_RECHECK_DAYS * 86_400_000
-              ) {
+              if (!adminRepairBlockerIsCurrent(comment.createdAt, Date.now())) {
                 continue;
               }
               const recorded = parseAdminRepairBlocker(comment.body);

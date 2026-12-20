@@ -407,6 +407,14 @@ Deno.test("probeInstallationToken treats a fetch that throws as unknown, with th
   });
 });
 
+Deno.test("probeInstallationToken keeps the cause of a failed request intact when the token is empty (Issue #5879)", async () => {
+  const fake: FetchFn = () => Promise.reject(new Error("connection reset"));
+  assertEquals(await probeInstallationToken("", fake), {
+    kind: "unknown",
+    cause: "the check request failed: connection reset",
+  });
+});
+
 /**
  * A GitHub stand-in for the probe. It answers 200 only to a GET of the
  * installation-repositories URL carrying `Bearer <accepted>`, 401 to any other
@@ -462,6 +470,7 @@ Deno.test("provisionAgentGhCredential replaces a token the probe finds revoked, 
         },
         makeDir: () => Promise.resolve(credDir),
         deps: {
+          checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
           clock,
           probe: (token: string): Promise<TokenProbeResult> =>
             Promise.resolve(token === "ghs_test_1" ? REVOKED : VALID),
@@ -537,6 +546,7 @@ Deno.test("provisionAgentGhCredential with no probe injected uses the production
         },
         makeDir: () => Promise.resolve(credDir),
         deps: {
+          checkDefaultBranch: () => Promise.resolve({ kind: "protected" }),
           mintWrite: productionRunTokenMinter({
             appId: APP_ID,
             installationId: INSTALLATION_ID,

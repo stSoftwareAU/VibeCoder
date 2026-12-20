@@ -42,6 +42,7 @@ import {
   type JobNeedsMap,
 } from "./workflow_job_needs.ts";
 import type { Logger } from "../types.ts";
+import type { RunJob } from "./draft_ci_by_design.ts";
 import { parseCheckSuiteId } from "./github_actions_log_fetcher.ts";
 
 /** Red conclusions the CI-fix scan reads, beyond the historical `failure` only. */
@@ -83,6 +84,60 @@ async function lookupActionsJob(
       ? parsed.run_id as number
       : null;
     return { runId, steps: parsed.steps };
+  } catch {
+    return null;
+  }
+}
+
+/** Jobs per page, and the most pages read: a run past the cap is unreadable. */
+const RUN_JOBS_PER_PAGE = 100;
+const RUN_JOBS_MAX_PAGES = 10;
+
+/**
+ * The latest-attempt jobs of the workflow run behind a check id, or null when
+ * the run cannot be read in full (Issue #5966). Every page is read until the
+ * run's `total_count` is reached; malformed, short or oversized output is not
+ * "no jobs" and is not a partial list, so a failure is never judged on part
+ * of a run.
+ */
+export async function readRunJobsOfCheck(
+  repo: string,
+  checkId: number,
+  ghCommandFn: (args: string[]) => Promise<string>,
+): Promise<RunJob[] | null> {
+  try {
+    const job = await lookupActionsJob(repo, checkId, ghCommandFn);
+    if (job?.runId == null) return null;
+    const jobs: RunJob[] = [];
+    let total = Infinity;
+    for (
+      let page = 1;
+      page <= RUN_JOBS_MAX_PAGES && jobs.length < total;
+      page++
+    ) {
+      const raw = await ghCommandFn([
+        "api",
+        `repos/${repo}/actions/runs/${job.runId}/jobs?filter=latest&per_page=${RUN_JOBS_PER_PAGE}&page=${page}`,
+      ]);
+      const parsed = JSON.parse(raw) as {
+        jobs?: unknown;
+        total_count?: unknown;
+      };
+      if (!Array.isArray(parsed.jobs)) return null;
+      if (!Number.isSafeInteger(parsed.total_count)) return null;
+      total = parsed.total_count as number;
+      if (parsed.jobs.length === 0) break;
+      for (const entry of parsed.jobs as Record<string, unknown>[]) {
+        if (typeof entry?.name !== "string") continue;
+        jobs.push({
+          name: entry.name,
+          conclusion: typeof entry.conclusion === "string"
+            ? entry.conclusion
+            : null,
+        });
+      }
+    }
+    return jobs.length === total ? jobs : null;
   } catch {
     return null;
   }

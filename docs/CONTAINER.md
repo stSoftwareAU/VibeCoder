@@ -26,6 +26,19 @@ suite — the unit suite runs on the same commit in the sharded
 non-required `integration tests` job (PR #1170). The second-engine (Podman) build is an acceptance criterion of the
 scheduled sweep rather than of every pull request.
 
+The same change detection also runs a `container-arm64` job on GitHub's hosted
+`ubuntu-24.04-arm` runner (Issue #6016). It builds the image for arm64 and
+fails unless the image's `node --version` and `npm --version` match the `node`
+and `npm` pins in [`container/tools.json`](../container/tools.json). It also
+installs the Gemini CLI provider with its own fragment (checksum-verified) in a
+throwaway container from the built image, on the image's Node and with no
+credentials in the environment, and fails unless `gemini --version` contains the
+`gemini` pin. The amd64 `container` job remains the one that runs the full set
+of image checks.
+The `arm64-ci-build` supply-chain rule keeps that job honest: it shares the
+`container` job's image-gate rules and accepts only a fixed shape for the build
+and check steps (see [`SUPPLY-CHAIN-GATE.md`](SUPPLY-CHAIN-GATE.md)).
+
 **Container is the only mode** (Issue #4). The former host-native
 opt-in and the macOS `seatbelt` profile were
 removed by Issue #4 — containment is mandatory. A configuration that still
@@ -93,25 +106,26 @@ calls it. Its row says so, and it is deliberately absent from
 | `shellcheck`                                        | `shellcheck`                              | Every repo with a committed shell gate (`quality/shellcheck.sh`)                                |
 | `actionlint`                                        | `actionlint`                              | NEAT-AI-scorer                                                                                  |
 | `gitleaks` 8.30.1                                   | `gitleaks`                                | GRQ-AutoTrader and NEAT-AI-Explore, whose CI enforces a secret scan on every PR; this repo's own `quality.sh` gate (gitleaks stage, Issue #5121) |
-| `pwsh` 7.6.8 (PowerShell 7, tarball in `/opt/microsoft/powershell/7`) | `pwsh`                  | This repo's `.ps1` launcher suites — the gate runs the `run.ps1` ones and fails loud without it  |
+| `pwsh` 7.6.11 (PowerShell 7, tarball in `/opt/microsoft/powershell/7`) | `pwsh`                  | This repo's `.ps1` launcher suites — the gate runs the `run.ps1` ones and fails loud without it  |
 | `bats-core` 1.14.0                                  | `bats`                                    | NEAT-AI-core and NEAT-AI-scorer, whose gates run `bats tests/scripts` — skipped without it       |
 | `codespell` 2.4.3 (wheel in a `/opt/codespell` venv) | `codespell`                              | NEAT-AI-core's spelling check, and NEAT-AI-scorer's `scripts/spell-check.sh`, which exits 1 without it |
-| `pyyaml` 6.0.3 (wheel in the system interpreter's `purelib`) | *module* `yaml` — no command | NEAT-AI-core's workflow-assertion BATS suites, which parse workflow YAML with `python3 -c "import yaml"` |
-| `codegraph` 1.6.2 (bundle in `/opt/codegraph`, symlinked onto the PATH) | `codegraph` | The CodeGraph repo-context trial (Issue #2145) — the worker's own runs, not a monitored repository's gate |
-| `rtk` 1.0.1 (bare binary  in `/usr/local/bin`)      | `rtk`                                     | The RTK trial (Issue #2328) — the worker's own runs, not a monitored repository's gate           |
+| `uv` 0.13.14 (`uv` and `uvx` unpacked from the release wheel into `/usr/local/bin`) | `uv`, `uvx` | The Deno migration (phase 0): the Python runner for scripts moved off Deno and bash; no monitored repository's gate invokes it yet |
+| `pyyaml` 6.0.5 (wheel in the system interpreter's `purelib`) | *module* `yaml` — no command | NEAT-AI-core's workflow-assertion BATS suites, which parse workflow YAML with `python3 -c "import yaml"` |
+| `codegraph` 1.6.7 (bundle in `/opt/codegraph`, symlinked onto the PATH) | `codegraph` | The CodeGraph repo-context trial (Issue #2145) — the worker's own runs, not a monitored repository's gate |
+| `rtk` 1.4.0 (bare binary  in `/usr/local/bin`)      | `rtk`                                     | The RTK trial (Issue #2328) — the worker's own runs, not a monitored repository's gate           |
 | `floci` 2.3.0 (native binary from the digest-pinned `floci/floci` image) | `floci`                | This repo's worker **runtime** for the worker's own runs (Issue #3367): the LocalStack drop-in on port 4566, not started by the entrypoint. The pre-push gate's Floci check (Issue #3727) still runs `infra/cloudformation/test-floci.sh`, which starts it on demand, in a repository that tracks that script. VibeCoder's own CloudFormation test moved to the AWS Emulator (Issue #5110) and its `floci.yml` CI job (Issue #3369) was removed |
 | `tokeneconomizer` 0.1.0 (Apache-2.0, commit `264e7a7f32f0112a06aa83a97b9c2c4681563968`, `plugin/` and `tokeneconomizer/` under `/opt/tokeneconomizer`) | `tokeneconomizer` | The TokenEconomizer trial (Issue #4955, parent #4953) — the worker's own runs, not a monitored repository's gate; off by default: a host that sets `token_economizer.enabled` makes the worker load the plugin into its implementation, PR-feedback and CI-fix Claude runs; the image itself does not run it |
 | `aws-cli` 2.40.3 (official AWS CLI v2 zip, installed under `/usr/local/aws-cli`) | `aws` | The pinned client the AWS Emulator smoke test and the `aws-emulator-run` helper use (Issue #5109); not a monitored repository's gate. Its checksums were computed on GitHub-hosted runners because the worker container's egress proxy refuses `awscli.amazonaws.com` |
 | `aws-emulator` 1.0.385-1 (official prebuilt Debian package, extracted to `/opt/aws-emulator`) | `aws-emulator` | The AWS Emulator for isolated test runs (Issue #5109), run through the `aws-emulator-run` helper rather than started by hand or by the entrypoint; this repo's user of it is `infra/cloudformation/test-aws-emulator.sh` (Issue #5110); Floci stays installed alongside it during migration. See [AWS Emulator and `aws-emulator-run`](CONTAINER-IMAGE.md#aws-emulator-and-aws-emulator-run) |
 | `node` (LTS) + `markdownlint-cli2`                  | `node`, `npm`, `markdownlint-cli2`        | This repo's `check-markdownlint` stage, configured by `.markdownlint-cli2.jsonc`                |
-| `cspell` 10.4.0 (npm tarball, checksum-verified)    | `cspell`                                  | The pre-push gate's spelling stage for a repository that tracks a cspell config and whose CI runs cspell, e.g. GRQ's `docs/cspell.json` (Issue #3689) |
+| `cspell` 10.7.0 (npm tarball, checksum-verified)    | `cspell`                                  | The pre-push gate's spelling stage for a repository that tracks a cspell config and whose CI runs cspell, e.g. GRQ's `docs/cspell.json` (Issue #3689) |
 | `semgrep` 1.182.1 (wheel in a `/opt/semgrep` venv)  | `semgrep`                                 | This repo's `semgrep` gate stage — without it that stage `SKIP`ped on every fleet run           |
 | `graft` 0.25.0 (npm tarball, then seven native modules compiled in the image) | `graft`                 | This repo's worker **runtime**, not a gate: Graft builds the tree-sitter code graph the repo-context injection reads |
 
 `cargo-mutants` is no longer installed: the automatic mutation check it backed was retired from the completion and review-fix workflows (Issue #5095).
 
 `rust`, `cargo-deny`, `shellcheck`, `actionlint`, `gitleaks`, `pwsh`,
-`bats-core`, `codespell`, `pyyaml`, `codegraph`, `rtk`, `floci`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
+`bats-core`, `codespell`, `uv`, `pyyaml`, `codegraph`, `rtk`, `floci`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
 `container/install-toolchains.sh` with the ids the Containerfile names
 (Issue #1594). Each fragment reads its own version and per-architecture
 SHA-256 out of `container/tools.json` with `jq`, so the Containerfile carries
@@ -165,9 +179,11 @@ Ten consequences worth knowing:
   `worker/deno/lib/integration_test_manifest.ts`), and
   `worker/deno/tests/pwsh_suites_in_the_gate_test.ts` fails the gate on a host
   without PowerShell rather than letting them report "ignored". The `setup.ps1`
-  suites stay integration tests, enforced by
-  `.github/workflows/validate-scripts.yml`, which fails loud without
-  PowerShell. The image sets `POWERSHELL_UPDATECHECK=Off` and
+  suites stay integration tests. In CI, the `validate (tests N/4)` shards and
+  the `run-mode` legs (which run the `run.ps1` suites) and the
+  `integration-tests` job in `.github/workflows/validate-scripts.yml` all
+  install the same pinned PowerShell through `container/toolchains/pwsh.sh`
+  (Issue #6017). The image sets `POWERSHELL_UPDATECHECK=Off` and
   `POWERSHELL_TELEMETRY_OPTOUT=1`: no update nag and no telemetry round trip
   from an unattended container, the same reasoning as
   `SEMGREP_ENABLE_VERSION_CHECK`. No apt step either — the runtime libraries
@@ -2615,11 +2631,15 @@ Quorum.
 `provider.env` is the only file `setup.sh` writes, but it is not necessarily
 the only file in the sub-directory: a host with several Claude subscriptions
 may hold hand-written `claude/provider-2.env`, `provider-3.env` … files as
-well ([Several Claude tokens](SETUP.md#several-claude-tokens)). The mount is
-the sub-directory, so every file in it is readable inside the container, while
-exactly one of them is exported into the run's environment — the worker picks
-the passing token with the largest remaining weekly share at start, gated on
-the five-hour window, and logs which one it chose.
+well ([Several Claude tokens](SETUP.md#several-claude-tokens)). The launch-plan
+command selects one token at launch with the Claude credential pool's start-up
+selector (it probes each token's budget at `api.anthropic.com` and ranks them,
+gated on the five-hour window; the previous run's spent pool label, handed over by the
+host restart backoff outside every container mount, is recorded as spent first,
+so a failed probe does not re-select it; the label is accepted only as a
+credential file stem with its reset capped at seven days from when the host accepted it, a fixed expiry no later read extends), and mounts only that token file (a staged
+copy, Issue #5973) beside the sub-directory's non-token files, so exactly that
+one is readable inside the container and exported into the run's environment.
 
 Codex was the first addition made purely through the seam. Two
 Codex facts shape its descriptor, and both are handled in the Codex-owned

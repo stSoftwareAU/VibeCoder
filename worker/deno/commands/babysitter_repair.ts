@@ -28,6 +28,7 @@
 import type { Command, CommandResult, Result, WorkerConfig } from "../types.ts";
 import {
   type BabysitterProviderChoice,
+  BabysitterRelaunchForCredential,
   chooseBabysitterProvider,
 } from "../lib/babysitter_provider_choice.ts";
 import {
@@ -329,6 +330,14 @@ async function repairResponse(
       log: deps.log,
     });
   } catch (error) {
+    // Issue #5973: another host subscription has budget; the next launch's
+    // plan selects it, so park rather than fail or buy overflow.
+    if (error instanceof BabysitterRelaunchForCredential) {
+      return fail(
+        `provider choice deferred: ${error.message}`,
+        BABYSITTER_QUOTA_PARK_EXIT_CODE,
+      );
+    }
     return fail(`provider choice failed: ${errorMessage(error)}`);
   }
   deps.log(

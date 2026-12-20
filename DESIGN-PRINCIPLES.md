@@ -41,6 +41,9 @@ to complete that issue; nothing more from a person is needed or wanted.
   pre-existing defect) is the exception and goes to a new `idle-task` issue
   (Issue #5896). "You ask for a
   hamburger, you don't get two buns and a follow-up ticket for the patty."
+  Finishing in the PR never requires a human verification that cannot happen
+  before merge; post-release evidence follows the rule under
+  [Fully unattended operation and self-healing](#fully-unattended-operation-and-self-healing).
 - **"Too large" is a planning defect, not an exit.** An approved issue,
   especially one grill-me or planning wrote, that cannot be completed is a bug
   in the Vibe Coder (owner, 24 October 2026). Planning and grill-me therefore
@@ -75,6 +78,10 @@ to complete that issue; nothing more from a person is needed or wanted.
   queued until it is done. An issue stuck in that loop is a Vibe Coder defect
   to fix, not an issue to give up on.
 
+### Code and its post-release verification are separate issues
+
+A coding issue must have a merge or closure criterion the Vibe Coder can meet alone: the implementation, automated verification, normal review and CI, and deployable code. Any actual-account, owner or operator, production-read, real-client or other post-release check of that code is a separate linked evidence issue (Issue #5971). It carries `Requires deployment of #N` for the code issue, waits for the deployed code, holds no code change, and sits outside every milestone, because a milestone holding verification that waits on its own rollup could never close. The code issue never depends on its own evidence issue. A failed check is recorded on the evidence issue with its limitations, and a narrowly scoped code issue carries the fix, after which the evidence is taken again. Security, approval and enablement gates are not verification: disabled-by-default wiring merges with synthetic tests, and enablement stays separately gated. Genuine pre-merge security, approval and CI gates still apply. The worker splits a mixed acceptance list at intake, byte-preserving and invertible, and never moves a criterion that is a precondition or concerns approval, authorisation, sign-off, enablement, going live or live trading. The content-approval gate accepts that exact split (and only that) as the approved content, so the worker's own edit does not escalate to `needs-human`. When an existing evidence issue does not carry what the split needs, the worker changes nothing and asks the one unresolved choice on the issue, with no label and without repeating a question the fleet already posted, rather than failing the run or handing the issue to a person. An issue whose criteria are all post-release verification and that sits in a milestone is removed from the milestone at intake, and by the milestone completion scan when nobody claims it, body unchanged, so the milestone completes without it. A PR whose mixed acceptance was missed at intake is not held for the release: it records the post-release check as an `external:` criterion and merges, and a later claim's intake moves that criterion to the evidence issue when it recognises it as post-release verification. The operator rules are in [projects and dependencies](docs/workflows/projects-and-dependencies.md#-verification-issues-split-from-coding-issues).
+
 ### Fully unattended operation and self-healing
 
 **VibeCoder must run fully automatically on unattended machines and self-heal
@@ -103,6 +110,40 @@ of the design.
   recovery, fail closed for the affected action, record the precise blocker
   and arrange an automatic recheck and resumption; do not require an operator
   to babysit it or report the attempt as successful.
+- **The holiday test.** The owner's goal (16 December 2026, Issue #5972) is to
+  return from a holiday to every approved coding task that can be completed
+  safely and securely merged through normal tests, review and CI, with eligible
+  successors started automatically, not a heap of half-finished PRs or requests
+  to unstick the fleet. A genuine external or authority blocker (missing
+  human-owned access, an explicit approval, a policy decision, a protected
+  action) must park only the affected action, must be surfaced with the
+  concrete action needed rather than re-requested on every retry, and must
+  never stop unrelated work.
+  Recovery must never forge an approval, impersonate a human, widen a
+  credential or weaken a gate, and a run that completes through a bypass must
+  count as failed.
+  `worker/deno/tests/unattended_holiday_completion_5972_test.ts` checks part of
+  this through simulated holiday scenarios: self-heal recovery, the dependency
+  gate, admin-only parking, run-credential refusal and retry, the retried run's
+  agent child environment, redaction of a refused run's failure reason, a
+  missing container runtime, label-adder trust, the stalled-restart re-queue
+  label decision and the restart comment's wording, and a relaunch that mounts
+  only the newly selected Claude pool token while ending one launch leaves a
+  concurrent launch's credentials (Issue #5973).
+- **Coding completion is not post-release evidence.** An issue's coding
+  completion is the merged, reviewed, green change. Evidence that exists
+  only after a release (a production reading, a deployment observation) is a
+  separate post-release check, not part of "finish in the PR". After release
+  the worker must prefer an existing authorised read-only or disposable
+  check. When the evidence is not available yet it must be recorded as
+  unknown and rechecked on the relevant release or data event, without
+  holding the code PR and without repeated requests to a person. A step only
+  a person can take stays an owner step (see "Too large is a planning
+  defect"), never a reason to hold a coding PR. Splitting mixed coding and
+  post-release tasks at intake is delivered (Issue #5971, see the principle
+  on verification issues). When every unmet criterion of a merged increment
+  is blocked on another issue or external, its blocked criteria are recorded
+  as `Depends on` lines on the same issue (Issue #5892).
 - **Validation must also be unattended.** Use automated checks in authorised,
   disposable environments. Record unavailable coverage as not checked. Do
   not prescribe a human-supervised escape test or treat closing that proposal
@@ -3304,7 +3345,9 @@ A blocked run is now **deferred**:
   block is ignored only while every line inside it matches
   `Depends on [owner/repo]#N` or (Issue #2873) `Deferred until
   YYYY-MM-DDTHH:MM:SSZ` — the line the time-gated deferral below writes — so
-  nothing else can be smuggled past the gate,
+  nothing else can be smuggled past the gate (the one other exemption, Issue
+  #5971, accepts only the exact undone evidence split of the approved body and
+  hides no text),
   and a compromised agent running as the worker's own login gains nothing;
 - the claim is released with the outcome `deferred: depends on owner/repo#N`
   (`deferred: requires deployment of #N` when the run declared a deployment

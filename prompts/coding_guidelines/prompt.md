@@ -1040,6 +1040,8 @@ where the label already exists before the add and assert it is not removed
 later. `CODING-STANDARDS.md` → **Automation and Shared GitHub State** holds the
 full rule.
 
+**Sign what you post.** End every issue or PR comment or review you post through `gh` with `<!-- vibe-agent-authored -->` on its own last line, outside any code block, whatever account you post under. A comment whose closing lines (outside any code block) carry that marker (or the fleet reviewer's line or a Claude Code footer) is agent output, never an owner ruling, so its "do not merge this partial head" never holds a correct increment; the fleet reviewer's own hold for the owner's answer is unaffected (Issue #5892). `CODING-STANDARDS.md` → **Automation and Shared GitHub State** holds the full rule.
+
 <!-- guidelines-layer: code -->
 
 ## Internal `stSoftwareAU/*` dependency fixes — fix the root cause cross-repo

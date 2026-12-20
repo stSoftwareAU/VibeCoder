@@ -491,6 +491,16 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "5.35s beside parallel workers in the pre-push gate).",
     ],
     [
+      "tests/agent_run_credential_5879_test.ts",
+      "Issue #5879: its `settle()` helper (tests/support/agent_run_credential_fixtures.ts) " +
+      "allows a fixed 2,000 event-loop yields while the credential's real file writes " +
+      "and RSA JWT signing take wall time, so under the parallel pass `one uninterrupted " +
+      "credential rotates the token pair across two expirations, same repository and role` " +
+      "ran out of yields beside parallel workers (`condition never reached: both files and memory hold ghs_test_5 " +
+      "and ghs_test_6`) in ./quality.sh on 15 December 2026, while it passes alone. Keep " +
+      "every assertion in the serial pass.",
+    ],
+    [
       "tests/agent_run_credential_transport_5879_test.ts",
       "Issue #5879: a long-running bash agent drives real git over a child " +
       "`git http-backend` server and the gh shim across token rotations; each " +

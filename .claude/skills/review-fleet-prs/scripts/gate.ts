@@ -1593,7 +1593,10 @@ export async function pass(
     );
     const capabilityJudgement = judgeCapabilityFixtures(diffLoad.diff);
     const dummyTestScan = scanDummyTests(diffLoad.diff);
-    const secretExposureScan = scanSecretExposure(diffLoad.diff);
+    const secretExposureScan = scanSecretExposure(
+      diffLoad.diff,
+      pr.repository.defaultBranchRef?.name ?? null,
+    );
     if (capabilityReview.retry) {
       skipped["capability-unreadable"] =
         (skipped["capability-unreadable"] ?? 0) + 1;

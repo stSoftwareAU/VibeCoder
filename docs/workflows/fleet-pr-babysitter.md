@@ -56,6 +56,13 @@ such as an unrelated marker-less PR or an already-current description, do not
 block dismissal. GitHub CI then runs the repository's quality and regression
 checks on the updated branch.
 
+A failed check from a draft-state run (a run that skipped every job it
+depends on, such as the leftover `gate` failure from before the PR was ready)
+is not counted as failed CI (Issue #5966). The babysitter reads the same
+`needs:` topology from the host's clone as the CI-fix scan, so both lanes decide
+alike; without a clone only a `gate` whose run skipped every other job is
+dropped.
+
 When a repository keeps a per-PR summary that CI checks, the repair
 prompt names the PR's own `docs/archive/pr-summaries/pr-summary-<N>.md`
 from its `issue-<N>` head branch and tells the agent to rewrite it so every
@@ -701,6 +708,11 @@ instruction and the babysitter logs that the repair runs without RTK.
   chooser then refuses overflow with `refusing paid DeepSeek overflow: no
   subscription credential is loaded`, and the repair fails as a host capability
   fault instead of spending money.
+- The repair container holds only the Claude pool token its launch plan
+  selected (Issue #5973). When routing pauses but the staged
+  `claude/pool-state.json` shows another host pool token with budget, the
+  chooser defers instead of buying overflow. `babysitter-repair` exits with the
+  quota park status (43), and the next launch's plan selects that token.
 - Only when routing pauses because no subscription has budget does the repair
   use DeepSeek as paid overflow. The chooser logs
   `[quota] babysitter paid overflow

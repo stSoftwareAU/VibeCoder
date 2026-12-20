@@ -36,6 +36,7 @@ import { atomicWrite } from "../lib/file_utils.ts";
 import { fingerprintWorkerReviewPolicy } from "../lib/pr_completion_report.ts";
 import { fnv1a64Hex } from "../lib/auto_fix_attempt_tracker.ts";
 import {
+  isReviewDecision,
   PERSISTENT_FINDING_REVIEWS,
   persistentEarlierFindings,
   reviewRepairFindings,
@@ -50,6 +51,9 @@ import { journalBabysitterAttempt } from "../lib/babysitter_attempt_audit.ts";
 import { type EnvLookup, processEnvLookup } from "../lib/env_lookup.ts";
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { runGhCommand } from "../lib/github.ts";
+import { isSkippedRunFailure } from "../lib/draft_ci_by_design.ts";
+import type { JobNeedsMap } from "../lib/workflow_job_needs.ts";
+import { readJobNeedsFromClone } from "../lib/pr_maintenance.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
 import {
   assessRepairDelta,
@@ -195,7 +199,13 @@ interface Pr {
   mergeStateStatus: string;
   reviewDecision: string | null;
   statusCheckRollup:
-    | { state?: string; status?: string; conclusion?: string }[]
+    | {
+      state?: string;
+      status?: string;
+      conclusion?: string;
+      name?: string;
+      detailsUrl?: string;
+    }[]
     | null;
   labels?: { name: string }[];
   /** Non-null once auto-merge is armed on the PR. */
@@ -621,6 +631,7 @@ export interface Review {
   state: string;
   user: { login: string };
   body?: string | null;
+  commit_id?: string | null;
 }
 
 /** Legacy create-only attempt filename, read only while migrating to v2 state. */
@@ -818,8 +829,10 @@ export const PERSISTENT_FINDING_HOLD_MARKER =
  * has been carried forward in PERSISTENT_FINDING_REVIEWS reviews, label the PR
  * needs-human (which `reason()` already skips), say why once, and stop.
  *
- * A person who removes the label gets one more repair round on that head; the
- * hold returns only if a later review still carries the finding.
+ * Only a review decision submitted for the current head can hold. After a push
+ * the hold waits for that head's re-review, so a person's release carries over
+ * to the new head until a review of it still carries the finding. Removing the
+ * label on a head the hold already covers gets one more repair round there.
  *
  * Returns true when the PR is held.
  */
@@ -840,8 +853,19 @@ export async function holdPersistentFindings(
   if (!Array.isArray(reviews) || !reviews.every(Array.isArray)) {
     throw new Error("Invalid review response");
   }
-  const stuck = persistentEarlierFindings(reviews.flat() as Review[]);
+  const all = reviews.flat() as Review[];
+  const stuck = persistentEarlierFindings(all);
   if (stuck.length === 0) return false;
+  const latest = all.findLast((review) => isReviewDecision(review.state));
+  if (!latest || typeof latest !== "object" || !("commit_id" in latest)) {
+    throw new Error(
+      `Invalid review response: review ${latest?.id} has no commit_id`,
+    );
+  }
+  if (latest.commit_id !== head) {
+    console.log(`${repo}#${prNumber}: hold waits for a review of head ${head}`);
+    return false;
+  }
   const marker = `${PERSISTENT_FINDING_HOLD_MARKER} head=${head} -->`;
   const comments = JSON.parse(
     await gh([
@@ -1537,7 +1561,43 @@ export async function validateAndCommit(
       : `Fix PR #${number} quality issues`,
   ], dir);
 }
-export function reason(pr: Pr): string | null {
+/**
+ * True when the rollup has a real CI failure, ignoring skipped-run failures
+ * (Issue #5966). `jobNeeds` is the `needs:` topology the CI-fix scan reads from
+ * the same clone; `null` (no clone) keeps every failure except a `gate` whose
+ * run has other jobs that were all skipped.
+ */
+export function hasRealCiFailure(
+  rollup: NonNullable<Pr["statusCheckRollup"]>,
+  jobNeeds: JobNeedsMap | null = null,
+): boolean {
+  const runOf = (c: { detailsUrl?: string }): string | null =>
+    c.detailsUrl?.match(/\/actions\/runs\/(\d+)\/job\/\d+/)?.[1] ?? null;
+  const byRun = new Map<
+    string,
+    { name: string; conclusion: string | null }[]
+  >();
+  for (const c of rollup) {
+    const run = runOf(c);
+    if (run === null || typeof c.name !== "string") continue;
+    const jobs = byRun.get(run) ?? [];
+    jobs.push({ name: c.name, conclusion: c.conclusion ?? null });
+    byRun.set(run, jobs);
+  }
+  return rollup.some((c) => {
+    if (c.state === "FAILURE" || c.state === "ERROR") return true;
+    if (c.conclusion !== "FAILURE") return false;
+    const run = runOf(c);
+    if (run === null || typeof c.name !== "string") return true;
+    const siblings = byRun.get(run)!;
+    const others = siblings.filter((j) => j.name !== c.name);
+    return !isSkippedRunFailure(c.name, others, jobNeeds?.get(c.name) ?? null);
+  });
+}
+export function reason(
+  pr: Pr,
+  jobNeeds: JobNeedsMap | null = null,
+): string | null {
   if (
     pr.state !== "OPEN" || pr.isDraft || pr.isCrossRepository ||
     !Array.isArray(pr.statusCheckRollup) ||
@@ -1550,11 +1610,7 @@ export function reason(pr: Pr): string | null {
       ? "requested review changes"
       : "merge conflict";
   }
-  if (
-    pr.statusCheckRollup.some((c) =>
-      c.conclusion === "FAILURE" || c.state === "FAILURE" || c.state === "ERROR"
-    )
-  ) return "failed CI";
+  if (hasRealCiFailure(pr.statusCheckRollup, jobNeeds)) return "failed CI";
   if (pr.reviewDecision === "CHANGES_REQUESTED") {
     return "requested review changes";
   }
@@ -1708,6 +1764,8 @@ export type GhRunner = (args: string[]) => Promise<string>;
 
 /** Collaborators for the post-agent repair completion path. */
 export interface BabysitterRepairFinishDeps {
+  /** `needs:` topology for the failed-CI decision, as the CI-fix scan reads it (Issue #5966). */
+  jobNeeds?: JobNeedsMap | null;
   runCommand?: typeof run;
   readPr?: typeof readPr;
   validateAndCommit?: typeof validateAndCommit;
@@ -2147,7 +2205,8 @@ export async function finishBabysitterRepair(
     if (
       current.headRefOid !== pr.headRefOid ||
       current.headRefName !== pr.headRefName ||
-      current.baseRefName !== pr.baseRefName || !reason(current)
+      current.baseRefName !== pr.baseRefName ||
+      !reason(current, deps.jobNeeds ?? null)
     ) {
       throw new Error("PR changed during the fix; refusing to push");
     }
@@ -3037,6 +3096,8 @@ export interface FixDeps {
   classifyBaseFailure?: typeof classifyBaseRedFailures;
   escalate?: (request: EscalationRequest) => Promise<string>;
   stateDir?: string;
+  /** `needs:` topology for the failed-CI decision, as the CI-fix scan reads it (Issue #5966). */
+  jobNeeds?: JobNeedsMap | null;
   /**
    * Directory the base-refresh decision counters are persisted to. Only the
    * production entry point sets it (the babysitter's state directory); unset,
@@ -3402,7 +3463,7 @@ export async function fix(
   let exchange: string | undefined;
   try {
     const pr = await readPr(repo, initial.number, gh);
-    const currentReason = reason(pr);
+    const currentReason = reason(pr, deps.jobNeeds ?? null);
     if (pr.headRefOid !== initial.headRefOid || !currentReason) {
       if (pr.headRefOid !== initial.headRefOid && currentReason) {
         console.log(
@@ -3440,7 +3501,7 @@ export async function fix(
     // Hoisted so a repair may use historical failure evidence to prove a base
     // fix; a green current-base check alone is not sufficient.
     let baseDecision: BaseFailureDecision | undefined;
-    if (reason(pr) === "failed CI") {
+    if (reason(pr, deps.jobNeeds ?? null) === "failed CI") {
       const runs = JSON.parse(
         await exec("gh", [
           "api",
@@ -3496,7 +3557,7 @@ export async function fix(
         );
       }
     }
-    if (reason(pr) === "branch behind base") {
+    if (reason(pr, deps.jobNeeds ?? null) === "branch behind base") {
       renewal.stop();
       await releaseBranchUpdateLock({
         repo,
@@ -3949,6 +4010,7 @@ export async function fix(
       );
     }
     const finish = await finishBabysitterRepair(repo, pr, dir, login, reviews, {
+      jobNeeds: deps.jobNeeds,
       runCommand: exec,
       validateAndCommit: deps.commit,
       gh,
@@ -4413,9 +4475,15 @@ export async function pass(
           );
         }
       }
+      // The CI-fix scan's `needs:` evidence, read from the same clone.
+      const jobNeeds = await readJobNeedsFromClone(
+        config.workDir,
+        repo,
+        createLogger(),
+      );
       for (const pr of prs) {
         if (prFilter !== undefined && pr.number !== prFilter) continue;
-        const why = reason(pr);
+        const why = reason(pr, jobNeeds);
         const observed = await observeTrackedPr(
           stateDir,
           repo,
@@ -4493,7 +4561,7 @@ export async function pass(
                     undefined,
                     undefined,
                     resolveMaxAutoFixAttempts(config, repo),
-                    { baseRefreshCounterDir: babysitterStateDir() },
+                    { baseRefreshCounterDir: babysitterStateDir(), jobNeeds },
                   ),
               );
             },

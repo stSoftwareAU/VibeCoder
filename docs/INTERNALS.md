@@ -500,6 +500,17 @@ bash `worker/run_core.sh` conductor. It sequences:
    it. Both closers also leave the issue open, labels kept, when the merged
    body names it only as `Part of #N` and no closing keyword names it (Issue
    #5135, `namesIssueOnlyAsPartOf`); a closing keyword still wins. Both
+   closers also record each `blocked: owner/repo#N` reference as
+   `Depends on owner/repo#N` in the issue body's worker record block, but only
+   when every unmet criterion's reason starts `blocked:` or `external:` (Issue
+   #5892, `recordBlockedCriteriaDependencies`,
+   [blocked_criteria_dependencies.ts](../worker/deno/lib/blocked_criteria_dependencies.ts)).
+   The dependency gate then holds the issue until that dependency closes
+   instead of re-queuing it. When any unmet criterion is neither `blocked:`
+   nor `external:`, nothing is recorded and the issue stays queued for the next
+   run to finish. A `blocked:` reason with no readable issue reference is named
+   in their diagnostic output, and a failed write in `closeIssuesForMergedPrs`
+   holds the PR back for a retry next cycle. Both
    closers record the missing criteria in their diagnostic output;
    they neither apply `needs-human` nor post repeated hand-off comments.
    `ensureIssueClosedIfPrMerged` (the sweep and recovery path) logs a
@@ -550,10 +561,13 @@ flowchart TD
     R -->|No| F{"Merge landed on the<br/>default branch? (#4396)"}
     F -->|No| Z
     F -->|Yes| M{"PR's closure block marks<br/>a criterion partial or missing? (#3177)"}
-    M -->|Yes| H["Left open and queued<br/>to finish the missing criteria"]
+    M -->|Yes| U{"Every unmet criterion starts<br/>blocked: or external:? (#5892)"}
+    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it"]
+    U -->|No| Q["Left open and queued; nothing<br/>recorded, the next run finishes it"]
     M -->|No| G["Closed, naming the PR<br/>and the merge commit"]
     style G fill:#2d6a4f,stroke:#1b4332,color:#fff
     style H fill:#e9c46a,stroke:#b08900,color:#000
+    style Q fill:#e9c46a,stroke:#b08900,color:#000
 ```
 
 5. **Main loop** — invokes the `run-core` command
@@ -3034,6 +3048,12 @@ route is never taken on a guess.
    with no needs, no topology, or an unreadable skipped list is kept; a job that
    ran and failed on a draft still goes to the fixer. The skip reason is
    `draft-by-design-ci`.
+   On any PR, ready or draft, a red `gate` (or a check whose `needs:` were all
+   skipped) is judged by its own workflow run: when that run skipped every
+   job it depends on, it is a draft-state run whose re-run replays the draft
+   event, so the scan drops it and never re-runs it. The skip reason is
+   `draft-state-run-ci`. A failure in a run whose jobs ran still goes to the
+   fixer (Issue #5966).
 3. Filters for failed checks, **excluding** the ones the spelling route
    claims — a check is excluded only when its failing *step* is a spelling
    tool (see [Routing by failed step](#routing-by-failed-step-issue-1579)),
@@ -5381,6 +5401,25 @@ decided, and why, is recorded on the merge commit and reported with the outcome
 ([milestone_sync_conflict.ts](../worker/deno/lib/milestone_sync_conflict.ts));
 a resolution the worker made and verified is a report, never a `needs-human`
 issue. A clean merge is pushed without ceremony and raises nothing.
+
+The resolution gate's and the Issue #974 type check's cargo commands run with no
+GitHub credential, so cargo could not fetch a private git dependency that the
+lock pins at a revision the cache lacked (`could not read Username for
+'https://github.com'`), and every resolution was refused (Issue #5994). Before
+a cargo command, `runRepositoryCommand` calls
+[`prepareCargoGitMirrors`](../worker/deno/lib/cargo_git_dependency_mirror.ts).
+For each `git+https://github.com/<owner>/<repo>…#<rev>` source in a cargo
+project's `Cargo.lock` whose owner is the checkout's `origin` owner, the worker
+fetches any locked revision its mirror lacks, with its own git, into a bare
+mirror under `.git/vibe/cargo-git-mirrors/<owner>/`. The cargo command gets
+`GIT_CONFIG_*` entries that rewrite the dependency URL to the mirror
+(`url.file://<mirror>.insteadOf`) and trust it (`safe.directory`), plus
+`CARGO_NET_GIT_FETCH_WITH_CLI=true`. No token reaches the repository's code,
+and the mirror's refs are only revisions the worker fetched. A revision the
+worker cannot fetch gets no mirror entry, so cargo fails as before. When the
+command then exits non-zero, a note naming the URL, the revision and the first
+line of git's error (credentials redacted) is appended to its stderr. The
+worker fetches no git dependency of another owner.
 
 **A gate refusal that cannot change must conclude** (Issue #2388,
 [milestone_gate_wedge.ts](../worker/deno/lib/milestone_gate_wedge.ts)). The

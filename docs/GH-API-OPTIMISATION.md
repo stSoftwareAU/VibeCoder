@@ -219,7 +219,35 @@ author. And the prefetched `prs_<login>` entry now carries `isDraft`, which
 the auto-merge sweep reads to leave a draft alone (Issue #1800), except an
 orphaned fleet draft its self-heal readies (Issue #4952). The self-heal reads
 the PR and its issue live on each pass that meets a draft, and does not use
-this cache.
+this cache. A draft whose body opens with the draft-continuation marker costs
+one REST comments read per sweep pass
+(`gh api --paginate repos/<repo>/issues/<n>/comments`) to find a promotion
+record (its age comes from `createdAt`, added to the existing PR view, so
+no extra call). A draft with no record whose branch names an issue also
+costs the same single GraphQL read, now
+`gh issue view --json state,assignees,body`, on each pass, because the hold is
+reported only once the issue is known: a closed issue's hold is reported
+whatever its assignees, and an open issue's only once no fleet author holds the
+claim (it previously returned before the issue read). A read that fails, lacks
+`assignees` or lacks `state` is only logged. The issue `body` supplies its
+`Depends on` / `Blocked by` blockers. For an open, unclaimed record-less held
+draft (only that path), each declared blocker also costs one
+`gh issue view <N> --repo <repo> --json state` (GraphQL) read on each pass
+(`--repo` is the blocker's own repository, or this one for a bare `#N`); a
+closed issue or a branch naming no issue reads no blocker. Record writes are REST POST/PATCH, exempt
+from the GraphQL latch (Issue #5996). A draft whose record is due and whose issue is closed, or
+whose branch names no issue, costs no review read and no record write. A draft
+whose record is due (and whose issue is open and
+unclaimed) also costs one `gh pr view --json reviewDecision,labels` read
+(GraphQL) on each such pass. While the decision is `CHANGES_REQUESTED`, or the
+PR carries a `needs-human` label, the record is not updated, so that read
+repeats each pass until the review or label changes or the head moves. An
+unreadable read counts a failed attempt and moves `next-after`, so it is not
+repeated until the backoff has passed, and it stops after the attempt bound. Each
+such attempt costs one paginated REST comments read plus one REST PATCH or POST
+of the record comment (both REST, exempt from the GraphQL latch). When the
+record write fails, nothing moves, so the GraphQL read repeats on the next
+pass.
 
 The closed-PR listing (`fetchClosedPRsByUser`, `--state=closed …
 mergedAt,closedAt,body`) needed no new cache: it is already a *settled

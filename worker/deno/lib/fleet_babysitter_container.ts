@@ -58,6 +58,11 @@ import {
   CUSTOM_PROMPTS_TARGET_SUBDIR,
 } from "./custom_prompt_mounts.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import {
+  PROVIDER_CREDENTIAL_STAGE_SUFFIX,
+  providerCredentialStageRoot,
+  removeStagedProviderCredentials,
+} from "./provider_credential_stage.ts";
 import { startEgressSidecar, stopEgressSidecar } from "./egress_sidecar.ts";
 import { runGitCommand } from "./git_timeout.ts";
 import { assertSafeGitRef } from "./git_ref_args.ts";
@@ -554,8 +559,13 @@ export function buildBabysitterRunArgs(
         continue;
       }
       if (isCustomPromptDestination(destination)) continue;
-      if (mount && mount.source.includes("/credentials/")) {
-        // The enabled provider credential directories retain the launcher's
+      if (
+        mount &&
+        (mount.source.includes("/credentials/") ||
+          mount.source.includes(`/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/`))
+      ) {
+        // The enabled provider credential directories, or the per-run staged
+        // copy of the one selected token (Issue #5973), retain the launcher's
         // read-only contract. The `gh` store was removed above.
         body.push(arg, value);
         continue;
@@ -1382,13 +1392,22 @@ export async function preflightBabysitterContainer(
 ): Promise<void> {
   const env = deps.env ?? processEnv;
   const buildPlan = deps.buildPlan ?? defaultBuildPlan;
-  const plan = await buildPlan(input.baseDir, throwawayContainerName());
-  await checkRuntimeAndImage(plan, {
-    onPath: deps.onPath ??
-      ((runtime: string) => babysitterRuntimeOnPath(runtime, env)),
-    imageExists: deps.imageExists ?? babysitterImageExists,
-    baseEnv: baseEnvironment(env),
-  });
+  const containerName = throwawayContainerName();
+  const plan = await buildPlan(input.baseDir, containerName);
+  try {
+    await checkRuntimeAndImage(plan, {
+      onPath: deps.onPath ??
+        ((runtime: string) => babysitterRuntimeOnPath(runtime, env)),
+      imageExists: deps.imageExists ?? babysitterImageExists,
+      baseEnv: baseEnvironment(env),
+    });
+  } finally {
+    await discardStagedCredentials(
+      containerName,
+      env,
+      (message) => console.error(`[babysitter] ${redactSecrets(message)}`),
+    );
+  }
 }
 
 /**
@@ -1474,94 +1493,127 @@ export async function checkBabysitterContainerChromium(
   const timeoutMs = input.timeoutMs ?? BABYSITTER_CHROMIUM_CHECK_TIMEOUT_MS;
   const containerName = throwawayContainerName();
   const plan = await buildPlan(input.baseDir, containerName);
-  const baseEnv = baseEnvironment(env);
-  await checkRuntimeAndImage(plan, { onPath, imageExists, baseEnv });
-  // Before any egress starts: a refusal starts no proxy and no container. The
-  // check runs before every babysitter pass and costs the same launch
-  // footprint as a repair, so its dip is credited like a repair's.
-  const reservation = await hostDiskAdmission({ containerName, timeoutMs });
-
-  const apple = !plan.egressEnforced && plan.proxyName !== "";
-  let teardown: Teardown | undefined;
   try {
-    let args = buildBabysitterChromiumCheckArgs(plan, containerName);
-    if (apple) {
-      const helper = await startAppleEgress(plan, {
-        baseDir: input.baseDir,
-        timeoutMs,
-      });
-      teardown = helper.stop;
-      args = buildBabysitterChromiumCheckArgs(
-        { ...plan, runArgs: helper.runArgs },
-        containerName,
-      );
-    } else if (plan.egressEnforced) {
-      teardown = () => stopSidecar(plan);
-      await startSidecar(plan);
-    }
+    const baseEnv = baseEnvironment(env);
+    await checkRuntimeAndImage(plan, { onPath, imageExists, baseEnv });
+    // Before any egress starts: a refusal starts no proxy and no container. The
+    // check runs before every babysitter pass and costs the same launch
+    // footprint as a repair, so its dip is credited like a repair's.
+    const reservation = await hostDiskAdmission({ containerName, timeoutMs });
 
-    let result: BabysitterSpawnResult;
+    const apple = !plan.egressEnforced && plan.proxyName !== "";
+    let teardown: Teardown | undefined;
     try {
-      result = await spawn(plan.runtime, args, {
-        env: baseEnv,
-        timeoutMs,
-      });
-    } catch (error) {
-      throw new Error(
-        `cannot run headless Chromium in the worker container: ${
-          redactSecrets(String(error)).slice(0, CAUSE_CAP)
-        }`,
-      );
-    }
-    if (result.timedOut) {
-      let killCause = "";
-      try {
-        const killed = await spawn(plan.runtime, ["kill", containerName], {
-          env: baseEnv,
-          timeoutMs: INSPECT_TIMEOUT_MS,
+      let args = buildBabysitterChromiumCheckArgs(plan, containerName);
+      if (apple) {
+        const helper = await startAppleEgress(plan, {
+          baseDir: input.baseDir,
+          timeoutMs,
         });
-        if (!killed.success) {
-          const detail = redactSecrets(killed.stderr || killed.stdout || "")
-            .slice(0, CAUSE_CAP);
-          killCause = `; container cleanup exited with code ${killed.code}${
-            detail ? `: ${detail}` : ""
+        teardown = helper.stop;
+        args = buildBabysitterChromiumCheckArgs(
+          { ...plan, runArgs: helper.runArgs },
+          containerName,
+        );
+      } else if (plan.egressEnforced) {
+        teardown = () => stopSidecar(plan);
+        await startSidecar(plan);
+      }
+
+      let result: BabysitterSpawnResult;
+      try {
+        result = await spawn(plan.runtime, args, {
+          env: baseEnv,
+          timeoutMs,
+        });
+      } catch (error) {
+        throw new Error(
+          `cannot run headless Chromium in the worker container: ${
+            redactSecrets(String(error)).slice(0, CAUSE_CAP)
+          }`,
+        );
+      }
+      if (result.timedOut) {
+        let killCause = "";
+        try {
+          const killed = await spawn(plan.runtime, ["kill", containerName], {
+            env: baseEnv,
+            timeoutMs: INSPECT_TIMEOUT_MS,
+          });
+          if (!killed.success) {
+            const detail = redactSecrets(killed.stderr || killed.stdout || "")
+              .slice(0, CAUSE_CAP);
+            killCause = `; container cleanup exited with code ${killed.code}${
+              detail ? `: ${detail}` : ""
+            }`;
+          }
+        } catch (error) {
+          killCause = `; container cleanup failed: ${
+            redactSecrets(String(error)).slice(0, CAUSE_CAP)
           }`;
         }
-      } catch (error) {
-        killCause = `; container cleanup failed: ${
-          redactSecrets(String(error)).slice(0, CAUSE_CAP)
-        }`;
+        throw new Error(
+          `headless Chromium container timed out after ${
+            Math.round(timeoutMs / 1000)
+          } seconds${killCause}`,
+        );
       }
-      throw new Error(
-        `headless Chromium container timed out after ${
-          Math.round(timeoutMs / 1000)
-        } seconds${killCause}`,
-      );
-    }
-    // Keep the tail of the redacted output: Chromium prints D-Bus and other
-    // startup noise before the line that names the failure, so the head would
-    // drop the cause.
-    const stdout = redactSecrets(result.stdout ?? "").slice(-STDERR_CAP);
-    const stderr = redactSecrets(result.stderr).slice(-STDERR_CAP);
-    if (result.code !== 0) {
-      const detail = stderr || stdout;
-      throw new Error(
-        `headless Chromium container exited with code ${result.code}${
-          detail ? `: ${detail}` : ""
-        }`,
-      );
-    }
-    if (!(result.stdout ?? "").includes("<html")) {
-      throw new Error(
-        `headless Chromium produced no HTML${
-          stdout ? `: ${stdout}` : " (stdout was empty)"
-        }${stderr ? `; stderr: ${stderr}` : ""}`,
-      );
+      // Keep the tail of the redacted output: Chromium prints D-Bus and other
+      // startup noise before the line that names the failure, so the head would
+      // drop the cause.
+      const stdout = redactSecrets(result.stdout ?? "").slice(-STDERR_CAP);
+      const stderr = redactSecrets(result.stderr).slice(-STDERR_CAP);
+      if (result.code !== 0) {
+        const detail = stderr || stdout;
+        throw new Error(
+          `headless Chromium container exited with code ${result.code}${
+            detail ? `: ${detail}` : ""
+          }`,
+        );
+      }
+      if (!(result.stdout ?? "").includes("<html")) {
+        throw new Error(
+          `headless Chromium produced no HTML${
+            stdout ? `: ${stdout}` : " (stdout was empty)"
+          }${stderr ? `; stderr: ${stderr}` : ""}`,
+        );
+      }
+    } finally {
+      await runTeardown(teardown, log, "");
+      // After the proxy and container are gone, so the ledger never undercounts.
+      await releaseReservation(reservation, log, "");
     }
   } finally {
-    await runTeardown(teardown, log, "");
-    // After the proxy and container are gone, so the ledger never undercounts.
-    await releaseReservation(reservation, log, "");
+    await discardStagedCredentials(containerName, env, log);
+  }
+}
+
+/**
+ * Removes the staged copy of the selected provider token the host launch plan
+ * wrote for `containerName` (Issue #5973). A failure is logged, never thrown,
+ * so it cannot hide the run's own outcome.
+ */
+async function discardStagedCredentials(
+  containerName: string,
+  env: BabysitterEnvReader,
+  log: (message: string) => void,
+): Promise<void> {
+  try {
+    const home = env("HOME") ?? env("USERPROFILE");
+    if (home === undefined || home === "") return;
+    await removeStagedProviderCredentials(
+      providerCredentialStageRoot(home),
+      containerName,
+    );
+  } catch (error) {
+    report(
+      log,
+      redactSecrets(
+        `could not remove the staged provider credentials for ${containerName}: ${
+          error instanceof Error ? error.message : String(error)
+        } (Issue #5973)`,
+      ),
+    );
   }
 }
 
@@ -1779,10 +1831,13 @@ export async function runBabysitterRepairContainer(
 
   const containerName = throwawayContainerName();
   const plan = await buildPlan(input.baseDir, containerName);
-  const workspaceSnapshot = plan.mounts?.length
-    ? await createRepairWorkspaceSnapshot(input.baseDir, input.scratch, plan)
-    : undefined;
+  let workspaceSnapshot:
+    | Awaited<ReturnType<typeof createRepairWorkspaceSnapshot>>
+    | undefined;
   try {
+    workspaceSnapshot = plan.mounts?.length
+      ? await createRepairWorkspaceSnapshot(input.baseDir, input.scratch, plan)
+      : undefined;
     // Built and key-checked before any egress starts, so a bad plan never
     // starts a proxy.
     const planArgs = buildBabysitterRunArgs(plan, {
@@ -1851,5 +1906,6 @@ export async function runBabysitterRepairContainer(
     if (workspaceSnapshot) {
       await removeRepairWorkspaceSnapshot(workspaceSnapshot, log);
     }
+    await discardStagedCredentials(containerName, env, log);
   }
 }

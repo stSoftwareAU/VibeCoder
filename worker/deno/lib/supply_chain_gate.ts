@@ -35,6 +35,26 @@
  *                             `vulnerabilityAlerts`, a null or sub-24h age is
  *                             allowed only in a packageRules entry scoped to
  *                             first-party stSoftwareAU names (Issue #5120).
+ *   - `node-version-drift`    `.node-version` (what CI's setup-node installs)
+ *                             names the same release as the `node` toolchain
+ *                             in `container/tools.json` (Issue #6016).
+ *   - `node-release-age`      the `node` toolchain's pin has cleared the
+ *                             24-hour release-age window, or a recorded
+ *                             advisory names that exact version as its fix
+ *                             (SECURITY.md, Issue #5878); a pin below a
+ *                             well-formed advisory's fixed version on the same
+ *                             major is a finding. `publishedAt` must be a
+ *                             strict UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, and
+ *                             `advisories` is required: an array, empty when
+ *                             none applies. A missing or non-strict publish
+ *                             time, a missing `advisories` key or a malformed
+ *                             advisory is a finding (Issue #6016).
+ *   - `arm64-ci-build`        `.github/workflows/container-build.yml` builds
+ *                             the image on a GitHub-hosted arm64 runner and
+ *                             fails when its node, npm or Gemini CLI version
+ *                             differs from `container/tools.json`; Gemini is
+ *                             installed in that job with its provider fragment
+ *                             (Issue #6016).
  *   - `inventory-stale`       `docs/audits/dependency-inventory.md` matches
  *                             what {@link buildDependencyInventory} generates
  *                             from the tree, so the audit record is diffable
@@ -47,8 +67,16 @@
  */
 
 import { extractUsesValue } from "./action_pin_scanner.ts";
-import { isRegistryQualifiedImage } from "./container_manifest.ts";
+import {
+  findArm64BuildViolations,
+  isRegistryQualifiedImage,
+} from "./container_manifest.ts";
+import { compareSemver, parseSemver } from "./osv_advisory_scan.ts";
 import { findReleaseAgeProblems } from "./renovate_release_age.ts";
+import {
+  clearsMinimumAge,
+  DEFAULT_TOOL_QUARANTINE_HOURS,
+} from "./tool_release_age.ts";
 import {
   leadingVersion,
   trailingComment,
@@ -70,6 +98,9 @@ export type GateRule =
   | "renovate-automerge"
   | "renovate-release-age"
   | "renovate-parse"
+  | "node-version-drift"
+  | "node-release-age"
+  | "arm64-ci-build"
   | "inventory-stale";
 
 /** One failing check, precise enough to act on from a CI log. */
@@ -121,6 +152,8 @@ export interface GateOptions {
   inventoryPath?: string;
   /** Exemptions from the `deno-frozen` rule; defaults to the built-in list. */
   denoAllowlist?: readonly DenoInvocationAllowlistEntry[];
+  /** Clock for the `node-release-age` rule; defaults to the current time. */
+  now?: Date;
 }
 
 /** Where the committed inventory lives. */
@@ -1278,6 +1311,247 @@ export function checkInventoryCurrent(
   }];
 }
 
+/**
+ * `.node-version` must name the release the container's `node` toolchain pins
+ * (Issue #6016), so CI never lints on an older Node than the image ships. A
+ * tree with no `.node-version`, no manifest, or no `node` toolchain has
+ * nothing to compare. A manifest that does not parse is a finding, not a pass.
+ */
+export function findNodeVersionDrift(
+  nodeVersionFile: string | null,
+  manifestText: string | null,
+): GateFinding[] {
+  if (nodeVersionFile === null || manifestText === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(manifestText);
+  } catch (error) {
+    return [{
+      rule: "node-version-drift",
+      file: "container/tools.json",
+      line: 1,
+      message: `container/tools.json did not parse, so .node-version cannot ` +
+        `be compared with its node toolchain: ${(error as Error).message}`,
+    }];
+  }
+  const toolchains = isRecord(parsed) ? parsed["toolchains"] : undefined;
+  if (!Array.isArray(toolchains)) return [];
+  const node = toolchains.find((t) => isRecord(t) && t["id"] === "node");
+  const pinned = isRecord(node) && typeof node["version"] === "string"
+    ? node["version"]
+    : null;
+  if (pinned === null) return [];
+  const declared = nodeVersionFile.trim();
+  if (declared === pinned) return [];
+  return [{
+    rule: "node-version-drift",
+    file: ".node-version",
+    line: 1,
+    message:
+      `.node-version names Node "${declared}" but container/tools.json ` +
+      `pins ${pinned}; set both to the same release`,
+  }];
+}
+
+/** A plain stable release version: `X.Y.Z`, no pre-release or build suffix. */
+const PLAIN_RELEASE_VERSION = /^\d+\.\d+\.\d+$/;
+
+/** A strict UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp, no fraction (Issue #6016). */
+const STRICT_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/**
+ * The epoch milliseconds of a strict UTC timestamp that names a real date, or
+ * null. The shape matches lifecycle_ledger.ts's TIMESTAMP_PATTERN, which is
+ * private. The round trip rejects a date Date.parse normalises (Feb 30 reads
+ * as Mar 2).
+ */
+function strictPublishedMs(value: unknown): number | null {
+  if (typeof value !== "string" || !STRICT_UTC_TIMESTAMP.test(value)) {
+    return null;
+  }
+  const ms = Date.parse(value);
+  if (Number.isNaN(ms)) return null;
+  const roundTrip = new Date(ms).toISOString().slice(0, 19) + "Z";
+  return roundTrip === value ? ms : null;
+}
+
+/** An advisory record that passed its shape checks (Issue #6016). */
+interface WellFormedAdvisory {
+  id: string;
+  fixed: string;
+}
+
+/**
+ * Shape problems of one `node` advisory record, each naming its field. A
+ * malformed record is reported and never grants an exemption (Issue #6016).
+ */
+function advisoryShapeProblems(entry: unknown, at: string): string[] {
+  if (!isRecord(entry)) {
+    return [`${at} must be an object naming its id, url, affected and fixed`];
+  }
+  const { id, url, affected, fixed } = entry;
+  const problems: string[] = [];
+  if (typeof id !== "string" || id.trim() === "") {
+    problems.push(`${at}.id must be a non-empty string`);
+  }
+  if (typeof url !== "string" || !url.startsWith("https://")) {
+    problems.push(`${at}.url must be an https:// URL`);
+  }
+  if (typeof affected !== "string" || affected.trim() === "") {
+    problems.push(`${at}.affected must be a non-empty string`);
+  }
+  if (typeof fixed !== "string" || !PLAIN_RELEASE_VERSION.test(fixed)) {
+    problems.push(`${at}.fixed must be a plain X.Y.Z version`);
+  }
+  return problems;
+}
+
+/**
+ * The container's `node` pin must clear the release-age window (Issue #6016),
+ * because no advisory feed covers Node. The publish time and the advisory
+ * record are hand-recorded from the signed release metadata and reviewed like
+ * the checksums. A pin inside the window is admitted only when a well-formed
+ * advisory names that exact version as its fix (SECURITY.md, Issue #5878). A
+ * pin below a well-formed advisory's fixed version on the same major is a
+ * finding whether or not it clears the window. The publish time must be a
+ * strict UTC `YYYY-MM-DDTHH:MM:SSZ` timestamp naming a real date, and
+ * `advisories` is required: an array, empty when no advisory applies. A missing
+ * or non-strict publish time, a missing `advisories` key, or a malformed
+ * advisory record is a finding and fails closed. A tree with no manifest or no
+ * `node` toolchain has nothing to check. A manifest that does not parse is a
+ * finding, not a pass.
+ */
+export function findNodeReleaseAgeGaps(
+  manifestText: string | null,
+  now: Date,
+): GateFinding[] {
+  if (manifestText === null) return [];
+  const file = "container/tools.json";
+  const finding = (message: string): GateFinding => ({
+    rule: "node-release-age",
+    file,
+    line: 1,
+    message,
+  });
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(manifestText);
+  } catch (error) {
+    return [finding(
+      `container/tools.json did not parse, so the node release age cannot ` +
+        `be checked: ${(error as Error).message}`,
+    )];
+  }
+  const toolchains = isRecord(parsed) ? parsed["toolchains"] : undefined;
+  if (!Array.isArray(toolchains)) return [];
+  const node = toolchains.find((t) => isRecord(t) && t["id"] === "node");
+  if (!isRecord(node)) return [];
+
+  const findings: GateFinding[] = [];
+  const advisories: WellFormedAdvisory[] = [];
+  const rawAdvisories = node["advisories"];
+  if (Array.isArray(rawAdvisories)) {
+    rawAdvisories.forEach((entry: unknown, index: number) => {
+      const at = `advisories[${index}]`;
+      const problems = advisoryShapeProblems(entry, at);
+      if (problems.length > 0) {
+        findings.push(...problems.map((message) => finding(message)));
+        return;
+      }
+      const record = entry as Record<string, unknown>;
+      advisories.push({
+        id: record["id"] as string,
+        fixed: record["fixed"] as string,
+      });
+    });
+  } else if (rawAdvisories === undefined) {
+    findings.push(finding(
+      "advisories is missing from the node toolchain; record an array, " +
+        "empty when no advisory applies",
+    ));
+  } else {
+    findings.push(finding(
+      "advisories must be an array of advisory records naming the node " +
+        "release each one fixes",
+    ));
+  }
+
+  const pin = node["version"];
+  const pinSemver = typeof pin === "string" && PLAIN_RELEASE_VERSION.test(pin)
+    ? parseSemver(pin)
+    : null;
+  if (typeof pin !== "string" || pinSemver === null) {
+    findings.push(finding(
+      `the node toolchain version ${JSON.stringify(pin)} is not a plain ` +
+        `X.Y.Z release, so the node release age cannot be checked`,
+    ));
+    return findings;
+  }
+
+  for (const advisory of advisories) {
+    const fixedSemver = parseSemver(advisory.fixed);
+    if (
+      fixedSemver !== null && fixedSemver.major === pinSemver.major &&
+      compareSemver(pinSemver, fixedSemver) < 0
+    ) {
+      findings.push(finding(
+        `node ${pin} is still affected by advisory ${advisory.id}, which is ` +
+          `fixed in ${advisory.fixed}; raise the node toolchain to ` +
+          `${advisory.fixed} or later`,
+      ));
+    }
+  }
+
+  const publishedAt = node["publishedAt"];
+  const publishedMs = strictPublishedMs(publishedAt);
+  if (publishedMs === null) {
+    findings.push(finding(
+      `node ${pin} has a missing or unparseable publishedAt in ` +
+        `container/tools.json (it must be a strict UTC ` +
+        `YYYY-MM-DDTHH:MM:SSZ timestamp naming a real date), so its release ` +
+        `age cannot be verified and the release-age window fails closed`,
+    ));
+    return findings;
+  }
+
+  const clearsWindow = clearsMinimumAge(
+    publishedMs,
+    now.getTime(),
+    DEFAULT_TOOL_QUARANTINE_HOURS,
+  );
+  const exempt = advisories.some((advisory) => advisory.fixed === pin);
+  if (!clearsWindow && !exempt) {
+    findings.push(finding(
+      `Node ${pin} published ${String(publishedAt)} is inside the ` +
+        `${DEFAULT_TOOL_QUARANTINE_HOURS}h release-age window and no ` +
+        `recorded advisory names it as its fixed version, so a routine bump ` +
+        `waits for the window`,
+    ));
+  }
+  return findings;
+}
+
+/**
+ * The container build must run its arm64 image through the Node, npm and
+ * Gemini CLI version checks (Issue #6016): the arm64 job installs Gemini with
+ * its provider fragment (`container/providers/gemini.sh`) and fails when the
+ * node, npm or Gemini CLI version differs from `container/tools.json`. A tree
+ * with no container build workflow or no manifest has nothing to check, so it
+ * yields no findings.
+ */
+export function findArm64CiBuildGaps(
+  workflowText: string | null,
+  manifestText: string | null,
+): GateFinding[] {
+  if (workflowText === null || manifestText === null) return [];
+  return findArm64BuildViolations(workflowText).map((message) => ({
+    rule: "arm64-ci-build",
+    file: ".github/workflows/container-build.yml",
+    line: 1,
+    message,
+  }));
+}
+
 /** Run every check over the tree and return the structured report. */
 export async function runSupplyChainGate(
   options: GateOptions,
@@ -1328,6 +1602,27 @@ export async function runSupplyChainGate(
     checked.renovateConfig = true;
     findings.push(...evaluateRenovate("renovate.json", renovate));
   }
+
+  findings.push(
+    ...findNodeVersionDrift(
+      await readOptional(repoDir, ".node-version"),
+      await readOptional(repoDir, "container/tools.json"),
+    ),
+  );
+
+  findings.push(
+    ...findNodeReleaseAgeGaps(
+      await readOptional(repoDir, "container/tools.json"),
+      options.now ?? new Date(),
+    ),
+  );
+
+  findings.push(
+    ...findArm64CiBuildGaps(
+      await readOptional(repoDir, ".github/workflows/container-build.yml"),
+      await readOptional(repoDir, "container/tools.json"),
+    ),
+  );
 
   const inventory = await buildDependencyInventory(repoDir);
   findings.push(

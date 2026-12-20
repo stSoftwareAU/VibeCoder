@@ -77,7 +77,7 @@ _enabled_ coding-agent provider:
 | the worker log directory              | `/home/vibe/logs`                               | `rw` |
 | staged `.config.json` dir             | `/home/vibe/.vibe-coder/run-config`             | `ro` |
 | `…/credentials/gh`                    | `/home/vibe/.vibe-coder/credentials/gh`         | `ro` |
-| `…/credentials/<provider>`            | `/home/vibe/.vibe-coder/credentials/<provider>` | `ro` |
+| `…/credentials/<provider>` (staged copy, see below) | `/home/vibe/.vibe-coder/credentials/<provider>` | `ro` |
 | each `custom_label_prompts` directory | `/home/vibe/.vibe-coder/custom-prompts/<n>`     | `ro` |
 
 - **The checkout is the worker's own code**, not host data: the image ships only
@@ -116,6 +116,46 @@ _enabled_ coding-agent provider:
   subprocess can read another vendor's secret. The sub-directory names come from
   the provider descriptors, so the enabled set decides which directories are
   mounted without touching the mount construction.
+- **The launch plan stages one token per provider pool (Issue #5973).** The host
+  launch-plan command selects one token from a provider's token pool with the
+  same selector and budget probe the worker used in the container, run on the
+  host at launch (primed with the previous run's spent pool label, a file stem
+  only, with its reset capped at seven days from when the host accepted it,
+  however often it is read), copies only that token
+  file plus the sub-directory's non-token regular files to
+  `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
+  `0700`, files `0600`) and mounts that copy read-only at the provider's
+  credential target, instead of the whole sub-directory. Unselected pool files
+  are not mounted. The host reads each of these inputs within 64 KiB
+  (`MAX_CREDENTIAL_INPUT_BYTES`): a token file over the cap refuses the launch
+  and removes its staged copy, a larger non-token file stays on the host and is
+  logged by name, and an over-cap `pool-state.json` or spent record is treated
+  as absent. A launch whose selection or staging fails is refused (the
+  plan exits non-zero, the launcher loop retries and the work stays in the named
+  volumes). Each launcher removes its own container's staged copy on exit; a
+  `SIGKILL`ed launcher leaves it behind, like its plan file. Rotation across the
+  pool now happens per launch: the container holds one token plus a non-secret
+  `pool-state.json` (labels and launch-time budgets), so a spent token ends the
+  run as a quota pause while another pool token has budget, ahead of any
+  provider fallback, and the host restart backoff restarts sooner, after which
+  the next launch selects again. Limits: the selected token is
+  still readable by the container's single account, which the coding agent
+  shares; other enabled providers' sub-directories (single credentials kept for
+  provider fallback) are still mounted whole; concurrent runs in one container
+  share the one selected token; and a plan built without the staging sources
+  (tests, the tabletop runner) still mounts the whole sub-directory.
+- **The container-side `/home/vibe/.vibe-coder` is a local 0700 directory
+  (Issue #5879).** That is the path inside the container, not the host's
+  `~/.vibe-coder`. In a fleet container with virtiofs credential mounts, the
+  `agent` account read `credentials/gh/hosts.yml` and listed the 0700 mounts
+  beneath the root-owned 0755 parent. The image now makes it worker-owned at
+  0700, so the kernel stops `agent` there. The entrypoint warns
+  `[SECURITY] [CREDENTIAL_ROOT_SHARED]` when group or other execute is set on
+  it, and `[SECURITY] [CREDENTIAL_ROOT_UNCHECKED]` when its mode cannot be
+  read. The Container Build job's containment test starts the launch plan's
+  container from the built image and checks that the worker reads a mounted
+  synthetic credential and `agent` is refused; a fleet host's rebuilt image has
+  not been checked.
 - **Custom prompt directories are mounted only when configured, and only
   read-only** (Issue #850). `custom_label_prompts` names prompt templates that
   live on the host, and the container sees the workspace rather than the host —
@@ -218,7 +258,11 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   token), named by `VIBE_AGENT_GH_TOKEN_FILE` and also exported as `GH_TOKEN`,
   and `gh-read-token` (the read token), read only by the credential helper.
   The `gh` guard shim reads the write file on every call, so a stale
-  `GH_TOKEN` from the original environment cannot shadow a refreshed token.
+  `GH_TOKEN` from the original environment cannot shadow a refreshed token. On such a run `GH_CONFIG_DIR` names an empty
+  `gh-config` directory (mode 0700) inside that per-run directory, so with
+  `GH_TOKEN` unset the real `gh` and the shim find no stored credential:
+  `gh auth token` and `gh auth git-credential` exit non-zero instead of returning
+  the staged installation-wide credential (Issue #5879).
 - **What the write token can reach.** The claimed issue's repository only, with
   permissions capped at the role ceiling and intersected with what the
   installation holds. The ceiling follows the run's role: a question, planning
@@ -280,10 +324,78 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   missing or empty file makes the shim refuse with
   `[SECURITY] [AGENT_GH_TOKEN_UNAVAILABLE]` — the credential helper included,
   which refuses rather than answering with another credential.
-- **Residual exposure, stated plainly.** The agent runs as the same uid as the
-  worker inside the container, so a process that reads the filesystem directly
+- **Default-branch check.** On a run with a claimed issue and a configured
+  GitHub App whose write token GitHub granted `contents: write`, the worker
+  reads the target repository's default-branch rules with the run's read token
+  immediately before launch (`GET /repos/{repo}`, then
+  `GET /repos/{repo}/rules/branches/{branch}`). With no `pull_request` rule it
+  logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNPROTECTED]` naming the repository,
+  the branch and `repo-settings-harden --apply`; when the rules cannot be read
+  (a failed request such as a network error, an error status, a malformed
+  response, or 100 or more rules with no `pull_request` rule among them) it
+  logs `[SECURITY] [AGENT_DEFAULT_BRANCH_UNCHECKED]` with a redacted cause.
+  Either way the agent still launches, so the write token can push to an
+  unprotected default branch directly. The rules endpoint reports rulesets only,
+  so a branch protected only by classic branch protection reads as unprotected,
+  and bypass actors are not checked. See R11 in [THREAT-MODEL.md](THREAT-MODEL.md).
+- **Linux mask for App-mode runs (Issue #5879).** On a claimed-issue run with a
+  configured GitHub App on Linux, the worker probes a nested user and mount
+  namespace, and the agent runs inside it with four paths masked: the GitHub
+  App private key (bind-mounted over by `/dev/null`, so it reads empty), the
+  worker's `GH_CONFIG_DIR` (the staged `hosts.yml`), the source it is staged
+  from (`~/.vibe-coder/credentials/gh`) and `$HOME/.config/gh` (each directory
+  covered by an empty mode-000 tmpfs). The mask is verified by
+  a probe before each launch and applies only where that probe passes. The
+  probe passes only when those paths are unreadable and `id -u` matches. A path
+  that equals or contains the agent's checkout or per-run token directory is
+  never masked. The mask's own tools (`id`, `unshare` and `mount`) are resolved
+  on one fixed system `PATH` for both the probe and the launch, and the agent's
+  own `PATH` is restored only for the agent command, so a passing probe checks
+  the same mask tools the launch uses. Inside the mask, the App key and the
+  `gh` config stay unreadable, including after `umount` is tried on each, as
+  `worker/deno/tests/agent_credential_mask_5879_test.ts` checks (it asserts the
+  secrets are absent, not the exact error text). The worker's
+  `/proc/<pid>/root` and `environ` are denied:
+  `worker/deno/tests/agent_run_credential_spawn_5879_test.ts` launches a stub
+  agent through `runClaudeWithTimeout` and checks that it cannot read the App
+  key through `/proc/<worker pid>/root`, the worker's `environ`, or any of the
+  three copies of a synthetic `hosts.yml`, while the agent still runs as its real uid and
+  the worker can still signal it. If the probe fails (user namespaces forbidden,
+  for example by Docker's default seccomp profile or Ubuntu 24.04's AppArmor
+  restriction; macOS has no `unshare`), the worker logs
+  `[SECURITY] [AGENT_CREDENTIAL_MASK_UNAVAILABLE]` with the cause and launches
+  the agent unmasked, as before: warn and continue, as `CREDENTIAL_ROOT_SHARED`
+  does. The cause is the probe's first stderr line: it names the path still
+  readable, the credential root that shows more than the run's own directory, or
+  the run's own directory that is unreadable. A failure to start gives the
+  shell's or `unshare`'s own error line; a wrong uid gives a `uid mismatch`
+  note. Residual
+  risks: the per-run tokens stay
+  readable by the agent by design; each run's token directory sits inside a
+  per-account private root (`vibe-agent-creds-uid<N>` in the system temp
+  directory, created or hardened to 0700 and owner-checked; if it is not
+  private, for example owned by another uid or group or other writable,
+  provisioning fails closed with `[SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]` and
+  the agent does not launch). Where the probe passes, the namespace also covers
+  that root with a tmpfs (mode 0711) in which only the run's own directory is
+  bind-mounted back, so the agent cannot list or read other concurrent runs'
+  token directories, including runs started after it; the probe also checks
+  that only the own directory is visible there and that it stays readable.
+  Where the probe fails, on macOS, in containers and on non-App runs, an agent
+  at the same uid can read other runs' token directories by path, because file
+  modes do not separate processes of the same uid; provider credentials (R9)
+  are not masked; where the probe fails the paths stay readable; container runs
+  get no App key, so they use the staged PAT and are not masked; and the mask
+  was measured only by the repository's tests run inside one development
+  container guest (Apple container, Linux 6.18, aarch64). That is not a
+  production container run, and the mask is not yet measured on Docker, Podman
+  or a native Linux host. Runs without an App are not masked, and a separate
+  agent account remains the stronger control.
+- **Residual exposure, stated plainly.** Where the mask above does not apply,
+  the agent runs as the same uid as the worker inside the container, so a
+  process that reads the filesystem directly
   can read the staged `hosts.yml`, which carries the installation's full
-  reach, and the GitHub App private key. On a run with a claimed issue and a
+  reach, and the GitHub App private key; a process that sets `GH_CONFIG_DIR` back to the staged directory, or reads that file, still reaches the broad credential. On a run with a claimed issue and a
   configured GitHub App, a process that calls the real `gh` binary by absolute
   path with the stale environment token is not refreshed; it fails once that
   token expires rather than widening. On that run, a revoked token is found
@@ -315,8 +427,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   (`worker/deno/tests/credential_isolation_5849_test.ts`) drives the per-run
   tokens through production provisioning with synthetic credentials. The
   environment handed to the agent holds the write token. It holds no value of
-  the staged credential, the read token or the App signing key, although
-  `GH_CONFIG_DIR` still names the staged `hosts.yml`. The harness starts no
+  the staged credential, the read token or the App signing key. On that run `GH_CONFIG_DIR` names the
+  empty per-run `gh-config` directory, and the staged `hosts.yml` stays readable
+  by path where the mask above does not apply. The harness starts no
   container, and the provisioning test was not run per runtime or provider. A
   second test in the same harness builds the production launch plan for every
   registered runtime (Docker, Podman, Apple container) and every registered
@@ -324,7 +437,8 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   sub-directory read-only, and none mounts a GitHub App key kept at the
   credential directory's root or passes a `GITHUB_APP_*` `--env`. That is the
   launch plan only; no container was started on any runtime. R11 stays open,
-  and R9 (provider credentials) is not addressed by this and stays open.
+  and R9 (provider credentials) is only narrowed (the unselected pool files are
+  no longer mounted, Issue #5973; the selected token still is) and stays open.
 
 ## The container root filesystem is read-only
 

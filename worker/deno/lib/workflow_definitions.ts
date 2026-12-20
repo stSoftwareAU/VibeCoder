@@ -14,6 +14,7 @@ import {
   INTERNAL_SCOPE_EXCLUDES,
 } from "./deno_minimum_dependency_age.ts";
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
+import { FLEET_NODE_VERSION } from "./node_runtime_policy.ts";
 import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
 
 // ---------------------------------------------------------------------------
@@ -103,7 +104,7 @@ const CHECKOUT_NO_CREDENTIALS = `        with:
  * outside the 24h supply-chain quarantine. Bump this in lock-step with
  * `container/tools.json` and `.github/workflows/markdown-lint.yml`.
  */
-const MARKDOWNLINT_CLI2_VERSION = "0.24.1";
+const MARKDOWNLINT_CLI2_VERSION = "0.24.2";
 
 /**
  * Exact `cargo-audit` version installed by the cargo-audit template.
@@ -116,6 +117,16 @@ const MARKDOWNLINT_CLI2_VERSION = "0.24.1";
  * equal to this constant, so bumps stay deliberate.
  */
 const CARGO_AUDIT_VERSION = "0.22.2";
+
+/**
+ * setup-node pinned to the fleet's patched Node, then the effective runtime
+ * asserted before any input is processed (Issue #6015).
+ */
+const SETUP_NODE_STEPS = `      - uses: ${pinnedAction("actions/setup-node")}
+        with:
+          node-version: "${FLEET_NODE_VERSION}"
+      - name: Assert Node runtime
+        run: test "$(node --version)" = "v${FLEET_NODE_VERSION}"`;
 
 /**
  * Exact `cargo-edit` version installed by the cargo-upgrade template.
@@ -1342,9 +1353,7 @@ ${CHECKOUT_NO_CREDENTIALS}
           ref: \${{ github.event.pull_request.base.sha }}
           path: base
           persist-credentials: false
-      - uses: ${pinnedAction("actions/setup-node")}
-        with:
-          node-version: "lts/*"
+${SETUP_NODE_STEPS}
       - run: npm ci
       # A pull request fails only on advisory exposure the base branch does
       # not already have, at every severity: a new advisory, package version,
@@ -1432,9 +1441,7 @@ ${
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-      - uses: ${pinnedAction("actions/setup-node")}
-        with:
-          node-version: "lts/*"
+${SETUP_NODE_STEPS}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and package. A repeated run
       # updates that issue (never a second one), a suitable fix promotes it to
@@ -1674,9 +1681,7 @@ jobs:
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-      - uses: ${pinnedAction("actions/setup-node")}
-        with:
-          node-version: "lts/*"
+${SETUP_NODE_STEPS}
       - run: npm ci
       - run: npx eslint .
 `,
@@ -1852,9 +1857,7 @@ jobs:
       # 2026-06-02 and full removal 2026-09-16.
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
-      - uses: ${pinnedAction("actions/setup-node")}
-        with:
-          node-version: "lts/*"
+${SETUP_NODE_STEPS}
       # Pinned to an exact version so the install sits inside the 24h
       # dependency quarantine — a \`run:\` install is not a manifest, so no
       # dependency manager governs it. \`--ignore-scripts\` keeps

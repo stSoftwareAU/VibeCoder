@@ -6,15 +6,21 @@
  * CLI prints: `search issues` (phrase in title, open/closed state, the
  * day-granular `--closed` qualifier), `issue list --state open --search
  * --json` (the owned-artefact lookup), `repo view --json viewerPermission`,
- * `issue create` (prints the new issue's URL), `issue view --json` (with the
- * author's login), `issue comment`, `issue close` and `issue edit --body`.
- * Anything it does not model throws, so a test cannot pass on an unmodelled
- * call.
+ * `issue create` (prints the new issue's URL, and stores the labels, milestone
+ * and assignees it was given), `issue view --json` (with the author's login),
+ * `issue comment`, `issue close`, `issue edit --body` and
+ * `issue edit --remove-milestone`, and `issue list --milestone <title>`. Anything it does not
+ * model throws, so a test cannot pass on an unmodelled call.
+ *
+ * `storeGitHubClient` is the worker's `GitHubClient` over the same store
+ * (Issue #5971), so a test that drives both the `gh` routing path and the
+ * client reads every effect back from one place.
  *
  * Australian English spelling used throughout.
  */
 
 import type { GhCommandFn } from "../../lib/issue_routing_github.ts";
+import type { GitHubClient } from "../../types.ts";
 
 /** The login every stored issue is authored by unless a test says otherwise. */
 export const FLEET_LOGIN = "fleet-bot";
@@ -31,7 +37,16 @@ export interface FakeIssue {
   isPullRequest: boolean;
   labels: string[];
   comments: string[];
+  /**
+   * Login per comment index. A comment with no entry was posted by
+   * FLEET_LOGIN, as every `gh issue comment` through this fake is the worker's.
+   */
+  commentAuthors?: string[];
   stateReason?: string;
+  /** Logins assigned to the issue; absent reads as none. */
+  assignees?: string[];
+  /** The milestone's title; absent or `null` reads as none. */
+  milestone?: string | null;
 }
 
 /** The fake's state; tests read it to assert outcomes. */
@@ -112,6 +127,8 @@ export function addIssue(
     isPullRequest: false,
     labels: [],
     comments: [],
+    assignees: [],
+    milestone: null,
   };
   store.issues.push(issue);
   return issue;
@@ -134,7 +151,21 @@ function fail(message: string): never {
   throw new Error(`gh command failed (exit 1): ${message}`);
 }
 
-/** Parse `--flag value` pairs after `start`; bare flags map to "true". */
+/** The short flags `gh issue` accepts, by the long flag each stands for. */
+const SHORT_FLAGS: Readonly<Record<string, string>> = {
+  "-R": "--repo",
+  "-t": "--title",
+  "-b": "--body",
+  "-l": "--label",
+  "-m": "--milestone",
+  "-a": "--assignee",
+};
+
+/**
+ * Parse `--flag value` pairs after `start`; bare flags map to "true". A short
+ * flag `gh` accepts is read as its long form, so a label or milestone passed
+ * as `-l` or `-m` lands in the store rather than being lost as a positional.
+ */
 function flagsOf(
   args: string[],
   start: number,
@@ -143,7 +174,7 @@ function flagsOf(
   const positional: string[] = [];
   const flags = new Map<string, string[]>();
   for (let i = start; i < args.length; i++) {
-    const a = args[i]!;
+    const a = SHORT_FLAGS[args[i]!] ?? args[i]!;
     if (!a.startsWith("--")) {
       positional.push(a);
       continue;
@@ -238,7 +269,10 @@ function issueFields(issue: FakeIssue): Record<string, unknown> {
     state: issue.closedAt === null ? "OPEN" : "CLOSED",
     url: `https://github.com/${issue.repo}/issues/${issue.number}`,
     author: { login: issue.author },
-    comments: issue.comments.map((body) => ({ body })),
+    comments: issue.comments.map((body, i) => ({
+      body,
+      author: { login: issue.commentAuthors?.[i] ?? FLEET_LOGIN },
+    })),
   };
 }
 
@@ -265,6 +299,7 @@ function issueView(store: FakeStore, args: string[]): string {
 /** `gh issue list --state open [--search] --json … --limit N`, open issues only. */
 function issueList(store: FakeStore, args: string[]): string {
   const { positional, flags } = flagsOf(args, 2, new Set());
+  const milestone = one(flags, "--milestone");
   if (positional.length > 0) {
     fail(`unmodelled issue list argument ${positional[0]}`);
   }
@@ -279,6 +314,7 @@ function issueList(store: FakeStore, args: string[]): string {
     it.repo === repo &&
     !it.isPullRequest &&
     it.closedAt === null &&
+    (milestone === undefined || it.milestone === milestone) &&
     (phrase === null || containsPhrase(it.title, phrase))
   ).slice(0, limit);
   const json = one(flags, "--json") ?? "";
@@ -287,14 +323,22 @@ function issueList(store: FakeStore, args: string[]): string {
 
 function issueWrite(store: FakeStore, args: string[], hooks: FakeGhHooks) {
   const verb = args[1];
-  const { positional, flags } = flagsOf(args, 2, new Set());
+  const { positional, flags } = flagsOf(
+    args,
+    2,
+    new Set(["--remove-milestone"]),
+  );
   const repo = requireRepo(store, one(flags, "--repo"));
   requireWrite(store, repo);
   if (verb === "create") {
     const title = one(flags, "--title") ?? fail("--title required");
     hooks.beforeCreate?.(store, args);
     const issue = addIssue(store, repo, title, one(flags, "--body") ?? "");
-    issue.labels = flags.get("--label") ?? [];
+    issue.labels = (flags.get("--label") ?? []).flatMap((l) => l.split(","));
+    issue.milestone = one(flags, "--milestone") ?? null;
+    issue.assignees = (flags.get("--assignee") ?? []).flatMap((a) =>
+      a.split(",")
+    );
     return `https://github.com/${repo}/issues/${issue.number}\n`;
   }
   const issue = findIssue(store, repo, positional[0] ?? "");
@@ -311,7 +355,12 @@ function issueWrite(store: FakeStore, args: string[], hooks: FakeGhHooks) {
     return "";
   }
   if (verb === "edit") {
-    issue.body = one(flags, "--body") ?? fail("--body required");
+    const body = one(flags, "--body");
+    if (body === undefined && !flags.has("--remove-milestone")) {
+      fail("edit needs --body or --remove-milestone");
+    }
+    if (body !== undefined) issue.body = body;
+    if (flags.has("--remove-milestone")) issue.milestone = null;
     return `https://github.com/${repo}/issues/${issue.number}\n`;
   }
   return fail(`unmodelled issue verb ${verb}`);
@@ -348,4 +397,71 @@ export function routingFakeGh(
     return fail(`fake gh: unmodelled command: gh ${args.join(" ")}`);
   };
   return { ghCommandFn, calls, store };
+}
+
+/** Hooks a test uses to fail a client call before it touches the store. */
+export interface StoreClientHooks {
+  /** Return an error to fail this method's call. */
+  failWhen?: (method: keyof GitHubClient) => Error | undefined;
+}
+
+/**
+ * The worker's `GitHubClient` over `store` (Issue #5971): a write lands in the
+ * stored issue and a read comes from it, under the same repository and
+ * permission rules the fake `gh` applies. Tests assert the stored outcome (the
+ * body, the assignees), never the call. A method it does not model rejects, so
+ * a test cannot pass on an unmodelled call.
+ */
+export function storeGitHubClient(
+  store: FakeStore,
+  hooks: StoreClientHooks = {},
+): GitHubClient {
+  /** Run `apply` on the issue as one settled call, rejecting on any failure. */
+  const on = <T>(
+    method: keyof GitHubClient,
+    repo: string,
+    issueNumber: number,
+    write: boolean,
+    apply: (issue: FakeIssue) => T,
+  ): Promise<T> =>
+    Promise.resolve().then(() => {
+      const failure = hooks.failWhen?.(method);
+      if (failure) throw failure;
+      requireRepo(store, repo);
+      if (write) requireWrite(store, repo);
+      return apply(findIssue(store, repo, String(issueNumber)));
+    });
+  const unmodelled = (method: string) => () =>
+    Promise.reject(new Error(`storeGitHubClient: unmodelled ${method}`));
+  return {
+    getIssue: (repo, issueNumber) =>
+      on("getIssue", repo, issueNumber, false, (issue) => ({
+        number: issue.number,
+        title: issue.title,
+        body: issue.body,
+        labels: [...issue.labels],
+        author: issue.author,
+        assignees: [...(issue.assignees ?? [])],
+        createdAt: store.now,
+        updatedAt: store.now,
+        state: issue.closedAt === null ? "OPEN" : "CLOSED",
+      })),
+    getIssueComments: unmodelled("getIssueComments"),
+    addLabel: unmodelled("addLabel"),
+    removeLabel: unmodelled("removeLabel"),
+    postComment: unmodelled("postComment"),
+    editIssue: (repo, issueNumber, updates) =>
+      on("editIssue", repo, issueNumber, true, (issue) => {
+        if (updates.title !== undefined) issue.title = updates.title;
+        if (updates.body !== undefined) issue.body = updates.body;
+      }),
+    assignIssue: unmodelled("assignIssue"),
+    unassignIssue: (repo, issueNumber, assignees) =>
+      on("unassignIssue", repo, issueNumber, true, (issue) => {
+        issue.assignees = (issue.assignees ?? []).filter((a) =>
+          !assignees.includes(a)
+        );
+      }),
+    closeIssue: unmodelled("closeIssue"),
+  };
 }

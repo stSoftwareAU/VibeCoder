@@ -982,8 +982,10 @@ export function evaluateGhCommand(
   // "read" (or, since Issue #1396, as a `non-repo` extension mutation the
   // write-repo allowlist has nothing to compare).
   // It is not one: the wrapper pins `GH_CONFIG_DIR` to the worker's own
-  // persistent identity directory, so a credential written there re-points
-  // every later `gh` call, the worker's included. Refused unconditionally,
+  // persistent identity directory (or, on a claimed-issue GitHub App run, to
+  // the agent's own per-run directory), so a credential written there
+  // re-points every later `gh` call from that directory, the worker's
+  // included on runs that pin its own. Refused unconditionally,
   // like the unknown-root check below — credentials are provisioned once by
   // `setup.sh` and consumed read-only, so no run has a legitimate use for one.
   // Ahead of that check so the more specific refusal wins when both apply.
@@ -994,8 +996,9 @@ export function evaluateGhCommand(
       marker: "GH_LOCAL_STATE_REFUSED",
       reason: `Refused 'gh ${localState.root} ${localState.verb}' from the ` +
         `agent subprocess — it rewrites ${localState.target} of this run's ` +
-        `gh installation, which every later gh call (the worker's included) ` +
-        `then uses. Credentials are provisioned non-interactively by setup.sh ` +
+        `gh installation, which every later gh call from the pinned ` +
+        `GH_CONFIG_DIR then uses (the worker's included, where that is its own ` +
+        `directory). Credentials are provisioned non-interactively by setup.sh ` +
         `and consumed read-only; the read verbs ('gh auth status', ` +
         `'gh config get', 'gh extension list') are unaffected.`,
     };
@@ -1017,9 +1020,9 @@ export function evaluateGhCommand(
       reason: `Refused 'gh ${disclosure.root} ${disclosure.verb}' from the ` +
         `agent subprocess — it prints ${disclosure.disclosed} in plaintext, ` +
         `and a credential the agent holds directly is one this guard can no ` +
-        `longer mediate. gh authenticates itself from the pinned ` +
-        `GH_CONFIG_DIR, so no run needs to read the token; plain ` +
-        `'gh auth status' is unaffected.`,
+        `longer mediate. gh authenticates itself (from the run's token, or ` +
+        `else the pinned GH_CONFIG_DIR), so no run needs to read the ` +
+        `token; plain 'gh auth status' is unaffected.`,
     };
   }
 

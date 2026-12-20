@@ -312,6 +312,161 @@ flowchart TD
   style Resume fill:#5ab078,stroke:#1d5a35,color:#1a1a1a
 ```
 
+### 🧪 Verification issues split from coding issues
+
+A coding issue must be closable by the Vibe Coder alone: the implementation,
+automated verification, normal review and CI, and deployable code. Any
+actual-account, owner or operator, production-read, real-client or post-release
+check of that code is a separate linked **evidence issue** (Issue #5971):
+
+- It carries `Requires deployment of #N`, where #N is the coding issue, and
+  holds until successful production deployment evidence contains #N's delivered
+  revision (see deployment prerequisites above).
+- It holds no code change. A failed check is recorded on the evidence issue with
+  its result and limitations; a separate, narrowly scoped code issue carries the
+  fix, and the evidence is then taken again.
+- It sits outside every milestone. A milestone must never contain post-release
+  verification, because that verification waits on its own rollup and the
+  milestone could never close.
+- The code issue never depends on its own evidence issue.
+- Security, approval and enablement gates for consequential live behaviour are
+  not verification. Disabled-by-default wiring merges with synthetic tests, and
+  enablement stays separately gated. Genuine pre-merge security, approval and CI
+  gates still apply.
+
+**Intake split.** The clarity phase splits a mixed issue before it is
+implemented (`worker/deno/lib/mixed_verification_intake.ts`, wired in
+`worker/deno/lib/phases/clarity_assessment_phase.ts`). When an issue's
+acceptance-criteria list (the same list the closure gate reads) mixes code
+criteria with post-release verification criteria, the worker files a
+verification issue, or reuses one with the same title through
+`fileRoutedIssue`. That issue carries no reserved label and no milestone. A
+reused issue is read back first: unless it already carries
+`Requires deployment of #N` for the code issue and every criterion being moved,
+the worker changes nothing and asks one question on the code issue (see "A split
+that needs a trusted choice" below). Otherwise the worker moves
+those criteria into a `## Post-release verification (split out to #M)` section,
+marked not verified, releases the claim, and implements the code-only issue on
+the next cycle. The split is byte-preserving and invertible: the moved list
+items are copied verbatim (original line endings), and the section's marker
+`<!-- vibe-evidence-split successor="#M" at="start:count,..." -->` records each
+moved item's original line position and line count. Machine-owned worker record
+blocks are kept after the section; if a record block is not at the end of the
+body, the split is rejected and the issue is left unchanged. A criterion phrased
+as a precondition (`before`, `prior to`, `until`, `unless`, precondition,
+enablement) or as an enablement gate (`stays disabled`, `disabled by default`),
+or one that concerns approval, authorisation, sign-off, enablement or
+activation, switching or turning on, going live, live trading or live orders, or
+order submission, is a consequential gate and is never moved, whatever it
+verifies.
+
+**Evidence issues inside a milestone.** When every acceptance criterion of the
+issue being admitted is post-release verification (none is executable, and an
+issue carrying a consequential approval or enablement gate counts as executable
+and is never moved) and the issue sits in a milestone, the clarity phase removes
+it from the milestone (`gh issue edit --remove-milestone`), posts one comment
+saying why, leaves the body and labels unchanged, and releases the claim. The
+run ends early with reason `mixed_verification_detached: removed from milestone
+'<title>'`, and the next cycle runs the issue outside the milestone, so the
+milestone can complete without waiting on it. If the removal fails, the issue
+stays in its milestone. If the removal succeeds but the comment fails, the issue
+is already out of the milestone. Either way the run fails with a
+`mixed_verification_rejected` reason naming the cause, and the claim is
+released. The intake detach is repeated, once per claim, if a person puts the
+issue back in a milestone, because the rule is that evidence issues sit outside
+every milestone; unlike the Issue #5725 detach, it records no one-attempt
+marker. The detached issue gains no `Requires deployment of #N` line (its body
+is left unchanged); a run that finds the code not yet deployed ends with the
+issue prompt's `Requires deployment of #N` blocked shape, which holds it. An
+evidence issue held by `Requires deployment of #N` is not claimed while that
+hold stands, so the intake path does not reach it then (the milestone scan
+described next does). The Issue #5725 lone-verification detach in
+`worker/deno/lib/milestone_deadlock_recovery.ts` covers that case, and only when
+it is the milestone's only open issue.
+
+**Evidence issues nobody claims.** An issue the worker never claims (for
+example one labelled `needs-human`) never reaches the intake detach, so the
+milestone completion scan does the same job. Once per repository, before it
+checks the milestones for completion, the scan removes from its milestone every
+open issue in an open milestone whose acceptance criteria are all post-release
+verification, using the same classifier as the intake; an issue carrying a
+consequential approval or enablement gate counts as executable and is never
+moved. It takes its candidates from each open milestone's own fresh
+open-issue listing, so a listed issue is a member of the milestone when it is
+detached; if that listing fails, nothing in that milestone is detached. For each issue it removes the
+milestone, then posts the same comment as the intake, saying "by the milestone
+scan" instead of "at intake". A failed removal leaves the issue in its milestone
+and posts no comment; a failed comment after a removal leaves the issue out of
+the milestone. Each failure is logged as a warning with its cause, and the scan
+carries on. The body and labels are unchanged, no `Requires deployment of #N`
+line is added, and no one-attempt marker is recorded, so an issue that is
+re-attached is detached again on a later scan.
+
+The content-approval gate accepts the worker's own split. Besides the approved
+body, it also accepts the body with the split undone (`restoreSplitBody`
+in `mixed_verification_intake.ts`, used by `candidateApprovalBodies` in
+`content_approval_tracker.ts`). The exemption is author-blind and scoped to
+the edit, not the editor, and it applies only when re-splitting the restored
+body reproduces the current body byte for byte and the classifier still picks
+exactly the moved items as post-release verification. The next scan or pickup
+therefore does not read the split as an untrusted modification, while any
+other edit (to a kept criterion, to the moved text, or a forged note moving
+a code criterion) is still a content change judged by the existing editor
+check. Because that exact split is accepted whoever made it, intake does not
+simply admit an already-split issue: it reads the successor the marker names
+and admits the issue only when that successor carries `Requires deployment
+of #N` for the issue and every moved criterion (the same check as a reused
+successor). Otherwise the worker asks the one choice described next, so a split
+pointing at the wrong successor does not leave the moved criteria owed by
+nobody. A successor that cannot be read at all still fails the run with a
+`mixed_verification_rejected` reason. If the classifier changes between the
+split and the check, the restore fails closed to the ordinary editor check.
+
+**A split that needs a trusted choice.** When an evidence successor falls short,
+intake does not fail the run. This covers a reused successor (same title) and
+the named successor of an already-split body, when either lacks
+`Requires deployment of #N` for the code issue or any criterion being moved. The
+worker leaves both issues unchanged and posts one comment on the code issue. It
+opens with `<!-- vibe-mixed-verification-decision parent="N" successor="M" -->`
+and asks the one unresolved choice:
+
+- For a reused successor, make #M carry the prerequisite and every verification
+  criterion, or remove those verification criteria from the code issue.
+- For the named successor of an already-split body, make #M carry them, or undo
+  the split by putting the moved criteria back in the acceptance list.
+
+A later claim reads the issue's comments and posts nothing when a
+fleet-authored comment with the identical text exists. A copy by any other
+author does not count, and if the fleet author set cannot be resolved the
+question is posted again. Criteria quoted in the comment have HTML comment
+delimiters neutralised. The worker adds no label (not `needs-human`) and
+releases the claim. The run ends early with reason
+`mixed_verification_decision_needed: evidence successor #M needs a trusted choice`,
+and it is not counted as a coding failure. The next claim re-checks and
+continues with whichever choice was made.
+
+An issue with no acceptance-criteria list, or whose criteria are all code or all
+verification, is not split. If filing, the successor read or the body edit
+fails, the run fails with a `mixed_verification_rejected` reason naming the
+cause, and the next claim tries again. A shortfall found by the reuse check asks
+the question above instead. Failing to read the comments or to post the question
+also fails the run.
+
+**A PR whose mixed acceptance was missed at intake.** The PR does not wait for
+the release it must verify. Its summary records each post-release criterion
+`missing` with a reason starting `external:` that names the check, and reviewers
+record that entry without blocking on it (`prompts/pr_review_brief/prompt.md`).
+At merge the worker leaves the issue open with its labels (Issue #3177) and runs
+the Issue #5892 path, `recordBlockedCriteriaDependencies` in
+`worker/deno/lib/blocked_criteria_dependencies.ts`: an `external:` entry records
+no `Depends on` line, so the issue stays queued; when every unmet entry is
+blocked or external, each `blocked:` entry's issue is recorded as `Depends on`
+and the issue is held until it closes. The next claim runs the intake split
+above on the unchanged body: it files the evidence issue, or reuses the one with
+the same title, and moves the criterion there, so a repeated scan files no
+second evidence issue and no criterion is lost. A criterion the intake does not
+recognise as post-release verification is not moved.
+
 ### 🏷️ Workflow labels
 
 All workflow labels (e.g. `failed-once`, `failed`, `needs-human`,

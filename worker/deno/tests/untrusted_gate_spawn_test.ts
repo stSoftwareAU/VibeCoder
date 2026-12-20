@@ -1394,3 +1394,217 @@ Deno.test("a worker-owned sub-directory Deno project at 0755 is not left to CI f
     await Deno.remove(root, { recursive: true });
   }
 });
+
+Deno.test("a dropped cargo command gets the worker's git mirror rewrite, with no token (Issue #5994)", async () => {
+  await withCheckout(async (cwd) => {
+    const { calls, spawn } = recordingSpawn();
+    const mirror = `${cwd}/.git/vibe/cargo-git-mirrors/stSoftwareAU/Dep.git`;
+    const result = await runRepositoryCommand(
+      "cargo",
+      ["check"],
+      { cwd, timeoutMs: 1000, manifests: ["Cargo.toml"] },
+      {
+        spawn,
+        drop: agentDrop,
+        source: SOURCE,
+        trimRefused: false,
+        cargoGitMirrors: async () => ({
+          entries: [[
+            `url.file://${mirror}.insteadOf`,
+            "https://github.com/stSoftwareAU/Dep",
+          ]],
+          failures: [],
+        }),
+      },
+    );
+    assert(result.ok);
+    const final = callAt(calls, calls.length - 1);
+    assertEquals(final.executable, "sudo");
+    const afterEnv = final.args.slice(final.args.indexOf("env") + 1);
+    for (
+      const entry of [
+        "GIT_CONFIG_COUNT=2",
+        "GIT_CONFIG_KEY_0=safe.directory",
+        `GIT_CONFIG_VALUE_0=${cwd}`,
+        `GIT_CONFIG_KEY_1=url.file://${mirror}.insteadOf`,
+        "GIT_CONFIG_VALUE_1=https://github.com/stSoftwareAU/Dep",
+        "CARGO_NET_GIT_FETCH_WITH_CLI=true",
+      ]
+    ) {
+      assert(afterEnv.includes(entry), `missing ${entry}: ${final.args}`);
+    }
+    const env = final.options.env ?? {};
+    assertEquals(env.CARGO_NET_GIT_FETCH_WITH_CLI, "true");
+    assertEquals(env.GIT_CONFIG_COUNT, "2");
+    assertEquals(final.args.slice(-2), ["cargo", "check"]);
+  });
+});
+
+Deno.test("a non-cargo command returns its own result and gets no git mirror rewrite (Issue #5994)", async () => {
+  await withCheckout(async (cwd) => {
+    // A locked same-owner git dependency: a cargo command would get a mirror
+    // for it, so a non-cargo command carrying none shows the mirrors are
+    // cargo-only. The real mirror preparation is left in place.
+    await Deno.writeTextFile(
+      `${cwd}/Cargo.toml`,
+      '[package]\nname = "c"\nversion = "0.1.0"\n',
+    );
+    await Deno.writeTextFile(
+      `${cwd}/Cargo.lock`,
+      '[[package]]\nname = "dep"\nversion = "0.1.0"\n' +
+        'source = "git+https://github.com/stSoftwareAU/Dep?rev=abc#' +
+        "a".repeat(40) + '"\n',
+    );
+    const { calls, spawn } = recordingSpawn({
+      ok: true,
+      value: { ...OK, stdout: "checked 3 files\n" },
+    });
+    const passed = await runRepositoryCommand(
+      "deno",
+      ["check"],
+      { cwd, timeoutMs: 1000, manifests: ["Cargo.toml"] },
+      { spawn, drop: identityDrop, source: SOURCE, trimRefused: false },
+    );
+    assert(passed.ok, passed.ok ? "" : passed.error.message);
+    assertEquals(passed.value.stdout, "checked 3 files\n");
+    assertEquals(passed.value.code, 0);
+    const env = callAt(calls, 0).options.env ?? {};
+    assertEquals(env.GIT_CONFIG_COUNT, undefined);
+    assertEquals(env.CARGO_NET_GIT_FETCH_WITH_CLI, undefined);
+
+    const failing = recordingSpawn({
+      ok: true,
+      value: { ...OK, success: false, code: 3, stderr: "type error" },
+    });
+    const failed = await runRepositoryCommand(
+      "deno",
+      ["check"],
+      { cwd, timeoutMs: 1000 },
+      {
+        spawn: failing.spawn,
+        drop: identityDrop,
+        source: SOURCE,
+        trimRefused: false,
+      },
+    );
+    assert(failed.ok, failed.ok ? "" : failed.error.message);
+    assertEquals(failed.value.code, 3);
+    assertEquals(failed.value.stderr, "type error");
+  });
+});
+
+Deno.test("a cargo git mirror that cannot be prepared stops the command loudly (Issue #5994)", async () => {
+  await withCheckout(async (cwd) => {
+    const { calls, spawn } = recordingSpawn();
+    const result = await runRepositoryCommand(
+      "cargo",
+      ["check"],
+      { cwd, timeoutMs: 1000, manifests: ["Cargo.toml"] },
+      {
+        spawn,
+        drop: identityDrop,
+        source: SOURCE,
+        trimRefused: false,
+        cargoGitMirrors: async () => {
+          throw new Error("boom");
+        },
+      },
+    );
+    assertEquals(
+      result.ok ? "" : result.error.message,
+      "could not prepare the cargo git dependency mirrors: boom (Issue #5994)",
+    );
+    assertEquals(calls.length, 0);
+  });
+});
+
+Deno.test("cargo git mirror failures reach the stderr of a failed cargo run (Issue #5994)", async () => {
+  await withCheckout(async (cwd) => {
+    const { spawn } = recordingSpawn({
+      ok: true,
+      value: { ...OK, code: 101, stderr: "error: boom\n" },
+    });
+    const result = await runRepositoryCommand(
+      "cargo",
+      ["check"],
+      { cwd, timeoutMs: 1000 },
+      {
+        spawn,
+        drop: identityDrop,
+        source: SOURCE,
+        trimRefused: false,
+        cargoGitMirrors: async () => ({
+          entries: [],
+          failures: [
+            "could not mirror https://github.com/stSoftwareAU/Dep at abc: nope",
+          ],
+        }),
+      },
+    );
+    assert(result.ok);
+    assertEquals(
+      result.value.stderr,
+      "error: boom\ncargo git dependency mirror: could not mirror https://github.com/stSoftwareAU/Dep at abc: nope (Issue #5994)\n",
+    );
+  });
+});
+
+Deno.test("a dropped cargo command in a checkout whose path holds a space is still spawned, without the mirror (Issue #5994)", async () => {
+  const parent = await Deno.makeTempDir({ prefix: "vibe_5994_space_" });
+  const cwd = `${parent}/my checkout`;
+  try {
+    await Deno.mkdir(`${cwd}/.git`, { recursive: true });
+    // The access probe passes; the cargo run itself fails.
+    const calls: Call[] = [];
+    const spawn: typeof runWithTimeout = async (executable, args, options) => {
+      calls.push({ executable, args: [...args], options });
+      return args.at(-1) === "check"
+        ? { ok: true, value: { ...OK, code: 101, stderr: "error: boom\n" } }
+        : { ok: true, value: OK };
+    };
+    const mirror = `${cwd}/.git/vibe/cargo-git-mirrors/stSoftwareAU/Dep.git`;
+    const result = await runRepositoryCommand(
+      "cargo",
+      ["check"],
+      { cwd, timeoutMs: 1000, manifests: ["Cargo.toml"] },
+      {
+        spawn,
+        drop: agentDrop,
+        source: SOURCE,
+        trimRefused: false,
+        cargoGitMirrors: async () => ({
+          entries: [
+            [
+              `url.file://${mirror}.insteadOf`,
+              "https://github.com/stSoftwareAU/Dep",
+            ],
+            ["safe.directory", mirror],
+          ],
+          failures: [],
+        }),
+      },
+    );
+    assert(result.ok, result.ok ? "" : result.error.message);
+    const final = callAt(calls, calls.length - 1);
+    assertEquals(final.executable, "sudo");
+    assertEquals(final.args.slice(-2), ["cargo", "check"]);
+    assert(
+      !final.args.some((arg) =>
+        arg.startsWith("GIT_CONFIG_") ||
+        arg.startsWith("CARGO_NET_GIT_FETCH_WITH_CLI=")
+      ),
+      `${final.args}`,
+    );
+    const env = final.options.env ?? {};
+    assertEquals(env.GIT_CONFIG_COUNT, undefined);
+    assertEquals(env.CARGO_NET_GIT_FETCH_WITH_CLI, undefined);
+    assertEquals(
+      result.value.stderr,
+      "error: boom\n" +
+        `cargo git dependency mirror: could not pass git config url.file://${mirror}.insteadOf to the command: it holds a character that cannot be carried past sudo (Issue #5994)\n` +
+        "cargo git dependency mirror: could not pass git config safe.directory to the command: it holds a character that cannot be carried past sudo (Issue #5994)\n",
+    );
+  } finally {
+    await Deno.remove(parent, { recursive: true });
+  }
+});

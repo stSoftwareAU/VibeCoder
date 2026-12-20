@@ -1190,7 +1190,19 @@ reads that signal at both ends
   closes it from the title. Only `Part of #N` holds it: `Ref`, `Refs`,
   `References`, `Related to` and `Relates to` do not stop the title closing it.
   Both closers log the unmet criteria without applying
-  `needs-human` or posting repeated hand-off comments. The closer's merged-PR
+  `needs-human` or posting repeated hand-off comments. Since Issue #5892 both
+  closers also read the reasons of the unmet criteria, through
+  `recordBlockedCriteriaDependencies`
+  ([`blocked_criteria_dependencies.ts`](../../worker/deno/lib/blocked_criteria_dependencies.ts)).
+  When every unmet criterion's reason starts `blocked:` or `external:`, the
+  closer writes a `Depends on owner/repo#N` line into the issue body's worker
+  record block for each `blocked:` reference, so the dependency gate holds the
+  issue until that dependency closes instead of re-queuing it. A `blocked:`
+  reason that names no readable issue reference is named in the closer's log
+  output. When any unmet criterion is neither `blocked:` nor `external:`,
+  nothing is recorded and the issue stays queued, so the next run finishes it.
+  A failed write in `closeIssuesForMergedPrs` holds the PR back for a retry in
+  the next cycle. The closer's merged-PR
   listing cache key is now `prs_merged_any_v2`, as its entries carry
   `partOfRefs`. Existing-PR lookup
   also skips a merged PR with a `partial` or `missing` entry or a
@@ -1226,7 +1238,8 @@ reads that signal at both ends
   still unmet. A failed ready on a known draft releases the run as
   `interrupted`: the run outcome names the PR with the failure attached, the
   claim comment does not report it as raised ready, the PR stays an unarmed
-  draft, and the next run retries. This post-PR failure skips the whole-body
+  draft, and a promotion record is written first (next bullet); the sweep or
+  the next run then retries. This post-PR failure skips the whole-body
   infrastructure retry, so the verifier and posted comments are not repeated.
   When the state lookup cannot read the draft
   state (after one retry), the ready step is still attempted. A failed ready
@@ -1248,15 +1261,32 @@ reads that signal at both ends
   `Closes #N` unless an entry is `partial` or `missing`, which keeps
   `Part of #N`. An orphaned draft left
   anyway is readied by the sweep self-heal (Issue #4952).
+- **A failed ready leaves a promotion record** (Issue #5996). On a draft
+  continuation, when `gh pr ready` fails, completion classifies the failure
+  (rate limit, auth, network or other, quoting the redacted line that names the
+  cause) and, before the run returns `interrupted` and the claim is released,
+  writes a fleet-authored comment on the PR over REST. Its first line is the
+  marker `<!-- vibe-ready-promotion pr="N" head="<sha>" status="pending|promoted|exhausted" attempts="K" since="<iso>" next-after="<iso>" cause="…" -->`,
+  followed by prose giving the head, cause, attempts, age and next action. A
+  second failure on the same head updates that comment (attempts + 1) rather
+  than posting another. The PR body is untouched: it keeps its leading marker
+  and `Part of #N` / `Closes #N`, and the record does not claim the issue
+  complete. If the record cannot be written, the run's failure reason says so
+  and only the next run retries. The sweep's use of the record is in
+  [MERGE.md](../MERGE.md)
+  ([`ready_promotion_record.ts`](../../worker/deno/lib/ready_promotion_record.ts)).
 
 - **A timed-out run keeps a draft.** A run that times out (or is released on
   schedule) with its work preserved on the branch opens a DRAFT PR saying
   `Part of #N` — never a closing keyword, never auto-merge (the sweep skips
   drafts, Issue #1800; a continuation draft carries the marker, so the
-  orphaned-draft self-heal of Issue #4952 never readies it) — via
+  orphaned-draft self-heal of Issue #4952 never readies it, unless it carries
+  a promotion record for its live head, Issue #5996) — via
   [`draft_continuation_pr.ts`](../../worker/deno/lib/draft_continuation_pr.ts).
-  The fleet's own draft never holds its issue (`getBlockingPRForIssue`), so the
-  next run re-claims it, resumes the branch and finishes.
+  The fleet's own draft never holds its issue (`getBlockingPRForIssue`), and
+  nor does the default-branch fleet PR cap, even when other fleet PRs fill
+  it: finishing the draft opens no new PR (Issue #5996). The next run
+  re-claims the issue, resumes the branch and finishes.
 - **Ready, and merging as soon as possible.** When the resumed run completes,
   completion rewrites the draft's body (`Closes #N`, or `Part of #N` while an
   entry is `partial` or `missing`), runs `gh pr ready` and arms squash auto-merge in the
