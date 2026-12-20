@@ -1600,7 +1600,6 @@ Deno.test("recordContainerRestartOutcome - a reselection quota pause takes the b
     // launch: the host probe answers false, yet the launch ended only so the
     // next plan reselects. The next plan's live re-probe decides; this sleep
     // must not.
-    const asked: string[] = [];
     const reselect = await recordContainerRestartOutcome({
       ...base,
       quotaPause: quotaMarker({
@@ -1610,18 +1609,10 @@ Deno.test("recordContainerRestartOutcome - a reselection quota pause takes the b
           resetEpochMs: Date.now() + 3_600_000,
         },
       }),
-      poolHasAnotherTokenWithBudget: () => {
-        asked.push("reselect");
-        return Promise.resolve(false);
-      },
+      poolHasAnotherTokenWithBudget: () => Promise.resolve(false),
     });
     assertEquals(reselect.kind, "quota_pause");
     assertEquals(reselect.backoffSeconds, FAST_CONFIG.baseSleepSeconds);
-    assertEquals(
-      asked,
-      [],
-      "a reselection pause needs no host probe: the next plan re-probes live",
-    );
 
     // Control: every other label is spent, so the run ended in an ordinary
     // quota pause naming no label, and the full pause stands.

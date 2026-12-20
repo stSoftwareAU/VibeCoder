@@ -540,3 +540,34 @@ sequenceDiagram
   cancelled called job closes `gate` even under `continue-on-error`. Raised the
   cap to 30 in `.github/workflows/validate-scripts.yml`. No code or test change.
 - Checks run: none beyond reading the job log; the gate is verified by CI.
+
+
+## PR #5988 review repair — 20 December 2026
+
+The new reselection-backoff test now asserts only the returned outcome and
+sleep, retaining its ordinary-pause control. Its helper-call tracking array
+and assertion were removed as requested by review.
+
+Three behavioural regressions in `run_worker_test.ts` drive `runCoreLoop` with
+the real host-pool relaunch rule, pass its result through `runWorker` and the
+production quota-marker writer, then consume the file in a separate host
+process running `createContainerRestartBackoffCommand`. They assert 60 seconds
+when another label has 10% budget, 60 seconds when its launch-time budget is
+stale and a fallback is configured, and the ordinary 3,600-second pause when
+all labels were already spent. Health/budget responses and time are controlled;
+credentials are synthetic and the child process uses a cleared environment.
+No production behaviour is changed by this repair.
+
+The existing run-core fixture moved unchanged into
+`tests/support/run_core_fixture.ts`, shared by the original run-core suite and
+the new worker tests; it is not copied into a second implementation. Removing
+only the production marker's `spentCredential` propagation made both
+reselection cases fail with `sleep: "3600"` instead of `"60"`; the ordinary
+pause control still passed. That mutation was restored before verification.
+
+Validation: 154 tests passed across the run-core, run-worker, host-spent,
+production-relaunch and credential-stage suites. Formatting and lint passed
+on all four changed TypeScript files. The unit runner correctly excluded the
+backoff integration suite; its separate run passed all 51 tests. Type checks
+passed, and `deno task check:manifests` passed 948 tests with one ignored.
+The full repository quality gate is left to CI for this test-only review repair.
