@@ -189,6 +189,47 @@ Deno.test("detectRunInterrupted - a finished answer ending in a Not done: line i
   assertEquals(detectRunInterrupted(interruptedTail), true);
 });
 
+Deno.test("detectRunInterrupted - a finished answer with a Not done heading is not interrupted (Issue #6037)", () => {
+  // GRQ-AutoTrader#8409 run vibe-mxtyb3gl-43ed7a (Mac-Ultra-M2): the transcript
+  // ended subtype=success with a section headed "**Not done or still open**".
+  // A heading is a label for the work left out, like the Not done: label.
+  const answer = [
+    "- Ran `cargo test -p grq-lambda` separately: 3,290 passed, 0 failed.",
+    "- **Standards:** no violations.",
+    "",
+  ];
+  const items = [
+    "- **AWS Emulator checks:** not run here; PR Quality in CI has to run them.",
+    "- **Deployed account:** nothing was checked against one; #8805 owns that.",
+  ];
+  for (
+    const heading of [
+      "**Not done or still open**",
+      "**Not done**",
+      "__Not finished__",
+      "## Not done or still open",
+      "### Not complete",
+      "**Not done or still open:**",
+    ]
+  ) {
+    const tail = [...answer, heading, ...items].join("\n");
+    assertEquals(detectRunInterrupted(tail), false, `heading: ${heading}`);
+  }
+
+  // Positive controls: in-progress prose still reads as interrupted, whether
+  // or not it follows a heading.
+  for (
+    const line of [
+      "Not done yet — the quality gate is still running.",
+      "**Not done yet** — I'll continue once the build finishes.",
+      "The fix is not done.",
+    ]
+  ) {
+    const tail = [...answer, "**Not done or still open**", line].join("\n");
+    assertEquals(detectRunInterrupted(tail), true, `line: ${line}`);
+  }
+});
+
 Deno.test("usage limit - an exhausted provider balance (HTTP 402) is a usage limit, not a task failure (Issue #2613)", () => {
   for (
     const message of [
