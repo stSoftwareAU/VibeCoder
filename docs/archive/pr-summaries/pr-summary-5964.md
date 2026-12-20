@@ -184,3 +184,39 @@ integration was skipped because this host has no `.config.json`. Checkov was
 skipped because no `checkov` binary or image is present; the CI checkov job
 still runs it. An earlier attempt was stopped at my 900-second `timeout` while
 the unit-suite stage was still running; every stage before it had passed.
+
+
+## PR #6018 review repair — 20 December 2026
+
+The two remaining delimiter findings are corrected in
+`worker/deno/lib/fleet_review_secret_scan.ts`. `groupEnd` consumes a nested
+`$(` opener once, preserving the surrounding double-quote frame and the next
+argument. `commandWords` records structural delimiters alongside decoded
+words; `closingWord` uses that record, so quoted or escaped PowerShell braces
+and parentheses cannot close or extend a value. PowerShell backtick escapes
+preserve literal quotes and delimiters. The existing shared read budget stays.
+No duplicated rule implementation was found; the changed helpers are private
+to this scanner, and its existing per-command verdict is still the caller.
+
+Two public `scanSecretExposure` regressions failed before the repair and pass
+after it: `nested quoted substitutions keep the following target visible`
+and `quoted PowerShell delimiters do not close or extend a value`. They cover
+allowed targets staying silent, a following unreadable target firing, quoted
+opening/closing braces and parentheses, escaped quotes, and both attached and
+separate PowerShell option values. Existing tests, including the unclosed
+value and hostile-input cases, retain their assertions.
+
+Validation on the merged tree using the pinned Deno 2.9.9:
+- Scanner suite: 176 passed, 0 failed.
+- Formatting and lint on the two TypeScript files passed.
+- The full `./quality.sh --sequential` run passed its early static checks,
+  completeness checks, Mermaid and Markdown lint; config integration skipped
+  because this worktree has no operator configuration. It then aborted when
+  the local Semgrep startup probe exceeded its 10-second deadline. A separate
+  `semgrep --version` completed with a longer deadline. The full local gate
+  is therefore not claimed as passed; remaining checks require CI.
+
+Provenance: #5964 — Fleet secret scan: an allowed-host URL on a row clears a
+network command whose own target is unreadable. This repair responds to the
+latest review of PR #6018. No new production network request or credential
+access is introduced.

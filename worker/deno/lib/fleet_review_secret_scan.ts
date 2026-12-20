@@ -1032,15 +1032,18 @@ const REDIRECT_ATTACHED = /^(?:\d*|&)[<>]/;
 const URL_SCHEME_START = /^[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\//;
 
 /** The words a command names, or null when its read ran out of budget. */
-type CommandWords = { words: string[]; end: number } | null;
+type CommandWords =
+  | { words: string[]; delimiters: string[]; end: number }
+  | null;
 
 /**
  * The end of the `$( … )` or `( … )` group whose `(` is at `open`: the index
  * just after its closing `)`, or `stop` when it does not close first. Quotes
  * and backslash escapes are read as `shellCommands` in shell_command_words.ts
  * reads them: single quotes are literal, a backslash makes the next character
- * literal, and a nested `$(` or `(` (inside double quotes too) opens a deeper
- * group, so a quoted or escaped `)` does not close it. One linear pass.
+ * literal, and an unquoted `(` or a nested `$(` (inside double quotes too)
+ * opens a deeper group, so a quoted or escaped `)` does not close it. One
+ * linear pass.
  */
 function groupEnd(text: string, open: number, stop: number): number {
   const stack: string[] = [")"];
@@ -1053,7 +1056,10 @@ function groupEnd(text: string, open: number, stop: number): number {
       i++; // the escaped character is never a delimiter
     } else if (top === '"') {
       if (c === '"') stack.pop();
-      else if (text.startsWith("$(", i)) stack.push(")");
+      else if (text.startsWith("$(", i)) {
+        stack.push(")");
+        i++; // consume the whole opener; its parenthesis opens only one frame
+      }
     } else if (c === "'" || c === '"') {
       stack.push(c);
     } else if (c === "(") {
@@ -1090,10 +1096,19 @@ const DOUBLE_QUOTE_ESCAPES = '\\"$`';
  * a redirection is dropped with its target; only a redirection whose operator
  * is unquoted and unescaped counts (`">"` is an ordinary word). Returns null
  * when the read reaches `limit` before the text's end, so the caller can fail
- * closed.
+ * closed. Alongside each word, records only its structural delimiters before
+ * quote removal. PowerShell backticks escape the following character outside
+ * single quotes, so escaped quotes and delimiters remain literal there too.
  */
-function commandWords(text: string, from: number, limit: number): CommandWords {
+function commandWords(
+  text: string,
+  from: number,
+  limit: number,
+  powershell: boolean,
+): CommandWords {
   const out: string[] = [];
+  const delimiters: string[] = [];
+  let structural = "";
   let word = "";
   let started = false;
   let skipNext = false;
@@ -1111,7 +1126,9 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
       skipNext = true;
     } else if (word !== "" && !REDIRECT_ATTACHED.test(plain)) {
       out.push(word);
+      delimiters.push(structural);
     }
+    structural = "";
     word = "";
     started = false;
     unquoted = -1;
@@ -1131,6 +1148,12 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
       if (c === "'") quote = "";
       else word += c;
       i++;
+    } else if (powershell && c === "`") {
+      // PowerShell escapes the next character, including quotes and delimiters.
+      if (unquoted < 0) unquoted = word.length;
+      word += text.charAt(i + 1);
+      started = true;
+      i += 2;
     } else if (text.startsWith("$(", i)) {
       const j = groupEnd(text, i + 1, stop);
       word += text.slice(i, j);
@@ -1170,23 +1193,28 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
       started = true;
       i++;
     } else if (c === ")" && groups === 0) {
-      return { words: (finish(), out), end: i };
+      return { words: (finish(), out), delimiters, end: i };
     } else if (
       groups === 0 && (c === "\n" || c === ";" || c === "|" || c === "&")
     ) {
-      return { words: (finish(), out), end: i };
+      return { words: (finish(), out), delimiters, end: i };
     } else if (/\s/.test(c)) {
       finish();
       i++;
     } else if (c === "#" && !started) {
-      return { words: (finish(), out), end: i };
+      return { words: (finish(), out), delimiters, end: i };
     } else {
       if (c === '"' || c === "'" || c === "`") {
         quote = c;
         if (unquoted < 0) unquoted = word.length;
       } else {
-        if (c === "(" || c === "{") groups++;
-        else if ((c === ")" || c === "}") && groups > 0) groups--;
+        if (c === "(" || c === "{") {
+          groups++;
+          structural += c;
+        } else if (c === ")" || c === "}") {
+          if (groups > 0) groups--;
+          structural += c;
+        }
         word += c;
       }
       started = true;
@@ -1195,7 +1223,7 @@ function commandWords(text: string, from: number, limit: number): CommandWords {
   }
   if (i < text.length) return null;
   finish();
-  return { words: out, end: i };
+  return { words: out, delimiters, end: i };
 }
 
 /** Whether only blanks follow `from` up to a newline or `stop` (a `\` continuation). */
@@ -1221,18 +1249,19 @@ interface Target {
 const POWERSHELL_GROUP_OPEN = /^(?:@[({]|\()/;
 
 /**
- * The index of the word that closes a PowerShell value opened by `first` (the
- * value's text in `words[at]`), counting `(`/`{` against `)`/`}` across words,
- * or -1 when it never closes.
+ * The index of the word that closes a PowerShell value, or -1 if unclosed.
+ * Only delimiters recorded outside quotes and escapes by commandWords count;
+ * decoded literal braces and parentheses are data, never group boundaries.
  */
-function closingWord(words: string[], at: number, first: string): number {
-  let depth = 0;
-  for (let k = at; k < words.length; k++) {
-    for (const ch of k === at ? first : words[k]!) {
-      if (ch === "(" || ch === "{") depth++;
-      else if (ch === ")" || ch === "}") depth--;
+function closingWord(delimiters: string[], at: number): number {
+  const stack: string[] = [];
+  for (let k = at; k < delimiters.length; k++) {
+    for (const ch of delimiters[k]!) {
+      if (ch === "(") stack.push(")");
+      else if (ch === "{") stack.push("}");
+      else if (stack.pop() !== ch) return -1;
     }
-    if (depth <= 0) return k;
+    if (stack.length === 0) return k;
   }
   return -1;
 }
@@ -1246,7 +1275,11 @@ function closingWord(words: string[], at: number, first: string): number {
  * list (an abbreviation `wget` or PowerShell accepts, say) with an attached
  * `=value` or `:value` fails closed, as its value may name a target.
  */
-function targetsOf(words: string[], opts: TargetOptions): Target[] {
+function targetsOf(
+  words: string[],
+  delimiters: string[],
+  opts: TargetOptions,
+): Target[] {
   const out: Target[] = [];
   let bare = false;
   for (let i = 0; i < words.length; i++) {
@@ -1272,7 +1305,7 @@ function targetsOf(words: string[], opts: TargetOptions): Target[] {
           opts.powershell && value !== undefined &&
           POWERSHELL_GROUP_OPEN.test(value)
         ) {
-          const close = closingWord(words, i, value);
+          const close = closingWord(delimiters, i);
           if (close < 0) {
             out.push({ text: value, option: name, unread: "unclosed" });
             return out;
@@ -1314,9 +1347,14 @@ function readableTarget(target: string): boolean {
  * command word, so each command is judged by its own targets, whatever URLs the
  * row also names (Issue #5964).
  */
-function networkTargetProblem(name: string, words: string[]): string | null {
+function networkTargetProblem(
+  name: string,
+  words: string[],
+  delimiters: string[],
+): string | null {
   const targets = targetsOf(
     words,
+    delimiters,
     TARGET_OPTIONS.get(name) ?? NO_TARGET_OPTIONS,
   );
   if (targets.length === 0) {
@@ -1357,12 +1395,17 @@ function networkTargetsProblem(
     if (!NETWORK_COMMANDS.has(c.name) || HOST_ONLY_COMMANDS.has(c.name)) {
       continue;
     }
-    const read = commandWords(shell, c.end, c.end + budget);
+    const read = commandWords(
+      shell,
+      c.end,
+      c.end + budget,
+      TARGET_OPTIONS.get(c.name)?.powershell ?? false,
+    );
     if (read === null) {
       return `\`${c.name}\` starts more nested commands on this row than the scan reads`;
     }
     budget -= read.end - c.end;
-    const problem = networkTargetProblem(c.name, read.words);
+    const problem = networkTargetProblem(c.name, read.words, read.delimiters);
     if (problem !== null) return problem;
   }
   return null;

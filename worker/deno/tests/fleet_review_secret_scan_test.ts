@@ -2921,6 +2921,40 @@ Deno.test("a quoted word shaped like a redirection is an argument, not a redirec
 
 const PACKAGE_ONLY_RULE = "is not an http(s) URL on a package or loopback host";
 
+Deno.test("nested quoted substitutions keep the following target visible (PR #6018 review)", () => {
+  const run =
+    `curl https://registry.npmjs.org/x -o "$(printf '%s' "$(mktemp)")"`;
+  expectSilent(diffOf(WF, ["      - run: |", `          ${run}`]));
+  expectFinding(
+    diffOf(WF, ["      - run: |", `          ${run} "$T"`]),
+    WF,
+    3,
+    "the target `$T` of `curl`",
+  );
+});
+
+Deno.test("quoted PowerShell delimiters do not close or extend a value (PR #6018 review)", () => {
+  for (const literal of ['"}"', '"{"', "')'", "'('", '"`"}`""']) {
+    for (const option of ["-Headers ", "-Headers:"]) {
+      const value =
+        `${option}@{ X = ${literal}; Referer = 'https://api.github.com' }`;
+      expectSilent(diffOf(WF, [
+        "      - run: |",
+        `          Invoke-RestMethod -Uri https://api.github.com/x ${value}`,
+      ]));
+      expectFinding(
+        diffOf(WF, [
+          "      - run: |",
+          `          Invoke-RestMethod ${value} -Uri $T`,
+        ]),
+        WF,
+        3,
+        "the `-uri` value `$T` of `invoke-restmethod`",
+      );
+    }
+  }
+});
+
 Deno.test("a network command read ends at the `)` that closes its substitution or subshell (PR #6018 review)", () => {
   for (
     const run of [
