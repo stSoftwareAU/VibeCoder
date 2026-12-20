@@ -535,6 +535,19 @@ asks for the review explicitly:
   push does not. A compare that cannot be read refuses the merge with the cause
   (fail closed). A file list at GitHub's 300-file compare cap cannot prove
   carry-over, so it counts as not covered.
+- **A standing change request holds the merge** (Issue #5693). After the gate
+  passes, the worker re-reads the PR's reviews before the approval-coverage
+  check and the final recheck. If any reviewer's latest decisive review
+  (`COMMENTED` and `PENDING` ignored, latest by `submittedAt`) is
+  `CHANGES_REQUESTED`, the PR is held as `changes_requested`: no merge call,
+  logged, re-read next scan, not escalated. Fleet logins count here, because
+  a blocking verdict only withholds a merge (fleet approvals still do not count
+  as review). The request stands whatever commit it was given on, as on
+  GitHub, and clears when that reviewer approves later or the review is
+  dismissed. An approval, fresh or carried over a clean base sync, does not
+  outrank it. An unreadable review list refuses the merge with the cause (fail
+  closed). The owner's emergency merge is the owner merging by hand or
+  dismissing the review; the worker adds no override.
 - **Then the freshness recheck**
   ([Issue #5693](#merge-result-freshness-issue-5693)). Just before the merge
   call the base comparison is read again. A moved base defers the PR as
@@ -550,7 +563,8 @@ up to date"), that uses a merge queue, or that is a `milestone/**` branch is
 untouched: it still goes through native auto-merge, which GitHub holds until
 the required checks are green. A default branch whose required checks are not
 strict (or whose strictness cannot be read) takes the gated direct merge
-instead, with no outside approval read
+instead. It still asks for no outside approval, but it reads the reviews for a
+standing change request (`changes_requested`)
 ([Issue #5693](#merge-result-freshness-issue-5693)).
 
 **GitHub's own refusal outranks the rules endpoint** (Issue #1763). "Required
@@ -570,15 +584,21 @@ flowchart TD
     A[PR targets the default branch] --> B{Required checks on the base?}
     B -- yes --> S{"Strict, merge queue<br/>or milestone/**?"}
     S -- yes --> C["gh pr merge --auto — GitHub holds it"]
-    S -- "no (not strict)" --> G2["Pre-merge gate:<br/>green · current · settled head<br/>(no approval read)"]
+    S -- "no (not strict)" --> G2["Pre-merge gate:<br/>green · current · settled head<br/>(no approval needed)"]
     G2 -- blocks --> Y["Deferred: gate reason<br/>(retried next scan)"]
-    G2 -- passes --> W
+    G2 -- passes --> R2{"Latest review of any<br/>reviewer requests changes?"}
+    R2 -- yes --> CR["Held: changes_requested<br/>(logged, re-read next scan)"]
+    R2 -- unreadable --> F
+    R2 -- no --> W
     B -- no --> D{Approving review from<br/>outside the fleet?}
     D -- no --> E["Held: default_branch_unapproved<br/>(logged, re-read next scan)"]
     D -- unreadable --> F[Refused — fail closed]
     D -- yes --> G[Pre-merge gate:<br/>green · current · settled head]
     G -- blocks --> E
-    G -- passes --> V{"Approval covers the<br/>gated head commit?"}
+    G -- passes --> R1{"Latest review of any<br/>reviewer requests changes?"}
+    R1 -- yes --> CR
+    R1 -- unreadable --> F
+    R1 -- no --> V{"Approval covers the<br/>gated head commit?"}
     V -- no --> E
     V -- compare unreadable --> F
     V -- yes --> W{"Base unchanged since<br/>the gate? (recheck)"}
@@ -727,7 +747,16 @@ Paths checked:
   `default_branch_unapproved` until it is approved again. An unreadable compare
   refuses the merge, and a file list at GitHub's 300-file compare cap counts as
   not covered. A clean base-sync push carries the approval over. A repair push
-  that changes a PR file does not.
+  that changes a PR file does not. A carried-over approval does not outrank a
+  change request: after the gate, the worker re-reads the reviews and holds the
+  PR as `changes_requested` when any reviewer's latest decisive review is
+  `CHANGES_REQUESTED`, fleet logins included, and an unreadable list refuses
+  the merge. The case was `stSoftwareAU/GRQ-AutoTraderBackTesting#621`
+  (6 Dec 2026): `Develop` unprotected, approval by `nleck` at 02:29 UTC on the
+  earlier head, a base-sync push, `stsoftware-pr-reviewer` `CHANGES_REQUESTED`
+  at 03:24 UTC on the exact current head, and a worker direct merge at 03:29
+  UTC. Pinned by
+  `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`.
 - GitHub auto-merge (`enableAutoMerge` in `pr_auto_merge.ts`): GitHub merges
   once the required checks pass. Freshness against a moved base is GitHub's own
   job, and it holds only where the branch rule requires branches to be up to
@@ -751,7 +780,10 @@ Paths checked:
   `directMergePr` is passed `baseEnforcesRequiredChecks: true`: GitHub still
   enforces the required checks on this non-admin merge, so a
   default-branch PR needs no outside approval (the Issue #2416 guard's
-  branch-protection condition holds). The gate, the `--match-head-commit` pin
+  branch-protection condition holds). It does read the reviews after the gate
+  and holds the PR as `changes_requested` while any reviewer's latest decisive
+  review requests changes, with the same rules and the same test as above. The
+  gate, the `--match-head-commit` pin
   and the final base recheck (`behind_target`) all apply. A GitHub policy
   refusal on that route holds the PR (deferred, retried next scan) instead of
   arming `--auto`. A merge-queue base is left to the queue (Issue #4424).
@@ -814,14 +846,20 @@ Residual GitHub limitations:
   branches to be up to date") or by using a merge queue.
 - The rules endpoint does not say whether the worker's own identity may bypass
   a rule. On a default branch whose required checks are not strict, the gated
-  direct merge (`baseEnforcesRequiredChecks`) reads no reviews and relies on
-  GitHub to enforce the rule's other requirements, such as required reviews.
+  direct merge (`baseEnforcesRequiredChecks`) reads the reviews only for a
+  standing change request and relies on GitHub to enforce the rule's other
+  requirements, such as required reviews.
   The worker never passes `--admin`, but where a repository owner has made the
   worker's identity a bypass actor of that rule, the worker cannot tell
   whether GitHub applies the bypass to its direct merge. The gate still
   requires green checks on the pinned head and a head level with the base.
   Only the owner closes this, by removing the bypass or by making the checks
   strict.
+- On a base that keeps native `gh pr merge --auto` (strict required checks, a
+  merge queue, `milestone/**`, or the Issue #1763 policy-protected base),
+  GitHub decides the merge. A change request blocks it only where the base's
+  protection requires an approving review, because the worker reads no reviews
+  on that path.
 
 #### The milestone base is behind the default branch
 

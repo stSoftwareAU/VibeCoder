@@ -410,13 +410,15 @@ Deno.test("strictness is memoised per repo/base: a later answer is not used unti
 // ---------------------------------------------------------------------------
 
 function defaultBranchGh(behindBy: number) {
-  const state = { merged: false, reviewsRead: false };
+  const state = { merged: false };
   const gh = (args: string[]): Promise<string> => {
     const joined = args.join(" ");
+    if (args[0] === "pr" && args[1] === "view" && joined.includes("reviews")) {
+      return Promise.resolve("[]");
+    }
     if (args[0] === "pr" && args[1] === "view") return Promise.resolve("main");
     if (joined.includes("default_branch")) return Promise.resolve("main");
     if (args[0] === "api" && args[1]?.includes("/reviews")) {
-      state.reviewsRead = true;
       return Promise.resolve("[]");
     }
     if (args[0] === "api" && args[1]?.includes("/compare/")) {
@@ -453,7 +455,6 @@ Deno.test("directMergePr - baseEnforcesRequiredChecks lets a default-branch PR m
   });
   assertEquals(result, { ok: true, value: { merged: true } });
   assertEquals(state.merged, true);
-  assertEquals(state.reviewsRead, false);
 });
 
 Deno.test("directMergePr - baseEnforcesRequiredChecks still defers a head behind the base, with no merge", async () => {
@@ -522,6 +523,7 @@ function e2eGh(behindBy: number) {
         }));
       }
       if (joined.includes(".baseRefName")) return Promise.resolve("main");
+      if (joined.includes("--json reviews")) return Promise.resolve("[]");
     }
     if (joined.includes("default_branch")) return Promise.resolve("main");
     if (args[0] === "api" && args[1] === "graphql") {

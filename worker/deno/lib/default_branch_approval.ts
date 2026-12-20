@@ -139,14 +139,29 @@ export function latestApprovedCommits(
       .map((a) => a.trim().toLowerCase())
       .filter((a) => a.length > 0),
   );
+  return [...latestVerdicts(reviews, fleet).values()]
+    .filter((v) => v.state === "APPROVED")
+    .map((v) => v.oid);
+}
 
+/**
+ * Each reviewer's latest decisive review, keyed by trimmed lower-case login.
+ * `COMMENTED` and `PENDING` reviews are skipped; "latest" is decided by
+ * `submittedAt` (an undated review sorts oldest; ties go to the later array
+ * entry). Logins in `excludedLogins` (already lower-cased) are left out. The
+ * one owner of the "latest verdict per reviewer" rule (Issue #5693).
+ */
+function latestVerdicts(
+  reviews: readonly PrReview[],
+  excludedLogins: ReadonlySet<string>,
+): Map<string, { state: string; at: number; oid: string }> {
   const latestByReviewer = new Map<
     string,
     { state: string; at: number; oid: string }
   >();
   for (const review of reviews) {
     const login = review.author.trim().toLowerCase();
-    if (!login || fleet.has(login)) continue;
+    if (!login || excludedLogins.has(login)) continue;
     const state = review.state.trim().toUpperCase();
     if (state === "COMMENTED" || state === "PENDING") continue;
 
@@ -163,10 +178,25 @@ export function latestApprovedCommits(
       });
     }
   }
+  return latestByReviewer;
+}
 
-  return [...latestByReviewer.values()]
-    .filter((v) => v.state === "APPROVED")
-    .map((v) => v.oid);
+/**
+ * Logins (sorted, lower-cased) whose latest decisive review is
+ * `CHANGES_REQUESTED` (Issue #5693; GRQ-AutoTraderBackTesting#621 merged over
+ * the fleet reviewer's change request on its head after an approval carried
+ * over a base sync). Fleet logins are included: a fleet reviewer's blocking
+ * verdict only withholds a merge, never grants one. The request is outstanding
+ * whatever commit it was given on, as on GitHub: it stands until that reviewer
+ * approves later or the review is dismissed.
+ */
+export function outstandingChangeRequests(
+  reviews: readonly PrReview[],
+): string[] {
+  return [...latestVerdicts(reviews, new Set()).entries()]
+    .filter(([, v]) => v.state === "CHANGES_REQUESTED")
+    .map(([login]) => login)
+    .sort();
 }
 
 /**

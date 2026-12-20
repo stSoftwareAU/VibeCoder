@@ -1609,7 +1609,8 @@ export async function enableAutoMerge(
       // fleet logins and let a genuine outside approval stand in for the
       // branch protection that is not there. On a base whose required checks
       // are not strict, `baseEnforcesRequiredChecks` tells the gate GitHub
-      // enforces those checks, so no approval is read (Issue #5693).
+      // enforces those checks, so no approval is required; the direct merge
+      // still holds on a reviewer's request for changes (Issue #5693).
       const merge = await (options.directMergeFn ?? directMergePr)(
         repo,
         prNumber,
@@ -1678,6 +1679,13 @@ export async function enableAutoMerge(
           directMergeDeferred: true,
           message:
             `PR #${prNumber} held on default branch '${baseRefName}': no approving review from outside the fleet on its current head commit, and the base has no required checks to enforce one (Issue #1082, #5693)`,
+        };
+      } else if (merge.value.blocked === "changes_requested") {
+        return {
+          result: AutoMergeResult.Deferred,
+          directMergeDeferred: true,
+          message:
+            `PR #${prNumber} held on default branch '${baseRefName}': a reviewer's latest review requests changes, so no approval authorises the worker's merge; it is re-read next scan and stays held until that reviewer approves or the review is dismissed (Issue #5693)`,
         };
       } else if (merge.value.blocked === "merge_queue") {
         // Issue #4424: the base is behind a merge queue, which lands its PRs.
