@@ -21,6 +21,7 @@ import {
   CLAUDE_ENV_DENYLIST,
   extractStreamJsonText,
   getTokenEstimate,
+  IN_FLIGHT_SILENCE_PERIODS,
   runClaudeWithRetry,
   runClaudeWithTimeout,
   scanAgentCiCargoChecks,
@@ -1650,5 +1651,64 @@ Deno.test({
     if (!result.ok) return;
     assertEquals(result.value.timedOut, false);
     assertEquals(result.value.timeoutReason, undefined);
+  },
+});
+
+Deno.test({
+  name:
+    "runClaudeWithTimeout - an in-flight tool that never returns is still killed by the no-output watchdog (Issue #6032, #5062)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    // One tool_use line, then silence for good: the Issue #5062 wedge. The
+    // suspension for an in-flight tool is bounded, so the silence watchdog
+    // still kills the run in-container, well before the hard deadline.
+    const result = await withGatedStub(
+      [
+        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}'`,
+        agentStubGate(),
+      ].join("\n"),
+      async (stub) => {
+        const clock = fakeClock();
+        const firstLine = Promise.withResolvers<void>();
+        const logLines: string[] = [];
+        const run = runClaudeWithTimeout({
+          clock,
+          prompt: "test",
+          agentBinaryPath: stub.path,
+          timeoutSeconds: 3_600,
+          killAfterSeconds: 2,
+          noOutputTimeout: 2,
+          onActivity: () => firstLine.resolve(),
+          logger: createLogger({
+            write: (line) => logLines.push(line),
+            host: "",
+          }),
+        });
+        await firstLine.promise;
+        await clock.armedFor(2_000);
+        // Every period but the last is suspended for the in-flight tool.
+        await clock.advance((IN_FLIGHT_SILENCE_PERIODS - 1) * 2_000);
+        assert(
+          !logLines.some((line) => line.includes("produced no output")),
+          "the watchdog must be suspended while the tool is in flight",
+        );
+        // The last period is not. Assert before awaiting, so an unbounded
+        // suspension fails here instead of hanging on the gated stub.
+        await clock.advance(2_000);
+        assert(
+          logLines.some((line) => line.includes("produced no output")),
+          "the watchdog must fire once the in-flight budget is spent",
+        );
+        return await run;
+      },
+    );
+    assert(
+      result.ok,
+      `expected ok result, got ${!result.ok && result.error.message}`,
+    );
+    if (!result.ok) return;
+    assertEquals(result.value.timedOut, true);
+    assertEquals(result.value.timeoutReason, "no-output");
   },
 });
