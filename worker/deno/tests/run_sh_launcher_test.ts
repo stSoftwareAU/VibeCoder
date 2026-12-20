@@ -22,7 +22,12 @@
  * Australian English spelling throughout (behaviour, colour, etc.).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   AGENT_STATE_VOLUME_NAME,
   APPROVAL_STATE_VOLUME_NAME,
@@ -84,6 +89,16 @@ const MANIFEST = parseContainerManifest(
   await Deno.readTextFile(`${REPO_ROOT}/container/tools.json`),
 );
 const TARGETS = containerTargetPaths(MANIFEST);
+/** The staged credential directory is named for the launcher's container. */
+function stagedMounts(mounts: string[]): string[] {
+  return mounts.map((m) =>
+    m.replace(
+      /\/run-credentials\/vibe-coder-\d+\//,
+      "/run-credentials/<container>/",
+    )
+  );
+}
+
 const PROVIDER_SUBDIR = activeAgentProvider().credentials.subdir;
 const IMAGE = await resolveContainerImageReference(REPO_ROOT);
 
@@ -170,7 +185,7 @@ Deno.test("run.sh - launches the container with exactly the permitted mounts", a
     assert(args, `no container run was recorded: ${outcome.stderr}`);
     assertEquals(args[0], "run");
 
-    assertEquals(mountValues(args), [
+    assertEquals(stagedMounts(mountValues(args)), [
       // The checkout is read-only (Issue #514): the worker never modifies
       // the code it is running.
       `${REPO_ROOT}:${TARGETS.base}:ro`,
@@ -185,7 +200,8 @@ Deno.test("run.sh - launches the container with exactly the permitted mounts", a
       // Issue #4067: only the worker's `gh` material and the active
       // provider's credential sub-directory are exposed.
       `${harness.tmpDir}/credentials/gh:${TARGETS.credentials}/gh:ro`,
-      `${harness.tmpDir}/credentials/${PROVIDER_SUBDIR}:` +
+      // The selected provider token is a per-container staged copy (Issue #5973).
+      `${harness.tmpDir}/home/.vibe-coder/run-credentials/<container>/${PROVIDER_SUBDIR}:` +
       `${TARGETS.credentials}/${PROVIDER_SUBDIR}:ro`,
     ]);
 
@@ -572,6 +588,198 @@ Deno.test("run.sh - exits with the container's exit status", async () => {
   } finally {
     await harness.cleanup();
   }
+});
+
+Deno.test("run.sh - removes its own staged provider credential after a failed run and leaves a concurrent launch's copy (Issue #5973)", async () => {
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "0",
+    STUB_RUN_EXIT: "17",
+  });
+  try {
+    // A concurrent launch's staged copy, which this launch must never touch.
+    const concurrentDir =
+      `${harness.tmpDir}/home/.vibe-coder/run-credentials/vibe-coder-concurrent`;
+    const concurrentFile = `${concurrentDir}/${PROVIDER_SUBDIR}/provider.env`;
+    const concurrentContent = "CLAUDE_CODE_OAUTH_TOKEN=synthetic-concurrent\n";
+    await Deno.mkdir(`${concurrentDir}/${PROVIDER_SUBDIR}`, {
+      recursive: true,
+    });
+    await Deno.writeTextFile(concurrentFile, concurrentContent);
+
+    const outcome = await runLauncher(harness);
+    assertEquals(outcome.code, 17, outcome.stderr);
+
+    // Positive control: the launch mounted a staged copy of its own.
+    const args = await recorded(harness, "run");
+    assert(args, `no container run was recorded: ${outcome.stderr}`);
+    const suffix = `:${TARGETS.credentials}/${PROVIDER_SUBDIR}:ro`;
+    const mount = mountValues(args).find((m) => m.endsWith(suffix));
+    assert(mount, "the provider credential mount was not recorded");
+    const source = mount.slice(0, -suffix.length);
+    const stagedRoot = `${harness.tmpDir}/home/.vibe-coder/run-credentials/`;
+    assert(source.startsWith(stagedRoot), `unexpected source: ${source}`);
+    assert(!source.startsWith(`${concurrentDir}/`), "used the concurrent copy");
+
+    // Its own staged container directory is gone after the failed run.
+    const ownDir = source.slice(0, source.lastIndexOf("/"));
+    await assertRejects(() => Deno.stat(ownDir), Deno.errors.NotFound);
+
+    // The concurrent launch's copy is untouched.
+    assertEquals(await Deno.readTextFile(concurrentFile), concurrentContent);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test("run.sh - removes its own staged provider credential when the launch is cancelled with SIGTERM, and leaves a concurrent launch's copy (Issue #5973)", async () => {
+  const harness = await setupHarness({
+    STUB_IMAGE_INSPECT_EXIT: "0",
+    STUB_RUN_SLEEP: "60",
+    STUB_RUN_SIGNAL_EXIT: "143",
+  });
+  try {
+    // A concurrent launch's staged copy, which this launch must never touch.
+    const concurrentDir =
+      `${harness.tmpDir}/home/.vibe-coder/run-credentials/vibe-coder-concurrent`;
+    const concurrentFile = `${concurrentDir}/${PROVIDER_SUBDIR}/provider.env`;
+    const concurrentContent = "CLAUDE_CODE_OAUTH_TOKEN=synthetic-concurrent\n";
+    await Deno.mkdir(`${concurrentDir}/${PROVIDER_SUBDIR}`, {
+      recursive: true,
+    });
+    await Deno.writeTextFile(concurrentFile, concurrentContent);
+
+    const child = spawnLauncher(harness);
+    assert(
+      await waitForRecord(harness, "run"),
+      "the container never started",
+    );
+
+    // Positive control: while running, the launch's own staged copy exists.
+    const args = await recorded(harness, "run");
+    assert(args, "no container run was recorded");
+    const suffix = `:${TARGETS.credentials}/${PROVIDER_SUBDIR}:ro`;
+    const mount = mountValues(args).find((m) => m.endsWith(suffix));
+    assert(mount, "the provider credential mount was not recorded");
+    const source = mount.slice(0, -suffix.length);
+    const stagedRoot = `${harness.tmpDir}/home/.vibe-coder/run-credentials/`;
+    assert(source.startsWith(stagedRoot), `unexpected source: ${source}`);
+    assert(!source.startsWith(`${concurrentDir}/`), "used the concurrent copy");
+    assert((await Deno.stat(source)).isDirectory, "staged copy is missing");
+    assert(
+      (await Deno.stat(`${source}/provider.env`)).isFile,
+      "staged provider.env is missing",
+    );
+
+    child.kill("SIGTERM");
+    const output = await child.output();
+    assertEquals(
+      output.code,
+      143,
+      new TextDecoder().decode(output.stderr),
+    );
+
+    // Its own staged container directory is gone after the cancelled run.
+    const ownDir = source.slice(0, source.lastIndexOf("/"));
+    await assertRejects(() => Deno.stat(ownDir), Deno.errors.NotFound);
+
+    // The concurrent launch's copy is untouched.
+    assertEquals(await Deno.readTextFile(concurrentFile), concurrentContent);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+Deno.test({
+  name:
+    "run.sh - refuses the launch with a redacted diagnostic when the host credential pool fails its check, starts no container and leaves no staged copy (Issue #5973)",
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    const harness = await setupHarness({ STUB_IMAGE_INSPECT_EXIT: "0" });
+    try {
+      // An unselected pool file that is not owner-only: it would never reach
+      // the container, yet the host must still refuse the launch.
+      const secret = "synthetic-5973-unselected-value";
+      const wideFile = `${harness.tmpDir}/credentials/claude/provider-2.env`;
+      await Deno.writeTextFile(wideFile, `CLAUDE_CODE_OAUTH_TOKEN=${secret}\n`);
+      await Deno.chmod(wideFile, 0o644);
+      const stageRoot = `${harness.tmpDir}/home/.vibe-coder/run-credentials`;
+
+      const outcome = await runLauncher(harness);
+      const output = `${outcome.stdout}\n${outcome.stderr}`;
+      assert(outcome.code !== 0, `the launch was not refused: ${output}`);
+      assertStringIncludes(output, "credential-permissions-too-open");
+      assert(!output.includes(secret), "the token value was not redacted");
+      assertEquals(await recorded(harness, "run"), null);
+      let staged: string[] = [];
+      try {
+        staged = await Array.fromAsync(Deno.readDir(stageRoot), (e) => e.name);
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+      assertEquals(staged, [], "a staged credential copy was left behind");
+
+      // Positive control: the same harness without the wide file launches.
+      // A two-token pool would make the default selector probe the network
+      // budget endpoint, so the control drops the second file instead.
+      await Deno.remove(wideFile);
+      const control = await runLauncher(harness);
+      assertEquals(control.code, 0, control.stderr);
+      assert(
+        await recorded(harness, "run"),
+        `no container run was recorded: ${control.stderr}`,
+      );
+    } finally {
+      await harness.cleanup();
+    }
+  },
+});
+
+// Covers the "pause, retain work and retry safely" path of a refused launch.
+Deno.test({
+  name:
+    "run.sh - a launch refused for a failing host credential pool records its failure for the self-heal backoff, keeps the work volumes, and the next launch retries once the pool passes (Issue #5973)",
+  ignore: Deno.build.os === "windows",
+  fn: async () => {
+    const harness = await setupHarness(
+      { STUB_IMAGE_INSPECT_EXIT: "0" },
+      { denoStub: true },
+    );
+    try {
+      const secret = "synthetic-5973-retry-value";
+      const wideFile = `${harness.tmpDir}/credentials/claude/provider-2.env`;
+      await Deno.writeTextFile(wideFile, `CLAUDE_CODE_OAUTH_TOKEN=${secret}\n`);
+      await Deno.chmod(wideFile, 0o644);
+
+      const refused = await runLauncher(harness);
+      const output = `${refused.stdout}\n${refused.stderr}`;
+      assert(refused.code !== 0, `the launch was not refused: ${output}`);
+      assertStringIncludes(output, "credential-permissions-too-open");
+      assert(!output.includes(secret), "the token value was not redacted");
+      assertEquals(await recorded(harness, "run"), null);
+      assertEquals(await removedVolumes(harness), []);
+      const failed = await recorded(harness, "container-restart-backoff");
+      assert(failed, "the refusal was not recorded for the self-heal backoff");
+      assertEquals(
+        failed[failed.indexOf("--exit-status") + 1],
+        String(refused.code),
+      );
+
+      // Once the pool passes, the next launch retries and records success.
+      await Deno.remove(wideFile);
+      const retry = await runLauncher(harness);
+      assertEquals(retry.code, 0, retry.stderr);
+      assert(
+        await recorded(harness, "run"),
+        `no container run was recorded: ${retry.stderr}`,
+      );
+      const succeeded = await recorded(harness, "container-restart-backoff");
+      assert(succeeded, "the retry did not record its outcome");
+      assertEquals(succeeded[succeeded.indexOf("--exit-status") + 1], "0");
+      assertEquals(await removedVolumes(harness), []);
+    } finally {
+      await harness.cleanup();
+    }
+  },
 });
 
 // ---------------------------------------------------------------------------

@@ -77,7 +77,7 @@ _enabled_ coding-agent provider:
 | the worker log directory              | `/home/vibe/logs`                               | `rw` |
 | staged `.config.json` dir             | `/home/vibe/.vibe-coder/run-config`             | `ro` |
 | `…/credentials/gh`                    | `/home/vibe/.vibe-coder/credentials/gh`         | `ro` |
-| `…/credentials/<provider>`            | `/home/vibe/.vibe-coder/credentials/<provider>` | `ro` |
+| `…/credentials/<provider>` (staged copy, see below) | `/home/vibe/.vibe-coder/credentials/<provider>` | `ro` |
 | each `custom_label_prompts` directory | `/home/vibe/.vibe-coder/custom-prompts/<n>`     | `ro` |
 
 - **The checkout is the worker's own code**, not host data: the image ships only
@@ -116,6 +116,34 @@ _enabled_ coding-agent provider:
   subprocess can read another vendor's secret. The sub-directory names come from
   the provider descriptors, so the enabled set decides which directories are
   mounted without touching the mount construction.
+- **The launch plan stages one token per provider pool (Issue #5973).** The host
+  launch-plan command selects one token from a provider's token pool with the
+  same selector and budget probe the worker used in the container, run on the
+  host at launch (primed with the previous run's spent pool label, a file stem
+  only, with its reset capped at seven days from when the host accepted it,
+  however often it is read), copies only that token
+  file plus the sub-directory's non-token regular files to
+  `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
+  `0700`, files `0600`) and mounts that copy read-only at the provider's
+  credential target, instead of the whole sub-directory. Unselected pool files
+  are not mounted. The host reads each of these inputs within 64 KiB
+  (`MAX_CREDENTIAL_INPUT_BYTES`): a token file over the cap refuses the launch
+  and removes its staged copy, a larger non-token file stays on the host and is
+  logged by name, and an over-cap `pool-state.json` or spent record is treated
+  as absent. A launch whose selection or staging fails is refused (the
+  plan exits non-zero, the launcher loop retries and the work stays in the named
+  volumes). Each launcher removes its own container's staged copy on exit; a
+  `SIGKILL`ed launcher leaves it behind, like its plan file. Rotation across the
+  pool now happens per launch: the container holds one token plus a non-secret
+  `pool-state.json` (labels and launch-time budgets), so a spent token ends the
+  run as a quota pause while another pool token has budget, ahead of any
+  provider fallback, and the host restart backoff restarts sooner, after which
+  the next launch selects again. Limits: the selected token is
+  still readable by the container's single account, which the coding agent
+  shares; other enabled providers' sub-directories (single credentials kept for
+  provider fallback) are still mounted whole; concurrent runs in one container
+  share the one selected token; and a plan built without the staging sources
+  (tests, the tabletop runner) still mounts the whole sub-directory.
 - **The container-side `/home/vibe/.vibe-coder` is a local 0700 directory
   (Issue #5879).** That is the path inside the container, not the host's
   `~/.vibe-coder`. In a fleet container with virtiofs credential mounts, the
@@ -409,7 +437,8 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   sub-directory read-only, and none mounts a GitHub App key kept at the
   credential directory's root or passes a `GITHUB_APP_*` `--env`. That is the
   launch plan only; no container was started on any runtime. R11 stays open,
-  and R9 (provider credentials) is not addressed by this and stays open.
+  and R9 (provider credentials) is only narrowed (the unselected pool files are
+  no longer mounted, Issue #5973; the selected token still is) and stays open.
 
 ## The container root filesystem is read-only
 

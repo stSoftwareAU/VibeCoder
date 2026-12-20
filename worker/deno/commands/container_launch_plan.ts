@@ -54,8 +54,25 @@ import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { resolveContainerImageReference } from "../lib/container_image_hash.ts";
 import {
   agentProvidersBuildValue,
+  CLAUDE_PROVIDER_ID,
+  resolveAgentProvider,
   reviewImageAgentProviders,
 } from "../lib/agent_provider.ts";
+import {
+  createClaudeCredentialPool,
+  exhaustedWindowFor,
+} from "../lib/claude_credential_pool.ts";
+import {
+  type ClaudePoolState,
+  parseClaudeLabelList,
+} from "../lib/claude_pool_state.ts";
+import type { ProviderTokenSelector } from "../lib/credential_preflight.ts";
+import {
+  providerCredentialStageRoot,
+  readHostSpentCredential,
+  removeStagedProviderCredentials,
+  stageSelectedProviderCredentials,
+} from "../lib/provider_credential_stage.ts";
 import { readConfiguredAgentProviderSet } from "../lib/agent_provider_config.ts";
 import { resolveEgressAllowlist } from "../lib/egress_allowlist.ts";
 import { readImgbbApiKeyFromEnv } from "../lib/imgbb_upload.ts";
@@ -125,6 +142,21 @@ export async function buildLaunchPlanForCommand(
     probe?: ContainerRuntimeProbe;
     /** Host platform the runtime is resolved for. Defaults to `Deno.build.os`; injectable for tests (Issue #5088). */
     platform?: string;
+    /**
+     * Picks the one token per pooled provider that is staged for the
+     * container (Issue #5973). Injectable for tests; the default is the pooled
+     * provider's credential-pool start-up selector, the same ranking the
+     * worker used inside the container.
+     */
+    selectProviderToken?: ProviderTokenSelector;
+    /**
+     * Pooled subscriptions an earlier container of the same review round
+     * already tried for the model it is relaunched for (Issue #5973): the
+     * default selection stages an untried one while one remains.
+     */
+    avoidClaudeLabels?: readonly string[];
+    /** Told the pool label staged for the container (Issue #5973). */
+    onStagedClaudeLabel?: (label: string) => void;
   } = {},
 ): Promise<ContainerLaunchPlan> {
   const env = options.env ?? ((name: string) => Deno.env.get(name));
@@ -410,47 +442,120 @@ export async function buildLaunchPlanForCommand(
     containerfile = options.strippedContainerfile;
   }
 
-  const plan = buildContainerLaunchPlan({
-    claimFloors,
-    descriptor,
-    manifest,
-    image,
-    containerName,
-    watchdogSeconds,
-    hostPaths,
-    agentProviders: providers,
-    imageAgentProviders: imageProviders,
-    buildCommit,
-    ...(customPromptPaths.length > 0 ? { customPromptPaths } : {}),
-    ...(containerToolsSpecJson ? { containerToolsSpecJson } : {}),
-    ...(hostId ? { hostId } : {}),
-    ...(hostDisk ? { hostDisk } : {}),
-    ...(runCap ? { runCap } : {}),
-    planEpochSeconds: Math.floor(now() / 1000),
-    resources,
-    repoRoot: baseDir,
-    runtimeVersion,
-    egressAllowHosts,
-    ...(containerfile ? { containerfile } : {}),
-    ...(extension ? { containerExtension: extension } : {}),
+  // Only the selected token of each pooled provider is mounted (Issue #5973):
+  // the host selects now and stages a per-container copy, so the unselected
+  // pool files stay on the host.
+  const hostClaudePool = createClaudeCredentialPool({
+    provider: resolveAgentProvider(CLAUDE_PROVIDER_ID),
+    env,
+    ...(options.avoidClaudeLabels && options.avoidClaudeLabels.length > 0
+      ? { avoidLabels: options.avoidClaudeLabels }
+      : {}),
+    log: (message) => console.error(`container-launch-plan: ${message}`),
   });
-
-  // Every read-only mount must exist on the host: a runtime asked to bind a
-  // missing path invents an empty root-owned directory, which would surface
-  // later as a confusing credential failure inside the container. Driven off
-  // the plan itself, so the credential sub-directories the enabled providers
-  // need are checked without naming any provider here (Issues #4067, #4108).
-  for (const mount of plan.mounts) {
-    if (!mount.readOnly) continue;
-    await assertPresent(
-      mount.source,
-      "directory",
-      "Run ./setup.sh to provision the Vibe credentials (Issue #4064), or " +
-        "set VIBE_CREDENTIAL_DIR.",
+  const stageRoot = providerCredentialStageRoot(hostPaths.homeDir);
+  // The last run's usage-limit signal lives in the work volume, which the
+  // host cannot read, so the restart-backoff recorded the label it ended on
+  // as spent. Recorded in the pool before ranking, that label is left out of
+  // this selection while another candidate exists, even when every budget
+  // probe fails (Issues #2002, #5973).
+  const spent = await readHostSpentCredential(stageRoot, now());
+  if (spent !== null) {
+    hostClaudePool.recordExhaustion(spent.label, [
+      exhaustedWindowFor(spent.resetEpochMs, now()),
+    ]);
+    console.error(
+      `container-launch-plan: the last run found ${spent.label} spent — ` +
+        `leaving it out of this selection (Issue #5973)`,
     );
   }
+  const selectToken = options.selectProviderToken ??
+    hostClaudePool.selectToken;
+  // The container holds one token, so it is told the rest of the pool by
+  // label and budget only (Issue #5973): the pace gate judges the whole pool,
+  // and a spent token ends the launch for reselection rather than falling
+  // back while another subscription has budget. The figures are the ones the
+  // default selection just measured, so nothing is probed twice; an injected
+  // selector measured nothing, so no state is written and nothing is probed.
+  const poolState = options.selectProviderToken ? undefined : async (
+    provider: { id: string },
+    selectedLabel: string,
+  ): Promise<ClaudePoolState | null> => {
+    if (provider.id !== CLAUDE_PROVIDER_ID) return null;
+    const observedAtMs = now();
+    const budgets = await hostClaudePool.readPoolBudgets(observedAtMs);
+    if (budgets === null) return null;
+    if (!budgets.some((budget) => budget.label === selectedLabel)) {
+      return null;
+    }
+    return {
+      version: 1,
+      held: selectedLabel,
+      tokens: budgets.map((budget) => ({ label: budget.label, budget })),
+    };
+  };
+  try {
+    const providerCredentialSources = await stageSelectedProviderCredentials({
+      credentialDir: hostPaths.credentialDir,
+      stageRoot,
+      containerName,
+      providers,
+      selectToken,
+      ...(poolState ? { poolState } : {}),
+      onSelected: (provider, label) => {
+        if (provider.id === CLAUDE_PROVIDER_ID) {
+          options.onStagedClaudeLabel?.(label);
+        }
+      },
+      log: (message) => console.error(`container-launch-plan: ${message}`),
+    });
 
-  return plan;
+    const plan = buildContainerLaunchPlan({
+      claimFloors,
+      descriptor,
+      manifest,
+      image,
+      containerName,
+      watchdogSeconds,
+      hostPaths,
+      providerCredentialSources,
+      agentProviders: providers,
+      imageAgentProviders: imageProviders,
+      buildCommit,
+      ...(customPromptPaths.length > 0 ? { customPromptPaths } : {}),
+      ...(containerToolsSpecJson ? { containerToolsSpecJson } : {}),
+      ...(hostId ? { hostId } : {}),
+      ...(hostDisk ? { hostDisk } : {}),
+      ...(runCap ? { runCap } : {}),
+      planEpochSeconds: Math.floor(now() / 1000),
+      resources,
+      repoRoot: baseDir,
+      runtimeVersion,
+      egressAllowHosts,
+      ...(containerfile ? { containerfile } : {}),
+      ...(extension ? { containerExtension: extension } : {}),
+    });
+
+    // Every read-only mount must exist on the host: a runtime asked to bind a
+    // missing path invents an empty root-owned directory, which would surface
+    // later as a confusing credential failure inside the container. Driven off
+    // the plan itself, so the credential sub-directories the enabled providers
+    // need are checked without naming any provider here (Issues #4067, #4108).
+    for (const mount of plan.mounts) {
+      if (!mount.readOnly) continue;
+      await assertPresent(
+        mount.source,
+        "directory",
+        "Run ./setup.sh to provision the Vibe credentials (Issue #4064), or " +
+          "set VIBE_CREDENTIAL_DIR.",
+      );
+    }
+
+    return plan;
+  } catch (error) {
+    await removeStagedProviderCredentials(stageRoot, containerName);
+    throw error;
+  }
 }
 
 /** Build a missing review image using the launcher's exact pinned build plan. */
@@ -523,12 +628,29 @@ export const containerLaunchPlanCommand: Command = {
         );
       }
 
+      // Issue #5973: a review round relaunched for another subscription names
+      // the ones already tried, and is told which one this plan staged.
+      const avoidClaudeLabels = typeof args["exclude-pool-labels"] ===
+          "string"
+        ? parseClaudeLabelList(args["exclude-pool-labels"] as string)
+        : [];
+      const labelOut = typeof args["pool-label-out"] === "string"
+        ? (args["pool-label-out"] as string)
+        : undefined;
+      let stagedClaudeLabel = "";
       const plan = await buildLaunchPlanForCommand(baseDir, containerName, {
         strippedContainerfile: `${out}${STRIPPED_CONTAINERFILE_SUFFIX}`,
         reviewRound: args["review-round"] === true,
+        avoidClaudeLabels,
+        onStagedClaudeLabel: (label) => {
+          stagedClaudeLabel = label;
+        },
       });
       if (args["review-round"] === true) await ensureReviewImage(plan);
       await Deno.writeTextFile(out, renderContainerLaunchPlan(plan));
+      if (labelOut !== undefined) {
+        await Deno.writeTextFile(labelOut, stagedClaudeLabel);
+      }
 
       return {
         success: true,

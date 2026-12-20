@@ -34,6 +34,7 @@ import {
   assessNodeVersion,
   NODE_RUNTIME_LINES,
 } from "./node_runtime_policy.ts";
+import { isSetupNodeStep } from "./setup_node_step.ts";
 import {
   isFindingSuppressed,
   type WorkflowFile,
@@ -84,7 +85,6 @@ function isRecord(value: unknown): value is Mapping {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const SETUP_NODE_USES = /^actions\/setup-node@/i;
 const SETUP_NODE_LINE = /actions\/setup-node@/i;
 const MATRIX_REFERENCE = /^\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}$/;
 
@@ -278,8 +278,7 @@ function collectSteps(parsed: Mapping, kind: WorkflowFile["kind"]): StepSite[] {
   const visit = (jobName: string, job: Mapping | null, steps: unknown) => {
     if (!Array.isArray(steps)) return;
     steps.forEach((step, index) => {
-      if (!isRecord(step) || typeof step["uses"] !== "string") return;
-      if (!SETUP_NODE_USES.test(step["uses"].trim())) return;
+      if (!isSetupNodeStep(step)) return;
       sites.push({ jobName, job, step, index });
     });
   };

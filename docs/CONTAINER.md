@@ -2637,11 +2637,15 @@ Quorum.
 `provider.env` is the only file `setup.sh` writes, but it is not necessarily
 the only file in the sub-directory: a host with several Claude subscriptions
 may hold hand-written `claude/provider-2.env`, `provider-3.env` … files as
-well ([Several Claude tokens](SETUP.md#several-claude-tokens)). The mount is
-the sub-directory, so every file in it is readable inside the container, while
-exactly one of them is exported into the run's environment — the worker picks
-the passing token with the largest remaining weekly share at start, gated on
-the five-hour window, and logs which one it chose.
+well ([Several Claude tokens](SETUP.md#several-claude-tokens)). The launch-plan
+command selects one token at launch with the Claude credential pool's start-up
+selector (it probes each token's budget at `api.anthropic.com` and ranks them,
+gated on the five-hour window; the previous run's spent pool label, handed over by the
+host restart backoff outside every container mount, is recorded as spent first,
+so a failed probe does not re-select it; the label is accepted only as a
+credential file stem with its reset capped at seven days from when the host accepted it, a fixed expiry no later read extends), and mounts only that token file (a staged
+copy, Issue #5973) beside the sub-directory's non-token files, so exactly that
+one is readable inside the container and exported into the run's environment.
 
 Codex was the first addition made purely through the seam. Two
 Codex facts shape its descriptor, and both are handled in the Codex-owned

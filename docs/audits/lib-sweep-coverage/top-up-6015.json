@@ -1,13 +1,14 @@
 {
   "issue": 6015,
   "chunk": "top-up-6015",
-  "title": "top-up: Node runtime policy and setup-node pin pre-filer",
+  "title": "top-up: Node runtime policy, setup-node step match and setup-node pin pre-filer",
   "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6015",
-  "definition": "worker/deno/lib/node_runtime_policy.ts: pure classification of a Node version string against per-line patched floors; worker/deno/lib/node_runtime_pin_scanner.ts: reads already-parsed workflow and composite-action files and reports actions/setup-node steps that do not pin an exact patched Node release; both pure, read no network, write nothing (#6015)",
+  "definition": "worker/deno/lib/node_runtime_policy.ts: pure classification of a Node version string against per-line patched floors; worker/deno/lib/node_runtime_pin_scanner.ts: reads already-parsed workflow and composite-action files and reports actions/setup-node steps that do not pin an exact patched Node release; worker/deno/lib/setup_node_step.ts: the one actions/setup-node step match, shared by the scanner and the runtime-assert test validator; all pure, read no network, write nothing (#6015)",
   "status": "claimed",
   "sweptAt": "07adc3cef587fecd341d6c142e5658229aff39ed",
   "paths": [
     "worker/deno/lib/node_runtime_policy.ts",
-    "worker/deno/lib/node_runtime_pin_scanner.ts"
+    "worker/deno/lib/node_runtime_pin_scanner.ts",
+    "worker/deno/lib/setup_node_step.ts"
   ]
 }
