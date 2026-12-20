@@ -24,9 +24,12 @@ import {
   recordHostSpentCredential,
 } from "../lib/provider_credential_stage.ts";
 
-async function recordOutcome(home: string, logDir: string): Promise<void> {
+async function recordOutcome(
+  home: string,
+  logDir: string,
+): Promise<string> {
   // The host home is injected, so no process-wide state is touched.
-  await createContainerRestartBackoffCommand((name) =>
+  const result = await createContainerRestartBackoffCommand((name) =>
     name === "HOME" ? home : undefined
   ).execute({
     "exit-status": QUOTA_PAUSE_EXIT_STATUS,
@@ -35,7 +38,10 @@ async function recordOutcome(home: string, logDir: string): Promise<void> {
     "state-dir": `${home}/state`,
     "termination-file": `${home}/termination.json`,
     "phase-file": `${home}/phase`,
+    "base-sleep-seconds": 60,
+    "quota-pause-sleep-seconds": 3600,
   }, buildDefaultWorkerConfig());
+  return result.message ?? "";
 }
 
 Deno.test({
@@ -62,7 +68,10 @@ Deno.test({
         reason: "held credential exhausted",
         spentCredential: { label: "provider", resetEpochMs },
       });
-      await recordOutcome(home, logDir);
+      // The run ended only so the host reselects: the supervisor's sleep is
+      // the base cadence, not the hour-long quota pause, so the next plan
+      // re-probes the pool live without the spent label (review of #5988).
+      assertEquals(await recordOutcome(home, logDir), "60");
       assertEquals(await readHostSpentCredential(stageRoot, Date.now()), {
         label: "provider",
         resetEpochMs,

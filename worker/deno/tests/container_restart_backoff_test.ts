@@ -1546,6 +1546,97 @@ Deno.test("computeQuotaPauseSleepSeconds - another subscription with budget take
   );
 });
 
+Deno.test("computeQuotaPauseSleepSeconds - a run that ended only so the host reselects a credential restarts at the base cadence (Issue #5973)", () => {
+  // Issue #5973 review: a run whose held token is spent, while the launch-time
+  // pool-state shows another label with budget, ends as a quota pause naming
+  // the spent label. That pause is a request to reselect, not a wait for a
+  // reset: the next launch plan re-probes the pool live, leaves the spent
+  // label out, and either runs on another token, takes the fallback provider,
+  // or ends in a real quota pause of its own. The host probe may disagree
+  // (the other label is at 0-20% of its five-hour window, or was drained
+  // since launch), and waiting the full hour on that disagreement is the
+  // regression against the in-run rotation the base performed.
+  const config = resolveContainerRestartConfig({
+    baseSleepSeconds: 60,
+    quotaPauseSleepSeconds: 3600,
+  });
+  const nowMs = 1_700_000_000_000;
+  const spent = quotaMarker({
+    reason: "held credential exhausted",
+    spentCredential: { label: "provider", resetEpochMs: nowMs + 3_600_000 },
+  });
+
+  assertEquals(computeQuotaPauseSleepSeconds(spent, config, nowMs, false), 60);
+  assertEquals(computeQuotaPauseSleepSeconds(spent, config, nowMs, true), 60);
+
+  // Control: a plain quota pause with nothing else to go to still waits the
+  // full cadence, and a near reset still clamps it as before.
+  assertEquals(
+    computeQuotaPauseSleepSeconds(quotaMarker(), config, nowMs, false),
+    3600,
+  );
+  assertEquals(
+    computeQuotaPauseSleepSeconds(
+      quotaMarker({ resetEpochMs: nowMs + 900_000 }),
+      config,
+      nowMs,
+      false,
+    ),
+    900,
+  );
+});
+
+Deno.test("recordContainerRestartOutcome - a reselection quota pause takes the base cadence even when the host probe finds no other token (Issue #5973)", async () => {
+  const harness = await setupHarness();
+  try {
+    const base = {
+      workDir: harness.workDir,
+      phaseMarker: null,
+      config: FAST_CONFIG,
+      crashConfig: harness.crashConfig,
+      exitStatus: QUOTA_PAUSE_EXIT_STATUS,
+    };
+    // The other label is below the host's restart floor, or was drained since
+    // launch: the host probe answers false, yet the launch ended only so the
+    // next plan reselects. The next plan's live re-probe decides; this sleep
+    // must not.
+    const asked: string[] = [];
+    const reselect = await recordContainerRestartOutcome({
+      ...base,
+      quotaPause: quotaMarker({
+        reason: "held credential exhausted",
+        spentCredential: {
+          label: "provider",
+          resetEpochMs: Date.now() + 3_600_000,
+        },
+      }),
+      poolHasAnotherTokenWithBudget: () => {
+        asked.push("reselect");
+        return Promise.resolve(false);
+      },
+    });
+    assertEquals(reselect.kind, "quota_pause");
+    assertEquals(reselect.backoffSeconds, FAST_CONFIG.baseSleepSeconds);
+    assertEquals(
+      asked,
+      [],
+      "a reselection pause needs no host probe: the next plan re-probes live",
+    );
+
+    // Control: every other label is spent, so the run ended in an ordinary
+    // quota pause naming no label, and the full pause stands.
+    const ordinary = await recordContainerRestartOutcome({
+      ...base,
+      quotaPause: quotaMarker({ reason: "every provider is out of quota" }),
+      poolHasAnotherTokenWithBudget: () => Promise.resolve(false),
+    });
+    assertEquals(ordinary.kind, "quota_pause");
+    assertEquals(ordinary.backoffSeconds, FAST_CONFIG.quotaPauseSleepSeconds);
+  } finally {
+    await harness.cleanup();
+  }
+});
+
 Deno.test("recordContainerRestartOutcome - the pool is asked only on a quota pause, and a failing probe never shortens the wait", async () => {
   const harness = await setupHarness();
   try {

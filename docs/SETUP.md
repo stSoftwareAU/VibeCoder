@@ -1205,10 +1205,12 @@ never stage more than one token. Claude is still
 drained before any fallback provider: when the staged token is spent and
 `pool-state.json` shows another pool token with budget on **both** its
 five-hour window and its weekly limit, the health gate ends the launch as a
-quota pause rather than probing `agent_provider_fallback`. The host restart
-backoff restarts sooner because another pool token has budget, and the next
-launch selects it. A token whose budget could not be measured is not relaunched
-for. Only once no other pool token has budget does the run take the configured
+quota pause rather than probing `agent_provider_fallback`. Because that pause
+names the spent label, the host restart backoff restarts at the base cadence
+rather than the quota-pause cadence, whatever its own pool probe finds, and the
+next launch re-probes the pool live without the spent label: it runs on another
+token, takes the fallback provider, or ends in an ordinary quota pause of its
+own. A token whose budget could not be measured is not relaunched for. Only once no other pool token has budget does the run take the configured
 `agent_provider_fallback` provider, or else end as a quota pause. While a
 fallback stands in, the gate re-checks at most once every ten minutes and
 switches back as soon as the window has reopened. The log names each step:
