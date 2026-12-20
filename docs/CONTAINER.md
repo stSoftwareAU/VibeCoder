@@ -2640,11 +2640,16 @@ as spent first unless the host's own probe measured that label, so a failed
 probe does not re-select one; each label is accepted only as a credential file
 stem with its reset capped at seven days from when the host accepted it, a
 fixed expiry no later read extends), and mounts only that token file (a staged
-copy, Issue #5973) beside the sub-directory's non-token files that hold no
-credential by content, so exactly that one is readable inside the container
-and exported into the run's environment. A second credential under another name stays on the
-host. The other providers' single credentials are staged the same way, as
-copies of their own token file only.
+copy, Issue #5973) beside the sub-directory's other files that have no `KEY=value` entry for
+the provider's credential variables and contain no pool token's value, so
+exactly that one pool token is readable inside the container and exported into
+the run's environment. A `KEY=value` second credential under another name
+stays on the host. The other providers' single credentials are staged the same
+way (their own token file plus non-token files with no `KEY=value` entry or
+token value). A credential in another form is still staged and readable: the
+Codex and Gemini JSON login seeds (`auth.json`, `oauth_creds.json`), which
+subscription login needs, and a second credential written as JSON or a bare
+key.
 
 Codex was the first addition made purely through the seam. Two
 Codex facts shape its descriptor, and both are handled in the Codex-owned

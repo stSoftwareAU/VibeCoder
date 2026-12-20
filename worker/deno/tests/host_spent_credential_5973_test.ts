@@ -194,7 +194,7 @@ Deno.test("Issue #5973: a spent record without the host's acceptance time is ref
   }
 });
 
-Deno.test("Issue #5973: a spent record over the read cap answers null, and one within it is read", async () => {
+Deno.test("Issue #5973: a spent record over the read cap answers an empty list, and one within it is read", async () => {
   const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-cap-" });
   const nowMs = Date.now();
   const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
@@ -224,7 +224,7 @@ Deno.test("Issue #5973: a spent record over the read cap answers null, and one w
   }
 });
 
-Deno.test("Issue #5973: a malformed spent record answers null without throwing", async () => {
+Deno.test("Issue #5973: a malformed spent record answers an empty list without throwing", async () => {
   const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-bad-" });
   try {
     await Deno.writeTextFile(

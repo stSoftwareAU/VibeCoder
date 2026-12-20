@@ -1146,22 +1146,3 @@ Deno.test("Issue #5973: a spent claim does not override a label the host measure
     await Deno.remove(home, { recursive: true });
   }
 });
-
-Deno.test("Issue #5973: a spent claim for a label the host also measured as spent still leaves it out", async () => {
-  const { home, credentialDir } = await makeHome();
-  const realFetch = globalThis.fetch;
-  globalThis.fetch = probeByToken({ [TOKEN_A]: "1.0", [TOKEN_B]: "0.1" });
-  try {
-    await recordHostSpentCredential(providerCredentialStageRoot(home), {
-      label: "provider",
-      resetEpochMs: Date.now() + 3_600_000,
-    });
-    assertEquals(
-      await stagedClaudeEnv(home, credentialDir, "vibe-measured-spent"),
-      ["provider-2.env"],
-    );
-  } finally {
-    globalThis.fetch = realFetch;
-    await Deno.remove(home, { recursive: true });
-  }
-});

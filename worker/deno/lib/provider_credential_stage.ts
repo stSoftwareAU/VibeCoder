@@ -8,9 +8,13 @@
  * without a pool (`codex/provider.env.bak`). The host launch-plan command
  * therefore selects one token at launch for every enabled provider and mounts
  * a per-container staged copy of the sub-directory holding only that token
- * file (plus the provider's non-token files that pass the copy checks), so
- * the unselected files never leave the host. A provider without a pool keeps
- * its own credential, which the in-container fallback needs, and nothing else.
+ * file plus the provider's other regular files that pass the copy checks: no
+ * `KEY=value` entry for the provider's credential variables and no pool
+ * token's value. The unselected pool files, and a `KEY=value` second credential
+ * under another name, therefore never leave the host. A credential in another
+ * form (the JSON login seeds such as `codex/auth.json`, or a second credential
+ * written as JSON or a bare key) is still staged. A provider without a pool
+ * keeps its own credential, which the in-container fallback needs.
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */

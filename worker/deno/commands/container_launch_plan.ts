@@ -143,9 +143,9 @@ export async function buildLaunchPlanForCommand(
     /** Host platform the runtime is resolved for. Defaults to `Deno.build.os`; injectable for tests (Issue #5088). */
     platform?: string;
     /**
-     * Picks the one token per pooled provider that is staged for the
-     * container (Issue #5973). Injectable for tests; the default is the pooled
-     * provider's credential-pool start-up selector, the same ranking the
+     * Picks the one token per enabled provider that is staged for the
+     * container (Issue #5973). Injectable for tests; the default is the
+     * credential-pool start-up selector, the same ranking the
      * worker used inside the container.
      */
     selectProviderToken?: ProviderTokenSelector;
@@ -442,7 +442,7 @@ export async function buildLaunchPlanForCommand(
     containerfile = options.strippedContainerfile;
   }
 
-  // Only the selected token of each pooled provider is mounted (Issue #5973):
+  // Only the selected token of each enabled provider is mounted (Issue #5973):
   // the host selects now and stages a per-container copy, so the unselected
   // pool files stay on the host.
   const hostClaudePool = createClaudeCredentialPool({

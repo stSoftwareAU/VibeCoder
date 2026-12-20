@@ -124,10 +124,14 @@ _enabled_ coding-agent provider:
   seven days from when the host accepted it, however often it is read; a spent
   label the host measured is ranked on its measured budget, and the run's claim
   is used only for a label the host could not measure). For every enabled
-  provider it copies only that provider's own token file (the selected token
-  for Claude) plus the sub-directory's non-token regular files that hold no
-  credential by content (a second credential under another name, such as a
-  `provider.env.bak` backup, stays on the host) to
+  provider it copies that provider's own token file (the selected token
+  for Claude) plus the sub-directory's other regular files within the 64 KiB
+  cap that have no `KEY=value` entry for the provider's credential variables
+  and contain no pool token's value (a `KEY=value` second credential under
+  another name, such as a `provider.env.bak` backup, stays on the host; a
+  credential in another form, the Codex and Gemini JSON login seeds
+  (`auth.json`, `oauth_creds.json`), which subscription login needs, or a second
+  credential written as JSON or a bare key, is staged and readable) to
   `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
   `0700`, files `0600`) and mounts that copy read-only at the provider's
   credential target, instead of the whole sub-directory. Unselected pool files
@@ -146,7 +150,7 @@ _enabled_ coding-agent provider:
   the next launch selects again. Limits: the selected token is
   still readable by the container's single account, which the coding agent
   shares; the Codex, Gemini and DeepSeek single credentials are still mounted,
-  as staged copies of their own token file only, because supported provider
+  as staged copies of their own token file plus those non-token files, because supported provider
   fallback runs inside the container and needs them; concurrent runs in one
   container share the one selected token; and a plan built without the staging sources
   (tests, the tabletop runner) still mounts the whole sub-directory.
