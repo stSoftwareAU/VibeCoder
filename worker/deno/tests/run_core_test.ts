@@ -38,168 +38,7 @@ import type { ProviderBillingEvidence } from "../lib/provider_billing.ts";
 // Test helpers
 // ---------------------------------------------------------------------------
 
-/** Create a mock RunCoreDeps for testing. */
-function createMockDeps(overrides?: Partial<RunCoreDeps>): RunCoreDeps {
-  const callLog: string[] = [];
-
-  return {
-    log: (_msg: string) => {},
-    logError: (_msg: string) => {},
-    logTiming: (_op: string, _dur: number) => {},
-    logWorkerSummary: (_processed: number, _dur: number) => {},
-
-    // PID management
-    checkPidFile: () => Promise.resolve({ canProceed: true, message: "OK" }),
-    claimPidFile: () => Promise.resolve(),
-    releasePidFile: () => Promise.resolve(),
-
-    // Initialisation
-    gitResetToOrigin: () => Promise.resolve({ ok: true, value: undefined }),
-    setupLogging: () => Promise.resolve(),
-    loadAndValidateConfig: () =>
-      Promise.resolve({ ok: true, value: createDefaultRunCoreConfig() }),
-    checkDependencies: () => Promise.resolve({ ok: true, value: undefined }),
-    checkSoftwareUpdates: () => Promise.resolve(),
-    checkDiskSpace: () => Promise.resolve({ ok: true, value: undefined }),
-    rotateLogFiles: () => Promise.resolve(),
-    cleanupStaleTempFiles: () => Promise.resolve(),
-    recoverStuckIssues: () => Promise.resolve(),
-    cleanupStaleBranches: () => Promise.resolve(),
-    checkFeatureAvailability: () => Promise.resolve(),
-
-    // Health checks
-    checkClaudeHealth: () =>
-      Promise.resolve({ ok: true, value: { healthy: true } }),
-    checkGhAuth: () => Promise.resolve({ ok: true, value: { valid: true } }),
-
-    // Priority handlers
-    findAndProcessPrFeedback: () => {
-      callLog.push("pr-feedback");
-      return Promise.resolve({ ok: true, value: { processed: false } });
-    },
-    findAndProcessSpellingFailure: () => {
-      callLog.push("spelling");
-      return Promise.resolve({ ok: true, value: { processed: false } });
-    },
-    findAndProcessCiFailure: () => {
-      callLog.push("ci-failure");
-      return Promise.resolve({ ok: true, value: { processed: false } });
-    },
-    updateOpenPrBranches: () => {
-      callLog.push("update-branches");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    nudgeStalledCi: () => {
-      callLog.push("nudge-ci");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    ensureAutoMerge: () => {
-      callLog.push("auto-merge");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    cleanupMergedBranches: () => {
-      callLog.push("cleanup-merged");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    closeIssuesForMergedPrs: () => {
-      callLog.push("close-issues");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    recoverAssignedWithClosedPr: () => {
-      callLog.push("recover-assigned");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    syncMilestoneBranches: () => {
-      callLog.push("milestone-sync");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    checkMilestoneCompletions: () => {
-      callLog.push("milestones");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-    findAndProcessRefinement: () => {
-      callLog.push("refinement");
-      return Promise.resolve({ ok: true, value: { processed: false } });
-    },
-    findAndProcessGrillMe: () => {
-      callLog.push("grill-me");
-      return Promise.resolve({ ok: true, value: { processed: false } });
-    },
-    findAndProcessQuestion: () => {
-      callLog.push("question");
-      return Promise.resolve({ ok: true, value: { processed: false } });
-    },
-    findAndProcessPlanning: () => {
-      callLog.push("planning");
-      return Promise.resolve({ ok: true, value: { processed: false } });
-    },
-
-    // Stale workflow detection (Priority 1.9)
-    scanStaleWorkflowIssues: (_opts) => {
-      callLog.push("stale-workflow");
-      return Promise.resolve({ ok: true, value: undefined });
-    },
-
-    // Issue scanning (Priority 2)
-    findNextIssue: () => Promise.resolve({ ok: true, value: null }),
-    processIssue: () => Promise.resolve({ ok: true, value: { success: true } }),
-
-    // Failure tracking
-    trackFailure: () => Promise.resolve(),
-    resetFailures: () => Promise.resolve(),
-    shouldExitOnFailures: () => Promise.resolve(false),
-    recordIssueCooldown: () => Promise.resolve(),
-
-    // Circuit breaker
-    circuitBreakerReset: () => Promise.resolve(),
-    circuitBreakerRecordZeroProgress: () => Promise.resolve(),
-    circuitBreakerGetSleepInterval: () => Promise.resolve(30),
-    isRateLimitActive: () => Promise.resolve(false),
-    getRateLimitRemainingSeconds: () => Promise.resolve(0),
-    getRateLimitReset: () =>
-      Promise.resolve(Math.floor(Date.now() / 1000) + 3600),
-    preflightGitHubRateLimit: () =>
-      Promise.resolve({
-        rateLimited: false,
-        remainingSeconds: 0,
-        message: "ok",
-      }),
-
-    // Repo failure tracking
-    resetRepoFailures: () => Promise.resolve(),
-    recordRepoFailure: () => Promise.resolve(),
-    recordRepoSuccess: () => Promise.resolve(),
-
-    // Crash handling
-    sendCrashNotification: () => Promise.resolve(),
-    clearHeartbeat: () => Promise.resolve(),
-    cleanupInProgressIssue: () => Promise.resolve(),
-
-    // Status
-    setStatusIdle: () => Promise.resolve(),
-    setStatusWorking: () => Promise.resolve(),
-    setStatusSuccess: () => Promise.resolve(),
-    setStatusFailure: () => Promise.resolve(),
-    resetWindowTitle: () => {},
-
-    // Signal handling
-    addSignalListener: () => {},
-    removeSignalListener: () => {},
-
-    // Fault tolerance observability
-    writeFaultToleranceSummary: () => Promise.resolve(),
-
-    // Misc
-    touchPidFile: () => Promise.resolve(),
-    sleep: () => Promise.resolve(),
-    now: () => Date.now(),
-
-    // Expose call log for testing
-    _callLog: callLog,
-
-    ...overrides,
-  };
-}
+import { createMockRunCoreDeps as createMockDeps } from "./support/run_core_fixture.ts";
 
 // ---------------------------------------------------------------------------
 // Tests — Configuration
@@ -1363,6 +1202,119 @@ Deno.test("run_core - every Claude credential exhausted: the fallback provider t
     await runCoreLoop(config, deps);
     assert(probed.includes("deepseek"), "the fallback must be probed");
     assertEquals(runProviderOverrideId(), "deepseek");
+  } finally {
+    setRunProviderOverride(undefined);
+  }
+});
+
+Deno.test("run_core - a spent held credential with another host pool token in budget ends the launch as a quota pause, not a fallback (Issue #5973)", async () => {
+  // The container holds one pool token (Issue #5973), so rotation inside it
+  // finds nothing; the host's staged pool state names provider-2 with budget.
+  setRunProviderOverride(undefined);
+  const probed: Array<string | undefined> = [];
+  const logs: string[] = [];
+  const endReasons: string[] = [];
+  let nowValue = 0;
+
+  const deps = createMockDeps({
+    now: () => nowValue,
+    sleep: () => {
+      nowValue += 700 * 1000;
+      return Promise.resolve();
+    },
+    log: (msg: string) => {
+      logs.push(msg);
+    },
+    checkClaudeHealth: (provider?: AgentProviderSelector) => {
+      probed.push(typeof provider === "string" ? provider : provider?.id);
+      return Promise.resolve({
+        ok: true,
+        value: {
+          healthy: provider !== undefined,
+          exitCode: 3,
+          pauseSeconds: 600,
+        },
+      });
+    },
+    selectPreferredCredential: () => Promise.resolve(null),
+    relaunchForPreferredCredential: () => Promise.resolve("provider-2"),
+    heldPreferredCredentialLabel: () => "provider",
+    runCycleCallback: (cycle) => {
+      endReasons.push(cycle.endReason);
+      return Promise.resolve();
+    },
+  });
+
+  const config = createDefaultRunCoreConfig();
+  config.runDurationSeconds = 3600;
+  config.agentProviderFallback = ["deepseek"];
+
+  try {
+    const result = await runCoreLoop(config, deps);
+    assertEquals(
+      probed.includes("deepseek"),
+      false,
+      "the fallback is not probed while a host pool token has budget",
+    );
+    assertEquals(runProviderOverrideId(), undefined);
+    assertEquals(result.quotaPaused, true);
+    // The spent label and its reset go to the host, which leaves it out of
+    // the next launch's selection (Issue #5973).
+    assertEquals(result.spentCredential?.label, "provider");
+    assert(
+      (result.spentCredential?.resetEpochMs ?? 0) > 0,
+      "the spent credential carries when it reopens",
+    );
+    assert(endReasons.includes("quota_paused"), endReasons.join(","));
+    assert(
+      logs.some((l) =>
+        l.includes("provider-2 in the host pool still has budget") &&
+        l.includes("#5973")
+      ),
+      `expected a relaunch line, got: ${logs.join(" | ")}`,
+    );
+  } finally {
+    setRunProviderOverride(undefined);
+  }
+});
+
+Deno.test("run_core - no host pool token with budget: the fallback provider takes over as before (Issue #5973)", async () => {
+  setRunProviderOverride(undefined);
+  const probed: Array<string | undefined> = [];
+  let nowValue = 0;
+  let cycleCount = 0;
+
+  const deps = createMockDeps({
+    now: () => nowValue,
+    sleep: () => {
+      cycleCount++;
+      if (cycleCount >= 2) nowValue += 4000 * 1000;
+      return Promise.resolve();
+    },
+    checkClaudeHealth: (provider?: AgentProviderSelector) => {
+      probed.push(typeof provider === "string" ? provider : provider?.id);
+      return Promise.resolve(
+        provider === undefined
+          ? {
+            ok: true,
+            value: { healthy: false, exitCode: 3, pauseSeconds: 600 },
+          }
+          : { ok: true, value: { healthy: true } },
+      );
+    },
+    selectPreferredCredential: () => Promise.resolve(null),
+    relaunchForPreferredCredential: () => Promise.resolve(null),
+  });
+
+  const config = createDefaultRunCoreConfig();
+  config.runDurationSeconds = 3600;
+  config.agentProviderFallback = ["deepseek"];
+
+  try {
+    const result = await runCoreLoop(config, deps);
+    assert(probed.includes("deepseek"), "the fallback must be probed");
+    assertEquals(runProviderOverrideId(), "deepseek");
+    assertEquals(result.quotaPaused, false);
   } finally {
     setRunProviderOverride(undefined);
   }

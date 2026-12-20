@@ -3,7 +3,10 @@ import {
   IMAGE_AGENT_PROVIDERS_ENV,
   setConfiguredAgentProviderId,
 } from "../lib/agent_provider.ts";
-import { chooseBabysitterProvider } from "../lib/babysitter_provider_choice.ts";
+import {
+  BabysitterRelaunchForCredential,
+  chooseBabysitterProvider,
+} from "../lib/babysitter_provider_choice.ts";
 import type { EnvLookup } from "../lib/env_lookup.ts";
 import type { ProviderSubscriptionStatus } from "../lib/provider_quota.ts";
 import type { AutomaticProviderStatusResolver } from "../lib/provider_auto_runtime.ts";
@@ -579,4 +582,61 @@ Deno.test("a Gemini API key keeps absent-mode config pinned, a Gemini login make
   } finally {
     await Deno.remove(home, { recursive: true });
   }
+});
+
+Deno.test("a spent held Claude token defers for reselection instead of buying DeepSeek when another host pool label has budget (Issue #5973)", async () => {
+  await withProviderState(async () => {
+    const dir = await Deno.makeTempDir({ prefix: "vibe-5973-choice-" });
+    try {
+      await Deno.mkdir(`${dir}/claude`);
+      const budget = (label: string, remainingFraction: number) => ({
+        known: true,
+        label,
+        remainingFraction,
+        resetAt: NOW + 3600_000,
+        window: "five_hour",
+        windows: [{
+          window: "five_hour",
+          remainingFraction,
+          resetAt: NOW + 3600_000,
+        }],
+      });
+      const writeState = (secondFraction: number) =>
+        Deno.writeTextFile(
+          `${dir}/claude/pool-state.json`,
+          JSON.stringify({
+            version: 1,
+            held: "provider",
+            tokens: [
+              { label: "provider", budget: budget("provider", 0) },
+              {
+                label: "provider-2",
+                budget: budget("provider-2", secondFraction),
+              },
+            ],
+          }),
+        );
+      const env = testEnv({
+        CONFIG_PATH: "/mounted/.config.json",
+        VIBE_CREDENTIAL_DIR: dir,
+      });
+
+      // Another label has budget: no paid overflow, a deferral naming it.
+      await writeState(0.5);
+      const deferred = baseDeps({ env });
+      await assertRejects(
+        () => chooseBabysitterProvider(deferred.deps),
+        BabysitterRelaunchForCredential,
+        "provider-2 in the host pool still has budget",
+      );
+
+      // Control: every label spent → DeepSeek overflow as before.
+      await writeState(0);
+      const spent = baseDeps({ env });
+      const result = await chooseBabysitterProvider(spent.deps);
+      assertEquals(result.providerId, "deepseek");
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  });
 });

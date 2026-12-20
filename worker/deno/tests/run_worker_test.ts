@@ -26,6 +26,7 @@ import {
 import {
   CLAUDE_PROVIDER_ID,
   resolveAgentProvider,
+  setRunProviderOverride,
 } from "../lib/agent_provider.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type {
@@ -45,6 +46,13 @@ import {
   EGRESS_SELFCHECK_FAILURE_MARKER,
 } from "../lib/egress_selfcheck.ts";
 import { ROOT_FS_FAULT_EXIT_STATUS } from "../lib/root_filesystem_fault.ts";
+import { createDefaultRunCoreConfig, runCoreLoop } from "../lib/run_core.ts";
+import {
+  type ClaudePoolState,
+  relaunchLabelWithBudget,
+} from "../lib/claude_pool_state.ts";
+import { createMockRunCoreDeps } from "./support/run_core_fixture.ts";
+import { denoCacheEnv } from "./support/deno_cache_env.ts";
 import type { SweepTimer } from "../lib/deferred_startup_sweep.ts";
 
 /** Recording harness capturing the order and arguments of every seam. */
@@ -256,6 +264,189 @@ Deno.test("runWorker - an out-of-quota run exits on its own status and declares 
     "cleanup",
   ]);
 });
+
+// Exercise the real run-core result, worker marker writer and host command.
+// Only startup effects, the health endpoint and the clock are controlled.
+for (
+  const scenario of [
+    {
+      name: "another label has 10% left",
+      snapshot: 0.1,
+      live: 0.1,
+      fallback: false,
+      sleep: "60",
+    },
+    {
+      name: "another label drained since launch with fallback configured",
+      snapshot: 0.8,
+      live: 0,
+      fallback: true,
+      sleep: "60",
+    },
+    {
+      name: "every label was already spent",
+      snapshot: 0,
+      live: 0,
+      fallback: false,
+      sleep: "3600",
+    },
+  ]
+) {
+  Deno.test(`runWorker - run-to-host quota cadence when ${scenario.name} (PR #5988 review)`, async () => {
+    const home = await Deno.makeTempDir({ prefix: "run-host-quota-" });
+    const credentialDir = `${home}/credentials`;
+    const logDir = `${home}/logs`;
+    let now = Date.now();
+    const resetAt = now + 7_200_000;
+    const pool: ClaudePoolState = {
+      version: 1,
+      held: "provider",
+      tokens: [0, scenario.snapshot].map((remainingFraction, i) => {
+        const label = i === 0 ? "provider" : "provider-2";
+        return {
+          label,
+          budget: {
+            known: true as const,
+            label,
+            remainingFraction,
+            resetAt,
+            window: "five_hour" as const,
+            windows: [
+              { window: "five_hour" as const, remainingFraction, resetAt },
+              { window: "seven_day" as const, remainingFraction, resetAt },
+            ],
+          },
+        };
+      }),
+    };
+    const config = buildDefaultWorkerConfig();
+    const coreConfig = createDefaultRunCoreConfig();
+    coreConfig.runDurationSeconds = 60;
+    coreConfig.agentProviderFallback = scenario.fallback ? ["deepseek"] : [];
+    setRunProviderOverride(undefined);
+    try {
+      await Deno.mkdir(`${credentialDir}/claude`, { recursive: true });
+      for (const label of ["provider", "provider-2"]) {
+        await Deno.writeTextFile(
+          `${credentialDir}/claude/${label}.env`,
+          `CLAUDE_CODE_OAUTH_TOKEN=synthetic-${label}\n`,
+          { mode: 0o600 },
+        );
+      }
+      const deps = stubDeps(newRecorder(), {
+        runDeferredHousekeeping: () => Promise.resolve(),
+        runMainLoop: async () => ({
+          success: true,
+          message: "quota health gate completed",
+          ...await runCoreLoop(
+            coreConfig,
+            createMockRunCoreDeps({
+              now: () => now,
+              sleep: (ms) => {
+                now += ms ?? 1000;
+                return Promise.resolve();
+              },
+              checkClaudeHealth: () =>
+                Promise.resolve({
+                  ok: true,
+                  value: {
+                    healthy: false,
+                    exitCode: 3,
+                    pauseSeconds: 7200,
+                  },
+                }),
+              selectPreferredCredential: () => Promise.resolve(null),
+              relaunchForPreferredCredential: () =>
+                Promise.resolve(relaunchLabelWithBudget(pool, { now })),
+              heldPreferredCredentialLabel: () => "provider",
+              getRateLimitRemainingSeconds: () =>
+                Promise.resolve(Math.max(0, (resetAt - now) / 1000)),
+            }),
+          ),
+        }),
+      });
+      // Retain the production writer, including runWorker's field propagation.
+      delete deps.declareQuotaPause;
+      const worker = await runWorker({
+        ...baseOptions(),
+        config,
+        env: (name) => ({ HOME: home, WORK_DIR: `${home}/work` }[name]),
+      }, deps);
+      assertEquals(worker.exitCode, QUOTA_PAUSE_EXIT_STATUS);
+      assertEquals(worker.outcome, "quota-paused");
+
+      // The supervisor is a separate process in production. Give this child
+      // only synthetic credential files and a controlled HTTP budget response;
+      // its HOME is retained solely to find the already-populated Deno cache.
+      const commandUrl =
+        new URL("../commands/container_restart_backoff.ts", import.meta.url)
+          .href;
+      const configUrl =
+        new URL("../lib/config_defaults.ts", import.meta.url).href;
+      const child = await new Deno.Command(Deno.execPath(), {
+        args: [
+          "eval",
+          "--cached-only",
+          `
+          import { createContainerRestartBackoffCommand } from ${
+            JSON.stringify(commandUrl)
+          };
+          import { buildDefaultWorkerConfig } from ${JSON.stringify(configUrl)};
+          globalThis.fetch = async (_url, init) => {
+            const held = new Headers(init?.headers).get("authorization") === "Bearer synthetic-provider";
+            const utilisation = held ? 1 : ${1 - scenario.live};
+            return new Response("{}", { headers: {
+              "anthropic-ratelimit-unified-5h-utilization": String(utilisation),
+              "anthropic-ratelimit-unified-5h-reset": ${
+            JSON.stringify(String(Math.floor(resetAt / 1000)))
+          },
+              "anthropic-ratelimit-unified-7d-utilization": String(utilisation),
+              "anthropic-ratelimit-unified-7d-reset": ${
+            JSON.stringify(String(Math.floor(resetAt / 1000)))
+          },
+              "anthropic-ratelimit-unified-representative-claim": "five_hour",
+            } });
+          };
+          const result = await createContainerRestartBackoffCommand(
+            (name) => name === "HOME" ? ${JSON.stringify(home)} : undefined,
+          ).execute(${
+            JSON.stringify({
+              "exit-status": worker.exitCode,
+              "work-dir": `${home}/work`,
+              "log-dir": logDir,
+              "state-dir": `${home}/state`,
+              "phase-file": `${home}/phase`,
+              "termination-file": `${home}/termination`,
+              "base-sleep-seconds": 60,
+              "quota-pause-sleep-seconds": 3600,
+            })
+          }, buildDefaultWorkerConfig());
+          console.log(JSON.stringify({ success: result.success, sleep: result.message }));
+        `,
+        ],
+        clearEnv: true,
+        env: {
+          ...denoCacheEnv(),
+          HOME: Deno.env.get("HOME") ?? home,
+          VIBE_CREDENTIAL_DIR: credentialDir,
+          CONFIG_PATH: `${home}/absent-config.json`,
+        },
+        cwd: new URL("..", import.meta.url),
+        stdout: "piped",
+        stderr: "piped",
+        signal: AbortSignal.timeout(15_000),
+      }).output();
+      assertEquals(child.code, 0, new TextDecoder().decode(child.stderr));
+      assertEquals(JSON.parse(new TextDecoder().decode(child.stdout)), {
+        success: true,
+        sleep: scenario.sleep,
+      });
+    } finally {
+      setRunProviderOverride(undefined);
+      await Deno.remove(home, { recursive: true });
+    }
+  });
+}
 
 Deno.test("runWorker - a root-filesystem fault exits on its own status, not as a crash (Issue #3179)", async () => {
   const rec = newRecorder();
