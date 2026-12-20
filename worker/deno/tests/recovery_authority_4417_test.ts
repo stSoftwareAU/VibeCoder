@@ -914,7 +914,7 @@ Deno.test("recovery authority - a credential directory missing after a failure f
     await assertRejects(
       () => launch(d),
       Error,
-      `Cannot launch: ${d.credentialDir}/${CODEX_PROVIDER_ID} is not a directory`,
+      `Cannot launch: ${d.credentialDir}/${CODEX_PROVIDER_ID} does not exist`,
     );
   });
 });

@@ -465,17 +465,20 @@ export async function buildLaunchPlanForCommand(
   // from the claim; a genuinely spent one is still left out because its
   // measured snapshot has no budget left. A label the host could not measure
   // (failed probe, single-token pool) or an injected selector keeps the claim.
+  // The probe runs inside the selection, which staging calls only after its
+  // bounded no-follow token reads and the token-file checks, so a refused
+  // pool file is never read by the probe.
   const spentEntries = await readHostSpentCredentials(stageRoot, now());
-  const measured = spentEntries.length > 0 && !options.selectProviderToken
-    ? await hostClaudePool.readPoolBudgets(now())
-    : null;
-  for (const spent of spentEntries) {
+  const recordSpent = (
+    spent: { label: string; resetEpochMs: number },
+    measured: readonly { label: string; known: boolean }[] | null,
+  ) => {
     if (measured?.some((b) => b.label === spent.label && b.known)) {
       console.error(
         `container-launch-plan: the host measured ${spent.label}'s budget ` +
           `itself, so the last run's spent claim is not used (Issue #5973)`,
       );
-      continue;
+      return;
     }
     hostClaudePool.recordExhaustion(spent.label, [
       exhaustedWindowFor(spent.resetEpochMs, now()),
@@ -484,9 +487,22 @@ export async function buildLaunchPlanForCommand(
       `container-launch-plan: the last run found ${spent.label} spent — ` +
         `leaving it out of this selection (Issue #5973)`,
     );
+  };
+  let primed = false;
+  const defaultSelect: ProviderTokenSelector = async (tokens, provider) => {
+    if (provider.id === CLAUDE_PROVIDER_ID && !primed) {
+      primed = true;
+      const measured = spentEntries.length > 0
+        ? await hostClaudePool.readPoolBudgets(now())
+        : null;
+      for (const spent of spentEntries) recordSpent(spent, measured);
+    }
+    return await hostClaudePool.selectToken(tokens, provider);
+  };
+  if (options.selectProviderToken) {
+    for (const spent of spentEntries) recordSpent(spent, null);
   }
-  const selectToken = options.selectProviderToken ??
-    hostClaudePool.selectToken;
+  const selectToken = options.selectProviderToken ?? defaultSelect;
   // The container holds one token, so it is told the rest of the pool by
   // label and budget only (Issue #5973): the pace gate judges the whole pool,
   // and a spent token ends the launch for reselection rather than falling

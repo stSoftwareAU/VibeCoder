@@ -2634,15 +2634,15 @@ may hold hand-written `claude/provider-2.env`, `provider-3.env` … files as
 well ([Several Claude tokens](SETUP.md#several-claude-tokens)). The launch-plan
 command selects one token at launch with the Claude credential pool's start-up
 selector (it probes each token's budget at `api.anthropic.com` and ranks them,
-gated on the five-hour window; the spent pool labels runs reported, handed over by the
-host restart backoff outside every container mount, are recorded as spent first
-unless the host's own probe measured that label, so a failed probe does not
-re-select one; each label is accepted only as a credential file stem with its
-reset capped at seven days from when the host accepted it, a fixed expiry no
-later read extends), and mounts only that token file (a staged copy, Issue
-#5973) beside the sub-directory's non-token files that hold no credential by
-content, so exactly that one is readable inside the container and exported into
-the run's environment. A second credential under another name stays on the
+gated on the five-hour window; the spent pool labels runs reported, handed
+over by the host restart backoff outside every container mount, are recorded
+as spent first unless the host's own probe measured that label, so a failed
+probe does not re-select one; each label is accepted only as a credential file
+stem with its reset capped at seven days from when the host accepted it, a
+fixed expiry no later read extends), and mounts only that token file (a staged
+copy, Issue #5973) beside the sub-directory's non-token files that hold no
+credential by content, so exactly that one is readable inside the container
+and exported into the run's environment. A second credential under another name stays on the
 host. The other providers' single credentials are staged the same way, as
 copies of their own token file only.
 

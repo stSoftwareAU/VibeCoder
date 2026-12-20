@@ -185,8 +185,18 @@ export async function stageSelectedProviderCredentials(options: {
       let isDirectory = false;
       try {
         isDirectory = (await Deno.stat(sourceDir)).isDirectory;
-      } catch {
-        isDirectory = false;
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) {
+          throw new Error(
+            `Cannot launch: ${sourceDir} does not exist. Run ./setup.sh ` +
+              `to provision the ${provider.id} credentials.`,
+          );
+        }
+        throw new Error(
+          `Cannot launch: ${sourceDir} could not be read ` +
+            `(${error instanceof Error ? error.name : "unknown error"}). ` +
+            `Run ./setup.sh to provision the ${provider.id} credentials.`,
+        );
       }
       if (!isDirectory) {
         throw new Error(

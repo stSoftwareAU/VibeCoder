@@ -1,6 +1,6 @@
 /**
- * Issue #5973: the host selection is primed with the label the last run
- * found spent. The run's usage-limit signal lives in the work volume, which
+ * Issue #5973: the host selection is primed with each label the last runs
+ * found spent. Each run's usage-limit signal lives in the work volume, which
  * the host cannot read, so the run names the label in its quota-pause marker
  * (the host-shared log directory), the host restart-backoff keeps it under
  * the staging root, outside every container mount, and the next launch plan
@@ -376,6 +376,72 @@ Deno.test("Issue #5973: the spent list is capped at 16 entries, keeping the newe
     assertEquals(labels.length, 16);
     assertEquals(labels[0], "provider-2");
     assertEquals(labels[15], "provider-17");
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a spent file with a wrong version, no version, or a bare array is refused, and a valid one is then read", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-shape-" });
+  const nowMs = Date.now();
+  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
+  const entry = {
+    label: "provider",
+    resetEpochMs: nowMs + 3_600_000,
+    recordedEpochMs: nowMs,
+  };
+  try {
+    for (
+      const shape of [
+        { version: 2, entries: "x" },
+        { entries: [entry] },
+        [entry],
+      ]
+    ) {
+      await Deno.writeTextFile(path, JSON.stringify(shape));
+      assertEquals(
+        await readHostSpentCredentials(stageRoot, nowMs),
+        [],
+        JSON.stringify(shape),
+      );
+    }
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({ version: 2, entries: [entry] }),
+    );
+    assertEquals(await readHostSpentCredentials(stageRoot, nowMs), [
+      { label: "provider", resetEpochMs: nowMs + 3_600_000 },
+    ]);
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: recording drops an entry already expired in the file", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-expired-" });
+  const nowMs = Date.now();
+  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
+  try {
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify({
+        version: 2,
+        entries: [{
+          label: "provider",
+          resetEpochMs: nowMs,
+          recordedEpochMs: nowMs - 3_600_000,
+        }],
+      }),
+    );
+    await recordHostSpentCredential(stageRoot, {
+      label: "provider-2",
+      resetEpochMs: nowMs + 3_600_000,
+    }, nowMs);
+    const raw = JSON.parse(await Deno.readTextFile(path));
+    assertEquals(
+      raw.entries.map((e: { label: string }) => e.label),
+      ["provider-2"],
+    );
   } finally {
     await Deno.remove(stageRoot, { recursive: true });
   }

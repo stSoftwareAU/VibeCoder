@@ -504,6 +504,53 @@ Deno.test("Issue #5973: the launch-plan command refuses a pool file with an unre
   }
 });
 
+Deno.test("Issue #5973: a spent record does not send a refused pool file to the budget probe", async () => {
+  const realFetch = globalThis.fetch;
+  let probes = 0;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== CLAUDE_BUDGET_PROBE_URL) {
+      throw new Error(`unexpected non-probe fetch: ${url}`);
+    }
+    probes++;
+    return Promise.resolve(new Response("down", { status: 503 }));
+  }) as typeof fetch;
+  const { home, credentialDir } = await makeHome();
+  try {
+    await recordHostSpentCredential(
+      providerCredentialStageRoot(home),
+      { label: "provider", resetEpochMs: Date.now() + 3_600_000 },
+    );
+    const typo = `${credentialDir}/claude/provider-3.env`;
+    await Deno.writeTextFile(typo, `CLAUDE_OAUTH_TOKN=${TOKEN_B}\n`);
+    await Deno.chmod(typo, 0o600);
+    const error = await assertRejects(
+      () =>
+        buildLaunchPlanForCommand(
+          REPO_ROOT,
+          "vibe-refused-probe-5973",
+          launchEnv(home, credentialDir),
+        ),
+      Error,
+    );
+    assert(error.message.includes("[provider-token-file-unrecognised]"));
+    assertEquals(probes, 0);
+
+    // Control: with the bad variable fixed the same home launches and probes.
+    await Deno.writeTextFile(typo, `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`);
+    const plan = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "vibe-refused-probe-5973",
+      launchEnv(home, credentialDir),
+    );
+    assert(plan.mounts.some((m) => m.target.endsWith("/claude")));
+    assert(probes > 0);
+  } finally {
+    globalThis.fetch = realFetch;
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
 Deno.test("Issue #5973: a credential kept under a non-token name is not staged, judged by content", async () => {
   const { home, credentialDir } = await makeHome();
   try {
