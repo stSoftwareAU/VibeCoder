@@ -244,5 +244,6 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #2647 and
   docs tests (`threat_model_docs`, `containment_docs`,
   `credential_isolation_5849`, `agent_credential_pat_coordination_5879_docs`)
   32 passed.
-- `./quality.sh`: the previous full run passed every stage except one deno
-  test, the host-state pool test fixed above.
+- `./quality.sh < /dev/null` on the final code: `Result: PASSED (with skipped
+  checks)` (config integration and checkov skipped by the script). The run
+  before the pool-test fix failed only on that host-state test.
