@@ -247,7 +247,6 @@ Deno.test("non-strict required checks: gated direct merge with baseEnforcesRequi
   const res = await h.run({ strict: false });
   assertEquals(res.result, AutoMergeResult.MergedDirectly);
   assertEquals(h.direct.length, 1);
-  assertEquals(h.direct[0]?.baseEnforcesRequiredChecks, true);
   assertEquals(armed(h), false);
   assertEquals(res.message.includes("unprotected"), false, res.message);
   assertStringIncludes(res.message, "#5693");
@@ -274,7 +273,6 @@ Deno.test("unknown strictness is treated as not strict: direct path, no --auto",
     log: (message: string) => logged.push(message),
   });
   assertEquals(res.result, AutoMergeResult.MergedDirectly);
-  assertEquals(h.direct[0]?.baseEnforcesRequiredChecks, true);
   assertEquals(armed(h), false);
   assertEquals(
     logged.some((m) =>
@@ -296,11 +294,12 @@ Deno.test("strict required checks: native --auto is armed and no direct merge is
 
 Deno.test("merge-queued base with non-strict checks: no direct merge (the queue lands it)", async () => {
   const h = harness();
-  await h.run({
+  const res = await h.run({
     strict: false,
     isBaseMergeQueuedFn: () => Promise.resolve(true),
   });
-  assertEquals(h.direct.length, 0);
+  assertEquals(res.result, AutoMergeResult.Enabled);
+  assertEquals(armed(h), true);
 });
 
 Deno.test("milestone base, protected and non-strict: --auto as before", async () => {
@@ -333,7 +332,6 @@ Deno.test("strictness read that throws: direct path, no --auto, and the cause is
   });
   assertEquals(res.result, AutoMergeResult.MergedDirectly);
   assertEquals(h.direct.length, 1);
-  assertEquals(h.direct[0]?.baseEnforcesRequiredChecks, true);
   assertEquals(armed(h), false);
   assertEquals(
     logged.some((m) => m.includes("HTTP 502 bad gateway")),

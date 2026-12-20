@@ -242,6 +242,26 @@ Deno.test("reviews unreadable after the gate fail closed", async () => {
   assertEquals(merged(calls), false);
 });
 
+Deno.test("non-strict route: reviews unreadable after the gate fail closed", async () => {
+  const calls: string[][] = [];
+  const result = await directMergePr(
+    REPO,
+    PR,
+    fakeGh(calls, [new Error("HTTP 502: Bad Gateway")]),
+    gate,
+    { baseEnforcesRequiredChecks: true },
+  );
+  assertEquals(result.ok, false);
+  if (!result.ok) {
+    assertStringIncludes(
+      result.error.message,
+      "could not be re-read after the gate",
+    );
+    assertStringIncludes(result.error.message, "HTTP 502");
+  }
+  assertEquals(merged(calls), false);
+});
+
 Deno.test("outstandingChangeRequests lists sorted logins, fleet included", () => {
   const reviews: PrReview[] = [
     {

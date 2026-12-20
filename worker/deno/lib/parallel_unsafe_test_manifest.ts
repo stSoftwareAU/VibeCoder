@@ -510,12 +510,6 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "with parallel workers. Keep every assertion in the serial pass.",
     ],
     [
-      "tests/agent_run_credential_5879_test.ts",
-      "Issue #5879: real file writes and RSA JWT signing between fake-clock " +
-      "rotations; the bounded settle loop (20,000 event-loop yields) ran " +
-      "out before a rotation landed in the quality gate beside parallel workers.",
-    ],
-    [
       "tests/capability_security_eval_container_test.ts",
       "spawns a real fake container runtime and races it against a 250ms " +
       "execution timeout; the pre-push gate's --parallel pass failed " +
