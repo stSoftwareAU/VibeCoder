@@ -35,13 +35,13 @@ repository owner. Part of #5693.
 
 - `--match-head-commit` pins the head, not the base. On a strict base GitHub
   holds the merge until the head is level, but on a non-strict base nothing
-  does. The worker's own final recheck is the only freshness guard there, and
-  it lives on the direct-merge path, so that base reuses it. No new gate.
+  does. The worker's own final recheck is the only freshness guard there, and it
+  lives on the direct-merge path, so that base reuses it. No new gate.
 - On an unprotected default branch GitHub computes no blocking review decision,
   so nothing stopped the worker merging over a change request on the exact head.
-  The hold reuses the existing "latest verdict per reviewer" rule (`latestVerdicts`
-  in `worker/deno/lib/default_branch_approval.ts`) rather than adding a
-  mechanism.
+  The hold reuses the existing "latest verdict per reviewer" rule
+  (`latestVerdicts` in `worker/deno/lib/default_branch_approval.ts`) rather than
+  adding a mechanism.
 
 ### Essential Design Decisions
 
@@ -128,11 +128,13 @@ Issue numbers cited:
   up-to-date protection where supported. Ensure no race permits unvalidated
   content delivery; distinguish merge result tree from merge commit SHA and
   support existing squash/merge policies. Never bypass branch protection. —
-  evidence: `worker/deno/lib/pr_auto_merge.ts`, `worker/deno/lib/direct_merge.ts`,
+  evidence: `worker/deno/lib/pr_auto_merge.ts`,
+  `worker/deno/lib/direct_merge.ts`,
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts::end to end:
   a non-strict default branch with the head behind the base is deferred with no
-  merge` — reviewer: partial — reason: external: GitHub's merge API takes no
-  expected base, so the recheck narrows the race to one round trip. A base whose
+  merge`
+  — reviewer: partial — reason: external: GitHub's merge API takes no expected
+  base, so the recheck narrows the race to one round trip. A base whose
   protection the rules endpoint cannot show (Issue #1763) keeps native `--auto`.
   Where the owner has made the worker a bypass actor, the worker cannot tell
   whether GitHub applies the bypass to its direct merge on the non-strict route.
@@ -145,8 +147,8 @@ Issue numbers cited:
   `worker/deno/tests/merge_result_freshness_5693_test.ts` (on main),
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`,
   `worker/deno/tests/stale_approval_changes_requested_5693_test.ts::GRQ #621: a
-  carried-over approval does not outrank the fleet reviewer's change request` —
-  reviewer: met
+  carried-over approval does not outrank the fleet reviewer's change request`
+  — reviewer: met
 - **partial** — Keep sync-back inexpensive: no full CI for each unchanged sync,
   no redundant runs on identical validated content/configuration, no unnecessary
   human approval, no force-push. Required full combined-result validation before
@@ -154,12 +156,12 @@ Issue numbers cited:
   — evidence: `docs/MERGE.md` (Paths checked, Residual GitHub limitations),
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts::strictness
   is memoised per repo/base: a later answer is not used until the memo is
-  reset` — reviewer: met — reason: the cost side and the report are done (one
-  memoised rules read per base, one review read per default-branch direct
-  merge, no CI run, no approval asked for). Combined-result validation before
-  default delivery still has criterion 2's exceptions, so I kept partial.
-  external: the owner must make the default branch's checks strict or use a
-  merge queue.
+  reset`
+  — reviewer: met — reason: the cost side and the report are done (one memoised
+  rules read per base, one review read per default-branch direct merge, no CI
+  run, no approval asked for). Combined-result validation before default
+  delivery still has criterion 2's exceptions, so I kept partial. external: the
+  owner must make the default branch's checks strict or use a merge queue.
 - **met** — Owner comment, 20 Dec: stale approval must not permit an ordinary
   worker direct merge after a current-head blocking review, even on an
   unprotected branch; distinguish explicitly authorised owner emergency merges;
@@ -174,17 +176,17 @@ Issue numbers cited:
 - **unrequested** — the non-strict routing applies to any protected base that is
   not `milestone/**` and has no merge queue, not only the default branch —
   reviewer: unrequested — reason: a non-default protected base with non-strict
-  checks has the same behind-head gap. The gate decides there and no reviews
-  are read.
+  checks has the same behind-head gap. The gate decides there and no reviews are
+  read.
 - **unrequested** — a GitHub policy refusal on the non-strict route holds the PR
   instead of arming `--auto`, and `policyInferredBases` remembers bases known
   protected only from that refusal — reviewer: unrequested — reason: it follows
   from the non-strict routing; arming `--auto` there would reopen the gap.
 - **unrequested** — `readPoolState: () => Promise.resolve(null)` in three tests
   of `worker/deno/tests/claude_credential_pool_test.ts` — reviewer: unrequested
-  — reason: the base's single-token test read this host's real
-  `pool-state.json` and failed the gate here (also on unchanged main). The
-  fixture now isolates it, with no assertion change.
+  — reason: the base's single-token test read this host's real `pool-state.json`
+  and failed the gate here (also on unchanged main). The fixture now isolates
+  it, with no assertion change.
 
 ## Standards Review
 
@@ -214,24 +216,24 @@ Issue numbers cited:
   tests, "Check where you insert", over-engineering, and one owner for the
   latest-verdict rule. Edited existing tests only gained fixture answers or
   outcome assertions, and the reviewer judged each still fails without its
-  guard. Optional notes not acted on: `outstandingChangeRequests` returns
-  logins although production reads only the count, and a failed strictness read
-  is memoised for the process.
+  guard. Optional notes not acted on: `outstandingChangeRequests` returns logins
+  although production reads only the count, and a failed strictness read is
+  memoised for the process.
 
 ## Test Plan
 
-- New: `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`
-  (13 tests). The #621 timeline test failed against the unwired
-  `directMergePr` (actual `merged: true`, expected
-  `blocked: "changes_requested"`) and passes now. Its control (same history, no
-  change request) merges pinned to the head, so the carry-over path is reached.
+- New: `worker/deno/tests/stale_approval_changes_requested_5693_test.ts` (13
+  tests). The #621 timeline test failed against the unwired `directMergePr`
+  (actual `merged: true`, expected `blocked: "changes_requested"`) and passes
+  now. Its control (same history, no change request) merges pinned to the head,
+  so the carry-over path is reached.
 - New: `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` covers
-  the `isBaseStrict` outcomes, the routing, the memo, `baseEnforcesRequiredChecks`
-  and two end-to-end runs through the production readers and gate. Its fakes
-  answer the post-gate review read with `[]`. The base version of one test
-  asserted `reviewsRead === false`; that "how" assertion was removed because
-  Issue #5693 now requires the read. Outcome tests in the stale-approval file
-  cover it.
+  the `isBaseStrict` outcomes, the routing, the memo,
+  `baseEnforcesRequiredChecks` and two end-to-end runs through the production
+  readers and gate. Its fakes answer the post-gate review read with `[]`. The
+  base version of one test asserted `reviewsRead === false`; that "how"
+  assertion was removed because Issue #5693 now requires the read. Outcome tests
+  in the stale-approval file cover it.
 - Edited: `worker/deno/tests/merge_block_escalation_test.ts` adds a test that
   `changes_requested` classifies as a wait (`await_checks`), like
   `default_branch_unapproved`.
@@ -243,9 +245,10 @@ Issue numbers cited:
   `security_sweep_1218_test.ts`, `draft_promotion_resume_5996_test.ts` and
   `claude_credential_pool_test.ts` (all under `worker/deno/tests/`).
 - On the final head: `deno task check` (whole repo), `deno task lint`,
-  `deno fmt --check` and `deno task check:manifests` passed. `deno task
-  test:unit` over the 144 test files that import the changed modules: 2446
-  passed, 0 failed.
+  `deno fmt --check` and `deno task check:manifests` passed.
+  `deno task
+  test:unit` over the 144 test files that import the changed
+  modules: 2446 passed, 0 failed.
 - `./quality.sh` attempt 1 failed on a type error (`MergeAttemptOutcome` lacked
   `changes_requested`), which also failed the completeness stage, and on the
   host-state credential-pool test. Both are fixed. Attempt 2 passed every stage
