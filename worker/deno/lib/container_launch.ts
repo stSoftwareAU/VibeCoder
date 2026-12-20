@@ -1338,9 +1338,12 @@ export function buildContainerLaunchPlan(
     // own `gh` material and each enabled provider's, and nothing else that may
     // sit beside them in the credential directory (Issues #4067, #4108). A
     // provider that is not enabled has no mount, so no vendor can read
-    // another's secret from inside the container. A pooled provider's source
-    // may be a staged copy holding only the selected token (Issue #5973), so
-    // the unselected pool files are not readable either.
+    // another's secret from inside the container. Every provider's source is a
+    // staged copy (Issue #5973), pooled or not, holding its selected token file
+    // and the non-token files with no `KEY=value` credential entry or token
+    // value, so an unselected pool file or a `KEY=value` second credential kept
+    // beside it is not readable; a credential in another form still is. The
+    // directory itself is the fallback only for a caller that stages nothing.
     ...[
       GH_CREDENTIAL_SUBDIR,
       ...providers.map((provider) => provider.credentials.subdir),

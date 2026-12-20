@@ -504,6 +504,53 @@ Deno.test("Issue #5973: the launch-plan command refuses a pool file with an unre
   }
 });
 
+Deno.test("Issue #5973: a spent record does not send a refused pool file to the budget probe", async () => {
+  const realFetch = globalThis.fetch;
+  let probes = 0;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== CLAUDE_BUDGET_PROBE_URL) {
+      throw new Error(`unexpected non-probe fetch: ${url}`);
+    }
+    probes++;
+    return Promise.resolve(new Response("down", { status: 503 }));
+  }) as typeof fetch;
+  const { home, credentialDir } = await makeHome();
+  try {
+    await recordHostSpentCredential(
+      providerCredentialStageRoot(home),
+      { label: "provider", resetEpochMs: Date.now() + 3_600_000 },
+    );
+    const typo = `${credentialDir}/claude/provider-3.env`;
+    await Deno.writeTextFile(typo, `CLAUDE_OAUTH_TOKN=${TOKEN_B}\n`);
+    await Deno.chmod(typo, 0o600);
+    const error = await assertRejects(
+      () =>
+        buildLaunchPlanForCommand(
+          REPO_ROOT,
+          "vibe-refused-probe-5973",
+          launchEnv(home, credentialDir),
+        ),
+      Error,
+    );
+    assert(error.message.includes("[provider-token-file-unrecognised]"));
+    assertEquals(probes, 0);
+
+    // Control: with the bad variable fixed the same home launches and probes.
+    await Deno.writeTextFile(typo, `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`);
+    const plan = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "vibe-refused-probe-5973",
+      launchEnv(home, credentialDir),
+    );
+    assert(plan.mounts.some((m) => m.target.endsWith("/claude")));
+    assert(probes > 0);
+  } finally {
+    globalThis.fetch = realFetch;
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
 Deno.test("Issue #5973: a credential kept under a non-token name is not staged, judged by content", async () => {
   const { home, credentialDir } = await makeHome();
   try {
@@ -577,7 +624,11 @@ Deno.test("Issue #5973: the launch-plan command stages only the selected token o
                 : { available: false },
             ),
           platform,
-          selectProviderToken: pick("provider-2"),
+          // Claude's pool picks provider-2; codex has its one token.
+          selectProviderToken: (tokens, provider) =>
+            provider.id === CLAUDE_PROVIDER_ID
+              ? pick("provider-2")(tokens, provider)
+              : (tokens[0] ?? null),
         });
         const where = `${platform} ${runtime} ${providers.join(",")}`;
         assertEquals(plan.runtime, `/usr/bin/${runtime}`, where);
@@ -948,5 +999,234 @@ Deno.test("Issue #5973: a pool state over the read cap is judged as absent, and 
     assert(logged.some((line) => line.includes("cap")), logged.join("\n"));
   } finally {
     await Deno.remove(dir, { recursive: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Non-pooled providers stage their own token file only; the host measures
+// before it trusts a container-written spent claim (Issue #5973)
+// ---------------------------------------------------------------------------
+
+Deno.test("Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is", async () => {
+  const { home, credentialDir } = await makeHome();
+  const selected = "synthetic-5973-codex";
+  const second = "synthetic-5973-codex-second";
+  try {
+    const launch = launchEnv(home, credentialDir);
+    Deno.writeTextFileSync(
+      `${home}/config.json`,
+      JSON.stringify({ agent_providers: ["claude", "codex"] }),
+    );
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/provider.env`,
+      `CODEX_API_KEY=${selected}\n`,
+    );
+    await Deno.chmod(`${credentialDir}/codex/provider.env`, 0o600);
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/provider.env.bak`,
+      `CODEX_API_KEY=${second}\n`,
+    );
+    await Deno.chmod(`${credentialDir}/codex/provider.env.bak`, 0o600);
+    const name = "vibe-codex-5973";
+    const plan = await buildLaunchPlanForCommand(REPO_ROOT, name, {
+      ...launch,
+      selectProviderToken: pick("provider"),
+    });
+    const codexMount = plan.mounts.find((m) => m.target.endsWith("/codex"))!;
+    assertEquals(codexMount.readOnly, true);
+    assert(codexMount.source.includes(`/run-credentials/${name}/codex`));
+    assertEquals(
+      await Deno.readTextFile(`${codexMount.source}/provider.env`),
+      `CODEX_API_KEY=${selected}\n`,
+    );
+    const contents: string[] = [];
+    for (const m of plan.mounts) {
+      if (m.volume || m.source === REPO_ROOT) continue;
+      contents.push(...(await readAll(m.source)).values());
+    }
+    assert(contents.some((v) => v.includes(selected)));
+    assert(!contents.some((v) => v.includes(second)));
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+/** A fake probe answering by the token the request carries. */
+function probeByToken(
+  utilisation: Record<string, string>,
+): typeof fetch {
+  const reset = String(Math.floor(Date.now() / 1000) + 3600);
+  return ((input: string | URL | Request, init?: RequestInit) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== CLAUDE_BUDGET_PROBE_URL) {
+      throw new Error(`unexpected non-probe fetch: ${url}`);
+    }
+    const auth = new Headers(init?.headers).get("authorization") ?? "";
+    const util = utilisation[auth.replace("Bearer ", "")];
+    if (util === undefined) {
+      return Promise.resolve(new Response("nope", { status: 401 }));
+    }
+    return Promise.resolve(
+      new Response("{}", {
+        status: 200,
+        headers: {
+          "anthropic-ratelimit-unified-5h-utilization": util,
+          "anthropic-ratelimit-unified-5h-reset": reset,
+          "anthropic-ratelimit-unified-7d-utilization": "0.1",
+          "anthropic-ratelimit-unified-7d-reset": reset,
+          "anthropic-ratelimit-unified-representative-claim": "five_hour",
+        },
+      }),
+    );
+  }) as typeof fetch;
+}
+
+async function stagedClaudeEnv(
+  home: string,
+  credentialDir: string,
+  name: string,
+): Promise<string[]> {
+  const plan = await buildLaunchPlanForCommand(
+    REPO_ROOT,
+    name,
+    launchEnv(home, credentialDir),
+  );
+  const mount = plan.mounts.find((m) => m.target.endsWith("/claude"))!;
+  return (await names(mount.source)).filter((n) => n.endsWith(".env"));
+}
+
+Deno.test("Issue #5973: with two spent labels recorded and every probe failing, the launch plan stages the third token", async () => {
+  const { home, credentialDir } = await makeHome();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = ((input: string | URL | Request) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url !== CLAUDE_BUDGET_PROBE_URL) {
+      throw new Error(`unexpected non-probe fetch: ${url}`);
+    }
+    return Promise.resolve(new Response("down", { status: 503 }));
+  }) as typeof fetch;
+  try {
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/provider-3.env`,
+      `CLAUDE_CODE_OAUTH_TOKEN=${"synthetic-5973-c"}\n`,
+    );
+    await Deno.chmod(`${credentialDir}/claude/provider-3.env`, 0o600);
+    const stageRoot = providerCredentialStageRoot(home);
+    for (const label of ["provider", "provider-2"]) {
+      await recordHostSpentCredential(stageRoot, {
+        label,
+        resetEpochMs: Date.now() + 3_600_000,
+      });
+    }
+    assertEquals(
+      await stagedClaudeEnv(home, credentialDir, "vibe-two-spent"),
+      ["provider-3.env"],
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a spent claim does not override a label the host measured with the most budget", async () => {
+  const { home, credentialDir } = await makeHome();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = probeByToken({ [TOKEN_A]: "0.1", [TOKEN_B]: "0.6" });
+  try {
+    await recordHostSpentCredential(providerCredentialStageRoot(home), {
+      label: "provider",
+      resetEpochMs: Date.now() + 3_600_000,
+    });
+    assertEquals(
+      await stagedClaudeEnv(home, credentialDir, "vibe-forged-claim"),
+      ["provider.env"],
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach their staged mounts byte for byte, and a KEY=value second credential beside them does not", async () => {
+  const { home, credentialDir } = await makeHome();
+  const codexSecond = "synthetic-5973-codex-seed-second";
+  const geminiSecond = "synthetic-5973-gemini-seed-second";
+  // ChatGPT-shaped Codex login and Google-account Gemini login, synthetic.
+  const codexSeed = JSON.stringify({
+    auth_mode: "chatgpt",
+    tokens: {
+      id_token: "synthetic-5973-codex-id",
+      access_token: "synthetic-5973-codex-access",
+      refresh_token: "synthetic-5973-codex-refresh",
+      account_id: "synthetic-5973-account",
+    },
+    last_refresh: "2026-12-01T00:00:00Z",
+  }) + "\n";
+  const geminiSeed = JSON.stringify({
+    access_token: "synthetic-5973-gemini-access",
+    refresh_token: "synthetic-5973-gemini-refresh",
+    token_type: "Bearer",
+    expiry_date: 1893456000000,
+  }) + "\n";
+  const geminiEnv = `GEMINI_CLI_HOME=${home}/gemini-home\n`;
+  try {
+    await Deno.mkdir(`${credentialDir}/gemini`, { recursive: true });
+    const launch = launchEnv(home, credentialDir);
+    Deno.writeTextFileSync(
+      `${home}/config.json`,
+      JSON.stringify({ agent_providers: ["claude", "codex", "gemini"] }),
+    );
+    const files: [string, string][] = [
+      [`${credentialDir}/codex/auth.json`, codexSeed],
+      [
+        `${credentialDir}/codex/provider.env.bak`,
+        `CODEX_API_KEY=${codexSecond}\n`,
+      ],
+      [`${credentialDir}/gemini/provider.env`, geminiEnv],
+      [`${credentialDir}/gemini/oauth_creds.json`, geminiSeed],
+      [
+        `${credentialDir}/gemini/provider.env.bak`,
+        `GEMINI_API_KEY=${geminiSecond}\n`,
+      ],
+    ];
+    for (const [path, text] of files) {
+      await Deno.writeTextFile(path, text);
+      await Deno.chmod(path, 0o600);
+    }
+    const name = "vibe-seeds-5973";
+    const plan = await buildLaunchPlanForCommand(REPO_ROOT, name, {
+      ...launch,
+      selectProviderToken: pick("provider"),
+    });
+    const mountFor = (sub: string) => {
+      const mount = plan.mounts.find((m) => m.target.endsWith(`/${sub}`));
+      assert(mount !== undefined, `no ${sub} mount in the plan`);
+      assertEquals(mount.readOnly, true);
+      assert(mount.source.includes(`/run-credentials/${name}/${sub}`));
+      return mount.source;
+    };
+    const codexSource = mountFor("codex");
+    const geminiSource = mountFor("gemini");
+    assertEquals(
+      await Deno.readFile(`${codexSource}/auth.json`),
+      new TextEncoder().encode(codexSeed),
+    );
+    assertEquals(
+      await Deno.readFile(`${geminiSource}/oauth_creds.json`),
+      new TextEncoder().encode(geminiSeed),
+    );
+    assertEquals(
+      await Deno.readTextFile(`${geminiSource}/provider.env`),
+      geminiEnv,
+    );
+    const contents: string[] = [];
+    for (const m of plan.mounts) {
+      if (m.volume || m.source === REPO_ROOT) continue;
+      contents.push(...(await readAll(m.source)).values());
+    }
+    assert(!contents.some((v) => v.includes(codexSecond)));
+    assert(!contents.some((v) => v.includes(geminiSecond)));
+  } finally {
+    await Deno.remove(home, { recursive: true });
   }
 });

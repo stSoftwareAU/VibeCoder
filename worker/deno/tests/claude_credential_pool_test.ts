@@ -875,6 +875,7 @@ Deno.test("primeClaudePoolFromUsageSignal - an unlabelled usage signal stands on
 Deno.test("createClaudeCredentialPool - candidateCount reports the discovered subscription tokens once (Issue #2024)", async () => {
   let discoveries = 0;
   const pool = createClaudeCredentialPool({
+    readPoolState: () => Promise.resolve(null),
     now: () => NOW,
     discover: () => {
       discoveries += 1;
@@ -1030,6 +1031,7 @@ Deno.test("readPoolBudgets - a single-token host reads nothing and makes no requ
   const probe = fetchWith({ "token-provider": healthy() });
   const lines: string[] = [];
   const pool = createClaudeCredentialPool({
+    readPoolState: () => Promise.resolve(null),
     provider: CLAUDE,
     discover: () => Promise.resolve([tokenFile("provider")]),
     fetchFn: probe.fn,
@@ -1048,6 +1050,7 @@ Deno.test("readPoolBudgets - every candidate's reading, recorded ones reused, st
     "token-provider-3": healthy({ sevenDayRemaining: 0.3 }),
   });
   const pool = createClaudeCredentialPool({
+    readPoolState: () => Promise.resolve(null),
     provider: CLAUDE,
     discover: () =>
       Promise.resolve([
