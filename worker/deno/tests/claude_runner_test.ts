@@ -21,6 +21,7 @@ import {
   CLAUDE_ENV_DENYLIST,
   extractStreamJsonText,
   getTokenEstimate,
+  IN_FLIGHT_SILENCE_PERIODS,
   runClaudeWithRetry,
   runClaudeWithTimeout,
   scanAgentCiCargoChecks,
@@ -1559,5 +1560,157 @@ Deno.test({
         await Deno.remove(copy).catch(() => {});
       }
     });
+  },
+});
+
+Deno.test({
+  name:
+    "runClaudeWithTimeout - a silent in-flight tool step suspends the no-output watchdog (Issue #6032)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    // The stub emits one tool_use line, then blocks on the gate (the shape
+    // of a multi-minute build), then reports the tool result and exits. The
+    // watchdog must not kill the run while the tool is in flight.
+    const result = await withGatedStub(
+      [
+        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo build"}}]}}'`,
+        agentStubGate(),
+        `printf '%s\\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}'`,
+        `printf '%s\\n' '{"type":"result","result":"ok"}'`,
+        `exit 0`,
+      ].join("\n"),
+      async (stub) => {
+        const clock = fakeClock();
+        const firstLine = Promise.withResolvers<void>();
+        const run = runClaudeWithTimeout({
+          clock,
+          prompt: "test",
+          agentBinaryPath: stub.path,
+          timeoutSeconds: 30,
+          killAfterSeconds: 2,
+          noOutputTimeout: 2,
+          onActivity: () => firstLine.resolve(),
+        });
+        await firstLine.promise;
+        await clock.armedFor(2_000);
+        // The stdout pump has consumed the tool event before time advances.
+        await clock.advance(2_000);
+        await releaseAgentStub(stub);
+        return await run;
+      },
+    );
+    assert(
+      result.ok,
+      `expected ok result, got ${!result.ok && result.error.message}`,
+    );
+    if (!result.ok) return;
+    assertEquals(result.value.timedOut, false);
+    assertEquals(result.value.timeoutReason, undefined);
+  },
+});
+
+Deno.test({
+  name:
+    "runClaudeWithTimeout - a silent in-flight assistant message suspends the no-output watchdog (Issue #6032)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    // message_start, then silence past the watchdog (the shape of a long API
+    // turn), then the message stops and the stub exits 0.
+    const result = await withGatedStub(
+      [
+        `printf '%s\\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","role":"assistant","model":"opus","stop_reason":null}}}'`,
+        agentStubGate(),
+        `printf '%s\\n' '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}'`,
+        `printf '%s\\n' '{"type":"result","result":"ok"}'`,
+        `exit 0`,
+      ].join("\n"),
+      async (stub) => {
+        const clock = fakeClock();
+        const firstLine = Promise.withResolvers<void>();
+        const run = runClaudeWithTimeout({
+          clock,
+          prompt: "test",
+          agentBinaryPath: stub.path,
+          timeoutSeconds: 30,
+          killAfterSeconds: 2,
+          noOutputTimeout: 2,
+          onActivity: () => firstLine.resolve(),
+        });
+        await firstLine.promise;
+        await clock.armedFor(2_000);
+        // The message-start event has reached the tracker before time advances.
+        await clock.advance(2_000);
+        await releaseAgentStub(stub);
+        return await run;
+      },
+    );
+    assert(
+      result.ok,
+      `expected ok result, got ${!result.ok && result.error.message}`,
+    );
+    if (!result.ok) return;
+    assertEquals(result.value.timedOut, false);
+    assertEquals(result.value.timeoutReason, undefined);
+  },
+});
+
+Deno.test({
+  name:
+    "runClaudeWithTimeout - an in-flight tool that never returns is still killed by the no-output watchdog (Issue #6032, #5062)",
+  permissions: { run: true, read: true, write: true, env: true },
+  ignore: Deno.build.os === "windows",
+  async fn() {
+    // One tool_use line, then silence for good: the Issue #5062 wedge. The
+    // suspension for an in-flight tool is bounded, so the silence watchdog
+    // still kills the run in-container, well before the hard deadline.
+    const result = await withGatedStub(
+      [
+        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test"}}]}}'`,
+        agentStubGate(),
+      ].join("\n"),
+      async (stub) => {
+        const clock = fakeClock();
+        const firstLine = Promise.withResolvers<void>();
+        const logLines: string[] = [];
+        const run = runClaudeWithTimeout({
+          clock,
+          prompt: "test",
+          agentBinaryPath: stub.path,
+          timeoutSeconds: 3_600,
+          killAfterSeconds: 2,
+          noOutputTimeout: 2,
+          onActivity: () => firstLine.resolve(),
+          logger: createLogger({
+            write: (line) => logLines.push(line),
+            host: "",
+          }),
+        });
+        await firstLine.promise;
+        await clock.armedFor(2_000);
+        // Every period but the last is suspended for the in-flight tool.
+        await clock.advance((IN_FLIGHT_SILENCE_PERIODS - 1) * 2_000);
+        assert(
+          !logLines.some((line) => line.includes("produced no output")),
+          "the watchdog must be suspended while the tool is in flight",
+        );
+        // The last period is not. Assert before awaiting, so an unbounded
+        // suspension fails here instead of hanging on the gated stub.
+        await clock.advance(2_000);
+        assert(
+          logLines.some((line) => line.includes("produced no output")),
+          "the watchdog must fire once the in-flight budget is spent",
+        );
+        return await run;
+      },
+    );
+    assert(
+      result.ok,
+      `expected ok result, got ${!result.ok && result.error.message}`,
+    );
+    if (!result.ok) return;
+    assertEquals(result.value.timedOut, true);
+    assertEquals(result.value.timeoutReason, "no-output");
   },
 });

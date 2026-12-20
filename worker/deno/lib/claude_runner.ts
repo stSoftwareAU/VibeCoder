@@ -288,6 +288,15 @@ const STARTUP_FAILURE_MS = 2000;
 const STDERR_TAIL_LINES = 5;
 
 /**
+ * How many back-to-back silence periods an in-flight agent activity may
+ * span before the no-output watchdog fires anyway (Issue #6032). With the
+ * default 600s watchdog that is 40 minutes: past the ~30-minute silent build
+ * and the ~9-minute API turn that were wrongly killed, yet still short of
+ * the ~49-minute wedge of Issue #5062, which must be killed in-container.
+ */
+export const IN_FLIGHT_SILENCE_PERIODS = 4;
+
+/**
  * Build the log line for a non-rate-limit Claude failure (Issue #35).
  *
  * The generic failure path used to log only `exited with status N` and drop
@@ -3081,7 +3090,12 @@ async function runClaudeWithTimeoutBody(
 
     armHardWatchdog();
 
-    const resetSilenceWatchdog = () => {
+    /**
+     * @param inFlightPeriods - How many silence periods in a row have already
+     *   been suspended for an in-flight activity. Zero for a re-arm caused by
+     *   output, which starts a fresh silence window.
+     */
+    const resetSilenceWatchdog = (inFlightPeriods = 0) => {
       // Wall-clock backstop (Issue #4254): every stdout chunk re-checks the
       // hard budget against real elapsed time, so a starved timer is not
       // the only trigger. It follows the *current* deadline (Issue #4296),
@@ -3096,6 +3110,26 @@ async function runClaudeWithTimeoutBody(
       if (noOutputMs <= 0) return;
       if (silenceWatchdog) clock.clearTimeout(silenceWatchdog);
       silenceWatchdog = clock.setTimeout(() => {
+        // A tool step or an assistant message in flight is silence on the
+        // wire, not a hung agent (Issue #6032): a multi-minute build, or a
+        // long API turn, produces no stdout until it finishes. Suspend the
+        // watchdog — re-armed for another full period — while the tracker
+        // says an activity is in flight, but only up to
+        // IN_FLIGHT_SILENCE_PERIODS periods in all: a tool that never
+        // returns is the Issue #5062 wedge, and it must still be killed
+        // in-container rather than left to the launcher deadline.
+        const periods = inFlightPeriods + 1;
+        if (
+          progress.activityInFlight() && periods < IN_FLIGHT_SILENCE_PERIODS
+        ) {
+          logger?.debug?.(
+            `silence watchdog suspended: an agent activity is in flight ` +
+              `(tool or assistant message); re-armed for ${noOutputTimeout}s ` +
+              `(period ${periods} of ${IN_FLIGHT_SILENCE_PERIODS})`,
+          );
+          resetSilenceWatchdog(periods);
+          return;
+        }
         fireKill(
           "no-output",
           `Claude produced no output for ${noOutputTimeout}s — killing process tree (PID ${childPid})`,

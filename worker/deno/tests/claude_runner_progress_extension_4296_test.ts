@@ -17,8 +17,8 @@
  *   planning, grill-me and health-check timeouts);
  * - the #4254 wall-clock backstop compares against the *current* deadline, so
  *   a chunk arriving after the original budget does not kill an extended run;
- * - the #1825 silence watchdog is untouched — a silent run still dies at
- *   `noOutputTimeout` no matter how many extensions were granted;
+ * - the #1825 silence watchdog still kills an idle run at `noOutputTimeout`
+ *   after its tool finishes, no matter how many extensions were granted;
  * - with a `ceilingMs` (Issue #421, the supervisor's wall-clock cap less the
  *   shutdown reserve) the last grant is clamped to the runway left and the
  *   next check refuses, while no ceiling keeps the sequence unbounded.
@@ -54,7 +54,7 @@ import type { Logger } from "../types.ts";
 /** One stream-json line carrying a tool call, so the activity signal moves. */
 const TOOL_LINE =
   `{"type":"assistant","message":{"content":[{"type":"tool_use",` +
-  `"name":"Edit","input":{"file_path":"worker/deno/lib/x.ts"}}]}}`;
+  `"id":"t1","name":"Edit","input":{"file_path":"worker/deno/lib/x.ts"}}]}}`;
 
 /** A stream-json line with no tool call — output, but not a new tool. */
 const TEXT_LINE = `{"type":"assistant","message":{"content":` +
@@ -463,10 +463,16 @@ Deno.test({
 
 Deno.test({
   name:
-    "runClaudeWithTimeout - the silence watchdog still kills an extended run (Issues #1825, #4296)",
+    "runClaudeWithTimeout - the silence watchdog still kills an extended run after its tool finishes (Issues #1825, #4296, #6032)",
   fn: async () => {
-    // Talks once — long enough to earn a grant — then goes silent for good.
-    const stub = await installStub(toolThenWait());
+    // A completed tool earns a grant, then the agent goes idle. An unfinished
+    // tool now suspends this watchdog under #6032 and is a different case.
+    const stub = await installStub(
+      emit(TOOL_LINE) + agentStubGate("finish-tool") +
+        emit(
+          `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}`,
+        ) + agentStubGate(),
+    );
     const { logger, lines } = recordingLogger();
     const clock = fakeClock();
     const { probe } = scriptedProbe(["advanced"], clock);
@@ -493,12 +499,19 @@ Deno.test({
       });
 
       await meet.chunk(1);
-      // The hard deadline expires and is extended by thirty seconds.
+      await releaseAgentStub(stub, "finish-tool");
+      await meet.chunk(2);
+      // The hard deadline expires after the completed tool and is extended
+      // by thirty seconds.
       await clock.advance(1_000);
       await meet.extension(1);
       // Two seconds of silence from the last chunk: the #1825 watchdog fires
       // although the hard deadline is now twenty-nine seconds away.
       await clock.advance(1_000);
+      assert(
+        lines.some((line) => line.includes("produced no output")),
+        "an idle extended run must reach its silence deadline",
+      );
       const result = await run;
 
       assert(result.ok, "the runner must return a result");
