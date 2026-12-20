@@ -45,8 +45,8 @@ docs. Concurrent runs inside one container still share the one selected token
 
 - Codex, Gemini and DeepSeek credentials are still mounted on a Claude run, as
   staged copies of their own token file only: the issue requires preserving
-  supported provider fallback, and that fallback runs inside the container.
-  This is recorded in R9 as a remaining limit.
+  supported provider fallback, and that fallback runs inside the container. This
+  is recorded in R9 as a remaining limit.
 - The host probe beats the claim only where it measured the label (`known`). A
   limit the budget headers do not show (a model cap) is still rotated through
   the review round's tried-label route, not through this claim.
@@ -58,15 +58,14 @@ docs. Concurrent runs inside one container still share the one selected token
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed main@f91221e0b187 — since
-  2026-12-15T19:18:52Z (issue opened) — NOT verified: `THREAT-MODEL.md` is
-  named without a directory. Classification: **actionable** (partially
-  superseded by #5988, which is `f91221e0b` on main and carries the earlier
-  criteria; this PR builds on it). The worker's check was unverified; main's
-  head commit is #5988 itself, and `git log` of the shallow checkout shows no
-  later commit, so nothing newer contradicts the issue. Commits were not listed
-  with `gh api`.
-- This agent host's own credential directory now holds
-  `claude/pool-state.json` (written by #5988's staged launches), which made
+  2026-12-15T19:18:52Z (issue opened) — NOT verified: `THREAT-MODEL.md` is named
+  without a directory. Classification: **actionable** (partially superseded by
+  #5988, which is `f91221e0b` on main and carries the earlier criteria; this PR
+  builds on it). The worker's check was unverified; main's head commit is #5988
+  itself, and `git log` of the shallow checkout shows no later commit, so
+  nothing newer contradicts the issue. Commits were not listed with `gh api`.
+- This agent host's own credential directory now holds `claude/pool-state.json`
+  (written by #5988's staged launches), which made
   `worker/deno/tests/claude_credential_pool_test.ts::readPoolBudgets - a single-token host reads nothing and makes no request (Issue #2647)`
   fail on `main`'s code too; it read the real host state.
 
@@ -95,12 +94,12 @@ codex mount comes from `/run-credentials/<name>/codex` (the whole host
 directory, with `provider.env.bak`, was mounted); it passes at the head.
 
 The original trigger is closed with no trivial bypass: every provider in the
-plan now goes through `stageSelectedProviderCredentials`, whose copy loop
-admits only the provider's own token-name file and non-token regular files that
-hold no credential entry or token value, so a second credential under any other
-name, a symlink or a nested directory is not staged; the plan mounts that
-staged directory for every provider, and no provider falls back to the host
-directory on the launch-plan path.
+plan now goes through `stageSelectedProviderCredentials`, whose copy loop admits
+only the provider's own token-name file and non-token regular files that hold no
+credential entry or token value, so a second credential under any other name, a
+symlink or a nested directory is not staged; the plan mounts that staged
+directory for every provider, and no provider falls back to the host directory
+on the launch-plan path.
 
 Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #2647 and
 #2002 (existing test and comment provenance, unchanged).
@@ -115,14 +114,14 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #2647 and
   evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is`
   — reviewer: partial — reason: the reviewer counted the Codex, Gemini and
-  DeepSeek tokens as unnecessary; they are the access the issue's own
-  "preserve supported fallback" requires, since fallback runs in the
-  container, and each mount now holds only that provider's own token file
+  DeepSeek tokens as unnecessary; they are the access the issue's own "preserve
+  supported fallback" requires, since fallback runs in the container, and each
+  mount now holds only that provider's own token file
 - **partial** — Exclude unselected credentials and other runs' state from all
   agent-visible mounts and launch inputs — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is`
-  — reviewer: partial — reason: unselected pool files and second credentials
-  are excluded, but concurrent runs inside one container still share its one
+  — reviewer: partial — reason: unselected pool files and second credentials are
+  excluded, but concurrent runs inside one container still share its one
   selected token and account; separating them needs a mount per run, which one
   container's launch plan cannot give
 - **met** — Preserve the owner's subscription login model and supported
@@ -167,8 +166,8 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #2647 and
   other name), and each fallback provider's one token is the necessary access
   above
 - **met** — Do not rely on file modes alone — evidence:
-  `worker/deno/tests/provider_credential_stage_5973_test.ts` (reads every mount's
-  contents) — reviewer: met
+  `worker/deno/tests/provider_credential_stage_5973_test.ts` (reads every
+  mount's contents) — reviewer: met
 - **met** — Use no live secrets or production mutations — evidence:
   `worker/deno/tests/host_spent_credential_5973_test.ts` — reviewer: met
 - **met** — Update R9 and the existing containment documentation with the
@@ -200,24 +199,24 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #2647 and
   `worker/deno/lib/provider_credential_stage.ts:181` — reason: fixed in this
   diff (NotFound says "does not exist"; `recovery_authority_4417_test.ts` keeps
   its original expectation)
-- **violation** — every outcome of a branch needs a test: the spent-list
-  refusal branches were unreached — evidence:
+- **violation** — every outcome of a branch needs a test: the spent-list refusal
+  branches were unreached — evidence:
   `worker/deno/tests/host_spent_credential_5973_test.ts:1` — reason: fixed in
   this diff (wrong version, no version and bare-array tests)
-- **clean** — persisted-shape change reads the old shape with a seeded test;
-  new tests go red without their change; fixtures carry the forbidden second
+- **clean** — persisted-shape change reads the old shape with a seeded test; new
+  tests go red without their change; fixtures carry the forbidden second
   credential; no host state or `/tmp` literals in new tests; named tests exist;
   no dummy or "how" tests; no test-only members; errors not swallowed;
-  Australian English; docs updated with the code. `CODING-STANDARDS.md` marks
-  no rule as enforced by review only.
+  Australian English; docs updated with the code. `CODING-STANDARDS.md` marks no
+  rule as enforced by review only.
 
 ## Test Plan
 
 - Added, `worker/deno/tests/provider_credential_stage_5973_test.ts`: the
   non-pooled second-credential test, the two-spent-labels test, the
   measured-beats-claim test and its measured-spent control, and the
-  refused-pool-file-never-probed test (it found 2 probe calls before the fix,
-  0 after, with a positive control that probes once the file is fixed). The
+  refused-pool-file-never-probed test (it found 2 probe calls before the fix, 0
+  after, with a positive control that probes once the file is fixed). The
   "enabled providers change" test's injected selector now picks codex's own
   token, since codex is staged too; its claude assertion is unchanged.
 - Added, `worker/deno/tests/host_spent_credential_5973_test.ts`: list, replace,
@@ -230,8 +229,8 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #2647 and
   `provider-2` through the real marker writer and reader, and a control without
   a spent label (both pin existing behaviour, green on base).
 - Changed, `worker/deno/tests/claude_credential_pool_test.ts`: three tests now
-  inject `readPoolState: () => Promise.resolve(null)` so they no longer read
-  the host's real `pool-state.json`; assertions unchanged.
+  inject `readPoolState: () => Promise.resolve(null)` so they no longer read the
+  host's real `pool-state.json`; assertions unchanged.
 - Red on base: with `origin/main`'s production files, three of the new
   launch-plan tests failed (codex mount from the host directory; two-spent
   staged `provider.env`; forged claim staged `provider-2.env`).
@@ -242,8 +241,10 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #2647 and
   and `fleet_babysitter_container_4738`: 136 passed, 0 failed;
   `run_worker_test.ts` 45 passed; `claude_credential_pool_test.ts` 34 passed;
   docs tests (`threat_model_docs`, `containment_docs`,
-  `credential_isolation_5849`, `agent_credential_pat_coordination_5879_docs`)
-  32 passed.
-- `./quality.sh < /dev/null` on the final code: `Result: PASSED (with skipped
-  checks)` (config integration and checkov skipped by the script). The run
-  before the pool-test fix failed only on that host-state test.
+  `credential_isolation_5849`, `agent_credential_pat_coordination_5879_docs`) 32
+  passed.
+- `./quality.sh < /dev/null` on the final code:
+  `Result: PASSED (with skipped
+  checks)` (config integration and checkov
+  skipped by the script). The run before the pool-test fix failed only on that
+  host-state test.
