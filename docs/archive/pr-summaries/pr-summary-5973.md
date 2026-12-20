@@ -12,7 +12,10 @@ criteria partial. This PR closes more of them in the host launch-plan command:
   `KEY=value` entry for the provider's credential variables and contain no pool
   token's value. A `KEY=value` second credential kept beside it
   (`codex/provider.env.bak`) stays on the host. A missing provider directory
-  still refuses the launch and says it does not exist.
+  still refuses the launch and says it does not exist. A launch-plan test shows
+  the Codex `auth.json` and Gemini `oauth_creds.json` subscription login seeds
+  (and Gemini's `GEMINI_CLI_HOME` `provider.env`) reach their staged read-only
+  mounts byte for byte, beside a `KEY=value` second credential that stays out.
 - **The host keeps every spent pool label, not only the latest.**
   `.claude-spent.json` is now a versioned list (at most 16 entries, each clamped
   to seven days from acceptance); the previous release's single-record file is
@@ -111,6 +114,18 @@ pass at the head. A third test, "a spent claim does not override a label the
 host measured with the most budget", also failed on base (forged claim staged
 `provider-2.env`) and passes at the head.
 
+The subscription login model is checked by
+`worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: the Codex and Gemini subscription login seeds reach their staged mounts byte for byte, and a KEY=value second credential beside them does not"`.
+It builds the production plan with claude, codex and gemini enabled (synthetic
+values only): a codex directory holding only a ChatGPT-shaped `auth.json`, and a
+gemini directory holding `provider.env` with `GEMINI_CLI_HOME=<path>` plus
+`oauth_creds.json`, each beside a `provider.env.bak` `KEY=value` second
+credential. Each staged read-only mount holds its seed with the same bytes, and
+neither second credential appears in any mount. It pins behaviour the copy loop
+must keep, so it is not red on base; with the copy loop changed to treat every
+`.json` file as a credential it failed (`auth.json` not found in the codex
+mount), and it passes with the code restored.
+
 The original trigger is closed with no trivial bypass for the forms the check
 covers. Every provider in the plan goes through
 `stageSelectedProviderCredentials`, whose copy loop admits only:
@@ -139,22 +154,25 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #5879,
 - **partial** — Give the agent only the selected run's necessary provider access
   — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is"`
-  — reviewer: partial — reason: the Codex, Gemini and DeepSeek credentials stay
-  mounted for in-container fallback, and a second credential in a form other
-  than `KEY=value` is still staged; both are recorded in R9
+  — reviewer: partial — reason: concurrent runs in one container share the one
+  selected token, and any non-token file with no `KEY=value` entry or pool token
+  value (a JSON or bare-key second credential) is staged too; both are recorded
+  in R9
 - **partial** — Exclude unselected credentials and other runs' state from all
   agent-visible mounts and launch inputs — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is"`
   — reviewer: partial — reason: unselected pool files and `KEY=value` second
   credentials are excluded. Still outstanding: detection of second credentials
-  in other formats, and separating concurrent runs in one container, which share
-  its one selected token and would need a mount per run
+  in other formats (a JSON or bare-key one under 64 KiB is staged), and
+  separating concurrent runs in one container, which share its one selected
+  token and would need a mount per run
 - **partial** — Preserve the owner's subscription login model and supported
   rotation, fallback, retry and recovery paths — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: with two spent labels recorded and every probe failing, the launch plan stages the third token"`,
-  `worker/deno/tests/host_spent_credential_5973_test.ts::"Issue #5973: an old single-record file from the previous release is still read as one entry"`
-  — reviewer: partial — reason: no test shows the Codex and Gemini login seeds
-  surviving staging. A limit the budget headers do not show (a model cap) is
+  `worker/deno/tests/host_spent_credential_5973_test.ts::"Issue #5973: an old single-record file from the previous release is still read as one entry"`,
+  `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: the Codex and Gemini subscription login seeds reach their staged mounts byte for byte, and a KEY=value second credential beside them does not"`
+  — reviewer: partial — reason: the login seeds now reach their staged mounts
+  (tested), but a limit the budget headers do not show (a model cap) is
   overridden by the host's measurement, so the main loop can re-select that
   token
 - **met** — Keep provider selection with trusted orchestration — evidence:
@@ -182,14 +200,21 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #5879,
   provider changes, concurrent runs, restart and cleanup — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: the launch-plan command stages only the selected token on every host platform's runtime and when the enabled providers change"`
   — reviewer: met
-- **met** — Confirm the intended harmless operation still succeeds — evidence:
-  `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is"`
-  — reviewer: met
+- **partial** — Confirm the intended harmless operation still succeeds —
+  evidence:
+  `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is"`,
+  `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: the Codex and Gemini subscription login seeds reach their staged mounts byte for byte, and a KEY=value second credential beside them does not"`
+  — reviewer: partial — reason: the production plan builds and the selected
+  token, the Codex API-key `provider.env` and the Codex and Gemini login seeds
+  reach their read-only mounts byte for byte, but no test runs a harmless
+  operation through a launched agent
 - **partial** — Fail if a second credential is exposed even through read-only
   mounts — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts::"Issue #5973: a non-pooled provider's second credential under a non-token name is not mounted, and its own token is"`
-  — reviewer: partial — reason: only a `KEY=value` second credential is detected
-  and tested; a JSON or bare-key one is staged
+  — reviewer: partial — reason: the tests fail when an unselected pool token or
+  a `KEY=value` second credential appears in any mount, read-only ones included;
+  a JSON or bare-key second credential is not detected, is staged, and has no
+  test
 - **met** — Do not rely on file modes alone — evidence:
   `worker/deno/tests/provider_credential_stage_5973_test.ts` (reads every
   mount's contents) — reviewer: met
@@ -255,6 +280,10 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #5879,
   the file is fixed). The "enabled providers change" test's injected selector
   now picks codex's own token, since codex is staged too; its claude assertion
   is unchanged.
+- Added, `worker/deno/tests/provider_credential_stage_5973_test.ts`: the Codex
+  and Gemini login-seed test described under Evidence (failed under a mutation
+  that drops `.json` files from the copy, passes at the head). The whole file
+  ran 23 passed, 0 failed.
 - Added, `worker/deno/tests/host_spent_credential_5973_test.ts`: list, replace,
   old-shape, malformed-entry, 16-entry cap, refused-shape and expired-drop
   tests. Existing tests now expect `[]` / `[record]` from
@@ -290,11 +319,13 @@ Issue numbers cited: #5973 (this issue), #5988 (the merged first PR), #5879,
 ## Not done
 
 - A second credential in a form other than `KEY=value` (JSON, bare key) is not
-  detected and is staged. Codex and Gemini login-seed staging has no test.
+  detected and is staged.
 - Concurrent runs inside one container still share the one selected token.
 - A model cap that the budget headers do not show can let the main loop
   re-select the capped token, because the host's measurement now outranks the
   run's claim.
+- No test runs a harmless operation through a launched agent; the evidence is
+  the production launch plan and its staged mounts.
 - The reviewers ran as general-purpose agents because the dedicated
   `spec-reviewer` and `standards-reviewer` agents returned HTTP 429 (Fable
   limit).

@@ -1146,3 +1146,87 @@ Deno.test("Issue #5973: a spent claim does not override a label the host measure
     await Deno.remove(home, { recursive: true });
   }
 });
+
+Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach their staged mounts byte for byte, and a KEY=value second credential beside them does not", async () => {
+  const { home, credentialDir } = await makeHome();
+  const codexSecond = "synthetic-5973-codex-seed-second";
+  const geminiSecond = "synthetic-5973-gemini-seed-second";
+  // ChatGPT-shaped Codex login and Google-account Gemini login, synthetic.
+  const codexSeed = JSON.stringify({
+    auth_mode: "chatgpt",
+    tokens: {
+      id_token: "synthetic-5973-codex-id",
+      access_token: "synthetic-5973-codex-access",
+      refresh_token: "synthetic-5973-codex-refresh",
+      account_id: "synthetic-5973-account",
+    },
+    last_refresh: "2026-12-01T00:00:00Z",
+  }) + "\n";
+  const geminiSeed = JSON.stringify({
+    access_token: "synthetic-5973-gemini-access",
+    refresh_token: "synthetic-5973-gemini-refresh",
+    token_type: "Bearer",
+    expiry_date: 1893456000000,
+  }) + "\n";
+  const geminiEnv = `GEMINI_CLI_HOME=${home}/gemini-home\n`;
+  try {
+    await Deno.mkdir(`${credentialDir}/gemini`, { recursive: true });
+    const launch = launchEnv(home, credentialDir);
+    Deno.writeTextFileSync(
+      `${home}/config.json`,
+      JSON.stringify({ agent_providers: ["claude", "codex", "gemini"] }),
+    );
+    const files: [string, string][] = [
+      [`${credentialDir}/codex/auth.json`, codexSeed],
+      [
+        `${credentialDir}/codex/provider.env.bak`,
+        `CODEX_API_KEY=${codexSecond}\n`,
+      ],
+      [`${credentialDir}/gemini/provider.env`, geminiEnv],
+      [`${credentialDir}/gemini/oauth_creds.json`, geminiSeed],
+      [
+        `${credentialDir}/gemini/provider.env.bak`,
+        `GEMINI_API_KEY=${geminiSecond}\n`,
+      ],
+    ];
+    for (const [path, text] of files) {
+      await Deno.writeTextFile(path, text);
+      await Deno.chmod(path, 0o600);
+    }
+    const name = "vibe-seeds-5973";
+    const plan = await buildLaunchPlanForCommand(REPO_ROOT, name, {
+      ...launch,
+      selectProviderToken: pick("provider"),
+    });
+    const mountFor = (sub: string) => {
+      const mount = plan.mounts.find((m) => m.target.endsWith(`/${sub}`));
+      assert(mount !== undefined, `no ${sub} mount in the plan`);
+      assertEquals(mount.readOnly, true);
+      assert(mount.source.includes(`/run-credentials/${name}/${sub}`));
+      return mount.source;
+    };
+    const codexSource = mountFor("codex");
+    const geminiSource = mountFor("gemini");
+    assertEquals(
+      await Deno.readFile(`${codexSource}/auth.json`),
+      new TextEncoder().encode(codexSeed),
+    );
+    assertEquals(
+      await Deno.readFile(`${geminiSource}/oauth_creds.json`),
+      new TextEncoder().encode(geminiSeed),
+    );
+    assertEquals(
+      await Deno.readTextFile(`${geminiSource}/provider.env`),
+      geminiEnv,
+    );
+    const contents: string[] = [];
+    for (const m of plan.mounts) {
+      if (m.volume || m.source === REPO_ROOT) continue;
+      contents.push(...(await readAll(m.source)).values());
+    }
+    assert(!contents.some((v) => v.includes(codexSecond)));
+    assert(!contents.some((v) => v.includes(geminiSecond)));
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
