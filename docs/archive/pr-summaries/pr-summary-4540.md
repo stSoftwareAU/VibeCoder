@@ -25,10 +25,9 @@ Part of #4540
 Part of #6042
 
 Issue #4540 is already closed: its two expected behaviours (reclaim and claim at
-the cargo headroom) were delivered by #4541. This PR extends the same floor
-
-- headroom line to the builder delete and stops the review image rebuild loop,
-  so no criterion of the issue remains unmet.
+the cargo headroom) were delivered by #4541. This PR extends the same
+floor-plus-headroom line to the builder delete and stops the review image
+rebuild loop, so no criterion of the issue remains unmet.
 
 ### Changes
 
