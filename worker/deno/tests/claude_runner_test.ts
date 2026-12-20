@@ -1574,7 +1574,7 @@ Deno.test({
     // watchdog must not kill the run while the tool is in flight.
     const result = await withGatedStub(
       [
-        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo build"}}]}}'`,
+        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo build"}}]}}'`,
         agentStubGate(),
         `printf '%s\\n' '{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"done"}]}}'`,
         `printf '%s\\n' '{"type":"result","result":"ok"}'`,
@@ -1620,9 +1620,9 @@ Deno.test({
     // turn), then the message stops and the stub exits 0.
     const result = await withGatedStub(
       [
-        `printf '%s\\n' '{"type":"message_start","message":{"id":"m1","role":"assistant","model":"opus"}}'`,
+        `printf '%s\\n' '{"type":"stream_event","event":{"type":"message_start","message":{"id":"m1","role":"assistant","model":"opus","stop_reason":null}}}'`,
         agentStubGate(),
-        `printf '%s\\n' '{"type":"message_delta","delta":{"stop_reason":"end_turn"}}'`,
+        `printf '%s\\n' '{"type":"stream_event","event":{"type":"message_delta","delta":{"stop_reason":"end_turn"}}}'`,
         `printf '%s\\n' '{"type":"result","result":"ok"}'`,
         `exit 0`,
       ].join("\n"),
@@ -1667,7 +1667,7 @@ Deno.test({
     // still kills the run in-container, well before the hard deadline.
     const result = await withGatedStub(
       [
-        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"Bash","input":{"command":"cargo test"}}]}}'`,
+        `printf '%s\\n' '{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test"}}]}}'`,
         agentStubGate(),
       ].join("\n"),
       async (stub) => {

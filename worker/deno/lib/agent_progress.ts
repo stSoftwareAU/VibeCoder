@@ -147,7 +147,8 @@ export class AgentProgressTracker {
    * the tracker cannot parse leaves the flag unset and the watchdog behaves
    * exactly as it did before the flag existed — the fail-safe direction.
    */
-  #toolInFlight = false;
+  #pendingClaudeTools = new Set<string>();
+  #pendingCodexItems = new Set<string>();
   /**
    * An assistant message is being generated: a `message_start` arrived and
    * no `message_stop` or `stop_reason` delta has closed it. A long API turn
@@ -185,6 +186,16 @@ export class AgentProgressTracker {
   }
 
   /**
+   * Whether an agent activity is in flight: a tool step without its result,
+   * or an assistant message whose generation has not stopped. The silence
+   * watchdog suspends while this is true (Issue #6032).
+   */
+  activityInFlight(): boolean {
+    return this.#pendingClaudeTools.size > 0 ||
+      this.#pendingCodexItems.size > 0 || this.#messageInFlight;
+  }
+
+  /**
    * Tool calls recorded at or after `sinceMs` (Issue #2230).
    *
    * Pure, like {@link snapshot}: the sliding-window count the call-storm
@@ -195,15 +206,6 @@ export class AgentProgressTracker {
    * @param sinceMs - Epoch-ms the window opens at, inclusive.
    * @returns How many tool calls fall inside the window.
    */
-  /**
-   * Whether an agent activity is in flight: a tool step without its result,
-   * or an assistant message whose generation has not stopped. The silence
-   * watchdog suspends while this is true (Issue #6032).
-   */
-  activityInFlight(): boolean {
-    return this.#toolInFlight || this.#messageInFlight;
-  }
-
   toolCallsSince(sinceMs: number): number {
     let count = 0;
     // Oldest first, so the first in-window entry ends the scan.
@@ -268,8 +270,8 @@ export class AgentProgressTracker {
 
   /**
    * Feed decoded stream-json text. Partial lines are carried until their
-   * newline arrives; anything unparseable is ignored — the stream is model
-   * output and this is telemetry, never control flow.
+   * newline arrives; anything unparseable is ignored. Only recognised events
+   * change the watchdog's in-flight activity signal.
    */
   feed(text: string): void {
     // Every chunk advances the chunk clock (Issue #4293) — including chunks
@@ -286,39 +288,51 @@ export class AgentProgressTracker {
     const pieces = this.#carry.split("\n");
     this.#carry = pieces.pop() ?? "";
     for (const line of pieces) {
-      if (line.includes('"tool_use"')) {
-        this.#recordToolUses(line, atMs);
-        this.#toolInFlight = true;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
       }
-      if (line.includes('"tool_result"')) this.#toolInFlight = false;
-      if (line.includes('"message_start"')) this.#messageInFlight = true;
-      if (line.includes('"message_stop"')) this.#messageInFlight = false;
-      if (line.includes('"stop_reason"')) this.#messageInFlight = false;
-      if (
-        line.includes('"item.started"') || line.includes('"item.completed"')
-      ) {
-        this.#recordCodexItems(line, atMs);
-      }
+      const record = asRecord(parsed);
+      if (!record) continue;
+      this.#recordClaudeActivity(record, atMs);
+      this.#recordCodexItems(record, atMs);
     }
     this.#maybeEmit();
   }
 
-  #recordToolUses(line: string, atMs: number): void {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      return;
+  #recordClaudeActivity(record: Record<string, unknown>, atMs: number): void {
+    // Claude Code wraps partial API events in stream_event. The unwrapped
+    // event is also accepted. A null stop_reason on message_start is not a
+    // completion, and unrelated text or input fields cannot change state.
+    const event = record.type === "stream_event"
+      ? asRecord(record.event)
+      : record;
+    if (event?.type === "message_start") this.#messageInFlight = true;
+    if (
+      event?.type === "message_stop" ||
+      (event?.type === "message_delta" &&
+        typeof asRecord(event.delta)?.stop_reason === "string")
+    ) this.#messageInFlight = false;
+    if (event?.type === "content_block_start") {
+      const block = asRecord(event.content_block);
+      if (block?.type === "tool_use" && typeof block.id === "string") {
+        this.#pendingClaudeTools.add(block.id);
+      }
     }
-    const message = (parsed as { message?: { content?: unknown } }).message;
+
+    const message = asRecord(record.message);
     if (!message || !Array.isArray(message.content)) return;
-    for (const block of message.content) {
-      if (
-        typeof block === "object" && block !== null &&
-        (block as { type?: unknown }).type === "tool_use"
-      ) {
-        const name = String((block as { name?: unknown }).name ?? "tool");
-        const input = (block as { input?: unknown }).input;
+    for (const value of message.content) {
+      const block = asRecord(value);
+      if (!block) continue;
+      if (block.type === "tool_use") {
+        if (record.type === "assistant" && typeof block.id === "string") {
+          this.#pendingClaudeTools.add(block.id);
+        }
+        const name = String(block.name ?? "tool");
+        const input = block.input;
         const detail = describeToolInput(input);
         this.#recordCall(
           name,
@@ -326,6 +340,11 @@ export class AgentProgressTracker {
           normaliseToolCall(name, input),
           atMs,
         );
+      } else if (
+        record.type === "user" && block.type === "tool_result" &&
+        typeof block.tool_use_id === "string"
+      ) {
+        this.#pendingClaudeTools.delete(block.tool_use_id);
       }
     }
   }
@@ -334,40 +353,27 @@ export class AgentProgressTracker {
    * Count Codex `item.started` / `item.completed` tool-like events
    * (Issue #1702). Reasoning and the final agent message are not tools.
    */
-  #recordCodexItems(line: string, atMs: number): void {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      return;
-    }
-    if (typeof parsed !== "object" || parsed === null) return;
-    const record = parsed as Record<string, unknown>;
-    const msg = record.msg !== null && typeof record.msg === "object" &&
-        !Array.isArray(record.msg)
-      ? record.msg as Record<string, unknown>
-      : undefined;
+  #recordCodexItems(record: Record<string, unknown>, atMs: number): void {
+    const msg = asRecord(record.msg);
     const kind = typeof record.type === "string"
       ? record.type
       : typeof msg?.type === "string"
       ? msg.type
       : undefined;
     if (kind !== "item.started" && kind !== "item.completed") return;
-    this.#toolInFlight = kind === "item.started";
-    const rawItem = record.item ?? msg?.item;
-    if (
-      typeof rawItem !== "object" || rawItem === null || Array.isArray(rawItem)
-    ) {
-      return;
+    const item = asRecord(record.item ?? msg?.item);
+    if (!item) return;
+    const id = typeof item.id === "string" ? item.id : undefined;
+    if (id) {
+      if (kind === "item.started") this.#pendingCodexItems.add(id);
+      else this.#pendingCodexItems.delete(id);
     }
-    const item = rawItem as Record<string, unknown>;
     const itemType = typeof item.item_type === "string"
       ? item.item_type
       : typeof item.type === "string"
       ? item.type
       : undefined;
     if (!itemType || !CODEX_TOOL_ITEM_TYPES.has(itemType)) return;
-    const id = typeof item.id === "string" ? item.id : undefined;
     if (id) {
       if (this.#seenCodexItems.has(id)) return;
       this.#seenCodexItems.add(id);
@@ -411,6 +417,13 @@ export class AgentProgressTracker {
       } elapsed · ${calls}${last}`,
     );
   }
+}
+
+/** A structured stream event, excluding primitives and arrays. */
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
 }
 
 /** The most operator-useful fragment of a tool call's input. */
