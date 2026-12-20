@@ -13,8 +13,9 @@
  * The acceptance is fail closed. It needs a non-zero tip exit equal to the
  * resolved tree's; every `❌` failing-step line of the tree on the tip; every
  * failure diagnostic (an unmarked line with a failure word, at least one) of
- * the tree on the tip; and at least one `✅` step passed on the tree, with
- * every step the tip passes also passed on the tree (digits masked). Matching
+ * the tree on the tip; every normalised line of a failing step on the tip;
+ * and at least one `✅` step passed on the tree, with
+ * every step the tip passes also passed on the tree (test-count digits masked). Matching
  * `❌` labels alone is no proof, and a step that never ran verified nothing,
  * so the accepted tree is verified only by its `✅` steps and the rest is
  * left to CI.
@@ -232,6 +233,8 @@ interface ClassifiedRun {
   passed: string[];
   /** Unmarked lines naming a failure, in order, without repeats. */
   diagnostics: string[];
+  /** Unmarked output associated with failing steps, even without failure words. */
+  failureOutput: string[];
 }
 
 /**
@@ -265,21 +268,40 @@ function classifyRun(output: string, treeDir: string): ClassifiedRun {
   const failing = new Set<string>();
   const passed = new Set<string>();
   const diagnostics = new Set<string>();
+  const failureOutput = new Set<string>();
+  let pending: string[] = [];
+  let lastStepFailed = false;
   for (const line of normaliseGateOutputLines(masked)) {
-    if (line.includes(FAILING_STEP_MARK)) failing.add(line);
-    else if (line.includes(PASSED_STEP_MARK)) passed.add(line);
-    else if (FAILURE_WORD.test(line)) diagnostics.add(line);
+    if (line.includes(FAILING_STEP_MARK)) {
+      failing.add(line);
+      for (const output of pending) failureOutput.add(output);
+      pending = [];
+      lastStepFailed = true;
+    } else if (line.includes(PASSED_STEP_MARK)) {
+      passed.add(line);
+      // Output from a successful step may genuinely differ on the new tree.
+      pending = [];
+      lastStepFailed = false;
+    } else {
+      pending.push(line);
+      if (FAILURE_WORD.test(line)) diagnostics.add(line);
+    }
+  }
+  // A failing stage can print its diagnostic details after the stage marker.
+  if (lastStepFailed) {
+    for (const output of pending) failureOutput.add(output);
   }
   return {
     failing: [...failing],
     passed: [...passed],
     diagnostics: [...diagnostics],
+    failureOutput: [...failureOutput],
   };
 }
 
-/** A passed step's identity: its line with every run of digits masked. */
+/** Mask reported test counts, not digits that identify the step itself. */
 function stepIdentity(line: string): string {
-  return line.replace(/\d+/g, "N");
+  return line.replace(/\b\d+(?=\s+(?:tests?|specs?|assertions?)\b)/gi, "N");
 }
 
 /**
@@ -293,6 +315,10 @@ function stepIdentity(line: string): string {
  * - The resolved tree has at least one failure diagnostic (an unmarked line
  *   with a failure word), and the tip has every one of them. A dropped test
  *   that prints its own `FAIL` line behind a shared `❌` label is refused here.
+ * - Every normalised line of the failing step's output must appear in the
+ *   tip's failing-step output too. Diagnostic details such as expected and
+ *   received values need not contain a failure word. Successful-step logs
+ *   are not compared.
  * - The resolved tree has at least one `✅` passed-step line, and has every
  *   passed step the tip has (compared with digits masked, so a changed test
  *   count is the same step). A step that was not reached verified nothing.
@@ -351,6 +377,16 @@ export function decideSharedQualityFailure(
         accepted: false,
         reason:
           `the resolved tree reports '${line}', which the default branch tip does not`,
+      };
+    }
+  }
+  const tipFailureOutput = new Set(t.failureOutput);
+  for (const line of m.failureOutput) {
+    if (!tipFailureOutput.has(line)) {
+      return {
+        accepted: false,
+        reason:
+          `the resolved tree's failing-step output includes '${line}', which the default branch tip does not`,
       };
     }
   }

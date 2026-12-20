@@ -719,3 +719,58 @@ Deno.test("verifyResolvedTree - credentials declared for no run leave both runs 
     await Deno.remove(repoDir, { recursive: true });
   }
 });
+
+Deno.test("verifyResolvedTree - changed assertion detail in a shared failing step is refused (Issue #5957)", async () => {
+  const tip = (_dir: string) =>
+    lines(
+      "old build asset hash",
+      "✅ Build passed",
+      "FAIL existing.test.js",
+      "Expected: 42",
+      "Received: 41",
+      "❌ Tests failed",
+    );
+  const merged = (_dir: string) =>
+    lines(
+      "new build asset hash",
+      "✅ Build passed",
+      "FAIL existing.test.js",
+      "Expected: 42",
+      "Received: 40",
+      "❌ Tests failed",
+    );
+  const refused = await verifyShared(merged, tip);
+  assertEquals(refused.outcome.status, "failed");
+  assertStringIncludes(refused.outcome.detail, "Received: 40");
+  const sameFailure = await verifyShared(
+    (dir) => tip(dir).replace("old build asset hash", "new build asset hash"),
+    tip,
+  );
+  assertEquals(sameFailure.outcome.status, "passed");
+});
+
+Deno.test("decideSharedQualityFailure - new detail after the failure marker is refused (Issue #5957)", () => {
+  const tip = "✅ Build passed\nFAIL existing.test.js\n❌ Tests failed";
+  assertEquals(
+    decideSharedQualityFailure(
+      {
+        code: 1,
+        output: tip + "\nReceived: 40",
+        dir: "/tmp/m",
+      },
+      { code: 1, output: tip, dir: "/tmp/t" },
+    ).accepted,
+    false,
+  );
+});
+
+Deno.test("decideSharedQualityFailure - numeric step identifiers are not interchangeable (Issue #5957)", () => {
+  const suffix = "\nFAIL existing.test.js\n❌ Tests failed";
+  assertEquals(
+    decideSharedQualityFailure(
+      { code: 1, output: "✅ Suite 2 passed" + suffix, dir: "/tmp/m" },
+      { code: 1, output: "✅ Suite 1 passed" + suffix, dir: "/tmp/t" },
+    ).accepted,
+    false,
+  );
+});
