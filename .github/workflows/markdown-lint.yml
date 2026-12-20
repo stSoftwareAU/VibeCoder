@@ -52,6 +52,10 @@ jobs:
           # Issue #4403 (GHA-SUPPLY-019): exact Node from .node-version (tied to the
           # container image's NODE_VERSION by test), not a floating channel.
           node-version-file: .node-version
+      # Issue #6015: fail before any input is processed unless setup-node
+      # installed exactly the .node-version pin (no runner-cache fallback).
+      - name: Assert Node runtime
+        run: test "$(node --version)" = "v$(cat .node-version)"
       # Issue #3642: pinned to an exact version so the install sits inside
       # the 24h dependency quarantine (the `renovate.json` custom manager
       # bumps this pin under `minimumReleaseAge`), and `--ignore-scripts`

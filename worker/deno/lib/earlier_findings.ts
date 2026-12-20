@@ -138,6 +138,11 @@ export interface ReviewForPersistence {
   body?: string | null;
 }
 
+/** True for a review that carries a verdict; plain comments and drafts do not. */
+export function isReviewDecision(state: string | null | undefined): boolean {
+  return state !== "COMMENTED" && state !== "PENDING";
+}
+
 /**
  * Original findings the latest review still carries, after being carried
  * forward as gaps in at least `threshold` consecutive reviews.
@@ -157,7 +162,7 @@ export function persistentEarlierFindings(
 ): string[] {
   let streaks = new Map<string, number>();
   for (const review of reviews) {
-    if (review.state === "COMMENTED" || review.state === "PENDING") continue;
+    if (!isReviewDecision(review.state)) continue;
     const carried = new Set<string>();
     for (const finding of extractEarlierFindings(review.body ?? "")) {
       if (GAP_TEXT_HEAD.test(finding)) carried.add(repairFindingText(finding));
