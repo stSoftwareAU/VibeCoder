@@ -37,6 +37,14 @@
  *    perfectly happy to claim and run while every launch deleted the
  *    builder, so every image-definition change paid a full cold rebuild on
  *    a host that never considered itself short of disk.
+ *
+ *    The line is the floor **plus the cargo build headroom** (Issue #4540):
+ *    below it the worker refuses every cargo repository for want of disk,
+ *    so the host is short by the worker's own measure, and the host-cache
+ *    reclaim already reclaims toward that same line. With the builder kept
+ *    there, a 460 GB host sat at 59 GB free on 2026-12-19 — above the
+ *    46 GB floor, short of the 71 GB the cargo builds need — with every Rust
+ *    repository refused and a 35 GB build cache never touched.
  * 4. **Best-effort and loud.** Each step reports what it reclaimed or why
  *    it could not; a failed step never stops the others, and the launchers
  *    treat a non-zero exit as a warning (reclaiming disk must never block
@@ -55,6 +63,10 @@ import {
   resolveDiskFloors,
 } from "./host_disk.ts";
 import { PRUNE_RUNTIME_TIMEOUT_MS } from "./container_image_prune.ts";
+import {
+  cargoBudgetNeededBytes,
+  EPHEMERAL_CARGO_HEADROOM_BYTES,
+} from "./heavy_build_gate.ts";
 
 /** Volume-name prefix the container tests use for their per-run volumes. */
 export const THROWAWAY_VOLUME_PREFIX = "vibe-test-";
@@ -256,27 +268,32 @@ function gb(bytes: number): string {
 /**
  * Decide whether the builder should go, given the free-space reading.
  *
- * The floor is the worker's own claiming floor — the larger of the GB and
- * percent components — so the reason names both the reading and the
- * threshold it was measured against (Issue #493). `12.2% is below the 20%
- * floor` read as an emergency on a host the worker considered healthy;
- * this says which floor, in the same units the worker reports.
+ * The line is what the worker needs to claim every repository: its own
+ * claiming floor — the larger of the GB and percent components — plus the
+ * cargo build headroom it demands before a cargo build (Issue #4540). The
+ * reason names the reading and each term of the line it was measured against
+ * (Issue #493), in the same units the worker reports.
  *
  * @param free - Free-space reading for the store's filesystem
  * @param floors - Floors to judge it against
+ * @param headroomBytes - Cargo build headroom above the floor
  * @returns `null` to keep the builder, or the reason to delete it
  */
 export function builderDeleteReason(
   free: FreeSpace | null,
   floors: DiskFloors,
+  headroomBytes: number = EPHEMERAL_CARGO_HEADROOM_BYTES,
 ): string | null {
   if (free === null) return null;
   const floor = lowFloorBytes(free.totalBytes, floors);
-  if (free.availableBytes >= floor) return null;
+  const needed = cargoBudgetNeededBytes(floor, headroomBytes);
+  if (free.availableBytes >= needed) return null;
   const percent = (free.availableBytes / free.totalBytes) * 100;
   return `${gb(free.availableBytes)} free (${percent.toFixed(1)}%) is below ` +
-    `the ${gb(floor)} floor the worker stops claiming at (the larger of ` +
-    `${floors.lowFloorGb} GB and ${floors.lowFloorPercent}%)`;
+    `the ${gb(needed)} the worker needs to claim every repository: the ` +
+    `${gb(floor)} floor it stops claiming at (the larger of ` +
+    `${floors.lowFloorGb} GB and ${floors.lowFloorPercent}%) plus the ` +
+    `${gb(headroomBytes)} cargo build headroom (Issue #4540)`;
 }
 
 /**

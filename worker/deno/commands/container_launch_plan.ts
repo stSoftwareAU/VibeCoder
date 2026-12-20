@@ -283,6 +283,32 @@ export async function buildLaunchPlanForCommand(
     ...(agentProviders ? { agentProviders } : {}),
   });
 
+  // The review loop's image chain from this same checkout: the reviewer
+  // providers make it a different tag, and a worker launch's tag prune keeps
+  // only what it is told to. Resolved here, where the review tag is derived,
+  // so the worker's prune stops untagging it for every next review round to
+  // rebuild. A review round's own plan needs none — it never prunes.
+  const siblingImages: string[] = [];
+  if (!options.reviewRound) {
+    const reviewProviders = agentProvidersBuildValue(
+      reviewImageAgentProviders(providers).map((provider) => provider.id),
+      manifest.installedProviders,
+    );
+    const reviewImageOptions = {
+      containerTools: tools,
+      ...(reviewProviders ? { agentProviders: reviewProviders } : {}),
+    };
+    siblingImages.push(
+      await resolveContainerImageReference(baseDir, reviewImageOptions),
+    );
+    const reviewExtension = await resolveContainerExtensionLaunch({
+      baseDir,
+      configFile: hostPaths.configFile,
+      imageOptions: reviewImageOptions,
+    });
+    if (reviewExtension) siblingImages.unshift(reviewExtension.image);
+  }
+
   // Stage the configuration into its own directory for the read-only mount.
   // Apple container cannot mount a single file (a file mount silently
   // empties the other volumes), so the mount is a directory holding a fresh
@@ -534,6 +560,7 @@ export async function buildLaunchPlanForCommand(
       egressAllowHosts,
       ...(containerfile ? { containerfile } : {}),
       ...(extension ? { containerExtension: extension } : {}),
+      ...(siblingImages.length > 0 ? { siblingImages } : {}),
     });
 
     // Every read-only mount must exist on the host: a runtime asked to bind a
