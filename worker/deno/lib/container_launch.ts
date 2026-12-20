@@ -178,6 +178,13 @@ export interface ContainerLaunchHostPaths {
 
 /** Everything the plan is built from. */
 export interface ContainerLaunchInputs {
+  /**
+   * Host directory to mount for a provider credential sub-directory instead
+   * of `${credentialDir}/${subdir}`, keyed by `credentials.subdir`. The
+   * launch-plan command passes the staged single-token copy so unselected
+   * pool credentials never reach the container (Issue #5973).
+   */
+  providerCredentialSources?: Readonly<Record<string, string>>;
   /** The resolved container runtime (Issue #4063). */
   descriptor: ContainerRuntimeDescriptor;
   /** The parsed `container/tools.json` (Issue #4061). */
@@ -1322,19 +1329,24 @@ export function buildContainerLaunchPlan(
     // own `gh` material and each enabled provider's, and nothing else that may
     // sit beside them in the credential directory (Issues #4067, #4108). A
     // provider that is not enabled has no mount, so no vendor can read
-    // another's secret from inside the container.
+    // another's secret from inside the container. A pooled provider's source
+    // may be a staged copy holding only the selected token (Issue #5973), so
+    // the unselected pool files are not readable either.
     ...[
       GH_CREDENTIAL_SUBDIR,
       ...providers.map((provider) => provider.credentials.subdir),
-    ].map((subdir) => ({
-      source: joinPath(
-        normalise(hostPaths.credentialDir, style),
-        subdir,
-        style,
-      ),
-      target: `${targets.credentials}/${subdir}`,
-      readOnly: true,
-    })),
+    ].map((subdir) => {
+      const staged = subdir === GH_CREDENTIAL_SUBDIR
+        ? undefined
+        : inputs.providerCredentialSources?.[subdir];
+      return {
+        source: staged !== undefined
+          ? normalise(staged, style)
+          : joinPath(normalise(hostPaths.credentialDir, style), subdir, style),
+        target: `${targets.credentials}/${subdir}`,
+        readOnly: true,
+      };
+    }),
   ];
 
   // The operator's own prompt templates (Issue #850, part of #843): the

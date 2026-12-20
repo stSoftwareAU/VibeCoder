@@ -403,6 +403,29 @@ function Remove-EgressSidecar {
     }
 }
 
+function Remove-StagedCredentials {
+    # StrictMode throws on a name not yet assigned; this runs from early exits.
+    if (-not (Test-Path variable:CredentialStageDir) -or -not (Test-Path variable:ContainerName)) { return }
+    if ($CredentialStageDir -and $ContainerName -and
+        $ContainerName -match '^[A-Za-z0-9][A-Za-z0-9_.-]*$' -and
+        $ContainerName -ne '.' -and $ContainerName -ne '..') {
+        $stagedCopy = Join-Path $CredentialStageDir $ContainerName
+        # An absent copy is the normal case; a copy that will not go away is
+        # a credential left on disk and must be reported (path only, never
+        # contents), without throwing out of Exit-Launcher (Issue #5973).
+        if (-not (Test-Path -LiteralPath $stagedCopy)) { return }
+        try {
+            Remove-Item -LiteralPath $stagedCopy -Recurse -Force -ErrorAction Stop
+        } catch {
+            # Fall through to the leftover check below.
+        }
+        if (Test-Path -LiteralPath $stagedCopy) {
+            [Console]::Error.WriteLine(
+                "[run.ps1] warning: could not remove staged provider credential copy $stagedCopy - remove it by hand (Issue #5973)")
+        }
+    }
+}
+
 function Exit-Launcher {
     param([Parameter(Mandatory = $true)][int] $Code)
 
@@ -414,6 +437,8 @@ function Exit-Launcher {
         Remove-Item -LiteralPath $PlanFile -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath "$PlanFile.Containerfile" -Force -ErrorAction SilentlyContinue
     }
+    # Only this launcher's own staged provider token (Issue #5973).
+    Remove-StagedCredentials
     # Removed after the record, never before it: the recorder quotes this
     # capture as the refused start's evidence, and deleting it first is what
     # left Issue #711 reporting a start it could say nothing about (Issue #720).
@@ -805,12 +830,17 @@ try {
     # console secret redaction (Issue #3661) would mangle a mount value that
     # looks like a credential; --allow-write is scoped to that file plus the
     # read-only config staging directory the plan mounts (Apple container
-    # cannot mount a single file, so the command stages a copy there).
+    # cannot mount a single file, so the command stages a copy there) plus the
+    # credential staging directory for the selected provider token (Issue #5973).
+    # The plan probes the Claude pool's budgets to pick the one token it stages
+    # (Issue #5973); --allow-net names only api.anthropic.com.
     $ConfigStageDir = Join-Path $HomeDir_ ".vibe-coder/run-config"
+    $CredentialStageDir = Join-Path $HomeDir_ ".vibe-coder/run-credentials"
     $plan = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList @(
         "run",
         "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
-        "--allow-env", "--allow-read", "--allow-run", "--allow-sys=hostname,systemMemoryInfo", "--allow-write=$PlanFile,$PlanFile.Containerfile,$ConfigStageDir",
+        "--allow-env", "--allow-read", "--allow-run", "--allow-sys=hostname,systemMemoryInfo", "--allow-write=$PlanFile,$PlanFile.Containerfile,$ConfigStageDir,$CredentialStageDir",
+        "--allow-net=api.anthropic.com",
         "$BaseDir/worker/deno/mod.ts", "container-launch-plan",
         "--base-dir", $BaseDir,
         "--container-name", $ContainerName,

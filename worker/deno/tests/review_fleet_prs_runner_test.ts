@@ -17,6 +17,11 @@ import {
   TEST_POLICY_CONFIG_KEYS,
   testModeFor,
 } from "../../../.claude/skills/review-fleet-prs/scripts/test_change_policy.ts";
+import {
+  REVIEW_ROUND_RELAUNCH_EXIT,
+  REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT,
+} from "../lib/review_round.ts";
+import { PROVIDER_CREDENTIAL_STAGE_SUFFIX } from "../lib/provider_credential_stage.ts";
 const fromFileUrl = (u: URL) => decodeURIComponent(u.pathname);
 
 const RUNNER = fromFileUrl(
@@ -541,6 +546,236 @@ Deno.test("run.sh fails and escalates a Claude round that exits non-zero", async
   const args = await recorded(home, "escalate-args");
   assertStringIncludes(args!, "--result=fail");
   assertStringIncludes(args!, "model overloaded");
+});
+
+// Issue #5973: the round's container holds one Claude subscription. A round
+// that exits a relaunch status — its subscription is spent for a model and
+// another in the host pool has budget — is re-planned with every subscription
+// tried for that model excluded, and resumes at that model.
+async function countPlans(home: string) {
+  const path = `${home}/bin/deno`;
+  const body = await Deno.readTextFile(path);
+  await Deno.writeTextFile(
+    path,
+    body.replace(
+      "#!/bin/sh\n",
+      '#!/bin/sh\ncase "$*" in *container-launch-plan*) echo plan >> "$HOME/plans" ;; esac\n',
+    ),
+  );
+}
+
+// A three-subscription host pool behind the plan stub: it honours the
+// runner's --exclude-pool-labels as the host selection does (an untried
+// subscription first, the first one when all were tried), stages that
+// subscription's synthetic token under the round's own name and writes the
+// label to --pool-label-out. The round reads the token it was staged.
+const POOL = ["sub-a", "sub-b", "sub-c"];
+async function poolPlan(home: string) {
+  const path = `${home}/bin/deno`;
+  const body = await Deno.readTextFile(path);
+  const stage =
+    `case "$*" in *container-launch-plan*) cname=""; ex=""; lo=""; pv=""
+  for a in "$@"; do
+    [ "$pv" = "--container-name" ] && cname="$a"
+    [ "$pv" = "--exclude-pool-labels" ] && ex="$a"
+    [ "$pv" = "--pool-label-out" ] && lo="$a"
+    pv="$a"
+  done
+  echo "exclude=$ex" >> "$HOME/plan-excludes"
+  sel=""
+  for l in ${POOL.join(" ")}; do
+    case ",$ex," in *",$l,"*) ;; *) sel="$l"; break ;; esac
+  done
+  [ -n "$sel" ] || sel=${POOL[0]}
+  d="$HOME/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/$cname/claude"
+  mkdir -p "$d" && echo "CLAUDE_CODE_OAUTH_TOKEN=synthetic-$sel" > "$d/provider.env"
+  echo "$d/provider.env" > "$HOME/held-path"
+  [ -n "$lo" ] && printf '%s' "$sel" > "$lo" ;;
+esac`;
+  await Deno.writeTextFile(
+    path,
+    body.replace("#!/bin/sh\n", () => `#!/bin/sh\n${stage}\n`),
+  );
+}
+
+// The round's own line: which synthetic token it held and its arguments.
+const HELD =
+  't=$(cut -d= -f2 "$(cat "$HOME/held-path")"); echo "$t" >> "$HOME/held"';
+
+const runsOf = async (home: string) =>
+  (await recorded(home, "held"))!.trim().split("\n");
+const excludesOf = async (home: string) =>
+  (await recorded(home, "plan-excludes"))!.trim().split("\n");
+
+Deno.test("run.sh relaunches a capped round on each untried subscription in a three-subscription pool until one completes it (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await poolPlan(home);
+  // A model cap on sub-a and sub-b leaves their budget figures unchanged, so
+  // only the exclusion moves the host's choice. sub-c completes the review.
+  await claudeStub(
+    home,
+    `${HELD}\n[ "$t" = synthetic-sub-c ] && exit 0; exit ${REVIEW_ROUND_RELAUNCH_EXIT}`,
+  );
+  const { code, output } = await run(home, "--once");
+  assertEquals(code, 0, output);
+  assertEquals(await runsOf(home), [
+    "synthetic-sub-a",
+    "synthetic-sub-b",
+    "synthetic-sub-c",
+  ]);
+  assertEquals(await excludesOf(home), [
+    "exclude=",
+    "exclude=sub-a",
+    "exclude=sub-a,sub-b",
+  ]);
+  const args = (await claudeArgs(home))!;
+  assertStringIncludes(args, "\n--tried-labels\nsub-a,sub-b\n");
+  assert(!args.includes("--relaunched"), args);
+  assert(!args.includes("--start-phase"), args);
+  assertStringIncludes(await runnerLog(home), "round done");
+  assertStringIncludes((await recorded(home, "escalate-args"))!, "--result=ok");
+});
+
+Deno.test("run.sh relaunches at the step-down with that model's own tried list (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await poolPlan(home);
+  // sub-a's Fable cap relaunches for sub-b; sub-b is then spent for the
+  // step-down too, so the round is relaunched at the step-down on a
+  // subscription not yet tried for it — sub-a — which completes it.
+  await claudeStub(
+    home,
+    `${HELD}
+case "$t" in
+  synthetic-sub-a) grep -qx step-down "$HOME/claude-args" && exit 0; exit ${REVIEW_ROUND_RELAUNCH_EXIT} ;;
+  synthetic-sub-b) exit ${REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT} ;;
+esac
+exit 1`,
+  );
+  const { code, output } = await run(home, "--once");
+  assertEquals(code, 0, output);
+  assertEquals(await runsOf(home), [
+    "synthetic-sub-a",
+    "synthetic-sub-b",
+    "synthetic-sub-a",
+  ]);
+  assertEquals(await excludesOf(home), [
+    "exclude=",
+    "exclude=sub-a",
+    "exclude=sub-b",
+  ]);
+  const args = (await claudeArgs(home))!;
+  assertStringIncludes(args, "\n--start-phase\nstep-down\n");
+  assertStringIncludes(args, "\n--tried-labels\nsub-b\n");
+  assertStringIncludes((await recorded(home, "escalate-args"))!, "--result=ok");
+});
+
+Deno.test("run.sh bounds a round's relaunches and runs the last with --relaunched, failing one that still asks (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await poolPlan(home);
+  await claudeStub(home, `${HELD}\nexit ${REVIEW_ROUND_RELAUNCH_EXIT}`);
+  const { code } = await run(home, "--once");
+  assertEquals(code, 1);
+  // One first run and eight relaunches (run.sh's MAX_ROUND_RELAUNCHES).
+  assertEquals((await runsOf(home)).length, 9);
+  assertEquals((await excludesOf(home)).length, 9);
+  assertStringIncludes((await claudeArgs(home))!, "\n--relaunched\n");
+  assertStringIncludes(
+    await runnerLog(home),
+    `round failed (exit ${REVIEW_ROUND_RELAUNCH_EXIT})`,
+  );
+});
+
+Deno.test("run.sh does not relaunch a round that fails for another reason (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await countPlans(home);
+  await claudeStub(home, "exit 3");
+  const { code } = await run(home, "--once");
+  assertEquals(code, 1);
+  assert(!(await runnerLog(home)).includes("relaunching"));
+  assertEquals((await recorded(home, "plans"))!.trim().split("\n").length, 1);
+});
+
+// Issue #5973: the plan stages the selected provider token in the round's own
+// run-credentials directory. This prepends that to the plan stub: it records the
+// container name and writes a synthetic token under that name. The staging root
+// is the TS owner's PROVIDER_CREDENTIAL_STAGE_SUFFIX, so a runner whose literal
+// path drifts from it leaves the copy behind and the cleanup tests fail.
+async function stageCredentials(home: string) {
+  const path = `${home}/bin/deno`;
+  const body = await Deno.readTextFile(path);
+  const staged = `"$HOME/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/$cname/claude"`;
+  const stage =
+    `case "$*" in *container-launch-plan*) cname=""; pv=""; for arg in "$@"; do [ "$pv" = "--container-name" ] && cname="$arg"; pv="$arg"; done; echo "$cname" >> "$HOME/plan-names"; mkdir -p ${staged} && echo "CLAUDE_CODE_OAUTH_TOKEN=synthetic" > ${staged}/provider.env ;; esac`;
+  await Deno.writeTextFile(
+    path,
+    body.replace("#!/bin/sh\n", () => `#!/bin/sh\n${stage}\n`),
+  );
+}
+
+Deno.test("run.sh removes a stopped round's staged provider credential and leaves a concurrent launch's copy (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await stageCredentials(home);
+  const concurrent =
+    `${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/vibe-coder-concurrent/claude`;
+  await Deno.mkdir(concurrent, { recursive: true });
+  await Deno.writeTextFile(
+    `${concurrent}/provider.env`,
+    "CLAUDE_CODE_OAUTH_TOKEN=concurrent\n",
+  );
+  await claudeStub(home, "exec sleep 30");
+  await runFor(home, 2000, { REVIEW_FLEET_PRS_INTERVAL: "300" });
+  // The plan ran for this round, so a copy was staged under its name.
+  const name = (await recorded(home, "plan-names"))!.trim();
+  assert(name.startsWith("review-fleet-prs-"), name);
+  // Stopping the runner removed that round's staged copy...
+  await assertRejects(() =>
+    Deno.stat(`${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${name}`)
+  );
+  // ...and left the concurrent launch's copy as it was.
+  assertEquals(
+    await Deno.readTextFile(`${concurrent}/provider.env`),
+    "CLAUDE_CODE_OAUTH_TOKEN=concurrent\n",
+  );
+});
+
+Deno.test("run.sh removes a finished round's staged provider credential (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await stageCredentials(home);
+  const { code, output } = await run(home, "--once");
+  assertEquals(code, 0, output);
+  const name = (await recorded(home, "plan-names"))!.trim();
+  assert(name.startsWith("review-fleet-prs-"), name);
+  await assertRejects(() =>
+    Deno.stat(`${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${name}`)
+  );
+});
+
+Deno.test("run.sh fails a round whose relaunch cannot be re-planned, and removes the first plan's staged credential (Issue #5973)", async () => {
+  const home = await fixture(READY);
+  await stageCredentials(home);
+  // Prepended ahead of the staging branch: the second plan call fails before
+  // it stages anything, as a refused plan would.
+  const path = `${home}/bin/deno`;
+  const body = await Deno.readTextFile(path);
+  await Deno.writeTextFile(
+    path,
+    body.replace(
+      "#!/bin/sh\n",
+      () =>
+        '#!/bin/sh\ncase "$*" in *container-launch-plan*) [ -f "$HOME/planned" ] && { echo "Cannot launch: no config" >&2; exit 1; }; : > "$HOME/planned" ;; esac\n',
+    ),
+  );
+  await claudeStub(home, `exit ${REVIEW_ROUND_RELAUNCH_EXIT}`);
+  const { code } = await run(home, "--once");
+  assertEquals(code, 1);
+  assertStringIncludes(await runnerLog(home), "round not relaunched");
+  // The first plan ran and staged a copy under the round's name...
+  const name = (await recorded(home, "plan-names"))!.trim();
+  assert(name.startsWith("review-fleet-prs-"), name);
+  // ...which is gone although the relaunch never got a plan.
+  await assertRejects(() =>
+    Deno.stat(`${home}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${name}`)
+  );
 });
 
 Deno.test("run.sh fails a round whose container runtime is not on PATH, rather than reporting it done", async () => {

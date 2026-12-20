@@ -27,7 +27,10 @@ import {
   editFoo,
   FOO_FAILURE,
 } from "./support/babysitter_tree_fixture.ts";
-import { chooseBabysitterProvider } from "../lib/babysitter_provider_choice.ts";
+import {
+  BabysitterRelaunchForCredential,
+  chooseBabysitterProvider,
+} from "../lib/babysitter_provider_choice.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import {
   BABYSITTER_QUOTA_PARK_EXIT_CODE,
@@ -1120,5 +1123,19 @@ Deno.test("a quota-exhausted agent exits with the reserved park status (Issue #5
     assertEquals(result.exitCode, BABYSITTER_QUOTA_PARK_EXIT_CODE);
     assertStringIncludes(result.message, "quota-exhausted");
     assertEquals(await exists(paths.response), false);
+  });
+});
+
+Deno.test("a provider choice deferred for another host subscription parks the repair with the quota status, not a failure (Issue #5973)", async () => {
+  await inWorkspace(async (paths) => {
+    await writePrompt(paths);
+    const h = harness(new BabysitterRelaunchForCredential("provider-2"));
+
+    const result = await runBabysitterRepair(argsFor(paths), CONFIG, h.deps);
+
+    assertEquals(result.success, false);
+    assertEquals(result.exitCode, BABYSITTER_QUOTA_PARK_EXIT_CODE);
+    assertStringIncludes(result.message, "provider-2");
+    assertEquals(h.runs.length, 0);
   });
 });

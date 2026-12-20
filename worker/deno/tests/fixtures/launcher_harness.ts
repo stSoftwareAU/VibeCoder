@@ -725,6 +725,11 @@ export async function setupHarness(
       `${credentialDir}/claude/provider.env`,
       "ANTHROPIC_API_KEY=test\n",
     );
+    // Owner-only, as ./setup.sh writes it: the launch plan refuses a wider
+    // provider token file before staging it (Issue #5973).
+    if (Deno.build.os !== "windows") {
+      await Deno.chmod(`${credentialDir}/claude/provider.env`, 0o600);
+    }
   }
 
   await Deno.writeTextFile(
