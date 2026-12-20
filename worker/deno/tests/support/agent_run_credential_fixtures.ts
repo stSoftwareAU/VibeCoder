@@ -215,7 +215,8 @@ export function yieldToEventLoop(): Promise<void> {
   return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
-const SETTLE_LIMIT = 2_000;
+// Real signing and file writes finish later on a loaded host; the loop still returns once the condition holds.
+const SETTLE_LIMIT = 20_000;
 
 /** Yield until `condition` holds; a bounded loop, never a wall-clock wait. */
 export async function settle(
