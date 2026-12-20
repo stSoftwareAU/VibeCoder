@@ -3,76 +3,79 @@
 ## Summary
 
 PR #5934 (already on main) made the gated direct merge recheck the base just
-before merging and tie the approval to the gated head. That left one delivery
-path where content no check ran on could land: native auto-merge on a default
-branch whose required checks are **not strict**. On such a base GitHub's
-`--auto` can merge a head that is behind the base. This PR routes that base
-through the existing gated direct merge instead.
+before merging and tie the approval to the gated head. This PR closes two
+delivery gaps that remained.
 
-- `enableAutoMerge` (`worker/deno/lib/pr_auto_merge.ts`) reads, once per process
-  per repo and base, whether a protected base's required checks are strict
-  (`isBaseStrict`). The read only happens for a base that is not a
-  `milestone/**` branch and has no merge queue.
-- A non-strict or unreadable base takes `directMergePr` with
-  `baseEnforcesRequiredChecks: true`. The pre-merge gate, the
-  `--match-head-commit` pin and the final `behind_target` recheck all apply.
-  GitHub still enforces the required checks on this non-admin merge, so no
-  outside approval is read.
-- `isBaseStrict` parses the effective-rules JSON in TypeScript, so a malformed
-  answer (not an array, or a `required_status_checks` rule with no boolean
-  strictness) is `null` and logged, never read as "not strict".
-- A base that is protected only by a GitHub policy refusal (Issue #1763) is not
-  read for strictness, because the rules endpoint cannot see that rule. It keeps
-  native `--auto`, as it did before.
-- A GitHub policy refusal on the non-strict route holds the PR (deferred,
-  retried next scan) instead of arming `--auto`.
-- `docs/MERGE.md` now gives the exact routing, the paths checked and four
-  residual GitHub limitations.
+- **Non-strict default branches.** On a base whose required checks are not
+  strict, GitHub's `--auto` can merge a head that is behind the base.
+  `enableAutoMerge` (`worker/deno/lib/pr_auto_merge.ts`) now reads strictness
+  with `isBaseStrict`, once per process per repo and base. A non-strict or
+  unreadable base that is protected, not `milestone/**` and has no merge queue
+  takes `directMergePr` with `baseEnforcesRequiredChecks: true`. There the
+  pre-merge gate, the `--match-head-commit` pin and the final `behind_target`
+  recheck all apply, and GitHub still enforces the required checks. A base known
+  to be protected only from a GitHub policy refusal (Issue #1763) keeps native
+  `--auto`. A policy refusal on the non-strict route holds the PR.
+- **A stale approval over a blocking review** (the owner's
+  GRQ-AutoTraderBackTesting#621 case). `directMergePr` now re-reads the reviews
+  after the gate on every worker direct merge onto a default branch. While any
+  reviewer's latest decisive review is `CHANGES_REQUESTED`, the PR is held as
+  `changes_requested`. An approval, fresh or carried over a base sync, does not
+  outrank the request. An unreadable re-read refuses the merge.
+- `docs/MERGE.md` gives the routing, the paths checked and the residual GitHub
+  limitations. `docs/CONFIGURATION.md` lists the new hold among the stall
+  watchdog's "merge refused" reasons.
 
-Two of those residual limitations need the repository owner, so criteria 2 and 4
-stay partial. Part of #5693.
+Criteria 2 and 4 stay partial because two residual limitations need the
+repository owner. Part of #5693.
 
 ## Spec
 
 ### Intent and Rationale
 
 - `--match-head-commit` pins the head, not the base. On a strict base GitHub
-  holds the merge until the head is level, so native auto-merge is safe there.
-  On a non-strict base nothing does, so the worker's own final recheck is the
-  only freshness guard, and that recheck lives on the direct-merge path.
-- Reusing `directMergePr` adds no new gate. One rules read per process per base
-  is the whole extra cost, and no CI run is added.
+  holds the merge until the head is level, but on a non-strict base nothing
+  does. The worker's own final recheck is the only freshness guard there, and
+  it lives on the direct-merge path, so that base reuses it. No new gate.
+- On an unprotected default branch GitHub computes no blocking review decision,
+  so nothing stopped the worker merging over a change request on the exact head.
+  The hold reuses the existing "latest verdict per reviewer" rule (`latestVerdicts`
+  in `worker/deno/lib/default_branch_approval.ts`) rather than adding a
+  mechanism.
 
 ### Essential Design Decisions
 
-- Unknown strictness (a failed read or a malformed answer) takes the gated
-  direct merge. A failed read is memoised for the process, like base protection,
-  so it does not cost a read per PR. This is the safe direction for freshness.
-- `milestone/**` bases stay on native `--auto` on purpose. The fleet writes
-  their rulesets non-strict (Issue #2623), and the rollup into the default
-  branch is where the combined result is validated.
-- The worker never changes protection it did not write and never passes
-  `--admin`. Bases it cannot read correctly are documented as residual
-  limitations for the owner, not overridden.
-- `baseEnforcesRequiredChecks` replaces the Issue #1082 outside-approval
-  condition only on the non-strict route. Native `--auto` on that base did not
-  read reviews either, so no new human approval is asked for.
+- A change request holds the merge whatever commit it was given on, as on
+  GitHub: it stands until that reviewer approves later or the review is
+  dismissed. The owner's comment names a current-head review; holding on an
+  earlier head as well avoids a compare round trip and an unprovable case. The
+  fleet reviewer re-reviews every new head, so its stale request clears itself.
+- Fleet logins count for a change request, because a blocking verdict only
+  withholds a merge. Fleet approvals still do not count as review. The #621
+  request came from `stsoftware-pr-reviewer`.
+- An owner's emergency merge stays distinct: it is the owner merging by hand or
+  dismissing the review. The worker adds no override and no approval gate.
+- Unknown strictness takes the gated direct merge (the safe direction). It is
+  memoised for the process, like base protection. `milestone/**` bases stay on
+  native `--auto` on purpose (Issue #2623); the rollup is where the combined
+  result is validated.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@dbebed40dad7 — since
+- Intent revalidation: clear — reviewed main@f91221e0b187 — since
   2026-12-01T00:55:54Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
-  delivered by this issue. Classification: actionable.
-- `gh api repos/stSoftwareAU/VibeCoder/rules/branches/main` was run in this run.
-  It returns an array of eight rules from two rulesets. The
-  `required_status_checks` rule carries
-  `parameters.strict_required_status_checks_policy: true`. The test fixtures
-  copy that shape.
-- The quality gate's only failure on this branch was the base's
-  `agent_run_credential_5879_test.ts` rotation test (`condition never reached`
-  under the parallel pass). Raising its settle bound alone did not fix it in the
-  gate. The file now also runs in the serial pass (see the `unrequested`
-  entries).
+  delivered by this issue. Classification: actionable (PR #5934 delivered the
+  first part; this PR builds on it).
+- `gh pr view 621 --repo stSoftwareAU/GRQ-AutoTraderBackTesting --json reviews`
+  was read in this run. It showed `nleck` `APPROVED` at 02:29:20Z on
+  `9ebd82e3d6…` and `stsoftware-pr-reviewer` `CHANGES_REQUESTED` at 03:24:09Z on
+  `f33ffd6a1f…`, merged by `VibeCoderST` at 03:29:49Z. The repository's default
+  branch is `Develop`, and `rules/branches/Develop` answered `[]`. The
+  regression test copies that timeline.
+- `gh api repos/stSoftwareAU/VibeCoder/rules/branches/main` returns rules from
+  two rulesets, the `required_status_checks` one with
+  `parameters.strict_required_status_checks_policy: true`. The strictness
+  fixtures copy that shape.
 
 ## Evidence
 
@@ -87,16 +90,23 @@ flowchart TD
     M -- no --> S{"isBaseStrict<br/>(memoised)"}
     S -- strict --> N
     S -- "not strict / unreadable" --> G["directMergePr<br/>baseEnforcesRequiredChecks"]
-    G --> R{"Gate, head pin,<br/>base recheck"}
-    R -- behind --> X[Deferred: behind_target]
-    R -- level --> H["gh pr merge --match-head-commit"]
-    G -- "policy refusal" --> Y[Deferred, retried next scan]
+    D --> R{"Gate passes?"}
+    G --> R
+    R -- yes --> C{"Reviews re-read:<br/>a latest review requests changes?"}
+    C -- yes --> H1[Held: changes_requested]
+    C -- unreadable --> F[Refused, fail closed]
+    C -- no --> V{"Approval covers head?<br/>(approval route only)"}
+    V -- no --> H2[Held: default_branch_unapproved]
+    V -- yes --> W{"Base recheck"}
+    W -- behind --> X[Deferred: behind_target]
+    W -- level --> P["gh pr merge --match-head-commit"]
 ```
 
 Issue numbers cited:
 
 - #5693: Verify exact merge-result freshness across direct, auto-merge and
   milestone delivery paths.
+- stSoftwareAU/GRQ-AutoTraderBackTesting#621 is the owner's regression case.
 - #1082, #1763, #2416, #2623, #4375 and #4424 are cited from existing code and
   doc text.
 
@@ -110,35 +120,33 @@ Issue numbers cited:
   document proof and pin regression tests rather than duplicate gates. —
   evidence: `docs/MERGE.md` (Merge-result freshness, Paths checked),
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`,
-  `worker/deno/tests/merge_result_freshness_5693_test.ts` — reviewer: met
+  `worker/deno/tests/merge_result_freshness_5693_test.ts`,
+  `worker/deno/tests/stale_approval_changes_requested_5693_test.ts` — reviewer:
+  met
 - **partial** — On material head/base changes invalidate stale relevant evidence
   and revalidate through existing required checks or native merge queue/strict
   up-to-date protection where supported. Ensure no race permits unvalidated
   content delivery; distinguish merge result tree from merge commit SHA and
   support existing squash/merge policies. Never bypass branch protection. —
-  evidence: `worker/deno/lib/pr_auto_merge.ts`,
+  evidence: `worker/deno/lib/pr_auto_merge.ts`, `worker/deno/lib/direct_merge.ts`,
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts::end to end:
   a non-strict default branch with the head behind the base is deferred with no
-  merge`
-  — reviewer: partial — reason: external: GitHub's merge API takes no expected
-  base, so the direct path's recheck narrows the race to one round trip. A base
-  whose protection the rules endpoint cannot show (Issue #1763) keeps native
-  `--auto`. Where the owner has made the worker a bypass actor, the worker
-  cannot tell whether GitHub applies the bypass to its direct merge. The
-  repository owner must make the default branch's required checks strict
-  ("require branches to be up to date") or use a merge queue, and must not make
-  the worker a bypass actor. `milestone/**` children stay on non-strict `--auto`
-  by design (Issue #2623).
+  merge` — reviewer: partial — reason: external: GitHub's merge API takes no
+  expected base, so the recheck narrows the race to one round trip. A base whose
+  protection the rules endpoint cannot show (Issue #1763) keeps native `--auto`.
+  Where the owner has made the worker a bypass actor, the worker cannot tell
+  whether GitHub applies the bypass to its direct merge on the non-strict route.
+  The repository owner must make the default branch's required checks strict or
+  use a merge queue, and must not make the worker a bypass actor.
 - **met** — Deterministic fixture tests for target advancing after green CI,
   concurrent merges, stale review/check after repair, rollup with integration
   check, and unchanged result reusing valid evidence. Any uncovered path fixed
   with red-to-green tests. — evidence:
   `worker/deno/tests/merge_result_freshness_5693_test.ts` (on main),
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`,
-  `worker/deno/tests/pr_auto_merge_test.ts::pr_auto_merge - a direct merge
-  GitHub refuses as policy-prohibited arms auto-merge instead and marks the base
-  protected for the cycle (Issue #1763)`
-  — reviewer: met
+  `worker/deno/tests/stale_approval_changes_requested_5693_test.ts::GRQ #621: a
+  carried-over approval does not outrank the fleet reviewer's change request` —
+  reviewer: met
 - **partial** — Keep sync-back inexpensive: no full CI for each unchanged sync,
   no redundant runs on identical validated content/configuration, no unnecessary
   human approval, no force-push. Required full combined-result validation before
@@ -146,114 +154,106 @@ Issue numbers cited:
   — evidence: `docs/MERGE.md` (Paths checked, Residual GitHub limitations),
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts::strictness
   is memoised per repo/base: a later answer is not used until the memo is
-  reset`
-  — reviewer: met — reason: the cost side and the report are done, but full
-  combined-result validation before default delivery still has the criterion-2
-  exceptions. external: the owner must make the default branch's checks strict
-  or use a merge queue. I recorded partial because the reviewer itself said the
-  validation "holds only subject to the exceptions under criterion 2".
-- **unrequested** — `isBaseStrict` checks the repo slug and branch name against
-  the existing allowlists before building the API path — reviewer: unrequested —
-  reason: the base name is interpolated into a `gh api` path, so it is validated
-  at that boundary. An invalid name reads as unknown and takes the gated merge.
-- **unrequested** — `SETTLE_LIMIT` raised from 2,000 to 20,000 in
-  `worker/deno/tests/support/agent_run_credential_fixtures.ts` — reviewer:
-  unrequested — reason: the base branch's `agent_run_credential_5879_test.ts`
-  rotation test was the quality gate's only failure on this branch. The loop
-  stays bounded.
-- **unrequested** — `tests/agent_run_credential_5879_test.ts` added to
-  `SUBPROCESS_TIMING_TEST_FILES` in
-  `worker/deno/lib/parallel_unsafe_test_manifest.ts` — reviewer: unrequested —
-  reason: the raised bound alone still failed in the gate's parallel pass, so
-  the suite now runs in the serial pass. Neither reviewer saw this change.
+  reset` — reviewer: met — reason: the cost side and the report are done (one
+  memoised rules read per base, one review read per default-branch direct
+  merge, no CI run, no approval asked for). Combined-result validation before
+  default delivery still has criterion 2's exceptions, so I kept partial.
+  external: the owner must make the default branch's checks strict or use a
+  merge queue.
+- **met** — Owner comment, 20 Dec: stale approval must not permit an ordinary
+  worker direct merge after a current-head blocking review, even on an
+  unprotected branch; distinguish explicitly authorised owner emergency merges;
+  no new approval gate or duplicate mechanism. — evidence:
+  `worker/deno/tests/stale_approval_changes_requested_5693_test.ts` (the #621
+  timeline and its control, non-fleet, approved-later, dismissed, comment-after,
+  non-strict and unreadable cases), `docs/MERGE.md` — reviewer: met
+- **unrequested** — the hold also counts a change request given on an earlier
+  head, not only the current head — reviewer: unrequested — reason: it matches
+  GitHub's meaning of a change request and needs no compare call. See Essential
+  Design Decisions.
+- **unrequested** — the non-strict routing applies to any protected base that is
+  not `milestone/**` and has no merge queue, not only the default branch —
+  reviewer: unrequested — reason: a non-default protected base with non-strict
+  checks has the same behind-head gap. The gate decides there and no reviews
+  are read.
+- **unrequested** — a GitHub policy refusal on the non-strict route holds the PR
+  instead of arming `--auto`, and `policyInferredBases` remembers bases known
+  protected only from that refusal — reviewer: unrequested — reason: it follows
+  from the non-strict routing; arming `--auto` there would reopen the gap.
+- **unrequested** — `readPoolState: () => Promise.resolve(null)` in three tests
+  of `worker/deno/tests/claude_credential_pool_test.ts` — reviewer: unrequested
+  — reason: the base's single-token test read this host's real
+  `pool-state.json` and failed the gate here (also on unchanged main). The
+  fixture now isolates it, with no assertion change.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — a test fake answered "strict" where production answers "not
-  strict", which hid a regression: the second PR on a policy-refused (#1763)
-  base was held instead of armed — evidence:
-  `worker/deno/tests/pr_auto_merge_test.ts` — reason: fixed in this diff (the
-  stub now answers `false`; it failed before the `policyInferredBases` fix and
-  passes after)
-- **violation** — doc text over-claimed ("never read", "on every path", "a
-  protected base is untouched") — evidence: `docs/MERGE.md` — reason: fixed in
-  this diff (scoped to the code; the flowchart now has the non-strict branch)
-- **violation** — the jq filter that made the decision was never executed by a
-  test, and the tests asserted the request text — evidence:
+- **violation** — A new precondition must not stop existing tests short: the
+  strictness read sent `draft_promotion_resume_5996_test.ts` (from main) down
+  the direct-merge path — evidence:
+  `worker/deno/tests/draft_promotion_resume_5996_test.ts` — reason: fixed in
+  this diff (it failed 3 of 46 before the strict stub was added; 46 pass now)
+- **violation** — a duplicate `tests/agent_run_credential_5879_test.ts` key in
+  the serial-test manifest, left over from the merge — evidence:
+  `worker/deno/lib/parallel_unsafe_test_manifest.ts` — reason: fixed in this
+  diff (removed; main's entry stands, and the file no longer differs from main)
+- **violation** — "how" assertions on an injected direct-merge stub (a call
+  count and the argument passed) — evidence:
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` — reason:
-  fixed in this diff (parsing moved into `isBaseStrict`; tests feed real-shaped
-  rules JSON through a fake that answers by input)
-- **violation** — call-count assertions on injected reads (`asked.length`,
-  `strictReads`, memo read counts) — evidence:
-  `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` — reason:
-  fixed in this diff (removed; the memo test now asserts routing outcomes)
-- **violation** — the new route had no test through the production defaults —
-  evidence: `worker/deno/lib/pr_auto_merge.ts` — reason: fixed in this diff (two
-  end-to-end tests run the real `isBaseProtected`, `isBaseStrict`,
-  `directMergePr` and pre-merge gate)
-- **violation** — the unreadable-answer warning had no test — evidence:
-  `worker/deno/lib/pr_auto_merge.ts` — reason: fixed in this diff (the
-  unknown-strictness test asserts the logged line)
-- **violation** — the new refusal block sat between the #1763 comment and its
-  code (Check where you insert) — evidence: `worker/deno/lib/pr_auto_merge.ts` —
-  reason: fixed in this diff (moved above the comment)
-- **violation** — doc comments still said the direct merge serves only bases
-  with no required checks — evidence: `worker/deno/lib/pr_auto_merge.ts`,
-  `worker/deno/lib/direct_merge.ts` — reason: fixed in this diff
-- **clean** — the reviewer found these compliant: named tests exist; no stub of
-  another repo's binary; no workflow change; nothing exists only for a test to
-  read; no new precondition stops existing tests short; failure-reason tests
-  assert the cause; refusal tests are refused by the rule they name; fail-loud
-  logging with `redactSecrets`; warning log level; identifiers allow-listed
-  before the API path; Australian English; no `/tmp` paths in tests. It also
-  checked the review-enforced rules "Check where you insert" and
-  documentation-drift tests. Edited existing tests only gained fixture answers;
-  the reviewer judged each still fails without its guard.
+  fixed in this diff (the merge-queue test now asserts the `enabled` result and
+  the `--auto` arming; the argument assertions were removed where outcome
+  assertions and the end-to-end tests already cover the wiring)
+- **clean** — the reviewer found these compliant: fail-loud handling
+  (`isBaseStrict` reads a missing or non-boolean key as unknown; an unreadable
+  review re-read refuses with its cause), warning log level, named tests exist,
+  docs match the head code, `blockedReason` stays exhaustive, identifiers are
+  allow-listed before the `gh api` path, Australian English, and the new tests
+  go red without their change. Review-enforced rules checked: dummy and "how"
+  tests, "Check where you insert", over-engineering, and one owner for the
+  latest-verdict rule. Edited existing tests only gained fixture answers or
+  outcome assertions, and the reviewer judged each still fails without its
+  guard. Optional notes not acted on: `outstandingChangeRequests` returns
+  logins although production reads only the count, and a failed strictness read
+  is memoised for the process.
 
 ## Test Plan
 
+- New: `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`
+  (13 tests). The #621 timeline test failed against the unwired
+  `directMergePr` (actual `merged: true`, expected
+  `blocked: "changes_requested"`) and passes now. Its control (same history, no
+  change request) merges pinned to the head, so the carry-over path is reached.
 - New: `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` covers
-  the `isBaseStrict` outcomes (strict, not strict, two rulesets, no rule,
-  malformed, gh failure, URL encoding, invalid input), the routing (non-strict,
-  behind, unknown, strict, merge queue, milestone, policy refusal, throwing
-  read, memo), `directMergePr` with `baseEnforcesRequiredChecks` plus the #2416
-  control, and two end-to-end runs through the production readers and gate.
-- Edited: `worker/deno/tests/pr_auto_merge_test.ts`. The #1763 test's strictness
-  stub now answers `false`, as production would. Run before the
-  `policyInferredBases` fix, it failed (`deferred` instead of `enabled`). It
-  passes after. About 30 other tests there gained `isBaseStrictFn: true` to stay
-  on native `--auto`. No assertion was removed.
-- Edited fixtures, no assertion changed:
-  - `worker/deno/tests/milestone_completion_test.ts`,
-    `worker/deno/tests/milestone_summary_pr_auto_merge_test.ts` and
-    `worker/deno/tests/security_sweep_1218_test.ts` answer the strictness read
-    with a strict rule.
-  - `worker/deno/tests/pr_auto_merge_merge_queue_test.ts` and
-    `worker/deno/tests/pr_auto_merge_sync_pr_retarget_test.ts` add the strict
-    stub.
-  - `worker/deno/tests/default_branch_approval_test.ts` renames one test to "a
-    strict protected base…" and adds the stub.
-- Every test file touching auto-merge arming (78 files) was run with
-  `deno task
-  test:unit`: 1789 passed, 0 failed.
-- `./quality.sh` ran twice. Both times every stage passed except deno tests, and
-  the only test failure was the base's `agent_run_credential_5879_test.ts`
-  rotation test
-  (`condition never reached: both files and memory hold
-  ghs_test_5 and ghs_test_6`).
-  The second run included the raised settle bound. After that run the suite
-  moved to the serial pass. Run by itself with
-  `tests/parallel_unsafe_test_manifest_test.ts` and
-  `tests/parallel_safety_cap_test.ts`, the serial pass reported 31 passed, 0
-  failed.
-- A third full gate run after the serial-pass move hit its 25-minute `timeout`
-  before finishing, so the gate has no result on the final head.
-  <!-- vibe-quality-gate-skipped reason="budget: the full gate failed twice on the base's agent_run_credential_5879 rotation test; the fix after the second run (serial pass) was checked with the affected tests only" -->
+  the `isBaseStrict` outcomes, the routing, the memo, `baseEnforcesRequiredChecks`
+  and two end-to-end runs through the production readers and gate. Its fakes
+  answer the post-gate review read with `[]`. The base version of one test
+  asserted `reviewsRead === false`; that "how" assertion was removed because
+  Issue #5693 now requires the read. Outcome tests in the stale-approval file
+  cover it.
+- Edited: `worker/deno/tests/merge_block_escalation_test.ts` adds a test that
+  `changes_requested` classifies as a wait (`await_checks`), like
+  `default_branch_unapproved`.
+- Edited fixtures, no assertion removed: `pr_auto_merge_test.ts` (31
+  `isBaseStrictFn` stubs; the #1763 test's stub answers `false` as production
+  would), `pr_auto_merge_merge_queue_test.ts`,
+  `pr_auto_merge_sync_pr_retarget_test.ts`, `default_branch_approval_test.ts`,
+  `milestone_completion_test.ts`, `milestone_summary_pr_auto_merge_test.ts`,
+  `security_sweep_1218_test.ts`, `draft_promotion_resume_5996_test.ts` and
+  `claude_credential_pool_test.ts` (all under `worker/deno/tests/`).
+- On the final head: `deno task check` (whole repo), `deno task lint`,
+  `deno fmt --check` and `deno task check:manifests` passed. `deno task
+  test:unit` over the 144 test files that import the changed modules: 2446
+  passed, 0 failed.
+- `./quality.sh` attempt 1 failed on a type error (`MergeAttemptOutcome` lacked
+  `changes_requested`), which also failed the completeness stage, and on the
+  host-state credential-pool test. Both are fixed. Attempt 2 passed every stage
+  up to the deno test suite, then hit its 28-minute `timeout` inside that suite,
+  so the full gate has no result on the final head.
+  <!-- vibe-quality-gate-skipped reason="budget: the second full gate run timed out inside the deno test stage after every earlier stage passed; the whole-repo type check, lint, fmt, manifests and the 144 affected test files passed on the final head" -->
 
-Not done: the residual GitHub limitations above need the repository owner. No
-live GitHub merge was performed. The full gate is unverified on the final head.
-
-Not done: the residual GitHub limitations above need the repository owner. No
-live GitHub merge was performed.
+Not done: the residual GitHub limitations need the repository owner. No live
+GitHub merge was performed. The full deno test suite did not finish on the final
+head. On native `--auto` bases a change request blocks the merge only where the
+base requires an approving review; that is documented, not changed.
