@@ -69,7 +69,7 @@ import {
 import type { ProviderTokenSelector } from "../lib/credential_preflight.ts";
 import {
   providerCredentialStageRoot,
-  readHostSpentCredential,
+  readHostSpentCredentials,
   removeStagedProviderCredentials,
   stageSelectedProviderCredentials,
 } from "../lib/provider_credential_stage.ts";
@@ -454,13 +454,29 @@ export async function buildLaunchPlanForCommand(
     log: (message) => console.error(`container-launch-plan: ${message}`),
   });
   const stageRoot = providerCredentialStageRoot(hostPaths.homeDir);
-  // The last run's usage-limit signal lives in the work volume, which the
-  // host cannot read, so the restart-backoff recorded the label it ended on
-  // as spent. Recorded in the pool before ranking, that label is left out of
-  // this selection while another candidate exists, even when every budget
-  // probe fails (Issues #2002, #5973).
-  const spent = await readHostSpentCredential(stageRoot, now());
-  if (spent !== null) {
+  // The last runs' usage-limit signals live in the work volume, which the
+  // host cannot read, so the restart-backoff recorded each label a run ended
+  // on as spent. Recorded in the pool before ranking, such a label is left out
+  // of this selection while another candidate exists, even when every budget
+  // probe fails (Issues #2002, #5973). The claim comes from a
+  // container-writable marker, so the host's own measurement outranks it:
+  // with the default selector the pool is probed first (selectToken reuses
+  // those snapshots), and a label the host measured is not recorded as spent
+  // from the claim; a genuinely spent one is still left out because its
+  // measured snapshot has no budget left. A label the host could not measure
+  // (failed probe, single-token pool) or an injected selector keeps the claim.
+  const spentEntries = await readHostSpentCredentials(stageRoot, now());
+  const measured = spentEntries.length > 0 && !options.selectProviderToken
+    ? await hostClaudePool.readPoolBudgets(now())
+    : null;
+  for (const spent of spentEntries) {
+    if (measured?.some((b) => b.label === spent.label && b.known)) {
+      console.error(
+        `container-launch-plan: the host measured ${spent.label}'s budget ` +
+          `itself, so the last run's spent claim is not used (Issue #5973)`,
+      );
+      continue;
+    }
     hostClaudePool.recordExhaustion(spent.label, [
       exhaustedWindowFor(spent.resetEpochMs, now()),
     ]);

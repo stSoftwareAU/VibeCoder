@@ -1186,22 +1186,26 @@ window refills first.
 **Each launch holds one Claude token** (Issues #2637, #5973). The host
 launch-plan command selects one token from the pool with the start-up selector
 above (it probes each token's budget at `api.anthropic.com` and ranks them),
-and only that token file is staged and mounted, so inside the container the
+and only that token file is staged and mounted for the Claude pool, so inside the container the
 run cannot switch to another Claude subscription itself. Beside the token the
 launcher stages `pool-state.json`: every pool token's label and the budget
 figures measured at launch, never a token value. The weekly pace gate judges
 the whole pool from it, as it did before.
 A run that ends in a quota pause names its spent pool label (a credential file
 stem, never a value) in the quota-pause marker in the host log directory; the
-host restart backoff copies it to `~/.vibe-coder/run-credentials/.claude-spent.json`
-(outside every container mount) and the next launch records that label as spent
-before selecting, so a failed probe does not re-select it. The marker directory
-is container-writable, so the label is accepted only as a credential file stem
-and its reset time is capped, when the host accepts it, at seven days from
-then. That fixed expiry is what is kept, so a forged marker can at most hold one
-label out of selection for up to seven days however many launches read it, and
-can
-never stage more than one token. Claude is still
+host restart backoff adds it to the list in `~/.vibe-coder/run-credentials/.claude-spent.json`
+(outside every container mount, at most 16 labels; a file in the earlier
+single-label format is still read) and the next launch probes the pool, then
+records each listed label as spent before selecting, so several spent tokens
+are all left out while another candidate exists. The marker directory is
+container-writable, so a label is accepted only as a credential file stem and
+its reset time is capped, when the host accepts it, at seven days from then.
+That fixed expiry is what is kept. The host's own probe beats the run's claim:
+a label the host measured is ranked on its measured budget (left out only if
+measured spent), and the claim is used only for a label the host could not
+measure. So a forged marker can hold a label out of selection only while the
+host cannot measure it, for at most seven days however many launches read it,
+and can never stage more than one token. Claude is still
 drained before any fallback provider: when the staged token is spent and
 `pool-state.json` shows another pool token with budget on **both** its
 five-hour window and its weekly limit, the health gate ends the launch as a

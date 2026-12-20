@@ -20,7 +20,7 @@ import {
   HOST_SPENT_CREDENTIAL_FILE,
   MAX_CREDENTIAL_INPUT_BYTES,
   providerCredentialStageRoot,
-  readHostSpentCredential,
+  readHostSpentCredentials,
   recordHostSpentCredential,
 } from "../lib/provider_credential_stage.ts";
 
@@ -61,7 +61,7 @@ Deno.test({
         reason: "every provider is out of quota",
       });
       await recordOutcome(home, logDir);
-      assertEquals(await readHostSpentCredential(stageRoot, Date.now()), null);
+      assertEquals(await readHostSpentCredentials(stageRoot, Date.now()), []);
 
       await writeQuotaPauseMarker(logDir, {
         declaredAtMs: Date.now(),
@@ -72,10 +72,10 @@ Deno.test({
       // the base cadence, not the hour-long quota pause, so the next plan
       // re-probes the pool live without the spent label (review of #5988).
       assertEquals(await recordOutcome(home, logDir), "60");
-      assertEquals(await readHostSpentCredential(stageRoot, Date.now()), {
+      assertEquals(await readHostSpentCredentials(stageRoot, Date.now()), [{
         label: "provider",
         resetEpochMs,
-      });
+      }]);
       // It sits in the staging root itself, where no container is mounted,
       // and holds a label and a time only.
       const entries: string[] = [];
@@ -92,8 +92,8 @@ Deno.test({
       }
       // Once the window has reopened the record selects nothing.
       assertEquals(
-        await readHostSpentCredential(stageRoot, resetEpochMs),
-        null,
+        await readHostSpentCredentials(stageRoot, resetEpochMs),
+        [],
       );
     } finally {
       await Deno.remove(home, { recursive: true });
@@ -144,32 +144,34 @@ Deno.test("Issue #5973: a spent record expires seven days after the host accepte
     for (
       const readAt of [acceptedMs, acceptedMs + 3 * day, acceptedMs + 6 * day]
     ) {
-      assertEquals(await readHostSpentCredential(stageRoot, readAt), {
+      assertEquals(await readHostSpentCredentials(stageRoot, readAt), [{
         label: "provider",
         resetEpochMs: acceptedMs + 7 * day,
-      });
+      }]);
     }
     assertEquals(
-      await readHostSpentCredential(stageRoot, acceptedMs + 7 * day),
-      null,
+      await readHostSpentCredentials(stageRoot, acceptedMs + 7 * day),
+      [],
     );
     assertEquals(
-      await readHostSpentCredential(stageRoot, acceptedMs + 8 * day),
-      null,
+      await readHostSpentCredentials(stageRoot, acceptedMs + 8 * day),
+      [],
     );
 
-    // A nearer valid reset is kept as it is, and expires at that reset.
+    // A nearer valid reset is kept as it is, and expires at that reset (on a
+    // fresh file, so the earlier label's entry is not in the list).
+    await Deno.remove(`${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`);
     await recordHostSpentCredential(stageRoot, {
       label: "provider-2",
       resetEpochMs: acceptedMs + 3_600_000,
     }, acceptedMs);
-    assertEquals(await readHostSpentCredential(stageRoot, acceptedMs), {
+    assertEquals(await readHostSpentCredentials(stageRoot, acceptedMs), [{
       label: "provider-2",
       resetEpochMs: acceptedMs + 3_600_000,
-    });
+    }]);
     assertEquals(
-      await readHostSpentCredential(stageRoot, acceptedMs + 3_600_000),
-      null,
+      await readHostSpentCredentials(stageRoot, acceptedMs + 3_600_000),
+      [],
     );
   } finally {
     await Deno.remove(stageRoot, { recursive: true });
@@ -186,7 +188,7 @@ Deno.test("Issue #5973: a spent record without the host's acceptance time is ref
         resetEpochMs: Date.now() + 3_600_000,
       }),
     );
-    assertEquals(await readHostSpentCredential(stageRoot, Date.now()), null);
+    assertEquals(await readHostSpentCredentials(stageRoot, Date.now()), []);
   } finally {
     await Deno.remove(stageRoot, { recursive: true });
   }
@@ -208,15 +210,15 @@ Deno.test("Issue #5973: a spent record over the read cap answers null, and one w
       record.padEnd(MAX_CREDENTIAL_INPUT_BYTES, " "),
     );
     assertEquals(
-      (await readHostSpentCredential(stageRoot, nowMs))?.label,
-      "provider",
+      (await readHostSpentCredentials(stageRoot, nowMs)).map((e) => e.label),
+      ["provider"],
     );
     // One byte over: refused before it is parsed.
     await Deno.writeTextFile(
       path,
       record.padEnd(MAX_CREDENTIAL_INPUT_BYTES + 1, " "),
     );
-    assertEquals(await readHostSpentCredential(stageRoot, nowMs), null);
+    assertEquals(await readHostSpentCredentials(stageRoot, nowMs), []);
   } finally {
     await Deno.remove(stageRoot, { recursive: true });
   }
@@ -229,7 +231,7 @@ Deno.test("Issue #5973: a malformed spent record answers null without throwing",
       `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`,
       "{not json",
     );
-    assertEquals(await readHostSpentCredential(stageRoot, Date.now()), null);
+    assertEquals(await readHostSpentCredentials(stageRoot, Date.now()), []);
   } finally {
     await Deno.remove(stageRoot, { recursive: true });
   }
@@ -250,9 +252,130 @@ Deno.test("Issue #5973: a 65-character spent label is refused and a 64-character
       resetEpochMs,
     });
     assertEquals(
-      (await readHostSpentCredential(stageRoot, Date.now()))?.label,
-      "a".repeat(64),
+      (await readHostSpentCredentials(stageRoot, Date.now())).map((e) =>
+        e.label
+      ),
+      ["a".repeat(64)],
     );
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: records for different labels are all kept and returned", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-many-" });
+  const nowMs = Date.now();
+  try {
+    for (const label of ["provider", "provider-2"]) {
+      await recordHostSpentCredential(stageRoot, {
+        label,
+        resetEpochMs: nowMs + 3_600_000,
+      }, nowMs);
+    }
+    assertEquals(await readHostSpentCredentials(stageRoot, nowMs), [
+      { label: "provider", resetEpochMs: nowMs + 3_600_000 },
+      { label: "provider-2", resetEpochMs: nowMs + 3_600_000 },
+    ]);
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: re-recording a label replaces its entry rather than duplicating it", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-replace-" });
+  const nowMs = Date.now();
+  try {
+    await recordHostSpentCredential(stageRoot, {
+      label: "provider",
+      resetEpochMs: nowMs + 3_600_000,
+    }, nowMs);
+    await recordHostSpentCredential(stageRoot, {
+      label: "provider",
+      resetEpochMs: nowMs + 7_200_000,
+    }, nowMs);
+    assertEquals(await readHostSpentCredentials(stageRoot, nowMs), [
+      { label: "provider", resetEpochMs: nowMs + 7_200_000 },
+    ]);
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: an old single-record file from the previous release is still read as one entry", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-old-" });
+  const nowMs = Date.now();
+  try {
+    await Deno.writeTextFile(
+      `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`,
+      JSON.stringify({
+        label: "provider",
+        resetEpochMs: nowMs + 3_600_000,
+        recordedEpochMs: nowMs,
+      }),
+    );
+    assertEquals(await readHostSpentCredentials(stageRoot, nowMs), [
+      { label: "provider", resetEpochMs: nowMs + 3_600_000 },
+    ]);
+    // Recording on top of the old shape keeps the old entry.
+    await recordHostSpentCredential(stageRoot, {
+      label: "provider-2",
+      resetEpochMs: nowMs + 3_600_000,
+    }, nowMs);
+    assertEquals(
+      (await readHostSpentCredentials(stageRoot, nowMs)).map((e) => e.label),
+      ["provider", "provider-2"],
+    );
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: a list with one malformed entry keeps the valid one", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-partial-" });
+  const nowMs = Date.now();
+  try {
+    await Deno.writeTextFile(
+      `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`,
+      JSON.stringify({
+        version: 2,
+        entries: [
+          {
+            label: "../bad",
+            resetEpochMs: nowMs + 3_600_000,
+            recordedEpochMs: nowMs,
+          },
+          {
+            label: "provider-2",
+            resetEpochMs: nowMs + 3_600_000,
+            recordedEpochMs: nowMs,
+          },
+        ],
+      }),
+    );
+    assertEquals(await readHostSpentCredentials(stageRoot, nowMs), [
+      { label: "provider-2", resetEpochMs: nowMs + 3_600_000 },
+    ]);
+  } finally {
+    await Deno.remove(stageRoot, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: the spent list is capped at 16 entries, keeping the newest", async () => {
+  const stageRoot = await Deno.makeTempDir({ prefix: "vibe-5973-capn-" });
+  const nowMs = Date.now();
+  try {
+    for (let i = 0; i < 18; i++) {
+      await recordHostSpentCredential(stageRoot, {
+        label: `provider-${i}`,
+        resetEpochMs: nowMs + 3_600_000,
+      }, nowMs);
+    }
+    const labels = (await readHostSpentCredentials(stageRoot, nowMs)).map((e) =>
+      e.label
+    );
+    assertEquals(labels.length, 16);
+    assertEquals(labels[0], "provider-2");
+    assertEquals(labels[15], "provider-17");
   } finally {
     await Deno.remove(stageRoot, { recursive: true });
   }
