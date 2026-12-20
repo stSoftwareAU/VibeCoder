@@ -113,10 +113,10 @@ Backend run-control change; no workflow or UI files.
 - The in-flight survival and bounded-wedge tests remain separate controls. The
   two survival tests now wait for the runner's activity notification instead of
   sleeping 300 ms before advancing their fake clock.
-- After repair, all 103 tests in the five affected suites passed. The
-  combined command still reported the pre-existing check-interval file above its
-  timing budget under local load. Both tests passed within budget when run
-  separately. No budget or CI timeout was increased.
+- After repair, all 103 tests in the five affected suites passed. The combined
+  command still reported the pre-existing check-interval file above its timing
+  budget under local load. Both tests passed within budget when run separately.
+  No budget or CI timeout was increased.
 
 ## Merge verification
 
