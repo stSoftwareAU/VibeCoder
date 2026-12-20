@@ -22,10 +22,13 @@ rules let the Apple `container` store grow until an operator cleared it by hand:
 
 Part of #4540
 
-Issue #4540 is already closed: its two expected behaviours (reclaim and claim
-at the cargo headroom) were delivered by #4541. This PR extends the same floor
-+ headroom line to the builder delete and stops the review image rebuild loop,
-so no criterion of the issue remains unmet.
+Part of #6042
+
+Issue #4540 is already closed: its two expected behaviours (reclaim and claim at
+the cargo headroom) were delivered by #4541. This PR extends the same floor
+
+- headroom line to the builder delete and stops the review image rebuild loop,
+  so no criterion of the issue remains unmet.
 
 ### Changes
 
@@ -37,9 +40,9 @@ so no criterion of the issue remains unmet.
 - `container_store_prune.ts`: `builderDeleteReason` deletes below
   `cargoBudgetNeededBytes(floor, EPHEMERAL_CARGO_HEADROOM_BYTES)`, and the
   reason names both terms.
-- `docs/CONTAINER.md`, `docs/TROUBLESHOOTING.md`: both said the builder cache
-  is "never pruned", which has been out of date since #227. They now describe
-  the review image in the keep chain and the floor + headroom builder line.
+- `docs/CONTAINER.md`, `docs/TROUBLESHOOTING.md`: both said the builder cache is
+  "never pruned", which has been out of date since #227. They now describe the
+  review image in the keep chain and the floor + headroom builder line.
 
 ## Spec
 
@@ -47,7 +50,7 @@ so no criterion of the issue remains unmet.
 
 - An unattended host must not need an operator to reclaim container disk.
 - Issue #493's rule is kept: the builder goes only where the worker itself
-  considers the host short. Since #4540, short of the cargo line *is* short by
+  considers the host short. Since #4540, short of the cargo line _is_ short by
   the worker's own measure.
 
 ### Essential Design Decisions
@@ -56,11 +59,10 @@ so no criterion of the issue remains unmet.
   (`buildLaunchPlanForCommand`), so it cannot drift from what
   `ensureReviewImage` builds.
 - **Governing issue:** #4540 (author `nleck`, closed), linked above by the
-  anchored `Part of #4540` line. Its verbatim text that requires the new
-  builder threshold:
-  "In the band between the floor and floor + 25 GB, the worker claims Rust
-  issues it will refuse to build, and nothing reclaims the space that would let
-  it build them." and "The host cache reclaim starts below floor +
+  anchored `Part of #4540` line. Its verbatim text that requires the new builder
+  threshold: "In the band between the floor and floor + 25 GB, the worker claims
+  Rust issues it will refuse to build, and nothing reclaims the space that would
+  let it build them." and "The host cache reclaim starts below floor +
   `EPHEMERAL_CARGO_HEADROOM_BYTES`, not just below the floor, so stale host
   build caches are cleared before cargo work is refused." The builder is a host
   build cache, so it is deleted at the same floor + headroom line. #493 (also
@@ -68,13 +70,18 @@ so no criterion of the issue remains unmet.
   floor the worker claims at, or a floor derived from it with the difference
   stated in code and justified by measurement." (the reason string now states
   both terms).
-- **Review-image retention has no issue text.** No text in #4540 or #493
-  prescribes keeping the review loop's image; it is the incident fix described
-  above, so no requirement quote is claimed for it. The three keep-list
-  expectations (`run_sh_launcher_test.ts`, `run_ps1_launcher_test.ts`,
-  `container_launch_plan_command_test.ts`) are only extended: the worker image
-  still leads and is still asserted, and a second distinct `vibe-coder:`
-  reference is required, so every prior protection is kept.
+- **Review-image retention requirement:** #6042 now supplies the explicit
+  requirement, quoted verbatim: "Expected: a worker launch's keep list also
+  carries the review loop's image chain (standard tag, plus the extension tag
+  when one is configured), resolved where the review tag is derived, so it
+  cannot drift from what `ensureReviewImage` builds. A review round's own plan
+  is unchanged." The old single-image expectation intentionally changes;
+  `run_sh_launcher_test.ts`, `run_ps1_launcher_test.ts` and
+  `container_launch_plan_command_test.ts` retain the worker-first assertion and
+  require a distinct review image. The plan tests also retain the review round's
+  own unchanged keep list. #6042 is fleet-authored: owner approval of this
+  requirement remains pending, and its wording alone is not claimed as owner
+  authorisation.
 
 ### Undiscoverable Facts
 
@@ -102,24 +109,27 @@ so no criterion of the issue remains unmet.
 
 ## Test Plan
 
-- Added: `buildContainerLaunchPlan - the keep chain also carries the review
-  loop's images…` and `builderDeleteReason - deletes the builder where the
+- Added:
+  `buildContainerLaunchPlan - the keep chain also carries the review
+  loop's images…`
+  and
+  `builderDeleteReason - deletes the builder where the
   worker refuses cargo builds for want of disk`.
 - Extended: `review launch plan installs Claude and Codex…` now asserts
   `worker.keepImages == [worker.image, review.image]` and
   `review.keepImages == [review.image]`.
 - Modified, `builderDeleteReason` tests from #493
   (`worker/deno/tests/container_store_prune_test.ts`):
-  - The "keeps the builder on a claiming host" case moved from 56.3 GB to
-    80 GB free, because at 56.3 GB the worker now refuses cargo work (obsolete
-    base behaviour: builder kept at 56.3 GB). The protection still holds: a
-    host that clears floor + headroom keeps its cache
+  - The "keeps the builder on a claiming host" case moved from 56.3 GB to 80 GB
+    free, because at 56.3 GB the worker now refuses cargo work (obsolete base
+    behaviour: builder kept at 56.3 GB). The protection still holds: a host that
+    clears floor + headroom keeps its cache
     (`container_store_prune_test.ts::builderDeleteReason - keeps the builder on
     a host the worker claims everything on (Issue #493)`).
-  - The explicit-percent override case moved from 56.3 GB to 100 GB, so it
-    sits above the 92.1 GB override floor and below the 117.1 GB floor +
-    headroom line: it now proves the headroom applies to an override floor too.
-    The "92.1 GB floor" assertion is unchanged
+  - The explicit-percent override case moved from 56.3 GB to 100 GB, so it sits
+    above the 92.1 GB override floor and below the 117.1 GB floor + headroom
+    line: it now proves the headroom applies to an override floor too. The "92.1
+    GB floor" assertion is unchanged
     (`container_store_prune_test.ts::builderDeleteReason - an explicit percent
     override still deletes earlier (Issue #493)`).
   - A new test covers the 46–71 GB band from this incident
