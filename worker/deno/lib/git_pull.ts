@@ -481,9 +481,10 @@ async function gateThenPushMilestoneBranch(
   if (!pushNote.ok) return pushNote;
   // Say when nothing verified the tree, rather than let an unchecked push
   // read exactly like a checked one.
-  // A passed tree whose Deno task could not fetch its remote modules (Issue
-  // #4422) is pushed, but that task did not run: the note says so, and the
-  // detail already carries any cargo note.
+  // A passed tree with a check left to CI (a Deno task that could not fetch
+  // its remote modules, Issue #4422, or a quality.sh step the default branch
+  // tip fails identically, Issue #5957) is pushed, but that check did not
+  // complete: the note says so, and the detail already carries any cargo note.
   // The labels are SYNC_UNCHECKED_NOTE's, which the resolution commit message
   // names one by one (Issue #4441).
   const n = SYNC_UNCHECKED_NOTE;
@@ -492,7 +493,7 @@ async function gateThenPushMilestoneBranch(
     : outcome.checkLeftToCi
     ? `${n.checkLeftToCi}: ${outcome.detail} (Issue #4441) — `
     : outcome.suiteLeftToCi
-    ? `${n.suiteLeftToCi}: ${outcome.detail} (Issue #4422) — `
+    ? `${n.suiteLeftToCi}: ${outcome.detail} (Issues #4422, #5957) — `
     : outcome.cargoSkipped
     ? `${n.cargoSkipped}: ${outcome.detail} (Issue #4326) — `
     : "";
