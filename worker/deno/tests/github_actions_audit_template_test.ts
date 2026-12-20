@@ -41,6 +41,7 @@ import {
   type GitHubActionsAuditTemplateDeps,
   isNotPermittedLookup,
   permissionNeededFor,
+  readRepoTextFile,
   renderGitHubActionsAuditSummary,
   runGitHubActionsAuditScan,
 } from "../lib/idle_task_templates/github_actions_audit_template.ts";
@@ -4420,6 +4421,8 @@ Deno.test(
       "      - uses: actions/checkout@v4",
       "        with: { persist-credentials: false }",
       "      - uses: actions/setup-node@v4",
+      // Pinned so the Node runtime pre-filer (Issue #6015) stays quiet.
+      "        with: { node-version: '26.15.1' }",
     ].join("\n");
     const lock = parseActionsLockfile(LOCK_CHECKOUT_ONLY);
     assertEquals(lock.kind, "valid");
@@ -4460,3 +4463,256 @@ Deno.test(
     assert(!creates.some((x) => x.body.includes("BP-SHA-PIN-")));
   },
 );
+
+/** A workflow with one SHA-pinned setup-node step selecting `nodeVersion`. */
+function nodeRuntimeFixture(nodeVersion: string) {
+  const rawText = [
+    "name: Node",
+    "on:",
+    "  pull_request:",
+    "    branches: [Develop, main, milestone/*]",
+    "permissions:",
+    "  contents: read",
+    "jobs:",
+    "  node:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - uses: actions/setup-node@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.0",
+    "        with:",
+    `          node-version: "${nodeVersion}"`,
+  ].join("\n");
+  return {
+    path: ".github/workflows/node.yml",
+    rawText,
+    parsed: parseYaml(rawText),
+    kind: "workflow" as const,
+  };
+}
+
+Deno.test(
+  "runTask - node-runtime pre-filer files a floating `lts/*` setup-node step (Issue #6015)",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [974],
+      knownOpen: [],
+      issueCreateNumbers: [974],
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () => Promise.resolve([nodeRuntimeFixture("lts/*")]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assertEquals(creates.length, 1);
+    const c = creates[0]!;
+    assertStringIncludes(
+      c.body,
+      "<!-- finding-id: BP-NODE-RUNTIME-node-node-0 -->",
+    );
+    assert(c.labels.includes("severity:high"));
+  },
+);
+
+Deno.test(
+  "runTask - node-runtime pre-filer files nothing for a step pinned to 26.15.1 (Issue #6015)",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [],
+      knownOpen: [],
+      issueCreateNumbers: [],
+    });
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () =>
+        Promise.resolve([nodeRuntimeFixture("26.15.1")]),
+      runScanFn: () => Promise.resolve({ ok: true, value: true }),
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    assertEquals(creates.length, 0);
+  },
+);
+
+/** A workflow whose setup-node step reads `.node-version` (Issue #4403). */
+function nodeVersionFileFixture() {
+  const fixture = nodeRuntimeFixture("x");
+  const rawText = fixture.rawText.replace(
+    '          node-version: "x"',
+    "          node-version-file: .node-version",
+  );
+  return { ...fixture, rawText, parsed: parseYaml(rawText) };
+}
+
+/** Fixture checkout: `<tmp>/repo` with a symlink target beside it. */
+async function withVersionFileCheckout(
+  setup: (repoDir: string, outsideDir: string) => Promise<void>,
+  body: (workDir: string, repoDir: string) => Promise<void>,
+): Promise<void> {
+  const tmp = await Deno.makeTempDir({ prefix: "gha-audit-6015-" });
+  try {
+    const repoDir = `${tmp}/repo`;
+    const outsideDir = `${tmp}/outside`;
+    await Deno.mkdir(repoDir);
+    await Deno.mkdir(outsideDir);
+    await setup(repoDir, outsideDir);
+    await body(tmp, repoDir);
+  } finally {
+    await Deno.remove(tmp, { recursive: true });
+  }
+}
+
+for (
+  const [name, content, expectedCreates] of [
+    ["patched", "24.24.0\n", 0],
+    ["vulnerable", "24.22.1\n", 1],
+    ["missing", null, 1],
+  ] as const
+) {
+  Deno.test(
+    `runTask - node-runtime pre-filer reads the checkout's node-version-file (${name}) (Issue #6015)`,
+    async () => {
+      await withVersionFileCheckout(
+        async (repoDir) => {
+          if (content !== null) {
+            await Deno.writeTextFile(`${repoDir}/.node-version`, content);
+          }
+        },
+        async (workDir) => {
+          const { gh, creates } = makeGhStub({
+            beforeSnapshot: [],
+            afterSnapshot: expectedCreates === 0 ? [] : [975],
+            knownOpen: [],
+            issueCreateNumbers: expectedCreates === 0 ? [] : [975],
+          });
+          const t = makeAuditTemplate({
+            ghCommandFn: gh,
+            loadPromptFn: okPrompt,
+            ensureLabelFn: () =>
+              Promise.resolve({ ok: true, value: undefined }),
+            checkLinterInCIFn: linterOk,
+            scanRunnerDeprecationsFn: () => Promise.resolve([]),
+            getDefaultBranchFn: branchMain,
+            readWorkflowFilesFn: () =>
+              Promise.resolve([nodeVersionFileFixture()]),
+            runScanFn: () => Promise.resolve({ ok: true, value: true }),
+          });
+
+          const result = await t.runTask({
+            repo: "org/repo",
+            workDir,
+            idleTaskIssueNumber: 50,
+          });
+
+          assert(result.ok);
+          assertEquals(creates.length, expectedCreates);
+          if (expectedCreates === 1) {
+            assertStringIncludes(creates[0]!.title, "`.node-version`");
+          }
+        },
+      );
+    },
+  );
+}
+
+for (const outside of ["24.24.0\n", "OFFREPO-SECRET-6015\n"]) {
+  Deno.test(
+    `runTask - node-runtime pre-filer refuses a node-version-file symlinked outside the checkout (${outside.trim()}) (Issue #6015)`,
+    async () => {
+      await withVersionFileCheckout(
+        async (repoDir, outsideDir) => {
+          await Deno.writeTextFile(`${outsideDir}/version`, outside);
+          await Deno.symlink(
+            `${outsideDir}/version`,
+            `${repoDir}/.node-version`,
+          );
+        },
+        async (workDir) => {
+          const { gh, creates } = makeGhStub({
+            beforeSnapshot: [],
+            afterSnapshot: [976],
+            knownOpen: [],
+            issueCreateNumbers: [976],
+          });
+          const t = makeAuditTemplate({
+            ghCommandFn: gh,
+            loadPromptFn: okPrompt,
+            ensureLabelFn: () =>
+              Promise.resolve({ ok: true, value: undefined }),
+            checkLinterInCIFn: linterOk,
+            scanRunnerDeprecationsFn: () => Promise.resolve([]),
+            getDefaultBranchFn: branchMain,
+            readWorkflowFilesFn: () =>
+              Promise.resolve([nodeVersionFileFixture()]),
+            runScanFn: () => Promise.resolve({ ok: true, value: true }),
+          });
+
+          const result = await t.runTask({
+            repo: "org/repo",
+            workDir,
+            idleTaskIssueNumber: 50,
+          });
+
+          // Followed, the clean outside version would file nothing and the
+          // secret would reach the title/body; refused, it is "unreadable".
+          assert(result.ok);
+          assertEquals(creates.length, 1);
+          assertStringIncludes(creates[0]!.title, "`.node-version`");
+          assert(!creates[0]!.title.includes("OFFREPO-SECRET-6015"));
+          assert(!creates[0]!.body.includes("OFFREPO-SECRET-6015"));
+        },
+      );
+    },
+  );
+}
+
+Deno.test("readRepoTextFile - confines reads to the checkout (Issue #6015)", async () => {
+  await withVersionFileCheckout(
+    async (repoDir, outsideDir) => {
+      await Deno.writeTextFile(`${repoDir}/.node-version`, "24.24.0\n");
+      await Deno.writeTextFile(`${outsideDir}/version`, "outside\n");
+      await Deno.symlink(`${outsideDir}/version`, `${repoDir}/link`);
+      await Deno.symlink(outsideDir, `${repoDir}/dirlink`);
+    },
+    async (_workDir, repoDir) => {
+      // Control: an ordinary in-repository file is read.
+      assertEquals(
+        await readRepoTextFile(repoDir, ".node-version"),
+        "24.24.0\n",
+      );
+      assertEquals(await readRepoTextFile(repoDir, "../outside/version"), null);
+      assertEquals(await readRepoTextFile(repoDir, "/etc/passwd"), null);
+      assertEquals(await readRepoTextFile(repoDir, "no-such-file-6015"), null);
+      assertEquals(await readRepoTextFile(repoDir, "link"), null);
+      assertEquals(await readRepoTextFile(repoDir, "dirlink/version"), null);
+      assertEquals(
+        await readRepoTextFile(repoDir, "missing/../link"),
+        null,
+      );
+    },
+  );
+});

@@ -36,6 +36,7 @@ import { atomicWrite } from "../lib/file_utils.ts";
 import { fingerprintWorkerReviewPolicy } from "../lib/pr_completion_report.ts";
 import { fnv1a64Hex } from "../lib/auto_fix_attempt_tracker.ts";
 import {
+  isReviewDecision,
   PERSISTENT_FINDING_REVIEWS,
   persistentEarlierFindings,
   reviewRepairFindings,
@@ -630,6 +631,7 @@ export interface Review {
   state: string;
   user: { login: string };
   body?: string | null;
+  commit_id?: string | null;
 }
 
 /** Legacy create-only attempt filename, read only while migrating to v2 state. */
@@ -827,8 +829,10 @@ export const PERSISTENT_FINDING_HOLD_MARKER =
  * has been carried forward in PERSISTENT_FINDING_REVIEWS reviews, label the PR
  * needs-human (which `reason()` already skips), say why once, and stop.
  *
- * A person who removes the label gets one more repair round on that head; the
- * hold returns only if a later review still carries the finding.
+ * Only a review decision submitted for the current head can hold. After a push
+ * the hold waits for that head's re-review, so a person's release carries over
+ * to the new head until a review of it still carries the finding. Removing the
+ * label on a head the hold already covers gets one more repair round there.
  *
  * Returns true when the PR is held.
  */
@@ -849,8 +853,19 @@ export async function holdPersistentFindings(
   if (!Array.isArray(reviews) || !reviews.every(Array.isArray)) {
     throw new Error("Invalid review response");
   }
-  const stuck = persistentEarlierFindings(reviews.flat() as Review[]);
+  const all = reviews.flat() as Review[];
+  const stuck = persistentEarlierFindings(all);
   if (stuck.length === 0) return false;
+  const latest = all.findLast((review) => isReviewDecision(review.state));
+  if (!latest || typeof latest !== "object" || !("commit_id" in latest)) {
+    throw new Error(
+      `Invalid review response: review ${latest?.id} has no commit_id`,
+    );
+  }
+  if (latest.commit_id !== head) {
+    console.log(`${repo}#${prNumber}: hold waits for a review of head ${head}`);
+    return false;
+  }
   const marker = `${PERSISTENT_FINDING_HOLD_MARKER} head=${head} -->`;
   const comments = JSON.parse(
     await gh([

@@ -105,6 +105,14 @@ const SEMGREP_TOKEN_CONFIG = seed(
     "          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}\n",
 );
 
+/** A workflow whose setup-node step selects the floating `lts/*` alias. */
+const NODE_RUNTIME_FLOATING = seed(
+  "      - name: Run tests\n",
+  "      - uses: actions/setup-node@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6.0.0\n" +
+    '        with:\n          node-version: "lts/*"\n' +
+    "      - name: Run tests\n",
+);
+
 /**
  * Run the gate over an in-memory file set.
  *
@@ -280,6 +288,12 @@ const SEEDED: readonly {
     path: SEMGREP_PATH,
     text: SEMGREP_TOKEN_CONFIG,
     idPrefix: "BP-SEMGREP-TOKEN-CONFIG-",
+  },
+  {
+    family: "node-runtime-pins",
+    path: CI_PATH,
+    text: NODE_RUNTIME_FLOATING,
+    idPrefix: "BP-NODE-RUNTIME-",
   },
   {
     family: "strict-mode",

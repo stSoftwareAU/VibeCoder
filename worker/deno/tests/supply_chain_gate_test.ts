@@ -182,8 +182,10 @@ async function makeTree(files: Record<string, string>): Promise<string> {
 }
 
 /** Build a clean tree with a current inventory committed. */
-async function makeCleanTreeWithInventory(): Promise<string> {
-  const root = await makeTree(cleanTree());
+async function makeCleanTreeWithInventory(
+  tree: Record<string, string> = cleanTree(),
+): Promise<string> {
+  const root = await makeTree(tree);
   const inventory = await buildDependencyInventory(root);
   await Deno.mkdir(`${root}/docs/audits`, { recursive: true });
   await Deno.writeTextFile(
@@ -690,6 +692,120 @@ Deno.test("supply-chain-gate: a missing inventory fails with inventory-stale", a
   const root = await makeTree(cleanTree());
   const report = await runSupplyChainGate({ repoDir: root });
   assertEquals(rules(report.findings), ["inventory-stale"]);
+});
+
+Deno.test("supply-chain-gate: a .node-version that differs from the node toolchain in the manifest fails with node-version-drift (Issue #6016)", async () => {
+  const manifest = JSON.parse(CLEAN_TOOLS_JSON);
+  manifest.toolchains.push({
+    id: "node",
+    version: "24.24.0",
+    sha256: { amd64: "ee", arm64: "ff" },
+    publishedAt: "2026-12-09T08:56:39Z",
+    advisories: [],
+  });
+  const tree = {
+    ...cleanTree(),
+    "container/tools.json": JSON.stringify(manifest, null, 2),
+  };
+
+  // The fixture's .node-version (24.19.0) lags the manifest's 24.24.0.
+  const drifted = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory(tree),
+  });
+  assertEquals(rules(drifted.findings), ["node-version-drift"]);
+  assertEquals(drifted.findings[0]!.file, ".node-version");
+  assertStringIncludes(drifted.findings[0]!.message, "24.19.0");
+  assertStringIncludes(drifted.findings[0]!.message, "24.24.0");
+
+  const agreed = await makeCleanTreeWithInventory({
+    ...tree,
+    ".node-version": "24.24.0\n",
+  });
+  assertEquals((await runSupplyChainGate({ repoDir: agreed })).findings, []);
+});
+
+Deno.test("supply-chain-gate: a young node pin with no advisory fails with node-release-age, and an advisory naming the pin passes (Issue #6016)", async () => {
+  const now = new Date("2026-12-19T00:00:00Z");
+  const treeWith = (advisories: unknown[]) => {
+    const manifest = JSON.parse(CLEAN_TOOLS_JSON);
+    manifest.toolchains.push({
+      id: "node",
+      version: "24.24.0",
+      versionArg: "NODE_VERSION",
+      sha256: { amd64: "ee", arm64: "ff" },
+      publishedAt: "2026-12-18T22:00:00Z",
+      advisories,
+    });
+    return {
+      ...cleanTree(),
+      ".node-version": "24.24.0\n",
+      "container/tools.json": JSON.stringify(manifest, null, 2),
+    };
+  };
+
+  // Two hours old, no advisory: a routine bump inside the 24-hour window.
+  const young = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory(treeWith([])),
+    now,
+  });
+  assertEquals(rules(young.findings), ["node-release-age"]);
+  assertEquals(young.findings[0]!.file, "container/tools.json");
+  assertStringIncludes(young.findings[0]!.message, "release-age window");
+
+  // The same tree with an advisory naming the pin as its fix is admitted.
+  const exempt = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory(treeWith([{
+      id: "nodejs-security-release-2026-12-09",
+      url:
+        "https://nodejs.org/en/blog/vulnerability/december-2026-security-releases",
+      affected: "<24.24.0",
+      fixed: "24.24.0",
+    }])),
+    now,
+  });
+  assertEquals(rules(exempt.findings), []);
+});
+
+Deno.test("supply-chain-gate: a container build with no arm64 job fails with arm64-ci-build (Issue #6016)", async () => {
+  // Case 1: a build that only ever runs on the amd64 runner.
+  const amd64Only = `name: Container Build
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Say hi
+        run: echo hi
+`;
+  const missing = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory({
+      ...cleanTree(),
+      ".github/workflows/container-build.yml": amd64Only,
+    }),
+  });
+  assertEquals(rules(missing.findings), ["arm64-ci-build"]);
+  assertEquals(
+    missing.findings[0]!.file,
+    ".github/workflows/container-build.yml",
+  );
+  assertStringIncludes(missing.findings[0]!.message, "arm64 runner");
+
+  // Case 2 (allowed control): the committed workflow passes the arm64 rule.
+  const real = await Deno.readTextFile(
+    new URL("../../../.github/workflows/container-build.yml", import.meta.url),
+  );
+  const committed = await runSupplyChainGate({
+    repoDir: await makeCleanTreeWithInventory({
+      ...cleanTree(),
+      ".github/workflows/container-build.yml": real,
+    }),
+  });
+  assertEquals(
+    rules(committed.findings).filter((rule) => rule === "arm64-ci-build"),
+    [],
+  );
 });
 
 Deno.test("supply-chain-gate: introducing actions/checkout@v4 fails naming file, line and rule", async () => {

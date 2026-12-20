@@ -15,6 +15,15 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { parse as parseYaml } from "@std/yaml/parse";
+import {
+  codeLines,
+  imageGatedJobProblems,
+  imageGatedStepProblems,
+  isObject,
+  stepsOf,
+} from "./aws_emulator_workflow_check.ts";
+
 /** A container image pinned by immutable digest. */
 export interface ContainerImagePin {
   /**
@@ -1325,6 +1334,321 @@ function checksWithoutShortCircuit(
   return codeLines.some((line) =>
     line.includes(substring) && !/\|\|\s*true\b/.test(line)
   );
+}
+
+/** Prefix of every arm64 finding the shared image-gate helpers produce. */
+const ARM64_TAG = "[arm64-ci-build]";
+
+/**
+ * Checks that `container-build.yml` builds the image on a GitHub-hosted arm64
+ * runner and verifies its Node and npm (Issue #6016), so the arm64 image is
+ * checked in CI as well as the amd64 one.
+ *
+ * Each arm64 job (`runs-on` ending in `-arm`) is judged on its own, in two
+ * parts.
+ *
+ * The image gate is not restated here: the job and each build or verify step
+ * go through `imageGatedJobProblems` and `imageGatedStepProblems`, the same
+ * owner that judges the `container` job in `aws_emulator_workflow_check.ts`.
+ * So `needs: changes`, an exact `IMAGE_CHANGED`, no job `if:`,
+ * `continue-on-error`, `container:` or unsafe job env, no `GITHUB_ENV` or
+ * `GITHUB_PATH` writer, and a step `if:`, `env:`, `continue-on-error` and shell
+ * all follow the one policy (an explicit `bash` shell is accepted; a shell
+ * that does not run the body is refused).
+ *
+ * What the job runs is read as a narrow, fixed shape rather than searched for
+ * as text (CODING-STANDARDS.md "Writing a gate over text"). A step that runs
+ * `docker` counts only when every line of its code, read with `codeLines`
+ * (comments dropped, continuations joined, quoting it cannot follow refused),
+ * is one of {@link arm64BodyFacts}'s shapes: the strict-mode opener, the
+ * `docker build -f` of the stripped Containerfile, the exact `<tool>_pin` and
+ * `<tool>_reported` assignments of an {@link ARM64_TOOLS} entry, an `echo`, and
+ * `if` blocks whose condition is one of that tool's comparisons (exact for
+ * `node` and `npm`, a contains match for the Gemini CLI provider) and whose
+ * body is `echo` and `exit 1`. Any other line (an `exit 0` before the probes,
+ * an `if false`, a `true`, a `||` guard, a `node_reported` assigned from the
+ * pin, a Gemini pin read from `.toolchains`) makes the step unread, which is a
+ * violation, never a pass. The job must build the image and, for each
+ * {@link ARM64_TOOLS} entry, assign the pin and the probed version and compare
+ * them in a block that exits 1.
+ *
+ * The check does not detect a `docker` shim installed by another step with
+ * sudo, or a `uses:` action that exports environment. The workflow passes
+ * when one arm64 job has no problems; otherwise the first arm64 job's problems
+ * are reported.
+ *
+ * Fails loud: a workflow that cannot be parsed is a violation, never a pass.
+ *
+ * @param workflowYaml - Raw `.github/workflows/container-build.yml` text.
+ * @returns Human-readable violations; empty when an arm64 job passes.
+ */
+export function findArm64BuildViolations(workflowYaml: string): string[] {
+  let workflow: unknown;
+  try {
+    workflow = parseYaml(workflowYaml);
+  } catch (error) {
+    return [
+      "container-build.yml could not be read as YAML " +
+      `(${(error as Error).message}), so arm64 verification is not ` +
+      "checked (Issue #6016)",
+    ];
+  }
+  if (!isObject(workflow) || !isObject(workflow["jobs"])) {
+    return [
+      "container-build.yml could not be read as a workflow with a jobs " +
+      "object, so arm64 verification is not checked (Issue #6016)",
+    ];
+  }
+
+  const arm64Jobs = Object.entries(workflow["jobs"]).filter(
+    (entry): entry is [string, Record<string, unknown>] =>
+      isObject(entry[1]) && typeof entry[1]["runs-on"] === "string" &&
+      entry[1]["runs-on"].endsWith("-arm"),
+  );
+  if (arm64Jobs.length === 0) {
+    return [
+      "container-build.yml has no job on a GitHub-hosted arm64 runner " +
+      "(runs-on ending in -arm), so the arm64 image is never built in CI " +
+      "(Issue #6016)",
+    ];
+  }
+
+  const problems = arm64Jobs.map(([jobId, job]) =>
+    arm64JobProblems(workflow, jobId, job)
+  );
+  return problems.find((found) => found.length === 0) ?? problems[0]!;
+}
+
+/** Problems with one arm64 job; empty when it builds and verifies the image. */
+function arm64JobProblems(
+  workflow: Record<string, unknown>,
+  jobId: string,
+  job: Record<string, unknown>,
+): string[] {
+  const problems = imageGatedJobProblems(
+    workflow,
+    ARM64_TAG,
+    jobId,
+    job,
+    "the arm64 build and checks",
+  );
+
+  const facts: Arm64BodyFacts[] = [];
+  for (const step of stepsOf(job)) {
+    if (!isObject(step) || typeof step["run"] !== "string") continue;
+    if (!step["run"].includes("docker ")) continue;
+    const label = `step ${JSON.stringify(step["name"] ?? "(unnamed)")}`;
+    const gate = imageGatedStepProblems(
+      workflow,
+      ARM64_TAG,
+      job,
+      step,
+      label,
+    );
+    if (gate.length > 0) {
+      // A step that can be skipped, or whose shell may not run it, counts for
+      // nothing: report why, so a build gated `if: false` is not a mystery.
+      problems.push(...gate.map((problem) => `${problem} (Issue #6016)`));
+      continue;
+    }
+    const body = arm64BodyFacts(codeLines(step));
+    if (body.problem !== undefined) {
+      problems.push(
+        `${ARM64_TAG} ${label} runs docker but its code is not a shape ` +
+          `this check can follow, so the arm64 build or Node check is not ` +
+          `established: ${body.problem} (Issue #6016)`,
+      );
+      continue;
+    }
+    facts.push(body);
+  }
+
+  if (!facts.some((fact) => fact.built)) {
+    problems.push(
+      "container-build.yml's arm64 job never runs docker build -f " +
+        "(Issue #6016): the arm64 image is never built in CI",
+    );
+  }
+  for (const [tool, check] of Object.entries(ARM64_TOOLS)) {
+    if (!facts.some((fact) => fact.compared.includes(tool))) {
+      problems.push(
+        `container-build.yml's arm64 job never fails when ${check.unchecked} ` +
+          "(Issue #6016)",
+      );
+    }
+  }
+  return problems;
+}
+
+/** What a recognised arm64 step body establishes, or why it is unread. */
+interface Arm64BodyFacts {
+  /** Why the body is not a shape this check follows; absent when it is. */
+  problem?: string;
+  /** The body runs the arm64 `docker build -f`. */
+  built: boolean;
+  /** Tools whose reported version is compared with the pin, exiting 1. */
+  compared: string[];
+}
+
+/** An `echo` of plain text and `${name}` expansions, optionally to stderr. */
+const ARM64_ECHO = /^echo "(?:[^"\\`$]|\$\{[A-Za-z_]+\})*"(?: >&2)?$/;
+/** The arm64 build: the stripped Containerfile, tagged `${IMAGE}`. */
+const ARM64_BUILD =
+  /^docker build -f \/tmp\/Containerfile\.stripped (?:-t|--tag) "\$\{IMAGE\}" container\/$/;
+const ARM64_ARCH_PROBE =
+  'arch=$(docker run --rm --entrypoint uname "${IMAGE}" -m < /dev/null)';
+const ARM64_ARCH_IF = 'if [[ "${arch}" != "aarch64" ]]; then';
+const ARM64_IMAGE_ID =
+  `image_id=$(docker image inspect --format '{{.Id}}' "\${IMAGE}")`;
+
+/** The exact assignment of `<tool>_pin` from the manifest's `array`. */
+function arm64PinLine(
+  tool: string,
+  array: "toolchains" | "providers" = "toolchains",
+): string {
+  return `${tool}_pin=$(jq -r '.${array}[] | select(.id == "${tool}") | ` +
+    `.version' container/tools.json)`;
+}
+
+/** The exact assignment of `<tool>_reported` from the image's own binary. */
+function arm64ProbeLine(tool: string): string {
+  return `${tool}_reported=$(docker run --rm --entrypoint ${tool} ` +
+    `"\${IMAGE}" --version < /dev/null)`;
+}
+
+/** The exact conditions comparing `<tool>_reported` with `<tool>_pin`. */
+function arm64CompareLines(tool: string): string[] {
+  return ["", "v"].map((prefix) =>
+    `if [[ "\${${tool}_reported}" != "${prefix}\${${tool}_pin}" ]]; then`
+  );
+}
+
+/**
+ * The exact `gemini_reported` probe: the image's own fragment, run in a
+ * throwaway container with no credentials, then `gemini --version`.
+ */
+const ARM64_GEMINI_PROBE =
+  `gemini_reported=$(docker run --rm --user root --volume "\${GITHUB_WORKSPACE}/container:/src:ro" ` +
+  `--env AGENT_PROVIDER_MANIFEST=/src/tools.json --entrypoint bash "\${IMAGE}" ` +
+  `-c 'bash /src/providers/gemini.sh > /dev/null && gemini --version' < /dev/null)`;
+
+/** The exact contains comparison of the Gemini CLI version with its pin. */
+const ARM64_GEMINI_COMPARE =
+  'if [[ "${gemini_reported}" != *"${gemini_pin}"* ]]; then';
+
+/** What the arm64 job must do for one tool (Issue #6016). */
+interface Arm64Tool {
+  /** Ends the violation reported when no step compares the tool. */
+  unchecked: string;
+  /** The exact `<tool>_pin` assignment, read from the manifest. */
+  pinLine: string;
+  /** The exact `<tool>_reported` assignment, probing the image's binary. */
+  probeLine: string;
+  /** The exact `if` lines accepted for the `<tool>_reported` comparison. */
+  compareLines: string[];
+}
+
+/**
+ * The tools the arm64 job must compare with their pins (Issue #6016): the
+ * image's Node and npm exactly, and the Gemini CLI provider by a contains
+ * match, as `gemini.sh` and the amd64 provider check do.
+ */
+const ARM64_TOOLS: Record<string, Arm64Tool> = {
+  node: {
+    unchecked:
+      "the image's node --version differs from the node pin in container/tools.json",
+    pinLine: arm64PinLine("node"),
+    probeLine: arm64ProbeLine("node"),
+    compareLines: arm64CompareLines("node"),
+  },
+  npm: {
+    unchecked:
+      "the image's npm --version differs from the npm pin in container/tools.json",
+    pinLine: arm64PinLine("npm"),
+    probeLine: arm64ProbeLine("npm"),
+    compareLines: arm64CompareLines("npm"),
+  },
+  gemini: {
+    unchecked:
+      "the Gemini CLI provider's --version does not contain the gemini pin in container/tools.json",
+    pinLine: arm64PinLine("gemini", "providers"),
+    probeLine: ARM64_GEMINI_PROBE,
+    compareLines: [ARM64_GEMINI_COMPARE],
+  },
+};
+
+/**
+ * Reads an arm64 step's code lines as the fixed shape the arm64 job is allowed
+ * to have, or says which line it cannot follow (Issue #6016). The first line
+ * must be `set -euo pipefail`. Outside an `if`, a line is an `echo`, the
+ * build, an exact probe or pin assignment of an {@link ARM64_TOOLS} entry, or
+ * an `if` opening one of that entry's comparisons; a comparison counts only
+ * after its pin and probe were assigned. Inside an `if`, a line is an `echo`
+ * or `exit 1`, until `fi`. Everything else is refused, so no line can end the
+ * step early, skip a block or rewrite a compared variable.
+ */
+function arm64BodyFacts(lines: string[]): Arm64BodyFacts {
+  const unread = (reason: string): Arm64BodyFacts => ({
+    problem: reason,
+    built: false,
+    compared: [],
+  });
+  if (lines[0] !== "set -euo pipefail") {
+    return unread("it does not open with set -euo pipefail");
+  }
+  const pinned = new Set<string>();
+  const probed = new Set<string>();
+  const compared: string[] = [];
+  let built = false;
+  let open: { tool: string | null; exits: boolean } | null = null;
+
+  for (const line of lines.slice(1)) {
+    if (open !== null) {
+      if (ARM64_ECHO.test(line)) continue;
+      if (line === "exit 1") {
+        open.exits = true;
+      } else if (line === "fi") {
+        if (open.tool !== null && open.exits) compared.push(open.tool);
+        open = null;
+      } else {
+        return unread(
+          `inside an if, ${JSON.stringify(line)} is not an echo or exit 1`,
+        );
+      }
+      continue;
+    }
+    if (ARM64_ECHO.test(line) || line === ARM64_ARCH_PROBE) continue;
+    if (line === ARM64_IMAGE_ID) continue;
+    if (ARM64_BUILD.test(line)) {
+      built = true;
+    } else if (line === ARM64_ARCH_IF) {
+      open = { tool: null, exits: false };
+    } else {
+      const entry = Object.entries(ARM64_TOOLS).find(([, check]) =>
+        line === check.pinLine || line === check.probeLine ||
+        check.compareLines.includes(line)
+      );
+      if (entry === undefined) {
+        return unread(`${JSON.stringify(line)} is not a known line`);
+      }
+      const [tool, check] = entry;
+      if (line === check.pinLine) {
+        pinned.add(tool);
+      } else if (line === check.probeLine) {
+        probed.add(tool);
+      } else if (pinned.has(tool) && probed.has(tool)) {
+        open = { tool, exits: false };
+      } else {
+        return unread(
+          `${
+            JSON.stringify(line)
+          } compares before the ${tool} pin and probe are assigned`,
+        );
+      }
+    }
+  }
+  if (open !== null) return unread("an if block is never closed with fi");
+  return { built, compared };
 }
 
 /** Manifest tool name carrying the pinned Playwright browser install. */

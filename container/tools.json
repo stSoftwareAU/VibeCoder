@@ -184,17 +184,17 @@
     },
     {
       "id": "pwsh",
-      "version": "7.6.8",
+      "version": "7.6.11",
       "fragment": "toolchains/pwsh.sh",
       "commands": ["pwsh"],
       "versionCommand": "pwsh",
       "source": "https://github.com/PowerShell/PowerShell/releases",
       "sha256": {
-        "amd64": "59112e38ad83350e4f6dc0195953c66b5926792f300ca2e7691b8242e7a16e7f",
-        "arm64": "3179e07fd98f026d39c730ebcb7626d071aac3351b171dda13f9f38d99efcef0"
+        "amd64": "8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798",
+        "arm64": "92e565d57588b625d3f086b94101bc5b1250cc22d07f50b02b1f7313fee7ebb0"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "PowerShell 7 for this repository's .ps1 launchers (Issue #1596). With the interpreter in the image the local gate runs the run.ps1 launcher suites itself (Issue #1598, IN_GATE_SCRIPT_SUITES in worker/deno/lib/integration_test_manifest.ts), and .github/workflows/validate-scripts.yml still fails loud when pwsh is absent, for the setup.ps1 suites. Checksums are the release's powershell-<version>-linux-x64/arm64.tar.gz entries from its hashes.sha256. No apt step: the runtime libraries the .NET host needs (libicu76, libssl3t64, libstdc++6, libgssapi-krb5-2) are already in the digest-pinned base, verified by running the extracted binary on the image."
+      "notes": "PowerShell 7 for this repository's .ps1 launchers (Issue #1596). With the interpreter in the image the local gate runs the run.ps1 launcher suites itself (Issue #1598, IN_GATE_SCRIPT_SUITES in worker/deno/lib/integration_test_manifest.ts), and the .github/workflows/validate-scripts.yml integration-tests job installs this same pinned release through container/toolchains/pwsh.sh for the setup.ps1 suites (Issue #6017). Checksums are the release's powershell-<version>-linux-x64/arm64.tar.gz entries from its hashes.sha256. No apt step: the runtime libraries the .NET host needs (libicu76, libssl3t64, libstdc++6, libgssapi-krb5-2) are already in the digest-pinned base, verified by running the extracted binary on the image."
     },
     {
       "id": "bats-core",
@@ -238,57 +238,72 @@
     },
     {
       "id": "node",
-      "version": "24.22.1",
+      "version": "24.24.0",
       "versionArg": "NODE_VERSION",
       "commands": ["node"],
       "versionCommand": "node",
       "source": "https://nodejs.org/dist",
+      "publishedAt": "2026-12-09T08:56:39Z",
+      "advisories": [
+        {
+          "id": "nodejs-security-release-2026-12-09",
+          "url": "https://nodejs.org/en/blog/vulnerability/december-2026-security-releases",
+          "cves": [
+            "CVE-2026-143941",
+            "CVE-2026-143942",
+            "CVE-2026-143943",
+            "CVE-2026-143948"
+          ],
+          "affected": "<24.24.0",
+          "fixed": "24.24.0"
+        }
+      ],
       "sha256": {
-        "amd64": "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6",
-        "arm64": "dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e"
+        "amd64": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+        "arm64": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The runtime markdownlint-cli2, Graft, Playwright and the Gemini CLI provider need; the worker itself is Deno. Graft is the one consumer that also needs the headers this layer leaves in /usr/local/include/node, which is where its own rebuild compiles against (Issue #2097). Node 24 is the current LTS line. Its Containerfile layer sits before the coding-agent provider layer because a provider fragment whose CLI is a JavaScript bundle needs it at install time (Issue #4107). It ships an npm of its own, but the `npm` toolchain below owns that command (Issue #475) — one pin per command, so the version the image carries is never whatever the Node tarball happened to bundle."
+      "notes": "The runtime markdownlint-cli2, Graft, Playwright and the Gemini CLI provider need; the worker itself is Deno. Graft is the one consumer that also needs the headers this layer leaves in /usr/local/include/node, which is where its own rebuild compiles against (Issue #2097). Node 24 is the current LTS line. Its Containerfile layer sits before the coding-agent provider layer because a provider fragment whose CLI is a JavaScript bundle needs it at install time (Issue #4107). It ships an npm of its own, but the `npm` toolchain below owns that command (Issue #475) — one pin per command, so the version the image carries is never whatever the Node tarball happened to bundle. Raised from 24.22.1 to 24.24.0 on 2026-12-19 for the 9 December 2026 security release, which fixes four High CVEs (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948); earlier 24.x versions are affected. The digests are copied from the release's PGP-signed SHASUMS256 (signer key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356) and verified with gpg; it was released on 2026-12-09, so it already cleared the 24-hour window. The `publishedAt` and `advisories` fields feed the supply-chain gate's `node-release-age` rule."
     },
     {
       "id": "npm",
-      "version": "12.2.1",
+      "version": "12.2.3",
       "versionArg": "NPM_VERSION",
       "commands": ["npm"],
       "versionCommand": "npm",
       "source": "https://registry.npmjs.org/npm",
       "sha256": {
-        "noarch": "228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67"
+        "noarch": "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "Pinned separately from Node (Issue #475): the Node tarball bundles npm 11 (11.17.0 in Node 24.19.0, 11.19.1 in 24.22.1), so every build logged a 'New major version of npm available' notice and the image tracked whatever npm the runtime tarball carried. Installed over the bundled copy from a checksum-verified tarball, like the other npm-sourced tools. npm 12 requires node ^22.22.2 || ^24.15.0 || >=26.0.0, which the pinned Node 24.22.1 satisfies — bump the two together. Pure JavaScript, so one noarch checksum covers both architectures."
+      "notes": "Pinned separately from Node (Issue #475): the Node tarball bundles npm 11 (11.17.0 in Node 24.19.0, 11.19.1 in 24.22.1), so every build logged a 'New major version of npm available' notice and the image tracked whatever npm the runtime tarball carried. Installed over the bundled copy from a checksum-verified tarball, like the other npm-sourced tools. npm 12 requires node ^22.22.2 || ^24.15.0 || >=26.0.0, which the pinned Node 24.24.0 satisfies — bump the two together. Pure JavaScript, so one noarch checksum covers both architectures."
     },
     {
       "id": "markdownlint-cli2",
-      "version": "0.24.1",
+      "version": "0.24.2",
       "versionArg": "MARKDOWNLINT_CLI2_VERSION",
       "commands": ["markdownlint-cli2"],
       "versionCommand": "markdownlint-cli2",
       "versionArgs": ["--no-globs", "--version"],
       "source": "https://registry.npmjs.org/markdownlint-cli2",
       "sha256": {
-        "noarch": "dea9b1cc84c9247f82bdf73e6090c7166fc6cf8e72fd89a2f8d149f5b80e7436"
+        "noarch": "4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "Drives the check-markdownlint gate stage against .markdownlint-cli2.jsonc; without it the stage SKIPs and structural Markdown breakage reaches merge. Pure JavaScript, so one noarch checksum covers both architectures — the pin matches .github/workflows/markdown-lint.yml so the container and CI report identical findings. It has no version flag: every argument is a glob, and a bare `--version` lints whatever the working directory's .markdownlint-cli2.* names — 134 files in the worker's own checkout, failing the start-up self-check on the first lint finding (Issues #2070–#2073). `--no-globs` drops the configured globs and `--version` matches no file, so the probe prints the banner (`markdownlint-cli2 v0.24.0 (…)`), lints nothing and exits 0 wherever it runs. Raised to 0.24.1 on 2026-11-12."
+      "notes": "Drives the check-markdownlint gate stage against .markdownlint-cli2.jsonc; without it the stage SKIPs and structural Markdown breakage reaches merge. Pure JavaScript, so one noarch checksum covers both architectures — the pin matches .github/workflows/markdown-lint.yml so the container and CI report identical findings. It has no version flag: every argument is a glob, and a bare `--version` lints whatever the working directory's .markdownlint-cli2.* names — 134 files in the worker's own checkout, failing the start-up self-check on the first lint finding (Issues #2070–#2073). `--no-globs` drops the configured globs and `--version` matches no file, so the probe prints the banner (`markdownlint-cli2 v0.24.0 (…)`), lints nothing and exits 0 wherever it runs. Raised to 0.24.2 on 2026-12-19."
     },
     {
       "id": "cspell",
-      "version": "10.4.1",
+      "version": "10.7.0",
       "versionArg": "CSPELL_VERSION",
       "commands": ["cspell"],
       "versionCommand": "cspell",
       "source": "https://registry.npmjs.org/cspell",
       "sha256": {
-        "noarch": "38c4760a68a7c421c25c93d887885bcc84e6f4740a8377b8891c5fe264ed8501"
+        "noarch": "a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
       },
       "repos": ["stSoftwareAU/GRQ"],
-      "notes": "Backs the pre-push gate's spelling stage (Issue #3689): when a repository tracks a cspell config (GRQ: docs/cspell.json) and its CI workflow runs cspell, the gate runs cspell over the changed files and fails closed if the binary is missing, so GRQ's CI Spelling workflow (streetsidesoftware/cspell-action) no longer fails on a PR the worker already pushed. Pure JavaScript and ESM, so one noarch checksum covers both architectures; cspell 10.4.0 declares engines node >=22.18.0, which the pinned Node 24.22.1 satisfies — check `engines` again when bumping either. Installed from a checksum-verified tarball with --ignore-scripts, like markdownlint-cli2; the sha256 was computed from the registry tarball and cross-checked against the registry's sha512 dist.integrity. `cspell --version` prints the bare version, so the manifest-derived start-up self-check needs no versionArgs. Raised to 10.4.1 on 2026-11-12."
+      "notes": "Backs the pre-push gate's spelling stage (Issue #3689): when a repository tracks a cspell config (GRQ: docs/cspell.json) and its CI workflow runs cspell, the gate runs cspell over the changed files and fails closed if the binary is missing, so GRQ's CI Spelling workflow (streetsidesoftware/cspell-action) no longer fails on a PR the worker already pushed. Pure JavaScript and ESM, so one noarch checksum covers both architectures; cspell 10.7.0 declares engines node >=22.18.0, which the pinned Node 24.24.0 satisfies — check `engines` again when bumping either. Installed from a checksum-verified tarball with --ignore-scripts, like markdownlint-cli2; the sha256 was computed from the registry tarball and cross-checked against the registry's sha512 dist.integrity. `cspell --version` prints the bare version, so the manifest-derived start-up self-check needs no versionArgs. Raised to 10.7.0 on 2026-12-19."
     },
     {
       "id": "graft",
@@ -346,45 +361,45 @@
     },
     {
       "id": "pyyaml",
-      "version": "6.0.3",
+      "version": "6.0.5",
       "fragment": "toolchains/pyyaml.sh",
       "modules": ["yaml"],
       "versionModule": "yaml",
       "source": "https://pypi.org/project/PyYAML",
       "sha256": {
-        "amd64": "0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6",
-        "arm64": "ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c"
+        "amd64": "7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e",
+        "arm64": "3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36"
       },
       "repos": ["stSoftwareAU/NEAT-AI-core"],
       "notes": "The first library toolchain: it puts no command on the PATH, so it declares the modules it makes importable instead of `commands` (Issue #1628). With bats-core in the image (Issue #1595) NEAT-AI-core's `bats tests/scripts` suite executes rather than skips, and 31 of its tests then failed with ModuleNotFoundError: No module named 'yaml' — its workflow-assertion suites parse workflow YAML with an inline python3 script that imports PyYAML, which their CI runners carry and the image did not. Installed by the pinned pip with --target into the interpreter's own purelib directory, so `python3 -c \"import yaml\"` resolves it: a /opt/<tool> virtualenv, as codespell uses, would never satisfy that consumer, and --target leaves the PEP 668 externally-managed system environment untouched. PyYAML ships a C extension, so the wheel is per-architecture and its name carries the cp<major><minor> interpreter tag; the fragment derives that tag from the running python3 rather than restating it, so a base-image interpreter bump 404s the fetch instead of installing bytes this manifest never pinned. PyYAML declares no runtime dependencies, so --no-deps is a fully pinned install. Verified twice: the image build itself (container/toolchains/pyyaml.sh imports the module and compares the reported version with this pin, so a broken install fails the build) and the container-build workflow's module loop, which imports each declared module through the image's own python3 and counts what it verified against this manifest (Issue #1705)."
     },
     {
       "id": "codegraph",
-      "version": "1.6.2",
+      "version": "1.6.7",
       "fragment": "toolchains/codegraph.sh",
       "commands": ["codegraph"],
       "versionCommand": "codegraph",
       "source": "https://github.com/colbymchenry/codegraph/releases",
       "sha256": {
-        "amd64": "ef0af416092128fb1ccc723786000b7edf4a6971fe604acd08bf966e4f37b828",
-        "arm64": "c8c6be292be21d00dea26bad8b28d434731cf612fb8cc475dc10f5b3038b5b64"
+        "amd64": "55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16",
+        "arm64": "bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
       "notes": "The code-structure indexer trialled as a second repo-context candidate (Issue #2153, parent #2145). Unlike every other entry here this toolchain exists for the worker's own trial, not for a monitored repository's quality gate — nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the release's own codegraph-linux-x64/arm64.tar.gz entries from its SHA256SUMS, copied rather than computed from a download. The release is not a bare binary: each tarball extracts a codegraph-linux-<asset arch>/ bundle carrying bin/codegraph (a POSIX shell launcher), its own node runtime and lib/, so the fragment installs the whole bundle under /opt/codegraph and symlinks /usr/local/bin/codegraph at it — the launcher resolves symlinks to find its own bundle directory, which is what makes the symlink work. `codegraph --version` prints the bare version, so the manifest needs no versionArgs and the start-up self-check probes it unchanged. Two consequences of the shape: the bundle is about 62 MB downloaded and 280 MB unpacked per architecture, well above every other fragment here bar rust and semgrep; and naming this repository in `repos` makes bakedToolsForRepo treat `codegraph` as baked for it, so a gate-skip finding for that command here would be suppressed — a no-op today, because no gate invokes it."
     },
     {
       "id": "rtk",
-      "version": "1.0.1",
+      "version": "1.4.0",
       "fragment": "toolchains/rtk.sh",
       "commands": ["rtk"],
       "versionCommand": "rtk",
       "source": "https://github.com/rtk-ai/rtk/releases",
       "sha256": {
-        "amd64": "5b919c3bccb799b67a61866d0e617410a4fcdf173e2614440e59de2fa2003436",
-        "arm64": "cd627c4091ad90b5e5aca83ca5af66ee4b8aa8537a736533fa90544f461f1c2b"
+        "amd64": "de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9",
+        "arm64": "cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The RTK CLI trialled by the worker itself (Issue #2381, parent #2328). Like codegraph — and unlike every other entry here — this toolchain exists for the worker's own trial, not for a monitored repository's quality gate: nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the v1.0.1 release's own checksums.txt entries for rtk-x86_64-unknown-linux-musl.tar.gz and rtk-aarch64-unknown-linux-gnu.tar.gz, copied rather than computed from a download; the stable release is pinned, never a daily pre-release, and never built with cargo install. Each tarball carries a bare rtk binary at its top level (since 1.0.0 beside LICENSE and LICENSE-ENGINE), so the fragment installs it straight to /usr/local/bin/rtk and aborts if that layout ever changes. Since 1.0.0 the default rtk-<target> binary links the BUSL-1.1 rtk-engine, whose Additional Use Grant covers running rtk in production; the Apache-2.0-only rtk-oss-<target> edition ships alongside if that ever matters. The 1.0 CLI keeps everything rtk_output.ts drives — `rtk hook claude`, `rtk gain --all --format json` with summary.total_saved, `rtk recall` and the `rtk <version>` banner — verified against the 1.0.1 binary. `rtk --version` prints \"rtk <version>\", so the manifest needs no versionArgs and the start-up self-check probes it unchanged. The image also sets RTK_TELEMETRY_DISABLED and RTK_SUPPRESS_HOOK_WARNING: RTK does not honour DO_NOT_TRACK, so telemetry needs its own switch, which the binary honours. The second asks for RTK's daily missing-hook warning to stay off stderr — noise where the hook reaches the agent CLI through an explicit --settings path rather than the CLI's own user settings file — v0.49.0 read no such variable (the warning was throttled by a stamp file under RTK's data dir); the 1.0.1 binary does reference RTK_SUPPRESS_HOOK_WARNING."
+      "notes": "The RTK CLI trialled by the worker itself (Issue #2381, parent #2328). Like codegraph — and unlike every other entry here — this toolchain exists for the worker's own trial, not for a monitored repository's quality gate: nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the GitHub release API's asset `digest` for the v1.4.0 rtk-x86_64-unknown-linux-musl.tar.gz and rtk-aarch64-unknown-linux-gnu.tar.gz assets (Issue #6017), copied rather than computed from a download; the stable release is pinned, never a daily pre-release, and never built with cargo install. Each tarball carries a bare rtk binary at its top level (since 1.0.0 beside LICENSE and LICENSE-ENGINE), so the fragment installs it straight to /usr/local/bin/rtk and aborts if that layout ever changes. Since 1.0.0 the default rtk-<target> binary links the BUSL-1.1 rtk-engine, whose Additional Use Grant covers running rtk in production; the Apache-2.0-only rtk-oss-<target> edition ships alongside if that ever matters. The 1.0 CLI keeps everything rtk_output.ts drives — `rtk hook claude`, `rtk gain --all --format json` with summary.total_saved, `rtk recall` and the `rtk <version>` banner — verified against the 1.0.1 binary and, for 1.4.0, against the v1.4.0 source tag (src/hooks/constants.rs, src/analytics/gain.rs, tests/recall_accounting_test.rs); the 1.4.0 binary itself was not run before pinning (Issue #6017). `rtk --version` prints \"rtk <version>\", so the manifest needs no versionArgs and the start-up self-check probes it unchanged. The image also sets RTK_TELEMETRY_DISABLED and RTK_SUPPRESS_HOOK_WARNING: RTK does not honour DO_NOT_TRACK, so telemetry needs its own switch, which the binary honours. The second asks for RTK's daily missing-hook warning to stay off stderr — noise where the hook reaches the agent CLI through an explicit --settings path rather than the CLI's own user settings file — v0.49.0 read no such variable (the warning was throttled by a stamp file under RTK's data dir); the 1.0.1 binary does reference RTK_SUPPRESS_HOOK_WARNING, and the v1.4.0 source still reads it (src/core/config.rs) and RTK_TELEMETRY_DISABLED (src/core/telemetry_cmd.rs)."
     },
     {
       "id": "floci",
@@ -448,21 +463,21 @@
   "tools": [
     {
       "name": "gh",
-      "version": "2.103.2",
+      "version": "2.108.0",
       "versionArg": "GH_VERSION",
       "source": "https://github.com/cli/cli/releases",
       "sha256": {
-        "amd64": "62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8",
-        "arm64": "4c3e99a50bd8b181a3fe9d69b25dd978bac768148d88f01507c6b4d1ef61a443"
+        "amd64": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+        "arm64": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
       }
     },
     {
       "name": "pip",
-      "version": "26.2.2",
+      "version": "26.3.1",
       "versionArg": "PIP_VERSION",
       "source": "https://pypi.org/project/pip",
       "sha256": {
-        "noarch": "fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70"
+        "noarch": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
       },
       "notes": "Build-time only (Issue #650): the installer that puts the pinned semgrep wheel into the /opt/semgrep virtualenv. Debian's python3 ships no ensurepip, so pip is downloaded as its own checksum-verified wheel and run straight from that file as a zipapp — nothing installs pip into the image, and the system interpreter stays PEP 668 externally managed. Pure Python, so one noarch checksum covers both architectures. Bump it with the semgrep toolchain, or on its own when a pip release fixes an installer bug."
     },

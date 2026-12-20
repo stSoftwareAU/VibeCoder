@@ -25,6 +25,7 @@
  *   - `scanArtifactUploads`            — whole-workspace artefact uploads
  *   - `scanGitleaksDrift`              — the gitleaks copy has drifted
  *   - `scanSemgrepTokenDrift`          — `semgrep ci --config` with a token
+ *   - `scanNodeRuntimePins`            — `setup-node` pinned to a patched Node
  *
  * — plus the two workflow-hygiene rules `quality.sh` applies to this
  * repository's own workflows: `scanWorkflowForStrictMode` (multi-line
@@ -168,6 +169,7 @@ const EXPECTED_CHECK_IDS: readonly string[] = [
   "artifact-uploads",
   "gitleaks-drift",
   "semgrep-token-config",
+  "node-runtime-pins",
   "strict-mode",
   "version-comment-drift",
 ];
