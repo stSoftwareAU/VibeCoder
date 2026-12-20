@@ -22,7 +22,7 @@ rules let the Apple `container` store grow until an operator cleared it by hand:
 
 Part of #4540
 
-Part of #6042
+Closes #6042
 
 Issue #4540 is already closed: its two expected behaviours (reclaim and claim at
 the cargo headroom) were delivered by #4541. This PR extends the same
@@ -78,9 +78,10 @@ rebuild loop, so no criterion of the issue remains unmet.
   `run_sh_launcher_test.ts`, `run_ps1_launcher_test.ts` and
   `container_launch_plan_command_test.ts` retain the worker-first assertion and
   require a distinct review image. The plan tests also retain the review round's
-  own unchanged keep list. #6042 is fleet-authored: owner approval of this
-  requirement remains pending, and its wording alone is not claimed as owner
-  authorisation.
+  own unchanged keep list. Owner `nleck` approved the fleet-authored #6042 by
+  adding `work-on` at 2026-12-20 07:15:22 UTC; the requirement text is
+  unchanged. This supplies the trusted issue evidence required by
+  CODING-STANDARDS.md.
 
 ### Undiscoverable Facts
 
