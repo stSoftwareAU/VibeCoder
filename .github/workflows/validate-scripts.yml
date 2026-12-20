@@ -372,19 +372,6 @@ jobs:
           cd worker/deno
           deno task pr-summary-ci --base "$BASE_REF" --head-branch "$HEAD_REF"
 
-      # Issue #4066: the run.ps1 launcher tests only run where PowerShell
-      # exists, and a skipped test is not a passed one. The runner image ships
-      # PowerShell 7 — fail loud here if that ever changes, rather than letting
-      # the Windows launcher's containment go unverified.
-      - name: Check PowerShell is available
-        run: |
-          set -euo pipefail
-          if ! command -v pwsh > /dev/null 2>&1; then
-            echo "❌ pwsh not found — the run.ps1 launcher tests would skip" >&2
-            exit 1
-          fi
-          pwsh --version
-
       # The full Deno test suite moved to the sharded `tests` job below (Issue
       # #4325): it was ~5.5 of this job's ~7 minutes, serial, in one process.
       # `validate` stays the fast static gate its name promises.
@@ -491,10 +478,28 @@ jobs:
           # shape a poisoned entry needs to be selected. A lockfile change now
           # costs one cold fetch of a few small JSR modules, nothing more.
 
-      # No PowerShell check here any more (PR #1170). Every suite that
-      # spawns `pwsh` is an integration suite by the repository's own
-      # classifier, and none of them run in this job — the `integration tests`
-      # job below is where that prerequisite is enforced.
+      # Issues #1596, #1598: the run.ps1 launcher suites stay in the gate
+      # (IN_GATE_SCRIPT_SUITES), so these shards spawn `pwsh` and
+      # pwsh_suites_in_the_gate_test.ts fails loud without it. Issue #6017: they run on the
+      # container's pinned PowerShell from container/tools.json, not the
+      # runner's preinstalled one — the same step as `integration-tests` below.
+      # The runner's tree is removed first so the tarball does not overlay a
+      # different release (as aws-emulator.yml does for the AWS CLI).
+      - name: Install the pinned PowerShell
+        run: |
+          set -euo pipefail
+          sudo rm -rf /opt/microsoft/powershell/7
+          sudo env CURL_RETRY="--retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20" \
+            TOOLCHAIN_MANIFEST="${GITHUB_WORKSPACE}/container/tools.json" \
+            bash container/toolchains/pwsh.sh
+          expected="PowerShell $(jq -er '.toolchains[] | select(.id == "pwsh") | .version' container/tools.json)"
+          actual="$(pwsh --version)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "❌ pwsh on PATH reports \"$actual\", expected \"$expected\"" >&2
+            exit 1
+          fi
+          echo "$actual"
+
       - name: Deno tests (shard ${{ matrix.shard }} of 4)
         run: |
           set -euo pipefail
@@ -507,8 +512,9 @@ jobs:
   # `pwsh`. They are excluded from every quality run because they cost roughly
   # a third of the gate's wall time and ran on changes that cannot reach them,
   # and PR #1170 took them out of the `validate (tests N/4)` shards for the
-  # same reason — a merge gate that needs a provisioned PowerShell to start is
-  # a gate that reports the runner as often as the change. They still run on
+  # same reason — a merge gate that leans on many provisioned interpreters is
+  # a gate that reports the runner as often as the change (the shards now
+  # install only the pinned PowerShell, for the run.ps1 suites, Issue #6017). They still run on
   # every pull request, here, where the environment is provisioned for them.
   #
   # The name is deliberately outside the `validate` family. Required status
@@ -556,17 +562,25 @@ jobs:
           key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
           # Issue #4404 (GHA-SUPPLY-010): exact-key only, as in the shard jobs.
 
-      # Issue #4066: the run.ps1 launcher tests only run where PowerShell
-      # exists, and a skipped test is not a passed one. This is the job that
-      # owns that prerequisite now.
-      - name: Check PowerShell is available
+      # Issue #4066: the run.ps1/setup.ps1 launcher suites must not skip.
+      # Issue #6017: they run on the container's pinned PowerShell from
+      # container/tools.json, not the runner's preinstalled one. The runner's
+      # tree is removed first so the tarball does not overlay a different
+      # release (as aws-emulator.yml does for the AWS CLI).
+      - name: Install the pinned PowerShell
         run: |
           set -euo pipefail
-          if ! command -v pwsh > /dev/null 2>&1; then
-            echo "❌ pwsh not found — the run.ps1 launcher tests would skip" >&2
+          sudo rm -rf /opt/microsoft/powershell/7
+          sudo env CURL_RETRY="--retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20" \
+            TOOLCHAIN_MANIFEST="${GITHUB_WORKSPACE}/container/tools.json" \
+            bash container/toolchains/pwsh.sh
+          expected="PowerShell $(jq -er '.toolchains[] | select(.id == "pwsh") | .version' container/tools.json)"
+          actual="$(pwsh --version)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "❌ pwsh on PATH reports \"$actual\", expected \"$expected\"" >&2
             exit 1
           fi
-          pwsh --version
+          echo "$actual"
 
       # Same session containment as the shards (PR #498 CI): these suites
       # spawn real scripts, so a stray signal must not reach the runner.
@@ -664,6 +678,23 @@ jobs:
             fi
           done
           echo "✅ no supported container runtime is reachable"
+
+      # Issue #6017: `test:run-mode` includes the run.ps1 launcher suites, so
+      # this job installs the container's pinned PowerShell like the shards.
+      - name: Install the pinned PowerShell
+        run: |
+          set -euo pipefail
+          sudo rm -rf /opt/microsoft/powershell/7
+          sudo env CURL_RETRY="--retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20" \
+            TOOLCHAIN_MANIFEST="${GITHUB_WORKSPACE}/container/tools.json" \
+            bash container/toolchains/pwsh.sh
+          expected="PowerShell $(jq -er '.toolchains[] | select(.id == "pwsh") | .version' container/tools.json)"
+          actual="$(pwsh --version)"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "❌ pwsh on PATH reports \"$actual\", expected \"$expected\"" >&2
+            exit 1
+          fi
+          echo "$actual"
 
       - name: Launcher and worker tests (${{ matrix.mode }})
         run: |

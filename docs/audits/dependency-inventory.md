@@ -17,9 +17,9 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | aquasecurity/trivy-action | v0.36.0 | ed142fd0673e97e23eac54620cfb913e5ce36c25 | .github/workflows/dependency-audit.yml | pinned to commit SHA |
 | denoland/setup-deno | v2.0.5 | 22d081ff2d3a40755e97629de92e3bcbfa7cf2ed | .github/workflows/advisory-qualification.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
 | dtolnay/rust-toolchain | v1 | d915a31d3cb64096b97269d1c7dd6373c82e7d31 | .github/workflows/cargo-audit.yml, .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
-| github/codeql-action/analyze | v4.39.6 | 819595899d1cfe1cc8699600736abce75d59edb3 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
-| github/codeql-action/init | v4.39.6 | 819595899d1cfe1cc8699600736abce75d59edb3 | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
-| peter-evans/create-pull-request | v8.1.3 | 3ffccacd46053766916f087ce41d627c0b8cf2d1 | .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
+| github/codeql-action/analyze | v4.39.7 | 536ab0cf61cdc964bbc218ac93b5274e7c297b2c | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
+| github/codeql-action/init | v4.39.7 | 536ab0cf61cdc964bbc218ac93b5274e7c297b2c | .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
+| peter-evans/create-pull-request | v8.1.4 | 197560e40247a4a511e4a792e6dbcfbcabd37b03 | .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
 
 ## Container base images
 
@@ -37,27 +37,27 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | codex | provider | 0.167.2 | amd64: 8246e846c550ea21197fcc4067bc270dca895e94ea42ed6a282e6f4e0125b15f<br>arm64: ed81fa2c7d209689af061b6f305ed554218de92a1c2c4019142b28f66fa64add | exact version + SHA-256 verified |
 | deepseek | provider | 2.1.322 | amd64: bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478<br>arm64: f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd | exact version + SHA-256 verified |
 | gemini | provider | 0.68.0 | noarch: 325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006 | exact version + SHA-256 verified |
-| gh | tool | 2.103.2 | amd64: 62ccf747115ddc61237efffdde66a3c8f70ba249433dc64f70801089b59c59c8<br>arm64: 4c3e99a50bd8b181a3fe9d69b25dd978bac768148d88f01507c6b4d1ef61a443 | exact version + SHA-256 verified |
+| gh | tool | 2.108.0 | amd64: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e<br>arm64: 46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 | exact version + SHA-256 verified |
 | jq | tool | 1.8.2 | amd64: b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f<br>arm64: 8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309 | exact version + SHA-256 verified |
-| pip | tool | 26.2.2 | noarch: fd7f4dfa8190e014013b9f08f3e973f4e4c26ffd179a204895533a7254813a70 | exact version + SHA-256 verified |
+| pip | tool | 26.3.1 | noarch: 5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb | exact version + SHA-256 verified |
 | playwright-core | tool | 1.61.0-alpha-1778188671000 | chromium_amd64: 4f5dfbb09cc103573be201e870573fe53f36b1de076ac649049c421bb5b31e69<br>chromium_arm64: 549844a1f15687f91486645079ec0e495a880687e6813e2d42ef4d044782d589<br>ffmpeg_amd64: ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc<br>ffmpeg_arm64: 2628c03f05318ff812c8c9baaf207dea2ddf53e818c0dc936714b0fbe3afb009<br>headless_shell_amd64: 1f56c33a82881212d708748b9975292d40ab403b7caee16451e32eabec94c0cb<br>headless_shell_arm64: 4cd3d333c78771a29ae56506f26c54a225d4e3d8fc716165c012e8922e10bb61<br>noarch: d714ab4fb6571698e01ebac8a14c7c448b5fa072eaf99398fa24cf34ce54c516 | exact version + SHA-256 verified |
 | actionlint | toolchain | 1.7.12 | amd64: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8<br>arm64: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 | exact version + SHA-256 verified |
 | aws-cli | toolchain | 2.40.3 | amd64: 4770c06c4ecfc8ba94b60d89e6c7018ab7ea2cf5341b1ef05f6f93c5d6e8b705<br>arm64: 4c5f080c6c294eb0da77734c4520f5b5089cf45a4ee757ca34ddf7f9e512e66a | exact version + SHA-256 verified |
 | aws-emulator | toolchain | 1.0.385 | amd64: 5344b39e76089633f3cc2d8795e5554ff0a89f4c26bc316fa748b3909423d3f5<br>arm64: 830ba77060ce10f8337fbac78f4e724ea835ffb36fb48bd5c2d2724f316cfbee | exact version + SHA-256 verified |
 | bats-core | toolchain | 1.14.0 | noarch: bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177 | exact version + SHA-256 verified |
 | cargo-deny | toolchain | 0.20.2 | amd64: 9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f<br>arm64: 995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d | exact version + SHA-256 verified |
-| codegraph | toolchain | 1.6.2 | amd64: ef0af416092128fb1ccc723786000b7edf4a6971fe604acd08bf966e4f37b828<br>arm64: c8c6be292be21d00dea26bad8b28d434731cf612fb8cc475dc10f5b3038b5b64 | exact version + SHA-256 verified |
+| codegraph | toolchain | 1.6.7 | amd64: 55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16<br>arm64: bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec | exact version + SHA-256 verified |
 | codespell | toolchain | 2.4.3 | noarch: af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a | exact version + SHA-256 verified |
-| cspell | toolchain | 10.4.1 | noarch: 38c4760a68a7c421c25c93d887885bcc84e6f4740a8377b8891c5fe264ed8501 | exact version + SHA-256 verified |
+| cspell | toolchain | 10.7.0 | noarch: a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac | exact version + SHA-256 verified |
 | floci | toolchain | 2.3.0 | amd64: bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514<br>arm64: ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600 | exact version + SHA-256 verified |
 | gitleaks | toolchain | 8.30.1 | amd64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb<br>arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 | exact version + SHA-256 verified |
 | graft | toolchain | 0.25.0 | noarch: 685f2af74ab4ded3b2af01d92f25877648e78cf00c4db99baa5c0e732f8ef35e | exact version + SHA-256 verified |
-| markdownlint-cli2 | toolchain | 0.24.1 | noarch: dea9b1cc84c9247f82bdf73e6090c7166fc6cf8e72fd89a2f8d149f5b80e7436 | exact version + SHA-256 verified |
-| node | toolchain | 24.22.1 | amd64: 6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6<br>arm64: dbabf7a1cbf947e6059ffad2c27b80041db97dea1e553b62afdee7f13fca336e | exact version + SHA-256 verified |
-| npm | toolchain | 12.2.1 | noarch: 228bd64aaef23270dbdbd2cf3d5ef5c467602ef38c4066246cef1984adab9a67 | exact version + SHA-256 verified |
-| pwsh | toolchain | 7.6.8 | amd64: 59112e38ad83350e4f6dc0195953c66b5926792f300ca2e7691b8242e7a16e7f<br>arm64: 3179e07fd98f026d39c730ebcb7626d071aac3351b171dda13f9f38d99efcef0 | exact version + SHA-256 verified |
-| pyyaml | toolchain | 6.0.3 | amd64: 0f29edc409a6392443abf94b9cf89ce99889a1dd5376d94316ae5145dfedd5d6<br>arm64: ee2922902c45ae8ccada2c5b501ab86c36525b883eff4255313a253a3160861c | exact version + SHA-256 verified |
-| rtk | toolchain | 1.0.1 | amd64: 5b919c3bccb799b67a61866d0e617410a4fcdf173e2614440e59de2fa2003436<br>arm64: cd627c4091ad90b5e5aca83ca5af66ee4b8aa8537a736533fa90544f461f1c2b | exact version + SHA-256 verified |
+| markdownlint-cli2 | toolchain | 0.24.2 | noarch: 4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b | exact version + SHA-256 verified |
+| node | toolchain | 24.24.0 | amd64: e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17<br>arm64: 1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 | exact version + SHA-256 verified |
+| npm | toolchain | 12.2.3 | noarch: fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897 | exact version + SHA-256 verified |
+| pwsh | toolchain | 7.6.11 | amd64: 8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798<br>arm64: 92e565d57588b625d3f086b94101bc5b1250cc22d07f50b02b1f7313fee7ebb0 | exact version + SHA-256 verified |
+| pyyaml | toolchain | 6.0.5 | amd64: 7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e<br>arm64: 3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36 | exact version + SHA-256 verified |
+| rtk | toolchain | 1.4.0 | amd64: de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9<br>arm64: cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6 | exact version + SHA-256 verified |
 | rust | toolchain | 1.99.1 | amd64: aded4e6c1d580415e7b594a3080d8e23e9cbe06f159f97e300aa6875211f71bf<br>arm64: 703b190f0d723ae68985797f3bb5f62f01b1723f138464c6f30f32b766eb0abf<br>clippy_amd64: 3c6d008544b6e456cc785c86f8ce3713f0d845b94be3a6c8a34662b8504561b5<br>clippy_arm64: e1082c9d61ce461d2f5cd1878c9efe8c3faf6a5b896e0807481e0301791de848<br>rustfmt_amd64: e3a88008061f485126fe24569c4d3e5a0f49462a06ee6339920f8f202124b13a<br>rustfmt_arm64: b61cf040e386c53732522066da16d2ba88d5766a743b3b411f1c66f3d0cb97e2 | exact version + SHA-256 verified |
 | semgrep | toolchain | 1.182.1 | amd64: bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40<br>arm64: 3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3 | exact version + SHA-256 verified |
 | shellcheck | toolchain | 0.11.0 | amd64: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198<br>arm64: 12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 | exact version + SHA-256 verified |
@@ -95,4 +95,4 @@ Top-level imports of `container/deno-seed/deno.json` resolved through `container
 | Tool | Version | Source | Verdict |
 | --- | --- | --- | --- |
 | Deno | 2.9.9 | .deno-version | exact version |
-| Node.js | 24.22.1 | .node-version | exact version |
+| Node.js | 24.24.0 | .node-version | exact version |

@@ -646,3 +646,100 @@ jobs:
           # engines, so a Docker-only extension cannot slip in unnoticed.
           echo "=== podman build ==="
           podman build -f /tmp/Containerfile.stripped -t "${IMAGE}" container/
+
+  # Issue #6016: the arm64 image is built and its Node runtime checked on a
+  # GitHub-hosted arm64 runner, so both architectures are verified in CI.
+  container-arm64:
+    needs: changes
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      IMAGE: vibe-coder:ci-arm64
+      IMAGE_CHANGED: "${{ needs.changes.outputs.image }}"
+
+    steps:
+      - name: Skip notice
+        if: env.IMAGE_CHANGED != 'true'
+        run: |
+          set -euo pipefail
+          echo "No image-affecting changes in this pull request - the arm64 build is skipped (Issue #6016)."
+
+      - name: Checkout code
+        if: env.IMAGE_CHANGED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Deno for the Containerfile strip
+        if: env.IMAGE_CHANGED == 'true'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          # Issue #4403 (GHA-SUPPLY-019): exact toolchain from the repo's single source of
+          # truth (.deno-version, tied to the container image's Deno by test), never a
+          # floating range resolved at run time.
+          deno-version-file: .deno-version
+
+      - name: Strip the Containerfile the image is built from
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          # Issue #4393: Apple container caps a Dockerfile at 16 KB, so every
+          # build — launcher and CI alike — reads a comment-stripped copy
+          # written by the same command; the committed file keeps its
+          # comments. The context stays container/.
+          echo "=== strip-containerfile ==="
+          deno run --frozen --lock=worker/deno/deno.lock \
+            --allow-read --allow-write --allow-env \
+            worker/deno/mod.ts strip-containerfile --out /tmp/Containerfile.stripped
+          wc -c /tmp/Containerfile.stripped
+
+      - name: Build the arm64 image with Docker
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          echo "=== docker build (arm64) ==="
+          docker build -f /tmp/Containerfile.stripped --tag "${IMAGE}" container/
+
+      - name: Verify the arm64 Node runtime against the manifest
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          echo "=== arm64 Node and npm against container/tools.json (Issue #6016) ==="
+          arch=$(docker run --rm --entrypoint uname "${IMAGE}" -m < /dev/null)
+          if [[ "${arch}" != "aarch64" ]]; then
+            echo "FAILED: the arm64 image reports architecture '${arch}', expected aarch64" >&2
+            exit 1
+          fi
+          node_pin=$(jq -r '.toolchains[] | select(.id == "node") | .version' container/tools.json)
+          npm_pin=$(jq -r '.toolchains[] | select(.id == "npm") | .version' container/tools.json)
+          node_reported=$(docker run --rm --entrypoint node "${IMAGE}" --version < /dev/null)
+          npm_reported=$(docker run --rm --entrypoint npm "${IMAGE}" --version < /dev/null)
+          echo "arm64 node --version -> ${node_reported} (pinned ${node_pin})"
+          echo "arm64 npm --version -> ${npm_reported} (pinned ${npm_pin})"
+          if [[ "${node_reported}" != "v${node_pin}" ]]; then
+            echo "FAILED: arm64 node reports '${node_reported}', expected v${node_pin}" >&2
+            exit 1
+          fi
+          if [[ "${npm_reported}" != "${npm_pin}" ]]; then
+            echo "FAILED: arm64 npm reports '${npm_reported}', expected ${npm_pin}" >&2
+            exit 1
+          fi
+          image_id=$(docker image inspect --format '{{.Id}}' "${IMAGE}")
+          echo "arm64 image id: ${image_id}"
+
+      # Issue #6016: installs the Gemini CLI provider with its real fragment
+      # (checksum-verified) in a throwaway container from the built image, on
+      # the image's own Node, with no credentials in the environment. The
+      # contains match mirrors gemini.sh and the amd64 provider check.
+      - name: Smoke-test the Gemini CLI provider on the arm64 Node runtime
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          echo "=== Gemini CLI provider on the pinned Node, no credentials (Issue #6016) ==="
+          gemini_pin=$(jq -r '.providers[] | select(.id == "gemini") | .version' container/tools.json)
+          gemini_reported=$(docker run --rm --user root --volume "${GITHUB_WORKSPACE}/container:/src:ro" --env AGENT_PROVIDER_MANIFEST=/src/tools.json --entrypoint bash "${IMAGE}" -c 'bash /src/providers/gemini.sh > /dev/null && gemini --version' < /dev/null)
+          echo "arm64 gemini --version -> ${gemini_reported} (pinned ${gemini_pin})"
+          if [[ "${gemini_reported}" != *"${gemini_pin}"* ]]; then
+            echo "FAILED: arm64 gemini reports '${gemini_reported}', expected a version containing ${gemini_pin}" >&2
+            exit 1
+          fi

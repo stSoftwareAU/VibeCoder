@@ -2,7 +2,7 @@
  * No-progress breaker: a finding carried forward review after review stops
  * the babysitter instead of looping (GRQ-AutoTrader PR #8394).
  */
-import { assertEquals } from "@std/assert";
+import { assertEquals, assertRejects } from "@std/assert";
 import {
   earlierFindingGaps,
   parseEarlierVerdicts,
@@ -37,8 +37,12 @@ function gapFor(original: string, verdict: "partly" | "not fixed"): string {
 }
 
 /** A change-request review carrying `findings`. */
-function rv(findings: string[], state = "CHANGES_REQUESTED") {
-  return { state, body: review(findings) };
+function rv(
+  findings: string[],
+  state = "CHANGES_REQUESTED",
+  commit = "abc123",
+) {
+  return { state, body: review(findings), commit_id: commit };
 }
 
 Deno.test("an original finding alone never counts as persistent", () => {
@@ -129,9 +133,9 @@ function fakePr(repo: string, number: number, reviews: unknown[]) {
 }
 
 const STUCK_REVIEWS = [
-  rv([ORIGINAL]),
-  rv([gapFor(ORIGINAL, "partly")]),
-  rv([gapFor(ORIGINAL, "partly")]),
+  rv([ORIGINAL], "CHANGES_REQUESTED", "old111"),
+  rv([gapFor(ORIGINAL, "partly")], "CHANGES_REQUESTED", "old222"),
+  rv([gapFor(ORIGINAL, "partly")], "CHANGES_REQUESTED", "abc123"),
 ];
 
 Deno.test("a stuck PR ends up labelled needs-human with one explanation", async () => {
@@ -159,6 +163,57 @@ Deno.test("a second pass on the same head after release posts nothing more", asy
   assertEquals(await holdPersistentFindings("o/r", 8394, "abc123", gh), false);
   assertEquals(state.labels, []);
   assertEquals(state.comments.length, 1);
+});
+
+Deno.test("a push after a hold waits for the new head's review", async () => {
+  const reviews: unknown[] = [
+    rv([ORIGINAL], "CHANGES_REQUESTED", "a0"),
+    rv([gapFor(ORIGINAL, "partly")], "CHANGES_REQUESTED", "a1"),
+    rv([gapFor(ORIGINAL, "partly")], "CHANGES_REQUESTED", "aaa"),
+  ];
+  const { gh, state } = fakePr("o/r", 6024, reviews);
+  assertEquals(await holdPersistentFindings("o/r", 6024, "aaa", gh), true);
+  assertEquals(state.labels, ["needs-human"]);
+  assertEquals(state.comments.length, 1);
+  // A person releases the hold, then the worker pushes a fix to head bbb.
+  state.labels = [];
+  assertEquals(await holdPersistentFindings("o/r", 6024, "bbb", gh), false);
+  assertEquals(state.labels, []);
+  assertEquals(state.comments.length, 1);
+  // A plain comment is not a review decision.
+  reviews.push({ state: "COMMENTED", body: "owner note", commit_id: "bbb" });
+  assertEquals(await holdPersistentFindings("o/r", 6024, "bbb", gh), false);
+  assertEquals(state.labels, []);
+  assertEquals(state.comments.length, 1);
+  // A review of bbb that still carries the finding holds it again.
+  reviews.push(rv([gapFor(ORIGINAL, "not fixed")], "CHANGES_REQUESTED", "bbb"));
+  assertEquals(await holdPersistentFindings("o/r", 6024, "bbb", gh), true);
+  assertEquals(state.labels, ["needs-human"]);
+  assertEquals(state.comments.length, 2);
+  assertEquals(
+    state.comments[1]!.includes(`${PERSISTENT_FINDING_HOLD_MARKER} head=bbb`),
+    true,
+  );
+});
+
+Deno.test("a stale review never holds a head it did not judge", async () => {
+  const stale = STUCK_REVIEWS.map((r, i) =>
+    i === 2 ? { ...r, commit_id: "aaa" } : r
+  );
+  const { gh, state } = fakePr("o/r", 6024, stale);
+  assertEquals(await holdPersistentFindings("o/r", 6024, "bbb", gh), false);
+  assertEquals(state, { labels: [], comments: [] });
+});
+
+Deno.test("a decision review without commit_id is rejected", async () => {
+  const [first, second, last] = STUCK_REVIEWS;
+  const { commit_id: _omitted, ...bare } = last!;
+  const { gh, state } = fakePr("o/r", 6024, [first, second, bare]);
+  const error = await assertRejects(() =>
+    holdPersistentFindings("o/r", 6024, "abc123", gh)
+  );
+  assertEquals((error as Error).message.includes("commit_id"), true);
+  assertEquals(state, { labels: [], comments: [] });
 });
 
 Deno.test("a PR still making progress is not held", async () => {

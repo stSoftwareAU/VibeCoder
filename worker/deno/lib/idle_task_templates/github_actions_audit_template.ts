@@ -106,6 +106,11 @@
  *     `semgrep ci --config`, which exits fatally; the presence-only spec
  *     never notices. Each such file becomes a `severity:medium` issue via
  *     `semgrep_token_drift_scanner.ts`.
+ *   - **Native Node runtime pin pre-filer (Issue #6015).** An
+ *     `actions/setup-node` step that selects a floating alias, a vulnerable
+ *     release, an unsupported line or no version can install a Node with
+ *     known critical vulnerabilities. Each such step becomes a
+ *     `severity:high` issue via `node_runtime_pin_scanner.ts`.
  *   - **Observed gitleaks coverage (Issue #601, part of #566).** Presence
  *     is not execution: a committed workflow never runs when Actions are
  *     disabled, the workflow is disabled in the UI, its branch filter
@@ -162,6 +167,7 @@ import {
 } from "../idle_task_snapshot.ts";
 import { ensureLabelExists as defaultEnsureLabelExists } from "../label_operations.ts";
 import { repoCheckoutPath } from "../repo_checkout_path.ts";
+import { readConfinedTextFile } from "../configured_dependency_age.ts";
 import {
   renderCostCandidates,
   scanWorkflowCost,
@@ -232,6 +238,11 @@ import {
   type GitleaksDriftFinding,
   scanGitleaksDrift,
 } from "../gitleaks_drift_scanner.ts";
+import {
+  type NodeRuntimePinFinding,
+  nodeVersionFilePaths,
+  scanNodeRuntimePins,
+} from "../node_runtime_pin_scanner.ts";
 import {
   scanSemgrepTokenDrift,
   type SemgrepTokenDriftFinding,
@@ -397,6 +408,16 @@ export interface GitHubActionsAuditTemplateDeps {
    * lockfile filing this run. Tests inject a fixed result.
    */
   readActionsLockfileFn?: (workDir: string) => Promise<ActionsLockfileRead>;
+  /**
+   * Read a repo-relative file from the checkout for the Node runtime pin
+   * pre-filer's `node-version-file` resolution (Issue #6015). Resolves
+   * `null` when the file is missing, unreadable or escapes the checkout.
+   * Defaults to {@link readRepoTextFile}. Tests inject fixed contents.
+   */
+  readRepoTextFileFn?: (
+    repoPath: string,
+    relPath: string,
+  ) => Promise<string | null>;
   /**
    * Observed gitleaks coverage on recent PRs (Issue #601). Defaults to
    * `scanGitleaksPrCoverage`; tests inject a stub. Read-only — it lists
@@ -879,6 +900,34 @@ export async function runGitHubActionsAuditScan(
 // Template factory
 // ---------------------------------------------------------------------------
 
+/** Largest `node-version-file` the pre-filer will read (64 KiB). */
+const MAX_NODE_VERSION_FILE_BYTES = 64 * 1024;
+
+/**
+ * Read a repo-relative text file from a checkout (Issue #6015). A path that
+ * is absolute, climbs out with `..` or resolves (through a symlink) outside
+ * the checkout, and a missing, oversized or unreadable file, all resolve
+ * `null`; the confinement is `readConfinedTextFile`'s.
+ */
+export async function readRepoTextFile(
+  repoPath: string,
+  relPath: string,
+): Promise<string | null> {
+  if (relPath.startsWith("/") || relPath.split(/[\\/]/).includes("..")) {
+    return null;
+  }
+  try {
+    return await readConfinedTextFile(
+      repoPath,
+      relPath,
+      MAX_NODE_VERSION_FILE_BYTES,
+    );
+  } catch {
+    // Missing or refused: the caller files the "no readable version" finding.
+    return null;
+  }
+}
+
 /**
  * Build the github-actions-audit template using the supplied deps.
  * Default deps wire production behaviour; tests inject stubs.
@@ -906,6 +955,7 @@ export function createGitHubActionsAuditTemplate(
     ((workDir) => defaultReadWorkflowFiles(workDir));
   const readActionsLockfileFn = deps.readActionsLockfileFn ??
     ((workDir) => defaultReadActionsLockfile(workDir));
+  const readRepoTextFileFn = deps.readRepoTextFileFn ?? readRepoTextFile;
   const scanGitleaksPrCoverageFn = deps.scanGitleaksPrCoverageFn ??
     ((repo, files, gh, options) =>
       scanGitleaksPrCoverage(repo, {
@@ -1549,6 +1599,45 @@ export function createGitHubActionsAuditTemplate(
         const semgrepFindings: SemgrepTokenDriftFinding[] =
           scanSemgrepTokenDrift(files, { knownOpenFindingIds: seenIds });
         for (const finding of semgrepFindings) {
+          if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
+        // 5h2c. Native Node runtime pin pre-filer (Issue #6015). A floating
+        //      alias (`lts/*`), a release below its line's patched floor, an
+        //      unsupported line or no version at all can install a Node with
+        //      known critical vulnerabilities. Report each offending
+        //      `actions/setup-node` step; the fix rides a normal per-repo
+        //      worker PR (#3239).
+        //      A `node-version-file` is read from this checkout and judged by
+        //      its content, so a patched `.node-version` files nothing.
+        const versionFiles = new Map<string, string | null>();
+        for (const path of nodeVersionFilePaths(files)) {
+          versionFiles.set(path, await readRepoTextFileFn(repoPath, path));
+        }
+        const nodeRuntimeFindings: NodeRuntimePinFinding[] =
+          scanNodeRuntimePins(files, {
+            knownOpenFindingIds: seenIds,
+            versionFiles,
+          });
+        for (const finding of nodeRuntimeFindings) {
           if (seenIds.has(finding.findingId)) continue;
           const filed = await fileWorkflowFinding({
             repo: opts.repo,

@@ -548,6 +548,16 @@ const RUN_INTERRUPTED_RE =
   /\b(?:i'?ll|i will|let me|going to|about to)\s+(?:pick(?:ing)?\s+(?:this\s+)?up|continue|resume|carry on|finish|proceed|retry|re-?run|come back)\b|\b(?:still|currently)\s+(?:running|in progress|building|cloning|compiling|installing|waiting)\b|\bas soon as (?:it|the|this)\b[^\n]*\b(?:finish|finishes|complete|completes|done)\b|\bran out of time\b|\bnot (?:yet )?(?:finished|complete|done)\b(?![*_]*\s*:)|\bhaven'?t (?:finished|completed|started)\b|\bquality (?:gate|check)s? (?:is|are) still\b/i;
 
 /**
+ * A heading-only line that opens a "Not done" section — `## Not done`,
+ * `**Not done or still open**` — labels the work a finished answer left out,
+ * exactly as the `Not done:` label does (Issue #6037). The whole line must be
+ * the heading, so in-progress prose after it ("**Not done yet** — I'll
+ * continue …") is still tested.
+ */
+const NOT_DONE_HEADING_RE =
+  /^\s*(?:#{1,6}\s+not (?:yet )?(?:finished|complete|done)\b[^\n]*|([*_]{2})not (?:yet )?(?:finished|complete|done)\b[^*_\n]*\1:?)\s*$/i;
+
+/**
  * Check whether the tail of `output` shows the run was cut off before it could
  * finish (Issue #108). Tail-only, mirroring {@link detectUsageLimit}: an agent
  * may *describe* being interrupted earlier in a transcript it then recovered
@@ -558,7 +568,9 @@ export function detectRunInterrupted(
   tailLines: number = 15,
 ): boolean {
   if (!output.trim()) return false;
-  const tail = output.split("\n").slice(-tailLines).join("\n");
+  const tail = output.split("\n").slice(-tailLines)
+    .filter((line) => !NOT_DONE_HEADING_RE.test(line))
+    .join("\n");
   return RUN_INTERRUPTED_RE.test(tail);
 }
 
