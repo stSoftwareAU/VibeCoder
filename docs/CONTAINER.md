@@ -747,7 +747,7 @@ fourth input added to the hash cannot be added to the launcher alone.
 
 ```mermaid
 flowchart LR
-    I["container/Containerfile<br/>container/entrypoint.sh<br/>container/tools.json<br/>container/install-*.sh<br/>container/providers/*.sh<br/>container/toolchains/*.sh<br/>worker/deno/deno.lock"] --> H["container_image_hash.ts<br/>SHA-256"]
+    I["container/Containerfile<br/>container/entrypoint.sh<br/>container/tools.json<br/>container/install-*.sh<br/>container/providers/*.sh<br/>container/toolchains/*.sh<br/>container/deno-seed/*<br/>worker/deno/deno.lock"] --> H["container_image_hash.ts<br/>SHA-256"]
     C["container_tools<br/>(.config.json)"] --> H
     G["agent_providers<br/>(.config.json)"] --> H
     X["container_extension<br/>(.config.json)"] --> E["container_extension_digest.ts<br/>streaming SHA-256"]
@@ -773,6 +773,10 @@ under `container/` means adding it to `CONTAINER_IMAGE_INPUTS`;
 committed `container/` file is not enumerated. A missing enumerated input
 exits non-zero naming the path rather than hashing a shorter list and quietly
 producing a different tag.
+
+The seed's `deno.json`, `deno.lock` and `seed.ts` also contribute to this
+identity. Changing the offline MCP graph therefore changes the image tag,
+even when the Containerfile and worker lockfile stay the same.
 
 ### Superseded tags are pruned, every launch
 

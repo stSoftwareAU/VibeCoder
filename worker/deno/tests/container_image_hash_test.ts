@@ -596,7 +596,12 @@ Deno.test("container/ - the committed definition yields a reference", async () =
 Deno.test("container/ - every committed container file is enumerated", async () => {
   const enumerated = new Set(CONTAINER_IMAGE_INPUTS);
   for (
-    const dir of ["container", "container/providers", "container/toolchains"]
+    const dir of [
+      "container",
+      "container/providers",
+      "container/toolchains",
+      "container/deno-seed",
+    ]
   ) {
     for await (const entry of Deno.readDir(`${REPO_ROOT}/${dir}`)) {
       if (!entry.isFile) continue;
