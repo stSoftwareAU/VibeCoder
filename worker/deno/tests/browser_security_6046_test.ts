@@ -60,6 +60,7 @@ Deno.test("MCP refuses unsafe and unverified binaries with an accepted control",
       "Google Chrome for Testing 162.0.0.1",
       "",
       "x".repeat(100_000),
+      `Chromium ${"1".repeat(100_000)}!`,
     ]
   ) {
     assertThrows(
@@ -201,7 +202,7 @@ Deno.test("baked MCP launch refuses dependency downloads with a host control", (
       scriptDir: "/workspace",
       browserEnvironment: {
         baked,
-        browsersPath: baked ? "/opt/playwright-browsers" : undefined,
+        browsersPath: "/opt/playwright-browsers",
         profileDir: "/tmp/browser-offline-profile",
       },
     })).mcpServers.playwright;
