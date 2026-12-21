@@ -709,7 +709,9 @@ export DISABLE_AUTOUPDATER=1
 # the rest of the environment and before the driver, so the worker, the
 # coding agent and every cargo they start inherit it. A command the worker
 # drops to the `agent` account gets it through sudo in argv (`sudoCarriedEnv`,
-# Issue #5626), because sudo's env_reset would strip it. A value already in
+# Issue #5626), because sudo's env_reset would strip it. A command the agent
+# itself types as `sudo -u agent` keeps it through the image's env_keep grant
+# (Issue #6069), which an argv wrapper cannot cover. A value already in
 # the environment is replaced: the cap belongs to the guest.
 export CARGO_BUILD_JOBS=2
 
