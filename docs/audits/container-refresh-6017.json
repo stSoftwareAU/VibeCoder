@@ -1648,7 +1648,28 @@
     "published": false,
     "rolledOut": false,
     "diskBeforeBuildAttempt": "501 GiB available on the workspace filesystem",
-    "probe": "docker --host=unix:///var/run/docker.sock info: docker: command not found; stat: both /var/run/docker.sock and /run/codex-docker/docker.sock do not exist"
+    "probe": "docker --host=unix:///var/run/docker.sock info: docker: command not found; stat: both /var/run/docker.sock and /run/codex-docker/docker.sock do not exist",
+    "ciPrepared": {
+      "workflow": ".github/workflows/container-build.yml",
+      "job": "provider-variants",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "providerSets": [
+        "manifest default (existing jobs)",
+        "all registered providers together (new jobs)"
+      ],
+      "freshBuildFlags": [
+        "--pull",
+        "--no-cache"
+      ],
+      "evidence": [
+        "provider-versions-<arch>.txt",
+        "image-id-<arch>.txt"
+      ],
+      "result": "not executed in this environment; IDs are local image configuration IDs, not published registry digests"
+    }
   },
   "revalidatedAt": "2026-12-21T03:42:37.283469+00:00",
   "comparisonBase": "684ce0443fd4344344282814a1e1a7e96851926b",
@@ -1659,5 +1680,12 @@
     "shellcheck": "Manifest version and AMD64 archive checksum; shared scanner recognised by publication gate",
     "gitleaks": "Manifest version and AMD64 archive checksum; full-range and merged-result scans; prompt example matches template",
     "rust": "Manifest version as default; existing owner-controlled matrices are not overwritten"
+  },
+  "validation": {
+    "coreAndParity": "730 tests passed before adding provider-variant CI; later focused provider-variant checks passed (4 tests)",
+    "providerAndCredentialSuites": "200 parallel + 36 serial tests passed",
+    "actionlint": "passed on the 7 changed workflows",
+    "supplyChain": "no findings: 16 workflows, 81 Action uses, 59 scripts, 99 Deno invocations; inventory regenerated",
+    "fullQuality": "not yet run"
   }
 }

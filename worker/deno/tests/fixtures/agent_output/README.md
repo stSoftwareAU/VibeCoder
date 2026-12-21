@@ -39,7 +39,7 @@ Totals across both requests are 24 input tokens (8 cached) and 6 output tokens.
 The separate code-mode host's `--help` also exited 0; this does not establish
 its complete gRPC protocol or a container build.
 
-## Recorded — Claude Code 2.1.261 (the `container/tools.json` pin)
+## Recorded — Claude Code 2.1.261 (historical capture)
 
 Captured with the installed CLI, which reports `2.1.261 (Claude Code)`:
 

@@ -174,6 +174,14 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
  */
 export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
+    "tests/graft_smoke_6017_test.ts",
+    "runs the build-time Graft verifier against a local CLI fixture; keeps version, graph, retrieval and failure propagation checks in the gate (Issue #6017)",
+  ],
+  [
+    "tests/npm_install_6017_test.ts",
+    "runs the shared npm installer with a private prefix, real npm and an offline package fixture; keeps checksum and effective-version failures in the gate (Issue #6017)",
+  ],
+  [
     "tests/launcher_harness_reclaim_stub_test.ts",
     "runs the real run.sh through the shared harness to prove host cache " +
     "reclaim is intercepted before it can delete host caches; 2.87s for " +

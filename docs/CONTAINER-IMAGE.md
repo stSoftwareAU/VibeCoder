@@ -158,7 +158,8 @@ addons the 0.25.0 layer rebuilt. The image verifies the npm tarball before
 needed. The top-level checksum covers the tarball, while its transitive
 packages still resolve from npm at build time.
 
-The layer checks `graft --version` against `GRAFT_VERSION`, then builds a
+The layer runs `container/verify-graft.sh`, which checks `graft --version`
+against `GRAFT_VERSION`, then builds a
 synthetic TypeScript graph and requires `graft ask --source greeting` to return
 the source definition. This exercises grammar loading and retrieval on each
 built architecture. The normal start-up self-check also checks the version.

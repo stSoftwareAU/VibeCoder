@@ -1,0 +1,12 @@
+{
+  "issue": 6017,
+  "chunk": "top-up-6017",
+  "title": "top-up: shared ShellCheck workflow scan",
+  "ledger": "docs/audits/container-refresh-6017.md",
+  "definition": "shellcheck_template.ts emits a fixed scan script and compares complete caller-bounded workflow bodies; no IO or execution in this module. The emitted Bash quotes file names, uses an owned temporary listing and propagates scan failures. Reviewed for the ledger threat shapes in this refresh.",
+  "status": "swept",
+  "sweptAt": "e94c86eb5b8f096b39c717b97c67ac6b09da79f4",
+  "paths": [
+    "worker/deno/lib/shellcheck_template.ts"
+  ]
+}

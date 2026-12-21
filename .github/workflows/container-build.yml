@@ -743,3 +743,73 @@ jobs:
             echo "FAILED: arm64 gemini reports '${gemini_reported}', expected a version containing ${gemini_pin}" >&2
             exit 1
           fi
+
+  # Exercise coexistence of every optional provider on both native platforms.
+  provider-variants:
+    needs: changes
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      IMAGE_CHANGED: "${{ needs.changes.outputs.image }}"
+      ARCH: "${{ matrix.arch }}"
+    steps:
+      - name: Checkout code
+        if: env.IMAGE_CHANGED == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Deno
+        if: env.IMAGE_CHANGED == 'true'
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version-file: .deno-version
+      - name: Build and verify every provider together
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          definition="$RUNNER_TEMP/provider-variants.Containerfile"
+          deno run --frozen --lock=worker/deno/deno.lock \
+            --allow-read --allow-write --allow-env \
+            worker/deno/mod.ts strip-containerfile --out "$definition"
+          providers="$(jq -er '.providers | map(.id) | join(",")' container/tools.json)"
+          image="vibe-coder:all-providers-${ARCH}"
+          docker build --pull --no-cache -f "$definition" \
+            --build-arg "AGENT_PROVIDERS=${providers}" \
+            --iidfile "$RUNNER_TEMP/image-id-${ARCH}.txt" --tag "$image" container/
+          report="$RUNNER_TEMP/provider-versions-${ARCH}.txt"
+          printf 'architecture=%s\nimage_config_id=%s\n' "$ARCH" \
+            "$(cat "$RUNNER_TEMP/image-id-${ARCH}.txt")" > "$report"
+          stamped="$(docker run --rm --network none --entrypoint bash "$image" \
+            -c 'printf "%s" "${VIBE_IMAGE_AGENT_PROVIDERS}"' < /dev/null)"
+          test "$stamped" = "$providers"
+          inventory="$(jq -er '.providers[] | "\(.id) \(.binary) \(.version)"' container/tools.json)"
+          while read -r id binary version; do
+            reported="$(docker run --rm --network none --entrypoint "$binary" "$image" --version < /dev/null)"
+            printf '%s: %s\n' "$id" "$reported" >> "$report"
+            if [[ "$reported" != *"$version"* ]]; then
+              echo "FAILED: $binary reports $reported, expected $version" >&2
+              exit 1
+            fi
+          done <<< "$inventory"
+          docker run --rm --network none --entrypoint codex-code-mode-host "$image" --help < /dev/null > /dev/null
+          cat "$report"
+      - name: Upload provider build evidence
+        if: env.IMAGE_CHANGED == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: provider-variants-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/provider-versions-${{ matrix.arch }}.txt
+            ${{ runner.temp }}/image-id-${{ matrix.arch }}.txt
+          if-no-files-found: error
+          retention-days: 14

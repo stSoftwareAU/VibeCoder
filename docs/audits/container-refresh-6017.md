@@ -129,7 +129,7 @@ CI execution claim.
 | Node | 24.24.0 | Local `.node-version`; generated patched fleet pin | Existing #6015/#6016 assertions and advisory floor preserved |
 | Deno | bin-2.9.9, digest unchanged | Local `.deno-version`; generated exact manifest version | Floating generated `v2.x` retired; positive and negative drift checks |
 | npm | 12.2.3, noarch SHA-256 | Local shared installer; generated manifest version and checksum | `ci_npm_parity_6017_test.ts`, real installer tests |
-| ShellCheck | 0.12.0, both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Real generated scan tests; publication gate recognises its shared scan body |
+| ShellCheck | 0.12.0, both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Generated scan tests used host 0.11.0; 0.12.0 download was forbidden; publication gate recognises the shared body |
 | actionlint | 1.7.12 | Same local AMD64 archive | Existing CI/container parity checks |
 | PowerShell | 7.7.1 | Linux test jobs use the shared fragment | Existing pwsh drift tests; no silent runner-provided version or new OS matrix |
 | markdownlint-cli2 | 0.25.0 | Local exact npm install; generated manifest pin | Existing parity test and manifest-derived template |
@@ -200,7 +200,13 @@ The workspace had 501 GiB available before the build probe. Docker is absent
 (`docker: command not found`), as are `/var/run/docker.sock` and
 `/run/codex-docker/docker.sock`; Podman is absent too. No image build was started,
 so there are no fresh AMD64/ARM64 provider-variant image digests or image version
-inventories. Cached-layer behaviour and container isolation have unit/regression
+inventories. New native `provider-variants` CI jobs build the complete provider
+set with `--pull --no-cache`, verify the stamp, every provider version and the
+Codex host executable without a network, and upload version reports plus local
+image configuration IDs. The existing jobs retain default-image and isolation
+checks. This covers the default set and four-provider coexistence, rather than
+claiming a separate build for every possible non-empty subset. These CI jobs
+have not run in this environment. Cached-layer behaviour and container isolation have unit/regression
 coverage; they have not been observed in a fresh image here.
 
 Implementation, publication and fleet rollout remain separate: nothing was
@@ -211,3 +217,14 @@ fleet rollout require the normal release process after green checks.
 Skipped/unverified: blocked native/image/package metadata; fresh image builds,
 CI effective versions, standalone Codex host gRPC, live provider accounts,
 publication and fleet rollout. No unknown above is recorded as passed.
+
+## New-module security review
+
+`worker/deno/lib/shellcheck_template.ts` was read for the sweep ledger's threat
+shapes. It emits a fixed script and compares complete workflow bodies; the
+module performs no IO, spawns no process and reads no environment. The caller
+bounds workflow input before comparison; normalisation is linear string work.
+The emitted Bash quotes file names, removes its own temporary listing on exit
+and propagates `find`, read and ShellCheck failures. It downloads nothing and
+adds no credential scope. Modified scan bodies use the publication gate's
+existing delegation path. No new finding was identified in this module.
