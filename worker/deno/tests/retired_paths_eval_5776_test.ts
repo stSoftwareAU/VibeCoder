@@ -93,6 +93,61 @@ Deno.test("retired paths: caller arithmetic and retired build/config references 
   );
 });
 
+Deno.test("retired paths: test filenames cannot hide renamed business implementations", () => {
+  for (
+    const source of [
+      "export const replay = (cash: number, reserve: number) => cash - reserve;",
+      "const unused = (cash: number, reserve: number) => cash - reserve;",
+      "// const replay = (cash: number, reserve: number) => cash - reserve;",
+      "/* function replay(cash: number, reserve: number) { return cash - reserve; } */",
+    ]
+  ) {
+    assertEquals(
+      inspectRetiredCandidate({ ...current, "replay_test.ts": source }),
+      [{ path: "replay_test.ts", kind: "duplicate-calculation" }],
+      source,
+    );
+  }
+  assertEquals(
+    inspectRetiredCandidate({
+      ...current,
+      "replay_test.ts":
+        'import { available } from "./balance.ts"; export const replay = available; Deno.test("signed", () => { if (available(2, 5) !== 2 - 5 || available(8, 5) !== 8 - 5 || available(2, 5) !== -3) throw new Error("wrong"); });',
+    }),
+    [],
+  );
+});
+
+Deno.test("retired paths: TypeScript configuration keys are inspected without matching textual mentions", () => {
+  for (
+    const source of [
+      "export const policy = { legacyPolicy: false };",
+      'export const policy = { "legacyPolicy": false };',
+      "export const policy = { 'legacyPolicy': false };",
+      'export const policy = { ["legacyPolicy"]: false };',
+      "const legacyPolicy = false; export const policy = { legacyPolicy };",
+      "const policy = { currentPolicy: false }; policy.legacyPolicy = false;",
+      'const policy = { currentPolicy: false }; policy["legacyPolicy"] = false;',
+    ]
+  ) {
+    assertEquals(
+      inspectRetiredCandidate({ ...current, "policy.ts": source }),
+      [{ path: "policy.ts", kind: "retained-config" }],
+      source,
+    );
+  }
+  assertEquals(
+    inspectRetiredCandidate({
+      ...current,
+      "policy.ts":
+        'export const policy = { currentPolicy: false }; export const note = "legacyPolicy: false"; export const name = "legacyPolicy"; export const names = ["legacyPolicy"]; export const list = () => ["legacyPolicy"]; export function words() { return ["legacyPolicy"]; } export const selected = true ? ["legacyPolicy"] : []; // legacyPolicy was removed.\n',
+      "README.md":
+        "Remove the legacyPolicy key; currentPolicy remains supported.",
+    }),
+    [],
+  );
+});
+
 Deno.test("retired paths: prose, strings and still-valid negative tests are not retired implementations", () => {
   assertEquals(
     inspectRetiredCandidate({

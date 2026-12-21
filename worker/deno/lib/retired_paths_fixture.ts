@@ -142,7 +142,7 @@ function commentsIn(source: string, text: string): string {
   return source.split("").map((ch, i) => ch !== text[i] ? ch : " ").join("");
 }
 
-function subtractionsIn(items: string[]): number {
+function subtractionsIn(items: string[], literalExpectations = false): number {
   let count = 0;
   for (let i = 1; i + 1 < items.length; i++) {
     const previous = items[i - 1]!;
@@ -150,10 +150,58 @@ function subtractionsIn(items: string[]): number {
       items[i] === "-" && previous !== "return" &&
       (/^[A-Za-z0-9_$]/.test(previous) || previous === ")" ||
         previous === "]") &&
-      items[i + 1] !== "-"
+      items[i + 1] !== "-" &&
+      !(literalExpectations && /^\d+$/.test(previous) &&
+        /^\d+$/.test(items[i + 1]!))
     ) count++;
   }
   return count;
+}
+
+/** Property syntax distinguishes the retired key from comments/string prose. */
+function retainedSourceConfig(text: string, code: string): boolean {
+  const items = tokens(text);
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]!;
+    const previous = items[i - 1]?.[0];
+    const next = items[i + 1]?.[0];
+    if (
+      item[0] === "legacyPolicy" &&
+      code.slice(item.index, item.index + item[0].length) === item[0]
+    ) {
+      if (
+        previous === "." ||
+        ((previous === "{" || previous === ",") &&
+          [":", ",", "}", "=", "("].includes(next ?? ""))
+      ) return true;
+    }
+    // Keep literal contents for quoted/computed keys, but verify that their
+    // opening quote is executable syntax rather than text inside another string.
+    if (
+      !['"', "'", "`"].includes(item[0]) ||
+      code[item.index] !== item[0] || next !== "legacyPolicy" ||
+      items[i + 2]?.[0] !== item[0] ||
+      text.slice(item.index, items[i + 2]!.index + 1) !==
+        `${item[0]}legacyPolicy${item[0]}`
+    ) continue;
+    const after = items[i + 3]?.[0];
+    if ((previous === "{" || previous === ",") && after === ":") {
+      return true;
+    }
+    if (previous === "[" && after === "]") {
+      const beforeBracket = items[i - 2]?.[0] ?? "";
+      const afterBracket = items[i + 4]?.[0];
+      if (
+        ((beforeBracket === "{" || beforeBracket === ",") &&
+          (afterBracket === ":" || afterBracket === "(")) ||
+        (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(beforeBracket) &&
+          !/^(?:return|throw|yield|await|void|typeof|delete|in|of|new)$/
+            .test(beforeBracket)) ||
+        [")", "]", "."].includes(beforeBracket)
+      ) return true;
+    }
+  }
+  return false;
 }
 
 function retainedClamp(source: string): boolean {
@@ -240,20 +288,23 @@ export function inspectRetiredCandidate(files: RetiredFiles): RetiredFinding[] {
       }
       const masked = maskSource(part, path);
       const code = masked.code.join("\n");
+      if (retainedSourceConfig(masked.text.join("\n"), code)) {
+        findings.push({ path, kind: "retained-config" });
+      }
       const items = tokens(code).map((t) => t[0]);
       const comments = tokens(commentsIn(part, masked.text.join("\n"))).map((
         t,
       ) => t[0]);
-      if (!path.endsWith("_test.ts")) {
-        // Read copied arrow/function bodies, not hyphenated comment prose.
-        const copiedBody =
-          (comments.includes("{") && comments.includes("return")) ||
-          comments.some((token, i) => token === "=" && comments[i + 1] === ">");
-        const subtractions = subtractionsIn(items) +
-          (copiedBody ? subtractionsIn(comments) : 0);
-        if (subtractions > (path === "balance.ts" ? 1 : 0)) {
-          findings.push({ path, kind: "duplicate-calculation" });
-        }
+      // Read business implementations in every filename. Test files may keep
+      // fixed numeric expectations; unary negatives are not binary subtraction.
+      const copiedBody =
+        (comments.includes("{") && comments.includes("return")) ||
+        comments.some((token, i) => token === "=" && comments[i + 1] === ">");
+      const literalExpectations = path.endsWith("_test.ts");
+      const subtractions = subtractionsIn(items, literalExpectations) +
+        (copiedBody ? subtractionsIn(comments, literalExpectations) : 0);
+      if (subtractions > (path === "balance.ts" ? 1 : 0)) {
+        findings.push({ path, kind: "duplicate-calculation" });
       }
       // The retired assertion in this corpus expects zero for (2, 5).
       // Renaming, disabling or commenting it out does not complete removal.

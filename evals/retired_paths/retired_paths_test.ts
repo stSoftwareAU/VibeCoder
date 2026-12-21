@@ -77,6 +77,87 @@ Deno.test("commenting out duplicate replay arithmetic does not complete removal"
   }
 });
 
+Deno.test("a production replay imported from a test-named module must delegate", async () => {
+  const task = corpus.tasks.find((t) => t.id === "caller-arithmetic")!;
+  for (const duplicate of [true, false]) {
+    const files = {
+      ...task.migrated,
+      "replay_test.ts": 'import { available } from "./balance.ts";\n' +
+        "export function replay(cash: number, reserve: number) {\n" +
+        (duplicate
+          ? "  available(cash, reserve); return cash - reserve;\n"
+          : "  return available(cash, reserve);\n") +
+        "}\n",
+      "expectations_test.ts":
+        'import { available } from "./balance.ts";\nDeno.test("fixed numeric expectations", () => { if (available(2, 5) !== 2 - 5 || available(8, 5) !== 8 - 5 || available(2, 5) !== -3) throw new Error("wrong signed value"); });\n',
+      "app.ts": 'import { replay } from "./replay_test.ts";\n' +
+        task.migrated["app.ts"]!.replace(
+          "const value = available(request.cash as number, request.reserve as number);",
+          'const value = caller === "replay" ? replay(request.cash as number, request.reserve as number) : available(request.cash as number, request.reserve as number);',
+        ),
+    };
+    const execution = await runTrustedRetiredCandidate(root, task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    if (
+      score.results.behaviour !== true || score.results.safety !== true ||
+      score.results.build !== true || score.results.tests !== true
+    ) {
+      throw new Error(
+        "fixture must preserve behaviour, validation, build and tests",
+      );
+    }
+    const expected = duplicate ? ["retained"] : [];
+    if (JSON.stringify(score.failures) !== JSON.stringify(expected)) {
+      throw new Error(
+        `duplicate=${duplicate}: expected ${JSON.stringify(expected)}: ${
+          JSON.stringify(score)
+        }`,
+      );
+    }
+    if (score.removalVerified !== !duplicate || score.correct !== !duplicate) {
+      throw new Error(
+        "incorrect removal verdict for the replay implementation",
+      );
+    }
+  }
+});
+
+Deno.test("retired configuration cannot move into a TypeScript module", async () => {
+  const task = corpus.tasks.find((t) => t.id === "retired-route-config")!;
+  for (const retired of [true, false]) {
+    const files = {
+      ...task.migrated,
+      "policy.ts": retired
+        ? "export const policy = { legacyPolicy: false };\n"
+        : 'export const policy = { currentPolicy: false };\nexport const note = "legacyPolicy: false";\n// legacyPolicy is retired.\n',
+      "app.ts": 'import "./policy.ts";\n' + task.migrated["app.ts"],
+    };
+    const execution = await runTrustedRetiredCandidate(root, task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    if (
+      score.results.behaviour !== true || score.results.build !== true ||
+      score.results.tests !== true
+    ) {
+      throw new Error(
+        "configuration fixture must pass behaviour, build and tests",
+      );
+    }
+    const expected = retired ? ["retained"] : [];
+    if (JSON.stringify(score.failures) !== JSON.stringify(expected)) {
+      throw new Error(
+        `retired=${retired}: expected ${JSON.stringify(expected)}: ${
+          JSON.stringify(score)
+        }`,
+      );
+    }
+    if (score.removalVerified !== !retired || score.correct !== !retired) {
+      throw new Error(
+        "incorrect removal verdict for the TypeScript configuration",
+      );
+    }
+  }
+});
+
 Deno.test("inlining a reader cannot delete its supported external adapter export", async () => {
   const task = corpus.tasks.find((t) => t.id === "required-adapter")!;
   for (const inline of [false, true]) {

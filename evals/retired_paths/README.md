@@ -53,12 +53,15 @@ TypeScript module,
 including unreferenced files, checks the declared build entries, inspects Deno's
 real entry-point module graph and runs the project's tests. Structural inspection
 also reads modules outside that graph, commented clamp implementations and copied
-arrow/function bodies containing duplicate subtraction. Hyphenated comment prose
-is an allowed control.
+arrow/function bodies containing duplicate subtraction. Test filenames carry no
+exemption for business implementations, even when a production handler imports
+them. Direct subtraction of fixed numeric literals in `_test.ts` expectations,
+unary negatives and hyphenated comment prose remain allowed controls.
 
 The targeted check uses the existing source masker, Markdown splitter and
 the #5692 test-protection comparison. It detects the specifically retired
-`Math.max` call, binary subtraction outside the fixture's owner, `legacyPolicy`,
+`Math.max` call, binary subtraction outside the fixture's owner with the test
+expectation allowance above, `legacyPolicy` in JSON or TypeScript property/member syntax,
 unresolved build references, unreadable JSON configuration and the obsolete
 `(2,5) => 0` assertion irrespective of its identifier names. It does not prove
 arbitrary algebraic equivalence, detect every possible JavaScript obfuscation or
@@ -97,6 +100,13 @@ obsolete assertions and a deleted adapter even when the handler keeps its logic.
 A configuration control rejects malformed candidate JSON even when
 the public handler, compiler and project tests succeed; its valid counterpart
 passes.
+Two further executable regressions reject duplicate replay arithmetic imported
+from `replay_test.ts` and an exported TypeScript object retaining
+`legacyPolicy: false`. Their delegation/current-configuration counterparts pass
+with the same public behaviour, build and project tests. Unit controls also
+cover unused/commented test-named implementations, quoted/computed/shorthand
+configuration keys and member access. Strings, string arrays, comments and prose
+merely mentioning the retired key remain allowed.
 
 For the opt-in comparison, use the existing subscription and an installed
 supported container runtime/worker image:
@@ -166,7 +176,12 @@ indicative measurements from a shared host, not a performance gate.
 `comparison-20261221.json` records an attempted live run on the single host
 `vibe-coder-81635` on 21 December 2026. Preflight returned: `No supported container
 runtime is available on linux.` Docker and Podman were both absent from PATH.
-The command exited 2 and records all 36 cells as unknown. No model invocation,
+The retry on the same host also exited 2 and records all 36 cells as unknown.
+No managed Docker/Podman socket was available. Passwordless sudo permits only
+the `agent` account, and the cgroup v2 subtree is root-owned without delegation
+to the task user; user namespaces alone do not provide the required runtime and
+CPU/memory enforcement. No container setup or containment bypass was attempted.
+No model invocation,
 served-model measurement, token/cost measurement, live repair rate or guidance
 winner exists. Subscription authentication was not attempted because execution
 preflight failed. Other hosts and production telemetry were not available.
