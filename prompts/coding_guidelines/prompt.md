@@ -148,6 +148,16 @@ progress survives.
 
 ## General Coding Principles
 
+- **Finish replacements.** Across every repository, a migration is complete
+  only when the old implementation is no longer present. Check the current
+  approved requirement before copying nearby code. Move affected callers to
+  one implementation. Delete retired paths, including disabled, commented-out
+  or renamed copies, flags, obsolete tests, settings and misleading examples.
+  Git preserves history. Keep required safety tests and only compatibility
+  that a current contract requires. Test the replacement through its callers,
+  including failure paths. Track any unfinished cross-repository removal
+  explicitly and leave unrelated clean-up outside the change.
+
 - **KISS** — Favour simplicity. When choosing between two approaches, prefer the
   one with fewer moving parts and less indirection, even if it requires a few
   more lines of code. Before picking a rung, read the code the change touches —

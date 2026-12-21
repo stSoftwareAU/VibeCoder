@@ -334,6 +334,13 @@ site rather than a new abstraction — small, peripheral, and low-risk:
 
 ## Phase 3 — Triage
 
+For candidates already in scope, check the current approved requirement.
+When it explicitly supersedes an implementation, recommend deleting the
+retired path and its obsolete tests and examples. Git preserves history.
+Avoid extracting a shared helper that preserves a superseded copy.
+Cite the requirement and affected callers. Preserve current safety coverage.
+Use existing finding limits and deduplication. Age alone proves nothing.
+
 Apply these rules in order to every candidate from Phase 2:
 
 1. **Drop unbacked candidates.** No file/line citation for every site, or you
