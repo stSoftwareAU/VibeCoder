@@ -244,6 +244,7 @@ export interface RunWorkerDeps {
     quotaResetEpochMs?: number;
     /** The spent pool credential the run ended to relaunch past (Issue #5973). */
     spentCredential?: { label: string; resetEpochMs: number };
+    providerRelaunch?: string;
     /** The root filesystem stopped being writable (Issue #3179). */
     rootFilesystemFault?: RootFilesystemFault;
   }>;
@@ -570,6 +571,7 @@ export function createDefaultRunWorkerDeps(
           quotaPaused?: boolean;
           quotaResetEpochMs?: number;
           spentCredential?: { label: string; resetEpochMs: number };
+    providerRelaunch?: string;
           rootFilesystemFault?: RootFilesystemFault;
         }
         | undefined;
@@ -578,6 +580,7 @@ export function createDefaultRunWorkerDeps(
         message: result.message,
         quotaPaused: data?.quotaPaused === true,
         quotaResetEpochMs: data?.quotaResetEpochMs,
+        ...(data?.providerRelaunch ? { providerRelaunch: data.providerRelaunch } : {}),
         ...(data?.spentCredential
           ? { spentCredential: data.spentCredential }
           : {}),
@@ -983,6 +986,7 @@ ${credentialFailure}`);
         reason: loop.message,
         // Issue #5973: a run that ended so the host selects another pool
         // token names the one it found spent, and when that one reopens.
+        ...(loop.providerRelaunch ? { providerRelaunch: loop.providerRelaunch } : {}),
         ...(loop.spentCredential
           ? { spentCredential: loop.spentCredential }
           : {}),

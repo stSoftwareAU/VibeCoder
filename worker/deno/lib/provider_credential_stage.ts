@@ -77,6 +77,40 @@ async function makePrivateDir(path: string): Promise<void> {
   if (Deno.build.os !== "windows") await Deno.chmod(path, 0o700);
 }
 
+interface StagedSubscription {
+  provider: string;
+  source: string;
+  staged: string;
+  runtime: string;
+}
+
+/** Save refreshed selected login material, then remove only this launch. */
+export async function finaliseStagedProviderCredentials(
+  stageRoot: string,
+  containerName: string,
+): Promise<void> {
+  const dir = providerCredentialStageDir(stageRoot, containerName);
+  const manifest = await readCredentialInput(`${dir}/.subscriptions.json`);
+  if (manifest !== null) {
+    const subscriptions = JSON.parse(manifest) as StagedSubscription[];
+    for (const subscription of subscriptions) {
+      const refreshed = await readCredentialInput(`${dir}/${subscription.runtime}`);
+      if (refreshed === null) continue; // The CLI never initialised this login.
+      const original = await readCredentialInput(`${dir}/${subscription.staged}`);
+      const current = await readCredentialInput(subscription.source);
+      if (original === null || current === null) throw new Error("Cannot preserve refreshed provider login: selected source vanished; launch state retained");
+      const project = (text: string) => provisionSubscriptionLogin(subscription.provider, text);
+      // A concurrent launch or operator update owns a changed source.
+      if (project(current) !== original) {
+        throw new Error("Cannot preserve refreshed provider login: selected source changed concurrently; launch state retained");
+      }
+      const safe = project(refreshed);
+      if (safe !== original) await writePrivateFile(subscription.source, safe);
+    }
+  }
+  await removeStagedProviderCredentials(stageRoot, containerName);
+}
+
 async function writePrivateFile(to: string, text: string): Promise<void> {
   await Deno.writeTextFile(to, text);
   if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
@@ -162,8 +196,22 @@ export function provisionSubscriptionLogin(providerId: string, text: string): st
       throw new Error(`Refusing to launch: ${providerId} subscription field ${field} has an invalid type (Issue #5973).`);
     }
   }
+  if (providerId === "codex") {
+    const tokens = projected.tokens as Record<string, unknown> | undefined;
+    if (!tokens || typeof tokens.access_token !== "string" || !tokens.access_token ||
+      typeof tokens.refresh_token !== "string" || !tokens.refresh_token ||
+      (typeof projected.OPENAI_API_KEY === "string" && projected.OPENAI_API_KEY.trim())) {
+      throw new Error("Refusing to launch: codex login must hold one ChatGPT account without an API key (Issue #5973).");
+    }
+  } else if (providerId === "gemini") {
+    if (typeof projected.refresh_token !== "string" || !projected.refresh_token) {
+      throw new Error("Refusing to launch: gemini login must hold one Google account refresh token (Issue #5973).");
+    }
+  } else throw new Error("Refusing to launch: unsupported subscription login provider (Issue #5973).");
   // Preserve recognised seeds byte for byte, including the CLI's formatting.
-  return JSON.stringify(projected) === JSON.stringify(record) ? text : JSON.stringify(projected);
+  const sameFields = Object.keys(projected).length === Object.keys(record).length &&
+    (providerId !== "codex" || Object.keys(projected.tokens as object).length === Object.keys(record.tokens as object).length);
+  return sameFields ? text : JSON.stringify(projected);
 }
 
 /** Validate bounded host token inputs before selection or probing. */
@@ -239,6 +287,10 @@ export async function stageSelectedProviderCredentials(options: {
   containerName: string;
   providers: readonly AgentProviderDescriptor[];
   selectToken: ProviderTokenSelector;
+  /** Per-launch in-container homes; provisioned login pointers are rebuilt. */
+  stateHomes?: Readonly<Record<string, string>>;
+  /** Trusted host login homes, including migrated reviewer subscription state. */
+  subscriptionHomes?: Readonly<Record<string, string>>;
   /**
    * The non-secret pool state (labels and budget figures, never a value) to
    * write beside the selected token, so in-container code that judges the
@@ -258,6 +310,7 @@ export async function stageSelectedProviderCredentials(options: {
     options.containerName,
   );
   const staged: Record<string, string> = {};
+  const subscriptions: StagedSubscription[] = [];
 
   await removeStagedProviderCredentials(
     options.stageRoot,
@@ -283,23 +336,15 @@ export async function stageSelectedProviderCredentials(options: {
               } (Issue #5973)`,
           );
         }
+        if (!tokens.some(token => token.path === selected.path)) {
+          throw new Error("Refusing to launch: selected credential is outside the configured pool (Issue #5973).");
+        }
         selectedPath = selected.path;
         selectedLabel = selected.label;
       }
 
       const stagedSub = `${containerDir}/${subdir}`;
       await makePrivateDir(stagedSub);
-      if (selectedPath !== null) {
-        const base = selectedPath.split(/[\\/]/).pop()!;
-        // Staged from the bytes the bounded no-follow reader returns, never a
-        // second dereferencing copy of the path.
-        const bytes = await readRequiredTokenInput(provider.id, selectedPath);
-        const entries = parseProviderCredentialEntries(bytes, provider.credentials.envVars);
-        await writePrivateFile(`${stagedSub}/${base}`, entries.map(entry => `${entry.name}=${entry.value}\n`).join(""));
-      }
-
-      // A provider-specific allowlist replaces content guesses: JSON and bare
-      // keys in backups are credentials too, regardless of their spelling.
       const selectedEntries = selectedPath === null ? [] :
         parseProviderCredentialEntries(
           await readRequiredTokenInput(provider.id, selectedPath),
@@ -310,15 +355,38 @@ export async function stageSelectedProviderCredentials(options: {
       if (new Set(secrets.map(entry => entry.value)).size > 1) {
         throw new Error(`Refusing to launch: ${provider.id} selected file holds multiple credentials (Issue #5973).`);
       }
+      const launchEntries = selectedEntries.filter(entry => !options.stateHomes || !pointers.has(entry.name));
+      // A provider-specific allowlist excludes JSON and bare-key backups.
       if (secrets.length === 0) {
         const loginFile = provider.id === "codex" ? "auth.json" :
           provider.id === "gemini" ? "oauth_creds.json" : null;
         if (loginFile !== null) {
-          const login = await readCredentialInput(`${sourceDir}/${loginFile}`);
+          const pointerName = provider.id === "codex" ? "CODEX_HOME" : "GEMINI_CLI_HOME";
+          const pointer = options.subscriptionHomes?.[provider.id] ?? selectedEntries.find(entry => entry.name === pointerName)?.value;
+          const livePath = pointer ? `${pointer}/${provider.id === "gemini" ? ".gemini/" : ""}${loginFile}` : null;
+          let source = `${sourceDir}/${loginFile}`;
+          let login = livePath ? await readCredentialInput(livePath) : null;
+          if (login !== null) source = livePath!;
+          else login = await readCredentialInput(source);
           if (login !== null) {
-            await writePrivateFile(`${stagedSub}/${loginFile}`, provisionSubscriptionLogin(provider.id, login));
+            const provisioned = provisionSubscriptionLogin(provider.id, login);
+            await writePrivateFile(`${stagedSub}/${loginFile}`, provisioned);
+            const home = options.stateHomes?.[provider.id];
+            if (home) {
+              launchEntries.push({ name: pointerName, value: home });
+              subscriptions.push({
+                provider: provider.id,
+                source,
+                staged: `${subdir}/${loginFile}`,
+                runtime: `state/${provider.id}/${provider.id === "gemini" ? ".gemini/" : ""}${loginFile}`,
+              });
+            }
           }
         }
+      }
+      if (selectedPath !== null || launchEntries.length > 0) {
+        const base = selectedPath?.split(/[\\/]/).pop() ?? provider.credentials.file;
+        await writePrivateFile(`${stagedSub}/${base}`, launchEntries.map(entry => `${entry.name}=${entry.value}\n`).join(""));
       }
 
       // Written last, so a host file of the same name is never what lands.
@@ -346,6 +414,9 @@ export async function stageSelectedProviderCredentials(options: {
       options.containerName,
     );
     throw error;
+  }
+  if (subscriptions.length > 0) {
+    await writePrivateFile(`${containerDir}/.subscriptions.json`, JSON.stringify(subscriptions));
   }
   return staged;
 }

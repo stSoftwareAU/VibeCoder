@@ -36,6 +36,7 @@ import {
   readLaunchPhaseMarker,
   recordContainerRestartOutcome,
 } from "../lib/container_restart_backoff.ts";
+import { recordHostProviderOutage } from "../lib/provider_launch_selection.ts";
 import { poolHasAnotherTokenWithBudget } from "../lib/claude_pool_budget.ts";
 import {
   discoverProviderTokenFiles,
@@ -204,6 +205,13 @@ export function createContainerRestartBackoffCommand(
       // named the one it found spent. Its usage-limit signal lives in the work
       // volume, which the next launch plan cannot read, so the label is kept on
       // the host, outside every container mount, for that plan's selection.
+      if (quotaPause?.providerRelaunch) {
+        await recordHostProviderOutage(
+          providerCredentialStageRoot(resolveContainerLaunchHostPaths(Deno.cwd(), env).homeDir),
+          quotaPause.providerRelaunch,
+          Date.now(),
+        );
+      }
       if (quotaPause?.spentCredential) {
         try {
           await recordHostSpentCredential(

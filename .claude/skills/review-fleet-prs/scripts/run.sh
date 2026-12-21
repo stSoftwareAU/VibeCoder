@@ -58,6 +58,8 @@ MAX_CLAIM_TTL=7200
 # (Issue #5973).
 REVIEW_ROUND_RELAUNCH_EXIT=79
 REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT=80
+REVIEW_CODEX_RELAUNCH_EXIT=81
+REVIEW_FALLBACK_RELAUNCH_EXIT=82
 # The most relaunches one round makes; the last is run with --relaunched so
 # it takes the fallback chain rather than asking again (Issue #5973).
 MAX_ROUND_RELAUNCHES=8
@@ -221,11 +223,11 @@ EOF
 # inside it) and ROUND_EGRESS. Returns non-zero, with LAST_ERROR set, when the
 # plan or the image is not usable.
 round_container() {
-  local name=$1 planfile labelfile token key value arg enforced="" proxy=""
+  local name=$1 planfile labelfile token key value arg enforced="" proxy="" provider=${4:-claude}
   local exists_args=() ensure_dirs=() run_args=() exclude=()
   planfile="$2/plan"
   labelfile="$2/claude-label"
-  RUNTIME="" ROUND_VOLUMES=() ROUND_EGRESS="" ROUND_CLAUDE_LABEL=""
+  RUNTIME="" ROUND_VOLUMES=() ROUND_EGRESS="" ROUND_CLAUDE_LABEL="" ROUND_PROVIDER=$provider
   [[ -n ${3:-} ]] && exclude=(--exclude-pool-labels "$3")
   rm -f "$labelfile"
   if ! (cd "$CHECKOUT" && deno run --frozen --lock=worker/deno/deno.lock \
@@ -235,6 +237,7 @@ round_container() {
     --allow-net=api.anthropic.com \
     worker/deno/mod.ts container-launch-plan --review-round --base-dir "$CHECKOUT" \
     --container-name "$name" --out "$planfile" --pool-label-out "$labelfile" \
+    --review-provider "$provider" \
     ${exclude[@]+"${exclude[@]}"} </dev/null >"$errfile" \
     2>&1); then
     errors <"$errfile"
@@ -281,12 +284,14 @@ round_container() {
     return 1
   fi
   for arg in ${ensure_dirs[@]+"${ensure_dirs[@]}"}; do mkdir -p "$arg"; done
-  # The round's own Codex home (Issue #5127), on the log directory's mount so
-  # the round reaches it and it outlives the round. Its login is the
-  # operator's own; nothing here writes one.
-  if ! { mkdir -p "$STATE_DIR/codex" && chmod 700 "$STATE_DIR/codex"; }; then
-    LAST_ERROR="cannot create the round's Codex home $STATE_DIR/codex"
-    return 1
+  # Older runners kept a login under the shared log mount. Move the whole
+  # directory outside that mount; preserve it rather than deleting any state.
+  if [[ -d "$STATE_DIR/codex" ]]; then
+    if [[ -e "$HOME/.vibe-coder/review-codex" ]] ||
+      ! mv "$STATE_DIR/codex" "$HOME/.vibe-coder/review-codex"; then
+      LAST_ERROR="cannot isolate the previous reviewer Codex home; state retained"
+      return 1
+    fi
   fi
   round_args "${run_args[@]}"
 }
@@ -320,8 +325,6 @@ round_args() {
     LAST_ERROR="the worker container does not mount $STATE_DIR"
     return 1
   fi
-  # The round's own Codex home, a path and not a secret (Issue #5127).
-  ROUND_ARGS+=(--env "VIBE_REVIEW_CODEX_HOME=$C_STATE_DIR/codex")
   # Tested by name, not value: `bash -x` would print the value.
   [[ -n ${GH_TOKEN+set} ]] && ROUND_ARGS+=(--env GH_TOKEN)
   ROUND_ARGS+=("${run_args[${#run_args[@]} - 1]}")
@@ -398,7 +401,7 @@ run_round() {
   # A relaunch says where the round resumes and which subscriptions earlier
   # containers tried for that model; the last one never asks again and takes
   # its fallback chain instead (Issue #5973).
-  [[ $phase == step-down ]] && extra+=(--start-phase step-down)
+  [[ -n $phase && $phase != primary ]] && extra+=(--start-phase "$phase")
   [[ -n $tried ]] && extra+=(--tried-labels "$tried")
   [[ -n $final ]] && extra+=(--relaunched)
   perl -e 'alarm shift; exec @ARGV or die "cannot run $ARGV[0]: $!\n"' \
@@ -533,9 +536,20 @@ round_job() {
     # host stages an untried one, and resumes at that model. A new model
     # starts its own tried list. Bounded by MAX_ROUND_RELAUNCHES.
     local phase="" next tried="" relaunches=0 final
-    while [[ $rc -eq $REVIEW_ROUND_RELAUNCH_EXIT || $rc -eq $REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT ]]; do
-      next=primary
-      [[ $rc -eq $REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT ]] && next=step-down
+    local provider
+    while [[ $rc -eq $REVIEW_ROUND_RELAUNCH_EXIT || $rc -eq $REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT ||
+      $rc -eq $REVIEW_CODEX_RELAUNCH_EXIT || $rc -eq $REVIEW_FALLBACK_RELAUNCH_EXIT ]]; do
+      if [[ $relaunches -ge $((MAX_ROUND_RELAUNCHES + 3)) ]]; then
+        rc=1
+        log "$key: isolated relaunch limit reached; round work retained"
+        break
+      fi
+      next=primary provider=claude
+      case $rc in
+        "$REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT") next=step-down ;;
+        "$REVIEW_CODEX_RELAUNCH_EXIT") next=codex provider=codex ;;
+        "$REVIEW_FALLBACK_RELAUNCH_EXIT") next=fallback provider=deepseek ;;
+      esac
       [[ $next != "$phase" ]] && tried=""
       phase=$next
       if [[ -n $ROUND_CLAUDE_LABEL && ,$tried, != *",$ROUND_CLAUDE_LABEL,"* ]]; then
@@ -544,18 +558,23 @@ round_job() {
       relaunches=$((relaunches + 1))
       final=""
       [[ $relaunches -ge $MAX_ROUND_RELAUNCHES ]] && final=1
-      log "$key: round's Claude subscription is spent for the $phase model and another in the host pool has budget; relaunching (tried: ${tried:-none})"
-      remove_round_credentials "$ROUND_NAME"
-      if round_container "$ROUND_NAME" "$dir" "$tried" && round_egress "$job" "$dir"; then
+      log "$key: rebuilding isolated $provider launch at $phase (tried: ${tried:-none})"
+      if ! remove_round_credentials "$ROUND_NAME"; then rc=1; break; fi
+      if round_container "$ROUND_NAME" "$dir" "$tried" "$provider" && round_egress "$job" "$dir"; then
         run_round "$dir/claude.log" "$key" "$phase" "$tried" "$final"
         rc=$?
         stop_egress
       else
         rc=1
+        # An unavailable Codex link still permits the configured Claude model
+        # step-down; it never causes a broader credential mount.
+        if [[ $provider == codex ]]; then
+          rc=$REVIEW_FALLBACK_RELAUNCH_EXIT
+          [[ $(review_model_setting) == claude-fable* ]] && rc=$REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT
+        fi
         log "$key: round not relaunched: $LAST_ERROR"
         echo "$LAST_ERROR" >>"$dir/claude.log"
       fi
-      [[ -n $final ]] && break
     done
   else
     rc=1
@@ -594,8 +613,14 @@ remove_round_credentials() {
     return 0
   fi
   path="$HOME/.vibe-coder/run-credentials/$name"
-  rm -rf "$path" ||
-    log "warning: could not remove the staged provider credentials at $path (Issue #5973)"
+  [[ -d $path ]] || return 0
+  if ! (cd "$CHECKOUT" && deno run --frozen --lock=worker/deno/deno.lock \
+    --allow-env --allow-read --allow-write --allow-run \
+    worker/deno/mod.ts container-launch-plan --cleanup --base-dir "$CHECKOUT" \
+    --container-name "$name" </dev/null); then
+    log "warning: provider launch finalisation failed; state retained (Issue #5973)"
+    return 1
+  fi
   return 0
 }
 

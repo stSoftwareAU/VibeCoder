@@ -84,11 +84,11 @@ export async function runReviewRoundCommand(
   const startPhase = args["start-phase"];
   if (
     startPhase !== undefined && startPhase !== "primary" &&
-    startPhase !== "step-down"
+    startPhase !== "step-down" && startPhase !== "codex" && startPhase !== "fallback"
   ) {
     return {
       success: false,
-      message: "--start-phase must be primary or step-down",
+      message: "--start-phase must be primary, step-down, codex or fallback",
     };
   }
   const prompt = await Deno.readTextFile(promptFile);
@@ -105,7 +105,8 @@ export async function runReviewRoundCommand(
         ? { relaunched: true }
         : {}),
       ...(triedLabels.length > 0 ? { triedLabels } : {}),
-      ...(startPhase === "step-down" ? { startPhase } : {}),
+      ...(startPhase === "step-down" || startPhase === "codex" || startPhase === "fallback" ? { startPhase } : {}),
+      ...(env("VIBE_LAUNCH_PROVIDER") ? { launchProvider: env("VIBE_LAUNCH_PROVIDER") } : {}),
       roundDir: promptFile.includes("/")
         ? promptFile.replace(/\/[^/]*$/, "") || "/"
         : ".",

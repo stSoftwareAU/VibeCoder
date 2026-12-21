@@ -186,6 +186,8 @@ async function readModeConfig(
   readTextFile: (path: string) => Promise<string>,
   workDir: string,
 ): Promise<AutomaticProviderConfig> {
+  const launchProvider = env("VIBE_LAUNCH_PROVIDER")?.trim();
+  if (launchProvider) return resolveAutomaticProviderConfig({ environmentProvider: launchProvider });
   const environmentProvider = env(AGENT_PROVIDER_ENV)?.trim();
   const path = env("CONFIG_PATH")?.trim() || ".config.json";
   let raw: RawProviderModeConfig = {};

@@ -455,6 +455,8 @@ export interface RunCoreResult {
    * in epoch milliseconds. Only set alongside `quotaPaused`.
    */
   spentCredential?: { label: string; resetEpochMs: number };
+  /** Provider outage requiring a fresh host-selected isolated launch. */
+  providerRelaunch?: string;
   /**
    * Issue #3179: the container's root filesystem (its scratch or a state
    * volume) stopped being writable, so the run ended at the top of the cycle
@@ -6370,6 +6372,8 @@ export async function runCoreLoop(
   let quotaPaused = false;
   /** Issue #5973: the run ended so the launcher can select another token. */
   let relaunchedForCredential = false;
+  let providerRelaunch: string | undefined;
+  const isolatedProvider = deps.env?.("VIBE_LAUNCH_PROVIDER")?.trim();
   /** Issue #5973: the held credential that run found spent, for the host. */
   let spentCredential: { label: string; resetEpochMs: number } | undefined;
   /** Reset the quota pause was waiting on, in Unix seconds (Issue #342). */
@@ -6570,6 +6574,7 @@ export async function runCoreLoop(
         ? { quotaResetEpochMs: quotaResetEpochSeconds * 1000 }
         : {}),
       ...(quotaPaused && spentCredential ? { spentCredential } : {}),
+      ...(providerRelaunch ? { providerRelaunch } : {}),
       ...(rootFilesystemFault ? { rootFilesystemFault } : {}),
       lastHealthCheckPassed,
     };
@@ -7005,6 +7010,18 @@ export async function runCoreLoop(
             ) {
               await fireCycleCallback("quota_paused", signalKind === "usage");
             }
+            if (signalKind === "usage" && isolatedProvider) {
+              quotaPaused = true;
+              providerRelaunch = isolatedProvider;
+              const label = deps.heldPreferredCredentialLabel?.();
+              if (isolatedProvider === "claude" && label) {
+                const remaining = await deps.getRateLimitRemainingSeconds();
+                spentCredential = { label, resetEpochMs: deps.now() + Math.max(1, remaining) * 1000 };
+              }
+              deps.log("Provider usage limit: ending isolated launch for host reselection; work retained (Issue #5973)");
+              await fireCycleCallback("quota_paused", true);
+              break;
+            }
             const remaining = await deps.getRateLimitRemainingSeconds();
             if (remaining > 0) {
               const resetEpoch = Math.floor(deps.now() / 1000) + remaining;
@@ -7185,6 +7202,13 @@ export async function runCoreLoop(
                 await fireCycleCallback("quota_paused", true);
                 break;
               }
+            }
+            if (exitCode === 3 && isolatedProvider) {
+              quotaPaused = true;
+              providerRelaunch = isolatedProvider;
+              deps.log("Provider unavailable: ending isolated launch for host reselection; work retained (Issue #5973)");
+              await fireCycleCallback("quota_paused", true);
+              break;
             }
             const fallbackId = exitCode === 3
               ? await probeHealthGateFallback(deps, config)
@@ -7997,6 +8021,8 @@ export async function runCoreLoop(
         ? "Consecutive failure threshold reached"
         : spendCeilingReached
         ? "Daily spend ceiling reached"
+        : providerRelaunch
+        ? "Provider unavailable — relaunching with isolated access"
         : relaunchedForCredential
         ? "Held Claude credential exhausted — relaunching to select another"
         : shutdownRequested

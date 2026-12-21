@@ -14,6 +14,9 @@ import {
 import { selectAutomaticProvider } from "./provider_auto_selection.ts";
 import { resolveProviderFallbackPolicy } from "./provider_fallback_policy.ts";
 import { isSubscriptionCapable } from "./agent_provider.ts";
+import { classifyProviderBilling } from "./provider_billing.ts";
+import { readGeminiOAuthLogin } from "./gemini_auth.ts";
+import type { ProviderSubscriptionStatus } from "./provider_quota.ts";
 import {
   readCredentialInput,
   validatedProviderTokens,
@@ -57,6 +60,24 @@ async function readHostProviderOutages(stageRoot: string, now: number): Promise<
   return out;
 }
 
+async function hostProviderValues(input: {
+  credentialDir: string;
+  selectToken: ProviderTokenSelector;
+}, provider: AgentProviderDescriptor): Promise<Record<string, string>> {
+  const tokens = await validatedProviderTokens(input.credentialDir, provider);
+  const selected = await input.selectToken(tokens, provider);
+  if (selected && !tokens.some(token => token.path === selected.path)) {
+    throw new Error("Refusing to launch: provider selector returned a credential outside its pool");
+  }
+  const values: Record<string, string> = {};
+  for (const entry of selected?.entries ?? []) values[entry.name] = entry.value;
+  if (provider.id === "codex") {
+    const live = values.CODEX_HOME && await readCredentialInput(`${values.CODEX_HOME}/auth.json`);
+    if (!live) values.CODEX_HOME = `${input.credentialDir}/codex`;
+  }
+  return values;
+}
+
 /** Select using configured authority; unselected credentials never enter a plan. */
 export async function selectProviderForLaunch(input: {
   config: Record<string, unknown>;
@@ -79,7 +100,7 @@ export async function selectProviderForLaunch(input: {
     if (!selected) throw new Error("Refusing to launch: review provider is not in the configured review set");
     return selected;
   }
-  const mode = resolveAutomaticProviderConfig({
+  let mode = resolveAutomaticProviderConfig({
     configuredMode: input.config.agent_provider_mode,
     configuredProvider: preferred,
     configuredProviders: input.providers.map(provider => provider.id),
@@ -100,27 +121,43 @@ export async function selectProviderForLaunch(input: {
   if (mode.mode === "pinned" && (!outages[pinned] || policy.mode === "pinned")) {
     return input.providers.find(provider => provider.id === pinned)!;
   }
+  const valuesByProvider = new Map<string, Record<string, string>>();
+  if (mode.mode === "auto" && input.config.agent_provider_mode === undefined) {
+    const values: Record<string, string> = {};
+    for (const provider of input.providers) {
+      const own = await hostProviderValues(input, provider);
+      valuesByProvider.set(provider.id, own);
+      Object.assign(values, own);
+    }
+    mode = resolveAutomaticProviderConfig({
+      configuredProvider: preferred,
+      configuredProviders: input.providers.map(provider => provider.id),
+      billingContext: { workDir: "", env: name => values[name] },
+    });
+    if (mode.mode === "pinned" && (!outages[pinned] || policy.mode === "pinned")) {
+      return input.providers.find(provider => provider.id === pinned)!;
+    }
+  }
   const order = mode.mode === "auto" ? input.providers.map(provider => provider.id) :
     [preferred, ...policy.alternatives];
   const statuses = [];
   for (const id of order) {
     const provider = input.providers.find(provider => provider.id === id)!;
-    const tokens = await validatedProviderTokens(input.credentialDir, provider);
-    const selected = await input.selectToken(tokens, provider);
-    if (selected && !tokens.some(token => token.path === selected.path)) {
-      throw new Error("Refusing to launch: provider selector returned a credential outside its pool");
-    }
-    const values: Record<string, string> = {};
-    for (const entry of selected?.entries ?? []) values[entry.name] = entry.value;
-    // Read just the selected login when no API credential is configured.
-    if (id === "codex" && !values.CODEX_HOME) values.CODEX_HOME = `${input.credentialDir}/codex`;
-    if (id === "gemini" && !values.GEMINI_CLI_HOME) values.GEMINI_CLI_HOME = `${input.credentialDir}/gemini`;
+    const values = valuesByProvider.get(id) ?? await hostProviderValues(input, provider);
     const hostEnv: EnvLookup = name => values[name] ?? (
       ["PATH", "HOME", "USERPROFILE"].includes(name) ? input.env(name) : undefined
     );
-    let status = await (input.resolveStatus ?? resolveAutomaticProviderStatus)(id, {
-      workDir: "", env: hostEnv, now: input.now,
-    });
+    const billing = classifyProviderBilling(id, { workDir: "", env: hostEnv });
+    let status: ProviderSubscriptionStatus;
+    if (!input.resolveStatus && id === "gemini" && !values.GEMINI_API_KEY &&
+      readGeminiOAuthLogin(`${input.credentialDir}/gemini/oauth_creds.json`).mode === "login") {
+      status = { provider: id, credentialLabel: "active", billingMode: "fixed-subscription", availability: "available", windows: [], observedAt: input.now, confidence: "inferred", reason: "provisioned-google-login" };
+    } else {
+      status = await (input.resolveStatus ?? resolveAutomaticProviderStatus)(id, {
+        workDir: "", env: hostEnv, now: input.now,
+      });
+      if (billing.billingMode === "metered") status = { ...status, billingMode: "metered" };
+    }
     if (outages[id]) {
       const recovered = status.availability === "available" && status.windows.some(window => (window.remainingPercent ?? 0) > 0);
       if (recovered) delete outages[id];

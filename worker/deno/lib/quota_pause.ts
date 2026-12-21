@@ -26,6 +26,7 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
+import { agentProviderById } from "./agent_provider.ts";
 import type { Result } from "../types.ts";
 import { POOL_LABEL_PATTERN } from "./claude_pool_state.ts";
 import { atomicWrite } from "./file_utils.ts";
@@ -74,6 +75,8 @@ export interface QuotaPauseMarker {
    * signal (Issue #2002).
    */
   spentCredential?: { label: string; resetEpochMs: number };
+  /** Optional in older markers: the provider that needs host reselection. */
+  providerRelaunch?: string;
 }
 
 /** Path of the quota-pause marker inside a log directory. */
@@ -199,6 +202,8 @@ export async function consumeQuotaPauseMarker(
 
   return {
     declaredAtMs: parsed.declaredAtMs,
+    ...(typeof parsed.providerRelaunch === "string" && agentProviderById(parsed.providerRelaunch)
+      ? { providerRelaunch: parsed.providerRelaunch } : {}),
     ...(typeof parsed.resetEpochMs === "number" &&
         Number.isFinite(parsed.resetEpochMs)
       ? { resetEpochMs: parsed.resetEpochMs }

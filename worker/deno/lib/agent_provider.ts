@@ -154,6 +154,9 @@ export const AGENT_PROVIDER_CONFIG_KEY = "agent_provider";
 /** Environment variable that overrides the configured provider. */
 export const AGENT_PROVIDER_ENV = "VIBE_AGENT_PROVIDER";
 
+/** Trusted launch selection; changing provider requires a fresh container. */
+export const LAUNCH_PROVIDER_ENV = "VIBE_LAUNCH_PROVIDER";
+
 /**
  * `.config.json` key listing every provider enabled for a run (Issue #4108).
  *
@@ -1616,6 +1619,8 @@ function resolveSelectedProviderId(
   env: (name: string) => string | undefined,
   options: { honourOverride?: boolean } = {},
 ): string {
+  const launched = env(LAUNCH_PROVIDER_ENV)?.trim();
+  if (launched) return resolveAgentProvider(launched).id;
   // The per-run override (Issue #2062) beats the file and the recorded
   // configured value: the health gate's fallback switch must survive every
   // in-process config reload, which would otherwise reset the choice to
@@ -1808,6 +1813,10 @@ export function selectAgentProvider(
         `descriptor with one.`,
     );
   }
+  const launched = (selection.env ?? (name => Deno.env.get(name)))(LAUNCH_PROVIDER_ENV)?.trim();
+  if (launched && provider.id !== launched) {
+    throw new Error("Refusing provider switch inside an isolated launch; trusted orchestration must rebuild the container (Issue #5973).");
+  }
   assertImageInstalledProvider(provider.id, selection);
   return provider;
 }
@@ -1914,6 +1923,11 @@ export function resolveEnabledAgentProviderIds(
 ): string[] {
   const env = selection.env ?? ((name: string) => Deno.env.get(name));
   const activeId = resolveAgentProviderId(selection);
+  const launched = env(LAUNCH_PROVIDER_ENV)?.trim();
+  if (launched) {
+    assertImageInstalledProvider(activeId, { env });
+    return [activeId];
+  }
 
   const configured = selection.configuredProviders ??
     configuredEnabledProviderIds;

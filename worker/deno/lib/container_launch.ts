@@ -185,6 +185,8 @@ export interface ContainerLaunchInputs {
    * pool credentials never reach the container (Issue #5973).
    */
   providerCredentialSources?: Readonly<Record<string, string>>;
+  /** This launch's writable agent state; never the shared historical store. */
+  agentStateSource?: string;
   /** The resolved container runtime (Issue #4063). */
   descriptor: ContainerRuntimeDescriptor;
   /** The parsed `container/tools.json` (Issue #4061). */
@@ -1255,6 +1257,7 @@ export function buildContainerLaunchPlan(
 ): ContainerLaunchPlan {
   const { descriptor, manifest, image, containerName, hostPaths } = inputs;
   const providers = inputs.agentProviders ?? enabledAgentProviders();
+  if (providers.length !== 1) throw new Error("Refusing to launch: exactly one provider must be selected by trusted orchestration (Issue #5973).");
   // The image the container runs: the operator's layer when one is configured
   // (Issue #980), else the standard image, exactly as before.
   const runImage = inputs.containerExtension?.image ?? image;
@@ -1322,7 +1325,9 @@ export function buildContainerLaunchPlan(
       target: targets.approvalState,
       volume: true,
     },
-    { source: agentStateVolume, target: targets.agentState, volume: true },
+    inputs.agentStateSource
+      ? { source: normalise(inputs.agentStateSource, style), target: targets.agentState }
+      : { source: agentStateVolume, target: targets.agentState, volume: true },
     { source: normalise(hostPaths.logDir, style), target: targets.logs },
     // The staged copy of the configuration, read-only, in its own directory
     // outside the checkout mount: the worker reads this copy via CONFIG_PATH,
@@ -1334,30 +1339,11 @@ export function buildContainerLaunchPlan(
       target: targets.config,
       readOnly: true,
     },
-    // Credentials are exposed per sub-directory, not wholesale: the worker's
-    // own `gh` material and each enabled provider's, and nothing else that may
-    // sit beside them in the credential directory (Issues #4067, #4108). A
-    // provider that is not enabled has no mount, so no vendor can read
-    // another's secret from inside the container. Every provider's source is a
-    // staged copy (Issue #5973), pooled or not, holding its selected token file
-    // and the non-token files with no `KEY=value` credential entry or token
-    // value, so an unselected pool file or a `KEY=value` second credential kept
-    // beside it is not readable; a credential in another form still is. The
-    // directory itself is the fallback only for a caller that stages nothing.
-    ...[
-      GH_CREDENTIAL_SUBDIR,
-      ...providers.map((provider) => provider.credentials.subdir),
-    ].map((subdir) => {
-      const staged = subdir === GH_CREDENTIAL_SUBDIR
-        ? undefined
-        : inputs.providerCredentialSources?.[subdir];
-      return {
-        source: staged !== undefined
-          ? normalise(staged, style)
-          : joinPath(normalise(hostPaths.credentialDir, style), subdir, style),
-        target: `${targets.credentials}/${subdir}`,
-        readOnly: true,
-      };
+    { source: joinPath(normalise(hostPaths.credentialDir, style), GH_CREDENTIAL_SUBDIR, style), target: `${targets.credentials}/${GH_CREDENTIAL_SUBDIR}`, readOnly: true },
+    ...providers.map(provider => {
+      const staged = inputs.providerCredentialSources?.[provider.credentials.subdir];
+      if (!staged) throw new Error(`Refusing to launch: ${provider.id} requires staged credentials (Issue #5973).`);
+      return { source: normalise(staged, style), target: `${targets.credentials}/${provider.credentials.subdir}`, readOnly: true };
     }),
   ];
 
@@ -1476,6 +1462,7 @@ export function buildContainerLaunchPlan(
   // this points every command inside the container at the staged read-only
   // copy rather than the writable one in the checkout mount.
   runArgs.push("--env", `CONFIG_PATH=${targets.config}/.config.json`);
+  runArgs.push("--env", `VIBE_LAUNCH_PROVIDER=${providers[0]!.id}`);
   // The staged configuration still names the operator's *host* prompt paths —
   // one `.config.json` works in both modes — so the worker is handed the map
   // from each of those paths to where the mount above makes it readable
@@ -1681,7 +1668,7 @@ export function buildContainerLaunchPlan(
     volumes: volumeMounts.map((mount) => mount.source),
     // Clones and caches only (Issue #2216) — never the content-approval
     // store, whatever its size says or fails to say.
-    resettableVolumes: [workVolume, agentStateVolume],
+    resettableVolumes: inputs.agentStateSource ? [workVolume] : [workVolume, agentStateVolume],
     initArgs,
     volumeRemoveArgs: [...dialect.volumeRemoveArgs],
     imageRemoveArgs: [...dialect.imageRemoveArgs],

@@ -27,6 +27,7 @@
 import type { Command, CommandResult } from "../types.ts";
 import {
   buildContainerLaunchPlan,
+  containerTargetPaths,
   type ContainerLaunchPlan,
   renderContainerLaunchPlan,
   resolveContainerLaunchHostPaths,
@@ -69,10 +70,15 @@ import {
 import type { ProviderTokenSelector } from "../lib/credential_preflight.ts";
 import {
   providerCredentialStageRoot,
+  providerCredentialStageDir,
   readHostSpentCredentials,
   removeStagedProviderCredentials,
   stageSelectedProviderCredentials,
+  finaliseStagedProviderCredentials,
 } from "../lib/provider_credential_stage.ts";
+import { assertProviderMountIsolation } from "../lib/provider_launch_mounts.ts";
+import { selectProviderForLaunch } from "../lib/provider_launch_selection.ts";
+import type { AutomaticProviderStatusResolver } from "../lib/provider_auto_runtime.ts";
 import { readConfiguredAgentProviderSet } from "../lib/agent_provider_config.ts";
 import { resolveEgressAllowlist } from "../lib/egress_allowlist.ts";
 import { readImgbbApiKeyFromEnv } from "../lib/imgbb_upload.ts";
@@ -134,6 +140,12 @@ export async function buildLaunchPlanForCommand(
     strippedContainerfile?: string;
     /** Install the review fallback CLIs without adding credential mounts. */
     reviewRound?: boolean;
+    /** Review link selected by the host runner, never by the agent. */
+    reviewProvider?: string;
+    /** One review round's own log and prompt directory. */
+    runLogDir?: string;
+    /** Host status-probe seam; production uses the provider adapters. */
+    resolveProviderStatus?: AutomaticProviderStatusResolver;
     /** Environment reader. Defaults to the process environment. */
     env?: (name: string) => string | undefined;
     /** Clock in epoch-ms. Defaults to `Date.now`. */
@@ -161,6 +173,7 @@ export async function buildLaunchPlanForCommand(
 ): Promise<ContainerLaunchPlan> {
   const env = options.env ?? ((name: string) => Deno.env.get(name));
   const now = options.now ?? Date.now;
+  providerCredentialStageDir("", containerName);
   const [descriptor, manifestText] = await Promise.all([
     // The launch path opts into the service self-heal (Issue #4253): a
     // stopped apiserver kept host-25 dark ~5 h across 21 launcher runs when
@@ -192,6 +205,9 @@ export async function buildLaunchPlanForCommand(
     undefined,
     configuredLogDir,
   );
+
+  hostPaths.configStageDir = `${hostPaths.configStageDir}/${containerName}`;
+  if (options.runLogDir) hostPaths.logDir = options.runLogDir;
 
   // Read before the plan is built: the configuration decides which providers
   // are enabled, and therefore which credential directories are mounted.
@@ -553,12 +569,33 @@ export async function buildLaunchPlanForCommand(
     };
   };
   try {
+    const launchProvider = await selectProviderForLaunch({
+      config: configJson as Record<string, unknown>,
+      providers: options.reviewRound ? imageProviders : providers,
+      credentialDir: hostPaths.credentialDir,
+      stageRoot, env, now: now(), selectToken,
+      ...(options.reviewRound ? { reviewProvider: options.reviewProvider ?? CLAUDE_PROVIDER_ID } : {}),
+      ...(options.resolveProviderStatus ? { resolveStatus: options.resolveProviderStatus } : {}),
+    });
+    const isolatedConfig = {
+      ...(configJson as Record<string, unknown>),
+      agent_provider: launchProvider.id,
+      agent_providers: [launchProvider.id],
+      agent_provider_mode: "pinned",
+      agent_provider_fallback: [],
+    };
+    await Deno.writeTextFile(stagedConfig, JSON.stringify(isolatedConfig));
     const providerCredentialSources = await stageSelectedProviderCredentials({
       credentialDir: hostPaths.credentialDir,
       stageRoot,
       containerName,
-      providers,
+      providers: [launchProvider],
       selectToken,
+      ...(options.reviewRound ? { subscriptionHomes: { codex: `${hostPaths.homeDir}/.vibe-coder/review-codex` } } : {}),
+      stateHomes: {
+        codex: `${containerTargetPaths(manifest).agentState}/codex`,
+        gemini: `${containerTargetPaths(manifest).agentState}/gemini`,
+      },
       ...(poolState ? { poolState } : {}),
       onSelected: (provider, label) => {
         if (provider.id === CLAUDE_PROVIDER_ID) {
@@ -568,6 +605,7 @@ export async function buildLaunchPlanForCommand(
       log: (message) => console.error(`container-launch-plan: ${message}`),
     });
 
+    await Deno.mkdir(`${providerCredentialStageDir(stageRoot, containerName)}/state`, { recursive: true, mode: 0o700 });
     const plan = buildContainerLaunchPlan({
       claimFloors,
       descriptor,
@@ -577,7 +615,8 @@ export async function buildLaunchPlanForCommand(
       watchdogSeconds,
       hostPaths,
       providerCredentialSources,
-      agentProviders: providers,
+      agentProviders: [launchProvider],
+      agentStateSource: `${providerCredentialStageDir(stageRoot, containerName)}/state`,
       imageAgentProviders: imageProviders,
       buildCommit,
       ...(customPromptPaths.length > 0 ? { customPromptPaths } : {}),
@@ -593,6 +632,13 @@ export async function buildLaunchPlanForCommand(
       ...(containerfile ? { containerfile } : {}),
       ...(extension ? { containerExtension: extension } : {}),
       ...(siblingImages.length > 0 ? { siblingImages } : {}),
+    });
+
+    await assertProviderMountIsolation(plan, {
+      credentialDir: hostPaths.credentialDir,
+      stageRoot,
+      providerSources: providerCredentialSources,
+      stateSource: `${providerCredentialStageDir(stageRoot, containerName)}/state`,
     });
 
     // Every read-only mount must exist on the host: a runtime asked to bind a
@@ -680,6 +726,13 @@ export const containerLaunchPlanCommand: Command = {
       : undefined;
 
     try {
+      if (args["cleanup"] === true) {
+        const paths = resolveContainerLaunchHostPaths(baseDir, name => Deno.env.get(name));
+        await finaliseStagedProviderCredentials(providerCredentialStageRoot(paths.homeDir), containerName);
+        try { await Deno.remove(providerCredentialStageDir(paths.configStageDir, containerName), { recursive: true }); }
+        catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }
+        return { success: true, message: "Selected provider launch material finalised" };
+      }
       if (!out) {
         throw new Error(
           "container-launch-plan requires --out <path>: the plan is written " +
@@ -700,6 +753,8 @@ export const containerLaunchPlanCommand: Command = {
       const plan = await buildLaunchPlanForCommand(baseDir, containerName, {
         strippedContainerfile: `${out}${STRIPPED_CONTAINERFILE_SUFFIX}`,
         reviewRound: args["review-round"] === true,
+        ...(typeof args["review-provider"] === "string" ? { reviewProvider: args["review-provider"] } : {}),
+        ...(typeof args["run-log-dir"] === "string" ? { runLogDir: args["run-log-dir"] } : {}),
         avoidClaudeLabels,
         onStagedClaudeLabel: (label) => {
           stagedClaudeLabel = label;
