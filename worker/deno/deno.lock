@@ -6,7 +6,8 @@
     "jsr:@std/internal@^1.0.12": "1.0.12",
     "jsr:@std/yaml@^1.0.12": "1.0.12",
     "npm:commonmark@0.31.2": "0.31.2",
-    "npm:json5@2.2.3": "2.2.3"
+    "npm:json5@2.2.3": "2.2.3",
+    "npm:playwright-core@1.66.1": "1.66.1"
   },
   "jsr": {
     "@std/assert@1.0.18": {
@@ -47,6 +48,10 @@
     },
     "minimist@1.2.8": {
       "integrity": "sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA=="
+    },
+    "playwright-core@1.66.1": {
+      "integrity": "sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==",
+      "bin": true
     }
   },
   "workspace": {

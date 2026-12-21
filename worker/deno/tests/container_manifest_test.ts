@@ -2380,8 +2380,11 @@ function browserManifestText(): string {
   const raw = manifestObject();
   (raw.tools as Record<string, unknown>[]).push({
     name: "playwright-core",
-    version: "1.61.0-alpha-1778188671000",
+    version: "1.66.1",
     versionArg: "PLAYWRIGHT_VERSION",
+    browserVersion: "161.0.8219.4",
+    browserRevision: "1260",
+    ffmpegRevision: "1013",
     sha256: {
       noarch: SHA_AMD64,
       chromium_amd64: SHA_AMD64,

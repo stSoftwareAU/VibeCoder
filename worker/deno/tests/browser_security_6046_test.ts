@@ -1,5 +1,13 @@
-import { assertEquals } from "@std/assert";
-import { generateMcpConfig } from "../setup/screenshot.ts";
+import { assert, assertEquals, assertThrows } from "@std/assert";
+import {
+  generateMcpConfig,
+  playwrightQuarantinedPackages,
+} from "../setup/screenshot.ts";
+import {
+  findBrowserInstallViolations,
+  parseContainerManifest,
+} from "../lib/container_manifest.ts";
+import { verifiedMcpArgs } from "../setup/playwright_mcp_launcher.ts";
 
 Deno.test("MCP security launch routes through the patched browser verifier", () => {
   const server = JSON.parse(generateMcpConfig({
@@ -19,4 +27,113 @@ Deno.test("MCP security launch routes through the patched browser verifier", () 
     "MCP must verify its selected browser before launch",
   );
   assertEquals(server.args[verifier + 1], "run");
+});
+
+Deno.test("security bundle rejects the original vulnerable browser selection", () => {
+  assertEquals(playwrightQuarantinedPackages(), [
+    { name: "@playwright/mcp", version: "0.0.88" },
+    { name: "playwright", version: "1.66.1" },
+  ]);
+});
+
+Deno.test("MCP refuses unsafe and unverified binaries with an accepted control", () => {
+  const args = [
+    "run",
+    "--no-config",
+    "--no-lock",
+    "npm:@playwright/mcp@0.0.88",
+    "--browser",
+    "chromium",
+  ];
+  const path =
+    "/opt/playwright-browsers/chromium-1260/chrome-linux-arm64/chrome";
+  assertEquals(
+    verifiedMcpArgs(args, path, "Google Chrome for Testing 161.0.8219.4"),
+    [...args, "--executable-path", path],
+  );
+  for (
+    const version of [
+      "Chromium 149.0.7827.0",
+      "Google Chrome for Testing 160.0.8195.19",
+      "Google Chrome for Testing 162.0.0.1",
+      "",
+      "x".repeat(100_000),
+    ]
+  ) {
+    assertThrows(
+      () => verifiedMcpArgs(args, path, version),
+      Error,
+      "unverified Chromium version",
+    );
+  }
+  for (
+    const override of [["--executable-path", "/old/chrome"], [
+      "--executable-path=/old/chrome",
+    ]]
+  ) {
+    assertThrows(
+      () =>
+        verifiedMcpArgs(
+          [...args, ...override],
+          path,
+          "Google Chrome for Testing 161.0.8219.4",
+        ),
+      Error,
+      "executable override",
+    );
+  }
+  assertThrows(
+    () =>
+      verifiedMcpArgs(
+        args,
+        "chromium",
+        "Google Chrome for Testing 161.0.8219.4",
+      ),
+    Error,
+    "absolute executable path",
+  );
+});
+
+Deno.test("browser manifest refuses unsafe versions and incorrect revisions", async () => {
+  const root = new URL("../../../", import.meta.url);
+  const raw = JSON.parse(
+    await Deno.readTextFile(new URL("container/tools.json", root)),
+  );
+  const containerfile = await Deno.readTextFile(
+    new URL("container/Containerfile", root),
+  );
+  const tool = raw.tools.find((entry: { name: string }) =>
+    entry.name === "playwright-core"
+  );
+  Object.assign(tool, {
+    version: "1.66.1",
+    browserVersion: "161.0.8219.4",
+    browserRevision: "1260",
+    ffmpegRevision: "1013",
+  });
+  const check = () =>
+    findBrowserInstallViolations(
+      containerfile,
+      parseContainerManifest(JSON.stringify(raw)),
+      "/opt/playwright-browsers",
+    );
+  assertEquals(check(), []);
+  for (
+    const [field, wrong] of [
+      ["version", "1.61.0-alpha-1778188671000"],
+      ["version", "1.67.0-alpha-2026-12-17"],
+      ["browserVersion", "160.0.8195.19"],
+      ["browserVersion", "162.0.0.1"],
+      ["browserRevision", "1259"],
+      ["ffmpegRevision", "1011"],
+    ]
+  ) {
+    const before = tool[field!];
+    tool[field!] = wrong;
+    assert(
+      check().some((problem) => problem.includes(field!)),
+      `must refuse ${field}=${wrong}`,
+    );
+    tool[field!] = before;
+  }
 });
