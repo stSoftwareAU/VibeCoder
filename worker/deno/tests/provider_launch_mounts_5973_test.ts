@@ -1,167 +1,97 @@
-/** Synthetic mount-boundary checks; no live credentials or runtime required. */
+/** Synthetic filesystem boundary checks, without process or runtime probes. */
 import { assertEquals, assertRejects } from "@std/assert";
-import { fileURLToPath } from "node:url";
-import { buildLaunchPlanForCommand } from "../commands/container_launch_plan.ts";
+import { buildContainerLaunchPlan } from "../lib/container_launch.ts";
+import { resolveAgentProvider } from "../lib/agent_provider.ts";
 import { assertProviderMountIsolation } from "../lib/provider_launch_mounts.ts";
-import { providerCredentialStageRoot } from "../lib/provider_credential_stage.ts";
-
-const repoRoot = fileURLToPath(new URL("../../../", import.meta.url)).replace(
-  /[\\/]+$/,
-  "",
-);
+import { launchInputs } from "./support/container_launch_fixture.ts";
 
 Deno.test("Issue #5973: all bind mounts are checked for enclosing pools, traversal and symlink aliases", async () => {
   const home = await Deno.makeTempDir({ prefix: "provider-mount-5973-" });
   try {
-    const credentialDir = `${home}/enclosing/credentials`;
-    await Deno.mkdir(`${credentialDir}/gh`, { recursive: true });
-    await Deno.mkdir(`${credentialDir}/claude`);
-    await Deno.writeTextFile(
-      `${credentialDir}/claude/provider.env`,
-      "CLAUDE_CODE_OAUTH_TOKEN=synthetic-selected\n",
-      { mode: 0o600 },
-    );
-    await Deno.writeTextFile(
-      `${home}/config.json`,
-      JSON.stringify({ agent_provider: "claude", agent_providers: ["claude"] }),
-    );
-    const values: Record<string, string> = {
-      HOME: home,
-      CONFIG_PATH: `${home}/config.json`,
-      VIBE_CREDENTIAL_DIR: credentialDir,
-      WORK_DIR: `${home}/work`,
-    };
-    const options = {
-      env: (name: string) => values[name],
-      probe: (candidate: { executable: string }) =>
-        Promise.resolve({
-          available: true,
-          path: `/usr/bin/${candidate.executable}`,
-        }),
-    };
-    // Use the real host selection and staging path.
+    const credentialDir = `${home}/credentials`;
+    const stageRoot = `${home}/stage`;
+    const selectedSource = `${stageRoot}/own/claude`;
     for (
-      const [platform, runtime] of [["linux", "docker"]] as const
-    ) {
-      const plan = await buildLaunchPlanForCommand(
-        repoRoot,
-        `runtime-${runtime}`,
-        {
-          ...options,
-          platform,
-          probe: (candidate) =>
-            Promise.resolve({
-              available: candidate.executable === runtime,
-              path: `/usr/bin/${candidate.executable}`,
-            }),
-          selectProviderToken: (tokens) => tokens[0] ?? null,
-        },
-      );
-      const selected = plan.mounts.find((m) =>
-        m.target.endsWith("/credentials/claude")
-      )!;
-      assertEquals(
-        await Deno.readTextFile(`${selected.source}/provider.env`),
-        "CLAUDE_CODE_OAUTH_TOKEN=synthetic-selected\n",
-      );
-      const input = {
-        credentialDir,
-        stageRoot: providerCredentialStageRoot(home),
-        providerSources: { claude: selected.source },
-      };
-      for (
-        const source of [
-          home,
-          `${home}/missing/../enclosing/credentials`,
-          input.stageRoot,
-        ]
-      ) {
-        for (const readOnly of [false, true]) {
-          await assertRejects(
-            () =>
-              assertProviderMountIsolation({
-                ...plan,
-                mounts: [...plan.mounts, {
-                  source,
-                  target: "/extra",
-                  readOnly,
-                }],
-              }, input),
-            Error,
-            "an enclosing or alternate mount exposes provider credentials or another launch",
-          );
-        }
-      }
-      for (const source of [`${credentialDir}/claude`, `${home}/not-staged`]) {
+      const path of [
+        `${credentialDir}/gh`,
+        `${credentialDir}/claude`,
+        selectedSource,
+      ]
+    ) await Deno.mkdir(path, { recursive: true });
+    await Deno.writeTextFile(
+      `${selectedSource}/provider.env`,
+      "CLAUDE_CODE_OAUTH_TOKEN=synthetic-selected\n",
+    );
+    const plan = buildContainerLaunchPlan({
+      ...launchInputs(credentialDir),
+      agentProviders: [resolveAgentProvider("claude")],
+      providerCredentialSources: { claude: selectedSource },
+    });
+    const selected = plan.mounts.find((m) =>
+      m.target.endsWith("/credentials/claude")
+    )!;
+    const input = {
+      credentialDir,
+      stageRoot,
+      providerSources: { claude: selectedSource },
+    };
+    for (const source of [home, `${home}/missing/../credentials`, stageRoot]) {
+      for (const readOnly of [false, true]) {
         await assertRejects(
           () =>
             assertProviderMountIsolation({
               ...plan,
-              mounts: plan.mounts.map((m) =>
-                m === selected ? { ...m, source } : m
-              ),
-            }, { ...input, providerSources: { claude: source } }),
-          Error,
-          "provider isolation requires a dedicated staged source outside the credential pool",
-        );
-      }
-      await assertProviderMountIsolation(plan, input);
-      if (Deno.build.os !== "windows") {
-        const alias = `${home}/alias-${runtime}`;
-        await Deno.symlink(credentialDir, alias);
-        await assertRejects(
-          () =>
-            assertProviderMountIsolation({
-              ...plan,
-              mounts: [...plan.mounts, {
-                source: `${home}/missing/../alias-${runtime}`,
-                target: "/extra",
-                readOnly: true,
-              }],
+              mounts: [...plan.mounts, { source, target: "/extra", readOnly }],
             }, input),
           Error,
           "an enclosing or alternate mount exposes provider credentials or another launch",
         );
       }
     }
-    // A configured enclosing writable log mount must fail at the production boundary.
-    await Deno.writeTextFile(
-      `${home}/config.json`,
-      JSON.stringify({
-        agent_provider: "claude",
-        log_dir: `${home}/enclosing`,
-      }),
-    );
-    await assertRejects(
-      () =>
-        buildLaunchPlanForCommand(repoRoot, "unsafe-logs", {
-          ...options,
-          selectProviderToken: (tokens) => tokens[0] ?? null,
-        }),
-      Error,
-      "an enclosing or alternate mount exposes provider credentials or another launch",
-    );
-    await assertRejects(
-      () => Deno.stat(`${providerCredentialStageRoot(home)}/unsafe-logs`),
-      Deno.errors.NotFound,
-    );
-    await Deno.writeTextFile(
-      `${home}/config.json`,
-      JSON.stringify({ agent_provider: "claude" }),
-    );
+    for (const source of [`${credentialDir}/claude`, `${home}/not-staged`]) {
+      await assertRejects(
+        () =>
+          assertProviderMountIsolation({
+            ...plan,
+            mounts: plan.mounts.map((m) =>
+              m === selected ? { ...m, source } : m
+            ),
+          }, { ...input, providerSources: { claude: source } }),
+        Error,
+        "provider isolation requires a dedicated staged source outside the credential pool",
+      );
+    }
     if (Deno.build.os !== "windows") {
+      const alias = `${home}/alias`;
+      await Deno.symlink(credentialDir, alias);
+      await assertRejects(
+        () =>
+          assertProviderMountIsolation({
+            ...plan,
+            mounts: [...plan.mounts, {
+              source: `${home}/missing/../alias`,
+              target: "/extra",
+              readOnly: true,
+            }],
+          }, input),
+        Error,
+        "an enclosing or alternate mount exposes provider credentials or another launch",
+      );
       await Deno.remove(`${credentialDir}/gh`);
       await Deno.symlink(credentialDir, `${credentialDir}/gh`);
       await assertRejects(
-        () =>
-          buildLaunchPlanForCommand(repoRoot, "unsafe-gh", {
-            ...options,
-            selectProviderToken: (tokens) => tokens[0] ?? null,
-          }),
+        () => assertProviderMountIsolation(plan, input),
         Error,
         "GitHub credential mount aliases another directory",
       );
+      await Deno.remove(`${credentialDir}/gh`);
+      await Deno.mkdir(`${credentialDir}/gh`);
     }
+    await assertProviderMountIsolation(plan, input);
+    assertEquals(
+      await Deno.readTextFile(`${selectedSource}/provider.env`),
+      "CLAUDE_CODE_OAUTH_TOKEN=synthetic-selected\n",
+    );
   } finally {
     await Deno.remove(home, { recursive: true });
   }

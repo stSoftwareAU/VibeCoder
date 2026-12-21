@@ -1503,13 +1503,12 @@ Deno.test("Issue #5973: ambiguous credentials and malformed subscription seeds r
   }
 });
 
-Deno.test("Issue #5973: launch plans require staged sources instead of the original provider pool", () => {
+Deno.test("Issue #5973: launch plans require explicit staged credential sources", () => {
   const inputs = launchInputs("/home/operator/credentials");
   const provider = resolveAgentProvider("claude");
   const refused: (Readonly<Record<string, string>> | undefined)[] = [
     undefined,
     {},
-    { claude: "/home/operator/credentials/claude" },
   ];
   for (const providerCredentialSources of refused) {
     assertThrows(
@@ -1520,7 +1519,7 @@ Deno.test("Issue #5973: launch plans require staged sources instead of the origi
           providerCredentialSources,
         }),
       Error,
-      "Refusing to launch:",
+      "claude requires staged credentials",
     );
   }
   const plan = buildContainerLaunchPlan({
@@ -1600,6 +1599,65 @@ Deno.test("Issue #5973: duplicate login JSON fields cannot carry a second creden
       await Deno.readTextFile(`${staged.codex}/auth.json`),
       '{"tokens":{"access_token":"synthetic-selected-access","refresh_token":"synthetic-selected-refresh"}}',
     );
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: the production launch boundary rejects enclosing logs and aliased credentials without removing concurrent staging", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    await Deno.mkdir(`${home}/enclosing`);
+    const actualCredentials = `${home}/enclosing/credentials`;
+    await Deno.rename(credentialDir, actualCredentials);
+    const options = {
+      ...launchEnv(home, actualCredentials),
+      selectProviderToken: pick("provider"),
+    };
+    const concurrent = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "boundary-concurrent",
+      options,
+    );
+    await Deno.writeTextFile(
+      `${home}/config.json`,
+      JSON.stringify({ log_dir: `${home}/enclosing` }),
+    );
+    await assertRejects(
+      () => buildLaunchPlanForCommand(REPO_ROOT, "boundary-refused", options),
+      Error,
+      "an enclosing or alternate mount exposes provider credentials or another launch",
+    );
+    await assertRejects(
+      () => Deno.stat(`${providerCredentialStageRoot(home)}/boundary-refused`),
+      Deno.errors.NotFound,
+    );
+    await Deno.writeTextFile(`${home}/config.json`, "{}");
+    if (Deno.build.os !== "windows") {
+      await Deno.remove(`${actualCredentials}/gh`);
+      await Deno.symlink(actualCredentials, `${actualCredentials}/gh`);
+      await assertRejects(
+        () => buildLaunchPlanForCommand(REPO_ROOT, "boundary-alias", options),
+        Error,
+        "GitHub credential mount aliases another directory",
+      );
+      await Deno.remove(`${actualCredentials}/gh`);
+      await Deno.mkdir(`${actualCredentials}/gh`);
+    }
+    const accepted = await buildLaunchPlanForCommand(
+      REPO_ROOT,
+      "boundary-allowed",
+      options,
+    );
+    for (const plan of [concurrent, accepted]) {
+      const source = plan.mounts.find((m) =>
+        m.target.endsWith("/credentials/claude")
+      )!.source;
+      assertEquals(
+        await Deno.readTextFile(`${source}/provider.env`),
+        `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_A}\n`,
+      );
+    }
   } finally {
     await Deno.remove(home, { recursive: true });
   }

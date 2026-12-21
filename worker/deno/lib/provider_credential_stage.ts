@@ -345,14 +345,10 @@ export async function stageSelectedProviderCredentials(options: {
           await readRequiredTokenInput(provider.id, selectedPath),
           [
             ...provider.credentials.envVars,
-            ...(provider.id === "codex"
-              ? ["CODEX_HOME"]
-              : provider.id === "gemini"
-              ? ["GEMINI_CLI_HOME"]
-              : []),
+            ...(provider.credentials.stateEnvVars ?? []),
           ],
         );
-      const pointers = new Set(["CODEX_HOME", "GEMINI_CLI_HOME"]);
+      const pointers = new Set(provider.credentials.stateEnvVars ?? []);
       const secrets = entries.filter((entry) => !pointers.has(entry.name));
       if (new Set(secrets.map((entry) => entry.value)).size > 1) {
         throw new Error(
