@@ -330,6 +330,13 @@ Deno.test("Issue #5973: legacy shared state is retained outside the invocation a
       `${fixture.parent.WORK_DIR}-agent-state/claude-config/projects`;
     await Deno.mkdir(legacy, { recursive: true });
     await Deno.writeTextFile(`${legacy}/unselected.jsonl`, "synthetic-old-run");
+    fixture.parent.CODEX_HOME = "relative-home";
+    await assertRejects(
+      () => fixture.prepare("codex"),
+      Error,
+      "provider state path is not absolute",
+    );
+    delete fixture.parent.CODEX_HOME;
     fixture.parent.CODEX_API_KEY = "synthetic-second-codex-account";
     await assertRejects(
       () => fixture.prepare("codex"),

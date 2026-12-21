@@ -87,6 +87,9 @@ export async function prepareProviderInvocation(input: {
       ? "GEMINI_CLI_HOME"
       : "CLAUDE_CONFIG_DIR";
     const selectedHome = childEnv[stateVariable];
+    if (selectedHome && !posix.isAbsolute(selectedHome)) {
+      throw new Error("provider state path is not absolute");
+    }
     const subscription =
       (provider.id === "codex" || provider.id === "gemini") && selectedHome;
     if (subscription) {
@@ -290,6 +293,16 @@ export async function prepareProviderInvocation(input: {
       });
       if (!written.ok) throw written.error;
     };
+    const saveSnapshot = async (id: string) => {
+      const saved = await Deno.makeTempDir({ dir: root, prefix: "session-" });
+      try {
+        await copyState(config, `${saved}/config`);
+        await saveIndex(id, saved);
+      } catch (error) {
+        await Deno.remove(saved, { recursive: true });
+        throw error;
+      }
+    };
     return {
       masks,
       rootMask,
@@ -300,44 +313,51 @@ export async function prepareProviderInvocation(input: {
       async finish(sessionId) {
         if (finished) return;
         finished = true;
+        const failures: unknown[] = [];
         try {
-          if (!started) return;
-          if (await canonicalLaunchPath(config) !== config) {
-            throw new Error("invocation state aliases another path");
-          }
-          if (login) {
-            if (await canonicalLaunchPath(login.own) !== login.own) {
-              throw new Error("subscription state aliases another path");
+          if (started) {
+            if (await canonicalLaunchPath(config) !== config) {
+              throw new Error("invocation state aliases another path");
             }
-            const refreshed = await readCredentialInput(login.own);
-            if (refreshed !== null) await persistRefresh(refreshed);
+            if (login) {
+              if (await canonicalLaunchPath(login.own) !== login.own) {
+                throw new Error("subscription state aliases another path");
+              }
+              const refreshed = await readCredentialInput(login.own);
+              if (refreshed !== null) await persistRefresh(refreshed);
+            }
+            // Trusted budget readers still consume the selected account's rollouts.
+            if (selectedHome && subscription) {
+              await copyState(config, selectedHome);
+            }
           }
-          // Trusted budget readers still consume the selected account's rollouts.
-          if (selectedHome && subscription) {
-            await copyState(config, selectedHome);
-          }
-        } finally {
+        } catch (error) {
+          failures.push(error);
+        }
+        try {
           const id = sessionId && isPersistableSessionId(sessionId, provider.id)
             ? sessionId
             : selectedSession;
-          try {
-            if (started && id && await canonicalLaunchPath(config) === config) {
-              const saved = await Deno.makeTempDir({
-                dir: root,
-                prefix: "session-",
-              });
-              try {
-                await copyState(config, `${saved}/config`);
-                await saveIndex(id, saved);
-              } catch (error) {
-                await Deno.remove(saved, { recursive: true });
-                throw error;
-              }
-            }
-          } finally {
-            // Recursive removal does not follow child-written symlinks.
-            await Deno.remove(own, { recursive: true });
+          if (started && id && await canonicalLaunchPath(config) === config) {
+            await saveSnapshot(id);
           }
+        } catch (error) {
+          failures.push(error);
+        }
+        try {
+          // Recursive removal does not follow child-written symlinks.
+          await Deno.remove(own, { recursive: true });
+        } catch (error) {
+          failures.push(error);
+        }
+        if (failures.length === 1) throw failures[0];
+        if (failures.length > 1) {
+          throw new AggregateError(
+            failures,
+            failures.map((error) =>
+              error instanceof Error ? error.message : String(error)
+            ).join("; "),
+          );
         }
       },
     };
