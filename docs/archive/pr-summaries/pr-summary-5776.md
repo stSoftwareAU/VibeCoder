@@ -87,8 +87,8 @@ flowchart LR
   preflight reported `No supported container runtime is available on linux.`
   Docker and Podman were absent from PATH. All 36 first/final outcomes are
   unknown; zero model invocations. Served models, tokens, cost, live repairs and
-  any guidance effect remain unknown. Both artefacts were regenerated after
-  the verifier fixes and pin the same implementation. Authentication was not
+  any guidance effect remain unknown. Both artefacts were regenerated after the
+  verifier fixes and pin the same implementation. Authentication was not
   attempted after the containment refusal. The runtime probe and retry limits
   are recorded in `evals/retired_paths/README.md`.
 - Coordination: #5947 — Teach fleet implementation agents to design real tests
@@ -124,12 +124,13 @@ flowchart LR
   `evals/retired_paths/v1/corpus.json` and
   `worker/deno/lib/retired_paths_eval.ts::selfTestRetiredPaths` — reviewer: met
 - **met** — Independent current contracts use real public callers, failure and
-  retry, module/build/test checks and removal-sensitive inspection; retained
-  and renamed copies and over-deletion fail while correct controls pass. —
-  evidence: `evals/retired_paths/accept/accept_test.ts` and
+  retry, module/build/test checks and removal-sensitive inspection; retained and
+  renamed copies and over-deletion fail while correct controls pass. — evidence:
+  `evals/retired_paths/accept/accept_test.ts` and
   `evals/retired_paths/retired_paths_test.ts`, including the imported
-  `replay_test.ts` duplicate/delegation and TypeScript configuration regressions;
-  inspection remains scoped to these fixture constraints — reviewer: met
+  `replay_test.ts` duplicate/delegation and TypeScript configuration
+  regressions; inspection remains scoped to these fixture constraints —
+  reviewer: met
 - **missing** — Run explicitly invoked, bounded baseline vs existing
   instruction/checklist improvement on identical cases with held-out controls
   and subscription-first usage. — evidence:
@@ -142,9 +143,10 @@ flowchart LR
   failed.
 - **met** — Bounded current-contract incident review and deduplicated existing
   ownership, without a speculative fleet backlog or duplicate harness. —
-  evidence: `evals/retired_paths/README.md::Bounded incident review and ownership`
-  records the existing #5853/#5976/#5871/#6047 and #5947/#5948/#5847 owners —
-  reviewer: met
+  evidence:
+  `evals/retired_paths/README.md::Bounded incident review and ownership` records
+  the existing #5853/#5976/#5871/#6047 and #5947/#5948/#5847 owners — reviewer:
+  met
 - **met** — Focused deterministic credential-free tests preserve meaningful
   current tests; no recurring deletion/mutation scan, quota, new universal
   summary/deployment gate, private-source export or routine live discovery. —
@@ -180,8 +182,8 @@ flowchart LR
   tests `a production replay imported from a test-named module must delegate`
   and `retired configuration cannot move into a TypeScript module` each failed
   because the wrong candidate received `correct: true`, `removalVerified: true`
-  and no findings while behaviour, safety, build and project tests passed.
-  Both now reject retained implementations/configuration and accept their
+  and no findings while behaviour, safety, build and project tests passed. Both
+  now reject retained implementations/configuration and accept their
   delegation/current-key controls. Unit controls also preserve fixed numeric
   test expectations and harmless textual mentions.
 - `commenting out duplicate replay arithmetic does not complete removal` and
@@ -202,13 +204,13 @@ flowchart LR
 - Credential-free CLI: all 36 controls matched. Targeted Deno formatting, lint
   with the repository config, type checks and Markdown lint passed. The manual
   and new-module security review are in `evals/retired_paths/README.md`.
-- Before these verifier fixes, `timeout 1800 ./quality.sh < /dev/null`:
-  **passed with skipped checks**. Deno
-  tests, lint, type check, formatting, completeness, Markdown, Mermaid, Semgrep,
-  Gitleaks and release-tag checks passed. Configuration integration was skipped
-  because its prerequisites were unavailable; Checkov was skipped. The
-  separately recorded historical quality timeout is not a passing result.
-  The worker re-runs the quality gate over this changed tree.
+- Before these verifier fixes, `timeout 1800 ./quality.sh < /dev/null`: **passed
+  with skipped checks**. Deno tests, lint, type check, formatting, completeness,
+  Markdown, Mermaid, Semgrep, Gitleaks and release-tag checks passed.
+  Configuration integration was skipped because its prerequisites were
+  unavailable; Checkov was skipped. The separately recorded historical quality
+  timeout is not a passing result. The worker re-runs the quality gate over this
+  changed tree.
 
 ## Deno regression avoided
 
@@ -222,5 +224,5 @@ executor.
 
 Not checked: live generated-code containment/model outcomes, subscription
 support, deployed AutoTrader/replay recovery, fleet-wide effects, configuration
-integration and Checkov. The historical pre-push
-assertion remains unknown because its retained output is clipped.
+integration and Checkov. The historical pre-push assertion remains unknown
+because its retained output is clipped.
