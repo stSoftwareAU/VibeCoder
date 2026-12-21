@@ -41,22 +41,21 @@ its complete gRPC protocol or a container build.
 
 ## Recorded — Claude / DeepSeek native CLI 2.1.353
 
-`claude-2.1.353-recorded.jsonl` and `deepseek-2.1.353-recorded.jsonl` came
-from the integrity-verified official native package on Linux ARM64. The
-registered providers'
-`buildInvocation` and `buildChildEnv` methods supplied the actual worker argv
-and environment; the CLI contacted a loopback Anthropic-protocol SSE fixture
-with synthetic credentials, isolated HOME/config and no ambient MCP settings.
-The fixture asserted Claude's API-key header and DeepSeek's selected bearer
-credential, with no Anthropic API-key header for DeepSeek.
+`claude-2.1.353-recorded.jsonl` and `deepseek-2.1.353-recorded.jsonl` came from
+the integrity-verified official native package on Linux ARM64. The registered
+providers' `buildInvocation` and `buildChildEnv` methods supplied the actual
+worker argv and environment; the CLI contacted a loopback Anthropic-protocol SSE
+fixture with synthetic credentials, isolated HOME/config and no ambient MCP
+settings. The fixture asserted Claude's API-key header and DeepSeek's selected
+bearer credential, with no Anthropic API-key header for DeepSeek.
 
 Each run returned `fixture-native-ok`, 10 input tokens and 4 output tokens and
 exited 0. Separate real runs verified aliases fable/opus/sonnet/haiku against
 claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5;
 DeepSeek's requested `deepseek-v4` reached its fixture unchanged. These are
 protocol observations, not live account or container qualification. The saved
-streams normalise working directories, session IDs and message UUIDs; other
-CLI fields remain as captured. Historical error fixtures below remain intact.
+streams normalise working directories, session IDs and message UUIDs; other CLI
+fields remain as captured. Historical error fixtures below remain intact.
 
 ## Recorded — Claude Code 2.1.261 (historical capture)
 

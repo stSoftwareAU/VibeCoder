@@ -96,10 +96,11 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   Linux native ELF payloads. Both tarballs were checked against npm SHA-512
   integrity; their raw binary SHA-256 values now pin the unchanged direct
   native installers. AMD64 and ARM64 packages were published on 18 December,
-  17:39:47 and 17:39:05 UTC respectively, both past 24 hours. Direct native
-  distribution byte identity still requires fresh CI; the native manifest
-  host remains inaccessible locally. This is independent native-payload
-  verification, not a version selected from an npm alias alone.
+  17:39:47 and 17:39:05 UTC respectively, both past 24 hours. Fresh native CI
+  builds verified that the direct native downloads match those payload hashes
+  on both architectures. The native manifest host remains inaccessible
+  locally; byte identity was established independently rather than selecting
+  a version from an npm alias alone.
 - Gemini: retain 0.68.0 pending upgrade qualification. Both the baseline and
   candidate fail the worker no-MCP protocol; see the real observations below.
 - Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
@@ -229,28 +230,34 @@ cross-repository write authority to fix their new compiler warnings.
 The resumed workspace had 494 GiB free. Docker and Podman are absent, including
 both managed Docker sockets. No local build was possible.
 
-[Container CI run 50734749852](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50734749852)
-passed all five jobs on checkpoint `b730a4feb9ad1d6df904a636c94290123b91a5c8`:
-change detection, default AMD64, default ARM64 and both native provider-variant
-builds. Its uploaded provider reports were retrieved. This checkpoint predates
-the Ruby base refresh in this increment; these are not builds of that new base.
-The GitHub results-receiver log host returned Forbidden, so detailed common-tool
-logs were not retrieved. The reported IDs below identify local image
-configurations, not published OCI manifest digests.
+[Container CI run 50737723570](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50737723570)
+uses checkpoint `047068871068c4b1993bc2c1430dc81eff9adb86`, with the current
+selected runtime versions/checksums and refreshed Ruby base. Both native
+provider jobs and the default ARM64 job passed; default AMD64 is still running.
+Manifest notes and fixture assertions were corrected subsequently, so this is
+checkpoint build evidence, not final-head release qualification. The uploaded
+provider reports were retrieved. The GitHub results-receiver log host returned
+Forbidden on the earlier run, so detailed common-tool logs were not retrieved.
+The IDs below identify image configurations, not published OCI index digests.
 
 | Architecture | All-provider image configuration ID | Reported provider versions |
 | --- | --- | --- |
-| AMD64 | `sha256:d5826ac9da953b6434568b0e4e50406d5af35257c2c8ac4a68f58719555324f5` | Claude/DeepSeek 2.1.322; Codex 0.179.0; Gemini 0.68.0 |
-| ARM64 | `sha256:ffbaec62de741736434690205ba52228923bdf11d627fdb02fd986b549b30626` | Claude/DeepSeek 2.1.322; Codex 0.179.0; Gemini 0.68.0 |
+| AMD64 | `sha256:c2f822b5b4c211fd061151cdd2f7006b163eebe921718557e3723674bd24c7b7` | Claude/DeepSeek 2.1.353; Codex 0.179.0; Gemini 0.68.0 |
+| ARM64 | `sha256:4f4f26575d21c95fe79fad82c7e976fe7a042345ae2dc75bd7e8f9944ad70c58` | Claude/DeepSeek 2.1.353; Codex 0.179.0; Gemini 0.68.0 |
+
+Earlier runs 50734749852 and 50736644439 passed all five jobs. The latter
+qualified the refreshed Ruby base with the previous provider pins. Their
+superseded image IDs remain in the JSON receipts.
 
 The native provider jobs build the complete provider set with
 `--pull --no-cache`, verify its stamp and provider versions without a network,
 and run the Codex host help. Existing default-image jobs verify common tools
 and isolation. This covers the default set and four-provider coexistence,
 rather than a separate build for every non-empty subset. Cache invalidation
-also retains the existing image-identity regression tests. Current-head builds
-with the refreshed Ruby digest and final browser parity after #6046 remain
-unverified. No image was published and no live fleet rollout was observed.
+also retains the existing image-identity regression tests; a deliberately
+seeded stale Docker layer was not exercised. Final-head required CI and browser
+parity after #6046 remain unverified. No image was published and no live fleet
+rollout was observed.
 
 ## New-module security review
 

@@ -12,9 +12,9 @@
       "publishedAt": "2026-12-18T17:39:47.684Z",
       "source": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.353",
       "status": "updated",
-      "reason": "Official platform packages contain native ELF binaries, not just an npm alias. Both packages clear 24 hours. Real ARM64 worker-builder loopback protocol and credential-routing probes passed. Direct native URL byte identity still needs fresh CI.",
+      "reason": "Both official native packages clear 24 hours and passed SHA-512 integrity. Fresh AMD64/ARM64 provider image builds verified that the unchanged direct native download yields exactly those payload SHA-256 values. Actual worker-builder ARM64 fixture protocol, aliases and selected credentials passed.",
       "withdrawal": "Neither official Linux platform package is deprecated; registry withdrawal was not indicated.",
-      "integrity": "Each tarball SHA-512 matches the npm integrity field; raw native payload SHA-256 values are the provider pins. Direct distribution is verified by the unchanged installer at build time.",
+      "integrity": "Independent native payload SHA-256 from npm integrity-verified platform packages matches the direct native distribution in fresh native CI builds on both architectures (run 50737723570).",
       "beforeSha256": {
         "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
         "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
@@ -157,9 +157,9 @@
       "publishedAt": "2026-12-18T17:39:47.684Z",
       "source": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.353",
       "status": "updated",
-      "reason": "Official platform packages contain native ELF binaries, not just an npm alias. Both packages clear 24 hours. Real ARM64 worker-builder loopback protocol and credential-routing probes passed. Direct native URL byte identity still needs fresh CI.",
+      "reason": "Both official native packages clear 24 hours and passed SHA-512 integrity. Fresh AMD64/ARM64 provider image builds verified that the unchanged direct native download yields exactly those payload SHA-256 values. Actual worker-builder ARM64 fixture protocol, aliases and selected credentials passed.",
       "withdrawal": "Neither official Linux platform package is deprecated; registry withdrawal was not indicated.",
-      "integrity": "Each tarball SHA-512 matches the npm integrity field; raw native payload SHA-256 values are the provider pins. Direct distribution is verified by the unchanged installer at build time.",
+      "integrity": "Independent native payload SHA-256 from npm integrity-verified platform packages matches the direct native distribution in fresh native CI builds on both architectures (run 50737723570).",
       "beforeSha256": {
         "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
         "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
@@ -1802,12 +1802,12 @@
     "reason": "No container runtime or OCI access; the package inventory of the digest-pinned Ruby base and Playwright install-deps layer could not be observed. Host package versions are not substituted for built-image versions."
   },
   "builds": {
-    "amd64": "not run: docker command absent; both managed sockets absent",
-    "arm64": "not run: docker command absent; both managed sockets absent",
+    "amd64": "Native provider build passed on checkpoint 047068871068c4b1993bc2c1430dc81eff9adb86; current selected versions and checksums; no local build.",
+    "arm64": "Native provider build passed on checkpoint 047068871068c4b1993bc2c1430dc81eff9adb86; current selected versions and checksums; no local build.",
     "imageDigests": [],
     "published": false,
     "rolledOut": false,
-    "diskBeforeBuildAttempt": "501 GiB available on the workspace filesystem",
+    "diskBeforeBuildAttempt": "494 GiB available at resume; Docker/Podman unavailable locally",
     "probe": "docker --host=unix:///var/run/docker.sock info: docker: command not found; stat: both /var/run/docker.sock and /run/codex-docker/docker.sock do not exist",
     "ciPrepared": {
       "workflow": ".github/workflows/container-build.yml",
@@ -1828,7 +1828,11 @@
         "provider-versions-<arch>.txt",
         "image-id-<arch>.txt"
       ],
-      "result": "not executed in this environment; IDs are local image configuration IDs, not published registry digests"
+      "result": "Executed successfully for both native provider matrices in run 50737723570; configuration IDs are recorded separately from unpublished OCI digests."
+    },
+    "imageConfigIds": {
+      "amd64": "sha256:c2f822b5b4c211fd061151cdd2f7006b163eebe921718557e3723674bd24c7b7",
+      "arm64": "sha256:4f4f26575d21c95fe79fad82c7e976fe7a042345ae2dc75bd7e8f9944ad70c58"
     }
   },
   "revalidatedAt": "2026-12-21T03:42:37.283469+00:00",
@@ -1963,7 +1967,8 @@
           "served": "deepseek-v4"
         }
       ],
-      "credentials": "Fixture-only loopback headers asserted: Claude API key; DeepSeek selected bearer and no Anthropic API key. Registered provider invocation/environment builders used. No live provider contacted."
+      "credentials": "Fixture-only loopback headers asserted: Claude API key; DeepSeek selected bearer and no Anthropic API key. Registered provider invocation/environment builders used. No live provider contacted.",
+      "directDistributionCrossCheck": "Both native CI provider builds passed the unchanged installer checksum checks and reported 2.1.353; run 50737723570."
     },
     "semgrepMirror": "GitHub Packages version metadata refused this credential with HTTP 403 (read:packages required); no credential scope was expanded.",
     "sudoTracker": "Debian security tracker also returned HTTP 403; no currency claim added.",
@@ -1971,7 +1976,31 @@
       "run": 50737723570,
       "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50737723570",
       "revision": "047068871068c4b1993bc2c1430dc81eff9adb86",
-      "status": "running; validates 2.1.353 direct native source hashes and the refreshed Ruby base"
+      "status": "Both native provider-variants jobs passed; default AMD64 job still running.",
+      "providerImages": {
+        "amd64": {
+          "configId": "sha256:c2f822b5b4c211fd061151cdd2f7006b163eebe921718557e3723674bd24c7b7",
+          "versions": {
+            "claude": "2.1.353 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.353 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+          "scope": "Current selected runtime pins. Manifest notes changed subsequently; this is the named checkpoint build, not a publication digest."
+        },
+        "arm64": {
+          "configId": "sha256:4f4f26575d21c95fe79fad82c7e976fe7a042345ae2dc75bd7e8f9944ad70c58",
+          "versions": {
+            "claude": "2.1.353 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.353 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+          "scope": "Current selected runtime pins. Manifest notes changed subsequently; this is the named checkpoint build, not a publication digest."
+        }
+      }
     }
   }
 }
