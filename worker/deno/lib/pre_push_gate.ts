@@ -104,7 +104,10 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
-import { isTemplateShellcheckScan, SHELLCHECK_TEMPLATE_SEVERITY } from "./shellcheck_template.ts";
+import {
+  isTemplateShellcheckScan,
+  SHELLCHECK_TEMPLATE_SEVERITY,
+} from "./shellcheck_template.ts";
 import type { Result } from "../types.ts";
 import { canRunBinary } from "./markdownlint_check.ts";
 import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
@@ -603,9 +606,10 @@ export async function repoShellcheckPolicy(
         workflowFiles: [path],
       });
     }
-    const commands = runSteps.filter((step) => !isTemplateShellcheckScan(step)).flatMap(executableShellCommands).filter(
-      isShellcheckInvocation,
-    );
+    const commands = runSteps.filter((step) => !isTemplateShellcheckScan(step))
+      .flatMap(executableShellCommands).filter(
+        isShellcheckInvocation,
+      );
     if (
       (actionFlags.value.length > 0 || commands.length > 0) &&
       /SHELLCHECK_OPTS/.test(text)

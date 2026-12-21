@@ -12,7 +12,9 @@ async function probe(options: {
   try {
     await Deno.mkdir(`${dir}/scratch`);
     // The real CLI emits the source after build/ask; no remote service is used.
-    await Deno.writeTextFile(`${dir}/graft`, `#!/usr/bin/env bash
+    await Deno.writeTextFile(
+      `${dir}/graft`,
+      `#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "--version" ]]; then
   echo "$PROBE_VERSION"
@@ -25,7 +27,8 @@ else
   echo 'Unexpected graft invocation' >&2
   exit 2
 fi
-`);
+`,
+    );
     await Deno.chmod(`${dir}/graft`, 0o755);
     const result = await new Deno.Command("bash", {
       args: [SCRIPT.pathname, "0.31.0"],
@@ -42,9 +45,18 @@ fi
       stderr: "piped",
     }).output();
     const remaining = [];
-    for await (const entry of Deno.readDir(`${dir}/scratch`)) remaining.push(entry.name);
-    assertEquals(remaining, [], "the graph probe must remove its temporary repository");
-    return { code: result.code, error: new TextDecoder().decode(result.stderr) };
+    for await (const entry of Deno.readDir(`${dir}/scratch`)) {
+      remaining.push(entry.name);
+    }
+    assertEquals(
+      remaining,
+      [],
+      "the graph probe must remove its temporary repository",
+    );
+    return {
+      code: result.code,
+      error: new TextDecoder().decode(result.stderr),
+    };
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

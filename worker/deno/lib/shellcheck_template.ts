@@ -25,7 +25,8 @@ exit "$status"`;
 
 /** Compare complete scripts; modified scripts use the normal delegation path. */
 export function isTemplateShellcheckScan(script: string): boolean {
-  const normalise = (text: string) => text.replaceAll("\r\n", "\n")
-    .split("\n").map((line) => line.trim()).join("\n").trim();
+  const normalise = (text: string) =>
+    text.replaceAll("\r\n", "\n")
+      .split("\n").map((line) => line.trim()).join("\n").trim();
   return normalise(script) === normalise(SHELLCHECK_TEMPLATE_SCAN);
 }

@@ -1,50 +1,50 @@
 # Container and CI refresh — Issue #6017
 
-This record covers the remaining refresh from `main@cbb4bcd24fc2` on
-21 December 2026. Release selections require an authoritative publication
-time, compatibility and integrity evidence; an unreachable source remains
-unknown. Routine external releases must clear the configured 24-hour floor.
+This record compares the refreshed branch with `main@684ce0443fd4`.
+Authoritative release metadata was re-queried on 21 December 2026. Routine
+external releases clear the 24-hour floor; no new advisory exemption is used.
+Publication times and download integrity are separate evidence. Unknowns remain
+unknown, and selected pins are not a deployment report.
 
 ## Revalidation
 
 Classification: **partially superseded**.
 
-- #6027 (`6c3cf2fc573f`) supplies Node 24.24.0 and signed distribution hashes.
-  #6029 (`8632765fbabc`) adds advisory-aware age enforcement and ARM64 CI.
-- #6035 (`f08bce801606`, #6015) asserts the installed Node runtime before use.
-  These security controls are retained.
-- #5988 (`f91221e0b187`) changes credential staging and integration timeout;
-  neither authorises weakening provider isolation.
-- #6030 (`0d09659f607e`) refreshes nine components and reconciles shared Action
-  pins. #6031 (`a7408b6904a9`) installs manifest-pinned PowerShell in CI.
-- #6026 and #6034 are closed, unmerged attempts; they are evidence to inspect,
-  not delivered scope. Their old release selections need fresh verification.
-- The incomplete path checks were resolved to
-  `.github/workflows/{cargo-audit,cargo-upgrade,security-tree-sweep,semgrep}.yml`
-  and `.node-version`. The GitHub commit API since issue creation reports only
-  #6030 for cargo-upgrade/security-tree-sweep and #6027 for `.node-version`;
-  cargo-audit and semgrep have no intervening changes. No root `Cargo.lock`
-  or `INTENT.md` exists at this head; the INTENT path's API history is empty.
-- #6046 is open and exclusively owns Playwright, MCP, Chromium and FFmpeg.
-  Final browser parity and release evidence wait for that delivery.
+- #6027 (`6c3cf2fc573f`) delivered Node 24.24.0 and verified distribution hashes.
+  #6029 (`8632765fbabc`) added advisory-aware age enforcement and ARM64 CI.
+  #6035 (`f08bce801606`, #6015) asserts the effective Node runtime. These
+  controls remain intact.
+- #5988 (`f91221e0b187`) changed credential staging and integration timeout;
+  #6044 retained the provider-selection isolation contract. The refresh changes
+  neither credential scope nor the agent account, workdir or provider defaults.
+- Earlier deliveries #6030 (`0d09659f607e`) and #6031 (`a7408b6904a9`) refreshed
+  nine components, reconciled shared Actions and installed pinned PowerShell in
+  CI. Those deliveries are preserved. #6026 and #6034 are closed, unmerged
+  attempts; their claimed evidence was not treated as delivery.
+- The incomplete checks were repeated through the GitHub commit API for
+  `.github/workflows/{cargo-audit,cargo-upgrade,security-tree-sweep,semgrep}.yml`,
+  `.node-version`, root `Cargo.lock` and `INTENT.md`, since issue creation.
+  There is no root `Cargo.lock` or `INTENT.md`; their histories are empty.
+  #6030 touched cargo-upgrade/security-tree-sweep; #6027 touched `.node-version`;
+  cargo-audit and semgrep have no intervening commits.
+- The branch incorporates current main's replacement-completeness standard.
+  Removing Graft's native-rebuild code and checks is intentional: the verified
+  0.31.0 package uses WASM grammars. The inline npm source assertions are replaced
+  by execution tests of its shared installer. The contributing-guide change
+  updates the PowerShell version; it removes no unrelated guidance.
+- #6046 remains open and exclusively owns Playwright, MCP, Chromium, FFmpeg,
+  browser dependency/seed files and matching CI changes. Browser pins are
+  untouched here; final browser parity remains blocked on that delivery.
 
-## Acceptance scope
+## Complete selection inventory
 
-- Delivered on main: the security changes and earlier increments above.
-- Outstanding here: remaining release audit, coupled tool and CI pins,
-  effective-version checks, provider compatibility and build evidence.
-- Blocked on #6046: browser implementation and final browser parity.
-- External: publication through the standard release process and subsequent
-  live fleet rollout verification. A successful build is not a deployment.
+The [JSON record](container-refresh-6017.json) contains the upstream URLs,
+selected publication times, before/after checksums, refreshed metadata receipts,
+Action resolutions, build arguments and exact unchanged reasons. The table
+below includes CI-only tools, which are not added to the worker image merely
+for inventory completeness. `unknown` is not a currency or safety claim.
 
-## Inventory and release evidence
-
-The [machine-readable audit](container-refresh-6017.json) records every manifest
-entry, both architecture checksums, Codex host/code-mode-host pins, image
-indexes, extra arguments, and Action resolutions. `null` publication times
-mean unknown. This is a partial refresh, not an all-current certification.
-
-| Component | Before | After | Publication (UTC) | Result / hold |
+| Component | Before | Selected | Selected publication (UTC) | Outcome |
 | --- | --- | --- | --- | --- |
 | claude | 2.1.322 | 2.1.322 | 2026-11-10T01:58:41.811Z | unknown |
 | codex | 0.167.2 | 0.179.0 | 2026-12-17T22:51:58Z | updated |
@@ -63,7 +63,7 @@ mean unknown. This is a partial refresh, not an all-current certification.
 | markdownlint-cli2 | 0.24.2 | 0.25.0 | 2026-12-18T05:35:50.450Z | updated |
 | cspell | 10.7.0 | 10.7.0 | 2026-12-02T07:49:20.047Z | current-release |
 | graft | 0.25.0 | 0.31.0 | 2026-12-17T00:22:03.026Z | updated |
-| rust | 1.99.1 | 1.99.1 | unknown | held |
+| rust | 1.99.1 | 1.99.1 | 2026-10-15 | held |
 | semgrep | 1.182.1 | 1.182.1 | 2026-10-22T02:11:13.063425Z | unknown |
 | pyyaml | 6.0.5 | 6.0.5 | 2026-12-15T00:31:17.357270Z | current-release |
 | codegraph | 1.6.7 | 1.6.7 | 2026-11-30T15:13:17Z | current-release |
@@ -81,20 +81,133 @@ mean unknown. This is a partial refresh, not an all-current certification.
 | docker.io/floci/floci | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | unknown | unknown |
 | sudo | 1.9.16p2-3+deb13u5 | 1.9.16p2-3+deb13u5 | unknown | unknown |
 | playwright-mcp | 0.0.75 | 0.0.75 | unknown | blocked |
+| zizmor | 1.29.0 | 1.33.1 | 2026-11-22T22:36:57Z | updated |
+| TruffleHog | 3.97.0 | 3.100.2 | 2026-12-17T15:52:12Z | updated |
+| Trivy | 0.70.0 (Action default) | 0.77.0 | 2026-12-01T10:54:41Z | updated |
+| cargo-audit | 0.22.2 | 0.23.0 | 2026-11-10T13:59:23Z | updated |
+| cargo-edit | 0.13.14 | 0.13.14 | 2026-10-21T21:59:24Z | current-release |
+| Checkov | 3.3.29 | 3.3.29 | 2026-10-13T11:40:02.495789Z | unknown |
+| CodeQL | 2.27.7 | 2.27.7 | 2026-12-14T17:56:13Z | current-release |
+| cargo-llvm-cov | floating action input | 0.9.4 | 2026-12-06T14:09:12Z | updated |
 
-No routine release receives an age bypass. The Node advisory exception remains
-recorded by #6016, and #6046 owns the Chromium advisory and browser patch proof.
-The remaining unknowns above are not evidence of a safe or current version.
+### Explicit holds and unknowns
 
-## Inventory boundary
+- Claude/DeepSeek: npm advertises 2.1.353 (18 December, 17:37 UTC), but the
+  official native manifest and binaries return HTTP 403. Their independent
+  2.1.322 pins are retained; an npm tarball is not proof of the native assets.
+- Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
+  warnings or overwrite other repositories' toolchain policies.
+- Semgrep: 1.190.0 wheels are published, non-yanked and old enough. OCI metadata
+  returns HTTP 403, so the wheel and both CI image references stay coupled at
+  1.182.1. Checkov similarly retains its complete 3.3.29 image reference: PyPI
+  advertises 3.4.15, but its matching image cannot be verified.
+- Floci: GitHub reports 2.7.0, published 15 December. The OCI index and extracted
+  AMD64/ARM64 native binary hashes cannot be retrieved. Both the 2.3.0 image
+  and its native hashes remain together.
+- AWS CLI: the upstream v2 changelog commit `1fd455a310c7` names 2.44.5
+  (18 December, 22:11 UTC). The actual distribution host returns HTTP 403;
+  binary publication, signature and checksums are unknown. AWS Emulator's
+  official LTS `versions.json` and package host also return HTTP 403; retain
+  its version, package revision and both checksums.
+- Ruby 3.4-trixie and Deno bin-2.9.9: Docker Hub and OCI endpoints return
+  HTTP 403. Retain the complete digest references. Debian's security index
+  returns HTTP 403, so sudo's exact `1.9.16p2-3+deb13u5` pin is retained.
+- The base's bash, coreutils, git, curl, ca-certificates, Ruby and Python package
+  versions, and the browser apt dependency inventory, remain unknown without a
+  built/pulled image. Host packages are not substituted for image evidence.
 
-There are **16** committed `.yml` workflows at this head, rather than the
-brief's 17; their exact names are in the JSON record. The inventory also reads
-the Action fallback catalogue and generated workflow templates. Dependabot
-configuration templates are distinguished from workflow jobs.
+## CI and worker parity
 
-The base provides bash, coreutils, git, curl, ca-certificates, Ruby and Python.
-Their effective package versions, and the browser's apt dependency set, remain
-unknown without the image. The extra non-version arguments are `CURL_RETRY`,
-`PIP_RETRY`, `AGENT_PROVIDERS` and `VIBE_CONTAINER_TOOLS`; retry policy, default
-provider set, user and working directory retain their baseline values.
+There are 16 committed `.yml` workflows, enumerated in the JSON record. The
+inventory includes their scripts, fallback Action catalogue and generated
+workflow templates. Effective versions in fresh CI jobs have not been observed
+in this run: the table records selection and regression coverage, not a green
+CI execution claim.
+
+| Tool | Worker selection | CI / generated selection | Evidence / deliberate difference |
+| --- | --- | --- | --- |
+| Node | 24.24.0 | Local `.node-version`; generated patched fleet pin | Existing #6015/#6016 assertions and advisory floor preserved |
+| Deno | bin-2.9.9, digest unchanged | Local `.deno-version`; generated version matrix unchanged | Generated `v2.x` remains an existing compatibility difference, not an observed exact-version match |
+| npm | 12.2.3, noarch SHA-256 | Local shared installer; generated manifest version and checksum | `ci_npm_parity_6017_test.ts`, real installer tests |
+| ShellCheck | 0.12.0, both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Real generated scan tests; publication gate recognises its shared scan body |
+| actionlint | 1.7.12 | Same local AMD64 archive | Existing CI/container parity checks |
+| PowerShell | 7.7.1 | Linux test jobs use the shared fragment | Existing pwsh drift tests; no silent runner-provided version or new OS matrix |
+| markdownlint-cli2 | 0.25.0 | Local exact npm install; generated manifest pin | Existing parity test and manifest-derived template |
+| cspell | 10.7.0 | No committed VibeCoder workflow installs it | Conditional local spelling tool for monitored repositories; no CI match claimed |
+| Gitleaks | 8.30.1 | Local and generated verified AMD64 CLI | Generated licensed-action path retired; full-range and merged-result scans tested with real Gitleaks |
+| Semgrep | 1.182.1 wheel | 1.182.1 digest-pinned image | Different artefacts, same version; joint hold pending OCI evidence |
+| Rust | 1.99.1 with Clippy/rustfmt | Local manifest reader and runtime assertions; generated explicit default | Existing repository MSRV/toolchain matrices are not overwritten |
+| cargo-deny | 0.22.3 | No VibeCoder CI invocation | Retained as a fleet quality tool; no local workflow match claimed |
+| Checkov | No wheel installed; local gate uses the pinned image if available | Same 3.3.29 tag and OCI index | Complete reference unchanged in both consumers |
+| AWS CLI / Emulator | 2.40.3 / 1.0.385 LTS | Shared manifest installers in aws-emulator.yml | Version, revision and checksums stay single-source |
+| cargo-audit / cargo-edit | Not installed | 0.23.0 / 0.13.14 | CI-only, `cargo install --locked`; local/template parity tests |
+| cargo-llvm-cov | Not installed | Generated exact 0.9.4 instead of floating | MSRV 1.87, compatible with retained Rust; fresh CI execution pending |
+| zizmor / TruffleHog / Trivy | Not installed | 1.33.1 / 3.100.2 / 0.77.0 | First two archives match GitHub asset digests; Trivy input and runtime assertion are explicit |
+| CodeQL | Not installed | Action 4.39.7 selects CLI/bundle 2.27.7 | Pinned Action defaults.json and official CLI/bundle releases agree |
+| Shared Actions | Fallback catalogue | Same shared local workflow SHAs | Every recorded tag re-resolved; taiki-e/install-action moves to eligible v2.91.5 |
+
+The generated ShellCheck scan retains the named shell files and executable
+extensionless scripts, skips `.git`, Go files and `mvnw`, and propagates lint
+failure. Its complete script and severity have one owner in
+`worker/deno/lib/shellcheck_template.ts`; the publication gate recognises that
+body and retains changed-file checks. Edited scripts use the existing explicit
+delegation path. Gitleaks' prompt example and deterministic template parse to the
+same YAML; both read no licence or provider credential.
+
+## Real compatibility observations
+
+- Graft 0.31.0: downloaded tarball SHA-512 matches npm and SHA-256 matches the
+  manifest. Installation keeps `--ignore-scripts`. The real
+  `container/verify-graft.sh` succeeds on Linux ARM64 / Node 24.24.0. The real
+  `collectGraftContext` production path returns `status: ok`, 2 nodes, 0 call
+  edges and the expected TypeScript source. The smoke helper is an image-hash
+  input, so changing it invalidates the image identity.
+- Codex 0.179.0: the integrity-verified ARM64 npm distribution reports the
+  selected CLI version. With private HOME/CODEX_HOME and a synthetic key, a
+  loopback Responses server supplied an `exec_command` call. The CLI executed
+  `printf fixture-tool-ok`, returned its output in the second request and
+  completed successfully. The recorded stream covers tool output versus final
+  answer and aggregated token usage. `codex-code-mode-host --help` exits 0;
+  the complete standalone gRPC protocol is not verified.
+- Gemini 0.74.1: the verified noarch tarball includes its complete chunked
+  bundle, declares Node >=20 and no regular dependencies. On Node 24.24.0,
+  the CLI completed a loopback `streamGenerateContent` exchange with a synthetic
+  key. Its raw `stream-json` output is replayed through the production adapter.
+  This is not live subscription or model-service evidence.
+- Credential containment and provider selection retain their existing
+  regression suites; no live credential or authentication service is used for
+  those tests.
+
+### Rust hold reproduced against current fleet checkouts
+
+| Checkout | Revision | Rust 1.99.1 Clippy | Rust 1.100.1 Clippy | rustfmt, both |
+| --- | --- | --- | --- | --- |
+| NEAT-AI-Discovery | `a0ac7a87b9744ef9fef26d9788d8519208f69901` | exit 0 | exit 101: map_unwrap_or, redundant_clone, needless_bool | exit 0 |
+| NEAT-AI-Lamarck | `33205fbf41b39ac003670c0eed606d48a702b217` | exit 0 | exit 101: needless_range_loop, bench_support.rs:49 | exit 0 |
+
+The actual gate commands were `cargo clippy -q --all-targets --all-features --
+-D warnings` (Discovery) and `cargo clippy --workspace --all-targets
+--all-features -- -D warnings -D clippy::filter_next -D clippy::collapsible_if`
+(Lamarck). Both used `cargo fmt --all -- --check`. Rust 1.100.1, Clippy and
+rustfmt archives were checked against the official channel SHA-256 values and
+installed into a private prefix. No fleet repository is modified or pushed.
+These checkouts are not declared dependencies of VibeCoder, so this task has no
+cross-repository write authority to fix their new compiler warnings.
+
+## Build and delivery boundary
+
+The workspace had 501 GiB available before the build probe. Docker is absent
+(`docker: command not found`), as are `/var/run/docker.sock` and
+`/run/codex-docker/docker.sock`; Podman is absent too. No image build was started,
+so there are no fresh AMD64/ARM64 provider-variant image digests or image version
+inventories. Cached-layer behaviour and container isolation have unit/regression
+coverage; they have not been observed in a fresh image here.
+
+Implementation, publication and fleet rollout remain separate: nothing was
+published or deployed. Browser parity waits for #6046. The existing
+`container-build.yml` is the standard build route; image publication and live
+fleet rollout require the normal release process after green checks.
+
+Skipped/unverified: blocked native/image/package metadata; fresh image builds,
+CI effective versions, standalone Codex host gRPC, live provider accounts,
+publication and fleet rollout. No unknown above is recorded as passed.

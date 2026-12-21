@@ -3107,7 +3107,10 @@ Deno.test("repoShellcheckPolicy: invalid policies return explicit errors", async
         "unsupported ShellCheck action option ignore_paths",
       ],
       [
-        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace("scandir: .", "scandir: scripts"),
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace(
+          "scandir: .",
+          "scandir: scripts",
+        ),
         "unsupported ShellCheck action option scandir",
       ],
       [

@@ -19,7 +19,9 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
-import containerTools from "../../../container/tools.json" with { type: "json" };
+import containerTools from "../../../container/tools.json" with {
+  type: "json",
+};
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { runGitleaksRangeCheck } from "../lib/gitleaks_check.ts";
 import { usesGitleaksAction } from "../lib/gitleaks_drift_scanner.ts";
@@ -64,7 +66,8 @@ const MSG_CHECKOUT =
   "the gitleaks PR job must exist and its actions/checkout step must set fetch-depth: 0";
 const MSG_INSTALL =
   `the "${INSTALL_STEP}" step must exist and verify the download with sha256sum -c`;
-const MSG_PIN = "Gitleaks installation must use the container version and same-platform checksum";
+const MSG_PIN =
+  "Gitleaks installation must use the container version and same-platform checksum";
 const MSG_RANGE =
   `the "${RANGE_STEP}" step must exist, be unconditional, take BASE_SHA/HEAD_SHA from the pull request and run gitleaks git over ${RANGE_LOG_OPTS}`;
 const MSG_MERGE =
@@ -121,8 +124,10 @@ function prScanViolations(workflow: unknown): string[] {
   }
 
   const pin = containerTools.toolchains.find((tool) => tool.id === "gitleaks")!;
-  if (envOf(install).GITLEAKS_VERSION !== pin.version ||
-    envOf(install).GITLEAKS_SHA256 !== pin.sha256.amd64) {
+  if (
+    envOf(install).GITLEAKS_VERSION !== pin.version ||
+    envOf(install).GITLEAKS_SHA256 !== pin.sha256.amd64
+  ) {
     violations.push(MSG_PIN);
   }
 
@@ -211,8 +216,18 @@ Deno.test("gitleaks.yml PR job - an unverified install is refused", () => {
 });
 
 Deno.test("Gitleaks PR parity refuses changed versions and checksums", () => {
-  for (const [key, value] of [["GITLEAKS_VERSION", "0.0.0"], ["GITLEAKS_SHA256", "0".repeat(64)]]) {
-    assertEquals(mutated((steps) => { envOf(findStep(steps, INSTALL_STEP))[key!] = value; }), [MSG_PIN]);
+  for (
+    const [key, value] of [["GITLEAKS_VERSION", "0.0.0"], [
+      "GITLEAKS_SHA256",
+      "0".repeat(64),
+    ]]
+  ) {
+    assertEquals(
+      mutated((steps) => {
+        envOf(findStep(steps, INSTALL_STEP))[key!] = value;
+      }),
+      [MSG_PIN],
+    );
   }
 });
 
@@ -605,7 +620,8 @@ Deno.test({
 });
 
 Deno.test({
-  name: "generated Gitleaks scans clean and leaking PRs without provider secrets",
+  name:
+    "generated Gitleaks scans clean and leaking PRs without provider secrets",
   ignore: !gitleaksAvailable,
   fn: async () => {
     await withFixture({}, async (dir, ctx) => {
@@ -616,7 +632,12 @@ Deno.test({
       }
     });
     await withFixture({ leakInLast: true }, async (dir, ctx) => {
-      const result = await runWorkflowStep(RANGE_STEP, dir, ctx, generatedWorkflow);
+      const result = await runWorkflowStep(
+        RANGE_STEP,
+        dir,
+        ctx,
+        generatedWorkflow,
+      );
       assertEquals(result.code, 1, result.output);
       assertStringIncludes(result.output, "35 commits scanned");
       assertStringIncludes(result.output, "leaks found: 1");

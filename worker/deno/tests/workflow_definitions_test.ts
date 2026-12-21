@@ -1017,7 +1017,6 @@ Deno.test("workflow_definitions - has specs in all three categories", () => {
 //                       workflows fire on the resulting PR.
 // - CODECOV_TOKEN     — uploads coverage reports to Codecov.
 
-
 Deno.test(
   "workflow_definitions - cargo-upgrade template uses ACTIONS_PUSH for PR creation",
   () => {
@@ -1320,7 +1319,6 @@ Deno.test(
     }
   },
 );
-
 
 Deno.test(
   "workflow_definitions - local gitleaks.yml pins all uses: lines to commit SHAs",

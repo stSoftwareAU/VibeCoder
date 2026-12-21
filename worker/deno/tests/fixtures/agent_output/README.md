@@ -29,6 +29,16 @@ return the final message, session and usage. The same distribution's
 `codex-code-mode-host --help` exited 0. This checks the CLI protocol and host
 executable, not a live model's tool execution or either container architecture.
 
+`codex-0.179.0-tool-recorded.jsonl` was recorded on 21 December 2026 from
+that same integrity-verified distribution. A loopback Responses server returned
+an `exec_command` function call for `printf fixture-tool-ok`; the CLI emitted
+its successful command-execution event and sent the tool output in its second
+request before completing with `fixture success`. The run exited 0, used only
+a synthetic key and private HOME/CODEX_HOME, and contacted no model service.
+Totals across both requests are 24 input tokens (8 cached) and 6 output tokens.
+The separate code-mode host's `--help` also exited 0; this does not establish
+its complete gRPC protocol or a container build.
+
 ## Recorded — Claude Code 2.1.261 (the `container/tools.json` pin)
 
 Captured with the installed CLI, which reports `2.1.261 (Claude Code)`:
@@ -82,6 +92,15 @@ accepts **both** envelope generations, which is why one fixture is the legacy
 
 These older derived cases retain coverage for errors and the legacy envelope;
 the 0.179.0 success recording above adds current CLI compatibility evidence.
+
+## Recorded — Gemini CLI 0.74.1
+
+`gemini-0.74.1-recorded.jsonl` is unedited stdout from the integrity-verified
+noarch npm bundle, run on Node 24.24.0 / Linux ARM64 with a private HOME and
+synthetic API key. `GOOGLE_GEMINI_BASE_URL` pointed to a loopback server, which
+answered one `streamGenerateContent` request with `gemini fixture success`
+and usage of 12 input / 3 output tokens. The CLI exited 0. This checks the
+stream protocol and parser without a live model or container build.
 
 ## Derived — Gemini CLI 0.68.0 (`--output-format stream-json`)
 

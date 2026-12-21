@@ -20,12 +20,7 @@
  * Australian English throughout (behaviour, organisation, authorised).
  */
 
-import {
-  assert,
-  assertEquals,
-  assertFalse,
-  assertNotEquals,
-} from "@std/assert";
+import { assert, assertEquals, assertNotEquals } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { anyBranchMatches } from "../lib/workflow_branch_glob.ts";
@@ -183,7 +178,6 @@ Deno.test(
     assertEquals(concurrency["cancel-in-progress"], true);
   },
 );
-
 
 Deno.test(
   "gitleaks template - records the environment/config omission decision",

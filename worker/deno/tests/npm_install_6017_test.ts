@@ -24,7 +24,9 @@ async function installFixture(options: {
     );
     await Deno.writeTextFile(
       `${dir}/package/npm.js`,
-      `#!/usr/bin/env node\nconsole.log(${JSON.stringify(options.reported ?? "3.4.5")});\n`,
+      `#!/usr/bin/env node\nconsole.log(${
+        JSON.stringify(options.reported ?? "3.4.5")
+      });\n`,
     );
     const tar = await new Deno.Command("tar", {
       args: ["-czf", `${dir}/npm.tgz`, "-C", dir, "package"],

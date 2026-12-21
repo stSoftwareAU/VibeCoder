@@ -30,7 +30,9 @@ import { parse as parseYaml } from "@std/yaml/parse";
 import { loadPrompt } from "../lib/prompt_manager.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { anyBranchMatches } from "../lib/workflow_branch_glob.ts";
-import containerTools from "../../../container/tools.json" with { type: "json" };
+import containerTools from "../../../container/tools.json" with {
+  type: "json",
+};
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
@@ -148,10 +150,16 @@ Deno.test("workflow_setup - the prose forbids the bare star filter", async () =>
 });
 
 Deno.test("workflow_setup - installs the container Gitleaks artefact", async () => {
-  const parsed = parseYaml(canonicalGitleaksExample(await loadWorkflowSetup())) as {
-    jobs: { gitleaks: { steps: { name?: string; env?: Record<string, string> }[] } };
+  const parsed = parseYaml(
+    canonicalGitleaksExample(await loadWorkflowSetup()),
+  ) as {
+    jobs: {
+      gitleaks: { steps: { name?: string; env?: Record<string, string> }[] };
+    };
   };
-  const install = parsed.jobs.gitleaks.steps.find((step) => step.name === "Install gitleaks");
+  const install = parsed.jobs.gitleaks.steps.find((step) =>
+    step.name === "Install gitleaks"
+  );
   const pin = containerTools.toolchains.find((tool) => tool.id === "gitleaks")!;
   assertEquals(install?.env?.GITLEAKS_VERSION, pin.version);
   assertEquals(install?.env?.GITLEAKS_SHA256, pin.sha256.amd64);
@@ -174,13 +182,19 @@ Deno.test("workflow_setup - every uses: in the example is SHA-pinned", async () 
 });
 
 Deno.test("workflow_setup - scans the complete PR without a licence condition", async () => {
-  const parsed = parseYaml(canonicalGitleaksExample(await loadWorkflowSetup())) as {
+  const parsed = parseYaml(
+    canonicalGitleaksExample(await loadWorkflowSetup()),
+  ) as {
     jobs: { gitleaks: { steps: Record<string, unknown>[] } };
   };
   const steps = parsed.jobs.gitleaks.steps;
-  const checkout = steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
+  const checkout = steps.find((step) =>
+    String(step.uses).startsWith("actions/checkout@")
+  );
   assertEquals((checkout?.with as Record<string, unknown>)["fetch-depth"], 0);
-  const scans = steps.filter((step) => typeof step.run === "string" && step.run.includes("gitleaks git "));
+  const scans = steps.filter((step) =>
+    typeof step.run === "string" && step.run.includes("gitleaks git ")
+  );
   assertEquals(scans.map((step) => step.name), [
     "Scan every commit in the pull request (base..head)",
     "Scan the merged result (refs/pull/N/merge)",

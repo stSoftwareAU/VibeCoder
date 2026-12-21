@@ -22,25 +22,41 @@ function rustProblems(text: string, marker: string): string[] {
     let count = 0;
     for (const job of Object.values(doc.jobs)) {
       for (const [i, step] of (job.steps ?? []).entries()) {
-        if (typeof step.uses !== "string" ||
-          !step.uses.startsWith("dtolnay/rust-toolchain@")) continue;
+        if (
+          typeof step.uses !== "string" ||
+          !step.uses.startsWith("dtolnay/rust-toolchain@")
+        ) continue;
         count++;
         const before = job.steps?.[i - 1];
         const after = job.steps?.[i + 1];
         const condition = `hashFiles('${marker}') != ''`;
         const withBlock = step.with as Record<string, unknown> | undefined;
-        if (withBlock?.toolchain !== "${{ steps.rust.outputs.version }}" ||
-          withBlock?.components !== "clippy,rustfmt") {
-          problems.push("Rust action must select the manifest output with clippy and rustfmt");
+        if (
+          withBlock?.toolchain !== "${{ steps.rust.outputs.version }}" ||
+          withBlock?.components !== "clippy,rustfmt"
+        ) {
+          problems.push(
+            "Rust action must select the manifest output with clippy and rustfmt",
+          );
         }
-        if (before?.id !== "rust" || String(before?.run).trim() !== READ_RUST ||
-          before?.if !== condition || before?.["continue-on-error"] !== undefined) {
-          problems.push("Rust version must be read from the manifest in this job");
+        if (
+          before?.id !== "rust" || String(before?.run).trim() !== READ_RUST ||
+          before?.if !== condition ||
+          before?.["continue-on-error"] !== undefined
+        ) {
+          problems.push(
+            "Rust version must be read from the manifest in this job",
+          );
         }
-        if (step.if !== condition || step["continue-on-error"] !== undefined ||
-          after?.if !== condition || String(after?.run).trim() !== ASSERT_RUST ||
-          after?.["continue-on-error"] !== undefined) {
-          problems.push("effective Rust must be asserted before cargo commands");
+        if (
+          step.if !== condition || step["continue-on-error"] !== undefined ||
+          after?.if !== condition ||
+          String(after?.run).trim() !== ASSERT_RUST ||
+          after?.["continue-on-error"] !== undefined
+        ) {
+          problems.push(
+            "effective Rust must be asserted before cargo commands",
+          );
         }
       }
     }
@@ -60,7 +76,10 @@ function workflow(): string {
           {
             uses: `dtolnay/rust-toolchain@${"a".repeat(40)}`,
             if: "hashFiles('Cargo.lock') != ''",
-            with: { toolchain: "${{ steps.rust.outputs.version }}", components: "clippy,rustfmt" },
+            with: {
+              toolchain: "${{ steps.rust.outputs.version }}",
+              components: "clippy,rustfmt",
+            },
           },
           { if: "hashFiles('Cargo.lock') != ''", run: ASSERT_RUST },
         ],
@@ -72,39 +91,105 @@ function workflow(): string {
 Deno.test("Rust CI parity rejects floating, wrong-source and unverified effective compilers", () => {
   const good = workflow();
   assertEquals(rustProblems(good, "Cargo.lock"), []);
-  for (const [old, replacement, expected] of [
-    ["${{ steps.rust.outputs.version }}", "stable", "Rust action must select the manifest output with clippy and rustfmt"],
-    ["container/tools.json", "other/tools.json", "Rust version must be read from the manifest in this job"],
-    ["clippy,rustfmt", "rustfmt", "Rust action must select the manifest output with clippy and rustfmt"],
-    ["cargo clippy --version", "echo cargo clippy --version", "effective Rust must be asserted before cargo commands"],
-  ]) {
-    assertEquals(rustProblems(good.replace(old!, replacement!), "Cargo.lock"), [expected]);
+  for (
+    const [old, replacement, expected] of [
+      [
+        "${{ steps.rust.outputs.version }}",
+        "stable",
+        "Rust action must select the manifest output with clippy and rustfmt",
+      ],
+      [
+        "container/tools.json",
+        "other/tools.json",
+        "Rust version must be read from the manifest in this job",
+      ],
+      [
+        "clippy,rustfmt",
+        "rustfmt",
+        "Rust action must select the manifest output with clippy and rustfmt",
+      ],
+      [
+        "cargo clippy --version",
+        "echo cargo clippy --version",
+        "effective Rust must be asserted before cargo commands",
+      ],
+    ]
+  ) {
+    assertEquals(rustProblems(good.replace(old!, replacement!), "Cargo.lock"), [
+      expected,
+    ]);
   }
-  assertEquals(rustProblems("jobs: {}", "Cargo.lock"), ["no Rust installation was checked"]);
-  assertEquals(rustProblems("jobs: [", "Cargo.lock"), ["workflow YAML could not be checked"]);
+  assertEquals(rustProblems("jobs: {}", "Cargo.lock"), [
+    "no Rust installation was checked",
+  ]);
+  assertEquals(rustProblems("jobs: [", "Cargo.lock"), [
+    "workflow YAML could not be checked",
+  ]);
 });
 
 Deno.test("local Rust workflows select and assert the container toolchain", async () => {
-  for (const [file, marker] of [["cargo-audit.yml", "Cargo.lock"], ["cargo-upgrade.yml", "Cargo.toml"]]) {
-    const text = await Deno.readTextFile(new URL(`.github/workflows/${file}`, ROOT));
+  for (
+    const [file, marker] of [["cargo-audit.yml", "Cargo.lock"], [
+      "cargo-upgrade.yml",
+      "Cargo.toml",
+    ]]
+  ) {
+    const text = await Deno.readTextFile(
+      new URL(`.github/workflows/${file}`, ROOT),
+    );
     assertEquals(rustProblems(text, marker!), [], file);
   }
 });
 
 Deno.test("generated Rust workflows use the container compiler rather than floating stable", async () => {
-  const manifest = JSON.parse(await Deno.readTextFile(new URL("container/tools.json", ROOT)));
-  const version = manifest.toolchains.find((t: { id: string }) => t.id === "rust").version;
+  const manifest = JSON.parse(
+    await Deno.readTextFile(new URL("container/tools.json", ROOT)),
+  );
+  const version =
+    manifest.toolchains.find((t: { id: string }) => t.id === "rust").version;
   let checked = 0;
   for (const spec of WORKFLOW_SPECS) {
-    const doc = parse(spec.template) as { jobs?: Record<string, { steps?: Step[] }> };
+    const doc = parse(spec.template) as {
+      jobs?: Record<string, { steps?: Step[] }>;
+    };
     for (const job of Object.values(doc.jobs ?? {})) {
       for (const step of job.steps ?? []) {
-        if (typeof step.uses === "string" && step.uses.startsWith("dtolnay/rust-toolchain@")) {
+        if (
+          typeof step.uses === "string" &&
+          step.uses.startsWith("dtolnay/rust-toolchain@")
+        ) {
           checked++;
-          assertEquals((step.with as Record<string, unknown>).toolchain, version, spec.id);
+          assertEquals(
+            (step.with as Record<string, unknown>).toolchain,
+            version,
+            spec.id,
+          );
         }
       }
     }
   }
   assertEquals(checked, 4);
+});
+
+Deno.test("generated Rust coverage pins its separately installed tool", () => {
+  let checked = 0;
+  for (const spec of WORKFLOW_SPECS) {
+    const doc = parse(spec.template) as {
+      jobs?: Record<string, { steps?: Step[] }>;
+    };
+    for (const job of Object.values(doc.jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        if (
+          typeof step.uses !== "string" ||
+          !step.uses.startsWith("taiki-e/install-action@")
+        ) continue;
+        checked++;
+        assertEquals(
+          (step.with as Record<string, unknown>).tool,
+          "cargo-llvm-cov@0.9.4",
+        );
+      }
+    }
+  }
+  assertEquals(checked, 1);
 });

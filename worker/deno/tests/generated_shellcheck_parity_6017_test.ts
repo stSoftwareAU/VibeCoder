@@ -6,7 +6,8 @@ import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 type Step = Record<string, unknown>;
 function steps(): Step[] {
   const spec = WORKFLOW_SPECS.find((item) => item.id === "shellcheck")!;
-  return (parse(spec.template) as { jobs: { shellcheck: { steps: Step[] } } }).jobs.shellcheck.steps;
+  return (parse(spec.template) as { jobs: { shellcheck: { steps: Step[] } } })
+    .jobs.shellcheck.steps;
 }
 
 Deno.test("generated ShellCheck installs the container version and same AMD64 archive", () => {
@@ -18,7 +19,10 @@ Deno.test("generated ShellCheck installs the container version and same AMD64 ar
     SHELLCHECK_SHA256: pin.sha256.amd64,
   });
   assertEquals(install.if, undefined);
-  assertStringIncludes(String(install.run), 'echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum -c -');
+  assertStringIncludes(
+    String(install.run),
+    'echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum -c -',
+  );
 });
 
 Deno.test("generated ShellCheck scans supported names and executable shebangs, including spaces", async () => {
@@ -30,12 +34,26 @@ Deno.test("generated ShellCheck scans supported names and executable shebangs, i
     await Deno.writeTextFile(`${dir}/.git/ignored.sh`, "if then\n");
     await Deno.writeTextFile(`${dir}/ignored.go`, "if then\n");
     await Deno.writeTextFile(`${dir}/mvnw`, "#!/bin/sh\nif then\n");
-    const check = () => new Deno.Command("bash", {
-      args: ["-euo", "pipefail", "-c", String(run)], cwd: dir,
-      stdin: "null", stdout: "piped", stderr: "piped",
-    }).output();
+    const check = () =>
+      new Deno.Command("bash", {
+        args: ["-euo", "pipefail", "-c", String(run)],
+        cwd: dir,
+        stdin: "null",
+        stdout: "piped",
+        stderr: "piped",
+      }).output();
     assertEquals((await check()).code, 0);
-    for (const name of ["with spaces.sh", "example.bash", "example.ksh", "example.zsh", ".bashrc", ".profile", "executable"]) {
+    for (
+      const name of [
+        "with spaces.sh",
+        "example.bash",
+        "example.ksh",
+        "example.zsh",
+        ".bashrc",
+        ".profile",
+        "executable",
+      ]
+    ) {
       await Deno.writeTextFile(`${dir}/${name}`, "#!/bin/sh\nif then\n");
       if (name === "executable") await Deno.chmod(`${dir}/${name}`, 0o755);
       const result = await check();
