@@ -164,6 +164,11 @@ import {
   unquote,
 } from "./secret_exposure_text.ts";
 import {
+  commandIndex,
+  removeQuotes,
+  shellCommands,
+} from "./shell_command_words.ts";
+import {
   isTestStartupFile,
   scanTestStartupCode,
 } from "./test_startup_code_scanner.ts";
@@ -1023,6 +1028,28 @@ function shellCommandsIn(body: string): ShellCommand[] {
   return out;
 }
 
+/**
+ * Preserve the existing print-only cases, then use the shared quote-aware
+ * command reader when the segment walk split quoted argument text. The command
+ * word tokeniser identifies nested executable constructs that this reader does
+ * not visit; those keep the segment walk's verdict. This exemption never
+ * changes how network targets are read.
+ */
+function onlyPrintCommands(body: string, commands: ShellCommand[]): boolean {
+  if (commands.length > 0 && commands.every((c) => ECHO_COMMANDS.has(c.name))) {
+    return true;
+  }
+  const quoted = shellCommands(body);
+  return quoted.length > 0 && quoted.every(({ words }) => {
+    const word = removeQuotes(words[commandIndex(words)] ?? "");
+    const name = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+    return ECHO_COMMANDS.has(name) && words.every((raw) => {
+      const read = commandWords(raw, 0, raw.length, false);
+      return read !== null && read.end === raw.length && !read.nested;
+    });
+  });
+}
+
 /** A redirection operator alone (`>`, `2>>`, `<`, `&>`): its target is the next word. */
 const REDIRECT_OPERATOR = /^(?:\d*|&)(?:>>?|<<?|>\|)$/;
 /** A redirection with its path attached (`2>/dev/null`, `2>&1`, `&>f`): dropped. */
@@ -1032,7 +1059,7 @@ const URL_SCHEME_START = /^[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\//;
 
 /** The words a command names, or null when its read ran out of budget. */
 type CommandWords =
-  | { words: string[]; delimiters: string[]; end: number }
+  | { words: string[]; delimiters: string[]; end: number; nested: boolean }
   | null;
 
 /**
@@ -1098,6 +1125,8 @@ const DOUBLE_QUOTE_ESCAPES = '\\"$`';
  * closed. Alongside each word, records only its structural delimiters before
  * quote removal. PowerShell backticks escape the following character outside
  * single quotes, so escaped quotes and delimiters remain literal there too.
+ * `nested` records executable openers outside literal quotes and escapes:
+ * `$(`, backticks and unquoted parentheses (including process substitutions).
  */
 function commandWords(
   text: string,
@@ -1116,6 +1145,7 @@ function commandWords(
   let unquoted = -1;
   // The unquoted `(` and `{` this command opened that are not yet closed.
   let groups = 0;
+  let nested = false;
   const finish = () => {
     if (!started) return;
     const plain = unquoted < 0 ? word : word.slice(0, unquoted);
@@ -1154,6 +1184,7 @@ function commandWords(
       started = true;
       i += 2;
     } else if (text.startsWith("$(", i)) {
+      nested = true;
       const j = groupEnd(text, i + 1, stop);
       word += text.slice(i, j);
       started = true;
@@ -1180,7 +1211,10 @@ function commandWords(
       }
     } else if (quote !== "") {
       if (c === quote) quote = "";
-      else word += c;
+      else {
+        if (c === "`") nested = true;
+        word += c;
+      }
       i++;
     } else if (
       c === "&" &&
@@ -1192,22 +1226,24 @@ function commandWords(
       started = true;
       i++;
     } else if (c === ")" && groups === 0) {
-      return { words: (finish(), out), delimiters, end: i };
+      return { words: (finish(), out), delimiters, end: i, nested };
     } else if (
       groups === 0 && (c === "\n" || c === ";" || c === "|" || c === "&")
     ) {
-      return { words: (finish(), out), delimiters, end: i };
+      return { words: (finish(), out), delimiters, end: i, nested };
     } else if (/\s/.test(c)) {
       finish();
       i++;
     } else if (c === "#" && !started) {
-      return { words: (finish(), out), delimiters, end: i };
+      return { words: (finish(), out), delimiters, end: i, nested };
     } else {
       if (c === '"' || c === "'" || c === "`") {
+        if (c === "`") nested = true;
         quote = c;
         if (unquoted < 0) unquoted = word.length;
       } else {
         if (c === "(" || c === "{") {
+          if (c === "(") nested = true;
           groups++;
           structural += c;
         } else if (c === ")" || c === "}") {
@@ -1222,7 +1258,7 @@ function commandWords(
   }
   if (i < text.length) return null;
   finish();
-  return { words: out, delimiters, end: i };
+  return { words: out, delimiters, end: i, nested };
 }
 
 /** Whether only blanks follow `from` up to a newline or `stop` (a `\` continuation). */
@@ -2342,12 +2378,12 @@ function scanWorkflowHunk(
       const owner = owners.get(row.line) ?? "unseen";
       const shell = shellBodyOf(row.text, owner);
       const commands = shell === null ? [] : shellCommandsIn(shell);
+      const printOnly = shell !== null && onlyPrintCommands(shell, commands);
       const codeShell = isCodeRow(row.text, owner) && shell !== null &&
-        !(commands.length > 0 &&
-          commands.every((c) => ECHO_COMMANDS.has(c.name)));
+        !printOnly;
       const named = urlHosts.length > 0 && codeShell;
-      const networkCall = networkCommandOn(row.text, owner) ||
-        interpreterNetworkOn(row.text, owner);
+      const networkCall = !printOnly && (networkCommandOn(row.text, owner) ||
+        interpreterNetworkOn(row.text, owner));
       const judged = named || networkCall;
       if (!judged && !(literalBad !== undefined && codeShell)) continue;
       const hosts = urlHosts.map((u) => u.host);

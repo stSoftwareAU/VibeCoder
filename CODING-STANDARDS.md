@@ -2150,7 +2150,9 @@ does not depend on the agent noticing:
     call-argument host literal, to a host outside the package hosts (loopback
     aside, as above), unless every
     command on the row is `echo` or `printf` (a row naming no command, such as
-    a bare `HOST="x"` assignment, is still judged). Value rows (`name:`, an
+    a bare `HOST="x"` assignment, is still judged). Separators (`;`, `&&`, `|`)
+    inside quoted print arguments are text; actual command separators and
+    commands in substitutions are still judged. Value rows (`name:`, an
     `env:` or `with:` value) are not judged. A line of a block scalar under another key
     (`body: |`, an `env:` variable) is not shell;
   - in a deployment workflow (file name matches deploy, release or publish, or

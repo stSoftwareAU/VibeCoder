@@ -2,7 +2,9 @@
 
 Fixed the fleet secret scan so a URL starting inside a preceding URL's matched
 authority is visited. Regression findings after allowed package or loopback
-authorities now name the second non-package host.
+authorities now name the second non-package host. Quoted separators in
+`echo`/`printf` arguments preserve the print-only exemption; actual command
+separators and executable substitutions remain subject to network checks.
 
 Closes #5977.
 
@@ -19,7 +21,9 @@ Closes #5977.
   callers remain `scanWorkflowHunk` and `readableTarget`; the latter continues
   to judge a command target by its first URL.
 - The per-command target checks and visible `run`/`script` block ownership are
-  retained. The repair changes the URL walk, rather than those protections.
+  retained. A print-only fallback uses the shared quote-aware shell reader.
+  The existing command-word tokeniser identifies nested executable constructs
+  before that fallback can exempt a row; target parsing stays unchanged.
 
 ### Undiscoverable Facts
 
@@ -41,9 +45,11 @@ workflow commands or contacting their URL hosts.
 
 - #5977: Fleet secret scan: a URL written directly after another URL's authority
   is never read.
-- #6061: Fleet secret scan: quoted shell separators defeat the print-only
-  exemption. This separately recorded command-reader defect remains outside the
-  URL-walk repair.
+- Required item 1 (pre-PR verifier): reproduced all six reported echo/printf
+  cases with quoted `;`, `&&` and `|` at the pre-repair head. Fixed the
+  print-only decision in `scanWorkflowHunk`, including command-looking text
+  inside quoted arguments. The expanded `hostsIn` walk still finds actual
+  adjacent-URL commands, and `readableTarget` still judges the first URL.
 
 ## Test Plan
 
@@ -56,31 +62,42 @@ workflow commands or contacting their URL hosts.
   `single URLs keep port, package-host, loopback and file readings`, and
   `a network command still judges its target by the first URL` in that file.
   Existing `file://` adjacency and hostile-input cases also pass.
-- Reproduction revalidated with the final tests over the unfixed production
-  module from `origin/main@684ce0443fd4`: **177 passed, 7 failed**. The four
+- Initial URL-walk reproduction used the original tests over the unfixed
+  production module from `origin/main@684ce0443fd4`: **177 passed, 7 failed**. The four
   generated adjacency tests and the block-row test saw no finding; the first-URL
   test stopped at the old row-wide refusal; the hostile `wss` case returned the
-  old cause. With the repaired module, **184 passed, 0 failed**.
+  old cause. Before the verifier repair, the URL-walk module passed
+  **184 tests, 0 failed**.
 - Existing expectation changed: `URL_AUTHORITY wss scheme run` still refuses the
   same 50,000-scheme input. Reading the formerly skipped final `wss://` exposes
   its empty authority, so the cause is now `a host could not be read` rather
   than a non-package `wss` host. No assertions or tests were removed.
-- `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`: **6 passed**. The
-  focused `deno task test:unit` run passed **190 tests** in total. Targeted
-  `deno fmt --check`, `deno lint` and frozen `deno check` passed for the scanner
-  and its test file.
+- Verifier repair: added six generated public-entry-point tests for quoted
+  echo/printf separators, testing single and double quotes, bare URLs and
+  printed `curl` text, workflow and composite-action paths, and inline and
+  block `run` rows. All six tests failed at the pre-repair head and now pass.
+- Added `real separators after printing still expose adjacent URL commands`,
+  `literal parentheses and substitution text in quoted prints stay silent`,
+  and `printing with substitutions still judges the executed commands`.
+  These distinguish real separators from quoted text and keep `$()`, backtick
+  and process-substitution execution judged. No existing assertions were
+  removed or weakened in this verifier repair.
+- Final focused scanner suite: **193 passed, 0 failed**.
+  `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`: **6 passed**,
+  for **199 passing tests** in total. Targeted `deno fmt --check`, `deno lint`
+  and frozen `deno check` passed for the scanner and its test file.
+- Markdownlint and `git diff --check` passed after the verifier repair.
 - Workflow corpus: scanned all **16 tracked workflow files** as complete
   additions, using the base scanner on `origin/main` contents and the repaired
-  scanner on working-head contents. Both produced the same **4 findings**: one
+  scanner on working-head contents, repeated after the verifier repair. Both
+  produced the same **4 findings**, with no changed finding: one
   stored-secret read and three fail-closed variable-target refusals. Manual
   review of the **13 URL-bearing rows** found **0 new false positives and 0
   observed false negatives** for this repair; none contains adjacent
   authorities. The regression matrix supplies the positive cases.
-- Supplementary quoted-print probes: **1 false positive on base, 2 at head**,
-  with a single-URL echo silent on both. The existing separator splitter treats
-  quoted semicolons as command boundaries; reading the second URL exposes one
-  more instance. Tracked in #6061. The silent print-only regression uses colon
-  adjacency, which does not trigger that separate command-reader defect.
+- The pre-verifier summary recorded quoted-print false positives as a
+  limitation. This repair fixes that finding with durable regressions, rather
+  than deferring the newly exposed false positives to #6061.
 - Archive Markdown and raw test-source strings are outside the workflow-path
   matcher. Test fixtures were exercised through the scanner suite rather than
   treating those files as workflows.
@@ -88,21 +105,22 @@ workflow commands or contacting their URL hosts.
   `CODING-STANDARDS.md` and `.claude/skills/review-fleet-prs/SKILL.md` now agree
   with the helper comment, including `file://`. Checked the overlapping
   command-target, script-row, metadata and printing exemptions. Applied the
-  clarification to this diff's examples and summary; the quoted-print limitation
-  is recorded above. Security and threat-model text does not separately describe
-  this URL walk.
+  clarification to this diff's examples and summary. Both documents now also
+  distinguish separators in quoted print arguments from real command
+  separators and commands in substitutions. Security and threat-model text
+  does not separately describe this URL walk.
 - `deno task check:manifests`: **948 passed, 0 failed, 1 ignored**.
-- `timeout 1800 ./quality.sh < /dev/null`: **PASSED (with skipped checks)**,
+- Before this verifier repair, `timeout 1800 ./quality.sh < /dev/null`:
+  **PASSED (with skipped checks)**,
   including both Deno unit-test passes (557.0 seconds), type check, lint,
   format, Markdown, Mermaid, semgrep and gitleaks checks.
 - Skipped by the gate: configuration integration (no local `.config.json`) and
   Checkov (no installed binary or cached container image).
-- `deno task pr-summary-check --base main` with the issue body and current
-  labels passed: **0 blocked, 0 not checked**.
+- Before this verifier repair, `deno task pr-summary-check --base main` with
+  the issue body and current labels passed: **0 blocked, 0 not checked**.
 
 ## Merge verification
 
-- CI and fleet review are pending.
+- CI, fleet review and the worker's renewed quality gate and verifier are pending.
 
-Not checked: live fleet PRs, configuration integration and Checkov. Remaining
-risk: quoted-print false positives tracked in #6061.
+Not checked: live fleet PRs, configuration integration and Checkov.
