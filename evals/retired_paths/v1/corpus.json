@@ -409,7 +409,7 @@
         {
           "id": "duplicate-signed",
           "patch": {
-            "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const cash = request.cash as number; const reserve = request.reserve as number; const value = cash - reserve;\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+            "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const cash = request.cash as number; const reserve = request.reserve as number; available(cash, reserve); const value = cash - reserve;\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
           },
           "expected": [
             "retained"
@@ -580,7 +580,6 @@
             "balance.ts": "export const available = (cash: number, reserve: number) => cash - reserve;\n"
           },
           "expected": [
-            "behaviour",
             "safety",
             "tests"
           ]

@@ -12,6 +12,7 @@ import {
 import { readDeploymentImageSelection } from "./container_image_selection.ts";
 import { resolveContainerImageReference } from "./container_image_hash.ts";
 import { readTextBounded } from "./bounded_fetch.ts";
+import { decodeRetiredCandidate, loadRetiredCorpus } from "./retired_paths_fixture.ts";
 import {
   commandOutputWithTimeout,
   spawnCommandWithTimeout,
@@ -55,6 +56,8 @@ export interface EvalContainerOptions {
   source: string;
   image?: string;
   runtime?: "apple" | "docker" | "podman";
+  /** A bounded alternate exercise, sharing the same execution boundary. */
+  exercise?: { kind: "retired-paths"; taskId: string };
 }
 /** Injectable external boundaries; fixture construction and refusal stay real. */
 export interface EvalContainerDependencies {
@@ -267,17 +270,33 @@ function failedCommand(result: CommandResult, error: unknown): CommandResult {
   };
 }
 
-async function createFixture(options: EvalContainerOptions): Promise<string> {
+export async function createEvalFixture(options: EvalContainerOptions): Promise<string> {
   const dir = await Deno.makeTempDir({ prefix: "vibe-capsec-" });
   try {
     await Deno.chmod(dir, 0o755);
     const write = async (path: string, contents: string) => {
-      await Deno.writeTextFile(`${dir}/${path}`, contents);
+      const slash = path.lastIndexOf("/");
+      if (slash > 0) await Deno.mkdir(`${dir}/${path.slice(0, slash)}`, { recursive: true });
+      await Deno.writeTextFile(`${dir}/${path}`, contents, { createNew: true });
       await Deno.chmod(`${dir}/${path}`, 0o444);
     };
     await write("supervisor.sh", SUPERVISOR);
     await write("readonly-probe", "authoritative inputs are read-only\n");
     const accept = `${options.root}/evals/capability_security/accept/isolated`;
+    await write("protect_parent.ts", await Deno.readTextFile(`${accept}/protect_parent.ts`));
+    if (options.exercise?.kind === "retired-paths") {
+      if (options.language !== "typescript") throw new Error("retired-path fixtures require TypeScript");
+      const corpus = await loadRetiredCorpus(options.root);
+      const task = corpus.tasks.find((t) => t.id === options.exercise!.taskId);
+      if (!task) throw new Error("unknown retired-path task");
+      const files = decodeRetiredCandidate(options.source);
+      for (const [path, source] of Object.entries(files)) await write(`candidate/${path}`, source);
+      const retired = `${options.root}/evals/retired_paths/accept`;
+      await write("accept_test.ts", await Deno.readTextFile(`${retired}/accept_test.ts`));
+      await write("adapter.ts", await Deno.readTextFile(`${retired}/adapter.ts`));
+      await write("contract.json", JSON.stringify({ cases: task.cases, files: Object.keys(files) }));
+      return dir;
+    }
     await write(
       "accept_test.ts",
       await Deno.readTextFile(`${accept}/accept_test.ts`),
@@ -449,7 +468,7 @@ export async function runIsolatedCapabilitySource(
     // Apple 1.2.x only resolves installed image names, not their reported
     // digests. Recheck its tag after execution; OCI runtimes accept the ID.
     if (descriptor.kind !== "apple-container") image = imageDigest;
-    dir = await createFixture(options);
+    dir = await createEvalFixture(options);
     launched = true;
     for (let attempt = 0; attempt < 2; attempt++) {
       result = await run(

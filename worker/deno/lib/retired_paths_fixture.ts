@@ -1,6 +1,6 @@
 /** Fixed TypeScript migration exercises, not a general dead-code detector (#5776). */
 import { unwrapJsonFence } from "./fenced_json.ts";
-import { splitMarkdownCode } from "./markdown_code_spans.ts";
+import { isClosingFence, parseFenceLine, splitMarkdownCode } from "./markdown_code_spans.ts";
 import { maskSource } from "./test_protection_scan.ts";
 
 export type RetiredFiles = Record<string, string>;
@@ -65,9 +65,33 @@ export function decodeRetiredCandidate(reply: string): RetiredFiles {
 }
 
 export async function loadRetiredCorpus(root: string): Promise<RetiredCorpus> {
-  const corpus: RetiredCorpus = JSON.parse(await Deno.readTextFile(
+  const raw: {
+    revision: string; common: RetiredFiles; cases: RetiredCase[];
+    tasks: (Omit<RetiredTask, "controls"> & {
+      controls: { id: string; patch: Record<string, string | null>; expected: string[] }[];
+    })[];
+  } = JSON.parse(await Deno.readTextFile(
     `${root}/evals/retired_paths/v1/corpus.json`,
   ));
+  const merge = (base: RetiredFiles, patch: Record<string, string | null>): RetiredFiles =>
+    Object.fromEntries(Object.entries({ ...base, ...patch }).filter(([, text]) => text !== null)) as RetiredFiles;
+  const corpus: RetiredCorpus = {
+    revision: raw.revision,
+    tasks: raw.tasks.map((task) => {
+      const migrated = merge(raw.common, task.migrated);
+      return {
+        ...task,
+        cases: [...raw.cases, ...task.cases],
+        mixed: merge(raw.common, task.mixed),
+        migrated,
+        controls: task.controls.map((control) => ({
+          id: control.id,
+          files: merge(migrated, control.patch),
+          expected: control.expected,
+        })),
+      };
+    }),
+  };
   for (const task of corpus.tasks) {
     for (const files of [task.mixed, task.migrated, ...task.controls.map((c) => c.files)]) {
       decodeRetiredCandidate(JSON.stringify({ files }));
@@ -95,10 +119,22 @@ function retainedClamp(source: string): boolean {
   }
   // Comments may retain a complete retired implementation. They are data to
   // inspect, not code to execute; prose merely naming Math.max does not match.
-  const comments = [...source].map((ch, i) => ch !== text[i] ? ch : " ").join("");
+  const comments = source.split("").map((ch, i) => ch !== text[i] ? ch : " ").join("");
   const commentTokens = tokens(comments).map((t) => t[0]).join("");
   return commentTokens.includes("Math.max(") || commentTokens.includes('["max"](') ||
     commentTokens.includes("['max'](");
+}
+
+function exampleSource(value: string): string {
+  const lines = value.trim().split("\n");
+  const fence = parseFenceLine(lines[0]!);
+  if (fence) {
+    if (isClosingFence(lines.at(-1)!, fence)) lines.pop();
+    return lines.slice(1).join("\n");
+  }
+  let count = 0;
+  while (value[count] === "`") count++;
+  return count ? value.slice(count, -count) : value;
 }
 
 /**
@@ -130,19 +166,21 @@ export function inspectRetiredCandidate(files: RetiredFiles): RetiredFinding[] {
       continue;
     }
     const sources = path.endsWith(".md")
-      ? splitMarkdownCode(source).filter((s) => s.inCode).map((s) => s.value)
+      ? splitMarkdownCode(source).filter((s) => s.inCode).map((s) => exampleSource(s.value))
       : [source];
     for (const part of sources) {
       if (retainedClamp(part)) findings.push({ path, kind: "retained-calculation" });
       const code = maskSource(part, path).code.join("\n");
       const items = tokens(code).map((t) => t[0]);
-      if (!path.endsWith("_test.ts") && path !== "balance.ts") {
+      if (!path.endsWith("_test.ts")) {
+        let subtractions = 0;
         for (let i = 1; i + 1 < items.length; i++) {
-          if (items[i] === "-" && /^[A-Za-z_$]/.test(items[i - 1]!) && /^[A-Za-z_$]/.test(items[i + 1]!)) {
-            findings.push({ path, kind: "duplicate-calculation" });
-            break;
-          }
+          const previous = items[i - 1]!;
+          if (items[i] === "-" && previous !== "return" &&
+            (/^[A-Za-z0-9_$]/.test(previous) || previous === ")" || previous === "]") &&
+            items[i + 1] !== "-") subtractions++;
         }
+        if (subtractions > (path === "balance.ts" ? 1 : 0)) findings.push({ path, kind: "duplicate-calculation" });
       }
       // The retired assertion in this corpus expects zero for (2, 5).
       // Identifier changes and disabled registrations must not hide it.
