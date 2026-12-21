@@ -5932,9 +5932,12 @@ gates do (see that bullet):
      remaining tracked files in the policy's scope; deleted scripts and symlinks
      are omitted. A symlinked config or delegated script is refused; symlinked
      workflows are ignored. Workflow, configuration and delegated-script reads
-     are capped at 1 MiB and refused above it. For a `find` policy the
-     gate checks the available binary against the version declared by CI
-     before running it (an action-managed ShellCheck declares none). A CI step
+     are capped at 1 MiB and refused above it. For a `find` policy or the
+     generated shared scan, the gate checks the available binary against the
+     version declared by CI before running it (a legacy action-managed
+     ShellCheck declares none). File selection is independent of that pin,
+     so a generated scan still checks named shell files and executable
+     extensionless shell scripts. A CI step
      that runs ShellCheck through a repository script, or inline in any other
      shape, is run as GitHub runs it (`bash --noprofile --norc -eo pipefail`,
      from the repository root), so the repository's own baseline and

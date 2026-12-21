@@ -444,8 +444,10 @@ export interface ChangedFileCheck {
 
 /** ShellCheck policy read from a repository's runnable CI workflow. */
 export interface ShellcheckPolicy {
-  /** Required version for a direct find policy; null for action-style file selection. */
+  /** Required CLI version; null only when a legacy action owns the executable. */
   version: string | null;
+  /** Direct find policies select .sh; action and shared scans recognise shell names/shebangs. */
+  fileSelection: "sh" | "action";
   flags: string[];
   configFiles: string[];
   workflowFiles: string[];
@@ -596,12 +598,10 @@ export async function repoShellcheckPolicy(
     const actionFlags = shellcheckActionFlags(text, path);
     if (!actionFlags.ok) return actionFlags;
     const templateScan = runSteps.some(isTemplateShellcheckScan);
-    if (templateScan) {
-      actionFlags.value.push([`--severity=${SHELLCHECK_TEMPLATE_SEVERITY}`]);
-    }
     for (const flags of actionFlags.value) {
       policies.push({
         version: null,
+        fileSelection: "action",
         flags,
         configFiles: defaultShellcheckConfigs(tracked),
         workflowFiles: [path],
@@ -612,7 +612,7 @@ export async function repoShellcheckPolicy(
         isShellcheckInvocation,
       );
     if (
-      (actionFlags.value.length > 0 || commands.length > 0) &&
+      (actionFlags.value.length > 0 || commands.length > 0 || templateScan) &&
       /SHELLCHECK_OPTS/.test(text)
     ) {
       return {
@@ -631,7 +631,6 @@ export async function repoShellcheckPolicy(
           `ShellCheck workflow ${path} sets an unsupported working-directory`,
       };
     }
-    if (commands.length === 0) continue;
     const versions = [
       ...text.matchAll(
         /^\s*SHELLCHECK_VERSION\s*:\s*["']?(\d+\.\d+\.\d+)["']?\s*(?:#.*)?$/gm,
@@ -647,6 +646,15 @@ export async function repoShellcheckPolicy(
       };
     }
     const version = uniqueVersions[0]!;
+    if (templateScan) {
+      policies.push({
+        version,
+        fileSelection: "action",
+        flags: [`--severity=${SHELLCHECK_TEMPLATE_SEVERITY}`],
+        configFiles: defaultShellcheckConfigs(tracked),
+        workflowFiles: [path],
+      });
+    }
     for (const command of commands) {
       const match = SUPPORTED_SHELLCHECK_COMMAND.exec(command);
       if (!match) {
@@ -733,6 +741,7 @@ export async function repoShellcheckPolicy(
         : defaultShellcheckConfigs(tracked);
       policies.push({
         version,
+        fileSelection: "sh",
         flags: args,
         configFiles,
         workflowFiles: [path],
@@ -744,6 +753,7 @@ export async function repoShellcheckPolicy(
   if (
     policies.some((p) =>
       p.version !== first.version ||
+      p.fileSelection !== first.fileSelection ||
       JSON.stringify(p.flags) !== JSON.stringify(first.flags) ||
       JSON.stringify(p.configFiles) !== JSON.stringify(first.configFiles)
     )
@@ -2701,7 +2711,7 @@ export async function runAffectedShellcheckChecks(opts: {
       const info = await shellcheckFileInfo(opts.cwd, path);
       if (
         info?.isFile &&
-        (shellcheckPolicy.value?.version === null
+        (shellcheckPolicy.value?.fileSelection === "action"
           ? await actionShellcheckFile(opts.cwd, path, info)
           : path.endsWith(".sh"))
       ) {
