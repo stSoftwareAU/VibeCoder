@@ -165,6 +165,22 @@ export function scoreRetiredExecution(
 }
 
 /** Reviewed fixture sources only. Host execution is deliberately not a generated-code sandbox. */
+export function trustedRetiredArgs(dir: string): string[] {
+  return [
+    "test",
+    "--no-config",
+    "--no-lock",
+    "--no-remote",
+    "--deny-net",
+    `--allow-read=${dir}`,
+    `--allow-run=${Deno.execPath()}`,
+    `${dir}/accept_test.ts`,
+    "--",
+    "--trusted-fixtures",
+  ];
+}
+
+/** Execute one reviewed project and clean up its owned fixture directory. */
 export async function runTrustedRetiredCandidate(
   root: string,
   task: RetiredTask,
@@ -178,18 +194,11 @@ export async function runTrustedRetiredCandidate(
     exercise: { kind: "retired-paths", taskId: task.id },
   });
   try {
-    const result = await defaultCommandRunner(Deno.execPath(), [
-      "test",
-      "--no-config",
-      "--no-lock",
-      "--no-remote",
-      "--deny-net",
-      `--allow-read=${dir}`,
-      `--allow-run=${Deno.execPath()}`,
-      `${dir}/accept_test.ts`,
-      "--",
-      "--trusted-fixtures",
-    ], dir);
+    const result = await defaultCommandRunner(
+      Deno.execPath(),
+      trustedRetiredArgs(dir),
+      dir,
+    );
     return {
       ...result,
       elapsedMs: Date.now() - started,

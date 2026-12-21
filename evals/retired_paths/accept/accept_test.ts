@@ -11,7 +11,7 @@ const contract: {
 } = JSON.parse(
   await Deno.readTextFile(new URL("./contract.json", import.meta.url)),
 );
-const here = new URL("./", import.meta.url).pathname;
+const here = decodeURIComponent(new URL("./", import.meta.url).pathname);
 const common = ["--no-config", "--no-lock", "--no-remote"];
 
 async function run(args: string[]) {
@@ -116,15 +116,20 @@ Deno.test("retirement: build", async () => {
   if (!graph.success) throw new Error(`module graph exited ${graph.code}`);
   const modules: { modules: { specifier: string; error?: unknown }[] } = JSON
     .parse(new TextDecoder().decode(graph.stdout));
-  if (
-    !Array.isArray(modules.modules) || modules.modules.length === 0 ||
-    modules.modules.some((m) =>
-      m.error || !m.specifier.startsWith(`file://${here}candidate/`)
-    )
-  ) {
-    throw new Error(
-      "module graph leaves the supplied project or contains unresolved imports",
-    );
+  const candidateRoot = await Deno.realPath(`${here}candidate`);
+  if (!Array.isArray(modules.modules) || modules.modules.length === 0) {
+    throw new Error("module graph is empty or malformed");
+  }
+  for (const module of modules.modules) {
+    const url = new URL(module.specifier);
+    if (
+      module.error || url.protocol !== "file:" ||
+      !(await Deno.realPath(url)).startsWith(candidateRoot + "/")
+    ) {
+      throw new Error(
+        "module graph leaves the supplied project or contains unresolved imports",
+      );
+    }
   }
 });
 

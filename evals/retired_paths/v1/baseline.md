@@ -72,4 +72,3 @@
   large monolithic ones.
 - **Use Australian English** — Apply to all code, comments, and documentation
   (colour, behaviour, organisation, favour, metre, centre).
-

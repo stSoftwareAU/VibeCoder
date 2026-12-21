@@ -70,11 +70,10 @@ timeout 180 deno run --frozen --allow-read --allow-write --allow-run --allow-env
 Alternatively, run the five original scenarios through the real evaluator:
 
 ```sh
-timeout 90 deno test --no-config --no-lock --allow-read --allow-write \
-  --allow-run --allow-env evals/retired_paths/retired_paths_test.ts < /dev/null
+timeout 90 deno task test ../../evals/retired_paths/retired_paths_test.ts < /dev/null
 ```
 
-That second command runs from the repository root. Host execution is restricted
+Both commands run from `worker/deno`. Host execution is restricted
 to reviewed fixture sources supplied by these entry points. It is not a sandbox
 for generated code. Each project and its cache are created under a fresh owned
 temporary directory and removed afterwards.
