@@ -1803,7 +1803,7 @@
       "run": 50734749852,
       "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50734749852",
       "revision": "b730a4feb9ad1d6df904a636c94290123b91a5c8",
-      "status": "Both native provider-variants jobs and default ARM64 job passed; default AMD64 job still running.",
+      "status": "completed successfully: changes, default AMD64, default ARM64, provider-variants AMD64 and ARM64",
       "providerImages": {
         "amd64": {
           "configId": "sha256:d5826ac9da953b6434568b0e4e50406d5af35257c2c8ac4a68f58719555324f5",
@@ -1827,7 +1827,8 @@
           "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
           "scope": "Earlier checkpoint container definition, before the Ruby base refresh; config ID, not a registry manifest digest."
         }
-      }
+      },
+      "logs": "The GitHub results-receiver log host returned Forbidden; uploaded provider-version/image-ID artefacts were retrieved successfully."
     },
     "releaseRecheck": {
       "checkedAt": "2026-12-21T05:21:33.751528+00:00",
@@ -1835,6 +1836,12 @@
       "browserEntriesLeftWithOwner": 2,
       "actionRefsVerified": 17,
       "source": "Current authoritative source URLs and results are stored in each component/action recheck field."
+    },
+    "validation": {
+      "fullQuality": "PASSED with skipped config integration and Checkov; unit stage took 555.2s",
+      "shellcheckTargeted": "227 passed, 0 failed before adding the final conflicting-selection assertion; the final full gate passed with that assertion",
+      "containerTargeted": "186 passed, 0 failed",
+      "awsReference": "exit 0: 22 assertions, 10 resources; MetadataOptions documented unsupported gap"
     }
   }
 }

@@ -39,6 +39,25 @@ Totals across both requests are 24 input tokens (8 cached) and 6 output tokens.
 The separate code-mode host's `--help` also exited 0; this does not establish
 its complete gRPC protocol or a container build.
 
+## Recorded — Claude / DeepSeek native CLI 2.1.353
+
+`claude-2.1.353-recorded.jsonl` and `deepseek-2.1.353-recorded.jsonl` came
+from the integrity-verified official Linux ARM64 native package on Node's host
+platform. The native binary needs no Node wrapper. The registered providers'
+`buildInvocation` and `buildChildEnv` methods supplied the actual worker argv
+and environment; the CLI contacted a loopback Anthropic-protocol SSE fixture
+with synthetic credentials, isolated HOME/config and no ambient MCP settings.
+The fixture asserted Claude's API-key header and DeepSeek's selected bearer
+credential, with no Anthropic API-key header for DeepSeek.
+
+Each run returned `fixture-native-ok`, 10 input tokens and 4 output tokens and
+exited 0. Separate real runs verified aliases fable/opus/sonnet/haiku against
+claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5;
+DeepSeek's requested `deepseek-v4` reached its fixture unchanged. These are
+protocol observations, not live account or container qualification. The saved
+streams normalise working directories, session IDs and message UUIDs; other
+CLI fields remain as captured. Historical error fixtures below remain intact.
+
 ## Recorded — Claude Code 2.1.261 (historical capture)
 
 Captured with the installed CLI, which reports `2.1.261 (Claude Code)`:

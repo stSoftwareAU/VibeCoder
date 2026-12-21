@@ -2,7 +2,7 @@
  * The Claude output adapter (Issue #1695, parent #1694).
  *
  * Every stdout fixture is a real recording from the pinned Claude Code
- * 2.1.261 CLI, or is derived from one of those recordings' envelope shapes —
+ * 2.1.261 / 2.1.353 CLIs, or is derived from their envelope shapes —
  * `tests/fixtures/agent_output/README.md` states which is which and how the
  * recordings were made.
  *
@@ -386,4 +386,34 @@ Deno.test("deepseek adapter - every other refusal names DeepSeek too (Issue #263
   );
   assertEquals(auth?.category, "authentication");
   assertStringIncludes(auth?.message ?? "", "DeepSeek refused the credential");
+});
+
+Deno.test("Claude and DeepSeek 2.1.353 native recordings preserve final answers and usage", () => {
+  for (
+    const [adapter, name, sessionId] of [
+      [
+        CLAUDE_OUTPUT_ADAPTER,
+        "claude-2.1.353-recorded.jsonl",
+        "00000000-0000-4000-8000-000000000353",
+      ],
+      [
+        DEEPSEEK_OUTPUT_ADAPTER,
+        "deepseek-2.1.353-recorded.jsonl",
+        "00000000-0000-4000-8000-000000000354",
+      ],
+    ] as const
+  ) {
+    const stdout = fixture(name);
+    const decoded = adapter.decode(stdout);
+    assertEquals(decoded.status, "succeeded");
+    assertEquals(decoded.text, "fixture-native-ok");
+    assertEquals(decoded.textSource, "final");
+    assertEquals(decoded.sessionId, sessionId);
+    assertEquals(decoded.usage?.inputTokens, 10);
+    assertEquals(decoded.usage?.outputTokens, 4);
+    assertEquals(
+      adapter.classify({ stdout, stderr: "", exitCode: 0 }, decoded),
+      undefined,
+    );
+  }
 });

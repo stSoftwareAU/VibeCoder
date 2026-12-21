@@ -33,7 +33,9 @@
       "tag": "bin-2.9.9",
       "digest": "sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9",
       "arg": "DENO_IMAGE",
-      "provides": ["deno"],
+      "provides": [
+        "deno"
+      ],
       "notes": "Scratch image containing only the deno binary; copied in via a build stage so no archive extractor is needed."
     },
     {
@@ -50,13 +52,13 @@
       "id": "claude",
       "binary": "claude",
       "fragment": "providers/claude.sh",
-      "version": "2.1.322",
+      "version": "2.1.353",
       "source": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases",
       "sha256": {
-        "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
-        "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
+        "amd64": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+        "arm64": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c"
       },
-      "notes": "Coding-agent provider layer (Issue #4067). container/providers/claude.sh reads these pins with jq and verifies the download before installing it; the base Containerfile only selects the fragments via the set-valued AGENT_PROVIDERS build argument (Issue #4105), so a second provider adds a fragment and an entry here. Raised from 2.1.223 to 2.1.261 by Issue #1362: the CLI resolves the `fable` alias from its own bundled table, 2.1.223 resolved it to claude-fable-5, and in-container the image IS the update mechanism (skipSoftwareUpdateFromEnv) so softwareMinVersions cannot pull a running container forward. 2.1.261 carries Fable 5.1 as the default fable model (2.1.257) plus its prompt-cache fixes (2.1.260), and cleared the 24h dependency quarantine; checksums verified against the pinned artefacts and the arm64 binary run to confirm it reports 2.1.261. Raised to 2.1.281 by Issue #2560: 2.1.280 added Claude Opus 5.5 (`claude-opus-5-5`) as the default `opus` model, which every substantive phase now requests by alias; 2.1.281 was the newest release past the 24h quarantine (2.1.282 was 5 hours old), and both checksums match the release manifest.json and the bundle carries the `claude-opus-5-5` id. Raised to 2.1.293 by PR #3432 review (Issue #3400): #3400 set `MODEL_CONTEXT_WINDOWS.haiku` to 1M on the premise that the `haiku` alias is served by Haiku 5.5, but 2.1.281's bundled table still had `haiku:\"claude-haiku-4-5\"` — no `claude-haiku-5-5` string anywhere in that binary — so a container on it kept serving the 200k Haiku 4.5 for a 1M-windowed alias, defeating the large-input escalation guard (Issue #2393). 2.1.292 still resolves `haiku:\"claude-haiku-4-5\"`; 2.1.293 is the first release whose bundled table carries `haiku:\"claude-haiku-5-5\"` (`strings` on the downloaded arm64 and amd64 binaries) and was 30.1h past publish (2.1.294 was 19.6h old, inside the 24h quarantine); both checksums match the release's own manifest.json and the installed arm64 binary reports 2.1.293. Raised to 2.1.306 on 2026-10-22 (owner: the container runs the newest version of each provider): the newest release past the 24h quarantine (2.1.307 and 2.1.308 were under 24h old). Both checksums match the release's manifest.json, and both binaries' bundled tables still resolve haiku/sonnet/opus to claude-haiku-5-5 / claude-sonnet-5-5 / claude-opus-5-5. Raised to 2.1.310 on 2026-10-25 (owner: every container tool up to date): the newest release past the 24h quarantine, published 2026-10-23 21:20 UTC (the stable channel then pointed at 2.1.308). Both checksums match the release's manifest.json and the downloaded binaries, and both bundled tables still resolve haiku/sonnet/opus/fable to claude-haiku-5-5 / claude-sonnet-5-5 / claude-opus-5-5 / claude-fable-5-1. Raised to 2.1.322 on 2026-11-12 by Issue #5082 (owner model policy #5081: Fable 5.2 reviews and plans): published 2026-11-10T00:53Z, past the 24h quarantine and the newest release (latest channel). Both checksums match the release manifest.json and the downloaded binaries, and both bundled tables resolve fable/opus/sonnet/haiku to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5 (`strings` on the linux-x64 and linux-arm64 binaries)."
+      "notes": "Coding-agent provider layer (Issue #4067). container/providers/claude.sh reads these pins with jq and verifies the download before installing it; the base Containerfile only selects the fragments via the set-valued AGENT_PROVIDERS build argument (Issue #4105), so a second provider adds a fragment and an entry here. Raised from 2.1.223 to 2.1.261 by Issue #1362: the CLI resolves the `fable` alias from its own bundled table, 2.1.223 resolved it to claude-fable-5, and in-container the image IS the update mechanism (skipSoftwareUpdateFromEnv) so softwareMinVersions cannot pull a running container forward. 2.1.261 carries Fable 5.1 as the default fable model (2.1.257) plus its prompt-cache fixes (2.1.260), and cleared the 24h dependency quarantine; checksums verified against the pinned artefacts and the arm64 binary run to confirm it reports 2.1.261. Raised to 2.1.281 by Issue #2560: 2.1.280 added Claude Opus 5.5 (`claude-opus-5-5`) as the default `opus` model, which every substantive phase now requests by alias; 2.1.281 was the newest release past the 24h quarantine (2.1.282 was 5 hours old), and both checksums match the release manifest.json and the bundle carries the `claude-opus-5-5` id. Raised to 2.1.293 by PR #3432 review (Issue #3400): #3400 set `MODEL_CONTEXT_WINDOWS.haiku` to 1M on the premise that the `haiku` alias is served by Haiku 5.5, but 2.1.281's bundled table still had `haiku:\"claude-haiku-4-5\"` — no `claude-haiku-5-5` string anywhere in that binary — so a container on it kept serving the 200k Haiku 4.5 for a 1M-windowed alias, defeating the large-input escalation guard (Issue #2393). 2.1.292 still resolves `haiku:\"claude-haiku-4-5\"`; 2.1.293 is the first release whose bundled table carries `haiku:\"claude-haiku-5-5\"` (`strings` on the downloaded arm64 and amd64 binaries) and was 30.1h past publish (2.1.294 was 19.6h old, inside the 24h quarantine); both checksums match the release's own manifest.json and the installed arm64 binary reports 2.1.293. Raised to 2.1.306 on 2026-10-22 (owner: the container runs the newest version of each provider): the newest release past the 24h quarantine (2.1.307 and 2.1.308 were under 24h old). Both checksums match the release's manifest.json, and both binaries' bundled tables still resolve haiku/sonnet/opus to claude-haiku-5-5 / claude-sonnet-5-5 / claude-opus-5-5. Raised to 2.1.310 on 2026-10-25 (owner: every container tool up to date): the newest release past the 24h quarantine, published 2026-10-23 21:20 UTC (the stable channel then pointed at 2.1.308). Both checksums match the release's manifest.json and the downloaded binaries, and both bundled tables still resolve haiku/sonnet/opus/fable to claude-haiku-5-5 / claude-sonnet-5-5 / claude-opus-5-5 / claude-fable-5-1. Raised to 2.1.322 on 2026-11-12 by Issue #5082 (owner model policy #5081: Fable 5.2 reviews and plans): published 2026-11-10T00:53Z, past the 24h quarantine and the newest release (latest channel). Both checksums match the release manifest.json and the downloaded binaries, and both bundled tables resolve fable/opus/sonnet/haiku to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5 (`strings` on the linux-x64 and linux-arm64 binaries). Raised independently to 2.1.353 for Issue #6017. Linux native payload SHA-256 values were computed from the official @anthropic-ai/claude-code-linux-x64 and -arm64 packages after verifying npm SHA-512 integrity; both packages were published on 18 December 2026, past 24 hours. The existing direct native installer verifies its downloaded binary against those hashes. ARM64 fixture-only loopback runs using the registered provider invocation/environment builders confirm Claude fable/opus/sonnet/haiku resolve to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5; DeepSeek preserves deepseek-v4 and uses only its selected bearer credential. Fresh CI must establish that the direct distribution delivers the same native bytes on both architectures."
     },
     {
       "id": "codex",
@@ -99,22 +101,26 @@
       "id": "deepseek",
       "binary": "deepseek",
       "fragment": "providers/deepseek.sh",
-      "version": "2.1.322",
+      "version": "2.1.353",
       "source": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases",
       "sha256": {
-        "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
-        "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
+        "amd64": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+        "arm64": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c"
       },
-      "notes": "The fourth registered coding-agent provider (Issue #415, parent #396). DeepSeek serves an Anthropic-compatible API, so it is carried on the *same upstream artefact* as the claude entry — this duplication is deliberate and must not be collapsed into the claude pin. Two things depend on it: the CLI is installed as `deepseek`, because both fragments run in an AGENT_PROVIDERS=\"claude,deepseek\" image and a shared binary name would mean one provider silently overwriting the other; and the version is pinned independently, because DeepSeek's endpoint is a third party tracking Anthropic's API surface and holding `deepseek` on a known-good CLI version while `claude` moves ahead is the point of the second pin. Pinned but not in installedProviders: a default image stays Claude-only, and `--build-arg AGENT_PROVIDERS=\"claude,deepseek\"` is what puts both CLIs in one image. Raised from 2.1.223 to 2.1.306 on 2026-10-22, on the owner's instruction that every provider runs its newest version; the pin stays separate from `claude` so it can be held back again if DeepSeek's endpoint lags the newer CLI. Raised to 2.1.310 on 2026-10-25 alongside `claude` (owner: every container tool up to date); same artefact, same verified checksums. Raised to 2.1.322 on 2026-11-12 alongside `claude` (Issue #5082); same artefact, checksums verified against the 2.1.322 release manifest."
+      "notes": "The fourth registered coding-agent provider (Issue #415, parent #396). DeepSeek serves an Anthropic-compatible API, so it is carried on the *same upstream artefact* as the claude entry — this duplication is deliberate and must not be collapsed into the claude pin. Two things depend on it: the CLI is installed as `deepseek`, because both fragments run in an AGENT_PROVIDERS=\"claude,deepseek\" image and a shared binary name would mean one provider silently overwriting the other; and the version is pinned independently, because DeepSeek's endpoint is a third party tracking Anthropic's API surface and holding `deepseek` on a known-good CLI version while `claude` moves ahead is the point of the second pin. Pinned but not in installedProviders: a default image stays Claude-only, and `--build-arg AGENT_PROVIDERS=\"claude,deepseek\"` is what puts both CLIs in one image. Raised from 2.1.223 to 2.1.306 on 2026-10-22, on the owner's instruction that every provider runs its newest version; the pin stays separate from `claude` so it can be held back again if DeepSeek's endpoint lags the newer CLI. Raised to 2.1.310 on 2026-10-25 alongside `claude` (owner: every container tool up to date); same artefact, same verified checksums. Raised to 2.1.322 on 2026-11-12 alongside `claude` (Issue #5082); same artefact, checksums verified against the 2.1.322 release manifest. Raised independently to 2.1.353 for Issue #6017. Linux native payload SHA-256 values were computed from the official @anthropic-ai/claude-code-linux-x64 and -arm64 packages after verifying npm SHA-512 integrity; both packages were published on 18 December 2026, past 24 hours. The existing direct native installer verifies its downloaded binary against those hashes. ARM64 fixture-only loopback runs using the registered provider invocation/environment builders confirm Claude fable/opus/sonnet/haiku resolve to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5; DeepSeek preserves deepseek-v4 and uses only its selected bearer credential. Fresh CI must establish that the direct distribution delivers the same native bytes on both architectures."
     }
   ],
-  "installedProviders": ["claude"],
+  "installedProviders": [
+    "claude"
+  ],
   "toolchains": [
     {
       "id": "shellcheck",
       "version": "0.12.0",
       "fragment": "toolchains/shellcheck.sh",
-      "commands": ["shellcheck"],
+      "commands": [
+        "shellcheck"
+      ],
       "versionCommand": "shellcheck",
       "source": "https://github.com/koalaman/shellcheck/releases",
       "sha256": {
@@ -137,21 +143,27 @@
       "id": "actionlint",
       "version": "1.7.12",
       "fragment": "toolchains/actionlint.sh",
-      "commands": ["actionlint"],
+      "commands": [
+        "actionlint"
+      ],
       "versionCommand": "actionlint",
       "source": "https://github.com/rhysd/actionlint/releases",
       "sha256": {
         "amd64": "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
         "arm64": "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
       },
-      "repos": ["stSoftwareAU/private-repo-22"],
+      "repos": [
+        "stSoftwareAU/private-repo-22"
+      ],
       "notes": "private-repo-22's quality.sh lints its workflows with actionlint. Remove this toolchain if that repo leaves the fleet."
     },
     {
       "id": "cargo-deny",
       "version": "0.22.3",
       "fragment": "toolchains/cargo-deny.sh",
-      "commands": ["cargo-deny"],
+      "commands": [
+        "cargo-deny"
+      ],
       "versionCommand": "cargo-deny",
       "source": "https://github.com/EmbarkStudios/cargo-deny/releases",
       "sha256": {
@@ -172,75 +184,101 @@
       "id": "gitleaks",
       "version": "8.30.1",
       "fragment": "toolchains/gitleaks.sh",
-      "commands": ["gitleaks"],
+      "commands": [
+        "gitleaks"
+      ],
       "versionCommand": "gitleaks",
       "source": "https://github.com/gitleaks/gitleaks/releases",
       "sha256": {
         "amd64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
         "arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
       },
-      "repos": ["stSoftwareAU/GRQ-AutoTrader", "stSoftwareAU/NEAT-AI-Explore"],
+      "repos": [
+        "stSoftwareAU/GRQ-AutoTrader",
+        "stSoftwareAU/NEAT-AI-Explore"
+      ],
       "notes": "Secret scanner both repositories enforce in CI (Issue #1596). Neither drives it from a quality.sh — GRQ-AutoTrader has none — so this is the one toolchain the local gate does not run; it is here because a fleet agent that cannot run the scanner locally meets its findings only after the PR is open. The amd64 checksum is deliberately the digest the gitleaks CLI fallback pins in GRQ-AutoTrader's secret-scan workflow and the pinned gitleaks CLI in this repository's own .github/workflows/gitleaks.yml: one artefact, one digest. Only the local half can be enforced, and it is — container_manifest_test.ts fails the gate when this pin and that workflow's GITLEAKS_VERSION/GITLEAKS_SHA256 drift apart. Both digests are the release's own gitleaks_<version>_linux_x64/arm64.tar.gz entries from gitleaks_<version>_checksums.txt. `gitleaks --version` prints \"gitleaks version <version>\", which is what the build-verification loop in container-build.yml matches on."
     },
     {
       "id": "pwsh",
       "version": "7.7.1",
       "fragment": "toolchains/pwsh.sh",
-      "commands": ["pwsh"],
+      "commands": [
+        "pwsh"
+      ],
       "versionCommand": "pwsh",
       "source": "https://github.com/PowerShell/PowerShell/releases",
       "sha256": {
         "amd64": "a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb",
         "arm64": "e406d329edfec0a7c14b97acfce69c58365a4c709c8b682f1b4f71c0988d8ea1"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "PowerShell 7 for this repository's .ps1 launchers (Issue #1596). With the interpreter in the image the local gate runs the run.ps1 launcher suites itself (Issue #1598, IN_GATE_SCRIPT_SUITES in worker/deno/lib/integration_test_manifest.ts), and the .github/workflows/validate-scripts.yml launcher and integration jobs install this same pinned release through container/toolchains/pwsh.sh for the setup.ps1 suites (Issue #6017). Checksums are the release's powershell-<version>-linux-x64/arm64.tar.gz entries from its hashes.sha256. No apt step: the runtime libraries the .NET host needs (libicu76, libssl3t64, libstdc++6, libgssapi-krb5-2) are already in the digest-pinned base, verified by running the extracted binary on the image. Raised to 7.7.1 for Issue #6017; published 2026-12-08T19:29:32Z, with Linux checksums from GitHub release asset digests and the release hash list. This version was not executed here because GitHub release downloads return HTTP 403."
     },
     {
       "id": "bats-core",
       "version": "1.14.0",
       "fragment": "toolchains/bats-core.sh",
-      "commands": ["bats"],
+      "commands": [
+        "bats"
+      ],
       "versionCommand": "bats",
       "source": "https://github.com/bats-core/bats-core/releases",
       "sha256": {
         "noarch": "bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177"
       },
-      "repos": ["stSoftwareAU/NEAT-AI-core", "stSoftwareAU/NEAT-AI-scorer"],
+      "repos": [
+        "stSoftwareAU/NEAT-AI-core",
+        "stSoftwareAU/NEAT-AI-scorer"
+      ],
       "notes": "The BATS runner both repositories' quality.sh drives over tests/scripts (Issue #1595). Without it in the image each gate printed \"bats not installed — skipping\" and the suites ran only in CI, where both apt-install the runner — NEAT-AI-core PR 597 skipped all 394 tests locally and ran them in CI. bats-core publishes no release asset, so the pinned artefact is the tag's GitHub source tarball (archive/refs/tags/v<version>.tar.gz) and its bundled install.sh does the install; the tarball is pure shell, so one noarch checksum covers both architectures. Pinned to 1.14.0, the current release, rather than whichever version each CI's apt repository carries — a suite that disagrees with it pins down to CI's version instead."
     },
     {
       "id": "codespell",
       "version": "2.4.3",
       "fragment": "toolchains/codespell.sh",
-      "commands": ["codespell"],
+      "commands": [
+        "codespell"
+      ],
       "versionCommand": "codespell",
       "source": "https://pypi.org/project/codespell",
       "sha256": {
         "noarch": "af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a"
       },
-      "repos": ["stSoftwareAU/NEAT-AI-core", "stSoftwareAU/NEAT-AI-scorer"],
+      "repos": [
+        "stSoftwareAU/NEAT-AI-core",
+        "stSoftwareAU/NEAT-AI-scorer"
+      ],
       "notes": "The spelling checker NEAT-AI-core's gate skips with a warning and NEAT-AI-scorer's scripts/spell-check.sh preflight exits 1 without, so that gate fails outright in an image lacking it (Issue #1595). A pure-Python console script with no standalone binary, so it follows the semgrep pattern: the pinned py3-none-any wheel installed by the pinned pip into its own /opt/codespell virtualenv, off the PEP 668 externally-managed system interpreter. codespell 2.4.3 declares no required runtime dependencies (chardet and tomli are extras only), so --no-deps gives a fully pinned install with no unverified wheel from the index — unlike semgrep, which still resolves its own dependencies there. One noarch checksum covers both architectures."
     },
     {
       "id": "uv",
       "version": "0.14.0",
       "fragment": "toolchains/uv.sh",
-      "commands": ["uv", "uvx"],
+      "commands": [
+        "uv",
+        "uvx"
+      ],
       "versionCommand": "uv",
       "source": "https://pypi.org/project/uv",
       "sha256": {
         "amd64": "db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66",
         "arm64": "8e0f49f43a6b8dffa1101e53543e751f8ef2b89e2554b820dfd556bc4a4ae3c3"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "uv and uvx are installed from the PyPI wheel scripts under uv-<version>.data/scripts into /usr/local/bin. Version 0.14.0 was published 2026-12-17; both Linux wheels were downloaded and their SHA-256 values matched PyPI metadata (Issue #6017). The ARM64 binary reports uv 0.14.0. No pip install or system-interpreter modification is needed. The wheel tags remain the ones the fragment already handles. This worker tool is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS because no monitored gate invokes it."
     },
     {
       "id": "node",
       "version": "24.24.0",
       "versionArg": "NODE_VERSION",
-      "commands": ["node"],
+      "commands": [
+        "node"
+      ],
       "versionCommand": "node",
       "source": "https://nodejs.org/dist",
       "publishedAt": "2026-12-09T08:56:39Z",
@@ -262,67 +300,93 @@
         "amd64": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
         "arm64": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "The runtime markdownlint-cli2, Graft, Playwright and the Gemini CLI provider need; the worker itself is Deno. Node 24 is the current LTS line. Its Containerfile layer sits before the coding-agent provider layer because a provider fragment whose CLI is a JavaScript bundle needs it at install time (Issue #4107). It ships an npm of its own, but the `npm` toolchain below owns that command (Issue #475) — one pin per command, so the version the image carries is never whatever the Node tarball happened to bundle. Raised from 24.22.1 to 24.24.0 on 2026-12-19 for the 9 December 2026 security release, which fixes four High CVEs (CVE-2026-143941, CVE-2026-143942, CVE-2026-143943, CVE-2026-143948); earlier 24.x versions are affected. The digests are copied from the release's PGP-signed SHASUMS256 (signer key 5BE8A3F6C8A5C01D106C0AD820B1A390B168D356) and verified with gpg; it was released on 2026-12-09, so it already cleared the 24-hour window. The `publishedAt` and `advisories` fields feed the supply-chain gate's `node-release-age` rule."
     },
     {
       "id": "npm",
       "version": "12.2.3",
       "fragment": "toolchains/npm.sh",
-      "commands": ["npm"],
+      "commands": [
+        "npm"
+      ],
       "versionCommand": "npm",
       "source": "https://registry.npmjs.org/npm",
       "sha256": {
         "noarch": "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "Pinned separately from Node (Issue #475): the Node tarball bundles npm 11 (11.17.0 in Node 24.19.0, 11.19.1 in 24.22.1), so every build logged a 'New major version of npm available' notice and the image tracked whatever npm the runtime tarball carried. Installed over the bundled copy from a checksum-verified tarball, like the other npm-sourced tools. npm 12 requires node ^22.22.2 || ^24.15.0 || >=26.0.0, which the pinned Node 24.24.0 satisfies — bump the two together. Pure JavaScript, so one noarch checksum covers both architectures."
     },
     {
       "id": "markdownlint-cli2",
       "version": "0.25.0",
       "versionArg": "MARKDOWNLINT_CLI2_VERSION",
-      "commands": ["markdownlint-cli2"],
+      "commands": [
+        "markdownlint-cli2"
+      ],
       "versionCommand": "markdownlint-cli2",
-      "versionArgs": ["--no-globs", "--version"],
+      "versionArgs": [
+        "--no-globs",
+        "--version"
+      ],
       "source": "https://registry.npmjs.org/markdownlint-cli2",
       "sha256": {
         "noarch": "285bb72b80822f3e15b62b4e30508b92b881105577ea2a4ecad6d6cbf9f53bd9"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "Drives the check-markdownlint gate stage against .markdownlint-cli2.jsonc; without it the stage SKIPs and structural Markdown breakage reaches merge. Pure JavaScript, so one noarch checksum covers both architectures — the pin matches .github/workflows/markdown-lint.yml so the container and CI report identical findings. It has no version flag: every argument is a glob, and a bare `--version` lints whatever the working directory's .markdownlint-cli2.* names — 134 files in the worker's own checkout, failing the start-up self-check on the first lint finding (Issues #2070–#2073). `--no-globs` drops the configured globs and `--version` matches no file, so the probe prints the banner (`markdownlint-cli2 v0.24.0 (…)`), lints nothing and exits 0 wherever it runs. Raised to 0.24.2 on 2026-12-19."
     },
     {
       "id": "cspell",
       "version": "10.7.0",
       "versionArg": "CSPELL_VERSION",
-      "commands": ["cspell"],
+      "commands": [
+        "cspell"
+      ],
       "versionCommand": "cspell",
       "source": "https://registry.npmjs.org/cspell",
       "sha256": {
         "noarch": "a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
       },
-      "repos": ["stSoftwareAU/GRQ"],
+      "repos": [
+        "stSoftwareAU/GRQ"
+      ],
       "notes": "Backs the pre-push gate's spelling stage (Issue #3689): when a repository tracks a cspell config (GRQ: docs/cspell.json) and its CI workflow runs cspell, the gate runs cspell over the changed files and fails closed if the binary is missing, so GRQ's CI Spelling workflow (streetsidesoftware/cspell-action) no longer fails on a PR the worker already pushed. Pure JavaScript and ESM, so one noarch checksum covers both architectures; cspell 10.7.0 declares engines node >=22.18.0, which the pinned Node 24.24.0 satisfies — check `engines` again when bumping either. Installed from a checksum-verified tarball with --ignore-scripts, like markdownlint-cli2; the sha256 was computed from the registry tarball and cross-checked against the registry's sha512 dist.integrity. `cspell --version` prints the bare version, so the manifest-derived start-up self-check needs no versionArgs. Raised to 10.7.0 on 2026-12-19."
     },
     {
       "id": "graft",
       "version": "0.31.0",
       "versionArg": "GRAFT_VERSION",
-      "commands": ["graft"],
+      "commands": [
+        "graft"
+      ],
       "versionCommand": "graft",
       "source": "https://registry.npmjs.org/@nanonets/graft",
       "sha256": {
         "noarch": "f9651ca9fd2c60eb83c6b8077e057107fe27aa97d92ee79bc9baf5930e93e02e"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "Worker code-graph runtime. The 0.31.0 package uses web-tree-sitter and WASM grammars rather than native tree-sitter addons, so installation keeps lifecycle scripts disabled and needs no C++ rebuild. Its npm tarball SHA-512 matched registry integrity before recording this SHA-256 (Issue #6017). The build checks the effective version and builds/queries a synthetic TypeScript graph. The production collectGraftContext entry point also returned the expected source bundle on Linux ARM64 with Node 24.24.0. The top-level package is pinned; transitive npm dependencies still resolve at image build time."
     },
     {
       "id": "rust",
       "version": "1.99.1",
       "fragment": "toolchains/rust.sh",
-      "commands": ["cargo", "rustc", "cargo-clippy", "rustfmt"],
+      "commands": [
+        "cargo",
+        "rustc",
+        "cargo-clippy",
+        "rustfmt"
+      ],
       "versionCommand": "cargo",
       "source": "https://static.rust-lang.org/dist",
       "sha256": {
@@ -349,77 +413,99 @@
       "id": "semgrep",
       "version": "1.182.1",
       "versionArg": "SEMGREP_VERSION",
-      "commands": ["semgrep"],
+      "commands": [
+        "semgrep"
+      ],
       "versionCommand": "semgrep",
       "source": "https://pypi.org/project/semgrep",
       "sha256": {
         "amd64": "bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40",
         "arm64": "3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "Backs the semgrep quality-gate stage (worker/deno/lib/semgrep_check.ts, Issue #559): without the binary that stage reported SKIPPED on every fleet run and agents met SAST findings only in CI (Issue #650). The version is not a free choice — it must equal SEMGREP_IMAGE_TAG in worker/deno/lib/pinned_actions.ts, the semgrep/semgrep image .github/workflows/semgrep.yml runs, so a local pass predicts a CI pass; container_manifest_test.ts fails the gate on drift. Semgrep's CLI is a Python application with no standalone binary release, so the pins are the manylinux wheels, one per architecture — each bundles its own ~260 MB semgrep-core. Both are fetched by pinned files.pythonhosted.org URL with curl and the shared CURL_RETRY policy, like every other artefact in the build (Issue #1016); the URL embeds the wheel's compatibility-tag string, so bump that string in the Containerfile with this version or the fetch 404s. The `pip` entry under `tools` is the installer that puts them there; Debian's python3 ships no ensurepip, so the installer is an artefact in its own right and is pinned like everything else. The wheel is installed into a /opt/semgrep virtualenv rather than the system interpreter, which PEP 668 marks externally managed. Only semgrep's own dependency wheels come from the index unverified, the same residual risk `playwright-core install --with-deps` carries for its apt set."
     },
     {
       "id": "pyyaml",
       "version": "6.0.5",
       "fragment": "toolchains/pyyaml.sh",
-      "modules": ["yaml"],
+      "modules": [
+        "yaml"
+      ],
       "versionModule": "yaml",
       "source": "https://pypi.org/project/PyYAML",
       "sha256": {
         "amd64": "7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e",
         "arm64": "3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36"
       },
-      "repos": ["stSoftwareAU/NEAT-AI-core"],
+      "repos": [
+        "stSoftwareAU/NEAT-AI-core"
+      ],
       "notes": "The first library toolchain: it puts no command on the PATH, so it declares the modules it makes importable instead of `commands` (Issue #1628). With bats-core in the image (Issue #1595) NEAT-AI-core's `bats tests/scripts` suite executes rather than skips, and 31 of its tests then failed with ModuleNotFoundError: No module named 'yaml' — its workflow-assertion suites parse workflow YAML with an inline python3 script that imports PyYAML, which their CI runners carry and the image did not. Installed by the pinned pip with --target into the interpreter's own purelib directory, so `python3 -c \"import yaml\"` resolves it: a /opt/<tool> virtualenv, as codespell uses, would never satisfy that consumer, and --target leaves the PEP 668 externally-managed system environment untouched. PyYAML ships a C extension, so the wheel is per-architecture and its name carries the cp<major><minor> interpreter tag; the fragment derives that tag from the running python3 rather than restating it, so a base-image interpreter bump 404s the fetch instead of installing bytes this manifest never pinned. PyYAML declares no runtime dependencies, so --no-deps is a fully pinned install. Verified twice: the image build itself (container/toolchains/pyyaml.sh imports the module and compares the reported version with this pin, so a broken install fails the build) and the container-build workflow's module loop, which imports each declared module through the image's own python3 and counts what it verified against this manifest (Issue #1705)."
     },
     {
       "id": "codegraph",
       "version": "1.6.7",
       "fragment": "toolchains/codegraph.sh",
-      "commands": ["codegraph"],
+      "commands": [
+        "codegraph"
+      ],
       "versionCommand": "codegraph",
       "source": "https://github.com/colbymchenry/codegraph/releases",
       "sha256": {
         "amd64": "55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16",
         "arm64": "bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "The code-structure indexer trialled as a second repo-context candidate (Issue #2153, parent #2145). Unlike every other entry here this toolchain exists for the worker's own trial, not for a monitored repository's quality gate — nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the release's own codegraph-linux-x64/arm64.tar.gz entries from its SHA256SUMS, copied rather than computed from a download. The release is not a bare binary: each tarball extracts a codegraph-linux-<asset arch>/ bundle carrying bin/codegraph (a POSIX shell launcher), its own node runtime and lib/, so the fragment installs the whole bundle under /opt/codegraph and symlinks /usr/local/bin/codegraph at it — the launcher resolves symlinks to find its own bundle directory, which is what makes the symlink work. `codegraph --version` prints the bare version, so the manifest needs no versionArgs and the start-up self-check probes it unchanged. Two consequences of the shape: the bundle is about 62 MB downloaded and 280 MB unpacked per architecture, well above every other fragment here bar rust and semgrep; and naming this repository in `repos` makes bakedToolsForRepo treat `codegraph` as baked for it, so a gate-skip finding for that command here would be suppressed — a no-op today, because no gate invokes it."
     },
     {
       "id": "rtk",
       "version": "1.4.0",
       "fragment": "toolchains/rtk.sh",
-      "commands": ["rtk"],
+      "commands": [
+        "rtk"
+      ],
       "versionCommand": "rtk",
       "source": "https://github.com/rtk-ai/rtk/releases",
       "sha256": {
         "amd64": "de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9",
         "arm64": "cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "The RTK CLI trialled by the worker itself (Issue #2381, parent #2328). Like codegraph — and unlike every other entry here — this toolchain exists for the worker's own trial, not for a monitored repository's quality gate: nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the GitHub release API's asset `digest` for the v1.4.0 rtk-x86_64-unknown-linux-musl.tar.gz and rtk-aarch64-unknown-linux-gnu.tar.gz assets (Issue #6017), copied rather than computed from a download; the stable release is pinned, never a daily pre-release, and never built with cargo install. Each tarball carries a bare rtk binary at its top level (since 1.0.0 beside LICENSE and LICENSE-ENGINE), so the fragment installs it straight to /usr/local/bin/rtk and aborts if that layout ever changes. Since 1.0.0 the default rtk-<target> binary links the BUSL-1.1 rtk-engine, whose Additional Use Grant covers running rtk in production; the Apache-2.0-only rtk-oss-<target> edition ships alongside if that ever matters. The 1.0 CLI keeps everything rtk_output.ts drives — `rtk hook claude`, `rtk gain --all --format json` with summary.total_saved, `rtk recall` and the `rtk <version>` banner — verified against the 1.0.1 binary and, for 1.4.0, against the v1.4.0 source tag (src/hooks/constants.rs, src/analytics/gain.rs, tests/recall_accounting_test.rs); the 1.4.0 binary itself was not run before pinning (Issue #6017). `rtk --version` prints \"rtk <version>\", so the manifest needs no versionArgs and the start-up self-check probes it unchanged. The image also sets RTK_TELEMETRY_DISABLED and RTK_SUPPRESS_HOOK_WARNING: RTK does not honour DO_NOT_TRACK, so telemetry needs its own switch, which the binary honours. The second asks for RTK's daily missing-hook warning to stay off stderr — noise where the hook reaches the agent CLI through an explicit --settings path rather than the CLI's own user settings file — v0.49.0 read no such variable (the warning was throttled by a stamp file under RTK's data dir); the 1.0.1 binary does reference RTK_SUPPRESS_HOOK_WARNING, and the v1.4.0 source still reads it (src/core/config.rs) and RTK_TELEMETRY_DISABLED (src/core/telemetry_cmd.rs)."
     },
     {
       "id": "floci",
       "version": "2.3.0",
       "fragment": "toolchains/floci.sh",
-      "commands": ["floci"],
+      "commands": [
+        "floci"
+      ],
       "versionCommand": "floci",
       "source": "https://hub.docker.com/r/floci/floci",
       "sha256": {
         "amd64": "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
         "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "Floci, the MIT-licensed LocalStack drop-in on port 4566 that the worker's own runs use (Issue #3367, parent #3346). The sha256 pins are of /app/application inside each architecture's image under the pinned digest; the binary has no version flag, so the fragment installs a /usr/local/bin/floci wrapper that answers --version with \"floci <version>\" and execs the native binary otherwise. Not started by the entrypoint."
     },
     {
       "id": "tokeneconomizer",
       "version": "0.1.0",
       "fragment": "toolchains/tokeneconomizer.sh",
-      "commands": ["tokeneconomizer"],
+      "commands": [
+        "tokeneconomizer"
+      ],
       "versionCommand": "tokeneconomizer",
       "commit": "264e7a7f32f0112a06aa83a97b9c2c4681563968",
       "licence": "Apache-2.0",
@@ -427,21 +513,27 @@
       "sha256": {
         "noarch": "4ace6dc1c945e79841163279d0d54a58fab71cbcab08569e6941b63c26154f9a"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "The TokenEconomizer plugin's command line and Python package, vendored into the image for the worker's own trial (Issue #4955, parent #4953). It is off by default: nothing reads it until #4956 wires in the token_economizer config block, so it is a binary on the PATH that no run invokes. The pin is commit 264e7a7f32f0112a06aa83a97b9c2c4681563968 of microsoft/TokenEconomizer (Apache-2.0, stdlib-only Python, package version 0.1.0 in pyproject.toml, requires-python >=3.10); sha256 is the checksum of that commit's GitHub source archive, which the fragment verifies before extracting. GitHub's archive bytes are not guaranteed to stay byte-identical, so a regenerated archive fails the checksum and aborts the build rather than installing unverified bytes. The fragment installs only plugin/ and tokeneconomizer/, side by side under /opt/tokeneconomizer so the relative plugin/lib/tokeneconomizer symlink stays valid; experiments/ is not installed. It never clones. The pin and checksum live here and the fragment reads them with jq, rather than as Containerfile ARGs, because the Containerfile is size-capped (container/Containerfile header): the Containerfile only names the id. The manifest's version must equal the pyproject version, and the python3 on the image must meet the requires-python floor, or the build fails. The /usr/local/bin/tokeneconomizer wrapper answers --version with the pinned version and commit."
     },
     {
       "id": "aws-cli",
       "version": "2.40.3",
       "fragment": "toolchains/aws-cli.sh",
-      "commands": ["aws"],
+      "commands": [
+        "aws"
+      ],
       "versionCommand": "aws",
       "source": "https://awscli.amazonaws.com",
       "sha256": {
         "amd64": "4770c06c4ecfc8ba94b60d89e6c7018ab7ea2cf5341b1ef05f6f93c5d6e8b705",
         "arm64": "4c5f080c6c294eb0da77734c4520f5b5089cf45a4ee757ca34ddf7f9e512e66a"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "AWS CLI v2 for the AWS Emulator workflow (Issue #5109). The sha256 pins are of awscli-exe-linux-x86_64-2.40.3.zip (amd64) and awscli-exe-linux-aarch64-2.40.3.zip (arm64). They were computed by downloading each zip on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses awscli.amazonaws.com and downloads.aws.com, so they are not copied from a vendor checksum file. Version 2.40.3 was published on 2026-11-13 (20:18 UTC), which is past the 24 hour quarantine. The fragment fetches only the versioned URL, never a latest alias, verifies with sha256sum -c, and runs aws/install into /usr/local/aws-cli with the symlink in /usr/local/bin."
     },
     {
@@ -449,14 +541,18 @@
       "version": "1.0.385",
       "packageRevision": "1",
       "fragment": "toolchains/aws-emulator.sh",
-      "commands": ["aws-emulator"],
+      "commands": [
+        "aws-emulator"
+      ],
       "versionCommand": "aws-emulator",
       "source": "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/",
       "sha256": {
         "amd64": "5344b39e76089633f3cc2d8795e5554ff0a89f4c26bc316fa748b3909423d3f5",
         "arm64": "830ba77060ce10f8337fbac78f4e724ea835ffb36fb48bd5c2d2724f316cfbee"
       },
-      "repos": ["stSoftwareAU/VibeCoder"],
+      "repos": [
+        "stSoftwareAU/VibeCoder"
+      ],
       "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci stays installed during the migration. The sha256 pins are of aws-emulator_1.0.385-1_amd64.deb and aws-emulator_1.0.385-1_arm64.deb from the flat LTS/ path. They were computed by downloading each package on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses downloads.aws.com and awscli.amazonaws.com, so they are not copied from a vendor checksum file. The amd64 package Last-Modified is 2026-11-14T19:45:50Z, which is past the 24 hour quarantine; the arm64 binary was run on the arm runner and reported 1.0.385. The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
     }
   ],

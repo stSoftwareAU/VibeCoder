@@ -129,9 +129,9 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 
 There are 16 committed `.yml` workflows, enumerated in the JSON record. The
 inventory includes their scripts, fallback Action catalogue and generated
-workflow templates. Effective versions in fresh CI jobs have not been observed
-in this run: the table records selection and regression coverage, not a green
-CI execution claim.
+workflow templates. The table records selections and regression coverage. The build section
+separately records observed checkpoint CI results and provider versions; it
+does not qualify the later Ruby digest or the unmerged browser remediation.
 
 | Tool | Worker selection | CI / generated selection | Evidence / deliberate difference |
 | --- | --- | --- | --- |
@@ -211,27 +211,31 @@ cross-repository write authority to fix their new compiler warnings.
 
 ## Build and delivery boundary
 
-The workspace had 501 GiB available before the build probe. Docker is absent
-(`docker: command not found`), as are `/var/run/docker.sock` and
-`/run/codex-docker/docker.sock`; Podman is absent too. No image build was started,
-so there are no fresh AMD64/ARM64 provider-variant image digests or image version
-inventories. New native `provider-variants` CI jobs build the complete provider
-set with `--pull --no-cache`, verify the stamp, every provider version and the
-Codex host executable without a network, and upload version reports plus local
-image configuration IDs. The existing jobs retain default-image and isolation
-checks. This covers the default set and four-provider coexistence, rather than
-claiming a separate build for every possible non-empty subset. These CI jobs
-have not run in this environment. Cached-layer behaviour and container isolation have unit/regression
-coverage; they have not been observed in a fresh image here.
+The resumed workspace had 494 GiB free. Docker and Podman are absent, including
+both managed Docker sockets. No local build was possible.
 
-Implementation, publication and fleet rollout remain separate: nothing was
-published or deployed. Browser parity waits for #6046. The existing
-`container-build.yml` is the standard build route; image publication and live
-fleet rollout require the normal release process after green checks.
+[Container CI run 50734749852](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50734749852)
+passed all five jobs on checkpoint `b730a4feb9ad1d6df904a636c94290123b91a5c8`:
+change detection, default AMD64, default ARM64 and both native provider-variant
+builds. Its uploaded provider reports were retrieved. This checkpoint predates
+the Ruby base refresh in this increment; these are not builds of that new base.
+The GitHub results-receiver log host returned Forbidden, so detailed common-tool
+logs were not retrieved. The reported IDs below identify local image
+configurations, not published OCI manifest digests.
 
-Skipped/unverified: blocked native/image/package metadata; fresh image builds,
-CI effective versions, standalone Codex host gRPC, live provider accounts,
-publication and fleet rollout. No unknown above is recorded as passed.
+| Architecture | All-provider image configuration ID | Reported provider versions |
+| --- | --- | --- |
+| AMD64 | `sha256:d5826ac9da953b6434568b0e4e50406d5af35257c2c8ac4a68f58719555324f5` | Claude/DeepSeek 2.1.322; Codex 0.179.0; Gemini 0.68.0 |
+| ARM64 | `sha256:ffbaec62de741736434690205ba52228923bdf11d627fdb02fd986b549b30626` | Claude/DeepSeek 2.1.322; Codex 0.179.0; Gemini 0.68.0 |
+
+The native provider jobs build the complete provider set with
+`--pull --no-cache`, verify its stamp and provider versions without a network,
+and run the Codex host help. Existing default-image jobs verify common tools
+and isolation. This covers the default set and four-provider coexistence,
+rather than a separate build for every non-empty subset. Cache invalidation
+also retains the existing image-identity regression tests. Current-head builds
+with the refreshed Ruby digest and final browser parity after #6046 remain
+unverified. No image was published and no live fleet rollout was observed.
 
 ## New-module security review
 
@@ -245,6 +249,24 @@ adds no credential scope. Modified scan bodies use the publication gate's
 existing delegation path. No new finding was identified in this module.
 
 ## Local validation
+
+The resumed run repeated `./quality.sh < /dev/null`: **passed with skipped
+checks**. Its unit stage took 555.2 seconds; lint, type checking, formatting,
+Semgrep, Gitleaks, workflow hygiene, completeness, Markdown and Mermaid passed.
+Config integration and Checkov were skipped for the existing stated reasons.
+The ShellCheck regression was observed failing on the checkpointed shared-scan
+implementation, then passed after the runtime-pin fix. The 227-test ShellCheck
+suite and 186-test container suite passed; the final full gate includes the
+additional conflicting-selection assertion. Three existing fixtures now report
+the generated CLI's version, retaining their script, symlink and merge-scope
+assertions. Missing, malformed and conflicting pins fail closed.
+
+The actual CloudFormation reference command ran through `aws-emulator-run` as
+`agent`: 22 assertions passed across 10 property-checked resources, including
+SSM and deletion error cases. Its documented EC2 `MetadataOptions` limitation
+reproduced and remains **unsupported**, not a security pass.
+
+Earlier checkpoint validation (recorded before this resume):
 
 `./quality.sh < /dev/null` passed with skipped checks. Both the parallel and
 serial unit passes, lint, type checking, formatting, Semgrep, Gitleaks, workflow
