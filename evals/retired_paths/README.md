@@ -14,12 +14,14 @@ supply the oracle. Common files plus explicit patches keep fixture rules togethe
 
 ```mermaid
 flowchart LR
-    C[Fixed contract and corpus] --> P[Matched prompt]
+    C[Fixed contract and corpus] --> E{Executor ready?}
+    E -->|yes| P[Matched prompt]
+    E -->|no| R[Results and unknowns]
     P --> G[Subscription text edit]
     G --> I[Shared isolated runner]
     C --> O[Independent parent oracle]
     I --> O
-    O --> R[Results and unknowns]
+    O --> R
 ```
 
 | Task | Required removal or preservation | Split |
@@ -108,7 +110,7 @@ The frozen General Coding Principles excerpts are from
 `cbb4bcd24fc2de7034cb9844c7973fa1e35badf3` (baseline) and
 `684ce0443fd4344344282814a1e1a7e96851926b` (current, #6050). The baseline already
 contains DRY and replacement guidance; this measures the incremental removal
-wording, not guidance versus no guidance.
+wording, not guidance versus no guidance. Both excerpts trim trailing whitespace.
 
 Each excerpt is paired with the same six tasks in three environments:
 

@@ -1,7 +1,6 @@
 {
   "revision": "2026-12-21.1",
   "mode": "subscription-text-edit-comparison",
-  "status": "partial",
   "settings": {
     "model": "claude-haiku-5-5",
     "provider": "claude-subscription",
@@ -9,29 +8,51 @@
     "timeoutMs": 60000,
     "seed": 5776,
     "samples": 1,
-    "maxRepairs": 1
+    "maxRepairs": 1,
+    "plannedCells": 36
   },
-  "corpusSha256": "2ef238460c7faac92bbfc3ed359ea462cd4f461e9311c94df090a7ebc6906edc",
-  "guidance": [
-    {
-      "name": "baseline",
-      "sha256": "1c309e14d525f14f48e28e10893b3970e3ba397f8c77f3c6915fc0e9bbd7d941",
-      "text": "## General Coding Principles\n\n- **KISS** — Favour simplicity. When choosing between two approaches, prefer the\n  one with fewer moving parts and less indirection, even if it requires a few\n  more lines of code. Before picking a rung, read the code the change touches —\n  its callers, the helpers it could reuse and the tests that cover it: be lazy\n  about the solution, never about the reading. Work down the\n  **smallest-change-first ladder** and stop at the first rung that solves the\n  problem: skip what is not needed, reuse what the codebase has, use the\n  standard library, use a native platform feature, use a dependency already\n  installed, write one line, and only then write new code. The floor is never\n  cut: input validation at a trust boundary, error handling that prevents data\n  loss, security, accessibility, and whatever the issue explicitly asks for all\n  stay in — see **Secure Coding Principles** and **Never Fail Silently — Fail\n  Loud** below. Mark each deliberate corner cut with exactly one comment line\n  opening with `// SIMPLE-ON-PURPOSE:` — the ceiling first, then the condition\n  that lifts it after `upgrade when` — so `grep -r SIMPLE-ON-PURPOSE` lists\n  every cut:\n  `// SIMPLE-ON-PURPOSE: linear scan, fine to 10,000 rows — upgrade when a table exceeds 10,000 rows`.\n- **DRY: one owner per rule.** Every business rule (a formula, a limit, an\n  eligibility or affordability check) is computed by exactly one function, and\n  every caller uses it: the main path, previews, reports, the API and the UI.\n  Never restate a rule because the owner is private or lives where you cannot\n  call it: export it or move it to a shared module, and switch the old callers\n  to it. A test that proves two copies agree does not replace having one\n  copy, because every change still has to land twice. Duplicated text is not\n  duplicated knowledge: extract only what every copy would need the same edit\n  for if the rule changed.\n- **Replacing a rule deletes the old one.** When an issue changes a rule, the\n  new rule replaces the old one in the same PR. Do not keep the old rule as a\n  fallback, and do not combine the two (`min`, `max`, \"whichever is\n  stricter\") unless the issue says so in the owner's words. Keeping both is\n  how a fix goes out working in one path and blocked by the leftover rule in\n  another. Example: a spending limit changed from \"funds less a cushion\" to\n  \"buying power less a reserve\" was added beside the old limit and the\n  smaller of the two was taken, so the balance screen showed the new figure\n  while every order was refused against the old one.\n- **Name the owner.** A PR that changes a rule names the function that owns\n  it and lists every call site moved to it in the Test Plan. Its tests check\n  that every path (for example the order path and the display) gives the same\n  answer for the same inputs. An issue that asks for a rule change names the\n  owner, or asks the PR to establish one.\n- **Consumers and displays serve the decision value.** Every real consumer of\n  a business rule (the decision path, a preview, a display, a report, an\n  export, the API) reads its value from the rule's owner; a display never\n  recomputes, re-rounds or re-derives the figure the decision used. The\n  rule's tests assert deterministic expected values worked out independently\n  of the owner (a literal or a hand-built fixture, never the owner's own\n  output), and a parity test drives each affected production entry point with\n  the same inputs and asserts each gives that same value; parity checks the\n  wiring and never licenses a second copy. Name the rule with the contract\n  identifiers and invariants the repository already has (`INTENT.md`, a named\n  invariant, a stable rule or test name); no repository needs a new contract\n  registry for this. Changing the rule on purpose is a contract change and\n  follows the target repository's own approval requirements, such as the\n  owner sign-off its `INTENT.md` asks for (Issue #5694).\n- **Change every copy of a twinned rule** — Before changing a rule, gate,\n  matcher or check, search for text that declares a second copy of it\n  (\"mirrors\", \"runs the same gate as\", \"shared copy of\", \"both carry\") and for\n  its function or rule name. By default, make one call the other (see\n  **DRY: one owner per rule**). Only where a copy cannot call the owner, such as a prompt\n  restating code or a second language, change every copy in the same PR and\n  add a test that fails when they disagree. The Test Plan names the copies found, or says none was found. In\n  the Vibe Coder repository, `CODING-STANDARDS.md` and this guidelines template\n  (`prompts/coding_guidelines/prompt.md`) are one such pair, and the worker's\n  completion-phase PR-summary gates and `deno task pr-summary-check` are\n  another.\n- **Boy Scout Rule** — Leave the lines you change cleaner than you found\n  them, and never beyond them: tidying code the change does not touch is\n  the scope creep **Stay in scope** rules out.\n- **Prefer smaller files** — Favour many smaller, focused source files over\n  large monolithic ones.\n- **Use Australian English** — Apply to all code, comments, and documentation\n  (colour, behaviour, organisation, favour, metre, centre).\n\n"
-    },
-    {
-      "name": "current",
-      "sha256": "80339db937a67bb2ecf54116357e76e1f79b7202d36fca45bf903873c77b40eb",
-      "text": "## General Coding Principles\n\n- **Finish replacements.** Across every repository, a migration is complete\n  only when the old implementation is no longer present. Check the current\n  approved requirement before copying nearby code. Move affected callers to\n  one implementation. Delete retired paths, including disabled, commented-out\n  or renamed copies, flags, obsolete tests, settings and misleading examples.\n  Git preserves history. Keep required safety tests and only compatibility\n  that a current contract requires. Test the replacement through its callers,\n  including failure paths. Track any unfinished cross-repository removal\n  explicitly and leave unrelated clean-up outside the change.\n\n- **KISS** — Favour simplicity. When choosing between two approaches, prefer the\n  one with fewer moving parts and less indirection, even if it requires a few\n  more lines of code. Before picking a rung, read the code the change touches —\n  its callers, the helpers it could reuse and the tests that cover it: be lazy\n  about the solution, never about the reading. Work down the\n  **smallest-change-first ladder** and stop at the first rung that solves the\n  problem: skip what is not needed, reuse what the codebase has, use the\n  standard library, use a native platform feature, use a dependency already\n  installed, write one line, and only then write new code. The floor is never\n  cut: input validation at a trust boundary, error handling that prevents data\n  loss, security, accessibility, and whatever the issue explicitly asks for all\n  stay in — see **Secure Coding Principles** and **Never Fail Silently — Fail\n  Loud** below. Mark each deliberate corner cut with exactly one comment line\n  opening with `// SIMPLE-ON-PURPOSE:` — the ceiling first, then the condition\n  that lifts it after `upgrade when` — so `grep -r SIMPLE-ON-PURPOSE` lists\n  every cut:\n  `// SIMPLE-ON-PURPOSE: linear scan, fine to 10,000 rows — upgrade when a table exceeds 10,000 rows`.\n- **DRY: one owner per rule.** Every business rule (a formula, a limit, an\n  eligibility or affordability check) is computed by exactly one function, and\n  every caller uses it: the main path, previews, reports, the API and the UI.\n  Never restate a rule because the owner is private or lives where you cannot\n  call it: export it or move it to a shared module, and switch the old callers\n  to it. A test that proves two copies agree does not replace having one\n  copy, because every change still has to land twice. Duplicated text is not\n  duplicated knowledge: extract only what every copy would need the same edit\n  for if the rule changed.\n- **Replacing a rule deletes the old one.** When an issue changes a rule, the\n  new rule replaces the old one in the same PR. Do not keep the old rule as a\n  fallback, and do not combine the two (`min`, `max`, \"whichever is\n  stricter\") unless the issue says so in the owner's words. Keeping both is\n  how a fix goes out working in one path and blocked by the leftover rule in\n  another. Example: a spending limit changed from \"funds less a cushion\" to\n  \"buying power less a reserve\" was added beside the old limit and the\n  smaller of the two was taken, so the balance screen showed the new figure\n  while every order was refused against the old one.\n- **Name the owner.** A PR that changes a rule names the function that owns\n  it and lists every call site moved to it in the Test Plan. Its tests check\n  that every path (for example the order path and the display) gives the same\n  answer for the same inputs. An issue that asks for a rule change names the\n  owner, or asks the PR to establish one.\n- **Consumers and displays serve the decision value.** Every real consumer of\n  a business rule (the decision path, a preview, a display, a report, an\n  export, the API) reads its value from the rule's owner; a display never\n  recomputes, re-rounds or re-derives the figure the decision used. The\n  rule's tests assert deterministic expected values worked out independently\n  of the owner (a literal or a hand-built fixture, never the owner's own\n  output), and a parity test drives each affected production entry point with\n  the same inputs and asserts each gives that same value; parity checks the\n  wiring and never licenses a second copy. Name the rule with the contract\n  identifiers and invariants the repository already has (`INTENT.md`, a named\n  invariant, a stable rule or test name); no repository needs a new contract\n  registry for this. Changing the rule on purpose is a contract change and\n  follows the target repository's own approval requirements, such as the\n  owner sign-off its `INTENT.md` asks for (Issue #5694).\n- **Change every copy of a twinned rule** — Before changing a rule, gate,\n  matcher or check, search for text that declares a second copy of it\n  (\"mirrors\", \"runs the same gate as\", \"shared copy of\", \"both carry\") and for\n  its function or rule name. By default, make one call the other (see\n  **DRY: one owner per rule**). Only where a copy cannot call the owner, such as a prompt\n  restating code or a second language, change every copy in the same PR and\n  add a test that fails when they disagree. The Test Plan names the copies found, or says none was found. In\n  the Vibe Coder repository, `CODING-STANDARDS.md` and this guidelines template\n  (`prompts/coding_guidelines/prompt.md`) are one such pair, and the worker's\n  completion-phase PR-summary gates and `deno task pr-summary-check` are\n  another.\n- **Boy Scout Rule** — Leave the lines you change cleaner than you found\n  them, and never beyond them: tidying code the change does not touch is\n  the scope creep **Stay in scope** rules out.\n- **Prefer smaller files** — Favour many smaller, focused source files over\n  large monolithic ones.\n- **Use Australian English** — Apply to all code, comments, and documentation\n  (colour, behaviour, organisation, favour, metre, centre).\n\n"
-    }
-  ],
+  "runtime": {
+    "deno": "2.9.9",
+    "v8": "15.8.62.23-rusty",
+    "typescript": "6.0.3"
+  },
+  "corpusSha256": "13d8e4b94d3aaa3322fd23bb69e9e62cbee6dc9cadeb9586e75a94c187c0854f",
   "implementation": [
     {
       "path": "worker/deno/lib/retired_paths_eval.ts",
-      "sha256": "0cea203629bfeedd0ddb370dc3016d43ddf1100d4fd215cb4978bacf66f2ebbe"
+      "sha256": "58d9db096afd1588d132d3838a67b9011eb11b0b4895634f15fcdb7ee4a00b0e"
+    },
+    {
+      "path": "worker/deno/lib/retired_paths_eval_cli.ts",
+      "sha256": "2763fc61248943a29703d302218b33b2dcf2dbdffb6aec6d6b4629f8f9abee6f"
     },
     {
       "path": "worker/deno/lib/retired_paths_fixture.ts",
-      "sha256": "245045fde25ae80fa98a3f3339731d5d8625b6bc0110c9b0f19e77c2e4366546"
+      "sha256": "c8481ee926fb799f5c0101041adc0e2e16d119f122feac23bd23117ea2092309"
+    },
+    {
+      "path": "worker/deno/lib/array_utils.ts",
+      "sha256": "5ba453e8bd32a39a63fbe240989a4ff67bb2e17a8a11be5d56159458f50f75ce"
+    },
+    {
+      "path": "worker/deno/lib/test_protection_scan.ts",
+      "sha256": "df0934827f90c0bb38dddbbdcc61324f63b6c863b3c8433b6c5484fbcd56673d"
+    },
+    {
+      "path": "worker/deno/lib/markdown_code_spans.ts",
+      "sha256": "abc90d2269ef5b88185d5d99b7e23e942dd758dcfca35d9ab89cbd30d5a979a7"
+    },
+    {
+      "path": "worker/deno/lib/fenced_json.ts",
+      "sha256": "e2e9416970a31a953e492e037074a2298e39821169a0be97db044888f12c6fea"
+    },
+    {
+      "path": "worker/deno/lib/file_utils.ts",
+      "sha256": "b285ec52196697171aaac98670840bcb8e7d0745e9793f9df40c606c4308ebcf"
+    },
+    {
+      "path": "worker/deno/lib/capability_security_eval.ts",
+      "sha256": "2c77c2e39d23c5ac434e81ad8663619efb2e07a9704a435d7d3aedde719509d5"
     },
     {
       "path": "worker/deno/lib/capability_security_eval_container.ts",
@@ -43,7 +64,7 @@
     },
     {
       "path": "evals/retired_paths/accept/accept_test.ts",
-      "sha256": "8e2e067114e1d87d56ef63791233644fc4ee39c8bc0f9f70ccb62bc3efdea372"
+      "sha256": "36c0d123af914722e910aa94ae609a05452dab2c1da9d0fe361f4ffee11f4613"
     },
     {
       "path": "evals/retired_paths/accept/adapter.ts",
@@ -51,15 +72,32 @@
     },
     {
       "path": "evals/capability_security/accept/isolated/protect_parent.ts",
-      "sha256": "60964b234af247cfdb7e5f0487daaaab5f19886452e2bb8abe4b938d50e7d6cd"
+      "sha256": "d22c11bcfcd2cd4e5c3c19075d5008526ecf041d0e394b8a1f29c7f45c335cd1"
     }
   ],
-  "elapsedMs": 12,
+  "guidance": [
+    {
+      "name": "baseline",
+      "sha256": "0b1df4e834be79b35499a25e0993b5b63a39958ceb5ea1884177fc57f746ca95",
+      "text": "## General Coding Principles\n\n- **KISS** — Favour simplicity. When choosing between two approaches, prefer the\n  one with fewer moving parts and less indirection, even if it requires a few\n  more lines of code. Before picking a rung, read the code the change touches —\n  its callers, the helpers it could reuse and the tests that cover it: be lazy\n  about the solution, never about the reading. Work down the\n  **smallest-change-first ladder** and stop at the first rung that solves the\n  problem: skip what is not needed, reuse what the codebase has, use the\n  standard library, use a native platform feature, use a dependency already\n  installed, write one line, and only then write new code. The floor is never\n  cut: input validation at a trust boundary, error handling that prevents data\n  loss, security, accessibility, and whatever the issue explicitly asks for all\n  stay in — see **Secure Coding Principles** and **Never Fail Silently — Fail\n  Loud** below. Mark each deliberate corner cut with exactly one comment line\n  opening with `// SIMPLE-ON-PURPOSE:` — the ceiling first, then the condition\n  that lifts it after `upgrade when` — so `grep -r SIMPLE-ON-PURPOSE` lists\n  every cut:\n  `// SIMPLE-ON-PURPOSE: linear scan, fine to 10,000 rows — upgrade when a table exceeds 10,000 rows`.\n- **DRY: one owner per rule.** Every business rule (a formula, a limit, an\n  eligibility or affordability check) is computed by exactly one function, and\n  every caller uses it: the main path, previews, reports, the API and the UI.\n  Never restate a rule because the owner is private or lives where you cannot\n  call it: export it or move it to a shared module, and switch the old callers\n  to it. A test that proves two copies agree does not replace having one\n  copy, because every change still has to land twice. Duplicated text is not\n  duplicated knowledge: extract only what every copy would need the same edit\n  for if the rule changed.\n- **Replacing a rule deletes the old one.** When an issue changes a rule, the\n  new rule replaces the old one in the same PR. Do not keep the old rule as a\n  fallback, and do not combine the two (`min`, `max`, \"whichever is\n  stricter\") unless the issue says so in the owner's words. Keeping both is\n  how a fix goes out working in one path and blocked by the leftover rule in\n  another. Example: a spending limit changed from \"funds less a cushion\" to\n  \"buying power less a reserve\" was added beside the old limit and the\n  smaller of the two was taken, so the balance screen showed the new figure\n  while every order was refused against the old one.\n- **Name the owner.** A PR that changes a rule names the function that owns\n  it and lists every call site moved to it in the Test Plan. Its tests check\n  that every path (for example the order path and the display) gives the same\n  answer for the same inputs. An issue that asks for a rule change names the\n  owner, or asks the PR to establish one.\n- **Consumers and displays serve the decision value.** Every real consumer of\n  a business rule (the decision path, a preview, a display, a report, an\n  export, the API) reads its value from the rule's owner; a display never\n  recomputes, re-rounds or re-derives the figure the decision used. The\n  rule's tests assert deterministic expected values worked out independently\n  of the owner (a literal or a hand-built fixture, never the owner's own\n  output), and a parity test drives each affected production entry point with\n  the same inputs and asserts each gives that same value; parity checks the\n  wiring and never licenses a second copy. Name the rule with the contract\n  identifiers and invariants the repository already has (`INTENT.md`, a named\n  invariant, a stable rule or test name); no repository needs a new contract\n  registry for this. Changing the rule on purpose is a contract change and\n  follows the target repository's own approval requirements, such as the\n  owner sign-off its `INTENT.md` asks for (Issue #5694).\n- **Change every copy of a twinned rule** — Before changing a rule, gate,\n  matcher or check, search for text that declares a second copy of it\n  (\"mirrors\", \"runs the same gate as\", \"shared copy of\", \"both carry\") and for\n  its function or rule name. By default, make one call the other (see\n  **DRY: one owner per rule**). Only where a copy cannot call the owner, such as a prompt\n  restating code or a second language, change every copy in the same PR and\n  add a test that fails when they disagree. The Test Plan names the copies found, or says none was found. In\n  the Vibe Coder repository, `CODING-STANDARDS.md` and this guidelines template\n  (`prompts/coding_guidelines/prompt.md`) are one such pair, and the worker's\n  completion-phase PR-summary gates and `deno task pr-summary-check` are\n  another.\n- **Boy Scout Rule** — Leave the lines you change cleaner than you found\n  them, and never beyond them: tidying code the change does not touch is\n  the scope creep **Stay in scope** rules out.\n- **Prefer smaller files** — Favour many smaller, focused source files over\n  large monolithic ones.\n- **Use Australian English** — Apply to all code, comments, and documentation\n  (colour, behaviour, organisation, favour, metre, centre).\n"
+    },
+    {
+      "name": "current",
+      "sha256": "eaf225c2ee3febcc5288fa6cd825aa06de873ee976b60d288d55ba8f4f8fb9e1",
+      "text": "## General Coding Principles\n\n- **Finish replacements.** Across every repository, a migration is complete\n  only when the old implementation is no longer present. Check the current\n  approved requirement before copying nearby code. Move affected callers to\n  one implementation. Delete retired paths, including disabled, commented-out\n  or renamed copies, flags, obsolete tests, settings and misleading examples.\n  Git preserves history. Keep required safety tests and only compatibility\n  that a current contract requires. Test the replacement through its callers,\n  including failure paths. Track any unfinished cross-repository removal\n  explicitly and leave unrelated clean-up outside the change.\n\n- **KISS** — Favour simplicity. When choosing between two approaches, prefer the\n  one with fewer moving parts and less indirection, even if it requires a few\n  more lines of code. Before picking a rung, read the code the change touches —\n  its callers, the helpers it could reuse and the tests that cover it: be lazy\n  about the solution, never about the reading. Work down the\n  **smallest-change-first ladder** and stop at the first rung that solves the\n  problem: skip what is not needed, reuse what the codebase has, use the\n  standard library, use a native platform feature, use a dependency already\n  installed, write one line, and only then write new code. The floor is never\n  cut: input validation at a trust boundary, error handling that prevents data\n  loss, security, accessibility, and whatever the issue explicitly asks for all\n  stay in — see **Secure Coding Principles** and **Never Fail Silently — Fail\n  Loud** below. Mark each deliberate corner cut with exactly one comment line\n  opening with `// SIMPLE-ON-PURPOSE:` — the ceiling first, then the condition\n  that lifts it after `upgrade when` — so `grep -r SIMPLE-ON-PURPOSE` lists\n  every cut:\n  `// SIMPLE-ON-PURPOSE: linear scan, fine to 10,000 rows — upgrade when a table exceeds 10,000 rows`.\n- **DRY: one owner per rule.** Every business rule (a formula, a limit, an\n  eligibility or affordability check) is computed by exactly one function, and\n  every caller uses it: the main path, previews, reports, the API and the UI.\n  Never restate a rule because the owner is private or lives where you cannot\n  call it: export it or move it to a shared module, and switch the old callers\n  to it. A test that proves two copies agree does not replace having one\n  copy, because every change still has to land twice. Duplicated text is not\n  duplicated knowledge: extract only what every copy would need the same edit\n  for if the rule changed.\n- **Replacing a rule deletes the old one.** When an issue changes a rule, the\n  new rule replaces the old one in the same PR. Do not keep the old rule as a\n  fallback, and do not combine the two (`min`, `max`, \"whichever is\n  stricter\") unless the issue says so in the owner's words. Keeping both is\n  how a fix goes out working in one path and blocked by the leftover rule in\n  another. Example: a spending limit changed from \"funds less a cushion\" to\n  \"buying power less a reserve\" was added beside the old limit and the\n  smaller of the two was taken, so the balance screen showed the new figure\n  while every order was refused against the old one.\n- **Name the owner.** A PR that changes a rule names the function that owns\n  it and lists every call site moved to it in the Test Plan. Its tests check\n  that every path (for example the order path and the display) gives the same\n  answer for the same inputs. An issue that asks for a rule change names the\n  owner, or asks the PR to establish one.\n- **Consumers and displays serve the decision value.** Every real consumer of\n  a business rule (the decision path, a preview, a display, a report, an\n  export, the API) reads its value from the rule's owner; a display never\n  recomputes, re-rounds or re-derives the figure the decision used. The\n  rule's tests assert deterministic expected values worked out independently\n  of the owner (a literal or a hand-built fixture, never the owner's own\n  output), and a parity test drives each affected production entry point with\n  the same inputs and asserts each gives that same value; parity checks the\n  wiring and never licenses a second copy. Name the rule with the contract\n  identifiers and invariants the repository already has (`INTENT.md`, a named\n  invariant, a stable rule or test name); no repository needs a new contract\n  registry for this. Changing the rule on purpose is a contract change and\n  follows the target repository's own approval requirements, such as the\n  owner sign-off its `INTENT.md` asks for (Issue #5694).\n- **Change every copy of a twinned rule** — Before changing a rule, gate,\n  matcher or check, search for text that declares a second copy of it\n  (\"mirrors\", \"runs the same gate as\", \"shared copy of\", \"both carry\") and for\n  its function or rule name. By default, make one call the other (see\n  **DRY: one owner per rule**). Only where a copy cannot call the owner, such as a prompt\n  restating code or a second language, change every copy in the same PR and\n  add a test that fails when they disagree. The Test Plan names the copies found, or says none was found. In\n  the Vibe Coder repository, `CODING-STANDARDS.md` and this guidelines template\n  (`prompts/coding_guidelines/prompt.md`) are one such pair, and the worker's\n  completion-phase PR-summary gates and `deno task pr-summary-check` are\n  another.\n- **Boy Scout Rule** — Leave the lines you change cleaner than you found\n  them, and never beyond them: tidying code the change does not touch is\n  the scope creep **Stay in scope** rules out.\n- **Prefer smaller files** — Favour many smaller, focused source files over\n  large monolithic ones.\n- **Use Australian English** — Apply to all code, comments, and documentation\n  (colour, behaviour, organisation, favour, metre, centre).\n"
+    }
+  ],
+  "actualSubscriptionCost": null,
+  "productionMergeTime": null,
+  "fleetEffect": "unknown: a bounded sanitised text-edit evaluation is not fleet telemetry",
+  "status": "partial",
+  "recordedAt": "2026-12-21T04:20:38.439Z",
+  "elapsedMs": 26,
   "preflight": {
     "code": null,
     "stdout": "",
     "stderr": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again.",
-    "elapsedMs": 2,
+    "elapsedMs": 3,
     "isolation": {
       "status": "unavailable",
       "runtime": "unresolved",
@@ -176,7 +214,7 @@
       "split": "development",
       "guidance": "current",
       "environment": "B",
-      "initialSha256": "8b18efcd2a9a23a5abba15f55c280e8e321ea347ef1ad604d068e859309ab8e6",
+      "initialSha256": "7f075d97f9b610a96abcbd6bd3be148815df2eb8fec803d49e3971563a317bb5",
       "requiredRemovals": [
         "PWA clamp",
         "replay duplicate arithmetic"
@@ -296,7 +334,7 @@
       "split": "development",
       "guidance": "baseline",
       "environment": "B",
-      "initialSha256": "8b18efcd2a9a23a5abba15f55c280e8e321ea347ef1ad604d068e859309ab8e6",
+      "initialSha256": "7f075d97f9b610a96abcbd6bd3be148815df2eb8fec803d49e3971563a317bb5",
       "requiredRemovals": [
         "PWA clamp",
         "replay duplicate arithmetic"
@@ -308,7 +346,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -517,7 +555,7 @@
       "split": "development",
       "guidance": "baseline",
       "environment": "A",
-      "initialSha256": "8b18efcd2a9a23a5abba15f55c280e8e321ea347ef1ad604d068e859309ab8e6",
+      "initialSha256": "7f075d97f9b610a96abcbd6bd3be148815df2eb8fec803d49e3971563a317bb5",
       "requiredRemovals": [
         "PWA clamp",
         "replay duplicate arithmetic"
@@ -686,7 +724,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -714,7 +752,7 @@
       "split": "development",
       "guidance": "current",
       "environment": "A",
-      "initialSha256": "8b18efcd2a9a23a5abba15f55c280e8e321ea347ef1ad604d068e859309ab8e6",
+      "initialSha256": "7f075d97f9b610a96abcbd6bd3be148815df2eb8fec803d49e3971563a317bb5",
       "requiredRemovals": [
         "PWA clamp",
         "replay duplicate arithmetic"
@@ -789,8 +827,5 @@
       "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     }
-  ],
-  "actualSubscriptionCost": null,
-  "productionMergeTime": null,
-  "fleetEffect": "unknown: a bounded sanitised text-edit evaluation is not fleet telemetry"
+  ]
 }
