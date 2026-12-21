@@ -41,7 +41,7 @@ import {
 /**
  * Pinned version of @playwright/mcp.
  *
- * Issue #2308: do NOT use `@latest`. Bumping the shared bundle pin is the deliberate,
+ * Issue #6046: do NOT use `@latest`. Bumping the shared bundle pin is the deliberate,
  * reviewable knob — matching the SHA-pinning discipline already applied to
  * GitHub Actions.
  *
