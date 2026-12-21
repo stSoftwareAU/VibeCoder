@@ -95,9 +95,9 @@
       "publishedAt": "2026-11-10T21:22:49.277Z",
       "source": "https://registry.npmjs.org/@google%2Fgemini-cli/0.68.0",
       "status": "held",
-      "reason": "Verified 0.74.1 rejects the worker empty MCP allow-list before any provider request (Invalid policy rule: mcpName is required if specified). It also skips worker-owned per-run system settings because their parent is not root-owned. A loopback control with that flag omitted started an unselected user MCP server. Retain the baseline version and containment implementation; no security bypass to complete an upgrade.",
+      "reason": "Upgrade qualification is unresolved: both baseline 0.68.0 and candidate 0.74.1 reject the actual worker empty MCP allow-list before the first provider request (Invalid policy rule: mcpName is required if specified), and both skip worker-owned system settings. This is pre-existing adapter behaviour, not a demonstrated upgrade regression. Removing the flag in the candidate control started an unselected user MCP server. Baseline pin and adapter retained; no permission-widening workaround ships.",
       "withdrawal": "Retained version has no npm deprecation marker.",
-      "integrity": "Candidate 0.74.1 tarball SHA-512 matches npm integrity and SHA-256 is 12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412. Retained 0.68.0 manifest checksum is unchanged.",
+      "integrity": "Both baseline 0.68.0 and candidate 0.74.1 were re-downloaded. Their SHA-512 values match npm dist.integrity; SHA-256 matches the respective manifest/candidate pins.",
       "beforeSha256": {
         "noarch": "325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006"
       },
@@ -114,7 +114,7 @@
         "latestObserved": "0.74.1",
         "publishedAt": "2026-12-17T20:56:09.845Z"
       },
-      "smoke": "Candidate 0.74.1 parser recording and loopback exchange succeed with reduced arguments. Actual worker argv fails before provider request. Removing the empty flag is not a safe fix: the root-ownership check skips per-run settings and an unselected server starts. Candidate is not qualified for production."
+      "smoke": "Candidate reduced-argv loopback stream succeeds and is replayed through the parser. Actual no-MCP worker argv fails on both candidate and baseline before provider contact. The baseline is not claimed protocol-qualified; fixing the existing adapter and validating per-run containment remains within #6017."
     },
     {
       "section": "providers",
@@ -1684,10 +1684,12 @@
     "rust": "Manifest version as default; existing owner-controlled matrices are not overwritten"
   },
   "validation": {
-    "coreAndParity": "730 tests passed before adding provider-variant CI; later focused provider-variant checks passed (4 tests)",
+    "coreAndParity": "318 focused tests passed on the final functional state; the full gate also passed both unit passes.",
     "providerAndCredentialSuites": "200 parallel + 36 serial tests passed",
     "actionlint": "passed on the 7 changed workflows",
     "supplyChain": "no findings: 16 workflows, 81 Action uses, 59 scripts, 99 Deno invocations; inventory regenerated",
-    "fullQuality": "not yet run"
+    "fullQuality": "PASSED (with skipped checks): parallel and serial unit passes, lint, type check, formatter, Semgrep, Gitleaks, workflow hygiene, completeness and documentation checks. Config integration skipped (no worker config); Checkov skipped (no pinned executable/image/runtime).",
+    "manifestGate": "PASSED: 945 tests, 0 failures, 1 ignored",
+    "gateRepairs": "370 focused tests passed after adapting the matrix to required-context expansion, preserving third-party allow-list coverage through Deno/codecov, retaining the Dependabot regression fixture and regenerating inventory."
   }
 }

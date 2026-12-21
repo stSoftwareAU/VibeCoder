@@ -95,8 +95,8 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 - Claude/DeepSeek: npm advertises 2.1.353 (18 December, 17:37 UTC), but the
   official native manifest and binaries return HTTP 403. Their independent
   2.1.322 pins are retained; an npm tarball is not proof of the native assets.
-- Gemini: retain 0.68.0 because the newest candidate fails the worker protocol
-  and skips its per-run containment settings; see the real observations below.
+- Gemini: retain 0.68.0 pending upgrade qualification. Both the baseline and
+  candidate fail the worker no-MCP protocol; see the real observations below.
 - Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
   warnings or overwrite other repositories' toolchain policies.
 - Semgrep: 1.190.0 wheels are published, non-yanked and old enough. OCI metadata
@@ -171,14 +171,17 @@ same YAML; both read no licence or provider credential.
   completed successfully using the worker's argument builder, including hooks. The recorded stream covers tool output versus final
   answer and aggregated token usage. `codex-code-mode-host --help` exits 0;
   the complete standalone gRPC protocol is not verified.
-- Gemini 0.74.1: the candidate tarball passes npm integrity and a reduced-argv
-  loopback protocol exchange. The actual worker argv fails before the first
-  request: `Invalid policy rule: mcpName is required if specified (cannot be
-  empty)`. Omitting the flag is unsafe: 0.74.1 skips the worker-owned system
-  settings directory because it is not root-owned, and the control probe then
-  started an unselected user MCP server. The baseline 0.68.0 pin and containment
-  code are retained. The candidate recording tests parsing only; it does not
-  qualify the upgrade. No workaround that widens MCP or tool permissions ships.
+- Gemini: both 0.68.0 and 0.74.1 tarballs pass npm integrity and SHA-256
+  checks. The candidate completes a reduced-argv loopback exchange, but both
+  versions reject the actual no-MCP worker argv before the first request:
+  `Invalid policy rule: mcpName is required if specified (cannot be empty)`.
+  Both also skip worker-owned system settings because the parent is not
+  root-owned. This is pre-existing adapter behaviour, not a demonstrated
+  upgrade regression. Omitting the allow-list in the candidate probe started
+  an unselected user MCP server, so that workaround is rejected. The baseline
+  pin and adapter remain; their protocol qualification is unresolved. The
+  candidate recording protects parsing only. Completing the adapter's no-MCP
+  and per-run containment qualification remains part of #6017.
 - Credential containment and provider selection retain their existing
   regression suites; no live credential or authentication service is used for
   those tests.
@@ -233,3 +236,15 @@ The emitted Bash quotes file names, removes its own temporary listing on exit
 and propagates `find`, read and ShellCheck failures. It downloads nothing and
 adds no credential scope. Modified scan bodies use the publication gate's
 existing delegation path. No new finding was identified in this module.
+
+## Local validation
+
+`./quality.sh < /dev/null` passed with skipped checks. Both the parallel and
+serial unit passes, lint, type checking, formatting, Semgrep, Gitleaks, workflow
+hygiene, completeness and documentation checks passed. Config integration was
+skipped because no worker config is present; Checkov was skipped because its
+pinned executable/image and a container runtime are absent. The manifest gate
+passed 945 tests with one ignored test. A focused 370-test pass verified the
+workflow-context, hardening, audit and inventory integrations after repair.
+These results do not replace fresh CI/image execution or the Gemini protocol
+qualification gap above.
