@@ -54,14 +54,26 @@ export async function dependencyPrePushInputs(
     "remote.origin.url",
   ]);
   if (!remote.success) {
-    throw new Error(`cannot read dependency origin: ${remote.stderr.trim()}`);
+    const detail = remote.stderr.trim();
+    throw new Error(
+      "cannot read dependency origin (remote.origin.url is missing or unreadable)" +
+        (detail === "" ? "" : `: ${detail}`),
+    );
   }
   const raw = remote.stdout.trim();
-  const url = new URL(
-    raw.startsWith("git@github.com:")
-      ? `ssh://git@github.com/${raw.slice("git@github.com:".length)}`
-      : raw,
-  );
+  const invalidOrigin =
+    "dependency origin must identify an internal GitHub repository";
+  let url: URL;
+  try {
+    url = new URL(
+      raw.startsWith("git@github.com:")
+        ? `ssh://git@github.com/${raw.slice("git@github.com:".length)}`
+        : raw,
+    );
+  } catch {
+    // URL's own error can echo credentials embedded in a malformed origin.
+    throw new Error(invalidOrigin);
+  }
   const path = url.pathname.slice(1);
   const repo = path.endsWith(".git") ? path.slice(0, -4) : path;
   if (
@@ -73,9 +85,7 @@ export async function dependencyPrePushInputs(
     repo.slice(0, repo.indexOf("/")).toLowerCase() !==
       INTERNAL_OWNER.toLowerCase()
   ) {
-    throw new Error(
-      "dependency origin must identify an internal GitHub repository",
-    );
+    throw new Error(invalidOrigin);
   }
   const auth = await authoriseCrossRepoTarget(consumingRepo, repo, runner);
   if (!auth.authorised) {

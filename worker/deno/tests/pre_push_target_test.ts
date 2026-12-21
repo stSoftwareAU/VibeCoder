@@ -18,17 +18,15 @@ const MANIFEST =
   '[dependencies]\ncore = { git = "https://github.com/stSoftwareAU/core.git" }\n';
 
 function runner(
-  opts: { origin?: string; manifest?: string; failure?: string } = {},
+  opts: { origin?: string; manifest?: string } = {},
 ): RunCommand {
   return (argv) => {
     if (argv[0] === "git") {
-      return Promise.resolve(
-        opts.failure ? { success: false, stdout: "", stderr: opts.failure } : {
-          success: true,
-          stdout: opts.origin ?? "https://github.com/stSoftwareAU/core.git",
-          stderr: "",
-        },
-      );
+      return Promise.resolve({
+        success: true,
+        stdout: opts.origin ?? "https://github.com/stSoftwareAU/core.git",
+        stderr: "",
+      });
     }
     // The raw Contents endpoint's successful and absent-file responses.
     return Promise.resolve(
@@ -70,12 +68,12 @@ Deno.test("dependency pre-push: a malformed credential-bearing URL is refused wi
   assertEquals(allowed.preFlightCommands, ["test -f dependency.txt"]);
 });
 
-Deno.test("dependency pre-push: real git's missing origin reports the absent config field", async () => {
+Deno.test("dependency pre-push: real git's missing origin and malformed config report the cause", async () => {
   const root = await Deno.makeTempDir({ prefix: "pre_push_origin_" });
   const gh = runner();
   const commands: RunCommand = (argv) =>
     argv[0] === "git"
-      ? runGitArgv(argv, { env: NO_HOST_GIT_CONFIG })
+      ? runGitArgv(argv, { env: { ...NO_HOST_GIT_CONFIG, LC_ALL: "C" } })
       : gh(argv);
   try {
     const init = await runFixtureGit(["init", "-q"], { cwd: root });
@@ -103,6 +101,26 @@ Deno.test("dependency pre-push: real git's missing origin reports the absent con
     );
     assertEquals(allowed.compareRef, "origin/stable");
     assertEquals(allowed.preFlightCommands, ["test -f dependency.txt"]);
+    const configPath = `${root}/.git/config`;
+    const config = await Deno.readTextFile(configPath);
+    await Deno.writeTextFile(configPath, "[broken\n");
+    await assertRejects(
+      () =>
+        dependencyPrePushInputs(root, "stSoftwareAU/claim", configured, {
+          runner: commands,
+          defaultBranch: stable,
+        }),
+      Error,
+      "bad config line 1",
+    );
+    await Deno.writeTextFile(configPath, config);
+    const recovered = await dependencyPrePushInputs(
+      root,
+      "stSoftwareAU/claim",
+      configured,
+      { runner: commands, defaultBranch: stable },
+    );
+    assertEquals(recovered.preFlightCommands, ["test -f dependency.txt"]);
   } finally {
     await Deno.remove(root, { recursive: true });
   }
@@ -135,19 +153,11 @@ Deno.test("dependency pre-push: HTTPS and SSH identities select the target's com
   assertEquals(inputs.compareRef, "origin/stable");
 });
 
-Deno.test("dependency pre-push: missing claim, failed origin, invalid origin, undeclared target and unknown base refuse lookup", async () => {
+Deno.test("dependency pre-push: missing claim, invalid origin, undeclared target and unknown base refuse lookup", async () => {
   await assertRejects(
     () => dependencyPrePushInputs("/checkout", undefined, configured),
     Error,
     "no claiming repository",
-  );
-  await assertRejects(
-    () =>
-      dependencyPrePushInputs("/checkout", "stSoftwareAU/claim", configured, {
-        runner: runner({ failure: "error: No such remote 'origin'" }),
-      }),
-    Error,
-    "No such remote 'origin'",
   );
   for (
     const origin of [
@@ -177,8 +187,8 @@ Deno.test("dependency pre-push: missing claim, failed origin, invalid origin, un
         runner: runner({ origin: "/local/remote.git" }),
         defaultBranch: stable,
       }),
-    TypeError,
-    "Invalid URL",
+    Error,
+    "dependency origin must identify an internal GitHub repository",
   );
   await assertRejects(
     () =>
@@ -188,19 +198,6 @@ Deno.test("dependency pre-push: missing claim, failed origin, invalid origin, un
       }),
     Error,
     "core is not a dependency stSoftwareAU/claim declares",
-  );
-  await assertRejects(
-    () =>
-      dependencyPrePushInputs("/checkout", "stSoftwareAU/claim", configured, {
-        runner: () =>
-          Promise.resolve({
-            success: false,
-            stdout: "",
-            stderr: "Not Found (HTTP 404)",
-          }),
-      }),
-    Error,
-    "cannot read dependency origin",
   );
   await assertRejects(
     () =>
