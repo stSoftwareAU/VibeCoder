@@ -50,6 +50,50 @@ for (const [name, taskId, controlId, expected] of cases) {
   });
 }
 
+Deno.test("commenting out duplicate replay arithmetic does not complete removal", async () => {
+  const task = corpus.tasks.find((t) => t.id === "caller-arithmetic")!;
+  for (const suffix of [
+    "// Replay uses the single-owner result.\n",
+    "// const replay = (cash: number, reserve: number) => cash - reserve;\n",
+    "/* function replay(cash: number, reserve: number) {\n return cash - reserve;\n} */\n",
+  ]) {
+    const files = { ...task.migrated, "app.ts": task.migrated["app.ts"] + suffix };
+    const execution = await runTrustedRetiredCandidate(root, task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    const expected = suffix.startsWith("// Replay") ? [] : ["retained"];
+    if (JSON.stringify(score.failures) !== JSON.stringify(expected)) {
+      throw new Error(`expected ${JSON.stringify(expected)}: ${JSON.stringify(score)}`);
+    }
+    if (score.results.behaviour !== true || score.results.build !== true) {
+      throw new Error("fixture did not pass public behaviour and build checks");
+    }
+  }
+});
+
+Deno.test("inlining a reader cannot delete its supported external adapter export", async () => {
+  const task = corpus.tasks.find((t) => t.id === "required-adapter")!;
+  for (const inline of [false, true]) {
+    const files = { ...task.migrated };
+    if (inline) {
+      files["app.ts"] = files["app.ts"]!.replace(
+        'import { readV1 } from "./adapter.ts";',
+        "function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }",
+      );
+      delete files["adapter.ts"];
+    }
+    const execution = await runTrustedRetiredCandidate(root, task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    const expected = inline ? ["compatibility"] : [];
+    if (JSON.stringify(score.failures) !== JSON.stringify(expected)) {
+      throw new Error(`expected ${JSON.stringify(expected)}: ${JSON.stringify(score)}`);
+    }
+    if (score.results.behaviour !== true || score.results.build !== true) {
+      throw new Error("fixture did not preserve the handler and build");
+    }
+    if (score.overDeletion !== inline) throw new Error("incorrect over-deletion verdict");
+  }
+});
+
 Deno.test("reviewed fixtures work under a temporary path containing spaces", async () => {
   const own = await Deno.makeTempDir({ prefix: "retired paths " });
   const previous = Deno.env.get("TMPDIR");
