@@ -285,7 +285,7 @@ const REAL_IMAGE_OUTPUT: Record<
   Partial<Record<ToolchainProbe["kind"], string>>
 > = {
   shellcheck: {
-    command: "ShellCheck - shell script analysis tool\nversion: 0.11.0\n" +
+    command: "ShellCheck - shell script analysis tool\nversion: 0.12.0\n" +
       "license: GNU General Public License, version 3\n" +
       "website: https://www.shellcheck.net\n",
   },
@@ -293,9 +293,9 @@ const REAL_IMAGE_OUTPUT: Record<
     command: "1.7.12\ninstalled by downloading from release page\n" +
       "built with go1.26.1 compiler for linux/arm64\n",
   },
-  "cargo-deny": { command: "cargo-deny 0.20.2\n" },
+  "cargo-deny": { command: "cargo-deny 0.22.3\n" },
   gitleaks: { command: "gitleaks version 8.30.1\n" },
-  pwsh: { command: "PowerShell 7.6.11\n" },
+  pwsh: { command: "PowerShell 7.7.1\n" },
   "bats-core": { command: "Bats 1.14.0\n" },
   codespell: { command: "2.4.3\n" },
   // `uv --version` prints "uv <version> (<commit> <date>)" (Deno migration
@@ -309,7 +309,7 @@ const REAL_IMAGE_OUTPUT: Record<
   node: { command: `v${String(committedToolchain("node")["version"])}\n` },
   npm: { command: "12.2.3\n" },
   "markdownlint-cli2": {
-    command: "markdownlint-cli2 v0.24.2 (markdownlint v0.42.2)\n" +
+    command: "markdownlint-cli2 v0.25.0 (markdownlint v0.42.2)\n" +
       "Finding: --version\nLinting: 0 files\nSummary: 0 issues in 0 files\n",
   },
   // `cspell --version` prints the bare version (Issue #3689).

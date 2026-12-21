@@ -113,21 +113,14 @@ RUN set -eu; \
     node --version; \
     npm --version
 
-# npm is pinned in its own right (Issue #475): the Node tarball bundles npm 11,
-# so without this the image tracks whatever the runtime happened to ship. Same
-# rule as the other npm-sourced tools — verify the tarball, then install from
-# the local file. Bumping NODE_VERSION means checking npm's `engines` still
-# accepts it.
-ARG NPM_VERSION="12.2.3"
-ARG NPM_SHA256_NOARCH="fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
-
+# npm is installed before providers through the same manifest-driven fragment CI uses.
+COPY toolchains/*.sh /tmp/toolchains/
+COPY install-toolchains.sh /tmp/install-toolchains.sh
+COPY tools.json /tmp/toolchain-manifest.json
 RUN set -eu; \
-    tarball="/tmp/npm.tgz"; \
-    curl -fsSL ${CURL_RETRY} -o "${tarball}" "https://registry.npmjs.org/npm/-/npm-${NPM_VERSION}.tgz"; \
-    echo "${NPM_SHA256_NOARCH}  ${tarball}" | sha256sum -c -; \
-    npm install -g --ignore-scripts "${tarball}"; \
-    rm -rf /tmp/npmc "${tarball}"; \
-    npm --version | grep -qxF "${NPM_VERSION}"
+    TOOLCHAIN_MANIFEST=/tmp/toolchain-manifest.json \
+      bash /tmp/install-toolchains.sh npm; \
+    rm -rf /tmp/npmc
 
 # Coding-agent provider set (Issues #4067, #4105) — see docs/CONTAINER-IMAGE.md.
 # Defaults to the manifest's `installedProviders` (gate-checked); part of the
@@ -164,9 +157,6 @@ ENV VIBE_IMAGE_AGENT_PROVIDERS="${AGENT_PROVIDERS}"
 #
 # Glob, not a bare directory COPY: Apple container materialises the latter as
 # an EMPTY directory, exactly as it does for the provider fragments.
-COPY toolchains/*.sh /tmp/toolchains/
-COPY install-toolchains.sh /tmp/install-toolchains.sh
-COPY tools.json /tmp/toolchain-manifest.json
 COPY --from=floci /app/application /tmp/floci-application
 
 # Static analysers the monitored repositories' gates invoke directly:
@@ -233,8 +223,8 @@ RUN set -eu; \
 # and is removed once installed: CURL_RETRY carries `-C -`, which resumes from
 # an existing file, so a shared path made cspell resume from the
 # markdownlint-cli2 bytes and fail its checksum.
-ARG MARKDOWNLINT_CLI2_VERSION="0.24.2"
-ARG MARKDOWNLINT_CLI2_SHA256_NOARCH="4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b"
+ARG MARKDOWNLINT_CLI2_VERSION="0.25.0"
+ARG MARKDOWNLINT_CLI2_SHA256_NOARCH="285bb72b80822f3e15b62b4e30508b92b881105577ea2a4ecad6d6cbf9f53bd9"
 ARG CSPELL_VERSION="10.7.0"
 ARG CSPELL_SHA256_NOARCH="a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
 
