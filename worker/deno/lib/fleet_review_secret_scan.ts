@@ -41,14 +41,15 @@
  *     literal of `require(`, `import(`, `__import__(` or
  *     `importlib.import_module(` is a module specifier and is not read; a
  *     host-shaped dotted argument such as `getInput('node.version')` fires,
- *     since the scan cannot tell a config key from a host: fail closed).
+ *     since the scan cannot tell a config key from a host: fail closed.
  *     Shell arguments such as `dotnet test "MyApp.Tests"` or `grep "foo.bar"`
  *     carry the same ambiguity and fire. Known non-target option values,
  *     redirections and trailing comments are not positional arguments;
  *     unknown options leave the following word positional. Host assignments
  *     (`HOST=evil.example`, including declaration built-ins) count before
- *     command prefixes are discarded. A literal only adds a finding and never clears one: a network command whose URL cannot be
- *     read still fails closed. A network
+ *     command prefixes are discarded. GitHub expressions remain opaque runtime
+ *     values. A literal only adds a finding and never clears one: a network
+ *     command whose URL cannot be read still fails closed. A network
  *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
  *     with no YAML key, whose key is `run` or `script`, or inside a `run` or
@@ -688,8 +689,11 @@ function environmentRemovedFromKeptJob(hunks: OldRow[][]): boolean {
   );
 }
 
-/** The inner text of every `${{ … }}` span on a line, to the next `}}`. */
-function expressionsIn(text: string): string[] {
+/** The inner text of every `${{ … }}` span, optionally reporting its whole span. */
+function expressionsIn(
+  text: string,
+  onSpan?: (start: number, end: number) => void,
+): string[] {
   const out: string[] = [];
   let from = 0;
   while (from < text.length) {
@@ -699,6 +703,7 @@ function expressionsIn(text: string): string[] {
     const end = close < 0 ? text.length : close;
     out.push(text.slice(open + 3, end));
     from = close < 0 ? text.length : close + 2;
+    onSpan?.(open, from);
   }
   return out;
 }
@@ -929,7 +934,7 @@ function assignedAt(text: string, quote: number): boolean {
   return ASSIGNMENT_TARGET_END.test(text.charAt(end));
 }
 
-/** A host a quoted literal names, and whether the literal is a call argument or an assigned value. */
+/** A literal host and whether it is an assigned value. */
 interface HostLiteral {
   host: string;
   assigned: boolean;
@@ -1045,6 +1050,12 @@ function shellCommandsIn(
             1,
           )!;
           assignments.push(read.words[0] ?? "");
+          // The raw splitter also saw blanks inside the value's quotes.
+          while (i + 1 < raws.length && cursor < read.end) {
+            const next = segment.text.indexOf(raws[i + 1]!, cursor);
+            if (next >= read.end) break;
+            cursor = next + raws[++i]!.length;
+          }
         }
         continue;
       }
@@ -1139,8 +1150,8 @@ const DOUBLE_QUOTE_ESCAPES = '\\"$`';
  * closed. Alongside each word, records only its structural delimiters before
  * quote removal. PowerShell backticks escape the following character outside
  * single quotes, so escaped quotes and delimiters remain literal there too.
+ * Read up to `maxWords` whole words; prefix assignments need only the first.
  */
-/** Read up to `maxWords` whole words; prefix assignments need only the first. */
 function commandWords(
   text: string,
   from: number,
@@ -1475,8 +1486,17 @@ const ASSIGNMENT_COMMANDS: ReadonlySet<string> = new Set([
 function shellLiteralProblem(body: string): string | null {
   // Every host shape contains a dot or colon; avoid rereading call-only code.
   if (!body.includes(".") && !body.includes(":")) return null;
+  // Expressions are runtime values, including dotted names inside shell groups.
+  const parts: string[] = [];
+  let from = 0;
+  expressionsIn(body, (start, end) => {
+    parts.push(body.slice(from, start), "$EXPRESSION");
+    from = end;
+  });
+  parts.push(body.slice(from));
   // Keep positions in one comment-free body, including nested shell commands.
-  const shell = shellCommands(body).map((c) => c.words.join(" ")).join(";");
+  const shell = shellCommands(parts.join(""))
+    .map((c) => c.words.join(" ")).join(";");
   const assignments: string[] = [];
   const commands = shellCommandsIn(shell, assignments);
   const assignedProblem = (word: string): string | null => {

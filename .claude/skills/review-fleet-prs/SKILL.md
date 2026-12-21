@@ -77,8 +77,8 @@ escalation.
      literal that is an argument of a function call (it sits inside the call's
      parentheses, for example `FTP('evil.example')` or
      `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
-     argument such as `grep "foo.bar"` is not a function call). A literal whose quotes are
-     backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts
+     argument such as `grep "foo.bar"` is not a function call). A literal whose
+     quotes are backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts
      when it is an argument of a call opened on its own row or on an earlier code row
      of the same hunk: a comment or blank row carries the open call, and a
      non-code row such as a metadata key (`name:`) ends it. A literal also
@@ -124,7 +124,8 @@ escalation.
      For an unknown option, a following separate word is positional; an attached
      option value is outside this positional-literal rule. Versions, recognised
      file extensions, package hosts and loopback keep the exclusions above.
-     Nested command reads share a linear budget; exhaustion is a finding.
+     GitHub `${{ }}` expressions remain opaque runtime values. Nested
+     command reads share a linear budget; exhaustion is a finding.
      A literal, or a host read from a URL under a scheme other than http(s),
      can add a finding but never clears one:
      a network command or interpreter network API whose target cannot be read
@@ -155,8 +156,9 @@ escalation.
      block scalar owned by `run`/`script` (key-shaped or not, such as an
      object-literal property), or a key-less line of a block scalar whose owner
      is not visible in the hunk) that names a URL under any scheme except
-     `file://`, or a call-argument host literal, shell assignment or positional host argument, to a host outside the package
-     hosts (loopback aside, as above), unless every
+     `file://`, or a call-argument host literal, shell assignment or
+     positional host argument, to a host outside the package hosts (loopback
+     aside, as above), unless every
      command on the row is `echo` or `printf` (`echo https://evil.example | sh`
      is blocked; a row naming no command, such as a bare `HOST="x"` assignment,
      is still judged). Value rows (`name:`, an `env:` or `with:` value) are not
