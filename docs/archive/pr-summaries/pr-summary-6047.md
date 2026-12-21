@@ -109,18 +109,35 @@ confirmed historical PR outcomes.
 - Existing expectation changes: an unavailable verifier still permits a fix
   push, but no longer retires its unverified review, as #6047 requires. Legacy
   fixed-record coverage remains. Successful verifier doubles now report a
-  conclusive settlement result. The milestone fix-PR failure fixture supplies
-  that precondition so it still reaches and asserts the original failure.
+  conclusive settlement result. The milestone fix-PR failure fixture and
+  `worker/deno/tests/pr_feedback_reviewer_no_change_test.ts` supply that
+  precondition so their original posting/retry/failure assertions remain live.
+  `worker/deno/tests/review_scope_split_out_5896_docs_test.ts` also pins that
+  current approved contracts supersede older issue wording.
   The dismissal-message assertion now describes rejected findings accurately
   in both mixed and no-change rounds. No existing test/assertion was removed.
-- Final targeted Deno matrix: 348 passed, 0 failed across 17 relevant files.
-  Targeted formatting, lint and type checks passed. The initial gate exposed
-  the house-vocabulary drift; its focused regression now passes. The remaining
-  initial gate stages were stopped after the known failure for repair.
+- Final targeted Deno matrix: 367 passed, 0 failed across 19 relevant files.
+  Formatting, targeted lint/type checks and Markdown linting passed. The
+  initial gate's house-vocabulary failure is corrected.
+- The completed full-gate run reported 39,937 parallel tests passed and three
+  failures: two legacy no-change fixtures lacked the new independent-verdict
+  precondition, and the opening-scope pin needed its scoped affected-instance
+  wording retained. Those failures are repaired and pass in the final targeted
+  matrix. Its formatting failure is also repaired; `deno fmt --check` passes.
+  The gate's serial test pass was not run after the parallel failure.
+- Completeness, type checking, lint, Mermaid, Markdown linting, Semgrep,
+  Gitleaks and structural checks passed in that gate run. Config integration
+  was skipped without a local `.config.json`; Checkov was skipped because
+  neither the pinned binary nor its container image was available.
 
 ## Merge verification
 
-Full quality-gate rerun and normal CI/independent review pending.
+The after-correction full-gate rerun was not started because the worker's
+budget file refused it. Normal CI and independent review remain pending.
+
+<!-- vibe-quality-gate-skipped required="1080s" remaining="637s" -->
+
+**Full quality gate skipped — not enough run budget.** The full gate is skipped: it needs 1080s (gate assumed 15m plus 180s to fix, commit and push) and only 637s of run budget remain. The targeted checks (formatter, linter, type check and the tests covering the change) were run instead; the worker runs the full gate again before the PR is raised.
 
 ## Not checked and residual risk
 
