@@ -1,8 +1,18 @@
 /** Dependency lookup failures must never reuse the claiming checkout's checks. */
 
-import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { dependencyPrePushInputs } from "../lib/pre_push_target.ts";
 import type { RunCommand } from "../lib/cross_repo_fix.ts";
+import { runGitArgv } from "../lib/git_timeout.ts";
+import {
+  NO_HOST_GIT_CONFIG,
+  runFixtureGit,
+} from "./support/no_host_git_config.ts";
 
 const MANIFEST =
   '[dependencies]\ncore = { git = "https://github.com/stSoftwareAU/core.git" }\n';
@@ -34,6 +44,69 @@ const configured = {
   "stSoftwareAU/claim": ["false"],
 };
 const stable = () => Promise.resolve("stable");
+
+Deno.test("dependency pre-push: a malformed credential-bearing URL is refused without echoing it", async () => {
+  const error = await assertRejects(() =>
+    dependencyPrePushInputs("/checkout", "stSoftwareAU/claim", configured, {
+      runner: runner({
+        origin:
+          "https://user:sensitive-value@github.com:invalid/stSoftwareAU/core",
+      }),
+      defaultBranch: stable,
+    })
+  );
+  assert(error instanceof Error);
+  assertEquals(
+    error.message,
+    "dependency origin must identify an internal GitHub repository",
+  );
+  assertEquals(error.message.includes("sensitive-value"), false);
+  const allowed = await dependencyPrePushInputs(
+    "/checkout",
+    "stSoftwareAU/claim",
+    configured,
+    { runner: runner(), defaultBranch: stable },
+  );
+  assertEquals(allowed.preFlightCommands, ["test -f dependency.txt"]);
+});
+
+Deno.test("dependency pre-push: real git's missing origin reports the absent config field", async () => {
+  const root = await Deno.makeTempDir({ prefix: "pre_push_origin_" });
+  const gh = runner();
+  const commands: RunCommand = (argv) =>
+    argv[0] === "git"
+      ? runGitArgv(argv, { env: NO_HOST_GIT_CONFIG })
+      : gh(argv);
+  try {
+    const init = await runFixtureGit(["init", "-q"], { cwd: root });
+    assert(init.ok && init.value.code === 0);
+    await assertRejects(
+      () =>
+        dependencyPrePushInputs(root, "stSoftwareAU/claim", configured, {
+          runner: commands,
+          defaultBranch: stable,
+        }),
+      Error,
+      "remote.origin.url is missing or unreadable",
+    );
+    const origin = await runFixtureGit([
+      "config",
+      "remote.origin.url",
+      "https://github.com/stSoftwareAU/core.git",
+    ], { cwd: root });
+    assert(origin.ok && origin.value.code === 0);
+    const allowed = await dependencyPrePushInputs(
+      root,
+      "stSoftwareAU/claim",
+      configured,
+      { runner: commands, defaultBranch: stable },
+    );
+    assertEquals(allowed.compareRef, "origin/stable");
+    assertEquals(allowed.preFlightCommands, ["test -f dependency.txt"]);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
 
 Deno.test("dependency pre-push: HTTPS and SSH identities select the target's commands and base; unconfigured means no pre-flight", async () => {
   for (
