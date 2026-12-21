@@ -13,8 +13,8 @@ publication and three owning-repository remediations remain.
 ### Intent and Rationale
 
 - MCP's driver-default browser lacks the verified fix. Stable Playwright 1.66.1
-  supplies the patched external browser; both native integrations passed on
-  the earlier implementation.
+  supplies the patched external browser; both native integrations passed on the
+  earlier implementation.
 - Keep this critical remediation independent of the routine refresh #6017.
 
 ### Essential Design Decisions
@@ -46,8 +46,8 @@ publication and three owning-repository remediations remain.
   during this run.
 - Native CI and the full local gate passed on implementation commit
   `167695ba639c9ef3fda0a0fc196612511afe9f66`. The head additionally fixes
-  existing-volume npm metadata upgrades and native-check path selection;
-  native CI for these changes remains pending.
+  existing-volume npm metadata upgrades and native-check path selection; native
+  CI for these changes remains pending.
 - AutoTrader #9282 owns its PWA remediation and independently selected the same
   verified bundle. Three other accessibility workflows have immutable source
   references and concrete remediation targets, but no owning-repository fix
@@ -96,8 +96,8 @@ publication and three owning-repository remediations remain.
 - The verifier's four findings are repaired: entrypoint metadata refresh fixes
   offline resolution for configurations produced by both screenshot setup and
   per-run `agent_mcp_config.ts`; the native upgrade probe uses the generated
-  command. `detect-image-changes.sh` now includes all six browser production
-  and smoke paths, each exercised through the real filter with an isolated edit.
+  command. `detect-image-changes.sh` now includes all six browser production and
+  smoke paths, each exercised through the real filter with an isolated edit.
 
 ```mermaid
 flowchart LR
@@ -140,8 +140,8 @@ flowchart LR
   reason: GRQ-validation, GRQ-FX-validation and NEAT-AI-Explore have concrete
   remediation targets, but no linked owning-repository fixes. No applicable
   existing issue or PR was found, and this pass must not create follow-up
-  issues. The indexed-source audit does not inventory unindexed repositories
-  or live runner binary versions. This delivery remains independent of #6017.
+  issues. The indexed-source audit does not inventory unindexed repositories or
+  live runner binary versions. This delivery remains independent of #6017.
 
 ## Standards Review
 
@@ -151,8 +151,8 @@ flowchart LR
   scoped permission denials, verified executable selection, cache identities,
   workflow validation and retained regression protection, plus atomic seeded
   metadata refresh, private temporary files, real filter regressions and the
-  production-seeding offline upgrade probe. The manual now distinguishes
-  mutable metadata from preserved package payloads.
+  production-seeding offline upgrade probe. The manual now distinguishes mutable
+  metadata from preserved package payloads.
 
 ## Test Plan
 
@@ -172,20 +172,22 @@ flowchart LR
   run passed. Named paths were checked with `git ls-files`.
 - The entrypoint metadata regression and the six-path image-filter regression
   both failed before their production fixes. The native smoke's
-  `verifyCacheUpgrade` also passed locally under `unshare -Urn`: previous-release
-  MCP metadata reproduced the cached-only resolution failure; production
-  entrypoint seeding made the real generated command return `Version 0.0.88`;
-  removing the actual package directory still caused cached-only refusal.
-  This local check used real cached npm dependencies and a synthetic browser
-  reporting the expected version; it does not replace native browser execution.
+  `verifyCacheUpgrade` also passed locally under `unshare -Urn`:
+  previous-release MCP metadata reproduced the cached-only resolution failure;
+  production entrypoint seeding made the real generated command return
+  `Version 0.0.88`; removing the actual package directory still caused
+  cached-only refusal. This local check used real cached npm dependencies and a
+  synthetic browser reporting the expected version; it does not replace native
+  browser execution.
 - `deno task test tests/container_entrypoint_test.ts
-  tests/container_image_change_filter_test.ts`: **62 passed, 0 failed**,
-  including payload/nonseed-metadata preservation and the existing unrelated
-  documentation skip control. Both suites are integration suites, so they were
-  run directly rather than relying on the unit runner's skipped registrations.
+  tests/container_image_change_filter_test.ts`:
+  **62 passed, 0 failed**, including payload/nonseed-metadata preservation and
+  the existing unrelated documentation skip control. Both suites are integration
+  suites, so they were run directly rather than relying on the unit runner's
+  skipped registrations.
 - `deno task check:manifests`: **958 passed, 0 failed, 1 ignored** after the
-  disposable manual npm-cache fixture was removed. All test commands used
-  stdin from `/dev/null`.
+  disposable manual npm-cache fixture was removed. All test commands used stdin
+  from `/dev/null`.
 - The pin regression above went red on main and green at the head. The new
   `baked MCP launch refuses dependency downloads with a host control`
   registration also failed against base production code (zero cached-only flags
@@ -217,12 +219,12 @@ flowchart LR
 - Targeted Deno formatting, lint and type checks, ShellCheck, actionlint,
   Markdownlint and `git diff a746adfbf --check` passed for this retry's changes.
   The full branch whitespace check still reports the earlier blank line at
-  `.github/workflows/container-build.yml:758`; it is outside the requested fixes.
-  The summary check reports zero
-  blocked and zero unchecked gates with the issue body and labels supplied;
-  acceptance closure and reproduction were reported not applicable by that CLI.
-  The worker lock adds only the stable browser
-  import; the seed lock follows MCP and the stable installer/core imports.
+  `.github/workflows/container-build.yml:758`; it is outside the requested
+  fixes. The summary check reports zero blocked and zero unchecked gates with
+  the issue body and labels supplied; acceptance closure and reproduction were
+  reported not applicable by that CLI. The worker lock adds only the stable
+  browser import; the seed lock follows MCP and the stable installer/core
+  imports.
 
 ## Deno regression avoided
 
@@ -233,11 +235,11 @@ package manifest, lockfile or test framework was introduced.
 
 The native Container Build passed on the earlier implementation. The head's
 entrypoint and smoke-probe changes still need both native builds. This host has
-neither Docker nor Podman. Ready-PR Quality, advisory qualification,
-Checkov and review have not been observed: draft #6066 deliberately fails its
-required Quality gate while its gated jobs are skipped. That is draft gating,
-not an observed implementation failure. Independent Spec and Standards reviews
-are recorded above; neither turns unavailable execution into a pass.
+neither Docker nor Podman. Ready-PR Quality, advisory qualification, Checkov and
+review have not been observed: draft #6066 deliberately fails its required
+Quality gate while its gated jobs are skipped. That is draft gating, not an
+observed implementation failure. Independent Spec and Standards reviews are
+recorded above; neither turns unavailable execution into a pass.
 
 The standard release readback is recorded in the provenance report. No OCI
 publication has occurred and no registry manifest digest is claimed. The
