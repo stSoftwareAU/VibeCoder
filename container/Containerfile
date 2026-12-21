@@ -244,6 +244,7 @@ RUN set -eu; \
 ARG GRAFT_VERSION="0.31.0"
 ARG GRAFT_SHA256_NOARCH="f9651ca9fd2c60eb83c6b8077e057107fe27aa97d92ee79bc9baf5930e93e02e"
 ENV DO_NOT_TRACK="1"
+COPY verify-graft.sh /tmp/verify-graft.sh
 
 RUN set -eu; \
     tarball="/tmp/graft.tgz"; \
@@ -251,16 +252,8 @@ RUN set -eu; \
     echo "${GRAFT_SHA256_NOARCH}  ${tarball}" | sha256sum -c -; \
     npm install -g --ignore-scripts "${tarball}"; \
     rm -rf /tmp/npmc "${tarball}"; \
-    reported="$(DO_NOT_TRACK=1 graft --version)"; \
-    test "${reported}" = "${GRAFT_VERSION}" || \
-      { echo "graft reports ${reported}, expected ${GRAFT_VERSION}" >&2; exit 1; }; \
-    probe="$(mktemp -d)"; \
-    git init -q "${probe}"; \
-    printf '%s\n' 'export function greeting(name: string) { return name; }' > "${probe}/greeting.ts"; \
-    (cd "${probe}"; graft --dir "${probe}/.git/graft" build --no-gitignore --no-ignore; \
-      graft --dir "${probe}/.git/graft" ask --source greeting > "${probe}/bundle.txt"); \
-    grep -qF 'export function greeting' "${probe}/bundle.txt"; \
-    rm -rf "${probe}"
+    bash /tmp/verify-graft.sh "${GRAFT_VERSION}"; \
+    rm -f /tmp/verify-graft.sh
 
 # The Rust toolchain the fleet's crates build and test with — its own layer,
 # rebuilt on a Rust bump without disturbing the smaller toolchains above.

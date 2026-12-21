@@ -82,6 +82,7 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/toolchains/shellcheck.sh",
   "container/toolchains/actionlint.sh",
   "container/toolchains/npm.sh",
+  "container/verify-graft.sh",
   "container/toolchains/cargo-deny.sh",
   "container/toolchains/gitleaks.sh",
   "container/toolchains/pwsh.sh",
