@@ -92,6 +92,12 @@ export interface PrePushHook {
 
 /** Write the hook and spec to a temp dir and build the activating env. */
 export async function installPrePushHook(opts: {
+  /** Root of the checkout owning the saved checks. */
+  cwd: string;
+  /** Claim repository, used by the existing manifest authorisation for dependency checkouts. */
+  repository?: string;
+  /** Validated worker pre-flight configuration, commands only, keyed by repository. */
+  preFlightByRepo?: Record<string, readonly string[]>;
   baseEnv: Record<string, string>;
   preFlightCommands: readonly string[];
   timeoutSeconds?: number;
@@ -138,6 +144,11 @@ export async function installPrePushHook(opts: {
     await Deno.writeTextFile(
       specPath,
       JSON.stringify({
+        cwd: await Deno.realPath(opts.cwd),
+        ...(opts.repository === undefined
+          ? {}
+          : { repository: opts.repository }),
+        preFlightByRepo: opts.preFlightByRepo ?? {},
         preFlightCommands: [...opts.preFlightCommands],
         ...(opts.timeoutSeconds === undefined
           ? {}

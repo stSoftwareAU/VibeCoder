@@ -36,7 +36,8 @@ function harness(): Harness {
       return runPrePushGateCli(args, {
         writeErr: (t) => h.errs.push(t),
         readStdin: over.readStdin ?? (() => Promise.resolve("")),
-        cwd: () => "/fake/cwd",
+        cwd: () => Deno.cwd(),
+        checkoutRoot: (cwd) => Promise.resolve(cwd),
         gate: (o) => {
           h.gateCalls++;
           return gate(o);
@@ -54,7 +55,15 @@ async function withSpec(
   const dir = await Deno.makeTempDir({ prefix: "pre_push_cli_3394_" });
   try {
     const path = `${dir}/spec.json`;
-    await Deno.writeTextFile(path, spec);
+    const raw = JSON.parse(spec);
+    await Deno.writeTextFile(
+      path,
+      JSON.stringify(
+        typeof raw === "object" && raw !== null && !Array.isArray(raw)
+        ? { cwd: Deno.cwd(), preFlightByRepo: {}, preFlightCommands: [], ...raw }
+          : raw,
+      ),
+    );
     await fn(path);
   } finally {
     await Deno.remove(dir, { recursive: true });
@@ -62,6 +71,36 @@ async function withSpec(
 }
 
 const VALID = '{"preFlightCommands":["true"],"timeoutSeconds":30}';
+
+Deno.test("pre-push cli: malformed checkout binding and configuration block before the gate", async () => {
+  for (const [spec, message] of [
+    [{ cwd: null }, "cwd must be an absolute checkout path"],
+    [{ cwd: "relative" }, "cwd must be an absolute checkout path"],
+    [{ cwd: undefined }, "cwd must be an absolute checkout path"],
+    [{ repository: "../other" }, "repository must be an owner/repo slug"],
+    [{ preFlightByRepo: undefined }, "preFlightByRepo must be an object"],
+    [{ preFlightByRepo: [] }, "preFlightByRepo must be an object"],
+    [{ preFlightByRepo: { "../other": [] } }, "key must be an owner/repo slug"],
+    [{ preFlightByRepo: { "o/r": null } }, "o/r must be an array"],
+    [{ preFlightByRepo: { "o/r": [""] } }, "preFlightByRepo o/r:"],
+    [{ preFlightCommands: undefined }, "preFlightCommands must be an array"],
+  ] as const) {
+    await withSpec(JSON.stringify(spec), async (path) => {
+      // JSON cannot carry undefined: remove that field after the fixture's defaults.
+      const key = Object.keys(spec)[0]!;
+      if (Object.values(spec)[0] === undefined) {
+        const raw = JSON.parse(await Deno.readTextFile(path));
+        delete raw[key];
+        await Deno.writeTextFile(path, JSON.stringify(raw));
+      }
+      const h = harness();
+      assertEquals(await h.run(["--spec", path]), 1);
+      assertStringIncludes(h.errs.join(""), message);
+      assertEquals(h.gateCalls, 0);
+    });
+  }
+  await withSpec(VALID, async (path) => assertEquals(await harness().run(["--spec", path]), 0));
+});
 
 Deno.test("pre-push cli: no --spec blocks; with --spec the same run passes", async () => {
   await withSpec(VALID, async (path) => {
@@ -180,7 +219,7 @@ Deno.test("pre-push cli: gate Err blocks with the message; gate Ok passes", asyn
     assertEquals(ok, 0);
     assertStringIncludes(h2.errs.join(""), "pre-push gate passed");
     assert(!h2.errs.join("").includes("PRE_PUSH_BLOCKED"));
-    assertEquals(seen?.cwd, "/fake/cwd");
+    assertEquals(seen?.cwd, Deno.cwd());
     assertEquals(seen?.preFlightCommands, ["true"]);
     assertEquals(seen?.timeoutSeconds, 30);
   });

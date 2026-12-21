@@ -317,7 +317,7 @@ Deno.test("pre-push CLI: actual repository workflows pass with empty hook input 
   const root = await Deno.makeTempDir();
   try {
     const spec = `${root}/spec.json`;
-    await Deno.writeTextFile(spec, '{"preFlightCommands":[]}');
+    await Deno.writeTextFile(spec, JSON.stringify({ cwd: await Deno.realPath(repoRoot), preFlightCommands: [], preFlightByRepo: {} }));
     const out = await new Deno.Command(Deno.execPath(), {
       cwd: repoRoot,
       args: [
@@ -363,7 +363,7 @@ Deno.test(
       await Deno.mkdir(`${root}/xdg`, { recursive: true });
       await Deno.writeTextFile(`${root}/xdg/shellcheckrc`, "disable=SC2086\n");
       const spec = `${root}/spec.json`;
-      await Deno.writeTextFile(spec, '{"preFlightCommands":[]}');
+      await Deno.writeTextFile(spec, JSON.stringify({ cwd: await Deno.realPath(dir), preFlightCommands: [], preFlightByRepo: {} }));
       const head = await git(dir, "rev-parse", "HEAD");
       const process = new Deno.Command(Deno.execPath(), {
         cwd: dir,

@@ -22,7 +22,10 @@ import {
   type AgentMcpServerRequest,
   ensureAgentMcpConfig,
 } from "./agent_mcp_config.ts";
-import { agentPreFlightCommands } from "./agent_pre_flight.ts";
+import {
+  agentPreFlightCommands,
+  agentPreFlightCommandsByRepo,
+} from "./agent_pre_flight.ts";
 import type { CiCargoScan } from "./ci_cargo_checks.ts";
 import { installPrePushHook, type PrePushHook } from "./pre_push_hook.ts";
 import { runGitCommand } from "./git_timeout.ts";
@@ -1978,6 +1981,9 @@ async function runClaudeWithTimeoutBody(
       (m) => (logger?.warn(m) ?? console.warn(m)),
     );
     const hookOutcome = await installPrePushHook({
+      cwd: cwd ?? Deno.cwd(),
+      repository: repo,
+      preFlightByRepo: agentPreFlightCommandsByRepo(),
       baseEnv: ghGuard?.env ?? baseEnv,
       preFlightCommands: options.preFlightCommands ??
         agentPreFlightCommands(repo),
