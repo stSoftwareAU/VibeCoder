@@ -42,6 +42,11 @@ Closes #5975.
   `40477ea4e9c0` reads quoted literals. None delivers the missing unquoted
   assignment or positional-host policy. No root `INTENT.md` is tracked.
 - Graft tools were unavailable; inspection used targeted repository reads.
+- The archived worker log confirms the earlier pre-push unit command exited
+  1, but retains only the beginning of its output, without a failing test.
+  Its recovery turn timed out after 600 seconds without identifying one.
+  The current full quality gate's unit passes succeeded. The earlier failure
+  is not reproduced or attributed; this resume leaves production code intact.
 
 ## Evidence
 
@@ -77,9 +82,11 @@ flowchart LR
   and quoted/unquoted positional arguments through `scanSecretExposure`,
   including inline commands, run/script blocks, continuations, declaration
   built-ins, escaped words, IPv4, IPv6 and punycode.
-  The initial regression run against unchanged base production code
-  `684ce0443fd4` produced **177 passed, 37 failed**: nine assignment cases and
-  28 positional-argument cases returned no finding. No test doubles changed.
+  Replayed the final scanner test file in a detached checkout of unchanged
+  base production code `684ce0443fd4`: **173 passed, 46 failed**. All ten
+  unquoted-assignment cases and all 28 positional-argument cases returned no
+  finding. The other failures cover changed diagnostics, dotted arguments
+  and the additional shell-read guards. No test doubles changed.
 - New controls:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::"shell host look-alikes keep their exclusions (Issue #5975)"`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::"shell assignment parsing keeps the whole value and its origin (Issue #5975)"`,
@@ -87,8 +94,7 @@ flowchart LR
   `worker/deno/tests/fleet_review_secret_scan_test.ts::"runtime expressions inside shell groups are not literal hosts (Issue #5975)"`
   and
   `worker/deno/tests/fleet_review_secret_scan_test.ts::"unclosed GitHub expressions fail closed during shell literal reads (Issue #5975)"`.
-  The unclosed-expression regression was also observed red before its guard
-  (**218 passed, 1 failed**) and green afterwards.
+  The silent look-alike control also passes against base production code.
 - Intentionally changed five silent dotted-argument fixtures to assert their
   specific shell-argument finding. The issue asks whether these should
   "fail closed as call arguments do"; this PR chooses yes. The two carried-call
@@ -98,23 +104,25 @@ flowchart LR
   with the accurate `the value` diagnostic. No test was removed or skipped.
 - Final targeted run from `worker/deno`, using `deno task test:unit` on the
   scanner file and `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`:
-  **225 passed, 0 failed**. Targeted Deno formatting, lint and frozen type
-  checks passed. Existing per-command target, block-owner, comparison and
+  **225 passed, 0 failed**. Formatting, lint and type checks passed in the
+  full gate. Existing per-command target, block-owner, comparison and
   module-specifier regressions passed in the same scanner file.
-- `timeout 1500 ./quality.sh < /dev/null` passed on implementation commit
-  `ca19b12c0`, including both unit-test passes, type checking, lint, formatting,
+- `timeout 1800 ./quality.sh < /dev/null` passed on checkpoint
+  `834430974`, including both unit-test passes, type checking, lint, formatting,
   completeness, workflow hygiene, Mermaid, markdownlint, Semgrep and gitleaks.
-  Configuration integration was skipped because its Deno/config prerequisite
-  was unavailable; Checkov was skipped because neither the pinned binary nor
-  its local container image was available. These skips are not passes.
+  The parallel pass ran 39,971 tests with zero failures; both unit passes
+  together took 551 seconds. Configuration integration was skipped because
+  its Deno/config prerequisite was unavailable; Checkov was skipped because
+  neither the pinned binary nor its local container image was available.
+  These skips are not passes.
 - `deno task pr-summary-check` passed with zero blocked and zero not-checked
-  gates; criteria, independent-review and bug-label reproduction gates were
-  not applicable. The new summary's Mermaid diagram passed
-  `validateMermaidFile`.
+  gates. Criteria, independent-review and bug-label reproduction gates were
+  not applicable.
 
 ### Corpus comparison
 
-Compared base `684ce0443fd4` with the completed implementation. Workflow files
+Checkpoint evidence compares base `684ce0443fd4` with the completed
+implementation; this resume changes no scanner or test source. Workflow files
 were represented as fully added diffs, using `main` as the default branch.
 Fixture replay captured distinct real `scanSecretExposure` inputs; both sides
 normalised only the assignment message's removed word `quoted` before comparing
@@ -144,6 +152,7 @@ findings.
 
 Required CI and the worker's pre-PR review have not run in this executor phase.
 
-Not performed: live fleet PR review or pushing. Gate skips: configuration
-integration and Checkov. Remaining risk: deliberate ambiguity holds and bounded
-lexical inspection rather than full shell/interpreter evaluation.
+Not performed: live fleet PR review or pushing; no push was assigned.
+Gate skips: configuration integration and Checkov. Remaining risk: deliberate
+ambiguity holds, bounded lexical inspection rather than full shell/interpreter
+evaluation, and the earlier pre-push failure's unrecoverable test identity.
