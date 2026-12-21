@@ -47,10 +47,11 @@
  *     redirections and trailing comments are not positional arguments;
  *     unknown options leave the following word positional. Host assignments
  *     (`HOST=evil.example`, including declaration built-ins) count before
- *     command prefixes are discarded. Closed GitHub expressions remain opaque
- *     runtime values; an unclosed span encountered by the literal reader fails
- *     closed. A literal only adds a finding and never clears one: a network
- *     command whose URL cannot be read still fails closed. A network
+ *     command prefixes are discarded. The shell literal reader treats closed
+ *     GitHub expressions as opaque runtime values, and an unclosed span fails
+ *     closed. Quoted call-argument reads above still apply. A literal only adds
+ *     a finding and never clears one: a network command whose URL cannot be
+ *     read still fails closed. A network
  *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
  *     with no YAML key, whose key is `run` or `script`, or inside a `run` or
