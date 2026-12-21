@@ -35,12 +35,12 @@ import { CODEX_SAFETY_REFUSAL_HEADLINE } from "./codex_output_adapter.ts";
 import { isHostDiskProtectiveStopText } from "./host_disk_protective_stop.ts";
 import { escapeRegExp } from "./regexp_escape.ts";
 import {
-  AGENT_GH_TOKEN_MINT_FAILED_RE,
   type FailureCategory,
+  isAgentGhTokenMintFailure,
   isOutOfCreditMessage,
+  isProviderIsolationFailure,
   isWorkerGateCategory,
   MIXED_VERIFICATION_REJECTED_MARKER,
-  PROVIDER_ISOLATION_FAILED_RE,
 } from "./failure_diagnosis.ts";
 import { isSecondaryRateLimitMessage } from "./secondary_rate_limit.ts";
 
@@ -510,7 +510,7 @@ export function classifyRunFailure(
 
   if (
     category === "internal_error" &&
-    PROVIDER_ISOLATION_FAILED_RE.test(failureMessage ?? "")
+    isProviderIsolationFailure(failureMessage ?? "")
   ) {
     return {
       fixability: "code_fixable",
@@ -529,7 +529,7 @@ export function classifyRunFailure(
   // the marker is matched with them, not with a bare startsWith.
   if (
     category === "internal_error" &&
-    AGENT_GH_TOKEN_MINT_FAILED_RE.test(failureMessage ?? "")
+    isAgentGhTokenMintFailure(failureMessage ?? "")
   ) {
     return {
       fixability: "code_fixable",

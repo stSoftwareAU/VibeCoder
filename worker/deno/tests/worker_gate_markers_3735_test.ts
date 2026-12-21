@@ -460,10 +460,22 @@ Deno.test("Issue #5973: isolation refusal quotes cannot charge the coding ladder
     ),
     true,
   );
-  const pattern = failureDiagnosis.PROVIDER_ISOLATION_FAILED_RE;
-  assertEquals(pattern.test(`quoted ${marker}`), false);
+  const matchesRefusal = failureDiagnosis.isProviderIsolationFailure;
+  assertEquals(matchesRefusal(`quoted ${marker}`), false);
   assertEquals(
-    pattern.test(
+    matchesRefusal(
+      `Claude execution failed: untrusted_role call failed after 1 attempt(s): ${marker}`,
+    ),
+    false,
+  );
+  assertEquals(
+    matchesRefusal(
+      `Claude execution failed: manager call failed after 1 attempt(s): ${marker}`,
+    ),
+    true,
+  );
+  assertEquals(
+    matchesRefusal(
       `Claude execution failed: executor call failed after ${
         "1".repeat(100_000)
       } attempt(s): ${marker}`,

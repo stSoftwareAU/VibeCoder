@@ -13,7 +13,6 @@ import { assertNever } from "./assert_never.ts";
 import { isWorkflowScopePushRefusal } from "./workflow_scope.ts";
 import { isRepoLevelMilestoneBranchRefusal } from "./milestone_branch_rejection.ts";
 import { TARGET_ROLES } from "./orchestration/types.ts";
-import { escapeRegExp } from "./regexp_escape.ts";
 import {
   type ExtensionTelemetry,
   formatTimeoutExtensionSummary,
@@ -406,7 +405,7 @@ export const PRE_PUSH_LOOKUP_FAILED_MARKER =
  * refuses to start the agent because the per-run GitHub tokens could not be
  * minted (Issue #5879). The reason quotes text the worker did not write
  * (GitHub's response or the fetch error: `secondary rate limit`, `timed out`,
- * `TypeError:`), so it is matched with {@link AGENT_GH_TOKEN_MINT_FAILED_RE}
+ * `TypeError:`), so it is matched with {@link isAgentGhTokenMintFailure}
  * ahead of the free-text rules, which would otherwise make it a `rate_limit`
  * or `timeout`. The agent never ran: it is an `internal_error` — a worker-side
  * fault the in-process retry may clear (a GitHub 5xx or timeout) — not the
@@ -417,14 +416,16 @@ export const PRE_PUSH_LOOKUP_FAILED_MARKER =
 export const AGENT_GH_TOKEN_MINT_FAILED_MARKER =
   "Refused to start the agent: [SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]";
 
-function agentLaunchRefusalPattern(marker: string): RegExp {
-  return new RegExp(
-    "^(?:Claude execution failed: " +
-      `(?:(?:${
-        TARGET_ROLES.join("|")
-      }) call failed after \\d{1,4} attempt\\(s\\): )?` +
-      `)?${escapeRegExp(marker)}`,
-  );
+const AGENT_LAUNCH_PREFIX_RE =
+  /^Claude execution failed: (?:([a-z_]{1,64}) call failed after \d{1,4} attempt\(s\): )?/;
+
+/** Strip only the canonical wrapper and validate its role against the owner. */
+function agentLaunchRefusalHasMarker(reason: string, marker: string): boolean {
+  const wrapper = AGENT_LAUNCH_PREFIX_RE.exec(reason);
+  if (wrapper?.[1] && !TARGET_ROLES.some((role) => role === wrapper[1])) {
+    return false;
+  }
+  return reason.slice(wrapper?.[0].length ?? 0).startsWith(marker);
 }
 
 /**
@@ -436,16 +437,16 @@ function agentLaunchRefusalPattern(marker: string): RegExp {
  * review). Anchored at the start, so the quoted cause cannot trigger it.
  */
 
-export const AGENT_GH_TOKEN_MINT_FAILED_RE = agentLaunchRefusalPattern(
-  AGENT_GH_TOKEN_MINT_FAILED_MARKER,
-);
+export function isAgentGhTokenMintFailure(reason: string): boolean {
+  return agentLaunchRefusalHasMarker(reason, AGENT_GH_TOKEN_MINT_FAILED_MARKER);
+}
 
 /** Worker-side isolation refusal; like token minting, never an agent outcome. */
 export const PROVIDER_ISOLATION_FAILED_MARKER =
   "Refused to start the agent: [SECURITY] [PROVIDER_ISOLATION_UNAVAILABLE]";
-export const PROVIDER_ISOLATION_FAILED_RE = agentLaunchRefusalPattern(
-  PROVIDER_ISOLATION_FAILED_MARKER,
-);
+export function isProviderIsolationFailure(reason: string): boolean {
+  return agentLaunchRefusalHasMarker(reason, PROVIDER_ISOLATION_FAILED_MARKER);
+}
 
 /**
  * The worker-written head of the reason the clarity phase returns when mixed
@@ -585,8 +586,8 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
   // orchestrator prefixes the reason before classification, so the marker is
   // matched with its optional prefixes, not a bare startsWith.
   if (
-    AGENT_GH_TOKEN_MINT_FAILED_RE.test(failureMessage) ||
-    PROVIDER_ISOLATION_FAILED_RE.test(failureMessage)
+    isAgentGhTokenMintFailure(failureMessage) ||
+    isProviderIsolationFailure(failureMessage)
   ) {
     return "internal_error";
   }

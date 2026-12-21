@@ -1,4 +1,5 @@
 /** Filesystem and namespace evidence are deliberately tested separately. */
+import { fakeClock } from "./support/fake_clock.ts";
 import {
   assert,
   assertEquals,
@@ -516,6 +517,7 @@ Deno.test("Issue #5973: private process and mount namespaces hide unselected pro
           'test "$CLAUDE_CODE_OAUTH_TOKEN" = synthetic-selected-claude && test -d "$CLAUDE_CONFIG_DIR" && printf \'{"type":"result","result":"harmless-runner-operation"}\\n\'',
           async (stub) => {
             const result = await runClaudeWithTimeout({
+              clock: fakeClock(),
               prompt: "harmless operation",
               agentProvider: "claude",
               agentBinaryPath: stub.path,

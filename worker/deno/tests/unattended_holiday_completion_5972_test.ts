@@ -23,6 +23,7 @@
  * #5892, #5971 and #5895 are still open; this file does not exercise them yet.
  */
 
+import { fakeClock } from "./support/fake_clock.ts";
 import {
   assert,
   assertEquals,
@@ -109,6 +110,7 @@ Deno.test("Issue #5972: provider isolation refusal across retries and fallback r
     await withAgentStub("printf unrestricted-fallback", async (stub) => {
       for (const provider of ["claude", "claude", "codex"]) {
         const result = await runClaudeWithTimeout({
+          clock: fakeClock(),
           prompt: "harmless check",
           agentProvider: provider,
           agentBinaryPath: stub.path,

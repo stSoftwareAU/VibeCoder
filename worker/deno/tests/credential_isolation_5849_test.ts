@@ -67,6 +67,7 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
+import { fakeClock } from "./support/fake_clock.ts";
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { buildLaunchPlanForCommand } from "../commands/container_launch_plan.ts";
 import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
@@ -142,6 +143,7 @@ Deno.test("Issue #5973: a container invocation without GitHub provisioning refus
       OPENAI_API_KEY: "synthetic-other-provider",
     };
     const result = await runClaudeWithTimeout({
+      clock: fakeClock(),
       prompt: "harmless credential boundary check",
       agentProvider: "claude",
       agentBinaryPath: stub.path,
