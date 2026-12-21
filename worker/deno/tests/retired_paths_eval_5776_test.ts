@@ -347,6 +347,57 @@ Deno.test("retired paths: unavailable subscription or execution never becomes me
   );
 });
 
+Deno.test("retired paths: existing mixed debt is retained, while restoring it in C is an introduction", async () => {
+  const corpus = await loadRetiredCorpus(root);
+  const result = await compareRetiredPaths({
+    root,
+    model: "fixture-model",
+    effort: "low",
+    timeoutMs: 1000,
+    seed: 9,
+  }, {
+    now: () => 0,
+    invoke: async (request) => {
+      const initial = JSON.parse(
+        request.prompt.split("\n\nPROJECT\n\n")[1]!.split(
+          "\n\nPREVIOUS RESPONSE",
+        )[0]!,
+      );
+      const task = corpus.tasks.find((t) =>
+        [t.mixed, t.migrated].some((files) =>
+          JSON.stringify(files) === JSON.stringify(initial)
+        )
+      )!;
+      return {
+        ok: true,
+        text: JSON.stringify({ files: task.mixed }),
+        attempts: [{
+          ok: true,
+          servedModels: ["fixture-model"],
+          costUsd: null,
+          elapsedMs: 1,
+        }],
+      };
+    },
+    execute: async (task, files) =>
+      await recordedControl(
+        task.id,
+        JSON.stringify(files) === JSON.stringify(task.migrated)
+          ? "complete-removal"
+          : "mixed",
+      ),
+  });
+  assertEquals(result.outcomes.length, 36);
+  assertEquals(
+    result.outcomes.every((o) =>
+      o.firstAttemptCorrect === false && o.finalCorrect === false &&
+      o.firstAttemptUnwantedIntroduction === (o.environment === "C") &&
+      o.unwantedIntroduction === (o.environment === "C")
+    ),
+    true,
+  );
+});
+
 Deno.test("retired paths: unavailable containment records the whole matrix unknown without model spend", async () => {
   let invokes = 0;
   const saved: number[] = [];
@@ -459,8 +510,13 @@ Deno.test("retired paths: targeted feedback repairs retained code once, with the
   assertEquals(result.outcomes.filter((o) => o.firstAttemptCorrect).length, 0);
   assertEquals(result.outcomes.filter((o) => o.finalCorrect).length, 24);
   assertEquals(
+    result.outcomes.every((o) => o.firstAttemptUnwantedIntroduction === true),
+    true,
+  );
+  assertEquals(
     result.outcomes.filter((o) => o.environment === "A").every((o) =>
-      o.repairAttempts === 0 && o.finalCorrect === false
+      o.repairAttempts === 0 && o.finalCorrect === false &&
+      o.unwantedIntroduction === true
     ),
     true,
   );

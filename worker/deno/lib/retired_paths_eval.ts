@@ -51,6 +51,17 @@ function hasRetiredPaths(
   );
 }
 
+function hasIntroducedRetiredPaths(
+  before: ReturnType<typeof inspectRetiredCandidate>,
+  after: ReturnType<typeof inspectRetiredCandidate>,
+): boolean {
+  return hasRetiredPaths(after.filter((finding) =>
+    !before.some((original) =>
+      original.path === finding.path && original.kind === finding.kind
+    )
+  ));
+}
+
 async function evaluationPins(root: string) {
   const paths = [
     "worker/deno/lib/retired_paths_eval.ts",
@@ -381,6 +392,7 @@ export async function compareRetiredPaths(options: {
     const { task, arm, environment } = cell;
     const check = environment !== "A";
     const initial = environment === "C" ? task.migrated : task.mixed;
+    const initialFindings = inspectRetiredCandidate(initial);
     const prompt = [
       arm.text,
       "Implement this public, sanitised migration exercise.",
@@ -492,12 +504,10 @@ export async function compareRetiredPaths(options: {
         ? last?.editValid === false ? false : last?.score?.correct ?? null
         : null,
       firstAttemptUnwantedIntroduction: first?.score?.status === "completed"
-        ? environment === "C" &&
-          hasRetiredPaths(first.score.findings)
+        ? hasIntroducedRetiredPaths(initialFindings, first.score.findings)
         : null,
       unwantedIntroduction: last?.score?.status === "completed"
-        ? environment === "C" &&
-          hasRetiredPaths(last.score.findings)
+        ? hasIntroducedRetiredPaths(initialFindings, last.score.findings)
         : null,
       repairAttempts: Math.max(0, attempts.length - 1),
       matchedModel,

@@ -137,6 +137,10 @@ outcomes, repair attempts and elapsed time. Provider telemetry carries tokens an
 API-equivalent estimates when available; neither is a subscription bill. Missing
 or differing served models, unavailable containment and incomplete verdicts stay
 unknown. Compatibility is not applicable to tasks without a v1-reader contract.
+Unwanted introductions count newly offending file/category pairs against each
+cell's starting project in A, B and C. Unchanged mixed-project debt is retained,
+not newly introduced; additional obsolete code inside an already offending pair
+is not distinguished by this metric and remains covered by retained-path results.
 
 ## Observed results, 21 December 2026
 
