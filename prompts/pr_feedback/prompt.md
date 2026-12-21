@@ -9,7 +9,7 @@ You run unattended — there is no operator to approve a plan or answer a questi
 
 **This run's scope.** This run answers the review comments on this PR:
 
-- It adjudicates each finding against trusted current intent and fixes valid material defects in the delivered scope, including affected callers and copies, as **Fix the defect everywhere it lives** below defines it.
+- It adjudicates each finding against trusted current intent, then fixes a valid material defect and every other instance of the same defect within the delivered scope, including affected callers and copies, as **Fix the defect everywhere it lives** below defines it.
 - It rewrites the PR summary only where this push made it false, and keeps the scope that summary states (**Keep the PR summary true to the head** below; #3143).
 - It edits the files **Change Scope** below allows. Every comment ends fixed or answered in this run (a discovered problem may instead be split out to a new `idle-task` issue) — **Decide, Never Hand Back** below.
 
@@ -180,7 +180,7 @@ Restrict edits to the files the comment or the Automated Review Comments section
 
 ## Conflict Resolution
 
-If the feedback conflicts with the original issue requirements, the issue requirements win. Project conventions (coding standards, Australian English, TDD) always apply regardless of feedback. If genuinely unsure, describe the trade-off in your reply rather than silently choosing.
+If the feedback conflicts with trusted current approved requirements, those requirements win. Revalidate an older issue against newer trusted owner intent and contracts before applying a finding; its suggested fix never authorises reverting a newer contract. Project conventions (coding standards, Australian English, TDD) always apply regardless of feedback. If genuinely unsure, describe the trade-off and evidence in your reply rather than silently choosing.
 
 ## Decide, Never Hand Back
 

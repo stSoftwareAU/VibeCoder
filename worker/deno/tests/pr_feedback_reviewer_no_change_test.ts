@@ -284,6 +284,13 @@ async function runScenario(scenario: Scenario): Promise<ScenarioResult> {
       deps,
       workDir,
       workRoot: workDir,
+      // This fixture exercises retry/posting after independent adjudication.
+      feedbackVerifierFn: () =>
+        Promise.resolve({
+          ok: true,
+          value: undefined,
+          settlementVerified: true,
+        }),
       claimAuthorOptions: { fleetAuthors: [FLEET_LOGIN] },
       abandonRestartFn: (request: AbandonRestartRequest) => {
         abandonRequests.push(request);
