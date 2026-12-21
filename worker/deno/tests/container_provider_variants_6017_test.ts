@@ -9,10 +9,7 @@ function matrixProblems(job: Job | undefined): string[] {
     | undefined;
   if (
     JSON.stringify(strategy?.matrix) !== JSON.stringify({
-      include: [
-        { arch: "amd64", runner: "ubuntu-latest" },
-        { arch: "arm64", runner: "ubuntu-24.04-arm" },
-      ],
+      arch: ["amd64", "arm64"],
     })
   ) return ["provider variants must build on both native architectures"];
   if (
@@ -22,7 +19,9 @@ function matrixProblems(job: Job | undefined): string[] {
     return ["both provider build results must be required"];
   }
   if (
-    job.needs !== "changes" || job["runs-on"] !== "${{ matrix.runner }}" ||
+    job.needs !== "changes" ||
+    job["runs-on"] !==
+      "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}" ||
     JSON.stringify(job.env) !==
       JSON.stringify({
         IMAGE_CHANGED: "${{ needs.changes.outputs.image }}",
@@ -52,7 +51,8 @@ Deno.test("provider variant validator refuses missing or incomplete architecture
   ]);
   const good = {
     needs: "changes",
-    "runs-on": "${{ matrix.runner }}",
+    "runs-on":
+      "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}",
     env: {
       IMAGE_CHANGED: "${{ needs.changes.outputs.image }}",
       ARCH: "${{ matrix.arch }}",
@@ -60,22 +60,16 @@ Deno.test("provider variant validator refuses missing or incomplete architecture
     strategy: {
       "fail-fast": false,
       matrix: {
-        include: [{ arch: "amd64", runner: "ubuntu-latest" }, {
-          arch: "arm64",
-          runner: "ubuntu-24.04-arm",
-        }],
+        arch: ["amd64", "arm64"],
       },
     },
   };
   assertEquals(matrixProblems(good), []);
   for (
-    const include of [[good.strategy.matrix.include[0]], [{
-      arch: "amd64",
-      runner: "ubuntu-latest",
-    }, { arch: "arm64", runner: "ubuntu-latest" }]]
+    const arch of [["amd64"], ["arm64"], ["amd64", "amd64"]]
   ) {
     assertEquals(
-      matrixProblems({ ...good, strategy: { matrix: { include } } }),
+      matrixProblems({ ...good, strategy: { matrix: { arch } } }),
       ["provider variants must build on both native architectures"],
     );
   }

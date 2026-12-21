@@ -43,9 +43,9 @@ Deno.test("workflowSyncActionReferences - an empty repository's templates give S
   assertEquals(result.fault, undefined);
   assertEquals(result.references, [...result.references].sort());
   assertEquals(new Set(result.references).size, result.references.length);
-  assert(
+  assertEquals(
     result.references.includes(pinnedReference("gitleaks/gitleaks-action")),
-    result.references.join(", "),
+    false,
   );
   // GitHub-owned actions are kept here; buildAllowedActionPatterns keeps them
   // implicit, so the allow-list never gets a pattern for them.
