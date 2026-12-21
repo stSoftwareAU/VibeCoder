@@ -55,11 +55,13 @@ function hasIntroducedRetiredPaths(
   before: ReturnType<typeof inspectRetiredCandidate>,
   after: ReturnType<typeof inspectRetiredCandidate>,
 ): boolean {
-  return hasRetiredPaths(after.filter((finding) =>
-    !before.some((original) =>
-      original.path === finding.path && original.kind === finding.kind
-    )
-  ));
+  return hasRetiredPaths(
+    after.filter((finding) =>
+      !before.some((original) =>
+        original.path === finding.path && original.kind === finding.kind
+      )
+    ),
+  );
 }
 
 async function evaluationPins(root: string) {
