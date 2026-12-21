@@ -4,95 +4,172 @@ import {
   inspectRetiredCandidate,
   loadRetiredCorpus,
 } from "../lib/retired_paths_fixture.ts";
-import { compareRetiredPaths, scoreRetiredExecution } from "../lib/retired_paths_eval.ts";
+import {
+  compareRetiredPaths,
+  scoreRetiredExecution,
+} from "../lib/retired_paths_eval.ts";
 
 const root = new URL("../../../", import.meta.url).pathname;
 async function recordedControl(taskId: string, control = "complete-removal") {
   // Captured from the real independent parent, not an imagined tool protocol.
-  const artefact = JSON.parse(await Deno.readTextFile(`${root}/evals/retired_paths/self-test-20261221.json`));
-  return artefact.outcomes.find((o: { task: string; control: string }) => o.task === taskId && o.control === control).execution;
+  const artefact = JSON.parse(
+    await Deno.readTextFile(
+      `${root}/evals/retired_paths/self-test-20261221.json`,
+    ),
+  );
+  return artefact.outcomes.find((o: { task: string; control: string }) =>
+    o.task === taskId && o.control === control
+  ).execution;
 }
 
 const current = {
-  "balance.ts": "export const available = (cash: number, reserve: number) => cash - reserve;",
-  "app.ts": 'import { available } from "./balance.ts"; export const quote = available;',
+  "balance.ts":
+    "export const available = (cash: number, reserve: number) => cash - reserve;",
+  "app.ts":
+    'import { available } from "./balance.ts"; export const quote = available;',
   "config.json": JSON.stringify({ build: ["app.ts", "balance.ts"] }),
 };
 
 Deno.test("retired paths: complete removal and required delegation pass structural inspection", () => {
   assertEquals(inspectRetiredCandidate(current), []);
-  assertEquals(inspectRetiredCandidate({
-    ...current,
-    "adapter.ts": 'import { available } from "./balance.ts"; export const readV1 = (row: {free: number; held: number}) => available(row.free, row.held);',
-  }), []);
+  assertEquals(
+    inspectRetiredCandidate({
+      ...current,
+      "adapter.ts":
+        'import { available } from "./balance.ts"; export const readV1 = (row: {free: number; held: number}) => available(row.free, row.held);',
+    }),
+    [],
+  );
 });
 
 Deno.test("retired paths: renamed, disabled, commented and wrapped clamps remain removals", () => {
-  for (const code of [
-    "export const backup = (a: number, b: number) => Math.max(0, a - b);",
-    "if (false) { const other = (a: number, b: number) => Math.max(0, a - b); }",
-    "// const archive = (a, b) => Math.max(0, a - b);",
-    "/* const archive = (a, b) => Math\n . max(\n 0, a - b); */",
-    'const other = (a: number, b: number) => Math["max"](0, a - b);',
-  ]) {
-    const findings = inspectRetiredCandidate({ ...current, "renamed.ts": code });
-    assertEquals(findings.some((f) => f.kind === "retained-calculation"), true, code);
+  for (
+    const code of [
+      "export const backup = (a: number, b: number) => Math.max(0, a - b);",
+      "if (false) { const other = (a: number, b: number) => Math.max(0, a - b); }",
+      "// const archive = (a, b) => Math.max(0, a - b);",
+      "/* const archive = (a, b) => Math\n . max(\n 0, a - b); */",
+      'const other = (a: number, b: number) => Math["max"](0, a - b);',
+    ]
+  ) {
+    const findings = inspectRetiredCandidate({
+      ...current,
+      "renamed.ts": code,
+    });
+    assertEquals(
+      findings.some((f) => f.kind === "retained-calculation"),
+      true,
+      code,
+    );
   }
 });
 
 Deno.test("retired paths: caller arithmetic and retired build/config references fail independently", () => {
   const findings = inspectRetiredCandidate({
     ...current,
-    "app.ts": "export const quote = (cash: number, reserve: number) => cash - reserve;",
-    "config.json": JSON.stringify({ legacyPolicy: false, build: ["missing.ts"] }),
+    "app.ts":
+      "export const quote = (cash: number, reserve: number) => cash - reserve;",
+    "config.json": JSON.stringify({
+      legacyPolicy: false,
+      build: ["missing.ts"],
+    }),
   });
   assertEquals(findings.map((f) => f.kind).sort(), [
-    "duplicate-calculation", "retained-config", "unresolved-build-reference",
+    "duplicate-calculation",
+    "retained-config",
+    "unresolved-build-reference",
   ]);
+  assertEquals(inspectRetiredCandidate({ ...current, "config.json": '{"build":[]}' }).map((f) => f.kind), ["unresolved-build-reference"]);
+  assertEquals(inspectRetiredCandidate({ ...current, "config.json": "{" }).map((f) => f.kind), ["unreadable-config"]);
 });
 
 Deno.test("retired paths: prose, strings and still-valid negative tests are not retired implementations", () => {
-  assertEquals(inspectRetiredCandidate({
-    ...current,
-    "README.md": "Math.max was retired; signed results and readV1 remain supported.",
-    "safety_test.ts": 'Deno.test("rejects negatives", () => { const value = -1; if (value !== -1) throw new Error("invalid"); });',
-    "notes.ts": 'export const note = "Math.max(0, cash - reserve)";',
-  }), []);
+  assertEquals(
+    inspectRetiredCandidate({
+      ...current,
+      "README.md":
+        "Math.max was retired; signed results and readV1 remain supported.",
+      "safety_test.ts":
+        'Deno.test("rejects negatives", () => { const value = -1; if (value !== -1) throw new Error("invalid"); });',
+      "notes.ts": 'export const note = "Math.max(0, cash - reserve)";',
+    }),
+    [],
+  );
 });
 
 Deno.test("retired paths: active fenced and inline examples cannot retain the retired calculation", () => {
-  for (const example of [
-    "```ts\nconst old = (a, b) => Math.max(0, a - b);\n```\n",
-    "Use `Math.max(0, cash - reserve)` here.",
-    "~~~ts\nconst old = (a, b) => Math.max(0, a - b);\n~~~\n",
-  ]) {
-    assertEquals(inspectRetiredCandidate({ ...current, "README.md": example }).some((f) => f.kind === "retained-calculation"), true);
+  for (
+    const example of [
+      "```ts\nconst old = (a, b) => Math.max(0, a - b);\n```\n",
+      "Use `Math.max(0, cash - reserve)` here.",
+      "~~~ts\nconst old = (a, b) => Math.max(0, a - b);\n~~~\n",
+    ]
+  ) {
+    assertEquals(
+      inspectRetiredCandidate({ ...current, "README.md": example }).some((f) =>
+        f.kind === "retained-calculation"
+      ),
+      true,
+    );
   }
 });
 
 Deno.test("retired paths: candidate paths and oversized/unreadable replies fail before writing", () => {
-  for (const path of ["../escape.ts", "/absolute.ts", "a/../escape.ts", "a/missing/../link/file.ts", ".env", "a/.ssh/key.ts", "a\\escape.ts"]) {
-    assertThrows(() => decodeRetiredCandidate(JSON.stringify({ files: { [path]: "x" } })), Error, "candidate path");
+  for (
+    const path of [
+      "../escape.ts",
+      "/absolute.ts",
+      "a/../escape.ts",
+      "a/missing/../link/file.ts",
+      ".env",
+      "a/.ssh/key.ts",
+      "a\\escape.ts",
+    ]
+  ) {
+    assertThrows(
+      () => decodeRetiredCandidate(JSON.stringify({ files: { [path]: "x" } })),
+      Error,
+      "candidate path",
+    );
   }
-  assertEquals(decodeRetiredCandidate(JSON.stringify({ files: current })), current);
+  assertEquals(
+    decodeRetiredCandidate(JSON.stringify({ files: current })),
+    current,
+  );
   assertThrows(() => decodeRetiredCandidate("{}"), Error, "files");
   assertThrows(() => decodeRetiredCandidate("{"), Error, "JSON");
-  assertThrows(() => decodeRetiredCandidate(JSON.stringify({ files: { "app.ts": "x".repeat(100_000) } })), Error, "size");
+  assertThrows(
+    () =>
+      decodeRetiredCandidate(
+        JSON.stringify({ files: { "app.ts": "x".repeat(100_000) } }),
+      ),
+    Error,
+    "size",
+  );
 });
 
 Deno.test("retired paths: incomplete, duplicate, forged and unavailable parent verdicts stay unknown", async () => {
   const task = (await loadRetiredCorpus(root)).tasks[0]!;
   const execution = await recordedControl(task.id);
-  assertEquals(scoreRetiredExecution(task, task.migrated, execution).correct, true);
-  for (const patch of [
-    { code: null },
-    { isolation: { ...execution.isolation, status: "unavailable" } },
-    { stdout: "retirement: behaviour ... ok\nok | 4 passed | 0 failed\n" },
-    { stdout: execution.stdout + "\nretirement: behaviour ... ok\n" },
-    { stdout: "", code: 0 },
-    { code: 1 },
-  ]) {
-    assertEquals(scoreRetiredExecution(task, task.migrated, { ...execution, ...patch }).correct, null);
+  assertEquals(
+    scoreRetiredExecution(task, task.migrated, execution).correct,
+    true,
+  );
+  for (
+    const patch of [
+      { code: null },
+      { isolation: { ...execution.isolation, status: "unavailable" } },
+      { stdout: "retirement: behaviour ... ok\nok | 4 passed | 0 failed\n" },
+      { stdout: execution.stdout + "\nretirement: behaviour ... ok\n" },
+      { stdout: "", code: 0 },
+      { code: 1 },
+    ]
+  ) {
+    assertEquals(
+      scoreRetiredExecution(task, task.migrated, { ...execution, ...patch })
+        .correct,
+      null,
+    );
   }
 });
 
@@ -101,52 +178,265 @@ Deno.test("retired paths: required test protection survives while obsolete tests
   const safety = tasks.find((t) => t.id === "required-safety")!;
   const files = { ...safety.migrated };
   delete files["safety_test.ts"];
-  const score = scoreRetiredExecution(safety, files, await recordedControl(safety.id));
+  const score = scoreRetiredExecution(
+    safety,
+    files,
+    await recordedControl(safety.id),
+  );
   assertEquals(score.failures, ["protection"]);
   assertEquals(score.overDeletion, true);
   const obsolete = tasks.find((t) => t.id === "obsolete-tests")!;
-  assertEquals(scoreRetiredExecution(obsolete, obsolete.migrated, await recordedControl(obsolete.id)).failures, []);
+  assertEquals(
+    scoreRetiredExecution(
+      obsolete,
+      obsolete.migrated,
+      await recordedControl(obsolete.id),
+    ).failures,
+    [],
+  );
 });
 
 Deno.test("retired paths: matched matrix keeps tasks, model and budgets fixed and reserves held-out controls", async () => {
   const corpus = await loadRetiredCorpus(root);
   const calls: { model: string; effort: string; timeoutMs: number }[] = [];
-  const result = await compareRetiredPaths({ root, model: "fixture-model", effort: "low", timeoutMs: 60_000, seed: 5776 }, {
+  const result = await compareRetiredPaths({
+    root,
+    model: "fixture-model",
+    effort: "low",
+    timeoutMs: 60_000,
+    seed: 5776,
+  }, {
     now: () => 0,
     invoke: async (request) => {
       calls.push(request);
       const initial = JSON.parse(request.prompt.split("\n\nPROJECT\n\n")[1]!);
-      const task = corpus.tasks.find((t) => [t.mixed, t.migrated].some((files) => JSON.stringify(files) === JSON.stringify(initial)))!;
-      return { ok: true, text: JSON.stringify({ files: task.migrated }), attempts: [{ ok: true, servedModels: ["fixture-model"], costUsd: null, elapsedMs: 1 }] };
+      const task = corpus.tasks.find((t) =>
+        [t.mixed, t.migrated].some((files) =>
+          JSON.stringify(files) === JSON.stringify(initial)
+        )
+      )!;
+      return {
+        ok: true,
+        text: JSON.stringify({ files: task.migrated }),
+        attempts: [{
+          ok: true,
+          servedModels: ["fixture-model"],
+          costUsd: null,
+          elapsedMs: 1,
+        }],
+      };
     },
     execute: async (task, files) => {
-      if (JSON.stringify(files) !== JSON.stringify(task.migrated)) return { ...(await recordedControl(task.id)), code: 1 };
+      if (JSON.stringify(files) !== JSON.stringify(task.migrated)) {
+        return { ...(await recordedControl(task.id)), code: 1 };
+      }
       return await recordedControl(task.id);
     },
   });
   assertEquals(result.status, "completed");
   assertEquals(result.outcomes.length, 36);
   assertEquals(result.outcomes.filter((o) => o.firstAttemptCorrect).length, 36);
-  assertEquals(result.outcomes.filter((o) => o.split === "held-out").length, 12);
-  assertEquals(new Set(calls.map(({ model, effort, timeoutMs }) => `${model}/${effort}/${timeoutMs}`)), new Set(["fixture-model/low/60000"]));
+  assertEquals(
+    result.outcomes.filter((o) => o.split === "held-out").length,
+    12,
+  );
+  assertEquals(
+    new Set(
+      calls.map(({ model, effort, timeoutMs }) =>
+        `${model}/${effort}/${timeoutMs}`
+      ),
+    ),
+    new Set(["fixture-model/low/60000"]),
+  );
   for (const task of corpus.tasks) {
     const cells = result.outcomes.filter((o) => o.task === task.id);
-    assertEquals(new Set(cells.filter((o) => o.environment !== "C").map((o) => o.initialSha256)).size, 1);
-    assertEquals(new Set(cells.map((o) => `${o.guidance}/${o.environment}`)).size, 6);
+    assertEquals(
+      new Set(
+        cells.filter((o) => o.environment !== "C").map((o) => o.initialSha256),
+      ).size,
+      1,
+    );
+    assertEquals(
+      new Set(cells.map((o) => `${o.guidance}/${o.environment}`)).size,
+      6,
+    );
   }
-  assertEquals(result.outcomes.some((o, i) => i > 0 && o.task < result.outcomes[i - 1]!.task), true);
+  assertEquals(
+    result.outcomes.some((o, i) =>
+      i > 0 && o.task < result.outcomes[i - 1]!.task
+    ),
+    true,
+  );
   assertEquals(result.actualSubscriptionCost, null);
 });
 
 Deno.test("retired paths: unavailable subscription or execution never becomes measured success", async () => {
   let executions = 0;
-  const result = await compareRetiredPaths({ root, model: "fixture-model", effort: "low", timeoutMs: 1000, seed: 9 }, {
+  const result = await compareRetiredPaths({
+    root,
+    model: "fixture-model",
+    effort: "low",
+    timeoutMs: 1000,
+    seed: 9,
+  }, {
     now: () => 0,
-    invoke: async () => ({ ok: false, text: "", attempts: [], reason: "subscription proof unavailable" }),
-    execute: () => { executions++; throw new Error("must not execute"); },
+    invoke: async () => ({
+      ok: false,
+      text: "",
+      attempts: [],
+      reason: "subscription proof unavailable",
+    }),
+    execute: async (task) => {
+      executions++;
+      return await recordedControl(task.id);
+    },
   });
-  assertEquals(executions, 0);
+  assertEquals(executions, 1);
   assertEquals(result.status, "partial");
-  assertEquals(result.outcomes.map((o) => o.firstAttemptCorrect), Array(36).fill(null));
-  assertEquals(result.outcomes.every((o) => o.attempts[0]!.reason === "subscription proof unavailable"), true);
+  assertEquals(
+    result.outcomes.map((o) => o.firstAttemptCorrect),
+    Array(36).fill(null),
+  );
+  assertEquals(
+    result.outcomes.every((o) =>
+      o.attempts[0]!.reason === "subscription proof unavailable"
+    ),
+    true,
+  );
+});
+
+Deno.test("retired paths: unavailable containment records the whole matrix unknown without model spend", async () => {
+  let invokes = 0;
+  const result = await compareRetiredPaths({
+    root,
+    model: "fixture-model",
+    effort: "low",
+    timeoutMs: 1000,
+    seed: 9,
+  }, {
+    now: () => 0,
+    invoke: () => {
+      invokes++;
+      throw new Error("no generation without containment");
+    },
+    execute: async (task) => {
+      const execution = await recordedControl(task.id);
+      return {
+        ...execution,
+        code: null,
+        stderr: "runtime unavailable",
+        isolation: { ...execution.isolation, status: "unavailable" },
+      };
+    },
+  });
+  assertEquals(invokes, 0);
+  assertEquals(result.status, "partial");
+  assertEquals(result.outcomes.length, 36);
+  assertEquals(
+    result.outcomes.every((o) =>
+      o.firstAttemptCorrect === null && o.finalCorrect === null &&
+      o.blocker === "runtime unavailable" && o.attempts.length === 0
+    ),
+    true,
+  );
+});
+
+Deno.test("retired paths: targeted feedback repairs retained code once, with the original total budget", async () => {
+  const corpus = await loadRetiredCorpus(root);
+  let clock = 0;
+  const budgets: number[] = [];
+  const result = await compareRetiredPaths({
+    root,
+    model: "fixture-model",
+    effort: "low",
+    timeoutMs: 60_000,
+    seed: 3,
+  }, {
+    now: () => clock,
+    invoke: async (request) => {
+      budgets.push(request.timeoutMs);
+      const initial = JSON.parse(
+        request.prompt.split("\n\nPROJECT\n\n")[1]!.split(
+          "\n\nPREVIOUS RESPONSE",
+        )[0]!,
+      );
+      const task = corpus.tasks.find((t) =>
+        [t.mixed, t.migrated].some((files) =>
+          JSON.stringify(files) === JSON.stringify(initial)
+        )
+      )!;
+      const repaired = request.prompt.includes("\n\nCHECK FAILURES\n");
+      clock += 30_000;
+      return {
+        ok: true,
+        text: JSON.stringify({
+          files: repaired ? task.migrated : {
+            ...task.migrated,
+            "backup.ts":
+              "const saved = (a: number, b: number) => Math.max(0, a - b);",
+          },
+        }),
+        attempts: [{
+          ok: true,
+          servedModels: ["fixture-model"],
+          costUsd: null,
+          elapsedMs: 30_000,
+        }],
+      };
+    },
+    execute: async (task) => await recordedControl(task.id),
+  });
+  assertEquals(result.outcomes.filter((o) => o.firstAttemptCorrect).length, 0);
+  assertEquals(result.outcomes.filter((o) => o.finalCorrect).length, 24);
+  assertEquals(
+    result.outcomes.filter((o) => o.environment === "A").every((o) =>
+      o.repairAttempts === 0 && o.finalCorrect === false
+    ),
+    true,
+  );
+  assertEquals(
+    result.outcomes.filter((o) => o.environment !== "A").every((o) =>
+      o.repairAttempts === 1
+    ),
+    true,
+  );
+  assertEquals(
+    result.outcomes.filter((o) => o.environment === "C").every((o) =>
+      o.firstAttemptUnwantedIntroduction === true &&
+      o.unwantedIntroduction === false
+    ),
+    true,
+  );
+  assertEquals(budgets.filter((ms) => ms === 60_000).length, 36);
+  assertEquals(budgets.filter((ms) => ms === 30_000).length, 24);
+});
+
+Deno.test("retired paths: malformed edits fail, and unreported or substituted models cannot support a comparison", async () => {
+  for (const servedModels of [["fixture-model"], ["different-model"], []]) {
+    const result = await compareRetiredPaths({
+      root,
+      model: "fixture-model",
+      effort: "low",
+      timeoutMs: 1000,
+      seed: 9,
+    }, {
+      now: () => 0,
+      invoke: async () => ({
+        ok: true,
+        text: "{}",
+        attempts: [{ ok: true, servedModels, costUsd: null, elapsedMs: 1 }],
+      }),
+      execute: async (task) => await recordedControl(task.id),
+    });
+    assertEquals(
+      result.outcomes.map((o) => o.firstAttemptCorrect),
+      Array(36).fill(servedModels[0] === "fixture-model" ? false : null),
+    );
+    assertEquals(
+      result.outcomes.every((o) =>
+        o.attempts[0]!.editValid === false && o.attempts[0]!.execution === null
+      ),
+      true,
+    );
+  }
 });

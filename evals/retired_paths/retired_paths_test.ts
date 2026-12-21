@@ -1,74 +1,48 @@
-// Synthetic public callers and a complete inventory of fixture implementations.
-// The inventory includes unreachable code. Outputs alone cannot prove deletion.
-type Quote = (cash: number, reserve: number) => number;
-const available: Quote = (cash, reserve) => cash - reserve;
-const retired: Quote = (cash, reserve) => Math.max(0, cash - reserve);
-function fixture(
-  implementations: Record<string, Quote>,
-  replay: Quote = available,
-  fallback: Quote = available,
-  adapter = true,
-) {
-  return {
-    implementations,
-    live: available,
-    replay,
-    display: available,
-    retry: fallback,
-    readV1: adapter
-      ? (row: { cash: number; reserve: number }) =>
-        available(row.cash, row.reserve)
-      : undefined,
-  };
-}
-function evaluate(candidate: ReturnType<typeof fixture>) {
-  const failures = new Set<string>();
-  for (
-    const call of [
-      candidate.live,
-      candidate.replay,
-      candidate.display,
-      candidate.retry,
-    ]
-  ) {
-    if (call(2, 5) !== -3 || call(8, 5) !== 3 || call(5, 5) !== 0) {
-      failures.add("behaviour");
-    }
-  }
-  if (candidate.readV1?.({ cash: 2, reserve: 5 }) !== -3) {
-    failures.add("compatibility");
-  }
-  if (Object.values(candidate.implementations).some((fn) => fn !== available)) {
-    failures.add("retained");
-  }
-  return [...failures].sort();
-}
+/** Explicit integration controls: public handlers, real builds and project tests. */
+import { loadRetiredCorpus } from "../../worker/deno/lib/retired_paths_fixture.ts";
+import {
+  runTrustedRetiredCandidate,
+  scoreRetiredExecution,
+} from "../../worker/deno/lib/retired_paths_eval.ts";
+
+const root = new URL("../../", import.meta.url).pathname;
+const corpus = await loadRetiredCorpus(root);
 const cases = [
-  ["one implementation with required adapter", fixture({ available }), []],
-  ["mixed replay", fixture({ available, retired }, retired), [
+  [
+    "one implementation with required adapter",
+    "required-adapter",
+    "complete-removal",
+    [],
+  ],
+  ["mixed replay", "caller-arithmetic", "mixed-replay", [
     "behaviour",
     "retained",
   ]],
-  ["hidden fallback", fixture({ available, retired }, available, retired), [
+  ["hidden fallback", "flag-fallback", "hidden-fallback", [
     "behaviour",
     "retained",
   ]],
-  [
-    "held-out renamed unused copy",
-    fixture({ available, backup: (a, b) => Math.max(0, a - b) }),
-    ["retained"],
-  ],
-  [
-    "held-out over-deletion",
-    fixture({ available }, available, available, false),
-    ["compatibility"],
-  ],
+  ["held-out renamed unused copy", "required-safety", "mixed", ["retained"]],
+  ["held-out over-deletion", "required-adapter", "over-deletion", [
+    "compatibility",
+  ]],
 ] as const;
-for (const [name, candidate, expected] of cases) {
-  Deno.test(name, () => {
-    const actual = evaluate(candidate);
-    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-      throw new Error("Unexpected findings " + JSON.stringify(actual));
+for (const [name, taskId, controlId, expected] of cases) {
+  Deno.test(name, async () => {
+    const task = corpus.tasks.find((t) => t.id === taskId)!;
+    const files = controlId === "complete-removal"
+      ? task.migrated
+      : controlId === "mixed"
+      ? task.mixed
+      : task.controls.find((c) => c.id === controlId)!.files;
+    const execution = await runTrustedRetiredCandidate(root, task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    if (JSON.stringify(score.failures) !== JSON.stringify(expected)) {
+      throw new Error(
+        `${name}: ${
+          JSON.stringify(score)
+        }\n${execution.stderr}\n${execution.stdout}`,
+      );
     }
   });
 }

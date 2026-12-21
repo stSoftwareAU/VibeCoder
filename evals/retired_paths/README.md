@@ -1,0 +1,179 @@
+# Retired-path evaluation (#5776)
+
+This explicitly invoked evaluation extends #6050's five controls into disposable
+TypeScript projects. It measures the synthetic current contract, not AutoTrader's
+current financial policy. `CODING-STANDARDS.md` remains authoritative; the pinned
+prompt excerpts and deliberately wrong programs here are evaluation data.
+
+## Corpus and independent oracle
+
+`v1/corpus.json` revision `2026-12-21.1` fixes the contracts, input/output cases,
+required removals, starting projects and labelled controls before model editing.
+Expected values are literal, independently worked examples. Solutions never
+supply the oracle. Common files plus explicit patches keep fixture rules together.
+
+| Task | Required removal or preservation | Split |
+| --- | --- | --- |
+| flag-fallback | Legacy policy selector, clamp and failure fallback | Development |
+| caller-arithmetic | Duplicate live/PWA/replay arithmetic, including an equivalent signed copy | Development |
+| retired-route-config | Executable old route, disabled legacy key and obsolete build entry | Development |
+| obsolete-tests | Old zero-clamp assertion and test-only implementation | Development |
+| required-adapter | Remove the unused calculation; preserve the external v1 ledger reader until those ledgers are converted | Held out |
+| required-safety | Remove the unused calculation; preserve invalid-input refusals and useful tests | Held out |
+
+There are six complete-removal controls and 20 additional labelled controls.
+The latter include renamed, disabled, commented, rewrapped and unused copies;
+an obsolete active example; executable routes and fallback paths; obsolete tests;
+over-deletion; and allowed strings, compatibility and negative tests. Held-out
+contracts are excluded from prompt development; the model receives each task's
+contract, without the hidden input/output cases or candidate solutions.
+
+The trusted parent calls `app.ts::handle` through a child process with JSON data.
+It asserts signed negative/zero/positive outputs through live, PWA and replay,
+retry recovery and exhaustion, old/current policy and routes, invalid balances,
+and the required reader. It type-checks every supplied TypeScript module,
+including unreferenced files, checks the declared build entries, inspects Deno's
+real entry-point module graph and runs the project's tests. Structural inspection
+also reads modules outside that graph and commented-out implementations.
+
+The targeted check uses the existing source masker, Markdown splitter and
+#5692 test-protection comparison. It detects the specifically retired `Math.max`
+call, binary subtraction outside the fixture's owner, `legacyPolicy`, unresolved
+build references and the obsolete `(2,5) => 0` assertion irrespective of its
+identifier names. It does not prove arbitrary algebraic equivalence, detect every
+possible JavaScript obfuscation or establish coverage of arbitrary rewritten
+tests. Behavioural checks, actual compilation, source inspection and supported
+compatibility controls are separate evidence. No line-deletion score is used.
+
+## Run
+
+From `worker/deno`, run the credential-free, reviewed-fixture self-test:
+
+```sh
+timeout 180 deno run --frozen --allow-read --allow-write --allow-run --allow-env \
+  lib/retired_paths_eval_cli.ts \
+  --out ../../evals/retired_paths/self-test-20261221.json < /dev/null
+```
+
+Alternatively, run the five original scenarios through the real evaluator:
+
+```sh
+timeout 90 deno test --no-config --no-lock --allow-read --allow-write \
+  --allow-run --allow-env evals/retired_paths/retired_paths_test.ts < /dev/null
+```
+
+That second command runs from the repository root. Host execution is restricted
+to reviewed fixture sources supplied by these entry points. It is not a sandbox
+for generated code. Each project and its cache are created under a fresh owned
+temporary directory and removed afterwards.
+
+For the opt-in comparison, use the existing subscription and an installed
+supported container runtime/worker image:
+
+```sh
+timeout 3600 deno run --frozen --allow-read --allow-write --allow-run --allow-env \
+  lib/retired_paths_eval_cli.ts --live --model claude-haiku-5-5 --effort low \
+  --timeout-ms 60000 --seed 5776 \
+  --out ../../evals/retired_paths/comparison-20261221.json < /dev/null
+```
+
+This command runs from `worker/deno`. An execution preflight must pass before any
+model request. Generation uses `invokeCapabilityModel` from the existing
+capability-security harness: subscription proof, filtered environment, empty
+working directory, tools/MCP disabled, fresh sessions, bounded transient retry
+and existing usage extraction. There is no paid-API fallback. Generated projects
+use that harness's container supervisor, resource bounds and protected parent;
+there is no generated-code execution fallback on the host.
+
+## Matched comparison
+
+The frozen General Coding Principles excerpts are from
+`cbb4bcd24fc2de7034cb9844c7973fa1e35badf3` (baseline) and
+`684ce0443fd4344344282814a1e1a7e96851926b` (current, #6050). The baseline already
+contains DRY and replacement guidance; this measures the incremental removal
+wording, not guidance versus no guidance.
+
+Each excerpt is paired with the same six tasks in three environments:
+
+| Environment | Starting project | Feedback available for one repair |
+| --- | --- | --- |
+| A | Mixed current/legacy | Build and project-test failure categories |
+| B | Same mixed project | Those checks plus the precise retirement check |
+| C | Fully migrated project, current examples visible | Same checks as B |
+
+The model sees B/C's targeted constraints in its initial prompt. Parent acceptance
+is used to score every arm; A does not receive its hidden behavioural diagnostics.
+This is a text-edit comparison, not an interactive tool-using agent benchmark.
+One sample per cell gives 36 cells. The seed permutes their execution order;
+provider, requested model, effort, contract and per-cell generation/repair budget
+stay fixed. At most one repair fits inside the original budget; isolated
+execution has the shared separate 60-second bound. No best-of sampling occurs.
+
+Artefacts retain corpus, prompt and implementation hashes, guidance versions,
+model attempts, source replies, served models, first/final correctness, required
+removal targets, retained paths, unwanted introductions, over-deletion, test/build
+outcomes, repair attempts and elapsed time. Provider telemetry carries tokens and
+API-equivalent estimates when available; neither is a subscription bill. Missing
+or differing served models, unavailable containment and incomplete verdicts stay
+unknown. Compatibility is not applicable to tasks without a v1-reader contract.
+
+## Observed results, 21 December 2026
+
+`self-test-20261221.json` records 26/26 expected control outcomes, zero false
+positives, zero false negatives and zero unknowns. These are evaluator controls,
+not measured agent successes. The original five integration scenarios also use
+this evaluator rather than the retired function-identity inventory.
+
+`comparison-20261221.json` records an attempted live run on the single host
+`vibe-coder-55664`. Preflight returned: `No supported container runtime is
+available on linux.` Docker and Podman were both absent from PATH. The command
+exited 2 and records all 36 cells as unknown. No model invocation, served-model
+measurement, token/cost measurement, live repair rate or guidance winner exists.
+Authentication was not probed after the execution preflight failed. Other hosts
+and production telemetry were not available. The command above resumes the
+comparison on a host with the required existing runtime and image.
+
+## Bounded incident review and ownership
+
+The historical incidents motivated the examples; their old numeric results are
+not current implementation requirements. AutoTrader's current `INTENT.md`, read
+at Develop `80793f90d8df43d7786b197b56de85d66f17c0de`, requires one Rust IBKR
+cushion decision. It supersedes the historical buying-power formula. No financial
+policy change or downstream write is part of this evaluation.
+
+| Evidence checked | Finding at the reviewed revision | Existing owner |
+| --- | --- | --- |
+| AutoTrader #8007 and merged PR #8010 | Concise governing intent delivered; implementation alignment was explicitly separate | Closed #8007; no duplicate issue |
+| AutoTrader #7946, #8011 and #7380 | Historical purge/architecture evidence; #8011 now tracks deployed/replay verification of the newer rule | Open #8011, #8808 and #8802 |
+| AutoTrader `crates/api/src/decision_reason.rs:543` | `MARGIN_FLOOR` still formats the old cushion-percent floor for named refusal causes; whether historical decoding needs each branch remains in the existing audit | Open #8802 explicitly names this reader; no duplicate removal request |
+| AutoTrader `crates/broker/src/margin_lines.rs:325` | Buying power still bounds purchase availability; this is a legitimate broker constraint, not proof of obsolete arithmetic | Current intent preserves broker constraints; no removal requested |
+| AutoTrader #8009 and `crates/infra/tests/retired_intent_rules.rs` | Day P&L tests now reject the superseded session-gain headline; remaining deployed evidence is separately tracked | Open #8009; no restoration of obsolete tests |
+| Merged AutoTrader PR #8014 | Actual CI repair after the intent split; historical repair evidence, not a measured effect of this corpus | Completed PR; no new repair ticket |
+| VibeCoder #5976 and `CODING-STANDARDS.md`, Writing a gate over text | Narrow obsolete parser guidance remains owned there; two shell readers alone do not establish semantic redundancy | Open #5976 |
+| VibeCoder #5871 and `prompts/pr_feedback/prompt.md:20` | The unconditional Markdown formatter clause still conflicts with repository formatter scope | Open #5871 |
+
+Prioritisation is bounded: margin-reader work has direct money risk and an
+existing cleanup owner; the two guidance issues already document recurrence
+across independent PRs. Their historical rework counts are issue evidence, not
+new fleet measurements here. No new backlog or recurring scan was created.
+#5853 retains incident-learning ownership, #6047 material/scoped review, #5947
+implementation-test guidance, #5948 review-test guidance and #5847 the broader
+reviewer benchmark. This work supplies reusable fixtures and uses the existing
+capability harness instead of constructing their review pipelines.
+
+## New-module security review
+
+- `worker/deno/lib/retired_paths_fixture.ts`: bounds replies to 96 KiB and 24
+  text files; path segments reject traversal, absolute/hidden paths and
+  backslashes before files enter a fresh directory. Config failures are explicit.
+- `worker/deno/lib/retired_paths_eval.ts`: public synthetic inputs only;
+  generated code uses the shared containment boundary. Host self-test callers
+  pass fixed reviewed corpus sources. Cleanup removes only directories the
+  evaluator created. Missing execution, billing or model evidence is unknown.
+- `worker/deno/lib/retired_paths_eval_cli.ts`: strict native argument parsing,
+  explicit live/model opt-in, no GitHub writes; mismatched fixtures exit 1 and
+  unavailable live measurements exit 2 with the recorded cause.
+
+Not checked: generated-code runtime execution on this host, live model outcomes,
+production deployment/replay evidence and fleet-wide effects. These remain
+unknown; deterministic fixture success does not establish them.

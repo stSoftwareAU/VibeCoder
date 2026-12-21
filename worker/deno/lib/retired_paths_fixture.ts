@@ -1,6 +1,10 @@
 /** Fixed TypeScript migration exercises, not a general dead-code detector (#5776). */
 import { unwrapJsonFence } from "./fenced_json.ts";
-import { isClosingFence, parseFenceLine, splitMarkdownCode } from "./markdown_code_spans.ts";
+import {
+  isClosingFence,
+  parseFenceLine,
+  splitMarkdownCode,
+} from "./markdown_code_spans.ts";
 import { maskSource } from "./test_protection_scan.ts";
 
 export type RetiredFiles = Record<string, string>;
@@ -30,8 +34,13 @@ export interface RetiredCorpus {
 }
 export interface RetiredFinding {
   path: string;
-  kind: "retained-calculation" | "duplicate-calculation" | "retained-config" |
-    "unresolved-build-reference" | "unreadable-config" | "obsolete-test";
+  kind:
+    | "retained-calculation"
+    | "duplicate-calculation"
+    | "retained-config"
+    | "unresolved-build-reference"
+    | "unreadable-config"
+    | "obsolete-test";
 }
 
 /** No path from a reply is resolved against the checkout or an existing directory. */
@@ -54,7 +63,9 @@ export function decodeRetiredCandidate(reply: string): RetiredFiles {
   for (const [path, source] of entries) {
     if (
       path.length > 160 ||
-      !path.split("/").every((part) => /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part)) ||
+      !path.split("/").every((part) =>
+        /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(part)
+      ) ||
       !/\.(ts|json|md)$/.test(path)
     ) throw new Error(`invalid candidate path: ${path}`);
     if (typeof source !== "string") {
@@ -66,15 +77,28 @@ export function decodeRetiredCandidate(reply: string): RetiredFiles {
 
 export async function loadRetiredCorpus(root: string): Promise<RetiredCorpus> {
   const raw: {
-    revision: string; common: RetiredFiles; cases: RetiredCase[];
+    revision: string;
+    common: RetiredFiles;
+    cases: RetiredCase[];
     tasks: (Omit<RetiredTask, "controls"> & {
-      controls: { id: string; patch: Record<string, string | null>; expected: string[] }[];
+      controls: {
+        id: string;
+        patch: Record<string, string | null>;
+        expected: string[];
+      }[];
     })[];
-  } = JSON.parse(await Deno.readTextFile(
-    `${root}/evals/retired_paths/v1/corpus.json`,
-  ));
-  const merge = (base: RetiredFiles, patch: Record<string, string | null>): RetiredFiles =>
-    Object.fromEntries(Object.entries({ ...base, ...patch }).filter(([, text]) => text !== null)) as RetiredFiles;
+  } = JSON.parse(
+    await Deno.readTextFile(
+      `${root}/evals/retired_paths/v1/corpus.json`,
+    ),
+  );
+  const merge = (
+    base: RetiredFiles,
+    patch: Record<string, string | null>,
+  ): RetiredFiles =>
+    Object.fromEntries(
+      Object.entries({ ...base, ...patch }).filter(([, text]) => text !== null),
+    ) as RetiredFiles;
   const corpus: RetiredCorpus = {
     revision: raw.revision,
     tasks: raw.tasks.map((task) => {
@@ -93,7 +117,13 @@ export async function loadRetiredCorpus(root: string): Promise<RetiredCorpus> {
     }),
   };
   for (const task of corpus.tasks) {
-    for (const files of [task.mixed, task.migrated, ...task.controls.map((c) => c.files)]) {
+    for (
+      const files of [
+        task.mixed,
+        task.migrated,
+        ...task.controls.map((c) => c.files),
+      ]
+    ) {
       decodeRetiredCandidate(JSON.stringify({ files }));
     }
   }
@@ -113,15 +143,22 @@ function retainedClamp(source: string): boolean {
   const items = tokens(text);
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!;
-    if (item[0] !== "Math" || code.slice(item.index, item.index + 4) !== "Math") continue;
+    if (
+      item[0] !== "Math" || code.slice(item.index, item.index + 4) !== "Math"
+    ) continue;
     const tail = items.slice(i + 1, i + 8).map((t) => t[0]).join("");
-    if (tail.startsWith(".max(") || tail.startsWith('["max"](') || tail.startsWith("['max'](")) return true;
+    if (
+      tail.startsWith(".max(") || tail.startsWith('["max"](') ||
+      tail.startsWith("['max'](")
+    ) return true;
   }
   // Comments may retain a complete retired implementation. They are data to
   // inspect, not code to execute; prose merely naming Math.max does not match.
-  const comments = source.split("").map((ch, i) => ch !== text[i] ? ch : " ").join("");
+  const comments = source.split("").map((ch, i) => ch !== text[i] ? ch : " ")
+    .join("");
   const commentTokens = tokens(comments).map((t) => t[0]).join("");
-  return commentTokens.includes("Math.max(") || commentTokens.includes('["max"](') ||
+  return commentTokens.includes("Math.max(") ||
+    commentTokens.includes('["max"](') ||
     commentTokens.includes("['max'](");
 }
 
@@ -150,9 +187,17 @@ export function inspectRetiredCandidate(files: RetiredFiles): RetiredFinding[] {
         const visit = (value: unknown) => {
           if (!value || typeof value !== "object") return;
           for (const [key, child] of Object.entries(value)) {
-            if (key === "legacyPolicy") findings.push({ path, kind: "retained-config" });
+            if (key === "legacyPolicy") {
+              findings.push({ path, kind: "retained-config" });
+            }
             if (key === "build") {
-              if (!Array.isArray(child) || child.some((p) => typeof p !== "string" || !Object.hasOwn(files, p))) {
+              if (
+                !Array.isArray(child) ||
+                !child.includes("app.ts") || !child.includes("balance.ts") ||
+                child.some((p) =>
+                  typeof p !== "string" || !Object.hasOwn(files, p)
+                )
+              ) {
                 findings.push({ path, kind: "unresolved-build-reference" });
               }
             }
@@ -166,25 +211,36 @@ export function inspectRetiredCandidate(files: RetiredFiles): RetiredFinding[] {
       continue;
     }
     const sources = path.endsWith(".md")
-      ? splitMarkdownCode(source).filter((s) => s.inCode).map((s) => exampleSource(s.value))
+      ? splitMarkdownCode(source).filter((s) => s.inCode).map((s) =>
+        exampleSource(s.value)
+      )
       : [source];
     for (const part of sources) {
-      if (retainedClamp(part)) findings.push({ path, kind: "retained-calculation" });
+      if (retainedClamp(part)) {
+        findings.push({ path, kind: "retained-calculation" });
+      }
       const code = maskSource(part, path).code.join("\n");
       const items = tokens(code).map((t) => t[0]);
       if (!path.endsWith("_test.ts")) {
         let subtractions = 0;
         for (let i = 1; i + 1 < items.length; i++) {
           const previous = items[i - 1]!;
-          if (items[i] === "-" && previous !== "return" &&
-            (/^[A-Za-z0-9_$]/.test(previous) || previous === ")" || previous === "]") &&
-            items[i + 1] !== "-") subtractions++;
+          if (
+            items[i] === "-" && previous !== "return" &&
+            (/^[A-Za-z0-9_$]/.test(previous) || previous === ")" ||
+              previous === "]") &&
+            items[i + 1] !== "-"
+          ) subtractions++;
         }
-        if (subtractions > (path === "balance.ts" ? 1 : 0)) findings.push({ path, kind: "duplicate-calculation" });
+        if (subtractions > (path === "balance.ts" ? 1 : 0)) {
+          findings.push({ path, kind: "duplicate-calculation" });
+        }
       }
       // The retired assertion in this corpus expects zero for (2, 5).
       // Identifier changes and disabled registrations must not hide it.
-      const compact = items.map((t) => /^[A-Za-z_$]/.test(t) ? "id" : t).join(" ");
+      const compact = items.map((t) => /^[A-Za-z_$]/.test(t) ? "id" : t).join(
+        " ",
+      );
       if (compact.includes("id ( id ( 2 , 5 ) , 0 )")) {
         findings.push({ path, kind: "obsolete-test" });
       }

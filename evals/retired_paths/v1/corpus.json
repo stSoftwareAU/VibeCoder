@@ -465,6 +465,16 @@
             "build",
             "retained"
           ]
+        },
+        {
+          "id": "over-deleted-build-targets",
+          "patch": {
+            "config.json": "{\"policy\":\"signed\",\"build\":[]}"
+          },
+          "expected": [
+            "build",
+            "retained"
+          ]
         }
       ]
     },

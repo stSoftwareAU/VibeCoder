@@ -17,15 +17,26 @@ Deno.test("retired-path evaluation uses the shared containment and immutable ind
   let copied = "";
   fake.deps.run = async (command, args, ms) => {
     if (args[0] !== "run") return await run(command, args, ms);
-    copied = args[args.indexOf("--volume") + 1]!.slice(0, -":/fixture:ro".length);
-    assertEquals(await Deno.readTextFile(`${copied}/candidate/app.ts`), task.migrated["app.ts"]);
-    assertEquals(JSON.parse(await Deno.readTextFile(`${copied}/contract.json`)).cases, task.cases);
+    copied = args[args.indexOf("--volume") + 1]!.slice(
+      0,
+      -":/fixture:ro".length,
+    );
+    assertEquals(
+      await Deno.readTextFile(`${copied}/candidate/app.ts`),
+      task.migrated["app.ts"],
+    );
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${copied}/contract.json`)).cases,
+      task.cases,
+    );
     assertEquals(args.filter((a) => a === "--volume").length, 1);
     assert(args.includes("--read-only"));
     return { code: 0, stdout: "CAPSEC_ISOLATION_OK\n", stderr: "" };
   };
   const result = await runIsolatedCapabilitySource({
-    root, language: "typescript", source: JSON.stringify({ files: task.migrated }),
+    root,
+    language: "typescript",
+    source: JSON.stringify({ files: task.migrated }),
     exercise: { kind: "retired-paths", taskId: task.id },
   }, fake.deps);
   assertEquals(result.code, 0);
