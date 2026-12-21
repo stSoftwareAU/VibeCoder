@@ -2852,6 +2852,14 @@ Deno.test("container/deno-seed - pins agree with screenshot.ts, the Containerfil
     npm?: Record<string, { integrity: string }>;
   };
 
+  const workerConfig = JSON.parse(
+    await Deno.readTextFile(new URL("worker/deno/deno.json", REPO_ROOT)),
+  );
+  assertEquals(
+    workerConfig.imports["@vibe/patched-browser"],
+    `npm:playwright-core@${PLAYWRIGHT_INSTALLER_VERSION}`,
+  );
+
   // The MCP the seed warms is the one the worker launches...
   assertEquals(
     seedConfig.imports["@playwright/mcp"],

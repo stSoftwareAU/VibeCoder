@@ -1,139 +1,115 @@
 ## Summary
 
-Invalidate cached images when the offline browser dependency seed changes, and
-key both scheduled Deno audit caches on the worker lock, seed lock and runner
-architecture. Extend workflow validation to reject stale, duplicate or partial
-cache restores. Part of #6046. **The vulnerable browser remains installed; this
-branch does not complete the CVE remediation and is not release-ready.**
+Select verified Chromium/headless shell 161.0.8219.4, revision 1260, with
+FFmpeg 1013 on AMD64 and ARM64. Keep MCP 0.0.88's exact alpha driver and
+verify its external executable before navigation. Preserve the checkpointed
+image/audit cache fixes. Part of #6046; native candidate execution and release
+publication are not yet verified.
 
 ## Spec
 
 ### Intent and Rationale
 
-- Browser seed changes previously left the content-derived image reference
-  unchanged. Including all three seed inputs prevents that stale-image reuse.
-- The scheduled audit cache omitted the separate MCP dependency graph. Its
-  new identity includes both lockfiles and architecture without restore keys.
+- MCP's bundled revision 1259 lacks the fix. Stable installer 1.66.1 supplies
+  revision 1260; its upstream source contains the original Chromium fix.
+- Both architectures use verified Chrome for Testing archive layouts and hashes.
 
 ### Essential Design Decisions
 
-- Keep #6046 independent of routine refresh #6017. Do not install the newest
-  MCP browser merely because its major version exceeds the stable fixed floor:
-  its source lacks the fix. Revision 1260 is a candidate, not a verified bundle.
-- Retain verified downloads, offline runtime, credential and mount isolation.
-  No fabricated browser hashes, unverified fallback or egress exception was added.
-- Publication requires a completed bundle and passing pre-merge checks. No merge,
-  release, image publication or rollout was performed.
+- `playwright_bundle.ts` owns the accepted bundle. MCP dependencies are retained,
+  rather than substituted; its launcher passes the verified executable explicitly.
+- The outer verifier reads the trusted worker config for its exact browser import.
+  The MCP child retains `--no-config`; both retain `--no-lock`, permission denials,
+  secret blanking and disposable profiles. A narrow optional WSL-probe shim
+  preserves Deno's proc-file denial instead of granting additional permissions.
+- Minimum-age configuration/exclusions remain unchanged. The selected npm
+  releases already clear the configured window; no routine-update bypass exists.
 
 ### Undiscoverable Facts
 
 - Intent revalidation: unverified — reviewed main@684ce0443fd4 — since 2026-12-20T19:34:05Z (issue opened) — NOT verified: `browsers.json` is named without a directory and is not a file at the root of main, so it was not checked; `dependency-audit.yml` is named without a directory and is not a file at the root of main, so it was not checked.
-  Classification: **actionable**. Manual GitHub API history checks found no
-  subsequent main commits for the manifest, Containerfile, screenshot setup,
-  seed lock or actual `.github/workflows/{container-build,dependency-audit}.yml`.
-  Current main has no `INTENT.md` (contents API returned 404). `browsers.json`
-  is `package/browsers.json` inside each verified npm core tarball, not a
-  VibeCoder source file.
-- Official Chromium downloads redirect to a storage host refused with HTTP 403.
-  The ARM64 environment has no Docker, Podman or x86-64 QEMU on PATH.
-- MCP 0.0.88 still requires exactly `1.67.0-alpha-2026-12-17` for playwright
-  and core. Re-downloaded npm packages passed SHA-512 integrity verification;
-  their SHA-256 values, browser metadata and FFmpeg hashes match the
-  [provenance record](../../security/chromium-6046-provenance.md).
+  Classification: **actionable**. Manual GitHub API checks found no newer
+  default-branch commits for the actual manifest, installer, seed and workflow
+  paths. `INTENT.md` returns 404. `browsers.json` belongs to the npm package.
+- #6017 excludes browser remediation; AutoTrader #9282 remains open.
+- Official downloads return HTTP 403 locally. The authorised archive job below
+  verified both architectures without an egress exception or alternate mirror.
 
 ## Evidence
 
-- [Published CVE record](https://github.com/CVEProject/cvelistV5/blob/main/cves/2026/155xxx/CVE-2026-155242.json)
-  identifies Chromium bug 589815779 and fixed stable version 159.0.8154.112.
-  GitHub compare reconfirmed the original fix
-  `03192c103d0a56634aa499ab0e0170aa6b82ed28` is an ancestor of
-  `161.0.8219.4` (revision 1260), but not `160.0.8195.19` (revision 1259).
-  The source checks and verified package/FFmpeg hashes are in the provenance record.
-- `worker/deno/tests/container_image_hash_test.ts::resolveContainerImageReference - browser seed changes invalidate cached images`
-  failed against base production files because the image reference stayed equal.
-  `worker/deno/tests/audit_config_test.ts::dependency audit validators reject stale browser caches`
-  failed against base production files because validation returned no refusal.
-  Both passed with this branch's production files. The base runs used an archive
-  of `origin/main` with only these test files overlaid.
-- The cache trigger is closed: all three seed files enter the real image hash,
-  and the two scheduled cache identities include both locks and architecture.
-  **The original vulnerable-rendering trigger remains open.** No CVE exploit
-  reproduction or successful browser remediation is claimed.
-- Fleet indexed-source review and owning workflow paths are recorded in
-  `docs/security/chromium-6046-provenance.md`; AutoTrader's applicable remediation
-  is [GRQ-AutoTrader #9282](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/9282),
-  verified open. The two other repositories lack linked remediation.
-- Provenance checked: #6046 — Critical CVE-2026-155242: upgrade baked Chromium,
+- [Archive verification job](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50855992609/job/156964966679)
+  verified npm SHA-512, ZIP integrity, executable layouts and six archive hashes.
+  [Provenance](../../security/chromium-6046-provenance.md) records those hashes and
+  Chromium fix ancestry. That run predates the patched native probes.
+- `worker/deno/tests/setup_screenshot_test.ts::CVE-2026-155242 selects the verified patched installer and compatible MCP`
+  failed against the unchanged base production function (old MCP/installer pins)
+  and passed after remediation. No exploit reproduction is claimed.
+- Static trigger closure: build-time hashes and metadata checks select the
+  verified browser, and the MCP launcher refuses other reported versions before
+  navigation. It forces one executable argument, preventing a stale PATH/cache
+  or unverified explicit path from silently selecting the old browser.
+- Scoped MCP CLI startup reported `Version 0.0.88`. The live synthetic probe
+  rejected this worker's old baked binary with `Unexpected browser 149.0.7827.0`
+  before navigation. Patched-image execution remains pending.
+- Provenance: #6046 — Critical CVE-2026-155242: upgrade baked Chromium,
   Playwright MCP and matching CI browser tests; #6017 — Refresh every VibeCoder
   container tool and provider to the current eligible upstream release;
   GRQ-AutoTrader #9282 — Critical CVE-2026-155242: upgrade GitHub Actions PWA
   Playwright/Chromium to verified patched browser.
-- Backend/cache changes; no visual surface changed. No patched browser screenshot
-  or live MCP run is claimed.
 
 ```mermaid
 flowchart LR
-    S[Offline browser seed files] --> H[Image reference hash]
-    W[Worker lock] --> C[Scheduled audit cache key]
-    L[Seed lock] --> C
-    A[Runner architecture] --> C
-    C --> V[Workflow validation]
+    A[Official archives and npm integrity] --> B[Manifest and image checks]
+    B --> C[Stable browser revision 1260]
+    S[Seed locks and architecture] --> H[Image and audit cache identities]
+    C --> V[Runtime version verifier]
+    V --> M[MCP exact driver with explicit executable]
+    C --> N[Native offline browser and MCP probes]
 ```
 
 ## Acceptance Criteria
 
 - **missing** — Real browser and MCP smoke tests on AMD64 and ARM64 using synthetic inputs, screenshot, navigation and default headless-shell path; report actual Chromium version, selected artifact/revision and advisory patch evidence. Confirm no old/vulnerable executable can be selected via PATH, stale layer or cache. Deterministic mismatch/unsafe-floor regression tests for manifest/installer/lock/CI, with clean CI and existing containment tests.
-  reason: Cache invalidation and regressions are implemented, but the browser
-  upgrade, compatibility, unsafe-floor/installer checks and actual patched binary
-  execution remain undone. Official archive retrieval returned HTTP 403; browser
-  hashes and layouts remain unverified. The existing vulnerable pins are unchanged.
+  reason: Native candidate image jobs and full quality gate have not yet been observed.
 - **missing** — Publish rebuilt images through the standard release pipeline once green. Record image digests and release status; separate later operational fleet rollout verification from code-only acceptance so it does not hold delivery.
-  reason: Bundle implementation and green pre-merge checks are absent. No image
-  was built or published and no digest exists for this change. After an approved
-  complete fix, the existing `release-tag.yml` records the main release and tool
-  manifest, while the container launcher builds its content-derived image;
-  publication evidence and later rollout evidence remain separate.
+  reason: external: the standard release pipeline follows approved merge; this
+  agent does not merge its own PR. No candidate publication digest exists yet.
 - **missing** — Review all other fleet CI browser uses and link applicable repo-specific remediation (not merely a checklist). Coordinate with AutoTrader's PWA browser fix. Do not delay the security release behind the routine tool refresh.
-  reason: The indexed-source review identifies AutoTrader and two further owning
-  repositories in the provenance record. Only AutoTrader has a remediation link;
-  the review is not a complete fleet runtime inventory. No cross-repository
-  writes were made to undeclared repositories.
+  reason: external: AutoTrader #9282 is linked; indexed-source review also found
+  GRQ-validation and GRQ-FX-validation workflows without applicable open browser
+  issues. Their owning repositories are not declared dependencies of this repo;
+  this branch cannot change their workflows. The provenance names the exact paths.
 
 ## Test Plan
 
-- Final targeted command from `worker/deno`:
-  `deno task test:unit tests/audit_config_test.ts tests/container_image_hash_test.ts tests/workflow_hardening_test.ts tests/container_manifest_test.ts tests/setup_screenshot_test.ts tests/container_containment_test.ts tests/agent_mcp_config_test.ts tests/agent_containment_limits_3701_test.ts tests/container_image_selection_test.ts`
-  — **341 passed, 0 failed, 1 ignored**. The existing live container test
-  `container containment - the launcher-produced container is contained` was
-  ignored because no supported container runtime is available; deterministic
-  containment and MCP configuration checks passed.
-- Added cache tests in `worker/deno/tests/audit_config_test.ts` cover valid keys,
-  missing architecture/seed/namespace, absent or duplicate cache steps, partial
-  restores, folded YAML keys and comments. Both scheduled jobs are exercised.
-  Validator corpus: `.github/workflows/dependency-audit.yml` at base produced
-  the two expected stale-key findings; head produced none. False positives: 0;
-  false negatives: 0. Archives are outside this YAML validator's scope.
-- `worker/deno/tests/container_image_hash_test.ts` tests each seed file through
-  `resolveContainerImageReference`. Existing behaviour assertions were retained.
-  `worker/deno/tests/workflow_hardening_test.ts` changes the audit workflow's
-  expected cache identity; exact-key, action-pin, path and no-restore protection
-  remains. Audit fixtures now include the required cache so earlier checks still
-  reach their named conditions. No existing assertion was removed.
-- Targeted `deno fmt --check`, `deno lint`, `deno check --frozen` and
-  `git diff --check` passed for the changed TypeScript files. No dependency or
-  installer behaviour was changed by the cache-validation commit.
-
-<!-- vibe-quality-gate-skipped required="1080s" remaining="1030s" -->
-
-**Full quality gate skipped — not enough run budget.** The full gate is skipped: it needs 1080s (gate assumed 15m plus 180s to fix, commit and push) and only 1030s of run budget remain. The targeted checks (formatter, linter, type check and the tests covering the change) were run instead; the worker runs the full gate again before the PR is raised.
+- Targeted checks: **384 passed, 0 failed, 1 ignored** across
+  `worker/deno/tests/browser_security_6046_test.ts`,
+  `worker/deno/tests/setup_screenshot_test.ts`,
+  `worker/deno/tests/container_manifest_test.ts`,
+  `worker/deno/tests/agent_mcp_config_test.ts`,
+  `worker/deno/tests/container_image_hash_test.ts`,
+  `worker/deno/tests/container_arm64_build_6016_test.ts`,
+  `worker/deno/tests/container_build_probe_paths_test.ts`,
+  `worker/deno/tests/container_containment_test.ts`,
+  `worker/deno/tests/audit_config_test.ts`,
+  `worker/deno/tests/workflow_hardening_test.ts` and
+  `worker/deno/tests/agent_containment_limits_3701_test.ts`.
+  The ignored live container test requires an unavailable local container engine;
+  deterministic containment checks passed.
+- New tests cover unsafe/future versions, revision mismatch, every browser
+  checksum ARG, runtime executable overrides, optional WSL denial, offline
+  network enforcement, and both jobs' missing/disabled/masked/wrapped probes.
+  Existing browser fixtures now carry the approved version and metadata so their
+  checksum/path refusals still reach their original checks. No assertions removed.
+- Worker import map, stable installer/core, manifest/ARGs and seed/driver locks
+  are checked together. Existing cache regressions remain in place.
+- Type checks, targeted lint/format, shellcheck, actionlint, `git diff --check`
+  and regenerated supply-chain inventory passed. Full quality remains pending.
 
 ## Merge verification
 
-No PR was created. Security-fix closure evidence is incomplete because the
-original browser trigger remains open. CI, full quality, two-architecture
-browser/MCP execution, container build, publication digests and rollout are
-unverified. No independent reviewer was dispatched; this executor was explicitly
-instructed not to delegate.
+Native patched-image probes, full quality, release publication/digests and later
+operational rollout are not yet verified. No independent review marker is
+claimed: this executor was explicitly instructed not to delegate.
 
-Not checked or completed: browser remediation and release acceptance above.
-The CVE exposure remains unremediated by this branch.
+Not checked: publication, operational rollout and the native/quality results above.

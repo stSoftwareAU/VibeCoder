@@ -30,7 +30,7 @@ export function verifiedMcpArgs(
 
 if (import.meta.main) {
   try {
-    const { chromium } = await import("npm:playwright-core@1.66.1");
+    const { chromium } = await import("@vibe/patched-browser");
     const executable = Deno.env.get("CHROMIUM_PATH") ||
       chromium.executablePath();
     const probe = await new Deno.Command(executable, {

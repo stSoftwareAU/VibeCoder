@@ -5,7 +5,7 @@ image="${1:?built image required}"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 docker run --rm --network none \
   --volume "${repo}:/workspace:ro" --workdir /workspace \
-  --env DENO_DIR=/tmp/browser-deno-cache --env HOME=/tmp/browser-home \
+  --env DEBUG=pw:browser --env DENO_DIR=/tmp/browser-deno-cache --env HOME=/tmp/browser-home \
   --entrypoint bash "${image}" -c '
     set -euo pipefail
     mkdir -p "$DENO_DIR" "$HOME"

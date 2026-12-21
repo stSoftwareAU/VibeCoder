@@ -13,7 +13,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | actions/checkout | v7.0.1 | 3d3c42e5aac5ba805825da76410c181273ba90b1 | .github/workflows/advisory-qualification.yml, .github/workflows/aws-emulator.yml, .github/workflows/cargo-audit.yml, .github/workflows/cargo-upgrade.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/dependency-review.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/quality.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/semgrep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
 | actions/dependency-review-action | v5.0.1 | bbc44d14a204704ccc493733616cd1e93a0321ec | .github/workflows/dependency-review.yml | pinned to commit SHA |
 | actions/setup-node | v7.2.0 | 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce | .github/workflows/markdown-lint.yml | pinned to commit SHA |
-| actions/upload-artifact | v7.0.2 | cf430e030ddbb5b0abf93d22962f4752f3646cd9 | .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
+| actions/upload-artifact | v7.0.2 | cf430e030ddbb5b0abf93d22962f4752f3646cd9 | .github/workflows/dependency-audit.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml | pinned to commit SHA |
 | aquasecurity/trivy-action | v0.36.0 | ed142fd0673e97e23eac54620cfb913e5ce36c25 | .github/workflows/dependency-audit.yml | pinned to commit SHA |
 | denoland/setup-deno | v2.0.5 | 22d081ff2d3a40755e97629de92e3bcbfa7cf2ed | .github/workflows/advisory-qualification.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |
 | dtolnay/rust-toolchain | v1 | d915a31d3cb64096b97269d1c7dd6373c82e7d31 | .github/workflows/cargo-audit.yml, .github/workflows/cargo-upgrade.yml | pinned to commit SHA |
@@ -40,7 +40,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | gh | tool | 2.108.0 | amd64: 09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e<br>arm64: 46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02 | exact version + SHA-256 verified |
 | jq | tool | 1.8.2 | amd64: b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f<br>arm64: 8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309 | exact version + SHA-256 verified |
 | pip | tool | 26.3.1 | noarch: 5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb | exact version + SHA-256 verified |
-| playwright-core | tool | 1.61.0-alpha-1778188671000 | chromium_amd64: 4f5dfbb09cc103573be201e870573fe53f36b1de076ac649049c421bb5b31e69<br>chromium_arm64: 549844a1f15687f91486645079ec0e495a880687e6813e2d42ef4d044782d589<br>ffmpeg_amd64: ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc<br>ffmpeg_arm64: 2628c03f05318ff812c8c9baaf207dea2ddf53e818c0dc936714b0fbe3afb009<br>headless_shell_amd64: 1f56c33a82881212d708748b9975292d40ab403b7caee16451e32eabec94c0cb<br>headless_shell_arm64: 4cd3d333c78771a29ae56506f26c54a225d4e3d8fc716165c012e8922e10bb61<br>noarch: d714ab4fb6571698e01ebac8a14c7c448b5fa072eaf99398fa24cf34ce54c516 | exact version + SHA-256 verified |
+| playwright-core | tool | 1.66.1 | chromium_amd64: bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859<br>chromium_arm64: bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174<br>ffmpeg_amd64: ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679<br>ffmpeg_arm64: 457360e803a7d8d5f8f7f5ecf562b2d338f6b4f7f86339d0c31938a451e8878b<br>headless_shell_amd64: 5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430<br>headless_shell_arm64: 92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9<br>noarch: 278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743 | exact version + SHA-256 verified |
 | actionlint | toolchain | 1.7.12 | amd64: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8<br>arm64: 325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 | exact version + SHA-256 verified |
 | aws-cli | toolchain | 2.40.3 | amd64: 4770c06c4ecfc8ba94b60d89e6c7018ab7ea2cf5341b1ef05f6f93c5d6e8b705<br>arm64: 4c5f080c6c294eb0da77734c4520f5b5089cf45a4ee757ca34ddf7f9e512e66a | exact version + SHA-256 verified |
 | aws-emulator | toolchain | 1.0.385 | amd64: 5344b39e76089633f3cc2d8795e5554ff0a89f4c26bc316fa748b3909423d3f5<br>arm64: 830ba77060ce10f8337fbac78f4e724ea835ffb36fb48bd5c2d2724f316cfbee | exact version + SHA-256 verified |
@@ -73,6 +73,7 @@ Top-level imports of `worker/deno/deno.json` resolved through `worker/deno/deno.
 | @std/assert | jsr:@std/assert@^1.0.18 | 1.0.18 | 270245e9c2c13b446286de475131dc688ca9abcd94fc5db41d43a219b34d1c78 | locked (exact version + integrity) |
 | @std/crypto | jsr:@std/crypto@^1.1.0 | 1.1.0 | b8d6d0a6377a32b213af2661ed7bf1062d94feac0c57def5526a8e74a95c3ec8 | locked (exact version + integrity) |
 | @std/yaml/parse | jsr:@std/yaml@^1.0.12/parse | 1.0.12 | 7deabca4545bcedd07c5f69ea53acea71b8b4c67562f224e17b90d75944cb20c | locked (exact version + integrity) |
+| @vibe/patched-browser | npm:playwright-core@1.66.1 | 1.66.1 | sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg== | locked (exact version + integrity) |
 | commonmark | npm:commonmark@0.31.2 | 0.31.2 | sha512-2fRLTyb9r/2835k5cwcAwOj0DEc44FARnMp5veGsJ+mEAZdi52sNopLu07ZyElQUz058H43whzlERDIaaSw4rg== | locked (exact version + integrity) |
 | json5 | npm:json5@2.2.3 | 2.2.3 | sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg== | locked (exact version + integrity) |
 
@@ -82,13 +83,15 @@ Top-level imports of `container/deno-seed/deno.json` resolved through `container
 
 | Import | Specifier | Locked version | Integrity | Verdict |
 | --- | --- | --- | --- | --- |
-| @playwright/mcp | npm:@playwright/mcp@0.0.75 | 0.0.75 | sha512-oBjzVXfEGZ9Ev45tKKQULNDVdF83B82lg0uPejEK3xsp/zWmdNdNVnPi032fmd/o20ZZXs+LX7cr77qRNbV4VA== | locked (exact version + integrity) |
+| @playwright/mcp | npm:@playwright/mcp@0.0.88 | 0.0.88 | sha512-NvUihuqaANa3zfMz3wS5NmbqfgH+ZPEYOkdydz6fIeQaKXgzIZrxEE9tSjUl3JPeuLVwbo0s5LLPWPEDGjz3qQ== | locked (exact version + integrity) |
 | @std/assert | jsr:@std/assert@1.0.18 | 1.0.18 | 270245e9c2c13b446286de475131dc688ca9abcd94fc5db41d43a219b34d1c78 | locked (exact version + integrity) |
 | @std/crypto | jsr:@std/crypto@1.1.0 | 1.1.0 | b8d6d0a6377a32b213af2661ed7bf1062d94feac0c57def5526a8e74a95c3ec8 | locked (exact version + integrity) |
 | @std/internal | jsr:@std/internal@1.0.12 | 1.0.12 | 972a634fd5bc34b242024402972cd5143eac68d8dffaca5eaa4dba30ce17b027 | locked (exact version + integrity) |
 | @std/yaml/parse | jsr:@std/yaml@1.0.12/parse | 1.0.12 | 7deabca4545bcedd07c5f69ea53acea71b8b4c67562f224e17b90d75944cb20c | locked (exact version + integrity) |
 | commonmark | npm:commonmark@0.31.2 | 0.31.2 | sha512-2fRLTyb9r/2835k5cwcAwOj0DEc44FARnMp5veGsJ+mEAZdi52sNopLu07ZyElQUz058H43whzlERDIaaSw4rg== | locked (exact version + integrity) |
 | json5 | npm:json5@2.2.3 | 2.2.3 | sha512-XmOWe7eyHYH14cLdVPoyg+GOH3rYX++KpzrylJwSW98t3Nk+U8XOl8FWKOgwtzdb8lXGf6zYwDUzeHMWfxasyg== | locked (exact version + integrity) |
+| playwright | npm:playwright@1.66.1 | 1.66.1 | sha512-dc9JMi1mUPTn0lNKkxLZQBFbFV3pU2xJjjCKx6mNi20ipII36WjWGsf+Yh/J7HrL5dxl4QtR3G892K/FLabMPw== | locked (exact version + integrity) |
+| playwright-core | npm:playwright-core@1.66.1 | 1.66.1 | sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg== | locked (exact version + integrity) |
 
 ## Toolchain versions
 

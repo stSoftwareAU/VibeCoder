@@ -733,9 +733,15 @@ export function generateMcpConfig(config: ScreenshotConfig): string {
   const playwright: Record<string, unknown> = {
     command: "deno",
     args: [
+      // Only the verifier reads the trusted worker config for its pinned import.
+      // The MCP child still uses --no-config and neither process writes a lock.
       ...args.slice(
         0,
         args.indexOf(`npm:@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`),
+      ).map((arg) =>
+        arg === "--no-config"
+          ? `--config=${new URL("../deno.json", import.meta.url).href}`
+          : arg
       ),
       new URL("./playwright_mcp_launcher.ts", import.meta.url).href,
       ...args,

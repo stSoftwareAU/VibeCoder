@@ -7,6 +7,7 @@ import {
   findBrowserInstallViolations,
   parseContainerManifest,
 } from "../lib/container_manifest.ts";
+import { assertBrowserSmokeNetwork } from "../../../.github/scripts/browser-security-smoke.ts";
 import { browserProbeExists } from "../setup/playwright_fs_compat.ts";
 import { verifiedMcpArgs } from "../setup/playwright_mcp_launcher.ts";
 
@@ -143,8 +144,38 @@ Deno.test("optional WSL probe keeps Deno denial without hiding other failures", 
   const marker = "/proc/sys/fs/binfmt_misc/WSLInterop";
   assertEquals(browserProbeExists(marker, () => true), true);
   assertEquals(browserProbeExists(marker, () => false), false);
-  const denied = () => { throw new Deno.errors.NotCapable("special proc read denied"); };
+  const denied = () => {
+    throw new Deno.errors.NotCapable("special proc read denied");
+  };
   assertEquals(browserProbeExists(marker, denied), false);
-  assertThrows(() => browserProbeExists("/protected/file", denied), Deno.errors.NotCapable, "special proc read denied");
-  assertThrows(() => browserProbeExists(marker, () => { throw new Error("disk failure"); }), Error, "disk failure");
+  assertThrows(
+    () => browserProbeExists("/protected/file", denied),
+    Deno.errors.NotCapable,
+    "special proc read denied",
+  );
+  assertThrows(
+    () =>
+      browserProbeExists(marker, () => {
+        throw new Error("disk failure");
+      }),
+    Error,
+    "disk failure",
+  );
+});
+
+Deno.test("browser smoke rejects network-enabled containers with a loopback control", () => {
+  assertBrowserSmokeNetwork([{ address: "127.0.0.1" }, { address: "::1" }]);
+  assertThrows(
+    () =>
+      assertBrowserSmokeNetwork([{ address: "127.0.0.1" }, {
+        address: "172.17.0.2",
+      }]),
+    Error,
+    "loopback-only networking",
+  );
+  assertThrows(
+    () => assertBrowserSmokeNetwork([]),
+    Error,
+    "loopback-only networking",
+  );
 });
