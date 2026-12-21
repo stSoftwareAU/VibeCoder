@@ -232,8 +232,9 @@ both managed Docker sockets. No local build was possible.
 
 [Container CI run 50737723570](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50737723570)
 uses checkpoint `047068871068c4b1993bc2c1430dc81eff9adb86`, with the current
-selected runtime versions/checksums and refreshed Ruby base. Both native
-provider jobs and the default ARM64 job passed; default AMD64 is still running.
+selected runtime versions/checksums and refreshed Ruby base. All five jobs
+passed: change detection, default AMD64, default ARM64 and both native
+provider builds.
 Manifest notes and fixture assertions were corrected subsequently, so this is
 checkpoint build evidence, not final-head release qualification. The uploaded
 provider reports were retrieved. The GitHub results-receiver log host returned

@@ -1976,7 +1976,7 @@
       "run": 50737723570,
       "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50737723570",
       "revision": "047068871068c4b1993bc2c1430dc81eff9adb86",
-      "status": "Both native provider-variants jobs passed; default AMD64 job still running.",
+      "status": "completed successfully: changes, default AMD64, default ARM64, provider-variants AMD64 and ARM64",
       "providerImages": {
         "amd64": {
           "configId": "sha256:c2f822b5b4c211fd061151cdd2f7006b163eebe921718557e3723674bd24c7b7",
