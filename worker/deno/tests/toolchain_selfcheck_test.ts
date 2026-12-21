@@ -316,7 +316,7 @@ const REAL_IMAGE_OUTPUT: Record<
   cspell: { command: "10.7.0\n" },
   // Captured from the image's own binary (Issue #2097): `graft --version`
   // prints the bare version, so the manifest entry needs no versionArgs.
-  graft: { command: "0.25.0\n" },
+  graft: { command: "0.31.0\n" },
   rust: { command: "cargo 1.99.1 (5f94df478 2026-08-27)\n" },
   semgrep: { command: "1.182.1\n" },
   pyyaml: { module: "6.0.5\n" },

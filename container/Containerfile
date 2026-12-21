@@ -240,39 +240,27 @@ RUN set -eu; \
     markdownlint-cli2 --version; \
     cspell --version
 
-# Graft is a worker RUNTIME tool, not a repo gate tool: it builds the
-# tree-sitter code graph the repo-context injection reads. Same shape as
-# markdownlint-cli2 above, plus the image's only compile — the seven native
-# modules with no usable linux prebuild are rebuilt by name, from source on
-# both architectures, against the headers the Node layer left in /usr/local,
-# and then loaded before the version is probed, because a rebuild npm blocked
-# still reports success. Why each of those is load-bearing is in
-# docs/CONTAINER-IMAGE.md, "Graft — the one layer that compiles"; the
-# invariants are enforced by findGraftRebuildViolations (Issue #2097).
-ARG GRAFT_VERSION="0.25.0"
-ARG GRAFT_SHA256_NOARCH="685f2af74ab4ded3b2af01d92f25877648e78cf00c4db99baa5c0e732f8ef35e"
-
-# No telemetry round trip from an unattended container, the same reasoning as
-# POWERSHELL_TELEMETRY_OPTOUT above: as an image-wide setting this covers the
-# start-up self-check's own `graft --version` on every fleet host too, not
-# just the build's probe below.
+# Graft's WASM parsers need no native rebuild; prove graph retrieval, not just --version.
+ARG GRAFT_VERSION="0.31.0"
+ARG GRAFT_SHA256_NOARCH="f9651ca9fd2c60eb83c6b8077e057107fe27aa97d92ee79bc9baf5930e93e02e"
 ENV DO_NOT_TRACK="1"
 
 RUN set -eu; \
     tarball="/tmp/graft.tgz"; \
-    native="tree-sitter tree-sitter-go tree-sitter-java tree-sitter-javascript tree-sitter-typescript tree-sitter-python tree-sitter-kotlin"; \
     curl -fsSL ${CURL_RETRY} -o "${tarball}" "https://registry.npmjs.org/@nanonets/graft/-/graft-${GRAFT_VERSION}.tgz"; \
     echo "${GRAFT_SHA256_NOARCH}  ${tarball}" | sha256sum -c -; \
     npm install -g --ignore-scripts "${tarball}"; \
-    CXXFLAGS="-std=c++20" npm_config_nodedir=/usr/local \
-      npm_config_build_from_source=true \
-      npm rebuild -g --allow-scripts="$(printf '%s' "${native}" | tr ' ' ',')" ${native}; \
     rm -rf /tmp/npmc "${tarball}"; \
-    NODE_PATH="$(npm root -g)/@nanonets/graft/node_modules" \
-      node -e 'for (const m of process.argv.slice(1)) require(m); console.log("graft native modules ok: " + process.argv.slice(1).join(" "))' ${native}; \
     reported="$(DO_NOT_TRACK=1 graft --version)"; \
     test "${reported}" = "${GRAFT_VERSION}" || \
-      { echo "graft reports ${reported}, expected ${GRAFT_VERSION}" >&2; exit 1; }
+      { echo "graft reports ${reported}, expected ${GRAFT_VERSION}" >&2; exit 1; }; \
+    probe="$(mktemp -d)"; \
+    git init -q "${probe}"; \
+    printf '%s\n' 'export function greeting(name: string) { return name; }' > "${probe}/greeting.ts"; \
+    (cd "${probe}"; graft --dir "${probe}/.git/graft" build --no-gitignore --no-ignore; \
+      graft --dir "${probe}/.git/graft" ask --source greeting > "${probe}/bundle.txt"); \
+    grep -qF 'export function greeting' "${probe}/bundle.txt"; \
+    rm -rf "${probe}"
 
 # The Rust toolchain the fleet's crates build and test with — its own layer,
 # rebuilt on a Rust bump without disturbing the smaller toolchains above.
