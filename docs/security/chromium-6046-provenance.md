@@ -53,6 +53,7 @@ core, `browsers.json`. SHA-256 values calculated from those downloaded bytes:
 | Artefact | SHA-256 |
 | --- | --- |
 | `@playwright/mcp@0.0.88` | `65a5a2034dadf3f21950a132027e93d8b88f18237caee0f34eee3d347b09c4a7` |
+| `playwright@1.66.1` | `572dae9215ae554dcb8356ca57ca636766ca7968bf0acee666156c06dc2af1c2` |
 | `playwright@1.67.0-alpha-2026-12-17` | `63f4d0babb0b7669fb53ff5155dab1557f8ca33bee17bb0478d4771d0bfd8931` |
 | `playwright-core@1.67.0-alpha-2026-12-17` | `4cd0cba24275f0d7fbda71e441642005e8f7f0fc937f09ed7bf3d53c5ed899f1` |
 | `playwright-core@1.66.1` | `278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743` |
@@ -170,9 +171,9 @@ review, not a runtime inventory or proof of coverage outside GitHub's index.
 | --- | --- |
 | [AutoTrader quality](https://github.com/stSoftwareAU/GRQ-AutoTrader/blob/Develop/.github/workflows/quality.yml) | PWA job installs headless shell using Playwright `1.60.0`; cache names that version. Existing remediation is [AutoTrader #9282](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/9282), verified open |
 | [AutoTrader cache warm](https://github.com/stSoftwareAU/GRQ-AutoTrader/blob/Develop/.github/workflows/cache-warm.yml) | Chromium search hit is cleanup of `/usr/local/share/chromium`, not a Playwright install |
-| [GRQ-validation a11y](https://github.com/stSoftwareAU/GRQ-validation/blob/main/.github/workflows/a11y.yml) | Selects runner Chrome/Chromium from PATH for pa11y without an effective version floor; no open issue matching this CVE was returned |
-| [GRQ-FX-validation accessibility](https://github.com/stSoftwareAU/GRQ-FX-validation/blob/Develop/.github/workflows/accessibility.yml) | Installs `pa11y-ci@3.1.0`; browser is transitive and no effective version is asserted; no open issue matching this CVE was returned |
-| [NEAT-AI-Explore a11y](https://github.com/stSoftwareAU/NEAT-AI-Explore/blob/Develop/.github/workflows/a11y.yml) | Installs system Chrome from Google's apt repository and selects `/usr/bin/google-chrome-stable`; no effective browser version is asserted; no applicable open browser issue was returned |
+| [GRQ-validation a11y](https://github.com/stSoftwareAU/GRQ-validation/blob/main/.github/workflows/a11y.yml) | Selects runner Chrome/Chromium from PATH for pa11y without an effective version floor; [remediation target](#grq-validation-remediation-target) |
+| [GRQ-FX-validation accessibility](https://github.com/stSoftwareAU/GRQ-FX-validation/blob/Develop/.github/workflows/accessibility.yml) | Installs `pa11y-ci@3.1.0`; browser is transitive and no effective version is asserted; [remediation target](#grq-fx-validation-remediation-target) |
+| [NEAT-AI-Explore a11y](https://github.com/stSoftwareAU/NEAT-AI-Explore/blob/Develop/.github/workflows/a11y.yml) | Installs system Chrome from Google's apt repository and selects `/usr/bin/google-chrome-stable`; no effective browser version is asserted; [remediation target](#neat-ai-explore-remediation-target) |
 
 The three accessibility workflows need the repository-specific remediations
 below. Their current binary versions were not measured; a missing version guard
