@@ -128,7 +128,10 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/deno
-          key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}
+          # The browser MCP graph lives in the seed lock, independently of
+          # the worker lock. Include both graphs and the architecture in
+          # the new cache identity (Issue #6046).
+          key: deno-browser-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/deno/deno.lock', 'container/deno-seed/deno.lock') }}
           # Exact key only, no restore-keys (Issue #4404, GHA-SUPPLY-010).
 
       - name: Run deno audit
