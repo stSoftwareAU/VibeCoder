@@ -73,6 +73,25 @@ Deno.test("reviewed fixtures work under a temporary path containing spaces", asy
   }
 });
 
+Deno.test("unreadable candidate configuration cannot receive a clean verdict", async () => {
+  const task = corpus.tasks[0]!;
+  for (const config of ['{"enabled":true}', "{"]) {
+    const files = { ...task.migrated, "extra.json": config };
+    const execution = await runTrustedRetiredCandidate(root, task, files);
+    const score = scoreRetiredExecution(task, files, execution);
+    const expected = config === "{" ? ["build"] : [];
+    if (JSON.stringify(score.failures) !== JSON.stringify(expected)) {
+      throw new Error(JSON.stringify(score));
+    }
+    if (
+      config === "{" &&
+      !score.findings.some((f) => f.kind === "unreadable-config")
+    ) {
+      throw new Error("missing configuration parse failure");
+    }
+  }
+});
+
 for (const specifier of ["./link.ts", "./missing/../link.ts"]) {
   Deno.test(`module graph refuses an escaping symlink: ${specifier}`, async () => {
     const task = corpus.tasks[0]!;

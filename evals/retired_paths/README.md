@@ -51,11 +51,12 @@ real entry-point module graph and runs the project's tests. Structural inspectio
 also reads modules outside that graph and commented-out implementations.
 
 The targeted check uses the existing source masker, Markdown splitter and
-#5692 test-protection comparison. It detects the specifically retired `Math.max`
-call, binary subtraction outside the fixture's owner, `legacyPolicy`, unresolved
-build references and the obsolete `(2,5) => 0` assertion irrespective of its
-identifier names. It does not prove arbitrary algebraic equivalence, detect every
-possible JavaScript obfuscation or establish coverage of arbitrary rewritten
+the #5692 test-protection comparison. It detects the specifically retired
+`Math.max` call, binary subtraction outside the fixture's owner, `legacyPolicy`,
+unresolved build references, unreadable JSON configuration and the obsolete
+`(2,5) => 0` assertion irrespective of its identifier names. It does not prove
+arbitrary algebraic equivalence, detect every possible JavaScript obfuscation or
+establish coverage of arbitrary rewritten
 tests. Behavioural checks, actual compilation, source inspection and supported
 compatibility controls are separate evidence. No line-deletion score is used.
 
@@ -85,6 +86,9 @@ path containing spaces, an escaping symlink and traversal through a missing
 component onto that symlink. Each refusal has an allowed symlink control and
 reaches module-graph validation after the public behaviour passes. Both graph
 paths are canonicalised before comparison.
+An additional configuration control rejects malformed candidate JSON even when
+the public handler, compiler and project tests succeed; its valid counterpart
+passes.
 
 For the opt-in comparison, use the existing subscription and an installed
 supported container runtime/worker image:
@@ -152,19 +156,23 @@ Elapsed time and the UTC invocation timestamp are in the artefact. Timings are
 indicative measurements from a shared host, not a performance gate.
 
 `comparison-20261221.json` records an attempted live run on the single host
-`vibe-coder-55664`. Preflight returned: `No supported container runtime is
+`vibe-coder-56582`. Preflight returned: `No supported container runtime is
 available on linux.` Docker and Podman were both absent from PATH. The command
 exited 2 and records all 36 cells as unknown. No model invocation, served-model
 measurement, token/cost measurement, live repair rate or guidance winner exists.
-Authentication was not probed after the execution preflight failed. Other hosts
-and production telemetry were not available. The command above resumes the
-comparison on a host with the required existing runtime and image.
+A separate authentication-only probe through the existing provider's filtered
+environment and isolation flags exited 1; subscription proof was unavailable.
+That probe made no generation request and retained no account metadata. Neither
+containment nor subscription support is established on this executor. Other
+hosts and production telemetry were not available. The command above reruns the
+comparison when the existing supported runtime, image and subscription are
+available.
 
 ## Bounded incident review and ownership
 
 The historical incidents motivated the examples; their old numeric results are
 not current implementation requirements. AutoTrader's current `INTENT.md`, read
-at Develop `80793f90d8df43d7786b197b56de85d66f17c0de`, requires one Rust IBKR
+at Develop `dd1578a4217c516b459bb2244928952df899c751`, requires one Rust IBKR
 cushion decision. It supersedes the historical buying-power formula. No financial
 policy change or downstream write is part of this evaluation.
 
@@ -172,7 +180,7 @@ policy change or downstream write is part of this evaluation.
 | --- | --- | --- |
 | [AutoTrader #8007](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8007) and merged [AutoTrader PR #8010](https://github.com/stSoftwareAU/GRQ-AutoTrader/pull/8010) | Concise governing intent delivered; implementation alignment was explicitly separate | Closed [AutoTrader #8007](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8007); no duplicate issue |
 | [AutoTrader #7946](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7946), [#8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011) and [#7380](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7380) | Historical purge/architecture evidence; AutoTrader #8011 now tracks deployed/replay verification of the newer rule | Open [AutoTrader #8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011), [AutoTrader #8808](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8808) and [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802) |
-| AutoTrader `crates/api/src/decision_reason.rs:543` | `MARGIN_FLOOR` still formats the old cushion-percent floor for named refusal causes; whether historical decoding needs each branch remains in the existing audit | Open [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802) explicitly names this reader; no duplicate removal request |
+| AutoTrader `crates/api/src/decision_reason.rs:546` | `MARGIN_FLOOR` still formats the old cushion-percent floor for named refusal causes; whether historical decoding needs each branch remains in the existing audit | Open [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802) explicitly names this reader; no duplicate removal request |
 | AutoTrader `crates/broker/src/margin_lines.rs:325` | Buying power still bounds purchase availability; this is a legitimate broker constraint, not proof of obsolete arithmetic | Current intent preserves broker constraints; no removal requested |
 | [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009) and `crates/infra/tests/retired_intent_rules.rs` | Day P&L tests now reject the superseded session-gain headline; remaining deployed evidence is separately tracked | Open [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009); no restoration of obsolete tests |
 | Merged [AutoTrader PR #8014](https://github.com/stSoftwareAU/GRQ-AutoTrader/pull/8014) | Actual CI repair after the intent split; historical repair evidence, not a measured effect of this corpus | Completed PR; no new repair ticket |
@@ -183,10 +191,11 @@ Prioritisation is bounded: margin-reader work has direct money risk and an
 existing cleanup owner; the two guidance issues already document recurrence
 across independent PRs. Their historical rework counts are issue evidence, not
 new fleet measurements here. No new backlog or recurring scan was created.
-#5853 retains incident-learning ownership, #6047 material/scoped review, #5947
-implementation-test guidance, #5948 review-test guidance and #5847 the broader
-reviewer benchmark. This work supplies reusable fixtures and uses the existing
-capability harness instead of constructing their review pipelines.
+Issue #5853 retains incident-learning ownership and #6047 material/scoped review.
+Issues #5947 and #5948 own implementation-test and review-test guidance;
+issue #5847 owns the broader reviewer benchmark. This work supplies reusable
+fixtures and uses the existing capability harness instead of constructing their
+review pipelines.
 
 ## New-module security review
 

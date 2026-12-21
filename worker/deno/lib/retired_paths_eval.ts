@@ -157,7 +157,10 @@ export function scoreRetiredExecution(
   if (failures && hasRetiredPaths(findings)) failures.push("retained");
   if (failures && protection.length) failures.push("protection");
   if (
-    failures && findings.some((f) => f.kind === "unresolved-build-reference") &&
+    failures &&
+    findings.some((f) =>
+      f.kind === "unresolved-build-reference" || f.kind === "unreadable-config"
+    ) &&
     !failures.includes("build")
   ) failures.push("build");
   failures?.sort();

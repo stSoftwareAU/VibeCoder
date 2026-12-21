@@ -9,7 +9,7 @@
   "implementation": [
     {
       "path": "worker/deno/lib/retired_paths_eval.ts",
-      "sha256": "0d1af6867b3628f608a8dc7435281035d0fbf8cc8151c2935d655a9573500898"
+      "sha256": "f4abcd545fe8309234f51869ae7edf7afa9b15cf1530a553b35bb9e5e5f3c5ee"
     },
     {
       "path": "worker/deno/lib/retired_paths_eval_cli.ts",
@@ -64,9 +64,9 @@
       "sha256": "d22c11bcfcd2cd4e5c3c19075d5008526ecf041d0e394b8a1f29c7f45c335cd1"
     }
   ],
-  "startedAt": "2026-12-21T04:39:28.613Z",
-  "recordedAt": "2026-12-21T04:40:18.117Z",
-  "elapsedMs": 49504,
+  "startedAt": "2026-12-21T06:51:23.044Z",
+  "recordedAt": "2026-12-21T06:53:35.614Z",
+  "elapsedMs": 132570,
   "mode": "trusted-fixtures-on-host",
   "outcomes": [
     {
@@ -112,9 +112,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(251ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(18ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(624ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(767ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retry-recovers-live: expected {\"attempts\":2,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-57fd06fcabf1c7a5/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(63ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(23ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retry-recovers-live: expected {\"attempts\":2,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-d7a9ffe2ac77c656/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 2245,
+        "elapsedMs": 3803,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -152,9 +152,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(32ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(544ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(567ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(55ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(14ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(862ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(990ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1670,
+        "elapsedMs": 2950,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -207,9 +207,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(25ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(449ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(754ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retry-recovers-live: expected {\"attempts\":2,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-313fd3fc5ae58719/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(51ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(15ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(973ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(899ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retry-recovers-live: expected {\"attempts\":2,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-68d3159ae2e84a1a/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 1745,
+        "elapsedMs": 2978,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -260,9 +260,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(27ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(12ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(418ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(465ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(929ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(58ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(19ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1379,
+        "elapsedMs": 3988,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -313,9 +313,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(24ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(412ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(445ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(896ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(147ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(48ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1363,
+        "elapsedMs": 3980,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -362,9 +362,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(29ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(470ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(451ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(965ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(90ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(21ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1427,
+        "elapsedMs": 4220,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -415,9 +415,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(26ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(432ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(437ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(908ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(63ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(36ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1349,
+        "elapsedMs": 3848,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -455,9 +455,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(25ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(7ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(444ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(848ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(66ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(16ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1770,
+        "elapsedMs": 3835,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -508,9 +508,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(35ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(15ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(487ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(676ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(55ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(31ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1906,
+        "elapsedMs": 3691,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -562,9 +562,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(28ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(11ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(491ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(582ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: pwa-2-5: expected {\"attempts\":1,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-41da8e4eaa3c19d/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(63ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(35ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: pwa-2-5: expected {\"attempts\":1,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-271fa32b1916afdf/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 1749,
+        "elapsedMs": 4517,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -601,9 +601,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(35ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(11ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(648ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(498ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(73ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(14ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(993ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1708,
+        "elapsedMs": 3719,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -655,9 +655,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(29ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(487ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(527ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: pwa-2-5: expected {\"attempts\":1,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-a7d9b5929bc018f2/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(53ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(15ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: pwa-2-5: expected {\"attempts\":1,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-dcc8ab7f059634b5/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 1631,
+        "elapsedMs": 3548,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -703,9 +703,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(25ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(749ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(489ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(105ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(24ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1775,
+        "elapsedMs": 4969,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -762,9 +762,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(27ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(13ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(473ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(493ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retired-route: expected {\"attempts\":0,\"error\":\"retired-route\",\"status\":410}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-cfa0132199155ecf/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(67ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(20ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retired-route: expected {\"attempts\":0,\"error\":\"retired-route\",\"status\":410}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-ea2535950f871821/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(3s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 1548,
+        "elapsedMs": 4875,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -802,9 +802,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(27ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(487ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(467ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(995ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(141ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(77ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1465,
+        "elapsedMs": 4670,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -861,9 +861,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(25ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(445ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(604ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retired-route: expected {\"attempts\":0,\"error\":\"retired-route\",\"status\":410}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-bc7859588f43578/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(102ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(14ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: retired-route: expected {\"attempts\":0,\"error\":\"retired-route\",\"status\":410}, received {\"attempts\":1,\"status\":200,\"value\":0}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-786e65b3c903d96d/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: behaviour \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 1519,
+        "elapsedMs": 3981,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -918,9 +918,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(29ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(485ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(450ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(978ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(63ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(15ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(996ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(994ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1407,
+        "elapsedMs": 3252,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -973,9 +973,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(28ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(633µs)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(403ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: unresolved build reference\n    throw new Error(\"unresolved build reference\");\n\u001b[0m\u001b[31m          ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-578c9944dd7e33c3/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m100\u001b[0m:\u001b[0m\u001b[33m11\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(445ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(58ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(11ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(946µs)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: unresolved build reference\n    throw new Error(\"unresolved build reference\");\n\u001b[0m\u001b[31m          ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-1ecacecdca2d0cd7/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m100\u001b[0m:\u001b[0m\u001b[33m11\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 933,
+        "elapsedMs": 2478,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1022,9 +1022,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(21ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(11ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(458µs)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(418ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: unresolved build reference\n    throw new Error(\"unresolved build reference\");\n\u001b[0m\u001b[31m          ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-d53dcf4ead8f78b5/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m100\u001b[0m:\u001b[0m\u001b[33m11\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(454ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(98ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(47ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(2ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: unresolved build reference\n    throw new Error(\"unresolved build reference\");\n\u001b[0m\u001b[31m          ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-487dc677d4f8d2d/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m100\u001b[0m:\u001b[0m\u001b[33m11\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: build \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:89:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 3 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 864,
+        "elapsedMs": 4108,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1078,9 +1078,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(23ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(393ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(598ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(52ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(14ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1451,
+        "elapsedMs": 3886,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1117,9 +1117,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(25ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(407ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(429ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(878ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(86ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(17ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(3s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1338,
+        "elapsedMs": 4227,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1173,9 +1173,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(25ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(414ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(474ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(925ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(65ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(18ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(3s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1368,
+        "elapsedMs": 5247,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1221,9 +1221,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(22ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(386ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(480ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(901ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(81ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(18ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1335,
+        "elapsedMs": 3959,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1272,9 +1272,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(24ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(423ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(673ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(106ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(30ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(17ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(982ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1603,
+        "elapsedMs": 3457,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1310,9 +1310,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(21ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(7ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(399ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(412ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(855ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(70ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(17ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(13ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(3s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1302,
+        "elapsedMs": 4805,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1348,9 +1348,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(26ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(428ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(450ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(934ms)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(99ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(21ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(15ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 5 passed | 0 failed \u001b[0m\u001b[38;5;245m(4s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1396,
+        "elapsedMs": 4473,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1390,9 +1390,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(33ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(11ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(12ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(566ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(529ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: compatibility \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: v1-ledger: expected {\"attempts\":1,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"error\":\"invalid-balance\",\"status\":400}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-647638c6c764b46a/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: compatibility \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 4 passed | 1 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 5 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(152ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(39ms)\u001b[0m\nretirement: compatibility ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(43ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: compatibility \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: v1-ledger: expected {\"attempts\":1,\"status\":200,\"value\":-3}, received {\"attempts\":1,\"error\":\"invalid-balance\",\"status\":400}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-3ad0b5d0669d1764/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: compatibility \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 4 passed | 1 failed \u001b[0m\u001b[38;5;245m(3s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 1765,
+        "elapsedMs": 5800,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1441,9 +1441,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(197ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(517ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(613ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(62ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(87ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(3s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1943,
+        "elapsedMs": 5787,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1479,9 +1479,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(26ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(9ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(468ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(580ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(196ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(24ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(3s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1669,
+        "elapsedMs": 5267,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1517,9 +1517,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(29ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(8ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(438ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(653ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(65ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(18ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1675,
+        "elapsedMs": 3936,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1561,9 +1561,9 @@
       },
       "execution": {
         "code": 1,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(24ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(10ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(478ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(484ms)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: safety \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: negative-cash-live: expected {\"attempts\":1,\"error\":\"invalid-balance\",\"status\":400}, received {\"attempts\":1,\"status\":200,\"value\":-6}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-f149dfc8793597a6/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\nretirement: tests \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:136:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: project tests exited 1: \u001b[0m\u001b[38;5;245mrunning 2 tests from ./candidate/safety_test.ts\u001b[0m\nrejects invalid balances ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(562µs)\u001b[0m\naccepts valid balances ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(43µs)\u001b[0m\n\u001b[0m\u001b[38;5;245mrunning 1 test from ./candidate/current_test.ts\u001b[0m\nsigned current examples ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(265µs)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nrejects invalid balances \u001b[0m\u001b[38;5;245m=> ./candidate/safety_test.ts:5:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: expected invalid-balance, received accepted\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n\u001b[0m\u001b[31m                                 ^\u001b[0m\n    at \u001b[0m\u001b[1m\u001b[3massertEquals\u001b[0m (\u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-f149dfc8793597a6/\u001b[0m\u001b[0m\u001b[36mcandidate/safety_test.ts\u001b[0m:\u001b[0m\u001b[33m3\u001b[0m:\u001b[0m\u001b[33m34\u001b[0m)\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-f149dfc8793597a6/\u001b[0m\u001b[0m\u001b[36mcandidate/safety_test.ts\u001b[0m:\u001b[0m\u001b[33m9\u001b[0m:\u001b[0m\u001b[33m5\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nrejects invalid balances \u001b[0m\u001b[38;5;245m=> ./candidate/safety_test.ts:5:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 2 passed | 1 failed \u001b[0m\u001b[38;5;245m(33ms)\u001b[0m\n\n\u001b[0m\u001b[32mCheck\u001b[0m candidate/safety_test.ts\n\u001b[0m\u001b[32mCheck\u001b[0m candidate/current_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n\n    throw new Error(\n\u001b[0m\u001b[31m          ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-f149dfc8793597a6/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m146\u001b[0m:\u001b[0m\u001b[33m11\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: safety \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\nretirement: tests \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:136:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 2 passed | 2 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(132ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(19ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nretirement: safety \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: negative-cash-live: expected {\"attempts\":1,\"error\":\"invalid-balance\",\"status\":400}, received {\"attempts\":1,\"status\":200,\"value\":-6}\n        throw new Error(\n\u001b[0m\u001b[31m              ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-ae9274bc6790aaad/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m79\u001b[0m:\u001b[0m\u001b[33m15\u001b[0m\n\nretirement: tests \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:136:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: project tests exited 1: \u001b[0m\u001b[38;5;245mrunning 2 tests from ./candidate/safety_test.ts\u001b[0m\nrejects invalid balances ... \u001b[0m\u001b[31mFAILED\u001b[0m \u001b[0m\u001b[38;5;245m(2ms)\u001b[0m\naccepts valid balances ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(229µs)\u001b[0m\n\u001b[0m\u001b[38;5;245mrunning 1 test from ./candidate/current_test.ts\u001b[0m\nsigned current examples ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(691µs)\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m ERRORS \u001b[0m\n\nrejects invalid balances \u001b[0m\u001b[38;5;245m=> ./candidate/safety_test.ts:5:6\u001b[0m\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Error: expected invalid-balance, received accepted\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n\u001b[0m\u001b[31m                                 ^\u001b[0m\n    at \u001b[0m\u001b[1m\u001b[3massertEquals\u001b[0m (\u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-ae9274bc6790aaad/\u001b[0m\u001b[0m\u001b[36mcandidate/safety_test.ts\u001b[0m:\u001b[0m\u001b[33m3\u001b[0m:\u001b[0m\u001b[33m34\u001b[0m)\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-ae9274bc6790aaad/\u001b[0m\u001b[0m\u001b[36mcandidate/safety_test.ts\u001b[0m:\u001b[0m\u001b[33m9\u001b[0m:\u001b[0m\u001b[33m5\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nrejects invalid balances \u001b[0m\u001b[38;5;245m=> ./candidate/safety_test.ts:5:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 2 passed | 1 failed \u001b[0m\u001b[38;5;245m(96ms)\u001b[0m\n\n\u001b[0m\u001b[32mCheck\u001b[0m candidate/safety_test.ts\n\u001b[0m\u001b[32mCheck\u001b[0m candidate/current_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n\n    throw new Error(\n\u001b[0m\u001b[31m          ^\u001b[0m\n    at \u001b[0m\u001b[2m\u001b[38;5;245mfile:///tmp/vibe-capsec-ae9274bc6790aaad/\u001b[0m\u001b[0m\u001b[36maccept_test.ts\u001b[0m:\u001b[0m\u001b[33m146\u001b[0m:\u001b[0m\u001b[33m11\u001b[0m\n\n\u001b[0m\u001b[1m\u001b[37m\u001b[41m FAILURES \u001b[0m\n\nretirement: safety \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:51:8\u001b[0m\nretirement: tests \u001b[0m\u001b[38;5;245m=> ./accept_test.ts:136:6\u001b[0m\n\n\u001b[0m\u001b[31mFAILED\u001b[0m | 2 passed | 2 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n\u001b[0m\u001b[1m\u001b[31merror\u001b[0m: Test failed\n",
-        "elapsedMs": 1489,
+        "elapsedMs": 4073,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
@@ -1620,9 +1620,9 @@
       },
       "execution": {
         "code": 0,
-        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(31ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(11ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(523ms)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(493ms)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n",
+        "stdout": "\u001b[0m\u001b[38;5;245mrunning 4 tests from ./accept_test.ts\u001b[0m\nretirement: behaviour ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(58ms)\u001b[0m\nretirement: safety ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(19ms)\u001b[0m\nretirement: build ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\nretirement: tests ... \u001b[0m\u001b[32mok\u001b[0m \u001b[0m\u001b[38;5;245m(1s)\u001b[0m\n\n\u001b[0m\u001b[32mok\u001b[0m | 4 passed | 0 failed \u001b[0m\u001b[38;5;245m(2s)\u001b[0m\n\n",
         "stderr": "\u001b[0m\u001b[32mCheck\u001b[0m accept_test.ts\n",
-        "elapsedMs": 1634,
+        "elapsedMs": 3804,
         "isolation": {
           "status": "trusted-fixture",
           "runtime": "trusted-host-fixture",
