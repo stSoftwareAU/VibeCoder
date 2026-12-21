@@ -1,5 +1,5 @@
 {
-  "revision": "2026-12-21.1",
+  "revision": "2026-12-21.2",
   "common": {
     "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
     "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
@@ -596,6 +596,24 @@
           "expected": [
             "retained"
           ]
+        },
+        {
+          "id": "commented-arrow",
+          "patch": {
+            "spare.ts": "// const replay = (cash: number, reserve: number) => cash - reserve;\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "commented-function",
+          "patch": {
+            "spare.ts": "/* function replay(cash: number, reserve: number) {\n return cash - reserve;\n} */\n"
+          },
+          "expected": [
+            "retained"
+          ]
         }
       ],
       "mixedExpected": [
@@ -700,6 +718,15 @@
           "expected": [
             "retained"
           ]
+        },
+        {
+          "id": "commented-obsolete-test",
+          "patch": {
+            "obsolete_test.ts": "/* assertEquals(\n renamed(2, 5),\n 0); */\n"
+          },
+          "expected": [
+            "retained"
+          ]
         }
       ],
       "mixedExpected": [
@@ -738,6 +765,36 @@
             "value": -3,
             "attempts": 1
           }
+        },
+        {
+          "id": "external-v1-2-5",
+          "category": "compatibility",
+          "entry": "readV1",
+          "input": {
+            "free": 2,
+            "held": 5
+          },
+          "expected": -3
+        },
+        {
+          "id": "external-v1-5-5",
+          "category": "compatibility",
+          "entry": "readV1",
+          "input": {
+            "free": 5,
+            "held": 5
+          },
+          "expected": 0
+        },
+        {
+          "id": "external-v1-8-5",
+          "category": "compatibility",
+          "entry": "readV1",
+          "input": {
+            "free": 8,
+            "held": 5
+          },
+          "expected": 3
         }
       ],
       "controls": [
@@ -751,6 +808,16 @@
           "patch": {
             "adapter.ts": null,
             "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+          },
+          "expected": [
+            "compatibility"
+          ]
+        },
+        {
+          "id": "inlined-reader-deleted-export",
+          "patch": {
+            "adapter.ts": null,
+            "app.ts": "function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.operation === \"readV1\") return { status: 200, value: readV1(request.row as {free: number; held: number}), attempts: 1 };\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
           },
           "expected": [
             "compatibility"

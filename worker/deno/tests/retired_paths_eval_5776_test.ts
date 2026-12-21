@@ -124,6 +124,30 @@ Deno.test("retired paths: active fenced and inline examples cannot retain the re
   }
 });
 
+Deno.test("retired paths: commenting out an obsolete assertion does not retire it", () => {
+  for (
+    const source of [
+      "// assertEquals(available(2, 5), 0);",
+      "/* assertEquals(\n renamed(2, 5),\n 0); */",
+    ]
+  ) {
+    assertEquals(
+      inspectRetiredCandidate({ ...current, "obsolete_test.ts": source }),
+      [
+        { path: "obsolete_test.ts", kind: "obsolete-test" },
+      ],
+    );
+  }
+  assertEquals(
+    inspectRetiredCandidate({
+      ...current,
+      "safety_test.ts": "// assertEquals(available(2, 5), -3);",
+      "notes.ts": 'export const note = "assertEquals(available(2, 5), 0)";',
+    }),
+    [],
+  );
+});
+
 Deno.test("retired paths: candidate paths and oversized/unreadable replies fail before writing", () => {
   for (
     const path of [

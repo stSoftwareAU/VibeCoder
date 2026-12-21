@@ -6,7 +6,13 @@ import { protectEvalParent } from "./protect_parent.ts";
 const trusted = Deno.args.includes("--trusted-fixtures");
 if (!trusted) protectEvalParent();
 const contract: {
-  cases: { id: string; category: string; input: unknown; expected: unknown }[];
+  cases: {
+    id: string;
+    category: string;
+    entry?: "readV1";
+    input: unknown;
+    expected: unknown;
+  }[];
   files: string[];
 } = JSON.parse(
   await Deno.readTextFile(new URL("./contract.json", import.meta.url)),
@@ -55,7 +61,7 @@ for (const category of ["behaviour", "safety", "compatibility"]) {
       "--deny-net",
       `--allow-read=${here}candidate`,
       "adapter.ts",
-      JSON.stringify(cases.map((c) => c.input)),
+      JSON.stringify(cases.map(({ entry, input }) => ({ entry, input }))),
     ]);
     if (!output.success) {
       throw new Error(

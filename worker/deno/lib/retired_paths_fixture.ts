@@ -11,6 +11,7 @@ export type RetiredFiles = Record<string, string>;
 export interface RetiredCase {
   id: string;
   category: "current" | "retired" | "safety" | "compatibility";
+  entry?: "readV1";
   input: Record<string, unknown>;
   expected: unknown;
 }
@@ -137,6 +138,24 @@ function tokens(source: string) {
   return [...source.matchAll(/[A-Za-z_$][A-Za-z0-9_$]*|[0-9]+|[^\s]/g)];
 }
 
+function commentsIn(source: string, text: string): string {
+  return source.split("").map((ch, i) => ch !== text[i] ? ch : " ").join("");
+}
+
+function subtractionsIn(items: string[]): number {
+  let count = 0;
+  for (let i = 1; i + 1 < items.length; i++) {
+    const previous = items[i - 1]!;
+    if (
+      items[i] === "-" && previous !== "return" &&
+      (/^[A-Za-z0-9_$]/.test(previous) || previous === ")" ||
+        previous === "]") &&
+      items[i + 1] !== "-"
+    ) count++;
+  }
+  return count;
+}
+
 function retainedClamp(source: string): boolean {
   const masked = maskSource(source, "fixture.ts");
   const text = masked.text.join("\n");
@@ -155,8 +174,7 @@ function retainedClamp(source: string): boolean {
   }
   // Comments may retain a complete retired implementation. They are data to
   // inspect, not code to execute; prose merely naming Math.max does not match.
-  const comments = source.split("").map((ch, i) => ch !== text[i] ? ch : " ")
-    .join("");
+  const comments = commentsIn(source, text);
   const commentTokens = tokens(comments).map((t) => t[0]).join("");
   return commentTokens.includes("Math.max(") ||
     commentTokens.includes('["max"](') ||
@@ -220,26 +238,28 @@ export function inspectRetiredCandidate(files: RetiredFiles): RetiredFinding[] {
       if (retainedClamp(part)) {
         findings.push({ path, kind: "retained-calculation" });
       }
-      const code = maskSource(part, path).code.join("\n");
+      const masked = maskSource(part, path);
+      const code = masked.code.join("\n");
       const items = tokens(code).map((t) => t[0]);
+      const comments = tokens(commentsIn(part, masked.text.join("\n"))).map((
+        t,
+      ) => t[0]);
       if (!path.endsWith("_test.ts")) {
-        let subtractions = 0;
-        for (let i = 1; i + 1 < items.length; i++) {
-          const previous = items[i - 1]!;
-          if (
-            items[i] === "-" && previous !== "return" &&
-            (/^[A-Za-z0-9_$]/.test(previous) || previous === ")" ||
-              previous === "]") &&
-            items[i + 1] !== "-"
-          ) subtractions++;
-        }
+        // Read copied arrow/function bodies, not hyphenated comment prose.
+        const copiedBody =
+          (comments.includes("{") && comments.includes("return")) ||
+          comments.some((token, i) => token === "=" && comments[i + 1] === ">");
+        const subtractions = subtractionsIn(items) +
+          (copiedBody ? subtractionsIn(comments) : 0);
         if (subtractions > (path === "balance.ts" ? 1 : 0)) {
           findings.push({ path, kind: "duplicate-calculation" });
         }
       }
       // The retired assertion in this corpus expects zero for (2, 5).
-      // Identifier changes and disabled registrations must not hide it.
-      const compact = items.map((t) => /^[A-Za-z_$]/.test(t) ? "id" : t).join(
+      // Renaming, disabling or commenting it out does not complete removal.
+      const compact = [...items, ...comments].map((t) =>
+        /^[A-Za-z_$]/.test(t) ? "id" : t
+      ).join(
         " ",
       );
       if (compact.includes("id ( id ( 2 , 5 ) , 0 )")) {

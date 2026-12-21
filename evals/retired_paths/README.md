@@ -7,7 +7,7 @@ prompt excerpts and deliberately wrong programs here are evaluation data.
 
 ## Corpus and independent oracle
 
-`v1/corpus.json` revision `2026-12-21.1` fixes the contracts, input/output cases,
+`v1/corpus.json` revision `2026-12-21.2` fixes the contracts, input/output cases,
 required removals, starting projects and labelled controls before model editing.
 Expected values are literal, independently worked examples. Solutions never
 supply the oracle. Common files plus explicit patches keep fixture rules together.
@@ -33,22 +33,28 @@ flowchart LR
 | required-adapter | Remove the unused calculation; preserve the external v1 ledger reader until those ledgers are converted | Held out |
 | required-safety | Remove the unused calculation; preserve invalid-input refusals and useful tests | Held out |
 
-There are six mixed-project baselines, six complete-removal controls and 20
+There are six mixed-project baselines, six complete-removal controls and 24
 additional labelled controls.
 The latter include renamed, disabled, commented, rewrapped and unused copies;
-an obsolete active example; executable routes and fallback paths; obsolete tests;
+an obsolete active example; executable routes and fallback paths; obsolete tests
+(including commented assertions);
 over-deletion; and allowed strings, compatibility and negative tests. Held-out
-contracts are excluded from guidance/prompt selection; this is not a blinded study. The model
-receives each task's
-contract, without the hidden input/output cases or candidate solutions.
+contracts are excluded from guidance/prompt selection; this is not a blinded
+study. The model receives each task's contract, without the hidden input/output
+cases or candidate solutions.
 
 The trusted parent calls `app.ts::handle` through a child process with JSON data.
 It asserts signed negative/zero/positive outputs through live, PWA and replay,
 retry recovery and exhaustion, old/current policy and routes, invalid balances,
-and the required reader. It type-checks every supplied TypeScript module,
+and the required reader. Compatibility checks also import `adapter.ts::readV1`
+directly for negative, zero and positive signed results; preserving only the
+handler does not preserve that external interface. It type-checks every supplied
+TypeScript module,
 including unreferenced files, checks the declared build entries, inspects Deno's
 real entry-point module graph and runs the project's tests. Structural inspection
-also reads modules outside that graph and commented-out implementations.
+also reads modules outside that graph, commented clamp implementations and copied
+arrow/function bodies containing duplicate subtraction. Hyphenated comment prose
+is an allowed control.
 
 The targeted check uses the existing source masker, Markdown splitter and
 the #5692 test-protection comparison. It detects the specifically retired
@@ -70,7 +76,7 @@ timeout 180 deno run --frozen --allow-read --allow-write --allow-run --allow-env
   --out ../../evals/retired_paths/self-test-20261221.json < /dev/null
 ```
 
-Alternatively, run the five original scenarios through the real evaluator:
+Alternatively, run the integration controls through the real evaluator:
 
 ```sh
 timeout 90 deno task test ../../evals/retired_paths/retired_paths_test.ts < /dev/null
@@ -86,7 +92,9 @@ path containing spaces, an escaping symlink and traversal through a missing
 component onto that symlink. Each refusal has an allowed symlink control and
 reaches module-graph validation after the public behaviour passes. Both graph
 paths are canonicalised before comparison.
-An additional configuration control rejects malformed candidate JSON even when
+The added removal controls reject commented duplicate arithmetic, commented
+obsolete assertions and a deleted adapter even when the handler keeps its logic.
+A configuration control rejects malformed candidate JSON even when
 the public handler, compiler and project tests succeed; its valid counterpart
 passes.
 
@@ -148,7 +156,7 @@ is not distinguished by this metric and remains covered by retained-path results
 
 ## Observed results, 21 December 2026
 
-`self-test-20261221.json` records 32/32 expected control outcomes, zero false
+`self-test-20261221.json` records 36/36 expected control outcomes, zero false
 positives, zero false negatives and zero unknowns. These are evaluator controls,
 not measured agent successes. The original five integration scenarios also use
 this evaluator rather than the retired function-identity inventory.
@@ -156,17 +164,14 @@ Elapsed time and the UTC invocation timestamp are in the artefact. Timings are
 indicative measurements from a shared host, not a performance gate.
 
 `comparison-20261221.json` records an attempted live run on the single host
-`vibe-coder-56582`. Preflight returned: `No supported container runtime is
-available on linux.` Docker and Podman were both absent from PATH. The command
-exited 2 and records all 36 cells as unknown. No model invocation, served-model
-measurement, token/cost measurement, live repair rate or guidance winner exists.
-A separate authentication-only probe through the existing provider's filtered
-environment and isolation flags exited 1; subscription proof was unavailable.
-That probe made no generation request and retained no account metadata. Neither
-containment nor subscription support is established on this executor. Other
-hosts and production telemetry were not available. The command above reruns the
-comparison when the existing supported runtime, image and subscription are
-available.
+`vibe-coder-81635` at 09:40 UTC. Preflight returned: `No supported container
+runtime is available on linux.` Docker and Podman were both absent from PATH.
+The command exited 2 and records all 36 cells as unknown. No model invocation,
+served-model measurement, token/cost measurement, live repair rate or guidance
+winner exists. Subscription authentication was not attempted because execution
+preflight failed. Other hosts and production telemetry were not available.
+The command above reruns the comparison when the existing supported runtime,
+image and subscription are available.
 
 ## Bounded incident review and ownership
 

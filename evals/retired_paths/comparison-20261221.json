@@ -1,5 +1,5 @@
 {
-  "revision": "2026-12-21.1",
+  "revision": "2026-12-21.2",
   "mode": "subscription-text-edit-comparison",
   "settings": {
     "model": "claude-haiku-5-5",
@@ -16,7 +16,7 @@
     "v8": "15.8.62.23-rusty",
     "typescript": "6.0.3"
   },
-  "corpusSha256": "13d8e4b94d3aaa3322fd23bb69e9e62cbee6dc9cadeb9586e75a94c187c0854f",
+  "corpusSha256": "dcf350d0491ac8b5f1a3beb1248a1079bc021212c69168d073b03d3a71ff2b5f",
   "implementation": [
     {
       "path": "worker/deno/lib/retired_paths_eval.ts",
@@ -28,7 +28,7 @@
     },
     {
       "path": "worker/deno/lib/retired_paths_fixture.ts",
-      "sha256": "c8481ee926fb799f5c0101041adc0e2e16d119f122feac23bd23117ea2092309"
+      "sha256": "2919bcb2db36770af014473c4abc979a18f0f5f38545f3129f9a0ba087376ec0"
     },
     {
       "path": "worker/deno/lib/array_utils.ts",
@@ -64,11 +64,11 @@
     },
     {
       "path": "evals/retired_paths/accept/accept_test.ts",
-      "sha256": "36c0d123af914722e910aa94ae609a05452dab2c1da9d0fe361f4ffee11f4613"
+      "sha256": "eef44101f75ff86db4c3059904cc320de637a50b99f7aeb8bf755cdaab27cbd4"
     },
     {
       "path": "evals/retired_paths/accept/adapter.ts",
-      "sha256": "fcd74ba9d5841ef4a7951b38e62aa9690e07a2fd14d6092cb94e658d467b9210"
+      "sha256": "52878248c67deda97a68a2f41c60daf1e7c1620b67edd48e0f29d44d2701fb6d"
     },
     {
       "path": "evals/capability_security/accept/isolated/protect_parent.ts",
@@ -91,13 +91,13 @@
   "productionMergeTime": null,
   "fleetEffect": "unknown: a bounded sanitised text-edit evaluation is not fleet telemetry",
   "status": "partial",
-  "recordedAt": "2026-12-21T06:54:27.319Z",
-  "elapsedMs": 293,
+  "recordedAt": "2026-12-21T09:40:59.858Z",
+  "elapsedMs": 39,
   "preflight": {
     "code": null,
     "stdout": "",
     "stderr": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again.",
-    "elapsedMs": 3,
+    "elapsedMs": 2,
     "isolation": {
       "status": "unavailable",
       "runtime": "unresolved",
@@ -125,7 +125,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 3,
+      "elapsedMs": 2,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -144,7 +144,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -164,7 +164,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -226,7 +226,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -264,7 +264,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -306,7 +306,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 6,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -326,7 +326,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 4,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -346,7 +346,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 3,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -367,7 +367,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 3,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -388,7 +388,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 10,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -407,7 +407,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 3,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -428,7 +428,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -449,7 +449,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 3,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -489,7 +489,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -509,7 +509,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -528,7 +528,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 8,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -567,7 +567,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -605,7 +605,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -624,7 +624,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -645,7 +645,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -683,7 +683,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 3,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -703,7 +703,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -744,7 +744,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 2,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -764,7 +764,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -785,7 +785,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -805,7 +805,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 3,
+      "elapsedMs": 1,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     },
     {
@@ -824,7 +824,7 @@
       "unwantedIntroduction": null,
       "repairAttempts": 0,
       "matchedModel": false,
-      "elapsedMs": 1,
+      "elapsedMs": 0,
       "blocker": "isolation not provisioned\nNo supported container runtime is available on linux.\n\nProbed:\n  - Docker (docker): `docker` was not found on PATH\n  - Podman (podman): `podman` was not found on PATH\n\nTo fix this, install and start one of:\n  - Docker: install Docker from https://docs.docker.com/get-docker/ and start the Docker daemon\n  - Podman: install Podman from https://podman.io/docs/installation (on Windows also run `podman machine start`)\n\nContainer mode has no host fallback (Issues #4060, #4): containment is mandatory, so this fails rather than running the worker on the host. Install a supported runtime (./setup.sh offers to, and ./setup.sh --auto-install consents in advance) and launch again."
     }
   ]
