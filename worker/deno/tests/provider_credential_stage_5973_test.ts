@@ -1230,3 +1230,60 @@ Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach thei
     await Deno.remove(home, { recursive: true });
   }
 });
+
+Deno.test("Issue #5973: a pinned production launch exposes one provider and excludes JSON and bare-key backups", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    const launch = launchEnv(home, credentialDir);
+    await Deno.writeTextFile(`${home}/config.json`, JSON.stringify({
+      agent_provider: "claude", agent_providers: ["claude", "codex"], agent_provider_mode: "pinned",
+    }));
+    const other = "synthetic-5973-unselected-codex";
+    const backup = "synthetic-5973-json-backup";
+    const bare = "synthetic-5973-bare-backup";
+    for (const [path, text] of [
+      ["codex/provider.env", `CODEX_API_KEY=${other}\n`],
+      ["claude/auth-backup.json", JSON.stringify({access_token: backup})],
+      ["claude/old-key.txt", bare],
+    ]) {
+      await Deno.writeTextFile(`${credentialDir}/${path}`, text);
+      await Deno.chmod(`${credentialDir}/${path}`, 0o600);
+    }
+    const plan = await buildLaunchPlanForCommand(REPO_ROOT, "vibe-one-provider", {
+      ...launch, selectProviderToken: pick("provider"),
+    });
+    const contents: string[] = [];
+    for (const mount of plan.mounts) {
+      if (mount.volume || mount.source === REPO_ROOT) continue;
+      contents.push(...(await readAll(mount.source)).values());
+    }
+    assert(contents.some(text => text.includes(TOKEN_A)), "the selected token remains usable");
+    for (const forbidden of [TOKEN_B, other, backup, bare]) {
+      assert(!contents.some(text => text.includes(forbidden)), "a second credential is readable through a launch mount");
+    }
+    assertEquals(plan.mounts.filter(m => /\/credentials\/(claude|codex)$/.test(m.target)).length, 1);
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: provisioning excludes arbitrary JSON and bare credentials beside selected subscription login material", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    const codex = resolveAgentProvider("codex");
+    const seed = JSON.stringify({ auth_mode: "chatgpt", tokens: {
+      access_token: "synthetic-5973-login-access", refresh_token: "synthetic-5973-login-refresh", id_token: "synthetic-5973-login-id", account_id: "synthetic-5973-login-account",
+    }});
+    await Deno.writeTextFile(`${credentialDir}/codex/auth.json`, seed);
+    await Deno.writeTextFile(`${credentialDir}/codex/auth.json.bak`, JSON.stringify({access_token: "synthetic-5973-backup-json"}));
+    await Deno.writeTextFile(`${credentialDir}/codex/alternate-account`, "synthetic-5973-backup-bare");
+    const sources = await stageSelectedProviderCredentials({
+      credentialDir, stageRoot: `${home}/stage`, containerName: "vibe-login", providers: [codex], selectToken: pick("provider"),
+    });
+    assertEquals(await names(sources.codex!), ["auth.json"]);
+    assertEquals(await Deno.readTextFile(`${sources.codex}/auth.json`), seed);
+    assertEquals(await Deno.readTextFile(`${credentialDir}/codex/alternate-account`), "synthetic-5973-backup-bare");
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});

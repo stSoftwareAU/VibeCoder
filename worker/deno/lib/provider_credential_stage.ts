@@ -1,20 +1,10 @@
 /**
  * Per-container staging of the selected provider credential (Issue #5973).
  *
- * A provider's credential sub-directory can hold a whole token pool
- * (`provider.env`, `provider-2.env`, ...), yet the worker exports exactly one
- * token. Mounting the whole sub-directory made every unselected token readable
- * inside the container, and so did a second credential kept in a provider
- * without a pool (`codex/provider.env.bak`). The host launch-plan command
- * therefore selects one token at launch for every enabled provider and mounts
- * a per-container staged copy of the sub-directory holding only that token
- * file plus the provider's other regular files that pass the copy checks: no
- * `KEY=value` entry for the provider's credential variables and no pool
- * token's value. The unselected pool files, and a `KEY=value` second credential
- * under another name, therefore never leave the host. A credential in another
- * form (the JSON login seeds such as `codex/auth.json`, or a second credential
- * written as JSON or a bare key) is still staged. A provider without a pool
- * keeps its own credential, which the in-container fallback needs.
+ * Only recognised launch inputs are provisioned: the selected token file,
+ * Codex auth.json or Gemini oauth_creds.json for subscription login, and the
+ * host-written pool metadata. Backups and unrelated state stay on the host.
+ * Provider selection belongs to trusted launch orchestration.
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
@@ -35,6 +25,7 @@ import {
   discoverProviderTokenFiles,
   parseProviderCredentialEntries,
   type ProviderTokenSelector,
+  type ProviderTokenFile,
 } from "./credential_preflight.ts";
 
 /** Where the staged copies live, relative to the host home directory. */
@@ -84,11 +75,6 @@ export async function removeStagedProviderCredentials(
 async function makePrivateDir(path: string): Promise<void> {
   await Deno.mkdir(path, { recursive: true });
   if (Deno.build.os !== "windows") await Deno.chmod(path, 0o700);
-}
-
-async function copyPrivateFile(from: string, to: string): Promise<void> {
-  await Deno.copyFile(from, to);
-  if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
 }
 
 async function writePrivateFile(to: string, text: string): Promise<void> {
@@ -141,51 +127,53 @@ function refusalForFailures(
   ].join("\n");
 }
 
-/**
- * Stage, per provider (pooled or not), a copy of its credential sub-directory holding
- * only the selected token file and those of the provider's non-token regular
- * files that pass the copy checks (size cap, not a credential by content).
- *
- * @returns Provider `credentials.subdir` to staged host directory, for
- *   every provider in `providers`.
- */
-export async function stageSelectedProviderCredentials(options: {
-  credentialDir: string;
-  stageRoot: string;
-  containerName: string;
-  providers: readonly AgentProviderDescriptor[];
-  selectToken: ProviderTokenSelector;
-  /**
-   * The non-secret pool state (labels and budget figures, never a value) to
-   * write beside the selected token, so in-container code that judges the
-   * whole pool still can (Issue #5973). Null or absent writes nothing.
-   */
-  poolState?: (
-    provider: AgentProviderDescriptor,
-    selectedLabel: string,
-  ) => Promise<ClaudePoolState | null>;
-  /** Told each provider's staged label, after it is copied. */
-  onSelected?: (provider: AgentProviderDescriptor, label: string) => void;
-  log?: (message: string) => void;
-}): Promise<Record<string, string>> {
-  const log = options.log ?? (() => {});
-  const containerDir = providerCredentialStageDir(
-    options.stageRoot,
-    options.containerName,
-  );
-  const staged: Record<string, string> = {};
+/** Project a supported subscription login onto its single-account schema. */
+export function provisionSubscriptionLogin(providerId: string, text: string): string {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch {
+    throw new Error(`Refusing to launch: ${providerId} subscription login is not valid JSON (Issue #5973).`);
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(`Refusing to launch: ${providerId} subscription login must be an object (Issue #5973).`);
+  }
+  const record = raw as Record<string, unknown>;
+  const fields = providerId === "codex"
+    ? ["auth_mode", "OPENAI_API_KEY", "tokens", "last_refresh"]
+    : providerId === "gemini"
+    ? ["access_token", "refresh_token", "scope", "token_type", "id_token", "expiry_date"]
+    : [];
+  const projected: Record<string, unknown> = {};
+  for (const field of fields) {
+    const value = record[field];
+    if (value === undefined) continue;
+    if (providerId === "codex" && field === "tokens") {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error("Refusing to launch: codex subscription tokens must be an object (Issue #5973).");
+      }
+      const tokens = value as Record<string, unknown>;
+      const selected: Record<string, string> = {};
+      for (const key of ["id_token", "access_token", "refresh_token", "account_id"]) {
+        if (typeof tokens[key] === "string") selected[key] = tokens[key];
+      }
+      projected[field] = selected;
+    } else if (value === null || typeof value === "string" || typeof value === "number") {
+      projected[field] = value;
+    } else {
+      throw new Error(`Refusing to launch: ${providerId} subscription field ${field} has an invalid type (Issue #5973).`);
+    }
+  }
+  // Preserve recognised seeds byte for byte, including the CLI's formatting.
+  return JSON.stringify(projected) === JSON.stringify(record) ? text : JSON.stringify(projected);
+}
 
-  await removeStagedProviderCredentials(
-    options.stageRoot,
-    options.containerName,
-  );
-  await Deno.mkdir(options.stageRoot, { recursive: true });
-  try {
-    await makePrivateDir(containerDir);
-    for (const provider of options.providers) {
+/** Validate bounded host token inputs before selection or probing. */
+export async function validatedProviderTokens(
+  credentialDir: string,
+  provider: AgentProviderDescriptor,
+): Promise<ProviderTokenFile[]> {
       const pool = provider.credentials.tokenPool;
-      const subdir = provider.credentials.subdir;
-      const sourceDir = `${options.credentialDir}/${subdir}`;
+  const subdir = provider.credentials.subdir;
+      const sourceDir = `${credentialDir}/${subdir}`;
       let isDirectory = false;
       try {
         isDirectory = (await Deno.stat(sourceDir)).isDirectory;
@@ -228,16 +216,60 @@ export async function stageSelectedProviderCredentials(options: {
       // copy, forced to owner-only, so the host judges the whole pool with
       // the preflight's own rule before anything is copied.
       const checked = await checkProviderTokenFiles(
-        options.credentialDir,
+        credentialDir,
         provider,
       );
       if (checked.failures.length > 0) {
         throw new Error(refusalForFailures(provider.id, checked.failures));
       }
       const tokens = await discoverProviderTokenFiles(
-        options.credentialDir,
+        credentialDir,
         provider,
       );
+  return tokens;
+}
+
+/**
+ * Provision selected provider inputs into one launch's private directory.
+ * @returns Provider sub-directory to staged host directory.
+ */
+export async function stageSelectedProviderCredentials(options: {
+  credentialDir: string;
+  stageRoot: string;
+  containerName: string;
+  providers: readonly AgentProviderDescriptor[];
+  selectToken: ProviderTokenSelector;
+  /**
+   * The non-secret pool state (labels and budget figures, never a value) to
+   * write beside the selected token, so in-container code that judges the
+   * whole pool still can (Issue #5973). Null or absent writes nothing.
+   */
+  poolState?: (
+    provider: AgentProviderDescriptor,
+    selectedLabel: string,
+  ) => Promise<ClaudePoolState | null>;
+  /** Told each provider's staged label, after it is copied. */
+  onSelected?: (provider: AgentProviderDescriptor, label: string) => void;
+  log?: (message: string) => void;
+}): Promise<Record<string, string>> {
+  const log = options.log ?? (() => {});
+  const containerDir = providerCredentialStageDir(
+    options.stageRoot,
+    options.containerName,
+  );
+  const staged: Record<string, string> = {};
+
+  await removeStagedProviderCredentials(
+    options.stageRoot,
+    options.containerName,
+  );
+  await Deno.mkdir(options.stageRoot, { recursive: true });
+  try {
+    await makePrivateDir(containerDir);
+    for (const provider of options.providers) {
+      const subdir = provider.credentials.subdir;
+      const sourceDir = `${options.credentialDir}/${subdir}`;
+      const tokens = await validatedProviderTokens(options.credentialDir, provider);
       const usable = tokens.some((token) => token.name !== null);
       let selectedPath: string | null = null;
       let selectedLabel = "";
@@ -262,55 +294,31 @@ export async function stageSelectedProviderCredentials(options: {
         // Staged from the bytes the bounded no-follow reader returns, never a
         // second dereferencing copy of the path.
         const bytes = await readRequiredTokenInput(provider.id, selectedPath);
-        await writePrivateFile(`${stagedSub}/${base}`, bytes);
+        const entries = parseProviderCredentialEntries(bytes, provider.credentials.envVars);
+        await writePrivateFile(`${stagedSub}/${base}`, entries.map(entry => `${entry.name}=${entry.value}\n`).join(""));
       }
 
-      for await (const entry of Deno.readDir(sourceDir)) {
-        const isTokenName = entry.name === provider.credentials.file ||
-          (pool?.fileMatch.test(entry.name) ?? false);
-        if (isTokenName) continue;
-        if (!entry.isFile) {
-          log(
-            `skipping ${provider.id} credential entry ${entry.name}: not a ` +
-              `regular file`,
-          );
-          continue;
-        }
-        // A credential kept under a non-token name (`provider.env.bak`) is
-        // still a second credential: judged by content, never staged. Read
-        // within the cap: a larger file (a backup or notes) is left on the
-        // host rather than read whole (Issue #5973).
-        let text: string | null;
-        try {
-          text = await readCredentialInput(`${sourceDir}/${entry.name}`);
-        } catch (error) {
-          log(
-            `skipping ${provider.id} credential entry ${entry.name}: not ` +
-              `read within the ${MAX_CREDENTIAL_INPUT_BYTES}-byte cap: ${
-                error instanceof Error ? error.message : String(error)
-              } (Issue #5973)`,
-          );
-          continue;
-        }
-        if (text === null) continue;
-        const holdsCredential =
-          parseProviderCredentialEntries(text, provider.credentials.envVars)
-              .length > 0 ||
-          tokens.some((token) =>
-            (token.value ?? "").trim().length > 0 &&
-            text.includes(token.value!.trim())
-          );
-        if (holdsCredential) {
-          log(
-            `skipping ${provider.id} credential entry ${entry.name}: it ` +
-              `holds a credential under a non-token name (Issue #5973)`,
-          );
-          continue;
-        }
-        await copyPrivateFile(
-          `${sourceDir}/${entry.name}`,
-          `${stagedSub}/${entry.name}`,
+      // A provider-specific allowlist replaces content guesses: JSON and bare
+      // keys in backups are credentials too, regardless of their spelling.
+      const selectedEntries = selectedPath === null ? [] :
+        parseProviderCredentialEntries(
+          await readRequiredTokenInput(provider.id, selectedPath),
+          provider.credentials.envVars,
         );
+      const pointers = new Set(["CODEX_HOME", "GEMINI_CLI_HOME"]);
+      const secrets = selectedEntries.filter(entry => !pointers.has(entry.name));
+      if (new Set(secrets.map(entry => entry.value)).size > 1) {
+        throw new Error(`Refusing to launch: ${provider.id} selected file holds multiple credentials (Issue #5973).`);
+      }
+      if (secrets.length === 0) {
+        const loginFile = provider.id === "codex" ? "auth.json" :
+          provider.id === "gemini" ? "oauth_creds.json" : null;
+        if (loginFile !== null) {
+          const login = await readCredentialInput(`${sourceDir}/${loginFile}`);
+          if (login !== null) {
+            await writePrivateFile(`${stagedSub}/${loginFile}`, provisionSubscriptionLogin(provider.id, login));
+          }
+        }
       }
 
       // Written last, so a host file of the same name is never what lands.
