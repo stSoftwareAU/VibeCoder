@@ -24,6 +24,11 @@ on:
   schedule:
     - cron: '23 5 * * 3'
   workflow_dispatch:
+    inputs:
+      browser-downloads-only:
+        description: Verify official browser archives before adopting new pins
+        type: boolean
+        default: false
 
 # Issue #2382 — Rule of Two: this job only builds an image and runs checks
 # inside it; nothing pushes, comments, or labels.
@@ -48,6 +53,7 @@ jobs:
   # because `container` is a REQUIRED status check: a filtered-out required
   # check never reports and leaves the PR blocked on "expected" for ever.
   changes:
+    if: ${{ !inputs.browser-downloads-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -743,3 +749,26 @@ jobs:
             echo "FAILED: arm64 gemini reports '${gemini_reported}', expected a version containing ${gemini_pin}" >&2
             exit 1
           fi
+
+  browser-downloads:
+    if: ${{ inputs.browser-downloads-only }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify official browser archives
+        run: |
+          set -euo pipefail
+          container/verify-browser-downloads.sh 1.66.1 browser-downloads < /dev/null
+      - name: Preserve verified archives and provenance
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-browser-downloads
+          path: browser-downloads/
+          retention-days: 3
+          if-no-files-found: error
