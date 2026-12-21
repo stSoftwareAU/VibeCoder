@@ -405,7 +405,7 @@ Deno.test("Claude and DeepSeek 2.1.353 native recordings preserve final answers 
   ) {
     const stdout = fixture(name);
     const decoded = adapter.decode(stdout);
-    assertEquals(decoded.status, "succeeded");
+    assertEquals(decoded.status, "completed");
     assertEquals(decoded.text, "fixture-native-ok");
     assertEquals(decoded.textSource, "final");
     assertEquals(decoded.sessionId, sessionId);

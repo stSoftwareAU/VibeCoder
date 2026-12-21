@@ -7,21 +7,21 @@
       "section": "providers",
       "component": "claude",
       "before": "2.1.322",
-      "after": "2.1.322",
+      "after": "2.1.353",
       "latestObserved": "2.1.353",
-      "publishedAt": "2026-11-10T01:58:41.811Z",
-      "source": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code/2.1.322",
-      "status": "unknown",
-      "reason": "Native distribution manifest and binaries return HTTP 403. npm advertises 2.1.353 (2026-12-18T17:37:34.129Z), but that does not verify matching native artefacts. Independent provider pins retained.",
-      "withdrawal": "npm latest is not deprecated; native artefact withdrawal status unknown.",
-      "integrity": "Retained baseline pin; artefact was not downloaded again in this run.",
+      "publishedAt": "2026-12-18T17:39:47.684Z",
+      "source": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.353",
+      "status": "updated",
+      "reason": "Official platform packages contain native ELF binaries, not just an npm alias. Both packages clear 24 hours. Real ARM64 worker-builder loopback protocol and credential-routing probes passed. Direct native URL byte identity still needs fresh CI.",
+      "withdrawal": "Neither official Linux platform package is deprecated; registry withdrawal was not indicated.",
+      "integrity": "Each tarball SHA-512 matches the npm integrity field; raw native payload SHA-256 values are the provider pins. Direct distribution is verified by the unchanged installer at build time.",
       "beforeSha256": {
         "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
         "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
       },
       "afterSha256": {
-        "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
-        "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
+        "amd64": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+        "arm64": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c"
       },
       "hostSha256": null,
       "codeModeHost": null,
@@ -35,7 +35,33 @@
         "engines": {
           "node": ">=18.0.0"
         }
-      }
+      },
+      "nativePackages": [
+        {
+          "architecture": "x64",
+          "package": "@anthropic-ai/claude-code-linux-x64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.353.tgz",
+          "tarballSha256": "5f988c55cc8cd6f5bfaa8158ab31c46cfacb715d1123f068c1eccfb7c79e7e87",
+          "integrity": "sha512-LLVrbo5J4D4//6I7dIgjByiWa11cKTS4Urj61LyE454PR8oa4jnp9xmDXqTihZ9qd6tvGhVaxwHvUBsM2htqcg==",
+          "binarySha256": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+          "checkedAt": "2026-12-21T05:39:19.881021+00:00",
+          "publishedAt": "2026-12-18T17:39:47.684Z"
+        },
+        {
+          "architecture": "arm64",
+          "package": "@anthropic-ai/claude-code-linux-arm64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.353.tgz",
+          "tarballSha256": "123ec2e9629686ea53223cd3e7d0f98bab3745ed08989022b06af3bd18852e2a",
+          "integrity": "sha512-iMeS4NTdjNypoqMUR+m/trI72QFVaFtNxKO6WsOHksDU3K+YLNBc759A3dxiz5qfIAxsplElfzlqMQc+GU7qnQ==",
+          "binarySha256": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c",
+          "checkedAt": "2026-12-21T05:39:20.858389+00:00",
+          "publishedAt": "2026-12-18T17:39:05.037Z"
+        }
+      ]
     },
     {
       "section": "providers",
@@ -126,21 +152,21 @@
       "section": "providers",
       "component": "deepseek",
       "before": "2.1.322",
-      "after": "2.1.322",
+      "after": "2.1.353",
       "latestObserved": "2.1.353",
-      "publishedAt": "2026-11-10T01:58:41.811Z",
-      "source": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code/2.1.322",
-      "status": "unknown",
-      "reason": "Native distribution manifest and binaries return HTTP 403. npm advertises 2.1.353 (2026-12-18T17:37:34.129Z), but that does not verify matching native artefacts. Independent provider pins retained.",
-      "withdrawal": "npm latest is not deprecated; native artefact withdrawal status unknown.",
-      "integrity": "Retained baseline pin; artefact was not downloaded again in this run.",
+      "publishedAt": "2026-12-18T17:39:47.684Z",
+      "source": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.353",
+      "status": "updated",
+      "reason": "Official platform packages contain native ELF binaries, not just an npm alias. Both packages clear 24 hours. Real ARM64 worker-builder loopback protocol and credential-routing probes passed. Direct native URL byte identity still needs fresh CI.",
+      "withdrawal": "Neither official Linux platform package is deprecated; registry withdrawal was not indicated.",
+      "integrity": "Each tarball SHA-512 matches the npm integrity field; raw native payload SHA-256 values are the provider pins. Direct distribution is verified by the unchanged installer at build time.",
       "beforeSha256": {
         "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
         "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
       },
       "afterSha256": {
-        "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
-        "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
+        "amd64": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+        "arm64": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c"
       },
       "hostSha256": null,
       "codeModeHost": null,
@@ -154,7 +180,33 @@
         "engines": {
           "node": ">=18.0.0"
         }
-      }
+      },
+      "nativePackages": [
+        {
+          "architecture": "x64",
+          "package": "@anthropic-ai/claude-code-linux-x64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.353.tgz",
+          "tarballSha256": "5f988c55cc8cd6f5bfaa8158ab31c46cfacb715d1123f068c1eccfb7c79e7e87",
+          "integrity": "sha512-LLVrbo5J4D4//6I7dIgjByiWa11cKTS4Urj61LyE454PR8oa4jnp9xmDXqTihZ9qd6tvGhVaxwHvUBsM2htqcg==",
+          "binarySha256": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+          "checkedAt": "2026-12-21T05:39:19.881021+00:00",
+          "publishedAt": "2026-12-18T17:39:47.684Z"
+        },
+        {
+          "architecture": "arm64",
+          "package": "@anthropic-ai/claude-code-linux-arm64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.353.tgz",
+          "tarballSha256": "123ec2e9629686ea53223cd3e7d0f98bab3745ed08989022b06af3bd18852e2a",
+          "integrity": "sha512-iMeS4NTdjNypoqMUR+m/trI72QFVaFtNxKO6WsOHksDU3K+YLNBc759A3dxiz5qfIAxsplElfzlqMQc+GU7qnQ==",
+          "binarySha256": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c",
+          "checkedAt": "2026-12-21T05:39:20.858389+00:00",
+          "publishedAt": "2026-12-18T17:39:05.037Z"
+        }
+      ]
     },
     {
       "section": "toolchains",
@@ -1842,6 +1894,63 @@
       "shellcheckTargeted": "227 passed, 0 failed before adding the final conflicting-selection assertion; the final full gate passed with that assertion",
       "containerTargeted": "186 passed, 0 failed",
       "awsReference": "exit 0: 22 assertions, 10 resources; MetadataOptions documented unsupported gap"
+    },
+    "nativeProviderQualification": {
+      "version": "2.1.353",
+      "platforms": [
+        {
+          "architecture": "x64",
+          "package": "@anthropic-ai/claude-code-linux-x64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.353.tgz",
+          "tarballSha256": "5f988c55cc8cd6f5bfaa8158ab31c46cfacb715d1123f068c1eccfb7c79e7e87",
+          "integrity": "sha512-LLVrbo5J4D4//6I7dIgjByiWa11cKTS4Urj61LyE454PR8oa4jnp9xmDXqTihZ9qd6tvGhVaxwHvUBsM2htqcg==",
+          "binarySha256": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+          "checkedAt": "2026-12-21T05:39:19.881021+00:00",
+          "publishedAt": "2026-12-18T17:39:47.684Z"
+        },
+        {
+          "architecture": "arm64",
+          "package": "@anthropic-ai/claude-code-linux-arm64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.353.tgz",
+          "tarballSha256": "123ec2e9629686ea53223cd3e7d0f98bab3745ed08989022b06af3bd18852e2a",
+          "integrity": "sha512-iMeS4NTdjNypoqMUR+m/trI72QFVaFtNxKO6WsOHksDU3K+YLNBc759A3dxiz5qfIAxsplElfzlqMQc+GU7qnQ==",
+          "binarySha256": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c",
+          "checkedAt": "2026-12-21T05:39:20.858389+00:00",
+          "publishedAt": "2026-12-18T17:39:05.037Z"
+        }
+      ],
+      "protocol": [
+        {
+          "provider": "claude",
+          "requested": "fable",
+          "served": "claude-fable-5-2"
+        },
+        {
+          "provider": "claude",
+          "requested": "opus",
+          "served": "claude-opus-5-5"
+        },
+        {
+          "provider": "claude",
+          "requested": "sonnet",
+          "served": "claude-sonnet-5-5"
+        },
+        {
+          "provider": "claude",
+          "requested": "haiku",
+          "served": "claude-haiku-5-5"
+        },
+        {
+          "provider": "deepseek",
+          "requested": "deepseek-v4",
+          "served": "deepseek-v4"
+        }
+      ],
+      "credentials": "Fixture-only loopback headers asserted: Claude API key; DeepSeek selected bearer and no Anthropic API key. Registered provider invocation/environment builders used. No live provider contacted."
     }
   }
 }

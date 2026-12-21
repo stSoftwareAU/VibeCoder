@@ -46,10 +46,10 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 
 | Component | Before | Selected | Selected publication (UTC) | Outcome |
 | --- | --- | --- | --- | --- |
-| claude | 2.1.322 | 2.1.322 | 2026-11-10T01:58:41.811Z | unknown |
+| claude | 2.1.322 | 2.1.353 | 2026-12-18T17:39:47.684Z (latest platform) | updated |
 | codex | 0.167.2 | 0.179.0 | 2026-12-17T22:51:58Z | updated |
 | gemini | 0.68.0 | 0.68.0 | 2026-11-10T21:22:49.277Z | held |
-| deepseek | 2.1.322 | 2.1.322 | 2026-11-10T01:58:41.811Z | unknown |
+| deepseek | 2.1.322 | 2.1.353 | 2026-12-18T17:39:47.684Z (latest platform) | updated |
 | shellcheck | 0.11.0 | 0.12.0 | 2026-12-03T04:47:02Z | updated |
 | actionlint | 1.7.12 | 1.7.12 | 2026-03-30T17:49:21Z | current-release |
 | cargo-deny | 0.20.2 | 0.22.3 | 2026-12-03T09:23:53Z | updated |
@@ -92,9 +92,14 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 
 ### Explicit holds and unknowns
 
-- Claude/DeepSeek: npm advertises 2.1.353 (18 December, 17:37 UTC), but the
-  official native manifest and binaries return HTTP 403. Their independent
-  2.1.322 pins are retained; an npm tarball is not proof of the native assets.
+- Claude/DeepSeek: the official platform-specific npm packages contain actual
+  Linux native ELF payloads. Both tarballs were checked against npm SHA-512
+  integrity; their raw binary SHA-256 values now pin the unchanged direct
+  native installers. AMD64 and ARM64 packages were published on 18 December,
+  17:39:47 and 17:39:05 UTC respectively, both past 24 hours. Direct native
+  distribution byte identity still requires fresh CI; the native manifest
+  host remains inaccessible locally. This is independent native-payload
+  verification, not a version selected from an npm alias alone.
 - Gemini: retain 0.68.0 pending upgrade qualification. Both the baseline and
   candidate fail the worker no-MCP protocol; see the real observations below.
 - Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
@@ -165,6 +170,15 @@ same YAML; both read no licence or provider credential.
 
 ## Real compatibility observations
 
+- Claude / DeepSeek 2.1.353: the actual ARM64 native executable completed
+  five loopback protocol runs using the registered provider argument and
+  environment builders. Fable/Opus/Sonnet/Haiku resolved to
+  claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5.
+  DeepSeek preserved deepseek-v4 and authenticated with its selected bearer;
+  the fixture refused an Anthropic API-key header on that request. Each run
+  exited 0 with `fixture-native-ok`, 10 input tokens and 4 output tokens.
+  The two saved recordings retain parser coverage and normalise only working
+  directories, session IDs and message UUIDs. No live account was contacted.
 - Graft 0.31.0: downloaded tarball SHA-512 matches npm and SHA-256 matches the
   manifest. Installation keeps `--ignore-scripts`. The real
   `container/verify-graft.sh` succeeds on Linux ARM64 / Node 24.24.0. The real
