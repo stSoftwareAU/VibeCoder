@@ -93,10 +93,10 @@
       "after": "0.68.0",
       "latestObserved": "0.74.1",
       "publishedAt": "2026-11-10T21:22:49.277Z",
-      "source": "https://registry.npmjs.org/@google%2Fgemini-cli/0.74.1",
+      "source": "https://registry.npmjs.org/@google%2Fgemini-cli/0.68.0",
       "status": "held",
       "reason": "Verified 0.74.1 rejects the worker empty MCP allow-list before any provider request (Invalid policy rule: mcpName is required if specified). It also skips worker-owned per-run system settings because their parent is not root-owned. A loopback control with that flag omitted started an unselected user MCP server. Retain the baseline version and containment implementation; no security bypass to complete an upgrade.",
-      "withdrawal": "Selected version has no npm deprecation marker.",
+      "withdrawal": "Retained version has no npm deprecation marker.",
       "integrity": "Candidate 0.74.1 tarball SHA-512 matches npm integrity and SHA-256 is 12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412. Retained 0.68.0 manifest checksum is unchanged.",
       "beforeSha256": {
         "noarch": "325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006"
