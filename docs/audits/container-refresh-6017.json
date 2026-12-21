@@ -1917,7 +1917,9 @@
       "fullQuality": "PASSED with skipped config integration and Checkov after formatting correction; final unit stage 583.5s",
       "shellcheckTargeted": "227 passed, 0 failed before adding the final conflicting-selection assertion; the final full gate passed with that assertion",
       "containerTargeted": "186 passed, 0 failed",
-      "awsReference": "exit 0: 22 assertions, 10 resources; MetadataOptions documented unsupported gap"
+      "awsReference": "exit 0: 22 assertions, 10 resources; MetadataOptions documented unsupported gap",
+      "providerInstallers": "Direct targeted run: 22 passed, 0 failed in container_provider_deepseek_test.ts and container_provider_set_test.ts",
+      "fullIntegration": "Not completed: the integration task ignored file arguments and started the full list; the owned process group was stopped, then the affected installer files were run directly."
     },
     "nativeProviderQualification": {
       "version": "2.1.353",

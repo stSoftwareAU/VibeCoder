@@ -288,7 +288,11 @@ reproduction using the actual new generated workflow and unchanged base
 version-probe double also failed: main accepted worker 9.9.9 against declared
 1.2.3. Head refuses that mismatch and accepts 1.2.3. The 227-test ShellCheck
 suite, 186-test container suite and 232-test native-provider/adapter suite
-passed; the final full gate includes the conflicting-selection assertion. Three existing fixtures now report
+passed; the final full gate includes the conflicting-selection assertion.
+The two provider-installer suites also passed all 22 tests in a direct targeted
+run. An invocation of the integration task ignored its file arguments and
+started the full integration list; that owned process group was stopped. The
+full integration suite is not recorded as passed. Three existing fixtures now report
 the generated CLI's version, retaining their script, symlink and merge-scope
 assertions. Missing, malformed and conflicting pins fail closed.
 
