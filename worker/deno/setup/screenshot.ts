@@ -684,6 +684,7 @@ export function generateMcpConfig(config: ScreenshotConfig): string {
     // flags for the same reason.
     "--no-config",
     "--no-lock",
+    ...(browser.baked ? ["--cached-only"] : []),
     "--preload",
     new URL("./playwright_fs_preload.ts", import.meta.url).href,
     "--allow-read",

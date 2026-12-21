@@ -152,6 +152,7 @@ digests. Operational rollout is separate and has not been checked.
 | Pins | `container/tools.json`; shared constants in `worker/deno/setup/playwright_bundle.ts`, re-exported by screenshot setup |
 | MCP launch | `generateMcpConfig` invokes the browser-verifying launcher; per-run config remains in `agent_mcp_config.ts` |
 | Offline npm graph | `container/deno-seed/{deno.json,deno.lock,seed.ts}`; copied into durable Deno cache by `container/entrypoint.sh` |
+| Offline launch | Both generated Deno commands pass `--cached-only` for a baked browser; host dependency resolution remains available |
 | Image identity | `worker/deno/lib/container_image_hash.ts` now includes the three seed files |
 | CI browser execution | Both native image jobs invoke `.github/scripts/browser-security-smoke.sh`; existing AMD64 probes remain |
 | Audit cache | `.github/workflows/dependency-audit.yml` now keys on both lockfiles and runner architecture under `deno-browser-v2` |

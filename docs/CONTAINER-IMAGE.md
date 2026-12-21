@@ -633,6 +633,10 @@ when the seed's pins drift from `screenshot.ts`, the Containerfile ARG or
 the worker lock, and Container Build drives the MCP server from the seed
 with `--network none`.
 
+For a baked browser, the generated verifier and MCP commands also pass
+`--cached-only`: an incomplete module cache fails rather than downloading a
+dependency at run time. Host setup keeps its existing dependency resolution.
+
 The three files under `container/deno-seed/` contribute to the container image
 identity. The dependency-audit workflow's Deno module caches separately use
 `deno-browser-v2`, the runner OS and architecture, and a hash of both the worker

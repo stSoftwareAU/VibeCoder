@@ -194,3 +194,21 @@ Deno.test("MCP verifier config argument reads the pinned worker import map", asy
     "npm:playwright-core@1.66.1",
   );
 });
+
+Deno.test("baked MCP launch refuses dependency downloads with a host control", () => {
+  for (const baked of [true, false]) {
+    const server = JSON.parse(generateMcpConfig({
+      scriptDir: "/workspace",
+      browserEnvironment: {
+        baked,
+        browsersPath: baked ? "/opt/playwright-browsers" : undefined,
+        profileDir: "/tmp/browser-offline-profile",
+      },
+    })).mcpServers.playwright;
+    assertEquals(
+      server.args.filter((arg: string) => arg === "--cached-only").length,
+      baked ? 2 : 0,
+      "The baked verifier and MCP child must both require cached dependencies",
+    );
+  }
+});
