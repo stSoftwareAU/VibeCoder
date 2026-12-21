@@ -152,6 +152,11 @@ export function reviewForPost(
   );
   const withEarlier = {
     ...review,
+    earlierFindings: review.earlierFindings?.map((v) =>
+      v.verdict === "disproved" && !independentlyDisproved.has(v.index)
+        ? { ...v, verdict: "not fixed" as const, note: `Disproof evidence was not verified: ${v.note}` }
+        : v
+    ),
     findings: [
       ...review.findings,
       ...earlierFindingGaps(

@@ -917,20 +917,33 @@ body says `Closes #N` unless an entry is `partial` or `missing`, which keeps `Pa
 the run was degraded changes none of this. See
 [`docs/workflows/issue-processing.md`](docs/workflows/issue-processing.md#-a-summary-shortfall-after-the-pr-is-not-a-failed-run).
 
-**Merge the issue, split out what is found on the way** (owner, 10 December
-2026, Issue #5896). The review side follows six rules. (1) An improvement that
+**Merge the issue, split out what is found on the way** (Issues #5896, #6047).
+These principles apply fleet-wide, in every repository including VibeCoder,
+to implementation, independent review/re-review, feedback/babysitter, CI repair,
+conflict/sync, milestone rollup, dependency/security and documentation PRs,
+including human/bot-authored PRs. Review exists to merge meaningful scoped
+improvements safely. Material regressions, defects newly exposed or aggravated
+by the change, relevant missing protection and unmet approved requirements in
+the delivered scope require correction. Required checks, independent review,
+human contract protections and auto-merge policy remain in force.
+
+The review side follows six rules. (1) An improvement that
 causes no new problem is approved: the PR's scope is the issue's acceptance
 criteria as written, and a finding is blocking only when the diff itself is
 wrong, unsafe, untested or regresses behaviour, or when the change fails a case
 a criterion explicitly names. (2) Discovered work is a new issue, not a finding:
-a new edge case, stricter semantics, hardening beyond the criterion's words or a
-pre-existing defect, including a problem in the PR's own new code that it does
-not break, goes in the review's `unrelatedIssues`. It is filed as a new issue
+an actionable unrelated pre-existing defect that the PR neither causes nor
+newly exposes/aggravates goes in the review's `unrelatedIssues`. Insignificant
+preferences and nits need neither changes nor tickets. It is filed as a new issue
 labelled `idle-task`, deduplicated against open issues, at most 3 per review,
 and does not block. If the review finds log4j in use but this PR did not add it,
 the PR is approved and an issue is filed to update log4j. (3) An earlier finding
-is not escalated: a re-review judges it `fixed`, `partly` or `not fixed` only
-against its original ask, and a broader version of the same concern is a new
+is not escalated: a re-review judges its original ask against the current
+contract and callers, with a reproducer or precise source evidence. Independently
+disproved, stale or inapplicable claims use `disproved`, with finding-specific
+head/base-bound citations, rather than claiming a fix. Missing, duplicate,
+malformed, stale or inconclusive evidence stays unresolved; an implementer's
+assertion or confidence cannot retire it. A broader unrelated concern is a new
 issue. (4) A correct increment merges: a `partial` or `missing` closure entry is
 recorded and keeps `Part of #N`, so it is not a blocking finding when the
 delivered part is correct and the issue stays open for the next run; only an

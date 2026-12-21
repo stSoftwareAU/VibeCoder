@@ -399,7 +399,7 @@ async function runScenario(options: RunOptions) {
       deps,
       workDir,
       workRoot: workDir,
-      feedbackVerifierFn: options.feedbackVerifierFn,
+      feedbackVerifierFn: options.feedbackVerifierFn ?? (() => Promise.resolve({ ok: true, value: undefined, settlementVerified: true })),
       ...(options.claimAuthorOptions
         ? { claimAuthorOptions: options.claimAuthorOptions }
         : {}),
@@ -1252,7 +1252,7 @@ Deno.test("review-fix verifier - recovery must clear before pushing", async () =
       return Promise.resolve(
         checks === 1
           ? { ok: false, error: new Error("partial") }
-          : { ok: true, value: undefined },
+          : { ok: true, value: undefined, settlementVerified: true },
       );
     },
   });
@@ -1266,7 +1266,7 @@ Deno.test("review-fix verifier - recovery must clear before pushing", async () =
   );
 });
 
-Deno.test("review-fix verifier - an unavailable verifier does not block: the fix is pushed and addressed, with no failure charged (Issue #4509)", async () => {
+Deno.test("review-fix verifier - an outage permits the fix push but cannot retire an unverified review", async () => {
   const events: string[] = [];
   let checks = 0;
   const { prompts, result } = await runScenario({
@@ -1318,11 +1318,11 @@ Deno.test("review-fix verifier - an unavailable verifier does not block: the fix
     events.some((e) =>
       e.startsWith("markCommentProcessed:pr_review:rv-555:addressed")
     ),
-    true,
+    false,
   );
   assertEquals(
     events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
-    0,
+    1,
   );
 });
 

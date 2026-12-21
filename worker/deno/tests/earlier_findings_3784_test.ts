@@ -5,7 +5,10 @@ import {
   extractEarlierFindings,
   parseEarlierVerdicts,
   reviewRepairFindings,
+  verifiedEarlierDisproofs,
 } from "../lib/earlier_findings.ts";
+import { ARITHMETIC, rebuttalFixture } from "./support/review_rebuttal_fixture.ts";
+import { git } from "./support/git_repo_fixture.ts";
 
 Deno.test("review retry findings keep original problem and Fix across re-reviews", () => {
   const first = "**`a.ts:2`**: broken\n\n**Fix:** repair both paths";
@@ -298,4 +301,29 @@ Deno.test("earlier findings - a bare gap problem, with no posted header, still u
     again.problem.endsWith(`Original finding: ${originalText}`),
     true,
   );
+});
+
+Deno.test("disproof evidence - authentic citations resolve one finding; fabricated, stale and duplicate evidence do not", async () => {
+  const f = await rebuttalFixture();
+  try {
+    const verdict = f.disproof(ARITHMETIC);
+    const check = (verdicts: ReturnType<typeof parseEarlierVerdicts>, revisions = { headSha: f.headSha, baseSha: f.baseSha }) =>
+      verifiedEarlierDisproofs([ARITHMETIC], verdicts, {
+        ...revisions,
+        readSource: async (sha, file) => { const r = await git(["show", `${sha}:${file}`], f.clone); return r.code === 0 ? r.stdout : null; },
+      });
+    const accepted = await check([verdict]);
+    assertEquals(earlierFindingGaps([ARITHMETIC], [verdict], accepted), []);
+    for (const invalid of [
+      [], [verdict, verdict],
+      [{ ...verdict, evidence: { ...verdict.evidence!, finding: "Another finding" } }],
+      [{ ...verdict, evidence: { ...verdict.evidence!, sources: [{ file: "adjust.ts", quote: "return 0;" }] } }],
+      [{ ...verdict, evidence: { ...verdict.evidence!, contract: { file: "CONTRACT.md", quote: "Clamp everything." } } }],
+    ]) assertEquals((await check(invalid)).size, 0);
+    assertEquals((await check([verdict], { headSha: f.baseSha, baseSha: f.baseSha })).size, 0);
+    assertEquals((await check([verdict], { headSha: f.headSha, baseSha: f.headSha })).size, 0);
+    for (const evidence of [undefined, {}, { ...verdict.evidence, sources: [] }, { ...verdict.evidence, contract: { file: "CONTRACT.md", quote: " " } }, { ...verdict.evidence, sources: [{ file: "../outside", quote: "text" }] }]) {
+      assertThrows(() => parseEarlierVerdicts([{ ...verdict, evidence }]));
+    }
+  } finally { await f.cleanup(); }
 });

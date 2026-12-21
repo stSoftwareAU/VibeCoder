@@ -102,6 +102,25 @@ summarise, authorised.
 
 ## Coding Principles
 
+- **Material, scoped improvements fleet-wide.** Deliver the smallest complete
+  meaningful improvement against trusted current intent. This applies in every
+  repository, including VibeCoder, across implementation, independent review
+  and re-review, feedback and babysitter, CI repair, conflict/sync, milestone
+  rollup, dependency/security and documentation lanes, and human/bot-authored
+  PRs. Correct material regressions, newly exposed or aggravated defects and
+  unmet approved requirements within the delivered scope. Preserve current
+  contracts, required checks, regression protection and independent review;
+  the correct `Part of #N` increment rule still applies. Deduplicate and link
+  actionable unrelated pre-existing defects through the existing `idle-task`
+  split-out machinery; they do not block this improvement. Insignificant
+  preferences and nits need neither changes nor tickets. Before applying any
+  human or bot finding, check its reviewed revision, current requirement,
+  relevant callers and a reproducer or precise source/contract evidence. A
+  suggested fix never authorises changing another caller's contract. Fix a
+  valid material defect even when its suggested fix is wrong; answer false,
+  stale or inapplicable claims individually with independently checked
+  evidence. Confidence and implementer assertions are insufficient. Unknown
+  claims remain unresolved in the existing independent review/retry path.
 - **KISS** — Favour simplicity; avoid unnecessary complexity. Prefer the
   approach with fewer moving parts and less indirection, even if it costs a few
   more lines. Before picking a rung, read the code the change touches — its

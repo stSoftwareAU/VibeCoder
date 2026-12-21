@@ -205,7 +205,8 @@ merge until they have a review approval and CI is green.
 
 The pr_feedback prompt closes every finding in a `CHANGES_REQUESTED` review one
 of three ways: **fixed** in a commit pushed to the PR branch, **rebutted** as a
-false positive with the reason recorded in `.pr_response_message`, or **split
+false positive with the reason recorded in `.pr_response_message` and independently
+checked against the finding, reviewed head, relevant base and current contract, or **split
 out**: the author files a new issue in the same repository (or finds an open
 one that already covers it, after searching), labelled `idle-task` through
 `gh issue create --label idle-task` and never `work-on` or any other reserved
@@ -213,8 +214,9 @@ label, and links it in `.pr_response_message`. The reviewer accepts that link as
 resolving the finding, unless the finding shows the diff itself is wrong,
 unsafe, untested or regresses behaviour, or fails a case an acceptance
 criterion explicitly names; then it must be fixed or rebutted. Split out is for
-discovered work: a new edge case, stricter semantics, hardening beyond the
-criterion's words, or a pre-existing defect. The author still files no issue
+actionable unrelated pre-existing work that the PR neither causes nor newly
+exposes/aggravates and its approved requirements do not cover. Insignificant
+preferences need neither changes nor tickets. The author still files no issue
 for the remainder of this issue's own criteria (that issue stays open,
 `Part of #N`; Issue #4304). Recording a finding in the PR summary as a "known
 limitation", "follow-up" or "open violation" is not a resolution — the next
@@ -380,7 +382,8 @@ they still get the eyes reaction at claim time and keep the 60-second claim
 rule.
 
 The review is dismissed only when the run **retires** it: a fix verified on
-the remote, the agent's rebuttal posted, the escape-hatch hand-off, or the
+the remote with a conclusive verifier verdict, an independently checked rebuttal
+posted, the verified escape-hatch hand-off, or the
 second failure below. Each of those first three outcomes also requires its
 own announcement to have actually reached the PR — the push-success reply,
 the rebuttal, or the escape-hatch reply. A `gh` call that fails to post that
@@ -403,7 +406,8 @@ failure — is charged as a failed attempt instead (Issue #4304):
 The dismissal message GitHub shows on the review states the outcome, so a
 dismissed review is never mislabelled as addressed (Issue #3409). Only a
 verified pushed fix says "Changes have been addressed by the automated
-worker."; a rebuttal says no code change was made, a hand-off says it was
+worker."; a rebuttal says rejected findings require no code change and points
+to the fixes and evidence in the thread, a hand-off says it was
 handed off to a follow-up issue, and the second failure says it was not
 addressed after two automated attempts.
 
@@ -468,6 +472,19 @@ worker-marker and own-branch adoption checks, so a corrected summary can clear a
 stale-description finding before the live body is updated. Foreign bodies remain
 unchanged and the ineligible reason is logged. A build error holds the review.
 Candidate construction neither edits GitHub nor resolves evidence images.
+
+No-change rebuttals use the same verifier after ordinary finalisation, because
+there is no before-push callback when there is nothing to push. Mixed rounds
+require valid material findings fixed and false findings independently
+disproved individually. The `disproved` outcome carries the original finding,
+exact head/base SHAs, a verbatim base-tree contract citation and head-tree
+implementation/caller citations. The worker checks those citations against
+immutable objects and checks the live head/base before settlement. It posts the
+independent finding notes with the reply. Missing, malformed, duplicate,
+fabricated, empty, stale or inconclusive evidence stays unresolved. Verifier
+outages may still allow a fix push; they do not authorise retiring its review.
+Existing retry handling, independent fleet review, required checks and auto-merge
+arming remain in force; no extra verifier runs on unrelated lanes.
 
 When verification still blocks, a measured zero unpushed commits lets the worker
 refresh the already-pushed description before recording the hold. Unpushed or

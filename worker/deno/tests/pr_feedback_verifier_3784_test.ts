@@ -4,9 +4,12 @@ import {
   parseReviewReply,
   type PrePrVerifierInput,
   type PrePrVerifierResult,
+  runPrePrVerifier,
 } from "../lib/pre_pr_verifier.ts";
 import { makeRecordingLogger } from "./support/fake_claim_hub.ts";
 import { prResponseMessagePath } from "../lib/pr_branch_preparation.ts";
+import { ARITHMETIC, STALE, LINT, rebuttalFixture } from "./support/review_rebuttal_fixture.ts";
+import { gitOk } from "./support/git_repo_fixture.ts";
 
 Deno.test("feedback verifier - full review and rebuttal reach the disposable verifier without consuming the reply", async () => {
   const dir = await Deno.makeTempDir();
@@ -43,7 +46,7 @@ Deno.test("feedback verifier - full review and rebuttal reach the disposable ver
         return Promise.resolve({
           status: "checked",
           review: parseReviewReply(
-            '{"summary":"clean","findings":[],"testChanges":"none"}',
+            '{"summary":"clean","findings":[],"testChanges":"none","earlierFindings":[{"index":1,"verdict":"fixed","note":"Checked current code and contract."}]}',
           ),
         });
       },
@@ -76,7 +79,7 @@ Deno.test("feedback verifier - malformed and blocking results fail closed", asyn
     logger: makeRecordingLogger().logger,
   };
   const clean = parseReviewReply(
-    '{"summary":"clean","findings":[],"testChanges":"none"}',
+    '{"summary":"clean","findings":[],"testChanges":"none","earlierFindings":[{"index":1,"verdict":"fixed","note":"Checked current code and contract."}]}',
   );
   try {
     for (
@@ -213,7 +216,7 @@ for (const owned of ["marker", "own-branch"] as const) {
           return Promise.resolve({
             status: "checked",
             review: parseReviewReply(
-              '{"summary":"clean","findings":[],"testChanges":"none"}',
+              '{"summary":"clean","findings":[],"testChanges":"none","earlierFindings":[{"index":1,"verdict":"fixed","note":"Checked current code and contract."}]}',
             ),
           });
         },
@@ -279,4 +282,54 @@ Deno.test("feedback verifier - candidate errors name the PR and branch and never
       throws ? "summary unreadable" : "facts malformed",
     );
   }
+});
+
+Deno.test("feedback verifier - repository-grounded arithmetic, stale-anchor and lint rebuttals need no production edit", async () => {
+  const f = await rebuttalFixture();
+  try {
+    for (const finding of [ARITHMETIC, STALE, LINT]) {
+      await Deno.writeTextFile(prResponseMessagePath(f.clone), "The proposed change would violate the contract.");
+      const verdicts = [f.disproof(finding)];
+      const result = await verifyFeedbackFix({
+        repo: "a/b", prNumber: 42, repoPath: f.clone, branchName: "feature",
+        workerName: "worker", githubUser: "bot", commentBody: finding,
+        settlementOnly: true, timeoutSeconds: 10, logger: makeRecordingLogger().logger,
+      }, {
+        runGh: async () => JSON.stringify({ baseRefName: "main", headRefName: "foreign", title: "Signed display", body: "Display signed adjustments." }),
+        ask: f.deps(verdicts).ask,
+        verify: (input) => runPrePrVerifier({ ...input, baseRef: f.baseSha }, f.deps(verdicts)),
+      });
+      assert(result.ok, result.ok ? "" : result.error.message);
+      assertEquals(result.settlementVerified, true);
+      assertStringIncludes(result.evidenceReply!, "Finding 1 independently disproved");
+      assertStringIncludes(result.evidenceReply!, f.headSha);
+      assertEquals((await gitOk(["status", "--porcelain", "--untracked-files=no"], f.clone)).trim(), "");
+      assertEquals((await gitOk(["rev-parse", "HEAD"], f.clone)).trim(), f.headSha);
+    }
+  } finally { await f.cleanup(); }
+});
+
+Deno.test("feedback verifier - missing/duplicate verdicts, fabricated evidence and outages cannot clear a no-change rebuttal", async () => {
+  const f = await rebuttalFixture();
+  try {
+    const good = f.disproof(ARITHMETIC);
+    for (const verdicts of [[], [good, good], [{ ...good, evidence: { ...good.evidence!, sources: [{ file: "adjust.ts", quote: "invented proof" }] } }]]) {
+      const result = await verifyFeedbackFix({
+        repo: "a/b", prNumber: 42, repoPath: f.clone, branchName: "feature", workerName: "w", githubUser: "bot",
+        commentBody: ARITHMETIC, settlementOnly: true, timeoutSeconds: 10, logger: makeRecordingLogger().logger,
+      }, {
+        runGh: async () => JSON.stringify({ baseRefName: "main", headRefName: "foreign", title: "Signed display", body: "Display signed adjustments." }),
+        ask: f.deps(verdicts).ask,
+        verify: async () => ({ status: "checked", review: f.review(verdicts), revisions: { headSha: f.headSha, baseSha: f.baseSha } }),
+      });
+      assertEquals(result.ok, false);
+      if (!result.ok) assertStringIncludes(result.error.message, "Earlier finding 1");
+    }
+    const result = await verifyFeedbackFix({ repo: "a/b", prNumber: 42, repoPath: f.clone, branchName: "feature", workerName: "w", githubUser: "bot", commentBody: ARITHMETIC, settlementOnly: true, timeoutSeconds: 10, logger: makeRecordingLogger().logger }, {
+      runGh: async () => JSON.stringify({ baseRefName: "main", headRefName: "foreign", title: "PR", body: "body" }), ask: f.deps([]).ask,
+      verify: async () => ({ status: "not_checked", reason: "verifier offline" }),
+    });
+    assertEquals(result.ok, false);
+    if (!result.ok) assertStringIncludes(result.error.message, "verifier offline");
+  } finally { await f.cleanup(); }
 });

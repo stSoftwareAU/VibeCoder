@@ -2333,6 +2333,9 @@ async function _processFeedbackWithHeartbeat(
     const checked = await verifyBeforePush!();
     if (!checked.ok) return await holdUnverifiedReview(checked.error);
   }
+  if (commentType === "pr_review" && !hasChanges && customMessage !== undefined && !settlementVerified) {
+    return await holdUnverifiedReview(new Error("The rebuttal lacks conclusive independent verification"));
+  }
   if (evidenceRevisions !== undefined) {
     try {
       const live = JSON.parse(await deps.github.runGhCommand([
@@ -2528,7 +2531,7 @@ async function _processFeedbackWithHeartbeat(
     // review once the reply announcing it actually landed on the PR.
     if (commentType === "pr_review") {
       if (posted && (!verificationRan || settlementVerified)) {
-        await retireReview("addressed");
+        await retireReview(evidenceRevisions ? "rebuttal" : "addressed");
       } else {
         await chargeReviewFailure(
           posted ? "The fix was pushed; independent verification was unavailable, so the review stays outstanding." :
@@ -2641,6 +2644,7 @@ async function _processFeedbackWithHeartbeat(
   // post leaves the record open. It never affects arming (Issue #4291).
   if (
     commentCarriesOpenPreprReview(input.commentBody) &&
+    (commentType !== "pr_review" || !verificationRan || settlementVerified) &&
     (actuallyPushed || rebuttalPosted)
   ) {
     try {
