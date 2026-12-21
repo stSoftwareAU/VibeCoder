@@ -562,7 +562,8 @@ it would invalidate the image on every commit:
 | `container/providers/*.sh` | The coding-agent provider layer the build installs |
 | `container/toolchains/*.sh` | The monitored-repository toolchain layer the build installs |
 | `container/install-tools.sh` | The installer the build runs over the deployer's tool selection |
-| `worker/deno/deno.lock`   | The dependency set the image caches          |
+| `container/deno-seed/{deno.json,deno.lock,seed.ts}` | The offline MCP graph and dependency seed baked into the image |
+| `worker/deno/deno.lock`   | The worker dependency inventory          |
 | `container_tools` (`.config.json`) | The extra tools this deployment bakes in |
 | `agent_providers` (`.config.json`) | The coding-agent CLIs this deployment bakes in |
 | `container_extension` (`.config.json`) | The private extension directory this deployment builds on top |
