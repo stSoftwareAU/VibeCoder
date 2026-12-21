@@ -116,13 +116,22 @@ _enabled_ coding-agent provider:
   subprocess can read another vendor's secret. The sub-directory names come from
   the provider descriptors, so the enabled set decides which directories are
   mounted without touching the mount construction.
-- **The launch plan stages one token per provider pool (Issue #5973).** The host
-  launch-plan command selects one token from a provider's token pool with the
+- **The launch plan stages each provider's own token (Issue #5973).** The host
+  launch-plan command selects one token from the Claude token pool with the
   same selector and budget probe the worker used in the container, run on the
-  host at launch (primed with the previous run's spent pool label, a file stem
-  only, with its reset capped at seven days from when the host accepted it,
-  however often it is read), copies only that token
-  file plus the sub-directory's non-token regular files to
+  host at launch (probing the pool first, then primed with the pool labels runs
+  reported spent, file stems only, at most 16, each with its reset capped at
+  seven days from when the host accepted it, however often it is read; a spent
+  label the host measured is ranked on its measured budget, and the run's claim
+  is used only for a label the host could not measure). For every enabled
+  provider it copies that provider's own token file (the selected token
+  for Claude) plus the sub-directory's other regular files within the 64 KiB
+  cap that have no `KEY=value` entry for the provider's credential variables
+  and contain no pool token's value (a `KEY=value` second credential under
+  another name, such as a `provider.env.bak` backup, stays on the host; a
+  credential in another form, the Codex and Gemini JSON login seeds
+  (`auth.json`, `oauth_creds.json`), which subscription login needs, or a second
+  credential written as JSON or a bare key, is staged and readable) to
   `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
   `0700`, files `0600`) and mounts that copy read-only at the provider's
   credential target, instead of the whole sub-directory. Unselected pool files
@@ -140,9 +149,10 @@ _enabled_ coding-agent provider:
   provider fallback, and the host restart backoff restarts sooner, after which
   the next launch selects again. Limits: the selected token is
   still readable by the container's single account, which the coding agent
-  shares; other enabled providers' sub-directories (single credentials kept for
-  provider fallback) are still mounted whole; concurrent runs in one container
-  share the one selected token; and a plan built without the staging sources
+  shares; the Codex, Gemini and DeepSeek single credentials are still mounted,
+  as staged copies of their own token file plus those non-token files, because supported provider
+  fallback runs inside the container and needs them; concurrent runs in one
+  container share the one selected token; and a plan built without the staging sources
   (tests, the tabletop runner) still mounts the whole sub-directory.
 - **The container-side `/home/vibe/.vibe-coder` is a local 0700 directory
   (Issue #5879).** That is the path inside the container, not the host's
@@ -437,8 +447,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   sub-directory read-only, and none mounts a GitHub App key kept at the
   credential directory's root or passes a `GITHUB_APP_*` `--env`. That is the
   launch plan only; no container was started on any runtime. R11 stays open,
-  and R9 (provider credentials) is only narrowed (the unselected pool files are
-  no longer mounted, Issue #5973; the selected token still is) and stays open.
+  and R9 (provider credentials) is only narrowed (the unselected pool files and a second
+  credential under another name are no longer mounted, Issue #5973; the
+  selected token and the other providers' own token files still are) and stays open.
 
 ## The container root filesystem is read-only
 

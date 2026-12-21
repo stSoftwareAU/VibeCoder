@@ -351,6 +351,15 @@ export interface ContainerLaunchInputs {
    * layered tag.
    */
   containerExtension?: ContainerExtensionLaunch;
+  /**
+   * Other images this checkout builds and runs, which the launch's tag prune
+   * must keep although this launch does not run them: the review loop's image
+   * chain, built with the reviewer providers and so a different tag. Without
+   * them the worker's per-launch prune untagged the review image every hour
+   * and the next review round rebuilt it, growing the builder cache without
+   * bound.
+   */
+  siblingImages?: readonly string[];
 }
 
 /** The operator's private layer, as the plan needs it (Issue #980). */
@@ -1329,9 +1338,12 @@ export function buildContainerLaunchPlan(
     // own `gh` material and each enabled provider's, and nothing else that may
     // sit beside them in the credential directory (Issues #4067, #4108). A
     // provider that is not enabled has no mount, so no vendor can read
-    // another's secret from inside the container. A pooled provider's source
-    // may be a staged copy holding only the selected token (Issue #5973), so
-    // the unselected pool files are not readable either.
+    // another's secret from inside the container. Every provider's source is a
+    // staged copy (Issue #5973), pooled or not, holding its selected token file
+    // and the non-token files with no `KEY=value` credential entry or token
+    // value, so an unselected pool file or a `KEY=value` second credential kept
+    // beside it is not readable; a credential in another form still is. The
+    // directory itself is the fallback only for a caller that stages nothing.
     ...[
       GH_CREDENTIAL_SUBDIR,
       ...providers.map((provider) => provider.credentials.subdir),
@@ -1646,7 +1658,14 @@ export function buildContainerLaunchPlan(
     // without an extension — the standard build is its own whole chain; two
     // with one, because the layer is built FROM the standard image and a
     // prune told only the leaf would untag that base on every launch.
-    keepImages: runImage === image ? [image] : [runImage, image],
+    // Then the sibling images this checkout also builds — the review loop's
+    // — so the prune does not untag them for the next round to rebuild.
+    keepImages: [
+      ...new Set([
+        ...(runImage === image ? [image] : [runImage, image]),
+        ...(inputs.siblingImages ?? []),
+      ]),
+    ],
     containerName,
     watchdogSeconds: Math.floor(inputs.watchdogSeconds),
     mounts,
