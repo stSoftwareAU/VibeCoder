@@ -882,7 +882,7 @@
       "publishedAt": null,
       "source": "https://hub.docker.com/r/floci/floci",
       "status": "unknown",
-      "reason": "2.7.0 GitHub release is eligible (2026-12-15T06:48:25Z), but Docker Hub/OCI endpoints return HTTP 403. The index and both /app/application digests must move together; all retained.",
+      "reason": "GitHub publishes the 2.7.0 standalone native asset digests, but the OCI index and identity of /app/application inside that image cannot be verified. Retain the coupled 2.3.0 image/native pins rather than assume a standalone release binary matches the image payload.",
       "withdrawal": "unknown",
       "integrity": "Retained baseline pin; artefact was not downloaded again in this run.",
       "beforeSha256": {
@@ -899,8 +899,15 @@
       "ageException": null,
       "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "https://hub.docker.com/r/floci/floci",
-        "error": "curl: (22) The requested URL returned error: 403"
+        "source": "https://github.com/floci-io/floci/releases/tag/2.7.0",
+        "latestObserved": "2.7.0",
+        "publishedAt": "2026-12-15T06:48:25Z",
+        "standaloneAssetSha256": {
+          "amd64": "ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1",
+          "arm64": "379c7f9f40c31bb267af87478d85caff659ae1fa77fd1523e83763bbbe5a97fa",
+          "arm64-baseline": "058442d0d09f82e406fe44aee6c7a903e817932b2a37ed00f099b261a86f51be"
+        },
+        "imagePayloadIdentity": "unknown"
       },
       "assetDigestMatches": {
         "amd64": [],
@@ -1195,7 +1202,13 @@
       "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
         "source": "https://hub.docker.com/v2/repositories/denoland/deno/tags/bin-2.9.9",
-        "error": "curl: (22) The requested URL returned error: 403"
+        "error": "curl: (22) The requested URL returned error: 403",
+        "softwareRelease": {
+          "version": "2.9.9",
+          "publishedAt": "2026-12-09T10:38:30Z",
+          "source": "https://github.com/denoland/deno/releases/tag/v2.9.9",
+          "imageIndexPublication": "unknown"
+        }
       }
     },
     {
@@ -1951,6 +1964,14 @@
         }
       ],
       "credentials": "Fixture-only loopback headers asserted: Claude API key; DeepSeek selected bearer and no Anthropic API key. Registered provider invocation/environment builders used. No live provider contacted."
+    },
+    "semgrepMirror": "GitHub Packages version metadata refused this credential with HTTP 403 (read:packages required); no credential scope was expanded.",
+    "sudoTracker": "Debian security tracker also returned HTTP 403; no currency claim added.",
+    "nativeProviderCi": {
+      "run": 50737723570,
+      "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50737723570",
+      "revision": "047068871068c4b1993bc2c1430dc81eff9adb86",
+      "status": "running; validates 2.1.353 direct native source hashes and the refreshed Ruby base"
     }
   }
 }

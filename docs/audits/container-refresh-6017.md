@@ -108,9 +108,10 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   returns HTTP 403, so the wheel and both CI image references stay coupled at
   1.182.1. Checkov similarly retains its complete 3.3.29 image reference: PyPI
   advertises 3.4.15, but its matching image cannot be verified.
-- Floci: GitHub reports 2.7.0, published 15 December. The OCI index and extracted
-  AMD64/ARM64 native binary hashes cannot be retrieved. Both the 2.3.0 image
-  and its native hashes remain together.
+- Floci: GitHub reports 2.7.0, published 15 December, with standalone native
+  asset digests. Its OCI index and the identity of `/app/application` inside
+  that image remain unverified. A standalone asset is not assumed to match
+  the image payload: both the 2.3.0 image and its native hashes remain together.
 - AWS CLI: the upstream v2 changelog commit `1fd455a310c7` names 2.44.5
   (18 December, 22:11 UTC). The actual distribution host returns HTTP 403;
   binary publication, signature and checksums are unknown. AWS Emulator's

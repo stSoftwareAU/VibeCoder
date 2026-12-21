@@ -1,7 +1,7 @@
 /**
  * The Claude output adapter (Issue #1695, parent #1694).
  *
- * Every stdout fixture is a real recording from the pinned Claude Code
+ * Every stdout fixture is a real recording from the Claude Code
  * 2.1.261 / 2.1.353 CLIs, or is derived from their envelope shapes —
  * `tests/fixtures/agent_output/README.md` states which is which and how the
  * recordings were made.

@@ -42,8 +42,8 @@ its complete gRPC protocol or a container build.
 ## Recorded — Claude / DeepSeek native CLI 2.1.353
 
 `claude-2.1.353-recorded.jsonl` and `deepseek-2.1.353-recorded.jsonl` came
-from the integrity-verified official Linux ARM64 native package on Node's host
-platform. The native binary needs no Node wrapper. The registered providers'
+from the integrity-verified official native package on Linux ARM64. The
+registered providers'
 `buildInvocation` and `buildChildEnv` methods supplied the actual worker argv
 and environment; the CLI contacted a loopback Anthropic-protocol SSE fixture
 with synthetic credentials, isolated HOME/config and no ambient MCP settings.
