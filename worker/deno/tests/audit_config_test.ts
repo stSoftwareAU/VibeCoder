@@ -249,17 +249,20 @@ Deno.test("dependency-audit notify step fires on a failed scheduled run", () => 
 // ---------------------------------------------------------------------------
 
 Deno.test("dependency audit cache changes with the browser seed lock and architecture", () => {
-  const steps = loadWorkflow().jobs["deno-audit"].steps;
-  // deno-lint-ignore no-explicit-any
-  const cache = steps.find((step: any) =>
-    step.uses?.startsWith("actions/cache@") &&
-    step.with?.path === "~/.cache/deno"
-  );
-  assertEquals(
-    cache?.with.key,
-    "deno-browser-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/deno/deno.lock', 'container/deno-seed/deno.lock') }}",
-  );
-  assertEquals(cache.with["restore-keys"], undefined);
+  for (const job of ["deno-audit", "advisory-tracking"]) {
+    const steps = loadWorkflow().jobs[job].steps;
+    // deno-lint-ignore no-explicit-any
+    const cache = steps.find((step: any) =>
+      step.uses?.startsWith("actions/cache@") &&
+      step.with?.path === "~/.cache/deno"
+    );
+    assertEquals(
+      cache?.with.key,
+      "deno-browser-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/deno/deno.lock', 'container/deno-seed/deno.lock') }}",
+      `${job} cache key`,
+    );
+    assertEquals(cache.with["restore-keys"], undefined, `${job} restore keys`);
+  }
 });
 
 Deno.test("dependency-audit workflow also audits container/deno-seed", () => {

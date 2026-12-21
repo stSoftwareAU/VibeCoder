@@ -12,6 +12,7 @@ today.
 
 | Report | What it covers |
 | ------ | -------------- |
+| **[Chromium bundle verification — issue 6046](chromium-6046-provenance.md)** | Verified fix ancestry, rejected alpha browser, package and FFmpeg hashes, download failures and the remaining browser upgrade requirements |
 | **[Idle-task scans vs Anthropic & Visa harnesses](idle-task-scans-vs-anthropic-visa-harnesses-gap-analysis.md)** | Gap analysis of the scan pipeline against the Anthropic and Visa agentic security harnesses — the G1–G4 gaps that drove the – scan upgrades |
 | **[Cloudflare `security-audit-skill` coverage gap analysis](cloudflare-security-audit-gap-analysis.md)** | Detection-class comparison mapping every Cloudflare `security-audit-skill` class to its owning VibeCoder idle task |
 | **[GhostCommit — image prompt-injection threat model](ghostcommit-image-injection-assessment.md)** | The repo's threat model for image-based prompt injection: attack surface, detect-and-flag posture, and the mitigation sub-issues it scoped |
