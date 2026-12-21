@@ -261,6 +261,12 @@ The worker keeps selection, pool rotation and provider fallback. A retry or
 provider change passes through preparation and verification again. Concurrent
 Quorum calls have different invocation directories and cleanup owners.
 
+Provider-home masks include canonical login-file targets, so an unselected
+login symlink cannot expose a credential outside its home. Dangling aliases
+and login files with multiple hardlinks refuse preparation. When
+`GEMINI_CLI_HOME` is `HOME`, the Gemini state mask covers `.gemini`, preserving
+access to checkouts elsewhere under `HOME`.
+
 The nested user/mount namespace hides the configured credential root, default
 and configured provider homes, and the agent-state volume except for the
 invocation's own directory. A private PID namespace and `/proc` prevent reaching

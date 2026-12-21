@@ -25,6 +25,27 @@ import { isPersistableSessionId } from "./session_resume.ts";
 const contains = (parent: string, child: string) =>
   parent === child || child.startsWith(`${parent}/`);
 
+function providerStateHome(id: string, home: string): string {
+  return id === "gemini" ? `${home}/.gemini` : home;
+}
+
+function providerLoginFile(id: string): string {
+  return id === "codex"
+    ? "auth.json"
+    : id === "gemini"
+    ? "oauth_creds.json"
+    : ".credentials.json";
+}
+
+function providerHomes(
+  env: Record<string, string | undefined>,
+): Array<readonly [string, string | undefined]> {
+  return [["claude", env.CLAUDE_CONFIG_DIR], ["codex", env.CODEX_HOME], [
+    "gemini",
+    env.GEMINI_CLI_HOME,
+  ]];
+}
+
 async function digest(text: string): Promise<string> {
   const bytes = await crypto.subtle.digest(
     "SHA-256",
@@ -40,7 +61,7 @@ async function digest(text: string): Promise<string> {
 export interface ProviderInvocation {
   masks: string[];
   rootMask: AgentCredentialRootMask;
-  /** Publish the recovery pointer after the verified child starts. */
+  /** Publish the recovery pointer immediately before the verified launch. */
   started(): Promise<void>;
   /** Save supported session data, persist a subscription refresh, then remove temporary material. */
   finish(sessionId?: string): Promise<void>;
@@ -93,15 +114,18 @@ export async function prepareProviderInvocation(input: {
     const subscription =
       (provider.id === "codex" || provider.id === "gemini") && selectedHome;
     if (subscription) {
-      const relative = provider.id === "codex"
-        ? "auth.json"
-        : ".gemini/oauth_creds.json";
-      const source = await canonicalLaunchPath(`${selectedHome}/${relative}`);
+      const source = await canonicalLaunchPath(
+        `${providerStateHome(provider.id, selectedHome)}/${
+          providerLoginFile(provider.id)
+        }`,
+      );
       const original = await readCredentialInput(source);
       if (original === null) {
         throw new Error("selected subscription login is missing");
       }
-      const ownLogin = `${config}/${relative}`;
+      const ownLogin = `${providerStateHome(provider.id, config)}/${
+        providerLoginFile(provider.id)
+      }`;
       await Deno.mkdir(posix.dirname(ownLogin), {
         recursive: true,
         mode: 0o700,
@@ -197,10 +221,9 @@ export async function prepareProviderInvocation(input: {
           throw new Error("isolated session state aliases another path");
         }
         if (login && saved.startsWith("invocation-")) {
-          const relative = provider.id === "codex"
-            ? "auth.json"
-            : ".gemini/oauth_creds.json";
-          const previousLogin = `${previous}/${relative}`;
+          const previousLogin = `${providerStateHome(provider.id, previous)}/${
+            providerLoginFile(provider.id)
+          }`;
           if (await canonicalLaunchPath(previousLogin) !== previousLogin) {
             throw new Error("subscription state aliases another path");
           }
@@ -228,30 +251,49 @@ export async function prepareProviderInvocation(input: {
       keep: [input.cwd],
     });
     if (!rootMask) throw new Error("state isolation would hide the checkout");
+    const homes: Array<readonly [string, string | undefined]> = [
+      ["claude", `${env("HOME")}/.claude`],
+      ["codex", `${env("HOME")}/.codex`],
+      ["gemini", env("HOME")],
+      ...providerHomes({
+        CLAUDE_CONFIG_DIR: env("CLAUDE_CONFIG_DIR"),
+        CODEX_HOME: env("CODEX_HOME"),
+        GEMINI_CLI_HOME: env("GEMINI_CLI_HOME"),
+      }),
+      [provider.id, selectedHome],
+      ...agentProviderIds().flatMap((id) =>
+        providerHomes(
+          resolveAgentProvider(id).buildChildEnv({
+            HOME: env("HOME")!,
+            WORK_DIR: input.workDir,
+            VIBE_IMAGE_AGENT_PROVIDERS: "isolation",
+          }),
+        )
+      ),
+    ];
     const candidates = [
       resolveCredentialDir(env),
-      `${env("HOME")}/.claude`,
       `${env("HOME")}/.claude.json`,
-      `${env("HOME")}/.codex`,
-      `${env("HOME")}/.gemini`,
-      env("CLAUDE_CONFIG_DIR"),
-      env("CODEX_HOME"),
-      env("GEMINI_CLI_HOME"),
-      selectedHome,
-      login?.source,
-      ...agentProviderIds().flatMap((id) => {
-        const defaults = resolveAgentProvider(id).buildChildEnv({
-          HOME: env("HOME")!,
-          WORK_DIR: input.workDir,
-          VIBE_IMAGE_AGENT_PROVIDERS: "isolation",
-        });
-        return [
-          defaults.CLAUDE_CONFIG_DIR,
-          defaults.CODEX_HOME,
-          defaults.GEMINI_CLI_HOME,
-        ];
-      }),
     ];
+    for (const [id, home] of homes) {
+      if (!home) continue;
+      if (!posix.isAbsolute(home)) {
+        throw new Error("provider state path is not absolute");
+      }
+      const state = await canonicalLaunchPath(providerStateHome(id, home));
+      const credential = await canonicalLaunchPath(
+        `${state}/${providerLoginFile(id)}`,
+      );
+      try {
+        const info = await Deno.lstat(credential);
+        if (info.isFile && info.nlink !== null && info.nlink > 1) {
+          throw new Error("provider login has multiple links");
+        }
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+      candidates.push(state, credential);
+    }
     const masks: string[] = [];
     const cwd = await canonicalLaunchPath(input.cwd);
     for (const candidate of candidates) {

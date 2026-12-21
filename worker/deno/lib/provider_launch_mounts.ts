@@ -11,6 +11,17 @@ export async function canonicalLaunchPath(path: string): Promise<string> {
       return join(await Deno.realPath(existing), ...missing.reverse());
     } catch (error) {
       if (!(error instanceof Deno.errors.NotFound)) throw error;
+      try {
+        if ((await Deno.lstat(existing)).isSymlink) {
+          throw new Error(
+            "Refusing to launch: cannot canonicalise a dangling path alias (Issue #5973).",
+          );
+        }
+      } catch (metadataError) {
+        if (!(metadataError instanceof Deno.errors.NotFound)) {
+          throw metadataError;
+        }
+      }
       const parent = dirname(existing);
       if (parent === existing) throw error;
       missing.push(basename(existing));

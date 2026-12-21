@@ -115,6 +115,30 @@ Deno.test("Issue #5973: all bind mounts are checked for enclosing pools, travers
       );
       await Deno.remove(`${credentialDir}/gh`);
       await Deno.mkdir(`${credentialDir}/gh`);
+      const dangling = `${home}/dangling`;
+      await Deno.symlink(`${home}/missing-target`, dangling);
+      await assertRejects(
+        () =>
+          assertProviderMountIsolation({
+            ...plan,
+            mounts: [...plan.mounts, {
+              source: dangling,
+              target: "/extra",
+              readOnly: true,
+            }],
+          }, input),
+        Error,
+        "cannot canonicalise a dangling path alias",
+      );
+      await Deno.mkdir(`${home}/missing-target`);
+      await assertProviderMountIsolation({
+        ...plan,
+        mounts: [...plan.mounts, {
+          source: dangling,
+          target: "/extra",
+          readOnly: true,
+        }],
+      }, input);
     }
     await assertProviderMountIsolation(plan, input);
     assertEquals(

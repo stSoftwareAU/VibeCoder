@@ -464,25 +464,66 @@ Deno.test("Issue #5973: an unselected subscription login alias is hidden at its 
   try {
     const home = `${fixture.dir}/codex-state`;
     const target = `${fixture.dir}/outside-auth.json`;
+    const targetText = JSON.stringify({
+      auth_mode: "chatgpt",
+      tokens: {
+        access_token: "synthetic-unselected-access",
+        refresh_token: "synthetic-unselected-refresh",
+        account_id: "unselected-account",
+      },
+    });
     await Deno.mkdir(home);
-    await Deno.writeTextFile(target, "synthetic-unselected-login");
+    await Deno.writeTextFile(target, targetText);
     await Deno.symlink(target, `${home}/auth.json`);
+    assertEquals(resolveCodexAuthMode(home, () => undefined).mode, "chatgpt");
     fixture.parent.CODEX_HOME = `${fixture.dir}/missing/../codex-state`;
     const run = await fixture.prepare("claude");
     try {
-      assert(run.invocation.masks.includes(target), "the unselected login must also be hidden through its external target");
+      assert(
+        run.invocation.masks.includes(target),
+        "the unselected login must also be hidden through its external target",
+      );
       assertEquals(run.child.CODEX_HOME, undefined);
-    } finally { await run.invocation.finish(); }
-    assertEquals(await Deno.readTextFile(target), "synthetic-unselected-login");
-  } finally { await fixture.cleanup(); }
+    } finally {
+      await run.invocation.finish();
+    }
+    assertEquals(await Deno.readTextFile(target), targetText);
+    await Deno.remove(target);
+    await assertRejects(
+      () => fixture.prepare("claude"),
+      Error,
+      "cannot canonicalise a dangling path alias",
+    );
+    await Deno.writeTextFile(target, targetText);
+    await Deno.remove(`${home}/auth.json`);
+    await Deno.link(target, `${home}/auth.json`);
+    await assertRejects(
+      () => fixture.prepare("claude"),
+      Error,
+      "provider login has multiple links",
+    );
+    assertEquals(await Deno.readTextFile(target), targetText);
+    await Deno.remove(`${home}/auth.json`);
+    await Deno.writeTextFile(`${home}/auth.json`, targetText);
+    const allowed = await fixture.prepare("claude");
+    await allowed.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
 });
 
 Deno.test("Issue #5973: Gemini can keep its subscription under HOME while only its CLI state is hidden", async () => {
   const fixture = await providerInvocationFixture();
   try {
+    fixture.parent.WORK_DIR = `${fixture.parent.HOME}/work`;
+    await Deno.mkdir(fixture.parent.WORK_DIR);
     const seed = `${fixture.dir}/seed`;
     await Deno.mkdir(seed);
-    await Deno.writeTextFile(`${seed}/oauth_creds.json`, JSON.stringify({ refresh_token: "synthetic-google-home-refresh" }), { mode: 0o600 });
+    await Deno.writeTextFile(
+      `${seed}/oauth_creds.json`,
+      JSON.stringify({ refresh_token: "synthetic-google-home-refresh" }),
+      { mode: 0o600 },
+    );
     fixture.parent.GEMINI_CLI_HOME = fixture.parent.HOME!;
     await initialiseGeminiHome(seed, fixture.env);
     const run = await fixture.prepare("gemini");
@@ -490,8 +531,12 @@ Deno.test("Issue #5973: Gemini can keep its subscription under HOME while only i
       assertEquals(resolveGeminiAuthMode(run.config).mode, "login");
       assert(run.invocation.masks.includes(`${fixture.parent.HOME}/.gemini`));
       assertEquals(run.invocation.masks.includes(fixture.parent.HOME!), false);
-    } finally { await run.invocation.finish(); }
-  } finally { await fixture.cleanup(); }
+    } finally {
+      await run.invocation.finish();
+    }
+  } finally {
+    await fixture.cleanup();
+  }
 });
 
 Deno.test("Issue #5973: private process and mount namespaces hide unselected providers and concurrent state", async (t) => {
