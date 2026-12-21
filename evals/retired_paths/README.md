@@ -164,7 +164,7 @@ Elapsed time and the UTC invocation timestamp are in the artefact. Timings are
 indicative measurements from a shared host, not a performance gate.
 
 `comparison-20261221.json` records an attempted live run on the single host
-`vibe-coder-81635` at 09:40 UTC. Preflight returned: `No supported container
+`vibe-coder-81635` on 21 December 2026. Preflight returned: `No supported container
 runtime is available on linux.` Docker and Podman were both absent from PATH.
 The command exited 2 and records all 36 cells as unknown. No model invocation,
 served-model measurement, token/cost measurement, live repair rate or guidance
