@@ -1122,12 +1122,17 @@ inherited. It is an **environment** guarantee. Since Issue #5973 the
 launch-plan command selects one token on the host and mounts only that token
 file (a staged copy under `~/.vibe-coder/run-credentials/`, removed on exit; a
 `SIGKILL`ed launcher leaves it behind), so the unselected token files are not
-mounted, but a process with filesystem read access inside the container can still read the selected one — recorded as residual risk R9 in
-[the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks), where it is an open
-gap: the container's outbound network is not restricted, so a token read there
-can leave the container until egress is default-deny (#3698). Add a second
-subscription knowing that the token the run selects carries that exposure,
-whatever the environment policy selected.
+mounted. Staging excludes arbitrary JSON and bare-key backups and provisions
+only recognised entries and supported Codex/Gemini subscription login fields;
+a subscription seed is not staged alongside an API credential. Missing staged
+sources and enclosing bind mounts that expose the host pool refuse the launch.
+A process sharing the worker's filesystem can still read the selected access
+of every enabled provider and the shared agent state — recorded as residual
+risk R9 in [the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks).
+Docker and Podman use default-deny egress; an allowed destination can still be
+used to misuse a readable credential. Apple container retains the measured
+partial containment limits recorded there. Adding a subscription does not
+remove the selected token's exposure.
 
 **Writing the files is your own step.** `setup.sh` provisions
 `claude/provider.env` and nothing else: there is no `VIBE_LAUNCHAGENT_*`
@@ -1525,9 +1530,8 @@ most left.
 route back to the decision — the credential pool above re-ranks on demand,
 records an exhausted window from a usage-limit result without a probe, and
 switches the run's token in one call when the container's credential directory
-holds more than one pool token (a launch plan built without staging, for
-example the tabletop runner); a staged launch holds one token and relaunches
-instead (Issue #5973, see
+holds more than one pool token in a direct host invocation; container launch
+plans require staged sources, hold one pool token and relaunch instead (Issue #5973, see
 [Which Claude token a run uses](#which-claude-token-a-run-uses)) — but nothing
 consults it *before* an agent spawn yet. So a subscription that runs out mid-run still takes the retry
 ladder (two retries, roughly five then ten minutes) and then fails the run,

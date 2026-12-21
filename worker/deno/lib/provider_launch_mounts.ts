@@ -2,7 +2,8 @@
 import { basename, dirname, join, resolve } from "node:path";
 import type { ContainerLaunchPlan } from "./container_launch.ts";
 
-export async function canonicalLaunchPath(path: string): Promise<string> {
+/** Normalise the entire path before following its longest existing prefix. */
+async function canonicalLaunchPath(path: string): Promise<string> {
   let existing = resolve(path);
   const missing: string[] = [];
   for (;;) {
@@ -35,6 +36,11 @@ export async function assertProviderMountIsolation(
   const credentialRoot = await canonicalLaunchPath(input.credentialDir);
   const stageRoot = await canonicalLaunchPath(input.stageRoot);
   const gh = await canonicalLaunchPath(`${input.credentialDir}/gh`);
+  if (gh !== join(credentialRoot, "gh")) {
+    throw new Error(
+      "Refusing to launch: GitHub credential mount aliases another directory (Issue #5973).",
+    );
+  }
   const allowed = new Set(
     await Promise.all([
       ...Object.values(input.providerSources),

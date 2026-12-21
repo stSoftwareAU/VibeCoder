@@ -124,21 +124,22 @@ _enabled_ coding-agent provider:
   seven days from when the host accepted it, however often it is read; a spent
   label the host measured is ranked on its measured budget, and the run's claim
   is used only for a label the host could not measure). For every enabled
-  provider it copies that provider's own token file (the selected token
-  for Claude) plus the sub-directory's other regular files within the 64 KiB
-  cap that have no `KEY=value` entry for the provider's credential variables
-  and contain no pool token's value (a `KEY=value` second credential under
-  another name, such as a `provider.env.bak` backup, stays on the host; a
-  credential in another form, the Codex and Gemini JSON login seeds
-  (`auth.json`, `oauth_creds.json`), which subscription login needs, or a second
-  credential written as JSON or a bare key, is staged and readable) to
+  provider it provisions recognised entries from the selected token file.
+  Without an API credential it also provisions that provider's supported
+  subscription seed: Codex `auth.json` (one ChatGPT account) or Gemini
+  `oauth_creds.json` (one Google account). The seed is projected onto recognised
+  login fields; alternate account collections and unrelated fields stay on the
+  host. A seed is not staged alongside an API credential. Other files,
+  including JSON backups, bare keys, notes and nested directories, stay on the
+  host. The launch inputs are written to
   `~/.vibe-coder/run-credentials/<container-name>/<subdir>/` (directories
-  `0700`, files `0600`) and mounts that copy read-only at the provider's
+  `0700`, files `0600`). The host mounts that copy read-only at the provider's
   credential target, instead of the whole sub-directory. Unselected pool files
   are not mounted. The host reads each of these inputs within 64 KiB
   (`MAX_CREDENTIAL_INPUT_BYTES`): a token file over the cap refuses the launch
-  and removes its staged copy, a larger non-token file stays on the host and is
-  logged by name, and an over-cap `pool-state.json` or spent record is treated
+  and removes its staged copy; an invalid or oversized subscription seed also
+  refuses the launch. Unrecognised files are not read for copying and are
+  logged by name. An over-cap `pool-state.json` or spent record is treated
   as absent. A launch whose selection or staging fails is refused (the
   plan exits non-zero, the launcher loop retries and the work stays in the named
   volumes). Each launcher removes its own container's staged copy on exit; a
@@ -150,10 +151,14 @@ _enabled_ coding-agent provider:
   the next launch selects again. Limits: the selected token is
   still readable by the container's single account, which the coding agent
   shares; the Codex, Gemini and DeepSeek single credentials are still mounted,
-  as staged copies of their own token file plus those non-token files, because supported provider
-  fallback runs inside the container and needs them; concurrent runs in one
-  container share the one selected token; and a plan built without the staging sources
-  (tests, the tabletop runner) still mounts the whole sub-directory.
+  as explicitly provisioned launch inputs, because supported provider fallback
+  runs inside the container and needs them; concurrent runs in one container
+  share the selected token and agent-state volume. A plan without staged
+  provider sources now fails closed. The production command canonicalises
+  every bind source, including read-only sources, and refuses enclosing
+  mounts that would expose the host credential pool or another launch's stage.
+  These checks establish launch-plan behaviour; they do not verify runtime
+  enforcement or close the remaining per-agent isolation gap.
 - **The container-side `/home/vibe/.vibe-coder` is a local 0700 directory
   (Issue #5879).** That is the path inside the container, not the host's
   `~/.vibe-coder`. In a fleet container with virtiofs credential mounts, the

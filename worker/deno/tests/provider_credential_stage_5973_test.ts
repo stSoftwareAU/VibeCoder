@@ -33,6 +33,11 @@ import {
 } from "./support/container_launch_fixture.ts";
 import { CLAUDE_BUDGET_PROBE_URL } from "../lib/claude_token_budget.ts";
 import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
+import {
+  initialiseCodexHome,
+  resolveCodexAuthMode,
+} from "../lib/codex_auth_mode.ts";
+import { readGeminiOAuthLogin } from "../lib/gemini_auth.ts";
 import { readClaudePoolState } from "../lib/claude_pool_state.ts";
 
 const TOKEN_A = "synthetic-5973-a";
@@ -1270,6 +1275,305 @@ Deno.test("Issue #5973: provisioning excludes arbitrary JSON and bare credential
       await Deno.readTextFile(`${credentialDir}/codex/alternate-account`),
       "synthetic-5973-backup-bare",
     );
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: subscription provisioning projects one account and still initialises supported login homes", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    await Deno.mkdir(`${credentialDir}/gemini`);
+    const codexLogin = {
+      auth_mode: "chatgpt",
+      tokens: {
+        access_token: "synthetic-selected-access",
+        refresh_token: "synthetic-selected-refresh",
+        id_token: "synthetic-selected-id",
+        account_id: "synthetic-selected-account",
+        alternate: "synthetic-other-token",
+      },
+      accounts: [{ token: "synthetic-other-account" }],
+    };
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/auth.json`,
+      JSON.stringify(codexLogin),
+    );
+    await Deno.writeTextFile(
+      `${credentialDir}/gemini/oauth_creds.json`,
+      JSON.stringify({
+        refresh_token: "synthetic-selected-google",
+        expiry_date: 1893456000000,
+        accounts: [{ refresh_token: "synthetic-other-google" }],
+      }),
+    );
+    const staged = await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot: `${home}/stage`,
+      containerName: "login-projection",
+      providers: [
+        resolveAgentProvider("codex"),
+        resolveAgentProvider("gemini"),
+      ],
+      selectToken: pick("provider"),
+    });
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${staged.codex}/auth.json`)),
+      {
+        auth_mode: "chatgpt",
+        tokens: {
+          access_token: "synthetic-selected-access",
+          refresh_token: "synthetic-selected-refresh",
+          id_token: "synthetic-selected-id",
+          account_id: "synthetic-selected-account",
+        },
+      },
+    );
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${staged.gemini}/oauth_creds.json`)),
+      {
+        refresh_token: "synthetic-selected-google",
+        expiry_date: 1893456000000,
+      },
+    );
+    const codexHome = `${home}/runtime-codex`;
+    await initialiseCodexHome(
+      staged.codex!,
+      (name) => name === "CODEX_HOME" ? codexHome : undefined,
+    );
+    assertEquals(
+      resolveCodexAuthMode(codexHome, () => undefined).mode,
+      "chatgpt",
+    );
+    assertEquals(
+      readGeminiOAuthLogin(`${staged.gemini}/oauth_creds.json`).mode,
+      "login",
+    );
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: selected API credentials exclude a second subscription login and unrelated selected-file entries", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/provider.env`,
+      "CODEX_API_KEY=synthetic-selected-api\nUNRELATED=synthetic-other-file-secret\n",
+      { mode: 0o600 },
+    );
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/auth.json`,
+      JSON.stringify({ tokens: { refresh_token: "synthetic-second-account" } }),
+    );
+    const staged = await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot: `${home}/stage`,
+      containerName: "api-projection",
+      providers: [resolveAgentProvider("codex")],
+      selectToken: pick("provider"),
+    });
+    assertEquals(await names(staged.codex!), ["provider.env"]);
+    assertEquals(
+      await Deno.readTextFile(`${staged.codex}/provider.env`),
+      "CODEX_API_KEY=synthetic-selected-api\n",
+    );
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${credentialDir}/codex/auth.json`)),
+      { tokens: { refresh_token: "synthetic-second-account" } },
+    );
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: ambiguous credentials and malformed subscription seeds refuse only their launch", async () => {
+  const { home, credentialDir } = await makeHome();
+  const stageRoot = `${home}/stage`;
+  try {
+    const concurrent = await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot,
+      containerName: "concurrent",
+      providers: [claude],
+      selectToken: pick("provider-2"),
+    });
+    for (
+      const [text, expected] of [
+        [
+          '{"tokens":{"access_token":"a","refresh_token":"r"},"OPENAI_API_KEY":"second"}',
+          "one ChatGPT account without an API key",
+        ],
+        [
+          '{"tokens":{"access_token":"a","refresh_token":"r"},"auth_mode":"apikey"}',
+          "one ChatGPT account without an API key",
+        ],
+        ['{"tokens":[]}', "subscription tokens must be an object"],
+        [
+          '{"tokens":{"access_token":"a"}}',
+          "one ChatGPT account without an API key",
+        ],
+        ["[]", "subscription login must be an object"],
+        ["not JSON synthetic-secret", "subscription login is not valid JSON"],
+      ] as const
+    ) {
+      await Deno.writeTextFile(`${credentialDir}/codex/auth.json`, text!);
+      await assertRejects(
+        () =>
+          stageSelectedProviderCredentials({
+            credentialDir,
+            stageRoot,
+            containerName: "refused",
+            providers: [resolveAgentProvider("codex")],
+            selectToken: pick("provider"),
+          }),
+        Error,
+        expected,
+      );
+      assertEquals(await readAll(`${stageRoot}/refused`), new Map());
+      const valid = text.includes("OPENAI_API_KEY")
+        ? {
+          tokens: { access_token: "a", refresh_token: "r" },
+          OPENAI_API_KEY: null,
+        }
+        : text.includes("auth_mode")
+        ? {
+          tokens: { access_token: "a", refresh_token: "r" },
+          auth_mode: "chatgpt",
+        }
+        : { tokens: { access_token: "a", refresh_token: "r" } };
+      await Deno.writeTextFile(
+        `${credentialDir}/codex/auth.json`,
+        JSON.stringify(valid),
+      );
+      const control = await stageSelectedProviderCredentials({
+        credentialDir,
+        stageRoot,
+        containerName: "control",
+        providers: [resolveAgentProvider("codex")],
+        selectToken: pick("provider"),
+      });
+      assertEquals(
+        JSON.parse(await Deno.readTextFile(`${control.codex}/auth.json`)),
+        valid,
+      );
+      assertEquals(
+        await Deno.readTextFile(`${concurrent.claude}/provider-2.env`),
+        `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`,
+      );
+    }
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/provider.env`,
+      `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_A}\nANTHROPIC_API_KEY=synthetic-second\n`,
+      { mode: 0o600 },
+    );
+    await assertRejects(
+      () =>
+        stageSelectedProviderCredentials({
+          credentialDir,
+          stageRoot,
+          containerName: "refused",
+          providers: [claude],
+          selectToken: pick("provider"),
+        }),
+      Error,
+      "selected file holds multiple credentials",
+    );
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/provider.env`,
+      `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_A}\n`,
+      { mode: 0o600 },
+    );
+    const allowed = await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot,
+      containerName: "refused",
+      providers: [claude],
+      selectToken: pick("provider"),
+    });
+    assertEquals(
+      await Deno.readTextFile(`${allowed.claude}/provider.env`),
+      `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_A}\n`,
+    );
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: launch plans require staged sources instead of the original provider pool", () => {
+  const inputs = launchInputs("/home/operator/credentials");
+  const provider = resolveAgentProvider("claude");
+  const refused: (Readonly<Record<string, string>> | undefined)[] = [
+    undefined,
+    {},
+    { claude: "/home/operator/credentials/claude" },
+  ];
+  for (const providerCredentialSources of refused) {
+    assertThrows(
+      () =>
+        buildContainerLaunchPlan({
+          ...inputs,
+          agentProviders: [provider],
+          providerCredentialSources,
+        }),
+      Error,
+      "Refusing to launch:",
+    );
+  }
+  const plan = buildContainerLaunchPlan({
+    ...inputs,
+    agentProviders: [provider],
+    providerCredentialSources: { claude: "/staged/claude" },
+  });
+  assertEquals(
+    plan.mounts.find((m) => m.target.endsWith("/credentials/claude"))?.source,
+    "/staged/claude",
+  );
+});
+
+Deno.test("Issue #5973: Gemini subscription seeds reject invalid fields and accept a refreshable account", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    const source = `${credentialDir}/gemini`;
+    await Deno.mkdir(source);
+    for (
+      const [seed, expected] of [
+        [
+          { refresh_token: "refresh", expiry_date: {} },
+          "subscription field expiry_date has an invalid type",
+        ],
+        [{ refresh_token: "  " }, "must hold one Google account refresh token"],
+      ] as const
+    ) {
+      await Deno.writeTextFile(
+        `${source}/oauth_creds.json`,
+        JSON.stringify(seed),
+      );
+      const options = {
+        credentialDir,
+        stageRoot: `${home}/stage`,
+        containerName: "gemini-login",
+        providers: [resolveAgentProvider("gemini")],
+        selectToken: pick("provider"),
+      };
+      await assertRejects(
+        () => stageSelectedProviderCredentials(options),
+        Error,
+        expected,
+      );
+      const valid = { refresh_token: "refresh", expiry_date: 1893456000000 };
+      await Deno.writeTextFile(
+        `${source}/oauth_creds.json`,
+        JSON.stringify(valid),
+      );
+      const staged = await stageSelectedProviderCredentials(options);
+      assertEquals(
+        JSON.parse(
+          await Deno.readTextFile(`${staged.gemini}/oauth_creds.json`),
+        ),
+        valid,
+      );
+    }
   } finally {
     await Deno.remove(home, { recursive: true });
   }

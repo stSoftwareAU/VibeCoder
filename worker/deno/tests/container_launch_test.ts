@@ -84,11 +84,6 @@ function inputs(
       ),
     ),
     descriptor: descriptorFor("docker"),
-    volumes: {
-      work: WORK_VOLUME_NAME,
-      approvalState: APPROVAL_STATE_VOLUME_NAME,
-      agentState: AGENT_STATE_VOLUME_NAME,
-    },
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",
     containerName: "vibe-coder-4242",

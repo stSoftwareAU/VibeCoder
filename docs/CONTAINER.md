@@ -2647,16 +2647,18 @@ as spent first unless the host's own probe measured that label, so a failed
 probe does not re-select one; each label is accepted only as a credential file
 stem with its reset capped at seven days from when the host accepted it, a
 fixed expiry no later read extends), and mounts only that token file (a staged
-copy, Issue #5973) beside the sub-directory's other files that have no `KEY=value` entry for
-the provider's credential variables and contain no pool token's value, so
-exactly that one pool token is readable inside the container and exported into
-the run's environment. A `KEY=value` second credential under another name
-stays on the host. The other providers' single credentials are staged the same
-way (their own token file plus non-token files with no `KEY=value` entry or
-token value). A credential in another form is still staged and readable: the
-Codex and Gemini JSON login seeds (`auth.json`, `oauth_creds.json`), which
-subscription login needs, and a second credential written as JSON or a bare
-key.
+copy, Issue #5973). Staging provisions recognised entries from the selected
+file. Without an API credential, Codex `auth.json` and Gemini
+`oauth_creds.json` are projected onto the supported single-account login
+fields. A subscription seed is not mounted beside an API credential. JSON
+backups, bare-key backups, alternate-account collections and unrelated state
+stay on the host; the launch plan refuses missing staged provider sources.
+The production command also rejects enclosing bind mounts that expose the
+host pool or another launch's stage. Each enabled provider still has its
+selected access mounted for trusted fallback, so a process sharing the
+worker's filesystem can read those credentials. The writable agent-state
+volume remains shared. See [R9](THREAT-MODEL.md#%EF%B8%8F-residual-risks) for
+these remaining limits and the distinction between plan tests and live checks.
 
 Codex was the first addition made purely through the seam. Two
 Codex facts shape its descriptor, and both are handled in the Codex-owned

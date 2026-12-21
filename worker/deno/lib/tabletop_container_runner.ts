@@ -31,7 +31,6 @@ import { appleWorkerArgs } from "./apple_egress_launch.ts";
 
 import { startEgressSidecar, stopEgressSidecar } from "./egress_sidecar.ts";
 import {
-  AGENT_STATE_VOLUME_NAME,
   buildContainerLaunchPlan,
   type ContainerLaunchPlan,
   containerTargetPaths,
@@ -276,7 +275,7 @@ async function buildHostFixture(
       // tabletop — an adversarial exercise — isolated two volumes and then
       // mounted the PRODUCTION `vibe-agent-state` for the third. Every volume
       // this container sees is per-run and thrown away with it.
-      agentState: `${AGENT_STATE_VOLUME_NAME}-tabletop-${token}`,
+      agentState: `vibe-tabletop-agent-${token}`,
     },
   });
 

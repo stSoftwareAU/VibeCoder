@@ -1,8 +1,8 @@
 /**
  * Per-container staging of the selected provider credential (Issue #5973).
  *
- * Each enabled provider receives its selected token and, for subscription
- * login, its recognised Codex or Gemini login seed. Arbitrary files, backups
+ * Each enabled provider receives recognised selected token entries or its
+ * supported Codex or Gemini subscription login seed. Arbitrary files, backups
  * and unrelated state are never copied into the launch's provider directory.
  * The selected credentials of other enabled providers remain a containment gap.
  *
@@ -173,7 +173,10 @@ function provisionSubscriptionLogin(providerId: string, text: string): string {
       }
       projected[field] = selected;
     } else if (
-      value === null || typeof value === "string" || typeof value === "number"
+      typeof value === "string" ||
+      (field === "OPENAI_API_KEY" && value === null) ||
+      (field === "expiry_date" && typeof value === "number" &&
+        Number.isFinite(value) && value >= 0)
     ) {
       projected[field] = value;
     } else {
@@ -186,8 +189,11 @@ function provisionSubscriptionLogin(providerId: string, text: string): string {
     const tokens = projected.tokens as Record<string, unknown> | undefined;
     if (
       !tokens || typeof tokens.access_token !== "string" ||
-      !tokens.access_token ||
-      typeof tokens.refresh_token !== "string" || !tokens.refresh_token ||
+      !tokens.access_token.trim() ||
+      typeof tokens.refresh_token !== "string" ||
+      !tokens.refresh_token.trim() ||
+      (projected.auth_mode !== undefined &&
+        projected.auth_mode !== "chatgpt") ||
       (typeof projected.OPENAI_API_KEY === "string" &&
         projected.OPENAI_API_KEY.trim())
     ) {
@@ -197,15 +203,18 @@ function provisionSubscriptionLogin(providerId: string, text: string): string {
     }
   } else if (providerId === "gemini") {
     if (
-      typeof projected.refresh_token !== "string" || !projected.refresh_token
+      typeof projected.refresh_token !== "string" ||
+      !projected.refresh_token.trim()
     ) {
       throw new Error(
         "Refusing to launch: gemini login must hold one Google account refresh token (Issue #5973).",
       );
     }
-  } else {throw new Error(
+  } else {
+    throw new Error(
       "Refusing to launch: unsupported subscription login provider (Issue #5973).",
-    );}
+    );
+  }
   // Preserve recognised seeds byte for byte, including the CLI's formatting.
   const sameFields =
     Object.keys(projected).length === Object.keys(record).length &&
@@ -339,7 +348,14 @@ export async function stageSelectedProviderCredentials(options: {
         ? []
         : parseProviderCredentialEntries(
           await readRequiredTokenInput(provider.id, selectedPath),
-          provider.credentials.envVars,
+          [
+            ...provider.credentials.envVars,
+            ...(provider.id === "codex"
+              ? ["CODEX_HOME"]
+              : provider.id === "gemini"
+              ? ["GEMINI_CLI_HOME"]
+              : []),
+          ],
         );
       const pointers = new Set(["CODEX_HOME", "GEMINI_CLI_HOME"]);
       const secrets = entries.filter((entry) => !pointers.has(entry.name));

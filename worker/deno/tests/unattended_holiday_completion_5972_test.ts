@@ -927,6 +927,8 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
   await withTempDir(async (dir) => {
     const TOKEN_1 = `${SYNTHETIC_PREFIX}pool-token-1`;
     const TOKEN_2 = `${SYNTHETIC_PREFIX}pool-token-2`;
+    const BACKUP = `${SYNTHETIC_PREFIX}json-backup`;
+    const BARE = `${SYNTHETIC_PREFIX}bare-backup`;
     const credentialDir = `${dir}/credentials`;
     for (const sub of ["gh", "claude", "codex", "deepseek"]) {
       await Deno.mkdir(`${credentialDir}/${sub}`, { recursive: true });
@@ -941,6 +943,11 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
       await Deno.writeTextFile(path, `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`);
       await Deno.chmod(path, 0o600);
     }
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/backup.json`,
+      JSON.stringify({ access_token: BACKUP }),
+    );
+    await Deno.writeTextFile(`${credentialDir}/claude/old-key`, BARE);
     await Deno.writeTextFile(`${dir}/config.json`, "{}");
     const environment: Record<string, string> = {
       HOME: dir,
@@ -976,7 +983,7 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
           return;
         }
         const text = await Deno.readTextFile(path);
-        for (const token of [TOKEN_1, TOKEN_2]) {
+        for (const token of [TOKEN_1, TOKEN_2, BACKUP, BARE]) {
           if (text.includes(token)) found.push(token);
         }
       };
