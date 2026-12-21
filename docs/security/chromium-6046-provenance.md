@@ -12,7 +12,7 @@ candidate-image execution and publication are recorded separately below.
 | --- | --- | --- |
 | MCP 0.0.88 | Requires both `playwright` and `playwright-core` at exactly `1.67.0-alpha-2026-12-17` | Exact dependencies verified from the npm registry and package tarball |
 | Core `1.67.0-alpha-2026-12-17` | Chromium and headless shell `160.0.8195.19`, revision `1259`; FFmpeg `1013` | Bundled browser rejected: source lacks the fix. MCP retains this exact JavaScript driver, with an explicit verified external executable |
-| Core `1.66.1` | Chromium and headless shell `161.0.8219.4`, revision `1260`; FFmpeg `1013` | Selected external browser: source ancestry and both architectures' archive integrity/layout verified; native compatibility execution pending |
+| Core `1.66.1` | Chromium and headless shell `161.0.8219.4`, revision `1260`; FFmpeg `1013` | Selected external browser: fix ancestry, archive integrity/layout and native MCP compatibility verified on both architectures |
 
 The [published CVE record](https://www.cve.org/CVERecord?id=CVE-2026-155242)
 names Chromium bug `589815779` and the fixed stable version `159.0.8154.112`.
@@ -127,22 +127,31 @@ checks the rendered heading, then requests and verifies the PNG. It also records
 the MCP server's reported driver version and explicitly signals shutdown after
 closing stdin; EOF alone left the Deno server alive until the probe's deadline.
 
-The live synthetic probe against this worker's existing baked browser stopped
-with `Unexpected browser 149.0.7827.0` before navigation. This is an observed
-unsafe-version refusal, not patched-image acceptance. The new native CI probe
-runs both explicit and default headless-shell navigation/PNG capture, then MCP
-from the real generated config with explicit and default resolution and a stale
-cache/PATH candidate, under `--network none`.
+The final [native run 50875458430](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430)
+passed on implementation commit `167695ba639c9ef3fda0a0fc196612511afe9f66`.
+Both generated Deno commands require cached dependencies for a baked browser.
+Each probe starts with a fresh Deno cache copied from the image seed and runs
+under `--network none`. Later changes refine test fixtures and documentation.
 
-Native candidate AMD64/ARM64 acceptance after that probe correction: pending.
-Image publication and registry digests: not produced. The committed release
-workflow, `.github/workflows/release-tag.yml`, creates a source tag, attests a
-tool-version manifest and publishes that manifest. It does not publish OCI
-images. The launcher instead builds a content-derived image locally
-(`worker/deno/lib/container_launch.ts`). No approved image-publication target or
-credentials were supplied to this run. Publication remains an external release
-step after approval; candidate image IDs must not be presented as registry
-digests. Operational rollout is separate and has not been checked.
+| Native runner | Observed browser and shell | Observed MCP driver | Result |
+| --- | --- | --- | --- |
+| [AMD64](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430/job/157033336106) | `161.0.8219.4`, revision `1260` | `1.67.0-alpha-2026-12-17` | Explicit Chromium and default headless-shell navigation/PNG; MCP explicit/default navigation, inline snapshot and PNG; old explicit browser refused; stale PATH/cache entries did not win |
+| [ARM64](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430/job/157033335887) | `161.0.8219.4`, revision `1260` | `1.67.0-alpha-2026-12-17` | The same browser/MCP cases passed natively |
+
+The MCP package CLI separately reported `Version 0.0.88`; its server reports
+the driver version above. AMD64's existing screenshot probe also captured
+11,310 bytes of PNG, and its existing generated-config MCP probe captured
+7,641 bytes with 25 tools. The in-image suite passed 345 tests; live containment
+passed 16 tests with 49 steps. The Podman build passed. ARM64's existing Node,
+npm and Gemini checks passed too.
+
+These are the tested Docker image IDs (configuration digests), **not published
+registry manifest digests**:
+
+| Architecture | Candidate image ID |
+| --- | --- |
+| AMD64 | `sha256:fab665e5f4bf2c1b0b651d35118bd25b79121332cc437968b6233006f6a54746` |
+| ARM64 | `sha256:f964f8cf4ff9efa47fdbd91fb61e55582ec2246a0b050b6d5a8d1cf18244cb07` |
 
 ## Installation and cache map
 
@@ -224,16 +233,23 @@ the single PWA remediation and needs no competing fix here.
 - [x] Verify Chromium, shell and FFmpeg archives/layouts for both architectures.
 - [x] Update exact pins, installer, independent driver graph and seed locks.
 - [x] Add version/revision/checksum and workflow regressions; preserve cache fixes.
-- [ ] Observe patched native AMD64 and ARM64 browser/MCP probe results.
+- [x] Observe patched native AMD64 and ARM64 browser/MCP probe results.
 - [ ] Record the standard release's publication status and image digests.
 - [ ] Link additional owning-repository browser remediations beyond AutoTrader.
 
-The FileAPI exploit was not reproduced. Binary version checks, immutable archive
-hashes, source fix ancestry and offline selection close the known rendering
-trigger in the candidate configuration; native compatibility and release status
-remain unverified until the checks above finish. Routine minimum-age settings
-and exclusions were retained: these npm releases already clear the configured
-window; the advisory-specific security policy does not grant a routine bypass.
+Publication status: **not published**; registry digests: **none**. The committed
+release workflow, `.github/workflows/release-tag.yml`, creates a source tag,
+attests a tool-version manifest and publishes that manifest. It does not publish
+OCI images. The launcher builds content-derived images locally
+(`worker/deno/lib/container_launch.ts`). No approved OCI publication target or
+credentials were supplied. Publication after approval remains external to this
+run; later fleet rollout is separate and has not been checked.
+
+The FileAPI exploit was not reproduced. Immutable archive hashes and fix ancestry
+establish the selected patched browser; the version guard and forced executable
+close the original stale-browser selection trigger without a trivial PATH/cache
+fallback in the supported MCP launch. Routine minimum-age settings and exclusions
+were retained; these npm releases already clear the configured window.
 
 ## Module review registration
 
