@@ -16,11 +16,13 @@
  * bind-mounted back into it. The agent keeps its own token and cannot read
  * another concurrent run's.
  *
- * Without a private PID namespace every step `exec`s: the worker's `sh` execs `unshare`, which execs the inner
+ * Without a private PID namespace every step `exec`s: the worker's `sh` execs
+ * `unshare`, which execs the inner
  * `sh`, which mounts the masks and then execs `unshare` again, which execs
  * `env`, which restores the caller's PATH and execs the agent.
  * With `privateProc`, unshare supervises a PID-namespace child and kills it
- * on supervisor termination. The runner tracks that tree with its existing kill paths.
+ * on supervisor termination. The runner tracks that tree with its existing
+ * kill paths.
  *
  * Tool resolution is the same for the probe and the launch. The outer script
  * saves the caller's PATH and switches to a fixed system PATH before it

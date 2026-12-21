@@ -221,8 +221,9 @@ export interface ContainerLaunchInputs {
    */
   containerfile?: string;
   /**
-   * The coding-agent providers whose credentials are exposed (Issues #4067,
-   * #4108). Defaults to the enabled set, which is the active provider alone
+   * Providers available to the trusted worker (Issues #4067, #4108). Agent
+   * children require the independent provider_invocation.ts namespace.
+   * Defaults to the enabled set, which is the active provider alone
    * unless a deployment enables more.
    */
   agentProviders?: readonly AgentProviderDescriptor[];
@@ -953,9 +954,8 @@ export function containerTargetPaths(
     // Derived through the worker's own resolver so the volume mount and the
     // store the worker reads can never drift apart (Issues #3717, #4186).
     approvalState: resolveContentApprovalStateDir(work),
-    // Issue #1407: a sibling of the work dir, on its own volume, so the
-    // agent keeps unrestricted access to its own state while the work
-    // volume is free to be tightened.
+    // The worker's durable state volume (Issue #1407). Agent invocations
+    // expose only a private child through provider_invocation.ts (Issue #5973).
     agentState: resolveAgentStateDir(work),
     logs: `${home}/logs`,
     // A directory outside the checkout mount: overlaying the config file at

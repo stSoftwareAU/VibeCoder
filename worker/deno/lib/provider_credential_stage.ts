@@ -4,7 +4,8 @@
  * Each enabled provider receives recognised selected token entries or its
  * supported Codex or Gemini subscription login seed. Arbitrary files, backups
  * and unrelated state are never copied into the launch's provider directory.
- * The selected credentials of other enabled providers remain a containment gap.
+ * The trusted worker keeps these inputs; provider_invocation.ts hides them
+ * from agent children, exposing selected access and private state instead.
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */

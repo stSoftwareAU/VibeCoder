@@ -2297,8 +2297,12 @@ flowchart TD
 | `…/credentials/<provider>`   | `/home/vibe/.vibe-coder/credentials/<provider>` | ro |
 | each `custom_label_prompts` directory | `/home/vibe/.vibe-coder/custom-prompts/<n>` | ro |
 
-One credential mount per **enabled** provider, so a
-multi-provider run carries three of them and a default run exactly one.
+The trusted worker container has one credential mount per **enabled** provider.
+Each agent invocation has a separate verified namespace which hides those
+mounts and shared CLI state, exposing its selected access and private state.
+See [the boundary, persistence and operational verification](CONTAINMENT.md#per-invocation-provider-boundary-issue-5973).
+A namespace refusal blocks the agent launch without changing container or egress
+restrictions.
 
 The custom-prompt mounts exist **only** when an operator configures
 `custom_label_prompts` (Issue #850): the containing directory of each
@@ -2332,8 +2336,8 @@ and nothing else that happens to sit beside them. The sub-directory names come
 from the provider descriptors, so which credential directories are mounted
 follows the enabled set without touching the mount construction. A provider
 that is not enabled has no mount at all — its secret cannot be read from
-inside the container, which is what lets one run authenticate several vendors
-without either seeing the other's key.
+inside the worker container. Enabled-provider material remains available to
+trusted orchestration; the per-invocation boundary isolates the agent child.
 
 Building a plan **fails loud** rather than emitting a broadened one when a
 mount source is the host home directory (or an ancestor of it), a

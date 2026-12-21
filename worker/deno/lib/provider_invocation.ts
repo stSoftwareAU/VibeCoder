@@ -70,11 +70,11 @@ export async function prepareProviderInvocation(input: {
   const root = await canonicalLaunchPath(stateRoot);
   const own = await Deno.makeTempDir({ dir: root, prefix: "invocation-" });
   const config = `${own}/config`;
-  await Deno.mkdir(config, { mode: 0o700 });
   let login: { source: string; own: string; original: string } | undefined;
   let finished = false;
   let started = false;
   try {
+    await Deno.mkdir(config, { mode: 0o700 });
     const credentials = provider.credentials.envVars.map((name) =>
       childEnv[name]
     ).filter((value) => value?.trim());
@@ -127,24 +127,37 @@ export async function prepareProviderInvocation(input: {
     const persistRefresh = async (text: string) => {
       if (!login) return;
       const projected = provisionSubscriptionLogin(provider.id, text);
-      if (projected === provisionSubscriptionLogin(provider.id, login.original)) return;
+      if (
+        projected === provisionSubscriptionLogin(provider.id, login.original)
+      ) return;
       if (provider.id === "codex") {
-        const originalAccount = JSON.parse(provisionSubscriptionLogin(provider.id, login.original)).tokens.account_id;
+        const originalAccount =
+          JSON.parse(provisionSubscriptionLogin(provider.id, login.original))
+            .tokens.account_id;
         if (JSON.parse(projected).tokens.account_id !== originalAccount) {
           throw new Error("subscription refresh changed the selected account");
         }
       }
       await withFileLock(`${login.source}.refresh.lock`, async () => {
-        if (await readCredentialInput(login!.source) !== login!.original) return;
-        const written = await atomicWrite({ targetFile: login!.source, content: projected });
+        if (await readCredentialInput(login!.source) !== login!.original) {
+          return;
+        }
+        const written = await atomicWrite({
+          targetFile: login!.source,
+          content: projected,
+        });
         if (!written.ok) throw written.error;
         login!.original = projected;
-        authority = `${await canonicalLaunchPath(selectedHome!)}:${subscriptionAuthority(projected)}`;
+        authority = `${await canonicalLaunchPath(selectedHome!)}:${
+          subscriptionAuthority(projected)
+        }`;
       });
     };
     const sessionKey = async (id: string) =>
       `${root}/sessions-v1/${await digest(
-        `${provider.id}\0${await canonicalLaunchPath(input.cwd)}\0${authority}\0${id}`,
+        `${provider.id}\0${await canonicalLaunchPath(
+          input.cwd,
+        )}\0${authority}\0${id}`,
       )}.json`;
     const selectedSession =
       input.sessionId && isPersistableSessionId(input.sessionId, provider.id)
@@ -181,13 +194,21 @@ export async function prepareProviderInvocation(input: {
           throw new Error("isolated session state aliases another path");
         }
         if (login && saved.startsWith("invocation-")) {
-          const relative = provider.id === "codex" ? "auth.json" : ".gemini/oauth_creds.json";
+          const relative = provider.id === "codex"
+            ? "auth.json"
+            : ".gemini/oauth_creds.json";
           const previousLogin = `${previous}/${relative}`;
-          if (await canonicalLaunchPath(previousLogin) !== previousLogin) throw new Error("subscription state aliases another path");
+          if (await canonicalLaunchPath(previousLogin) !== previousLogin) {
+            throw new Error("subscription state aliases another path");
+          }
           const recovered = await readCredentialInput(previousLogin);
           if (recovered !== null) {
             await persistRefresh(recovered);
-            await Deno.writeTextFile(login.own, provisionSubscriptionLogin(provider.id, login.original), { mode: 0o600 });
+            await Deno.writeTextFile(
+              login.own,
+              provisionSubscriptionLogin(provider.id, login.original),
+              { mode: 0o600 },
+            );
           }
         }
         try {
@@ -263,7 +284,10 @@ export async function prepareProviderInvocation(input: {
     const saveIndex = async (id: string, directory = own) => {
       const target = await sessionKey(id);
       await Deno.mkdir(posix.dirname(target), { recursive: true, mode: 0o700 });
-      const written = await atomicWrite({ targetFile: target, content: JSON.stringify(posix.basename(directory)) });
+      const written = await atomicWrite({
+        targetFile: target,
+        content: JSON.stringify(posix.basename(directory)),
+      });
       if (!written.ok) throw written.error;
     };
     return {
@@ -289,7 +313,9 @@ export async function prepareProviderInvocation(input: {
             if (refreshed !== null) await persistRefresh(refreshed);
           }
           // Trusted budget readers still consume the selected account's rollouts.
-          if (selectedHome && subscription) await copyState(config, selectedHome);
+          if (selectedHome && subscription) {
+            await copyState(config, selectedHome);
+          }
         } finally {
           const id = sessionId && isPersistableSessionId(sessionId, provider.id)
             ? sessionId
@@ -300,8 +326,13 @@ export async function prepareProviderInvocation(input: {
                 dir: root,
                 prefix: "session-",
               });
-              await copyState(config, `${saved}/config`);
-              await saveIndex(id, saved);
+              try {
+                await copyState(config, `${saved}/config`);
+                await saveIndex(id, saved);
+              } catch (error) {
+                await Deno.remove(saved, { recursive: true });
+                throw error;
+              }
             }
           } finally {
             // Recursive removal does not follow child-written symlinks.

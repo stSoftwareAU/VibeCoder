@@ -417,14 +417,6 @@ export const PRE_PUSH_LOOKUP_FAILED_MARKER =
 export const AGENT_GH_TOKEN_MINT_FAILED_MARKER =
   "Refused to start the agent: [SECURITY] [AGENT_GH_TOKEN_MINT_FAILED]";
 
-/**
- * Matches a mint-refusal message in the form production actually classifies:
- * the bare marker, or the marker behind the prefixes the orchestrator adds —
- * `Claude execution failed: ` and, inside it, the optional
- * `<role> call failed after N attempt(s): ` (the same shape as
- * `CODEX_SAFETY_REFUSAL_RE` in `run_outcome_classifier.ts`, Issue #5879
- * review). Anchored at the start, so the quoted cause cannot trigger it.
- */
 function agentLaunchRefusalPattern(marker: string): RegExp {
   return new RegExp(
     "^(?:Claude execution failed: " +
@@ -434,6 +426,15 @@ function agentLaunchRefusalPattern(marker: string): RegExp {
       `)?${escapeRegExp(marker)}`,
   );
 }
+
+/**
+ * Matches a mint-refusal message in the form production actually classifies:
+ * the bare marker, or the marker behind the prefixes the orchestrator adds —
+ * `Claude execution failed: ` and, inside it, the optional
+ * `<role> call failed after N attempt(s): ` (the same shape as
+ * `CODEX_SAFETY_REFUSAL_RE` in `run_outcome_classifier.ts`, Issue #5879
+ * review). Anchored at the start, so the quoted cause cannot trigger it.
+ */
 
 export const AGENT_GH_TOKEN_MINT_FAILED_RE = agentLaunchRefusalPattern(
   AGENT_GH_TOKEN_MINT_FAILED_MARKER,

@@ -13,7 +13,8 @@
  *   - Filesystem reach: the R9 half drives the production launch-plan
  *     command (`buildLaunchPlanForCommand`), which stages only the selected
  *     token (#5973), and checks by content whether the unselected provider
- *     token is inside what the container, and so the coding agent, is given.
+ *     token is inside what the trusted worker container is given. The
+ *     independent invocation namespace is not inferred from this mount set.
  *     For `gh`, the mounted hosts file is checked from the plan builder's
  *     mount set the same way.
  *   - GitHub App signing key: a key kept under any host directory the plan
@@ -388,13 +389,9 @@ Deno.test("Issue #5849: the threat model records what the coding agent identity 
       const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
       const ghHostMounts = plan.mounts.filter((mount) => !mount.volume);
 
-      // The container runs everything, worker and coding agent, as the
-      // manifest user (the agent is spawned without a uid change; only
-      // repository commands use `asUntrustedUser`). Anything under a mount
-      // the plan gives the container is therefore within the coding agent's
-      // reach. Since #5973 the launch-plan command mounts only the selected
-      // token's file, so the unselected token is not under any mount; the
-      // selected token still is (R9 stays open).
+      // This measures the outer worker's mounts, independently of the nested
+      // provider invocation namespace. The selected token remains in the
+      // worker mount set and its own agent's environment (R9 stays open).
       // The worker checkout is mounted too (and holds this very file), so
       // only the credential mounts are read.
       const mountedContents = await readMountedFiles(

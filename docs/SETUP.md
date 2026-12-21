@@ -1126,9 +1126,13 @@ mounted. Staging excludes arbitrary JSON and bare-key backups and provisions
 only recognised entries and supported Codex/Gemini subscription login fields;
 a subscription seed is not staged alongside an API credential. Missing staged
 sources and enclosing bind mounts that expose the host pool refuse the launch.
-A process sharing the worker's filesystem can still read the selected access
-of every enabled provider and the shared agent state — recorded as residual
-risk R9 in [the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks).
+The trusted worker holds the enabled providers. Container agent invocations
+now receive private CLI state and a verified namespace hiding the provider
+mounts and other invocation state, independently of GitHub provisioning; an
+unverifiable boundary refuses launch. See the [per-invocation boundary and
+verification command](CONTAINMENT.md#per-invocation-provider-boundary-issue-5973).
+The selected access remains readable to its own agent — residual risk R9 in
+[the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks).
 Docker and Podman use default-deny egress; an allowed destination can still be
 used to misuse a readable credential. Apple container retains the measured
 partial containment limits recorded there. Adding a subscription does not

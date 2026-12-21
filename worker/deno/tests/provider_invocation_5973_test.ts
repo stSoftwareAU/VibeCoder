@@ -143,7 +143,10 @@ Deno.test("Issue #5973: concurrent invocations, provider changes and restart cop
     await assertRejects(() => Deno.stat(second.config), Deno.errors.NotFound);
     fixture.parent.CLAUDE_CODE_OAUTH_TOKEN = "synthetic-different-account";
     const changedAccount = await fixture.prepare("claude", SESSION);
-    await assertRejects(() => Deno.stat(`${changedAccount.config}/projects`), Deno.errors.NotFound);
+    await assertRejects(
+      () => Deno.stat(`${changedAccount.config}/projects`),
+      Deno.errors.NotFound,
+    );
     await changedAccount.invocation.finish();
   } finally {
     await fixture.cleanup();
@@ -213,9 +216,24 @@ Deno.test("Issue #5973: selected subscription refresh survives cleanup and a con
     await retry.invocation.finish();
     const refused = await fixture.prepare("codex");
     await refused.invocation.started();
-    await Deno.writeTextFile(`${refused.config}/auth.json`, JSON.stringify({ ...refreshed, tokens: { ...refreshed.tokens, account_id: "unselected-account" } }));
-    await assertRejects(() => refused.invocation.finish(), Error, "refresh changed the selected account");
-    assertEquals(JSON.parse(await Deno.readTextFile(`${fixture.parent.CODEX_HOME}/auth.json`)), refreshed);
+    await Deno.writeTextFile(
+      `${refused.config}/auth.json`,
+      JSON.stringify({
+        ...refreshed,
+        tokens: { ...refreshed.tokens, account_id: "unselected-account" },
+      }),
+    );
+    await assertRejects(
+      () => refused.invocation.finish(),
+      Error,
+      "refresh changed the selected account",
+    );
+    assertEquals(
+      JSON.parse(
+        await Deno.readTextFile(`${fixture.parent.CODEX_HOME}/auth.json`),
+      ),
+      refreshed,
+    );
     await assertRejects(() => Deno.stat(refused.config), Deno.errors.NotFound);
   } finally {
     await fixture.cleanup();
@@ -305,6 +323,133 @@ Deno.test("Issue #5973: enclosing and symlinked state paths refuse isolation wit
   }
 });
 
+Deno.test("Issue #5973: legacy shared state is retained outside the invocation and ambiguous credentials fail closed", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const legacy =
+      `${fixture.parent.WORK_DIR}-agent-state/claude-config/projects`;
+    await Deno.mkdir(legacy, { recursive: true });
+    await Deno.writeTextFile(`${legacy}/unselected.jsonl`, "synthetic-old-run");
+    fixture.parent.CODEX_API_KEY = "synthetic-second-codex-account";
+    await assertRejects(
+      () => fixture.prepare("codex"),
+      Error,
+      "ambiguous credentials",
+    );
+    delete fixture.parent.CODEX_API_KEY;
+    const run = await fixture.prepare("codex");
+    await assertRejects(
+      () => Deno.stat(`${run.config}/projects`),
+      Deno.errors.NotFound,
+    );
+    assertEquals(
+      await Deno.readTextFile(`${legacy}/unselected.jsonl`),
+      "synthetic-old-run",
+    );
+    await run.invocation.finish();
+    assertEquals(
+      (await Array.fromAsync(
+        Deno.readDir(`${fixture.parent.WORK_DIR}-agent-state`),
+      )).map((entry) => entry.name),
+      ["claude-config"],
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: restart recovers only its selected session and refreshed subscription from interrupted private state", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const seed = `${fixture.dir}/seed`;
+    await Deno.mkdir(seed);
+    const original = {
+      auth_mode: "chatgpt",
+      tokens: {
+        access_token: "synthetic-access",
+        refresh_token: "synthetic-refresh",
+        account_id: "selected-account",
+      },
+    };
+    await Deno.writeTextFile(`${seed}/auth.json`, JSON.stringify(original), {
+      mode: 0o600,
+    });
+    fixture.parent.CODEX_HOME = `${fixture.dir}/codex-login`;
+    await initialiseCodexHome(seed, fixture.env);
+    const interrupted = await fixture.prepare("codex", SESSION);
+    await interrupted.invocation.started();
+    const updated = {
+      ...original,
+      tokens: {
+        ...original.tokens,
+        access_token: "synthetic-interrupted-refresh",
+      },
+    };
+    await Deno.writeTextFile(
+      `${interrupted.config}/auth.json`,
+      JSON.stringify(updated),
+    );
+    await Deno.mkdir(`${interrupted.config}/sessions`);
+    await Deno.writeTextFile(
+      `${interrupted.config}/sessions/rollout.jsonl`,
+      "retained-conversation",
+    );
+    const restarted = await fixture.prepare("codex", SESSION);
+    assertNotEquals(restarted.config, interrupted.config);
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${restarted.config}/auth.json`)),
+      updated,
+    );
+    assertEquals(
+      await Deno.readTextFile(`${restarted.config}/sessions/rollout.jsonl`),
+      "retained-conversation",
+    );
+    // A new invocation does not delete material another invocation may still own.
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${interrupted.config}/auth.json`)),
+      updated,
+    );
+    await restarted.invocation.started();
+    await restarted.invocation.finish(SESSION);
+    assertEquals(
+      await Deno.readTextFile(
+        `${fixture.parent.CODEX_HOME}/sessions/rollout.jsonl`,
+      ),
+      "retained-conversation",
+    );
+    await interrupted.invocation.finish(SESSION);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: a failed recovery-index write removes only its temporary invocation and incomplete snapshot", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const run = await fixture.prepare("claude", SESSION);
+    const root = run.invocation.rootMask.root;
+    await Deno.writeTextFile(`${root}/sessions-v1`, "retained-obstruction");
+    await assertRejects(
+      () => run.invocation.started(),
+      Deno.errors.AlreadyExists,
+    );
+    await assertRejects(
+      () => run.invocation.finish(),
+      Deno.errors.AlreadyExists,
+    );
+    assertEquals(
+      (await Array.fromAsync(Deno.readDir(root))).map((entry) => entry.name),
+      ["sessions-v1"],
+    );
+    assertEquals(
+      await Deno.readTextFile(`${root}/sessions-v1`),
+      "retained-obstruction",
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 Deno.test("Issue #5973: private process and mount namespaces hide unselected providers and concurrent state", async (t) => {
   const fixture = await providerInvocationFixture();
   try {
@@ -360,16 +505,23 @@ Deno.test("Issue #5973: private process and mount namespaces hide unselected pro
           new TextDecoder().decode(output.stdout),
           "harmless-selected-operation",
         );
-        await withAgentStub('test "$CLAUDE_CODE_OAUTH_TOKEN" = synthetic-selected-claude && test -d "$CLAUDE_CONFIG_DIR" && printf \'{"type":"result","result":"harmless-runner-operation"}\\n\'', async (stub) => {
-          const result = await runClaudeWithTimeout({
-            prompt: "harmless operation", agentProvider: "claude", agentBinaryPath: stub.path,
-            parentEnv: fixture.parent, env: fixture.env, workDir: fixture.parent.WORK_DIR,
-            timeoutSeconds: 60,
-          });
-          assert(result.ok);
-          assertEquals(result.value.exitCode, 0);
-          assertEquals(result.value.output, "harmless-runner-operation");
-        });
+        await withAgentStub(
+          'test "$CLAUDE_CODE_OAUTH_TOKEN" = synthetic-selected-claude && test -d "$CLAUDE_CONFIG_DIR" && printf \'{"type":"result","result":"harmless-runner-operation"}\\n\'',
+          async (stub) => {
+            const result = await runClaudeWithTimeout({
+              prompt: "harmless operation",
+              agentProvider: "claude",
+              agentBinaryPath: stub.path,
+              parentEnv: fixture.parent,
+              env: fixture.env,
+              workDir: fixture.parent.WORK_DIR,
+              timeoutSeconds: 60,
+            });
+            assert(result.ok);
+            assertEquals(result.value.exitCode, 0);
+            assertEquals(result.value.output, "harmless-runner-operation");
+          },
+        );
       },
     });
     await first.invocation.finish();

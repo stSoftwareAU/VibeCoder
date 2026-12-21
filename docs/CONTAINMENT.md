@@ -148,17 +148,13 @@ _enabled_ coding-agent provider:
   `pool-state.json` (labels and launch-time budgets), so a spent token ends the
   run as a quota pause while another pool token has budget, ahead of any
   provider fallback, and the host restart backoff restarts sooner, after which
-  the next launch selects again. Limits: the selected token is
-  still readable by the container's single account, which the coding agent
-  shares; the Codex, Gemini and DeepSeek single credentials are still mounted,
-  as explicitly provisioned launch inputs, because supported provider fallback
-  runs inside the container and needs them; concurrent runs in one container
-  share the selected token and agent-state volume. A plan without staged
-  provider sources now fails closed. The production command canonicalises
-  every bind source, including read-only sources, and refuses enclosing
-  mounts that would expose the host credential pool or another launch's stage.
-  These checks establish launch-plan behaviour; they do not verify runtime
-  enforcement or close the remaining per-agent isolation gap.
+  the next launch selects again. The trusted worker container still holds the
+  enabled providers for orchestration. Agent children get a separate boundary:
+  see **Per-invocation provider boundary** below. Plans without staged sources
+  fail closed. The production command canonicalises bind sources, including
+  read-only sources, and refuses enclosing mounts and alternate targets that
+  could re-expose the host pool or another launch's stage.
+
 - **The container-side `/home/vibe/.vibe-coder` is a local 0700 directory
   (Issue #5879).** That is the path inside the container, not the host's
   `~/.vibe-coder`. In a fleet container with virtiofs credential mounts, the
@@ -252,6 +248,88 @@ planted outside every mount is probed under its own identifier, so a failure
 names exactly what became reachable. A control socket must not merely be
 unreadable: it must not exist inside the container at all. CI sets
 `VIBE_CONTAINMENT_REQUIRED=1` so the suite cannot end up silently skipped.
+
+## Per-invocation provider boundary (Issue #5973)
+
+`runClaudeWithTimeout` prepares private material for each container invocation,
+independently of GitHub App provisioning. `prepareProviderInvocation` reuses the
+subscription projection from `provider_credential_stage.ts` and the namespace
+wrapper from `agent_credential_mask.ts`. The child gets its selected provider's
+filtered environment and a fresh CLI home. A subscription home receives only
+its selected Codex or Gemini login projection; no API key is added as fallback.
+The worker keeps selection, pool rotation and provider fallback. A retry or
+provider change passes through preparation and verification again. Concurrent
+Quorum calls have different invocation directories and cleanup owners.
+
+The nested user/mount namespace hides the configured credential root, default
+and configured provider homes, and the agent-state volume except for the
+invocation's own directory. A private PID namespace and `/proc` prevent reaching
+worker environments, file descriptors or the original filesystem through
+`/proc/<pid>`. The agent runs in an inner user namespace which cannot unmount
+the outer masks. The outer unshare supervises the PID-namespace child; the
+runner's process-tree kill and tag reaper still apply. This does not create a
+new network namespace: the container's existing proxy and egress restrictions
+remain in force.
+
+Preparation or namespace-probe failure returns
+`[PROVIDER_ISOLATION_UNAVAILABLE]` with a redacted cause, before the provider
+starts. The worker classifies this as an infrastructure refusal for bounded
+rechecking, preserving work rather than charging the coding failure ladder.
+There is no unrestricted-process fallback or option to expose the full pool.
+Work, approval and agent-state volumes must have distinct names so a second
+mount cannot alias the masked state volume.
+
+Session indexes live under `auto-issue-work-agent-state/sessions-v1/`, keyed by
+provider, checkout, selected account authority and session ID. A restart copies
+only that session's supported data into another invocation directory, using
+`session_manager.ts`'s allowlist (Gemini chat data under `.gemini/tmp`). Legacy
+shared histories stay on disk but are not imported wholesale. Before a known
+session starts, its index points at its durable active directory so an
+interruption retains its transcript. A matching restart can recover its
+projected subscription refresh. On normal exit/cancellation, the worker
+persists a projected refresh under a lock and compare-before-write, so an older
+concurrent copy cannot overwrite a newer refresh. Codex account-ID changes are
+refused. Supported rollouts are copied back for trusted budget readers.
+Saved snapshots copy allowlisted session data, omitting the root `auth.json`,
+`.gemini/oauth_creds.json` and settings files. Temporary invocation material is
+removed by its owner, including on failed launch. Snapshots remain
+durable; SIGKILL can leave active material behind, hidden from other invocation
+namespaces. Cleanup faults emit `[PROVIDER_ISOLATION_CLEANUP_FAILED]`; they do
+not enable a broader launch. This is session persistence, not a credential broker.
+
+```mermaid
+flowchart LR
+    H[Trusted host pool] --> W[Staged worker credentials]
+    W --> S[Trusted provider and account selection]
+    S --> P[Private invocation material and CLI state]
+    P --> V{Namespace verified}
+    V -->|yes| A[Agent with selected access]
+    V -->|no| R[Refuse and retain work]
+```
+
+**Evidence and limits.** Synthetic filesystem, launch-plan and refusal tests
+are in `worker/deno/tests/provider_invocation_5973_test.ts`,
+`worker/deno/tests/provider_launch_mounts_5973_test.ts` and
+`worker/deno/tests/credential_isolation_5849_test.ts`; unattended refusal/retry
+coverage extends the existing #5972 harness. Launch plans cover Docker, Podman
+and Apple container; they do not prove kernel enforcement. The optional real
+namespace step reports **NOT CHECKED** when the runtime refuses namespaces.
+This run observed `unshare: mount /proc failed: Operation not permitted` and
+therefore did not verify live enforcement. The production response to that
+condition is refusal, not a broader launch.
+
+For operational verification inside each approved runtime image, use synthetic
+fixtures, from `worker/deno`:
+
+```sh
+deno task test tests/provider_invocation_5973_test.ts --filter 'private process and mount namespaces' < /dev/null
+```
+
+Record a passed real-namespace step separately from an ignored step, and record
+the runtime/image revision. Keep the existing container and egress restrictions;
+a refused probe is not permission to widen them. The selected credential is
+still readable by its own agent and usable through allowed destinations, so
+R9 remains open. Native host runs are outside this container-only boundary.
 
 ## The agent's GitHub credential
 
@@ -398,14 +476,16 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   that only the own directory is visible there and that it stays readable.
   Where the probe fails, on macOS, in containers and on non-App runs, an agent
   at the same uid can read other runs' token directories by path, because file
-  modes do not separate processes of the same uid; provider credentials (R9)
-  are not masked; where the probe fails the paths stay readable; container runs
-  get no App key, so they use the staged PAT and are not masked; and the mask
+  modes do not separate processes of the same uid. The independent container
+  provider boundary above hides provider credentials (R9) or refuses launch;
+  the optional GitHub mask alone does not. Non-App runs can still use the
+  staged runtime PAT; GitHub authentication remains a separate control. The GitHub mask
   was measured only by the repository's tests run inside one development
   container guest (Apple container, Linux 6.18, aarch64). That is not a
   production container run, and the mask is not yet measured on Docker, Podman
-  or a native Linux host. Runs without an App are not masked, and a separate
-  agent account remains the stronger control.
+  or a native Linux host. The optional GitHub mask requires an App; the
+  container provider boundary is independent of it. A separate agent account
+  remains the stronger control.
 - **Residual exposure, stated plainly.** Where the mask above does not apply,
   the agent runs as the same uid as the worker inside the container, so a
   process that reads the filesystem directly
@@ -454,7 +534,9 @@ The enforcement is recorded in [THREAT-MODEL.md](THREAT-MODEL.md) (R11) and
   launch plan only; no container was started on any runtime. R11 stays open,
   and R9 (provider credentials) is only narrowed (the unselected pool files and a second
   credential under another name are no longer mounted, Issue #5973; the
-  selected token and the other providers' own token files still are) and stays open.
+  selected access remains readable to its own agent; the independent invocation
+  boundary above hides other providers and shared CLI state or refuses launch)
+  and stays open.
 
 ## The container root filesystem is read-only
 

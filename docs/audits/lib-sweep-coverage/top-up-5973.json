@@ -8,7 +8,8 @@
   "paths": [
     "worker/deno/lib/claude_pool_state.ts",
     "worker/deno/lib/provider_credential_stage.ts",
-    "worker/deno/lib/provider_launch_mounts.ts"
+    "worker/deno/lib/provider_launch_mounts.ts",
+    "worker/deno/lib/provider_invocation.ts"
   ],
-  "sweptAt": "bb819eb4e48e4e85a86c319ddbf98534bc77de38"
+  "sweptAt": "684ce0443fd4344344282814a1e1a7e96851926b"
 }

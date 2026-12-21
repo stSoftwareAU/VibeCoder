@@ -3,7 +3,9 @@ import { resolveAgentProvider } from "../../lib/agent_provider.ts";
 import { prepareProviderInvocation } from "../../lib/provider_invocation.ts";
 
 export async function providerInvocationFixture() {
-  const dir = await Deno.makeTempDir({ prefix: "provider-invocation-5973-" });
+  const dir = await Deno.realPath(
+    await Deno.makeTempDir({ prefix: "provider-invocation-5973-" }),
+  );
   const parent: Record<string, string> = {
     HOME: `${dir}/home`,
     WORK_DIR: `${dir}/work`,

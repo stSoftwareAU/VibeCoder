@@ -244,7 +244,10 @@ import {
   warnNoModelLadder,
 } from "./model_fallback.ts";
 import { selectModelForLargeInput } from "./phase_model_escalation.ts";
-import type { SessionResumeState } from "./session_resume.ts";
+import {
+  sessionResumeForProvider,
+  type SessionResumeState,
+} from "./session_resume.ts";
 import { scopeModelUsageToInvocation } from "./model_usage_scope.ts";
 import {
   activeAgentProvider,
@@ -1859,7 +1862,10 @@ async function runClaudeWithTimeoutBody(
           env: appEnv,
           workDir: options.workDir ?? appEnv("WORK_DIR") ?? "",
           cwd: cwd ?? Deno.cwd(),
-          sessionId: invocationRequest.sessionResumeState?.sessionId,
+          sessionId: sessionResumeForProvider(
+            invocationRequest.sessionResumeState,
+            provider.id,
+          )?.sessionId,
         });
         const probe = await probeAgentCredentialMask(
           providerInvocation.masks,
