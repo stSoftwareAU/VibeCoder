@@ -164,3 +164,14 @@ trigger in the candidate configuration; native compatibility and release status
 remain unverified until the checks above finish. Routine minimum-age settings
 and exclusions were retained: these npm releases already clear the configured
 window; the advisory-specific security policy does not grant a routine bypass.
+
+## Module review registration
+
+- `worker/deno/setup/playwright_bundle.ts`: shared exact bundle constants.
+- `worker/deno/setup/playwright_fs_compat.ts`: only the optional WSL marker's
+  permission denial becomes unavailable; unrelated failures still throw.
+- `worker/deno/setup/playwright_fs_preload.ts`: installs that compatibility
+  function without reading the environment or making network calls.
+- `worker/deno/setup/playwright_mcp_launcher.ts`: checks the selected binary before
+  MCP receives navigation, preserves scoped child arguments, forwards shutdown,
+  and installs the existing console redactor before logging.

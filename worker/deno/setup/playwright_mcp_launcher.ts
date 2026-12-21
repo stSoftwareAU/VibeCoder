@@ -1,4 +1,5 @@
 /** Verify the browser before giving MCP any navigation input (issue 6046). */
+import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { PLAYWRIGHT_BROWSER_VERSION } from "./playwright_bundle.ts";
 
 /** Preserve the permission flags and force the independently verified executable. */
@@ -29,6 +30,7 @@ export function verifiedMcpArgs(
 }
 
 if (import.meta.main) {
+  installConsoleRedaction();
   try {
     const { chromium } = await import("@vibe/patched-browser");
     const executable = Deno.env.get("CHROMIUM_PATH") ||
