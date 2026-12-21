@@ -3,6 +3,7 @@ import { generateMcpConfig } from "../../worker/deno/setup/screenshot.ts";
 import {
   PLAYWRIGHT_BROWSER_REVISION,
   PLAYWRIGHT_BROWSER_VERSION,
+  PLAYWRIGHT_MCP_VERSION,
 } from "../../worker/deno/setup/playwright_bundle.ts";
 
 function check(condition: unknown, message: string): asserts condition {
@@ -146,6 +147,111 @@ async function mcp(
   }
 }
 
+/** Reproduce a previous-volume upgrade through production cache seeding. */
+export async function verifyCacheUpgrade(root: string): Promise<void> {
+  const denoDir = Deno.env.get("DENO_DIR");
+  check(denoDir, "Offline smoke requires an isolated DENO_DIR");
+  const metadata =
+    `${denoDir}/npm/registry.npmjs.org/@playwright/mcp/registry.json`;
+  const index = JSON.parse(await Deno.readTextFile(metadata));
+  check(index.versions["0.0.75"], "Seed lacks previous-release MCP metadata");
+  await Deno.writeTextFile(
+    metadata,
+    JSON.stringify({
+      ...index,
+      "dist-tags": { latest: "0.0.75" },
+      versions: { "0.0.75": index.versions["0.0.75"] },
+    }),
+  );
+  const config = JSON.parse(generateMcpConfig({
+    scriptDir: root,
+    browserEnvironment: {
+      baked: true,
+      browsersPath: Deno.env.get("PLAYWRIGHT_BROWSERS_PATH"),
+      profileDir: `${root}/../cache-upgrade-profile`,
+    },
+  })).mcpServers.playwright;
+  const launch = () =>
+    new Deno.Command(config.command, {
+      args: [...config.args, "--version"],
+      env: config.env,
+      stdin: "null",
+      stdout: "piped",
+      stderr: "piped",
+      signal: AbortSignal.timeout(20_000),
+    }).output();
+  const stale = await launch();
+  check(
+    !stale.success && new TextDecoder().decode(stale.stderr).includes(
+      "Could not find npm package '@playwright/mcp'",
+    ),
+    "Previous-release metadata must reproduce the offline MCP failure",
+  );
+
+  // A harmless driver isolates entrypoint environment/seeding from worker work.
+  const repo = `${root}/seed-repo`;
+  await Deno.mkdir(`${repo}/worker/deno`, { recursive: true });
+  await Deno.writeTextFile(
+    `${repo}/worker/deno/mod.ts`,
+    'console.log("SEED_PROBE_COMPLETE");',
+  );
+  await Deno.writeTextFile(
+    `${repo}/worker/deno/deno.lock`,
+    '{"version":"5"}\n',
+  );
+  const seeded = await new Deno.Command("bash", {
+    args: [new URL("../../container/entrypoint.sh", import.meta.url).pathname],
+    env: {
+      VIBE_BASE_DIR: repo,
+      VIBE_DENO_CACHE_DIR: denoDir,
+      VIBE_SCRATCH_DIR: `${root}/seed-scratch`,
+      VIBE_STATE_DIR: `${root}/seed-state`,
+      HOME: `${root}/seed-home`,
+      TMPDIR: root,
+    },
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+    signal: AbortSignal.timeout(30_000),
+  }).output();
+  check(
+    seeded.success &&
+      new TextDecoder().decode(seeded.stdout).includes("SEED_PROBE_COMPLETE"),
+    `Production seed failed: ${new TextDecoder().decode(seeded.stderr)}`,
+  );
+  const upgraded = await launch();
+  check(
+    upgraded.success &&
+      new TextDecoder().decode(upgraded.stdout).trim() ===
+        `Version ${PLAYWRIGHT_MCP_VERSION}`,
+    `Generated MCP launch after upgrade failed: ${
+      new TextDecoder().decode(upgraded.stderr)
+    }`,
+  );
+  console.log(
+    "Previous-release registry metadata upgraded: generated offline MCP launch passed",
+  );
+
+  // Seed migration must not turn --cached-only into permission to fetch files.
+  const dependency =
+    `${denoDir}/npm/registry.npmjs.org/@playwright/mcp/${PLAYWRIGHT_MCP_VERSION}`;
+  const saved = `${root}/missing-mcp`;
+  await Deno.rename(dependency, saved);
+  try {
+    const missing = await launch();
+    check(
+      !missing.success &&
+        new TextDecoder().decode(missing.stderr).includes("--cached-only"),
+      `Missing MCP dependency was not refused offline: ${
+        new TextDecoder().decode(missing.stderr)
+      }`,
+    );
+    console.log("Genuinely missing MCP dependency refused offline");
+  } finally {
+    await Deno.rename(saved, dependency);
+  }
+}
+
 /** A Docker networking regression must fail the live probe itself. */
 export function assertBrowserSmokeNetwork(
   interfaces: { address: string }[],
@@ -172,6 +278,7 @@ if (import.meta.main) {
       ),
   );
   try {
+    await verifyCacheUpgrade(root);
     const url = `http://127.0.0.1:${server.addr.port}/`;
     const cache = Deno.env.get("PLAYWRIGHT_BROWSERS_PATH");
     const explicit = Deno.env.get("CHROMIUM_PATH");

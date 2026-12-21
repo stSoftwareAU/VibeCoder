@@ -127,11 +127,16 @@ checks the rendered heading, then requests and verifies the PNG. It also records
 the MCP server's reported driver version and explicitly signals shutdown after
 closing stdin; EOF alone left the Deno server alive until the probe's deadline.
 
-The final [native run 50875458430](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430)
+The latest observed [native run 50875458430](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430)
 passed on implementation commit `167695ba639c9ef3fda0a0fc196612511afe9f66`.
 Both generated Deno commands require cached dependencies for a baked browser.
 Each probe starts with a fresh Deno cache copied from the image seed and runs
-under `--network none`. Later changes refine test fixtures and documentation.
+under `--network none`. The head additionally refreshes seeded npm registry
+metadata on existing volumes and includes the launcher/probe paths in the
+image-change filter. Its extended offline probe starts with previous-release
+MCP metadata, runs production entrypoint seeding, launches the generated MCP
+command, and refuses a genuinely missing dependency. Native execution of this
+revised probe remains pending; the image IDs below describe the earlier run.
 
 | Native runner | Observed browser and shell | Observed MCP driver | Result |
 | --- | --- | --- | --- |
@@ -160,7 +165,7 @@ registry manifest digests**:
 | Image browser | `container/Containerfile` downloads and checks browser zips, then links `CHROMIUM_PATH` |
 | Pins | `container/tools.json`; shared constants in `worker/deno/setup/playwright_bundle.ts`, re-exported by screenshot setup |
 | MCP launch | `generateMcpConfig` invokes the browser-verifying launcher; per-run config remains in `agent_mcp_config.ts` |
-| Offline npm graph | `container/deno-seed/{deno.json,deno.lock,seed.ts}`; copied into durable Deno cache by `container/entrypoint.sh` |
+| Offline npm graph | `container/deno-seed/{deno.json,deno.lock,seed.ts}`; entrypoint copies missing payloads and atomically refreshes seeded registry metadata in the durable cache |
 | Offline launch | Both generated Deno commands pass `--cached-only` for a baked browser; host dependency resolution remains available |
 | Image identity | `worker/deno/lib/container_image_hash.ts` now includes the three seed files |
 | CI browser execution | Both native image jobs invoke `.github/scripts/browser-security-smoke.sh`; existing AMD64 probes remain |
@@ -194,10 +199,37 @@ The browser work
 remains independent of the routine refresh [VibeCoder #6017](https://github.com/stSoftwareAU/VibeCoder/issues/6017),
 whose current scope explicitly assigns browser remediation to #6046.
 
+Readback on 21 December 2026 at 19:50 UTC confirmed the following source
+blobs through GitHub's contents API. These immutable links distinguish the
+reviewed code from a branch that may subsequently move:
+
+| Repository | Reviewed workflow | Blob SHA |
+| --- | --- | --- |
+| GRQ-validation | [a11y.yml at ab0ab28d](https://github.com/stSoftwareAU/GRQ-validation/blob/ab0ab28d3af916df31fd5a1b5d07ccd054b93ced/.github/workflows/a11y.yml) | `9e877480c3fd8fe9d63488bfd0101f0f2bbfb941` |
+| GRQ-FX-validation | [accessibility.yml at 8f3306ef](https://github.com/stSoftwareAU/GRQ-FX-validation/blob/8f3306efb9bd035192e37621120450256db17c66/.github/workflows/accessibility.yml) | `2d171b8ee754b7de8f2ed8c30a6e80f24778d6e8` |
+| NEAT-AI-Explore | [a11y.yml at 82f33408](https://github.com/stSoftwareAU/NEAT-AI-Explore/blob/82f334086b2e1627f0cfab2e0173222393eb5f81/.github/workflows/a11y.yml) | `5f1df40626f525f9bf2330f8790f4111e83001fe` |
+
+AutoTrader's existing
+[coordination receipt](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/9282#issuecomment-7921386540)
+records the same stable installer `1.66.1`, browser/shell `161.0.8219.4`,
+revision `1260`, and Chromium source
+`3dacba2955826493d51e29f0f3ef29a9812225af`. It preserves Ubuntu 24.04 and
+independent delivery. Its
+[work in progress](https://github.com/stSoftwareAU/GRQ-AutoTrader/tree/1ea45236bc871695e3f3793be834de40a27c60da)
+is linked to #9282; no matching PR was returned by the organisation's CVE
+PR search at readback. The receipt's local download refusal remains a
+limitation of that run, rather than evidence that its PWA suite passed.
+
+No applicable open browser remediation issue or PR was found for the three
+accessibility repositories. Their targets below remain unimplemented routing
+records. The fleet criterion therefore remains incomplete; the AutoTrader
+receipt closes the coordination-evidence gap only. No new follow-up issue was
+filed in this completion pass.
+
 ### GRQ-validation remediation target
 
 Owner: `stSoftwareAU/GRQ-validation`, `.github/workflows/a11y.yml`, currently
-`ce4170c73121ae62605d7ca6d910a9a094544aba`. Replace the unchecked PATH selection
+`ab0ab28d3af916df31fd5a1b5d07ccd054b93ced`. Replace the unchecked PATH selection
 with an integrity-verified patched browser or verify the selected system
 browser against an ancestry-verified fixed release before exporting
 `PUPPETEER_EXECUTABLE_PATH`. Run the existing pa11y dashboard check against that
@@ -244,6 +276,20 @@ OCI images. The launcher builds content-derived images locally
 (`worker/deno/lib/container_launch.ts`). No approved OCI publication target or
 credentials were supplied. Publication after approval remains external to this
 run; later fleet rollout is separate and has not been checked.
+
+Live release readback on 21 December 2026 at 19:50 UTC found
+[source release 2.20.9](https://github.com/stSoftwareAU/VibeCoder/releases/tag/2.20.9),
+published at `2026-12-21T02:16:21Z`, and its successful
+[Release Tag run](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50713044399)
+at main `684ce0443fd4344344282814a1e1a7e96851926b`. Its sole attached asset is
+`tool-versions.json`; its asset digest is
+`sha256:6602018fa885c0df08f54d045e3bcc0c51d72dda8629b279c346c13507e60430`,
+which is **not an image digest**. This unmerged remediation is absent from
+that release. The release workflow has no dispatch trigger, image build or
+registry push. Adding an invented registry destination would not be running
+the standard release pipeline. The publication criterion remains incomplete;
+fleet rollout verification is an independent later operational task and does
+not hold code delivery.
 
 The FileAPI exploit was not reproduced. Immutable archive hashes and fix ancestry
 establish the selected patched browser; the version guard and forced executable

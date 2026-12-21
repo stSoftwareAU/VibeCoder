@@ -4,15 +4,17 @@ Pin Chromium/headless shell 161.0.8219.4, revision 1260, and FFmpeg 1013 for
 AMD64 and ARM64. Keep MCP 0.0.88's exact alpha driver, verify its external
 browser before navigation, and require cached dependencies in baked images.
 Repair the native smoke probe and record verified hashes, execution and fleet
-findings. Part of #6046; release publication and external repository work
-remain.
+findings. Refresh seeded npm metadata on existing volumes and run native image
+checks for changes to the browser launcher and probes. Part of #6046; image
+publication and three owning-repository remediations remain.
 
 ## Spec
 
 ### Intent and Rationale
 
 - MCP's driver-default browser lacks the verified fix. Stable Playwright 1.66.1
-  supplies the patched external browser; both native integrations now pass.
+  supplies the patched external browser; both native integrations passed on
+  the earlier implementation.
 - Keep this critical remediation independent of the routine refresh #6017.
 
 ### Essential Design Decisions
@@ -26,7 +28,8 @@ remain.
   error.
 - Seed files contribute to image identity. Both audit caches use the browser
   seed lock, worker lock and architecture, with an exact key and no restore
-  keys.
+  keys. Entrypoint seeding atomically refreshes seeded npm registry metadata;
+  existing package files and metadata for packages outside the seed survive.
 - Minimum dependency age and exclusions stay unchanged. The selected packages
   already clear the configured window; there is no routine-update bypass.
 
@@ -42,14 +45,16 @@ remain.
   `browsers.json` belongs to the npm package. Main remained `684ce0443fd4`
   during this run.
 - Native CI and the full local gate passed on implementation commit
-  `167695ba639c9ef3fda0a0fc196612511afe9f66`. Later changes refine test
-  fixtures, comments and documentation; production behaviour and probe code are
-  unchanged.
-- AutoTrader #9282 remains open and owns its PWA remediation. Indexed-source
-  review found three additional accessibility workflows; their exact source
-  paths and remediation targets are recorded in the provenance report.
-- The committed release workflow publishes source tags and attested tool
-  manifests, not OCI images. No approved OCI publication target was supplied.
+  `167695ba639c9ef3fda0a0fc196612511afe9f66`. The head additionally fixes
+  existing-volume npm metadata upgrades and native-check path selection;
+  native CI for these changes remains pending.
+- AutoTrader #9282 owns its PWA remediation and independently selected the same
+  verified bundle. Three other accessibility workflows have immutable source
+  references and concrete remediation targets, but no owning-repository fix
+  issue or PR was found.
+- Release 2.20.9 predates this change. Its successful standard release run
+  published only an attested tool manifest; that workflow has no OCI publisher
+  or dispatch entry point, and no approved image publication target is defined.
 
 ## Evidence
 
@@ -84,6 +89,15 @@ remain.
   [GRQ-AutoTrader #9282](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/9282)
   — Critical CVE-2026-155242: upgrade GitHub Actions PWA Playwright/Chromium to
   verified patched browser.
+- Read the pre-warmed Deno cache section in `docs/CONTAINER-IMAGE.md` and
+  updated its seeding contract. The provenance report now links release
+  readback, immutable fleet workflow sources and AutoTrader's
+  [matching bundle decision](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/9282#issuecomment-7921386540).
+- The verifier's four findings are repaired: entrypoint metadata refresh fixes
+  offline resolution for configurations produced by both screenshot setup and
+  per-run `agent_mcp_config.ts`; the native upgrade probe uses the generated
+  command. `detect-image-changes.sh` now includes all six browser production
+  and smoke paths, each exercised through the real filter with an isolated edit.
 
 ```mermaid
 flowchart LR
@@ -98,30 +112,47 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **missing** — Real browser and MCP smoke tests on AMD64 and ARM64 using
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — Real browser and MCP smoke tests on AMD64 and ARM64 using
   synthetic inputs, screenshot, navigation and default headless-shell path;
   report actual Chromium version, selected artifact/revision and advisory patch
   evidence. Confirm no old/vulnerable executable can be selected via PATH, stale
   layer or cache. Deterministic mismatch/unsafe-floor regression tests for
-  manifest/installer/lock/CI, with clean CI and existing containment tests.
-  reason: CI not yet verified — remaining: merge-verification-only
+  manifest/installer/lock/CI, with clean CI and existing containment tests. —
+  evidence: native run `50875458430`, browser security/manifest regressions and
+  the existing-volume upgrade probe — reviewer: partial — reason: final native
+  and required CI not yet verified — remaining: merge-verification-only
 - **missing** — Publish rebuilt images through the standard release pipeline
   once green. Record image digests and release status; separate later
   operational fleet rollout verification from code-only acceptance so it does
-  not hold delivery. reason: external: approval, merge and OCI publication by
-  the release operator remain outstanding. The current source-release workflow
-  has no OCI publisher or approved registry destination. Publication status is
-  not published; registry digests are none. Candidate image IDs are recorded in
-  the provenance.
-- **missing** — Review all other fleet CI browser uses and link applicable
+  not hold delivery. — reviewer: missing — reason: no image publication was
+  performed. The standard `release-tag.yml` publishes source tags and a tool
+  manifest only; release 2.20.9 and run `50713044399` predate this change.
+  Registry image digests are none; candidate configuration digests are recorded
+  separately. A registry destination and publication process remain undefined;
+  operational fleet rollout is a separate later check.
+- **partial** — Review all other fleet CI browser uses and link applicable
   repo-specific remediation (not merely a checklist). Coordinate with
   AutoTrader's PWA browser fix. Do not delay the security release behind the
-  routine tool refresh. reason: external: AutoTrader #9282 is linked. The
-  provenance links concrete remediation targets for GRQ-validation,
-  GRQ-FX-validation and NEAT-AI-Explore. No applicable open browser issues were
-  found there; writes to these undeclared repositories are outside this run's
-  boundary. Those changes were not applied. The audit covers indexed workflow
-  source, not unindexed repositories or live runner binary versions.
+  routine tool refresh. — evidence: provenance report's immutable source
+  references and AutoTrader #9282 coordination receipt — reviewer: partial —
+  reason: GRQ-validation, GRQ-FX-validation and NEAT-AI-Explore have concrete
+  remediation targets, but no linked owning-repository fixes. No applicable
+  existing issue or PR was found, and this pass must not create follow-up
+  issues. The indexed-source audit does not inventory unindexed repositories
+  or live runner binary versions. This delivery remains independent of #6017.
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **clean** — Independent reviewer checked shared pin ownership, KISS/DRY,
+  scoped permission denials, verified executable selection, cache identities,
+  workflow validation and retained regression protection, plus atomic seeded
+  metadata refresh, private temporary files, real filter regressions and the
+  production-seeding offline upgrade probe. The manual now distinguishes
+  mutable metadata from preserved package payloads.
 
 ## Test Plan
 
@@ -139,6 +170,22 @@ flowchart LR
   `worker/deno/tests/agent_containment_limits_3701_test.ts`. The ignored live
   containment case lacks a local engine; the required native AMD64 containment
   run passed. Named paths were checked with `git ls-files`.
+- The entrypoint metadata regression and the six-path image-filter regression
+  both failed before their production fixes. The native smoke's
+  `verifyCacheUpgrade` also passed locally under `unshare -Urn`: previous-release
+  MCP metadata reproduced the cached-only resolution failure; production
+  entrypoint seeding made the real generated command return `Version 0.0.88`;
+  removing the actual package directory still caused cached-only refusal.
+  This local check used real cached npm dependencies and a synthetic browser
+  reporting the expected version; it does not replace native browser execution.
+- `deno task test tests/container_entrypoint_test.ts
+  tests/container_image_change_filter_test.ts`: **62 passed, 0 failed**,
+  including payload/nonseed-metadata preservation and the existing unrelated
+  documentation skip control. Both suites are integration suites, so they were
+  run directly rather than relying on the unit runner's skipped registrations.
+- `deno task check:manifests`: **958 passed, 0 failed, 1 ignored** after the
+  disposable manual npm-cache fixture was removed. All test commands used
+  stdin from `/dev/null`.
 - The pin regression above went red on main and green at the head. The new
   `baked MCP launch refuses dependency downloads with a host control`
   registration also failed against base production code (zero cached-only flags
@@ -161,14 +208,20 @@ flowchart LR
   corpora. Wrapped/commented YAML, missing/disabled/masked probes, and
   stale/partial cache keys are covered. Archive/test prose is outside these
   validators' input scope.
-- Full `./quality.sh`: **passed with skipped checks** on the final
+- Earlier full `./quality.sh`: **passed with skipped checks** on the earlier
   implementation. Config integration was skipped
   (`deno or .config.json not available`); Checkov was skipped because its pinned
   binary/image is absent. Unit tests, lint, type check, format, manifests,
   workflow hygiene, Markdown, Mermaid, Semgrep and Gitleaks passed. Subsequent
   test-fixture refinements passed the focused suite.
-- Targeted Deno formatting, lint and type checks, ShellCheck, actionlint and
-  `git diff --check` passed. The worker lock adds only the stable browser
+- Targeted Deno formatting, lint and type checks, ShellCheck, actionlint,
+  Markdownlint and `git diff a746adfbf --check` passed for this retry's changes.
+  The full branch whitespace check still reports the earlier blank line at
+  `.github/workflows/container-build.yml:758`; it is outside the requested fixes.
+  The summary check reports zero
+  blocked and zero unchecked gates with the issue body and labels supplied;
+  acceptance closure and reproduction were reported not applicable by that CLI.
+  The worker lock adds only the stable browser
   import; the seed lock follows MCP and the stable installer/core imports.
 
 ## Deno regression avoided
@@ -178,16 +231,18 @@ package manifest, lockfile or test framework was introduced.
 
 ## Merge verification
 
-The native Container Build passed. Ready-PR Quality, advisory qualification,
+The native Container Build passed on the earlier implementation. The head's
+entrypoint and smoke-probe changes still need both native builds. This host has
+neither Docker nor Podman. Ready-PR Quality, advisory qualification,
 Checkov and review have not been observed: draft #6066 deliberately fails its
 required Quality gate while its gated jobs are skipped. That is draft gating,
-not an observed implementation failure. No independent review marker is claimed;
-this executor was instructed not to delegate.
+not an observed implementation failure. Independent Spec and Standards reviews
+are recorded above; neither turns unavailable execution into a pass.
 
-Release readback, after an approved publication target exists:
-`docker buildx imagetools inspect "$image_ref"`. The owning-repository routing
-records are ready under the provenance report's remediation-target sections and
-`docs/ISSUE-ROUTING.md`.
+The standard release readback is recorded in the provenance report. No OCI
+publication has occurred and no registry manifest digest is claimed. The
+owning-repository routing records are under the provenance report's
+remediation-target sections and `docs/ISSUE-ROUTING.md`.
 
 Not performed: OCI publication, operational fleet rollout, changes in the three
 external repositories, local Checkov and local config integration.

@@ -621,9 +621,13 @@ its lockfile — `@playwright/mcp` at `PLAYWRIGHT_MCP_VERSION`, the independent
 stable installer/core, and the worker's own JSR dependencies at the versions `worker/deno/deno.lock` pins —
 fails if the lock would change (every tarball's integrity is pinned), and
 proves the result with `deno run --cached-only`. At container start the
-entrypoint copies whatever the durable volume cache lacks from the seed
-(never overwriting what is there), so a cold cache needs no npm or jsr.io
-round trip. The list of missing files it builds for that copy is a private
+entrypoint copies missing package files from the seed without overwriting
+existing payloads, so a cold cache needs no npm or jsr.io round trip.
+Seeded npm `registry.json` files are mutable version indexes: the entrypoint
+refreshes changed indexes atomically from the current image, so a previous
+release's metadata cannot hide an installed MCP version from `--cached-only`.
+Metadata for packages outside the image seed is preserved.
+The list of missing files it builds for that copy is a private
 temporary file under `${DENO_DIR}/.seed-tmp` — a 0700 directory on the
 durable volume, never world-writable `/tmp` — and when no such file can be
 created safely the seed step warns and startup continues unseeded rather
@@ -649,7 +653,12 @@ in [the issue 6046 evidence](security/chromium-6046-provenance.md). Both native
 image jobs run the shared `.github/scripts/browser-security-smoke.sh` probe
 with networking disabled. It checks the effective browser version, default
 headless shell, MCP navigation/PNG output, and selection with stale caches.
-`checkBrowserSecurityWorkflow` requires this probe in both image jobs.
+It also starts with previous-release MCP metadata, applies production
+entrypoint seeding, launches the generated MCP command offline, and confirms
+that a genuinely missing dependency is refused. `checkBrowserSecurityWorkflow`
+requires this probe in both image jobs. Changes to the launcher, bundle,
+compatibility/preload modules or either smoke script trigger the image build
+and native probes through `detect-image-changes.sh`.
 
 ## Deployer-supplied build-time tools
 
