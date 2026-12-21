@@ -13,8 +13,7 @@ import {
 } from "../lib/provider_credential_stage.ts";
 import { initialiseCodexHome, resolveCodexAuthMode } from "../lib/codex_auth_mode.ts";
 import { collectReviewLaunchState, stageReviewLaunchState } from "../lib/review_launch_state.ts";
-import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
-import { launchInputs } from "./support/container_launch_fixture.ts";
+import { launchInputs, REPO_ROOT } from "./support/container_launch_fixture.ts";
 
 const ids = ["claude", "codex", "gemini", "deepseek"];
 const variables = ["CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY", "GEMINI_API_KEY", "DEEPSEEK_API_KEY"];
@@ -92,6 +91,7 @@ Deno.test("Issue #5973: every runtime rebuilds provider switches with one creden
 Deno.test("Issue #5973: launch construction refuses missing stages, original pool directories and multiple selected providers", () => {
   const inputs = launchInputs("/home/operator/credentials");
   assertThrows(() => buildContainerLaunchPlan({ ...inputs, providerCredentialSources: undefined }), Error, "requires staged credentials");
+  assertThrows(() => buildContainerLaunchPlan({ ...inputs, volumes: undefined }), Error, "private agent state is required");
   assertThrows(() => buildContainerLaunchPlan({ ...inputs, providerCredentialSources: { claude: "/home/operator/credentials/claude" } }), Error, "original provider directory");
   assertThrows(() => buildContainerLaunchPlan({ ...inputs, agentProviders: ids.slice(0, 2).map(resolveAgentProvider) }), Error, "exactly one provider");
   const plan = buildContainerLaunchPlan(inputs);

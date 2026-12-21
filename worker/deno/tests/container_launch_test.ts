@@ -74,6 +74,7 @@ function inputs(
   return {
     providerCredentialSources: Object.fromEntries(["claude", "codex", "gemini", "deepseek"].map(id => [id, `${overrides.hostPaths?.credentialDir ?? "/home/operator/.vibe-coder/credentials"}-staged/${id}`])),
     descriptor: descriptorFor("docker"),
+    volumes: { work: WORK_VOLUME_NAME, approvalState: APPROVAL_STATE_VOLUME_NAME, agentState: AGENT_STATE_VOLUME_NAME },
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",
     containerName: "vibe-coder-4242",

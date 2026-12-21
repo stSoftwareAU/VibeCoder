@@ -99,6 +99,7 @@ function inputs(
     },
     agentProviders: [resolveAgentProvider(providers[0]!)],
     imageAgentProviders: providers.map(resolveAgentProvider),
+    agentStateSource: "/home/operator/.vibe-coder/run-credentials/fixture/state",
     providerCredentialSources: Object.fromEntries(providers.map(id => [id, `/home/operator/.vibe-coder/credentials-staged/${id}`])),
     ...overrides,
   };

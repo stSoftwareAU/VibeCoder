@@ -1304,8 +1304,10 @@ export function buildContainerLaunchPlan(
   const workVolume = inputs.volumes?.work ?? WORK_VOLUME_NAME;
   const approvalStateVolume = inputs.volumes?.approvalState ??
     APPROVAL_STATE_VOLUME_NAME;
-  const agentStateVolume = inputs.volumes?.agentState ??
-    AGENT_STATE_VOLUME_NAME;
+  const agentStateVolume = inputs.volumes?.agentState;
+  if (!inputs.agentStateSource && !agentStateVolume) {
+    throw new Error("Refusing to launch: private agent state is required (Issue #5973).");
+  }
   const mounts: ContainerMount[] = [
     // The worker's own checkout: the driver it executes, and nothing else.
     // Read-only (Issue #514) — there is no reason the Vibe Coder should ever
@@ -1327,7 +1329,7 @@ export function buildContainerLaunchPlan(
     },
     inputs.agentStateSource
       ? { source: normalise(inputs.agentStateSource, style), target: targets.agentState }
-      : { source: agentStateVolume, target: targets.agentState, volume: true },
+      : { source: agentStateVolume!, target: targets.agentState, volume: true },
     { source: normalise(hostPaths.logDir, style), target: targets.logs },
     // The staged copy of the configuration, read-only, in its own directory
     // outside the checkout mount: the worker reads this copy via CONFIG_PATH,
@@ -1673,7 +1675,7 @@ export function buildContainerLaunchPlan(
     volumes: volumeMounts.map((mount) => mount.source),
     // Clones and caches only (Issue #2216) — never the content-approval
     // store, whatever its size says or fails to say.
-    resettableVolumes: inputs.agentStateSource ? [workVolume] : [workVolume, agentStateVolume],
+    resettableVolumes: inputs.agentStateSource ? [workVolume] : [workVolume, agentStateVolume!],
     initArgs,
     volumeRemoveArgs: [...dialect.volumeRemoveArgs],
     imageRemoveArgs: [...dialect.imageRemoveArgs],

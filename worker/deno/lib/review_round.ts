@@ -42,6 +42,7 @@ import {
   resolveCredentialDir,
   selectFirstProviderToken,
 } from "./credential_preflight.ts";
+import { readCredentialInput } from "./claude_pool_state.ts";
 import { createClaudeCredentialPool } from "./claude_credential_pool.ts";
 import type { ClaudeBudgetFetch } from "./claude_token_budget.ts";
 import { detectUsageLimit } from "./claude_executor.ts";
@@ -60,6 +61,7 @@ import { DEFAULT_CODEX_MODEL_TOP_TIER } from "./config_defaults.ts";
 import { buildDeepSeekChildEnv } from "./deepseek_env.ts";
 import {
   REVIEW_RUN_FILE,
+  parseReviewRunRecord,
   type ReviewRunAttempt,
   type ReviewRunRecord,
 } from "./review_run_record.ts";
@@ -306,14 +308,9 @@ export async function runReviewRound(
       }
       : {}),
   };
-  if (options.launchProvider && options.startPhase && roundDir) {
-    try {
-      const previous = JSON.parse(await Deno.readTextFile(`${roundDir}/${REVIEW_RUN_FILE}`)) as ReviewRunRecord;
-      if (!Array.isArray(previous.attempts)) throw new Error("Review attempt history is malformed");
-      record.attempts = previous.attempts;
-    } catch (error) {
-      if (!(error instanceof Deno.errors.NotFound)) throw error;
-    }
+  if (options.launchProvider && (options.startPhase || options.triedLabels?.length) && roundDir) {
+    const text = await readCredentialInput(`${roundDir}/${REVIEW_RUN_FILE}`);
+    if (text !== null) record.attempts = parseReviewRunRecord(text).attempts;
   }
   // Each attempt is recorded before it starts, so a review posted while it
   // runs can name its provider and model, and again with its exit status.
