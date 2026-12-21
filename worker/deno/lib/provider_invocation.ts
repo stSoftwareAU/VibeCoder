@@ -1,6 +1,10 @@
 /** Selected-provider material and private invocation state (Issue #5973). */
 import { posix } from "node:path";
-import type { AgentProviderDescriptor } from "./agent_provider.ts";
+import {
+  type AgentProviderDescriptor,
+  agentProviderIds,
+  resolveAgentProvider,
+} from "./agent_provider.ts";
 import { type EnvLookup } from "./env_lookup.ts";
 import { resolveAgentStateDir } from "./agent_state_dir.ts";
 import { resolveCredentialDir } from "./credential_preflight.ts";
@@ -15,6 +19,7 @@ import {
 } from "./agent_credential_mask.ts";
 import { copyDirectory } from "./session_manager.ts";
 import { withFileLock } from "./file_lock.ts";
+import { atomicWrite } from "./file_utils.ts";
 import { isPersistableSessionId } from "./session_resume.ts";
 
 const contains = (parent: string, child: string) =>
@@ -70,6 +75,12 @@ export async function prepareProviderInvocation(input: {
   let finished = false;
   let started = false;
   try {
+    const credentials = provider.credentials.envVars.map((name) =>
+      childEnv[name]
+    ).filter((value) => value?.trim());
+    if (new Set(credentials).size > 1) {
+      throw new Error("selected provider has ambiguous credentials");
+    }
     const stateVariable = provider.id === "codex"
       ? "CODEX_HOME"
       : provider.id === "gemini"
@@ -100,14 +111,40 @@ export async function prepareProviderInvocation(input: {
       login = { source, own: ownLogin, original };
     }
     // The account identity is never written into the index's filename or logs.
-    const authority = subscription
-      ? `${provider.id}:${await canonicalLaunchPath(selectedHome!)}`
+    const subscriptionAuthority = (text: string): string => {
+      const record = JSON.parse(provisionSubscriptionLogin(provider.id, text));
+      return provider.id === "codex"
+        ? record.tokens.account_id ?? record.tokens.refresh_token
+        : record.refresh_token;
+    };
+    let authority = subscription
+      ? `${await canonicalLaunchPath(selectedHome!)}:${
+        subscriptionAuthority(login!.original)
+      }`
       : provider.credentials.envVars.map((name) => childEnv[name] ?? "").join(
         "\0",
       );
+    const persistRefresh = async (text: string) => {
+      if (!login) return;
+      const projected = provisionSubscriptionLogin(provider.id, text);
+      if (projected === provisionSubscriptionLogin(provider.id, login.original)) return;
+      if (provider.id === "codex") {
+        const originalAccount = JSON.parse(provisionSubscriptionLogin(provider.id, login.original)).tokens.account_id;
+        if (JSON.parse(projected).tokens.account_id !== originalAccount) {
+          throw new Error("subscription refresh changed the selected account");
+        }
+      }
+      await withFileLock(`${login.source}.refresh.lock`, async () => {
+        if (await readCredentialInput(login!.source) !== login!.original) return;
+        const written = await atomicWrite({ targetFile: login!.source, content: projected });
+        if (!written.ok) throw written.error;
+        login!.original = projected;
+        authority = `${await canonicalLaunchPath(selectedHome!)}:${subscriptionAuthority(projected)}`;
+      });
+    };
     const sessionKey = async (id: string) =>
       `${root}/sessions-v1/${await digest(
-        `${provider.id}\0${authority}\0${id}`,
+        `${provider.id}\0${await canonicalLaunchPath(input.cwd)}\0${authority}\0${id}`,
       )}.json`;
     const selectedSession =
       input.sessionId && isPersistableSessionId(input.sessionId, provider.id)
@@ -143,7 +180,22 @@ export async function prepareProviderInvocation(input: {
         if (actual !== previous) {
           throw new Error("isolated session state aliases another path");
         }
-        await copyState(previous, config);
+        if (login && saved.startsWith("invocation-")) {
+          const relative = provider.id === "codex" ? "auth.json" : ".gemini/oauth_creds.json";
+          const previousLogin = `${previous}/${relative}`;
+          if (await canonicalLaunchPath(previousLogin) !== previousLogin) throw new Error("subscription state aliases another path");
+          const recovered = await readCredentialInput(previousLogin);
+          if (recovered !== null) {
+            await persistRefresh(recovered);
+            await Deno.writeTextFile(login.own, provisionSubscriptionLogin(provider.id, login.original), { mode: 0o600 });
+          }
+        }
+        try {
+          await copyState(previous, config);
+        } catch (error) {
+          if (!(error instanceof Deno.errors.NotFound)) throw error;
+          // A missing transcript cannot grant access to another session.
+        }
       }
     }
     const rootMask = agentCredentialRootMask({
@@ -161,6 +213,20 @@ export async function prepareProviderInvocation(input: {
       env("CLAUDE_CONFIG_DIR"),
       env("CODEX_HOME"),
       env("GEMINI_CLI_HOME"),
+      selectedHome,
+      login?.source,
+      ...agentProviderIds().flatMap((id) => {
+        const defaults = resolveAgentProvider(id).buildChildEnv({
+          HOME: env("HOME")!,
+          WORK_DIR: input.workDir,
+          VIBE_IMAGE_AGENT_PROVIDERS: "isolation",
+        });
+        return [
+          defaults.CLAUDE_CONFIG_DIR,
+          defaults.CODEX_HOME,
+          defaults.GEMINI_CLI_HOME,
+        ];
+      }),
     ];
     const masks: string[] = [];
     const cwd = await canonicalLaunchPath(input.cwd);
@@ -197,16 +263,8 @@ export async function prepareProviderInvocation(input: {
     const saveIndex = async (id: string, directory = own) => {
       const target = await sessionKey(id);
       await Deno.mkdir(posix.dirname(target), { recursive: true, mode: 0o700 });
-      const temporary = `${target}.${posix.basename(own)}`;
-      await Deno.writeTextFile(
-        temporary,
-        JSON.stringify(posix.basename(directory)),
-        {
-          createNew: true,
-          mode: 0o600,
-        },
-      );
-      await Deno.rename(temporary, target);
+      const written = await atomicWrite({ targetFile: target, content: JSON.stringify(posix.basename(directory)) });
+      if (!written.ok) throw written.error;
     };
     return {
       masks,
@@ -228,29 +286,10 @@ export async function prepareProviderInvocation(input: {
               throw new Error("subscription state aliases another path");
             }
             const refreshed = await readCredentialInput(login.own);
-            if (
-              refreshed !== null &&
-              refreshed !==
-                provisionSubscriptionLogin(provider.id, login.original)
-            ) {
-              const projected = provisionSubscriptionLogin(
-                provider.id,
-                refreshed,
-              );
-              await withFileLock(`${login.source}.refresh.lock`, async () => {
-                if (
-                  await readCredentialInput(login!.source) !== login!.original
-                ) return;
-                // Compare under the shared lock: an older concurrent invocation cannot overwrite a newer refresh.
-                const temporary = `${login!.source}.${posix.basename(own)}`;
-                await Deno.writeTextFile(temporary, projected, {
-                  mode: 0o600,
-                  createNew: true,
-                });
-                await Deno.rename(temporary, login!.source);
-              });
-            }
+            if (refreshed !== null) await persistRefresh(refreshed);
           }
+          // Trusted budget readers still consume the selected account's rollouts.
+          if (selectedHome && subscription) await copyState(config, selectedHome);
         } finally {
           const id = sessionId && isPersistableSessionId(sessionId, provider.id)
             ? sessionId

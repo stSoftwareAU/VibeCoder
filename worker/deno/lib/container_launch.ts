@@ -1302,6 +1302,11 @@ export function buildContainerLaunchPlan(
     APPROVAL_STATE_VOLUME_NAME;
   const agentStateVolume = inputs.volumes?.agentState ??
     AGENT_STATE_VOLUME_NAME;
+  if (new Set([workVolume, approvalStateVolume, agentStateVolume]).size !== 3) {
+    throw new Error(
+      "Refusing to launch: work, approval and agent-state volumes must be distinct (Issue #5973).",
+    );
+  }
   const mounts: ContainerMount[] = [
     // The worker's own checkout: the driver it executes, and nothing else.
     // Read-only (Issue #514) — there is no reason the Vibe Coder should ever

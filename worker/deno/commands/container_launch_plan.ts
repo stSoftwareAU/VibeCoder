@@ -28,6 +28,7 @@ import type { Command, CommandResult } from "../types.ts";
 import {
   buildContainerLaunchPlan,
   type ContainerLaunchPlan,
+  containerTargetPaths,
   renderContainerLaunchPlan,
   resolveContainerLaunchHostPaths,
   resolveContainerResources,
@@ -615,6 +616,7 @@ export async function buildLaunchPlanForCommand(
       credentialDir: hostPaths.credentialDir,
       stageRoot,
       providerSources: providerCredentialSources,
+      credentialTargetRoot: containerTargetPaths(manifest).credentials,
     });
     return plan;
   } catch (error) {

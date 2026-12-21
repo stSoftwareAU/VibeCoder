@@ -16,10 +16,11 @@
  * bind-mounted back into it. The agent keeps its own token and cannot read
  * another concurrent run's.
  *
- * Every step `exec`s, so the child PID stays the agent's and the existing kill
- * paths are unchanged: the worker's `sh` execs `unshare`, which execs the inner
+ * Without a private PID namespace every step `exec`s: the worker's `sh` execs `unshare`, which execs the inner
  * `sh`, which mounts the masks and then execs `unshare` again, which execs
  * `env`, which restores the caller's PATH and execs the agent.
+ * With `privateProc`, unshare supervises a PID-namespace child and kills it
+ * on supervisor termination. The runner tracks that tree with its existing kill paths.
  *
  * Tool resolution is the same for the probe and the launch. The outer script
  * saves the caller's PATH and switches to a fixed system PATH before it
@@ -209,8 +210,9 @@ export function agentCredentialRootMask(input: {
  * the command as the worker's own uid and gid, on the caller's PATH. The caller
  * supplies the PATH through its own environment, not in `args`. Arguments after
  * the script are the mask count and paths, then the root-mask count and each
- * `root keep` pair, then the command. Every step `exec`s, so the child PID
- * stays the agent's.
+ * `root keep` pair, then the command. With `privateProc`, the outer unshare
+ * supervises the agent as PID 1 with its own /proc, preventing access through
+ * /proc/<worker>/root, fd or environ. Otherwise every step `exec`s.
  */
 export function maskedAgentSpawn(
   binary: string,
@@ -242,9 +244,6 @@ export function maskedAgentSpawn(
     ],
   };
 }
-
-// A private /proc prevents /proc/<worker>/root, fd and environ bypasses. The
-// supervisor propagates exit and kills its PID-namespace child when reaped.
 
 /** The first non-empty stderr line, trimmed and capped. */
 function firstStderrLine(stderr: Uint8Array): string | undefined {

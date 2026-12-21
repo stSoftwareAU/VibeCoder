@@ -338,7 +338,8 @@ export interface WorkerGateMarker {
  * `push_failure` (infrastructure, retried in-run), not an agent outcome.
  * `AGENT_GH_TOKEN_MINT_FAILED_MARKER` is likewise NOT registered: it maps to
  * `internal_error` (a worker-side fault, retried in-process), not an agent
- * outcome.
+ * outcome. `PROVIDER_ISOLATION_FAILED_MARKER` follows that same infrastructure
+ * path: no agent ran, and a host/runtime repair may clear the refusal.
  */
 export const WORKER_GATE_MARKERS: readonly WorkerGateMarker[] = [
   { marker: SUMMARY_RULE_GATE_MARKER, category: "summary_incomplete" },
@@ -424,12 +425,25 @@ export const AGENT_GH_TOKEN_MINT_FAILED_MARKER =
  * `CODEX_SAFETY_REFUSAL_RE` in `run_outcome_classifier.ts`, Issue #5879
  * review). Anchored at the start, so the quoted cause cannot trigger it.
  */
-export const AGENT_GH_TOKEN_MINT_FAILED_RE = new RegExp(
-  "^(?:Claude execution failed: " +
-    `(?:(?:${
-      TARGET_ROLES.join("|")
-    }) call failed after \\d{1,4} attempt\\(s\\): )?` +
-    `)?${escapeRegExp(AGENT_GH_TOKEN_MINT_FAILED_MARKER)}`,
+function agentLaunchRefusalPattern(marker: string): RegExp {
+  return new RegExp(
+    "^(?:Claude execution failed: " +
+      `(?:(?:${
+        TARGET_ROLES.join("|")
+      }) call failed after \\d{1,4} attempt\\(s\\): )?` +
+      `)?${escapeRegExp(marker)}`,
+  );
+}
+
+export const AGENT_GH_TOKEN_MINT_FAILED_RE = agentLaunchRefusalPattern(
+  AGENT_GH_TOKEN_MINT_FAILED_MARKER,
+);
+
+/** Worker-side isolation refusal; like token minting, never an agent outcome. */
+export const PROVIDER_ISOLATION_FAILED_MARKER =
+  "Refused to start the agent: [SECURITY] [PROVIDER_ISOLATION_UNAVAILABLE]";
+export const PROVIDER_ISOLATION_FAILED_RE = agentLaunchRefusalPattern(
+  PROVIDER_ISOLATION_FAILED_MARKER,
 );
 
 /**
@@ -569,7 +583,10 @@ export function detectFailureCategory(failureMessage: string): FailureCategory {
   // happens to mention, nor the workflow-scope refusal (Issue #5879). The
   // orchestrator prefixes the reason before classification, so the marker is
   // matched with its optional prefixes, not a bare startsWith.
-  if (AGENT_GH_TOKEN_MINT_FAILED_RE.test(failureMessage)) {
+  if (
+    AGENT_GH_TOKEN_MINT_FAILED_RE.test(failureMessage) ||
+    PROVIDER_ISOLATION_FAILED_RE.test(failureMessage)
+  ) {
     return "internal_error";
   }
 

@@ -56,6 +56,9 @@ import {
   provisionAgentGhCredential,
 } from "../lib/agent_run_credential.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { providerInvocationFixture } from "./support/provider_invocation_fixture.ts";
+import { withAgentStub } from "./support/agent_stub.ts";
 import {
   candidatesForPlatform,
   type ContainerRuntimeProbe,
@@ -90,6 +93,62 @@ const PREREQ_CLOSES_AT_HOUR = 3 * 24;
 const FP_A = "0123456789ab";
 const FP_B = "ba9876543210";
 const SYNTHETIC_PREFIX = "synthetic-5972-";
+
+Deno.test("Issue #5972: provider isolation refusal across retries and fallback retains work and a concurrent invocation", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const concurrent = await fixture.prepare("claude");
+    await Deno.writeTextFile(
+      `${concurrent.config}/keep.txt`,
+      "concurrent-state",
+    );
+    await Deno.writeTextFile(
+      `${fixture.parent.WORK_DIR}/keep.txt`,
+      "retained-work",
+    );
+    await withAgentStub("printf unrestricted-fallback", async (stub) => {
+      for (const provider of ["claude", "claude", "codex"]) {
+        const result = await runClaudeWithTimeout({
+          prompt: "harmless check",
+          agentProvider: provider,
+          agentBinaryPath: stub.path,
+          parentEnv: fixture.parent,
+          env: fixture.env,
+          workDir: fixture.parent.WORK_DIR,
+          unshareBinary: `${fixture.dir}/missing-unshare`,
+          timeoutSeconds: 60,
+        });
+        assertEquals(result.ok, false);
+        if (result.ok) throw new Error("unrestricted fallback was launched");
+        assertStringIncludes(
+          result.error.message,
+          "[PROVIDER_ISOLATION_UNAVAILABLE]",
+        );
+        assertEquals(
+          result.error.message.includes("synthetic-selected-"),
+          false,
+        );
+        assertEquals(
+          await Deno.readTextFile(`${concurrent.config}/keep.txt`),
+          "concurrent-state",
+        );
+        assertEquals(
+          await Deno.readTextFile(`${fixture.parent.WORK_DIR}/keep.txt`),
+          "retained-work",
+        );
+        assertEquals(
+          (await Array.fromAsync(
+            Deno.readDir(concurrent.invocation.rootMask.root),
+          )).map((entry) => entry.name),
+          [concurrent.invocation.rootMask.keep.split("/").pop()],
+        );
+      }
+    });
+    await concurrent.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});
 
 const noProgressTimeout = (fp: string): ReleaseAttempt => ({
   epoch: 0,

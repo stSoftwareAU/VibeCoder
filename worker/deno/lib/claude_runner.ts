@@ -84,6 +84,7 @@ import {
   probeAgentCredentialMask,
 } from "./agent_credential_mask.ts";
 import { resolveOwnUid } from "./private_cache_dir.ts";
+import { PROVIDER_ISOLATION_FAILED_MARKER } from "./failure_diagnosis.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
 import {
   prepareProviderInvocation,
@@ -1874,7 +1875,7 @@ async function runClaudeWithTimeoutBody(
         return {
           ok: false,
           error: new Error(
-            `[SECURITY] [PROVIDER_ISOLATION_UNAVAILABLE] Refused to start the agent: ${
+            `${PROVIDER_ISOLATION_FAILED_MARKER} ${
               redactSecrets(
                 error instanceof Error ? error.message : String(error),
               )
@@ -2105,9 +2106,8 @@ async function runClaudeWithTimeoutBody(
     const spawnArgs = wrapped
       ? ["-n", String(agentNice), agentBinary, ...args]
       : args;
-    // With the credential mask on, every step of the wrapper `exec`s, so the
-    // child PID is still the agent's and the existing kill and reaper paths are
-    // unchanged (Issue #5879).
+    // The provider boundary supervises a private PID namespace; the existing
+    // tree kill and tag reaper track its descendants (Issue #5973).
     const launch = agentCredentialMasks.length > 0 ||
         agentCredentialRootMasks.length > 0
       ? maskedAgentSpawn(

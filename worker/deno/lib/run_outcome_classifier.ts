@@ -40,6 +40,7 @@ import {
   isOutOfCreditMessage,
   isWorkerGateCategory,
   MIXED_VERIFICATION_REJECTED_MARKER,
+  PROVIDER_ISOLATION_FAILED_RE,
 } from "./failure_diagnosis.ts";
 import { isSecondaryRateLimitMessage } from "./secondary_rate_limit.ts";
 
@@ -506,6 +507,18 @@ export function classifyRunFailure(
   //    marker prefix (or, for `summary_incomplete`, an existing-PR finalise),
   //    so it answers first (Issues #3431, #3454; PR #3716).
   if (isWorkerGateCategory(category)) return AGENT_OUTCOME;
+
+  if (
+    category === "internal_error" &&
+    PROVIDER_ISOLATION_FAILED_RE.test(failureMessage ?? "")
+  ) {
+    return {
+      fixability: "code_fixable",
+      failureClass: "worker-crash",
+      rationale:
+        "The worker refused an unverifiable provider boundary before launching the agent (Issue #5973).",
+    };
+  }
 
   // The worker refused to launch the agent because its per-run GitHub tokens
   // could not be minted (Issue #5879). The refusal quotes GitHub's text (a

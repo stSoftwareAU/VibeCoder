@@ -1,0 +1,380 @@
+/** Filesystem and namespace evidence are deliberately tested separately. */
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertRejects,
+  assertThrows,
+} from "@std/assert";
+import { providerInvocationFixture } from "./support/provider_invocation_fixture.ts";
+import { agentProviderIds } from "../lib/agent_provider.ts";
+import { buildContainerLaunchPlan } from "../lib/container_launch.ts";
+import {
+  descriptorFor,
+  launchInputs,
+} from "./support/container_launch_fixture.ts";
+import {
+  initialiseCodexHome,
+  resolveCodexAuthMode,
+} from "../lib/codex_auth_mode.ts";
+import {
+  initialiseGeminiHome,
+  resolveGeminiAuthMode,
+} from "../lib/gemini_auth.ts";
+import {
+  maskedAgentSpawn,
+  probeAgentCredentialMask,
+} from "../lib/agent_credential_mask.ts";
+import { resolveOwnUid } from "../lib/private_cache_dir.ts";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { withAgentStub } from "./support/agent_stub.ts";
+
+const SESSION = "12345678-1234-4234-8234-123456789abc";
+
+Deno.test("Issue #5973: supported launch plans retain containment and each selected provider gets private material", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    for (const runtime of ["docker", "podman", "apple-container"] as const) {
+      const plan = buildContainerLaunchPlan({
+        ...launchInputs(`${fixture.dir}/credentials`),
+        descriptor: descriptorFor(runtime),
+      });
+      assert(
+        plan.runArgs.includes("--network"),
+        "the configured network boundary remains in the plan",
+      );
+      if (runtime !== "apple-container") {
+        assert(plan.runArgs.includes("--read-only"));
+        assert(plan.runArgs.includes("no-new-privileges"));
+      }
+      for (const provider of agentProviderIds()) {
+        const run = await fixture.prepare(provider);
+        try {
+          assert(
+            run.invocation.masks.includes(
+              `${fixture.parent.HOME}/.vibe-coder/credentials`,
+            ),
+          );
+          assertEquals(
+            run.invocation.rootMask.keep,
+            run.config.replace(/\/config$/, ""),
+          );
+          const secrets = Object.values(run.child).filter((value) =>
+            value.startsWith("synthetic-selected-")
+          );
+          assertEquals([...new Set(secrets)], [
+            `synthetic-selected-${provider}`,
+          ]);
+          // Harmless real operation: the selected credential is usable and state is writable.
+          await Deno.writeTextFile(`${run.config}/operation.txt`, secrets[0]!);
+          assertEquals(
+            await Deno.readTextFile(`${run.config}/operation.txt`),
+            `synthetic-selected-${provider}`,
+          );
+        } finally {
+          await run.invocation.finish();
+        }
+        await assertRejects(() => Deno.stat(run.config), Deno.errors.NotFound);
+      }
+    }
+    assertThrows(
+      () =>
+        buildContainerLaunchPlan({
+          ...launchInputs(`${fixture.dir}/credentials`),
+          volumes: {
+            work: "same",
+            approvalState: "approval",
+            agentState: "same",
+          },
+        }),
+      Error,
+      "volumes must be distinct",
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: concurrent invocations, provider changes and restart copy only the selected session", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const first = await fixture.prepare("claude", SESSION);
+    const second = await fixture.prepare("codex");
+    assertNotEquals(first.config, second.config);
+    await first.invocation.started();
+    await second.invocation.started();
+    await Deno.mkdir(`${first.config}/projects`);
+    await Deno.writeTextFile(
+      `${first.config}/projects/${SESSION}.jsonl`,
+      "selected-conversation",
+    );
+    await Deno.writeTextFile(
+      `${first.config}/settings.json`,
+      "untrusted-settings",
+    );
+    await Deno.writeTextFile(
+      `${second.config}/other-run.txt`,
+      "concurrent-work",
+    );
+    await first.invocation.finish(SESSION);
+    await assertRejects(() => Deno.stat(first.config), Deno.errors.NotFound);
+    assertEquals(
+      await Deno.readTextFile(`${second.config}/other-run.txt`),
+      "concurrent-work",
+    );
+    const resumed = await fixture.prepare("claude", SESSION);
+    assertNotEquals(resumed.config, first.config);
+    assertEquals(
+      await Deno.readTextFile(`${resumed.config}/projects/${SESSION}.jsonl`),
+      "selected-conversation",
+    );
+    await assertRejects(
+      () => Deno.stat(`${resumed.config}/settings.json`),
+      Deno.errors.NotFound,
+    );
+    const switched = await fixture.prepare("deepseek", SESSION);
+    await assertRejects(
+      () => Deno.stat(`${switched.config}/projects`),
+      Deno.errors.NotFound,
+    );
+    await resumed.invocation.finish();
+    await switched.invocation.finish();
+    await second.invocation.finish();
+    await assertRejects(() => Deno.stat(second.config), Deno.errors.NotFound);
+    fixture.parent.CLAUDE_CODE_OAUTH_TOKEN = "synthetic-different-account";
+    const changedAccount = await fixture.prepare("claude", SESSION);
+    await assertRejects(() => Deno.stat(`${changedAccount.config}/projects`), Deno.errors.NotFound);
+    await changedAccount.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: selected subscription refresh survives cleanup and a concurrent older copy cannot overwrite it", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const seed = `${fixture.dir}/seed`;
+    await Deno.mkdir(seed);
+    const original = {
+      auth_mode: "chatgpt",
+      tokens: {
+        access_token: "synthetic-access",
+        refresh_token: "synthetic-refresh",
+        account_id: "selected-account",
+      },
+    };
+    await Deno.writeTextFile(`${seed}/auth.json`, JSON.stringify(original), {
+      mode: 0o600,
+    });
+    fixture.parent.CODEX_HOME = `${fixture.dir}/codex-login`;
+    await initialiseCodexHome(seed, fixture.env);
+    const first = await fixture.prepare("codex");
+    const second = await fixture.prepare("codex");
+    assertEquals(
+      resolveCodexAuthMode(first.config, () => undefined).mode,
+      "chatgpt",
+    );
+    assertEquals(first.child.OPENAI_API_KEY, undefined);
+    await first.invocation.started();
+    await second.invocation.started();
+    const refreshed = {
+      ...original,
+      tokens: {
+        ...original.tokens,
+        access_token: "synthetic-new-access",
+        refresh_token: "synthetic-new-refresh",
+      },
+    };
+    await Deno.writeTextFile(
+      `${first.config}/auth.json`,
+      JSON.stringify(refreshed),
+    );
+    await first.invocation.finish();
+    await Deno.writeTextFile(
+      `${second.config}/auth.json`,
+      JSON.stringify({
+        ...original,
+        tokens: { ...original.tokens, access_token: "synthetic-stale-refresh" },
+      }),
+    );
+    await second.invocation.finish();
+    assertEquals(
+      JSON.parse(
+        await Deno.readTextFile(`${fixture.parent.CODEX_HOME}/auth.json`),
+      ),
+      refreshed,
+    );
+    await assertRejects(() => Deno.stat(first.config), Deno.errors.NotFound);
+    const retry = await fixture.prepare("codex");
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${retry.config}/auth.json`)),
+      refreshed,
+    );
+    await retry.invocation.finish();
+    const refused = await fixture.prepare("codex");
+    await refused.invocation.started();
+    await Deno.writeTextFile(`${refused.config}/auth.json`, JSON.stringify({ ...refreshed, tokens: { ...refreshed.tokens, account_id: "unselected-account" } }));
+    await assertRejects(() => refused.invocation.finish(), Error, "refresh changed the selected account");
+    assertEquals(JSON.parse(await Deno.readTextFile(`${fixture.parent.CODEX_HOME}/auth.json`)), refreshed);
+    await assertRejects(() => Deno.stat(refused.config), Deno.errors.NotFound);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: Gemini login and conversation survive a private invocation without an API fallback", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const seed = `${fixture.dir}/seed`;
+    await Deno.mkdir(seed);
+    await Deno.writeTextFile(
+      `${seed}/oauth_creds.json`,
+      JSON.stringify({ refresh_token: "synthetic-google-refresh" }),
+      { mode: 0o600 },
+    );
+    fixture.parent.GEMINI_CLI_HOME = `${fixture.dir}/google-login`;
+    await initialiseGeminiHome(seed, fixture.env);
+    const run = await fixture.prepare("gemini", SESSION);
+    assertEquals(resolveGeminiAuthMode(run.config).mode, "login");
+    assertEquals(run.child.GEMINI_API_KEY, undefined);
+    await run.invocation.started();
+    await Deno.mkdir(`${run.config}/.gemini/tmp/repo/chats`, {
+      recursive: true,
+    });
+    await Deno.writeTextFile(
+      `${run.config}/.gemini/tmp/repo/chats/session.json`,
+      "selected-google-conversation",
+    );
+    await run.invocation.finish(SESSION);
+    const retry = await fixture.prepare("gemini", SESSION);
+    assertEquals(
+      await Deno.readTextFile(
+        `${retry.config}/.gemini/tmp/repo/chats/session.json`,
+      ),
+      "selected-google-conversation",
+    );
+    assertEquals(resolveGeminiAuthMode(retry.config).mode, "login");
+    await retry.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: enclosing and symlinked state paths refuse isolation without deleting the source", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    fixture.parent.CODEX_HOME = fixture.dir;
+    await assertRejects(
+      () => fixture.prepare("claude"),
+      Error,
+      "hide the checkout",
+    );
+    if (Deno.build.os !== "windows") {
+      const alias = `${fixture.dir}/alias`;
+      await Deno.symlink(fixture.dir, alias);
+      fixture.parent.CODEX_HOME = `${fixture.dir}/missing/../alias`;
+      await assertRejects(
+        () => fixture.prepare("claude"),
+        Error,
+        "hide the checkout",
+      );
+      delete fixture.parent.CODEX_HOME;
+      const run = await fixture.prepare("claude", SESSION);
+      await run.invocation.started();
+      await Deno.remove(run.config, { recursive: true });
+      await Deno.symlink(fixture.parent.WORK_DIR!, run.config);
+      await Deno.writeTextFile(
+        `${fixture.parent.WORK_DIR}/retain.txt`,
+        "retained-work",
+      );
+      await assertRejects(
+        () => run.invocation.finish(),
+        Error,
+        "state aliases another path",
+      );
+      assertEquals(
+        await Deno.readTextFile(`${fixture.parent.WORK_DIR}/retain.txt`),
+        "retained-work",
+      );
+    }
+    delete fixture.parent.CODEX_HOME;
+    const allowed = await fixture.prepare("claude");
+    await allowed.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: private process and mount namespaces hide unselected providers and concurrent state", async (t) => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const first = await fixture.prepare("claude");
+    const second = await fixture.prepare("codex");
+    const pool = `${fixture.parent.HOME}/.vibe-coder/credentials`;
+    await Deno.mkdir(pool, { recursive: true });
+    await Deno.writeTextFile(`${pool}/unselected`, "synthetic-unselected");
+    await Deno.writeTextFile(
+      `${second.config}/other-run`,
+      "synthetic-other-state",
+    );
+    const probe = await probeAgentCredentialMask(
+      first.invocation.masks,
+      resolveOwnUid(),
+      "unshare",
+      [first.invocation.rootMask],
+      true,
+    );
+    if (!probe.ok) {
+      console.warn(
+        `NOT CHECKED: runtime namespace enforcement: ${probe.reason}`,
+      );
+    }
+    await t.step({
+      name: "real namespace selected access and bypass refusal",
+      ignore: !probe.ok,
+      async fn() {
+        const spawn = maskedAgentSpawn(
+          "/bin/sh",
+          [
+            "-c",
+            'test "$CLAUDE_CODE_OAUTH_TOKEN" = synthetic-selected-claude && test ! -r "$1/unselected" && test ! -r "$2/other-run" && test "$$" -eq 1 && printf harmless-selected-operation',
+            "check",
+            pool,
+            second.config,
+          ],
+          first.invocation.masks,
+          "unshare",
+          [first.invocation.rootMask],
+          true,
+        );
+        const output = await new Deno.Command(spawn.binary, {
+          args: spawn.args,
+          clearEnv: true,
+          env: first.child,
+          stdin: "null",
+          stdout: "piped",
+          stderr: "piped",
+        }).output();
+        assertEquals(output.code, 0, new TextDecoder().decode(output.stderr));
+        assertEquals(
+          new TextDecoder().decode(output.stdout),
+          "harmless-selected-operation",
+        );
+        await withAgentStub('test "$CLAUDE_CODE_OAUTH_TOKEN" = synthetic-selected-claude && test -d "$CLAUDE_CONFIG_DIR" && printf \'{"type":"result","result":"harmless-runner-operation"}\\n\'', async (stub) => {
+          const result = await runClaudeWithTimeout({
+            prompt: "harmless operation", agentProvider: "claude", agentBinaryPath: stub.path,
+            parentEnv: fixture.parent, env: fixture.env, workDir: fixture.parent.WORK_DIR,
+            timeoutSeconds: 60,
+          });
+          assert(result.ok);
+          assertEquals(result.value.exitCode, 0);
+          assertEquals(result.value.output, "harmless-runner-operation");
+        });
+      },
+    });
+    await first.invocation.finish();
+    await second.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});

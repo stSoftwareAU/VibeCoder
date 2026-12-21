@@ -1,6 +1,9 @@
 /** Synthetic filesystem boundary checks, without process or runtime probes. */
 import { assertEquals, assertRejects } from "@std/assert";
-import { buildContainerLaunchPlan } from "../lib/container_launch.ts";
+import {
+  buildContainerLaunchPlan,
+  containerTargetPaths,
+} from "../lib/container_launch.ts";
 import { resolveAgentProvider } from "../lib/agent_provider.ts";
 import { assertProviderMountIsolation } from "../lib/provider_launch_mounts.ts";
 import { launchInputs } from "./support/container_launch_fixture.ts";
@@ -44,7 +47,23 @@ Deno.test("Issue #5973: all bind mounts are checked for enclosing pools, travers
       credentialDir,
       stageRoot,
       providerSources: { claude: selectedSource },
+      credentialTargetRoot: containerTargetPaths(fixture.manifest).credentials,
     };
+    for (const readOnly of [false, true]) {
+      await assertRejects(
+        () =>
+          assertProviderMountIsolation({
+            ...plan,
+            mounts: [...plan.mounts, {
+              ...selected,
+              target: "/alternate-provider",
+              readOnly,
+            }],
+          }, input),
+        Error,
+        "provider source is exposed at an alternate target",
+      );
+    }
     for (const source of [home, `${home}/missing/../credentials`, stageRoot]) {
       for (const readOnly of [false, true]) {
         await assertRejects(

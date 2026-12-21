@@ -31,6 +31,7 @@ export async function assertProviderMountIsolation(
     credentialDir: string;
     stageRoot: string;
     providerSources: Readonly<Record<string, string>>;
+    credentialTargetRoot: string;
   },
 ): Promise<void> {
   const credentialRoot = await canonicalLaunchPath(input.credentialDir);
@@ -41,15 +42,27 @@ export async function assertProviderMountIsolation(
       "Refusing to launch: GitHub credential mount aliases another directory (Issue #5973).",
     );
   }
-  const allowed = new Set(
+  const allowed = new Map(
     await Promise.all([
-      ...Object.values(input.providerSources),
-    ].map(canonicalLaunchPath)),
+      ...Object.entries(input.providerSources),
+    ].map(async ([subdir, source]) =>
+      [
+        await canonicalLaunchPath(source),
+        `${input.credentialTargetRoot}/${subdir}`,
+      ] as const
+    )),
   );
   for (const mount of plan.mounts) {
     if (mount.volume) continue;
     const source = await canonicalLaunchPath(mount.source);
-    if (source === gh) continue;
+    if (source === gh) {
+      if (mount.target !== `${input.credentialTargetRoot}/gh`) {
+        throw new Error(
+          "Refusing to launch: GitHub source is exposed at an alternate target (Issue #5973).",
+        );
+      }
+      continue;
+    }
     if (allowed.has(source)) {
       if (
         !contains(stageRoot, source) || source === stageRoot ||
@@ -57,6 +70,11 @@ export async function assertProviderMountIsolation(
       ) {
         throw new Error(
           "Refusing to launch: provider isolation requires a dedicated staged source outside the credential pool (Issue #5973).",
+        );
+      }
+      if (mount.target !== allowed.get(source)) {
+        throw new Error(
+          "Refusing to launch: provider source is exposed at an alternate target (Issue #5973).",
         );
       }
       continue;
