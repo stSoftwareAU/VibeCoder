@@ -127,7 +127,7 @@ CI execution claim.
 | Tool | Worker selection | CI / generated selection | Evidence / deliberate difference |
 | --- | --- | --- | --- |
 | Node | 24.24.0 | Local `.node-version`; generated patched fleet pin | Existing #6015/#6016 assertions and advisory floor preserved |
-| Deno | bin-2.9.9, digest unchanged | Local `.deno-version`; generated version matrix unchanged | Generated `v2.x` remains an existing compatibility difference, not an observed exact-version match |
+| Deno | bin-2.9.9, digest unchanged | Local `.deno-version`; generated exact manifest version | Floating generated `v2.x` retired; positive and negative drift checks |
 | npm | 12.2.3, noarch SHA-256 | Local shared installer; generated manifest version and checksum | `ci_npm_parity_6017_test.ts`, real installer tests |
 | ShellCheck | 0.12.0, both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Real generated scan tests; publication gate recognises its shared scan body |
 | actionlint | 1.7.12 | Same local AMD64 archive | Existing CI/container parity checks |
@@ -166,13 +166,13 @@ same YAML; both read no licence or provider credential.
   selected CLI version. With private HOME/CODEX_HOME and a synthetic key, a
   loopback Responses server supplied an `exec_command` call. The CLI executed
   `printf fixture-tool-ok`, returned its output in the second request and
-  completed successfully. The recorded stream covers tool output versus final
+  completed successfully using the worker's argument builder, including hooks. The recorded stream covers tool output versus final
   answer and aggregated token usage. `codex-code-mode-host --help` exits 0;
   the complete standalone gRPC protocol is not verified.
 - Gemini 0.74.1: the verified noarch tarball includes its complete chunked
   bundle, declares Node >=20 and no regular dependencies. On Node 24.24.0,
   the CLI completed a loopback `streamGenerateContent` exchange with a synthetic
-  key. Its raw `stream-json` output is replayed through the production adapter.
+  key and the worker's actual argument builder (including its MCP allow-list). Its raw `stream-json` output is replayed through the production adapter.
   This is not live subscription or model-service evidence.
 - Credential containment and provider selection retain their existing
   regression suites; no live credential or authentication service is used for
@@ -190,7 +190,7 @@ The actual gate commands were `cargo clippy -q --all-targets --all-features --
 --all-features -- -D warnings -D clippy::filter_next -D clippy::collapsible_if`
 (Lamarck). Both used `cargo fmt --all -- --check`. Rust 1.100.1, Clippy and
 rustfmt archives were checked against the official channel SHA-256 values and
-installed into a private prefix. No fleet repository is modified or pushed.
+installed into a private prefix. No source changes are committed or pushed to a fleet repository.
 These checkouts are not declared dependencies of VibeCoder, so this task has no
 cross-repository write authority to fix their new compiler warnings.
 

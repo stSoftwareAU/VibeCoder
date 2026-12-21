@@ -83,7 +83,8 @@
         "arm64": [
           "codex-aarch64-unknown-linux-musl.tar.gz"
         ]
-      }
+      },
+      "smoke": "Integrity-verified ARM64 npm distribution: version and code-mode-host --help exit 0. Worker buildCodexArgs (executor role, hook configuration and trust flag) completes a loopback Responses exchange and exec_command tool call; tool output reaches the second request. Raw recordings replayed through production decoder. Standalone host gRPC and fresh containers unverified."
     },
     {
       "section": "providers",
@@ -112,7 +113,8 @@
         "source": "npm registry",
         "latestObserved": "0.74.1",
         "publishedAt": "2026-12-17T20:56:09.845Z"
-      }
+      },
+      "smoke": "Verified noarch package on Node 24.24.0 / ARM64: --version and real streamGenerateContent loopback exchange exit 0. Worker buildGeminiArgs including empty MCP allow-list works. Fixture API key/private HOME; no live model used. Raw stream replayed through production decoder."
     },
     {
       "section": "providers",
@@ -1247,7 +1249,7 @@
       "source": "https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.4",
       "status": "updated",
       "integrity": "taiki-e/install-action immutable SHA 8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 installs cargo-llvm-cov@0.9.4.",
-      "reason": "Newest eligible stable release; CI execution pending.",
+      "reason": "Newest eligible stable release; Cargo.toml at v0.9.4 declares rust-version 1.87, compatible with retained 1.99.1. Fresh CI execution pending.",
       "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
       "ageException": null
     }
@@ -1649,5 +1651,13 @@
     "probe": "docker --host=unix:///var/run/docker.sock info: docker: command not found; stat: both /var/run/docker.sock and /run/codex-docker/docker.sock do not exist"
   },
   "revalidatedAt": "2026-12-21T03:42:37.283469+00:00",
-  "comparisonBase": "684ce0443fd4344344282814a1e1a7e96851926b"
+  "comparisonBase": "684ce0443fd4344344282814a1e1a7e96851926b",
+  "generatedRuntimeParity": {
+    "node": "FLEET_NODE_VERSION, retaining #6015/#6016 controls",
+    "deno": "Exact version derived from the bin image tag; no floating v2.x in the two generated jobs",
+    "npm": "Manifest version and noarch checksum",
+    "shellcheck": "Manifest version and AMD64 archive checksum; shared scanner recognised by publication gate",
+    "gitleaks": "Manifest version and AMD64 archive checksum; full-range and merged-result scans; prompt example matches template",
+    "rust": "Manifest version as default; existing owner-controlled matrices are not overwritten"
+  }
 }

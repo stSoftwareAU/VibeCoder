@@ -3047,6 +3047,11 @@ Deno.test("repoShellcheckPolicy: invalid policies return explicit errors", async
   try {
     const cases: [string, string][] = [
       [
+        SYNCED_SHELLCHECK_WORKFLOW +
+        "    defaults:\n      run:\n        working-directory: scripts\n",
+        "unsupported working-directory",
+      ],
+      [
         SHELLCHECK_WORKFLOW("--rcfile /tmp/config"),
         "unsafe ShellCheck rcfile path",
       ],

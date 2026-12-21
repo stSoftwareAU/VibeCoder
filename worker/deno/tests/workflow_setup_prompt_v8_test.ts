@@ -13,7 +13,7 @@
  * The prompt now reproduces the refreshed canonical template verbatim, so the
  * two paths cannot disagree. The tests below parse the prompt's canonical
  * example as YAML and assert against the *behaviour* it declares (branch
- * matching via the fleet's own matcher, both scan paths, SHA pins) rather
+ * matching via the fleet's own matcher, both PR scan stages, SHA pins) rather
  * than grepping prose.
  *
  * Australian English throughout (behaviour, organisation, licence).

@@ -444,7 +444,7 @@ export interface ChangedFileCheck {
 
 /** ShellCheck policy read from a repository's runnable CI workflow. */
 export interface ShellcheckPolicy {
-  /** Pinned CI version, or null when CI uses an action's own ShellCheck. */
+  /** Required version for a direct find policy; null for action-style file selection. */
   version: string | null;
   flags: string[];
   configFiles: string[];
@@ -595,7 +595,8 @@ export async function repoShellcheckPolicy(
     }
     const actionFlags = shellcheckActionFlags(text, path);
     if (!actionFlags.ok) return actionFlags;
-    if (runSteps.some(isTemplateShellcheckScan)) {
+    const templateScan = runSteps.some(isTemplateShellcheckScan);
+    if (templateScan) {
       actionFlags.value.push([`--severity=${SHELLCHECK_TEMPLATE_SEVERITY}`]);
     }
     for (const flags of actionFlags.value) {
@@ -620,7 +621,7 @@ export async function repoShellcheckPolicy(
           `unsupported ShellCheck action option SHELLCHECK_OPTS in ${path}`,
       };
     }
-    if (commands.length === 0) continue;
+    if (commands.length === 0 && !templateScan) continue;
     if (
       /^\s*working-directory\s*:\s*(?!["']?\.["']?\s*(?:#.*)?$)/m.test(text)
     ) {
@@ -630,6 +631,7 @@ export async function repoShellcheckPolicy(
           `ShellCheck workflow ${path} sets an unsupported working-directory`,
       };
     }
+    if (commands.length === 0) continue;
     const versions = [
       ...text.matchAll(
         /^\s*SHELLCHECK_VERSION\s*:\s*["']?(\d+\.\d+\.\d+)["']?\s*(?:#.*)?$/gm,

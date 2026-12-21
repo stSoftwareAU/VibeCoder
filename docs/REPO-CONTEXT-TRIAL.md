@@ -29,15 +29,15 @@ ends.
 |                          | **Graft**                                                                                    | **CodeGraph**                                                                                |
 | ------------------------ | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | Milestone                | #2060                                                                                        | #2145                                                                                        |
-| Install                  | npm `@nanonets/graft@0.25.0`, 7 native modules compiled at image build                       | pinned GitHub-release tarball, checksum-verified (`container/toolchains/codegraph.sh`)       |
+| Install                  | npm `@nanonets/graft@0.31.0`, WASM grammars and a graph-retrieval build smoke                       | pinned GitHub-release tarball, checksum-verified (`container/toolchains/codegraph.sh`)       |
 | How the agent reaches it | a `graft ask --source` bundle (about 1,900 tokens) **injected into the prompt** at run start, **and** the `graft` **MCP server** (`graft_find_code`, `graft_file_api`, …) the agent queries itself (Issue #2314) | an **MCP server** beside Playwright — the agent calls `codegraph_explore` itself             |
 | Index                    | built per run, about 47 s on this repository, about 132 MB under `graft/`                    | `codegraph init`/`sync` on the checkout, kept in `.codegraph/` between runs, capped at 300 s |
 | Model calls to index     | none                                                                                         | none                                                                                         |
 | Host switch              | `graft_context.enabled`                                                                      | `codegraph_context.enabled`                                                                  |
 | Failure marker           | `[GRAFT_UNAVAILABLE]`                                                                        | `[CODEGRAPH_UNAVAILABLE]`                                                                    |
 
-The Graft column is as milestone #2060 specifies that trial; the CodeGraph
-column is what `worker/deno/lib/codegraph_context.ts` does today.
+The Graft interfaces follow the milestone #2060 trial protocol; its install
+row follows the current container pin. The CodeGraph column is what `worker/deno/lib/codegraph_context.ts` does today.
 
 Neither switch reads the other, and a run never fails because its repo-context
 tool did: the tool is an accelerator, so a failed index logs its marker and the

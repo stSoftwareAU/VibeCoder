@@ -10,6 +10,89 @@ function steps(): Step[] {
     .jobs.shellcheck.steps;
 }
 
+function installationProblems(source: Step[]): string[] {
+  const install = source.find((step) => step.name === "Install ShellCheck");
+  if (!install) return ["missing verified ShellCheck installation"];
+  const pin = manifest.toolchains.find((tool) => tool.id === "shellcheck")!;
+  const env = install.env as Record<string, unknown> | undefined;
+  const problems = [];
+  if (env?.SHELLCHECK_VERSION !== pin.version) {
+    problems.push("ShellCheck version differs from the container");
+  }
+  if (env?.SHELLCHECK_SHA256 !== pin.sha256.amd64) {
+    problems.push("ShellCheck archive differs from the container");
+  }
+  if (
+    Object.keys(install).some((key) => !["name", "env", "run"].includes(key))
+  ) problems.push("ShellCheck installation must be unconditional");
+  const lines = String(install.run).split("\n").map((line) => line.trim());
+  if (
+    !lines.includes(
+      'echo "${SHELLCHECK_SHA256}  ${archive}" | sha256sum -c -',
+    ) ||
+    !lines.includes(
+      '"$RUNNER_TEMP/bin/shellcheck" --version | grep -Fx "version: ${SHELLCHECK_VERSION}"',
+    )
+  ) {
+    problems.push("ShellCheck download and effective version must be verified");
+  }
+  return problems;
+}
+
+Deno.test("generated ShellCheck parity rejects altered pins and skipped verification", () => {
+  const correct = steps();
+  assertEquals(installationProblems(correct), []);
+  for (
+    const [key, value, error] of [
+      [
+        "SHELLCHECK_VERSION",
+        "0.0.0",
+        "ShellCheck version differs from the container",
+      ],
+      [
+        "SHELLCHECK_SHA256",
+        "0".repeat(64),
+        "ShellCheck archive differs from the container",
+      ],
+    ]
+  ) {
+    const altered = structuredClone(correct);
+    const install = altered.find((step) => step.name === "Install ShellCheck")!;
+    (install.env as Record<string, unknown>)[key!] = value;
+    assertEquals(installationProblems(altered), [error]);
+  }
+  assertEquals(
+    installationProblems(
+      correct.filter((step) => step.name !== "Install ShellCheck"),
+    ),
+    ["missing verified ShellCheck installation"],
+  );
+  for (
+    const extra of [{ if: false }, { "continue-on-error": true }, {
+      shell: "sh",
+    }]
+  ) {
+    const altered = structuredClone(correct);
+    Object.assign(
+      altered.find((step) => step.name === "Install ShellCheck")!,
+      extra,
+    );
+    assertEquals(installationProblems(altered), [
+      "ShellCheck installation must be unconditional",
+    ]);
+  }
+  for (
+    const old of ["sha256sum -c -", '"$RUNNER_TEMP/bin/shellcheck" --version']
+  ) {
+    const altered = structuredClone(correct);
+    const install = altered.find((step) => step.name === "Install ShellCheck")!;
+    install.run = String(install.run).replace(old, "echo unverified");
+    assertEquals(installationProblems(altered), [
+      "ShellCheck download and effective version must be verified",
+    ]);
+  }
+});
+
 Deno.test("generated ShellCheck installs the container version and same AMD64 archive", () => {
   const install = steps().find((step) => step.name === "Install ShellCheck");
   assert(install, "missing verified ShellCheck installation");

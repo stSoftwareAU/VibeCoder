@@ -117,6 +117,9 @@ const GITLEAKS_PIN = containerTools.toolchains.find((t) =>
   t.id === "gitleaks"
 )!;
 const NPM_PIN = containerTools.toolchains.find((t) => t.id === "npm")!;
+const CONTAINER_DENO_VERSION = containerTools.images.find((image) =>
+  image.provides.includes("deno")
+)!.tag.slice("bin-".length);
 const CONTAINER_RUST_VERSION =
   containerTools.toolchains.find((t) => t.id === "rust")!.version;
 
@@ -1158,7 +1161,7 @@ jobs:
 ${CHECKOUT_NO_CREDENTIALS}
       - uses: ${pinnedAction("denoland/setup-deno")}
         with:
-          deno-version: v2.x
+          deno-version: "${CONTAINER_DENO_VERSION}"
       # Supply-chain quarantine via native Deno tooling (Issues #2540, #2539):
       # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor),
       # but the floor is passed only where the repo configures no age of its own.
@@ -1241,7 +1244,7 @@ jobs:
 ${CHECKOUT_NO_CREDENTIALS}
       - uses: ${pinnedAction("denoland/setup-deno")}
         with:
-          deno-version: v2.x
+          deno-version: "${CONTAINER_DENO_VERSION}"
       - run: deno lint
       - run: deno fmt --check
       - run: deno check .
