@@ -167,13 +167,19 @@ export async function verifyFeedbackFix(
         },
       });
     const gaps = earlierFindingGaps(previous, verdicts, disproved);
+    const additionalGaps = gaps.filter((gap) =>
+      !result.review.findings.some((finding) =>
+        finding.file === gap.file && finding.line === gap.line &&
+        finding.problem === gap.problem
+      )
+    );
     if (prePrVerifierBlocked(result) || gaps.length > 0) {
       return {
         ok: false,
         error: new Error(
           buildPrePrVerifierGateComment({
             ...result.review,
-            findings: [...result.review.findings, ...gaps],
+            findings: [...result.review.findings, ...additionalGaps],
           }),
         ),
       };

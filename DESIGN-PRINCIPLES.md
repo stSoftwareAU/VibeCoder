@@ -917,7 +917,7 @@ the run was degraded changes none of this. See
 [`docs/workflows/issue-processing.md`](docs/workflows/issue-processing.md#-a-summary-shortfall-after-the-pr-is-not-a-failed-run).
 
 **Merge the issue, split out what is found on the way** (Issues #5896, #6047).
-These principles apply fleet-wide, in every repository including VibeCoder,
+These principles apply fleet-wide, in every repository including Vibe Coder,
 to implementation, independent review/re-review, feedback/babysitter, CI repair,
 conflict/sync, milestone rollup, dependency/security and documentation PRs,
 including human/bot-authored PRs. Review exists to merge meaningful scoped

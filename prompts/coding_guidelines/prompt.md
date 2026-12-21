@@ -64,7 +64,7 @@ across every worker run.
 
 **Material, scoped improvements fleet-wide.** Deliver the smallest complete
 meaningful improvement against trusted current intent. This applies in every
-repository, including VibeCoder, across implementation, independent review
+repository, including Vibe Coder, across implementation, independent review
 and re-review, feedback and babysitter, CI repair, conflict/sync, milestone
 rollup, dependency/security and documentation lanes, and human/bot-authored
 PRs. Correct material regressions, newly exposed or aggravated defects and

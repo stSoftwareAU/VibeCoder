@@ -15,6 +15,7 @@ import {
   STALE,
 } from "./support/review_rebuttal_fixture.ts";
 import { gitOk } from "./support/git_repo_fixture.ts";
+import { earlierFindingGaps } from "../lib/earlier_findings.ts";
 
 Deno.test("feedback verifier - full review and rebuttal reach the disposable verifier without consuming the reply", async () => {
   const dir = await Deno.makeTempDir();
@@ -420,5 +421,44 @@ Deno.test("feedback verifier - missing/duplicate verdicts, fabricated evidence a
     }
   } finally {
     await f.cleanup();
+  }
+});
+
+Deno.test("feedback verifier - an unresolved earlier finding is reported once", async () => {
+  const expected = "fix both";
+  const gap = earlierFindingGaps([expected], []);
+  const result = await verifyFeedbackFix({
+    repo: "a/b",
+    prNumber: 42,
+    repoPath: "/unused",
+    branchName: "feature",
+    workerName: "w",
+    githubUser: "bot",
+    commentBody: expected,
+    timeoutSeconds: 10,
+    logger: makeRecordingLogger().logger,
+  }, {
+    runGh: () =>
+      Promise.resolve(
+        '{"baseRefName":"main","headRefName":"foreign","title":"PR","body":"body"}',
+      ),
+    ask: () => {
+      throw new Error("unused");
+    },
+    verify: () =>
+      Promise.resolve({
+        status: "checked",
+        review: {
+          ...parseReviewReply(
+            '{"summary":"unresolved","findings":[],"testChanges":"none"}',
+          ),
+          findings: gap,
+        },
+      }),
+  });
+  assertEquals(result.ok, false);
+  if (!result.ok) {
+    assertEquals(result.error.message.split("Earlier finding 1").length - 1, 1);
+    assertStringIncludes(result.error.message, "returned no verdict");
   }
 });

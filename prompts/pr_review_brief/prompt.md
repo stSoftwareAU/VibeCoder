@@ -392,7 +392,7 @@ or check something by hand. So:
   not block on it.
 
 Only report **blocking** findings. Apply material, scoped review in every
-repository, including VibeCoder, across feature, maintenance/dependency,
+repository, including Vibe Coder, across feature, maintenance/dependency,
 security, CI repair, conflict/sync, milestone/rollup and documentation PRs,
 including human/bot-authored PRs and re-reviews. Review the meaningful safe
 increment against trusted current intent; preserve required checks, independent

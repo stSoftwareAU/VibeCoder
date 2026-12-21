@@ -329,6 +329,20 @@ Deno.test("disproof evidence - authentic citations resolve one finding; fabricat
       });
     const accepted = await check([verdict]);
     assertEquals(earlierFindingGaps([ARITHMETIC], [verdict], accepted), []);
+    for (const field of ["headSha", "baseSha"]) {
+      assertThrows(
+        () =>
+          parseEarlierVerdicts([{
+            ...verdict,
+            evidence: {
+              ...verdict.evidence!,
+              [field]: "a".repeat(50_000) + "!",
+            },
+          }]),
+        Error,
+        "invalid disproof evidence",
+      );
+    }
     for (
       const invalid of [
         [],
