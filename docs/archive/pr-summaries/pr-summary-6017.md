@@ -3,14 +3,17 @@
 Refresh verified tool pins, share npm installation between the image and CI,
 align generated quality workflows, and prepare native AMD64/ARM64 provider
 builds. Preserve the Node security deliveries and record compatibility holds
-and unavailable upstream evidence. Part of #6017.
+and unavailable upstream evidence.
+
+Part of #6017
 
 ## Spec
 
 ### Intent and Rationale
 
 - Update Codex, Graft, ShellCheck, cargo-deny, PowerShell, uv, markdownlint-cli2
-  and eligible CI-only tools together with checksums and consumers.
+  Semgrep, Floci, AWS CLI and eligible CI-only tools together with checksums
+  and consumers. Checkov's local and CI image references move together.
 - Derive generated npm, Deno, Rust, ShellCheck, Gitleaks and markdownlint pins
   from the manifest; retain drift checks where YAML repeats a value.
 - Replace obsolete native Graft rebuilding with actual WASM graph retrieval.
@@ -36,9 +39,10 @@ and unavailable upstream evidence. Part of #6017.
 - Classification: **partially superseded**. Read the listed commit/PR APIs and
   completed omitted path histories. #6030/#6031 delivered earlier scope; the
   audit separates it. Main still resolves to `684ce0443fd4`.
-- Native, OCI, AWS and Debian endpoints returned HTTP 403. Docker, Podman and
-  both checked daemon sockets are absent; disk was ample. No image publication
-  or live rollout was observed.
+- The worker's network failures were rechecked on the host. Semgrep, Checkov,
+  Floci, Deno and AWS CLI are now independently verified. AWS Emulator metadata
+  and sudo currency remain unverified. No image publication or live rollout is
+  claimed.
 - No delegated reviews ran, as instructed; no independent verdict is claimed.
 
 ## Evidence
@@ -63,14 +67,26 @@ Backend/container/CI changes; no UI evidence applies.
 - Discovery `a0ac7a87b974` and Lamarck `33205fbf41b3` pass their real Clippy
   gates on 1.99.1 and fail on 1.100.1. Rustfmt passes both versions. No source changes
   were committed or pushed to either repository.
-- `./quality.sh < /dev/null`: **passed with skipped checks**. Parallel and serial
+- Earlier checkpoint `./quality.sh < /dev/null`: **passed with skipped checks**. Parallel and serial
   unit passes, lint, type checking, formatting, Semgrep, Gitleaks, workflow
   hygiene, completeness, Markdown and Mermaid passed. Config integration had
   no worker config; Checkov had no pinned executable/image/runtime.
-- `deno task check:manifests`: **945 passed, 0 failed, 1 ignored**. Final focused
+- Earlier checkpoint `deno task check:manifests`: **945 passed, 0 failed, 1 ignored**. Its focused
   delivery suite: **318 passed**. Integration repairs: **370 passed**.
   Provider/credential suites: **200 parallel and 36 serial passed**.
   Actionlint passed changed workflows; supply-chain inventory has no findings.
+- Current pin increment: **273 focused tests passed** across manifest,
+  toolchain self-check, Checkov workflow and security sweep suites. The changed
+  Checkov digest-negative fixture now corrupts the actual reference rather
+  than matching the old digest's prefix. Version mismatch checks remain intact.
+- Current host quality rerun is not green: Semgrep and Checkov startup probes
+  timed out. A formatting error was found and corrected. Fresh native default
+  and all-provider builds are running in
+  [Container Build 50741386251](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251)
+  for commit `1e954c547`. No result from that run is claimed yet.
+- The earlier native build run `50734749852` passed at `b730a4feb9ad` before
+  the latest Claude/Ruby and host-verified pin changes; it is historical
+  evidence, not qualification of this head.
 - Provenance: #6017 — Refresh every VibeCoder container tool and provider to the
   current eligible upstream release; #6015 — Security: prevent vulnerable
   Node.js versions in fleet CI and generated workflows; #6016 — Security:
@@ -94,10 +110,16 @@ flowchart LR
 
 - **missing** — Provide complete before/after audit of every manifest component, optional provider, base image, OS package and extra versioned ARG: selected version, publication timestamp, upstream source, security advisory exception if applicable, digest/checksum provenance, or exact reason unchanged. Mark unknowns as unknown, not up to date. — reason: the audit records explicit unknowns; inaccessible distribution metadata and a fresh OS package inventory remain unverified.
 - **missing** — Update manifest invariants, every version fixture and associated dependency pin, exercise regression tests including real parser/protocol/tool smoke cases. Verify no stale tool/binary survives cached build layers. — reason: pins, fixtures, drift checks and protocol recordings are implemented; Gemini adapter qualification and fresh cached-layer verification remain.
-- **missing** — Fresh container build and version/integrity smoke tests on both architectures with all supported provider variants; verify tools are callable, container isolation/security unchanged, normal quality/CI passes. Publish via the standard release process only when green. Separate any operator-only live fleet rollout verification from code acceptance. — reason: local quality passed with stated skips; Docker is absent, native CI builds have not run, and publication/rollout are unobserved.
-- **missing** — Report PRs, image digests and actual built tool versions. Do not claim upgrade deployed before release/rollout is verified. — reason: earlier delivery PRs are recorded, but no fresh images were built; no new image digests or baked version reports exist.
+- **missing** — Fresh container build and version/integrity smoke tests on both architectures with all supported provider variants; verify tools are callable, container isolation/security unchanged, normal quality/CI passes. Publish via the standard release process only when green. Separate any operator-only live fleet rollout verification from code acceptance. — reason: new native CI builds are running; the earlier passing build predates these pins. Operational rollout does not block this implementation issue.
+- **partial** — Report PRs, image digests and actual built tool versions. Do not claim upgrade deployed before release/rollout is verified. — reason: earlier delivery PRs and build identities are recorded in the audit; the current build result is pending. No deployment claim is made.
 - **missing** — check effective versions in fresh CI jobs and both container architecture builds — reason: CI preparation and drift tests are complete; fresh execution remains unverified.
 - **missing** — rebase on the merged security change and verify parity with it — reason: blocked: stSoftwareAU/VibeCoder#6046 — browser remediation remains open and is not duplicated here.
+- **missing** — Build and check the candidate image before running upgraded
+  tool requirements, with an automated old-image/new-branch regression and
+  preserved active work — reason: the current CI builds the candidate first,
+  but an active worker's completion handoff from an older image remains
+  unimplemented. No live binary replacement or version-check bypass is an
+  accepted solution.
 
 ## Test Plan
 
