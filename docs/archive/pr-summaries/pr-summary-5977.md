@@ -21,9 +21,9 @@ Closes #5977.
   callers remain `scanWorkflowHunk` and `readableTarget`; the latter continues
   to judge a command target by its first URL.
 - The per-command target checks and visible `run`/`script` block ownership are
-  retained. A print-only fallback uses the shared quote-aware shell reader.
-  The existing command-word tokeniser identifies nested executable constructs
-  before that fallback can exempt a row; target parsing stays unchanged.
+  retained. A print-only fallback uses the shared quote-aware shell reader. The
+  existing command-word tokeniser identifies nested executable constructs before
+  that fallback can exempt a row; target parsing stays unchanged.
 
 ### Undiscoverable Facts
 
@@ -63,10 +63,10 @@ workflow commands or contacting their URL hosts.
   `a network command still judges its target by the first URL` in that file.
   Existing `file://` adjacency and hostile-input cases also pass.
 - Initial URL-walk reproduction used the original tests over the unfixed
-  production module from `origin/main@684ce0443fd4`: **177 passed, 7 failed**. The four
-  generated adjacency tests and the block-row test saw no finding; the first-URL
-  test stopped at the old row-wide refusal; the hostile `wss` case returned the
-  old cause. Before the verifier repair, the URL-walk module passed
+  production module from `origin/main@684ce0443fd4`: **177 passed, 7 failed**.
+  The four generated adjacency tests and the block-row test saw no finding; the
+  first-URL test stopped at the old row-wide refusal; the hostile `wss` case
+  returned the old cause. Before the verifier repair, the URL-walk module passed
   **184 tests, 0 failed**.
 - Existing expectation changed: `URL_AUTHORITY wss scheme run` still refuses the
   same 50,000-scheme input. Reading the formerly skipped final `wss://` exposes
@@ -74,27 +74,27 @@ workflow commands or contacting their URL hosts.
   than a non-package `wss` host. No assertions or tests were removed.
 - Verifier repair: added six generated public-entry-point tests for quoted
   echo/printf separators, testing single and double quotes, bare URLs and
-  printed `curl` text, workflow and composite-action paths, and inline and
-  block `run` rows. All six tests failed at the pre-repair head and now pass.
+  printed `curl` text, workflow and composite-action paths, and inline and block
+  `run` rows. All six tests failed at the pre-repair head and now pass.
 - Added `real separators after printing still expose adjacent URL commands`,
-  `literal parentheses and substitution text in quoted prints stay silent`,
-  and `printing with substitutions still judges the executed commands`.
-  These distinguish real separators from quoted text and keep `$()`, backtick
-  and process-substitution execution judged. No existing assertions were
-  removed or weakened in this verifier repair.
+  `literal parentheses and substitution text in quoted prints stay silent`, and
+  `printing with substitutions still judges the executed commands`. These
+  distinguish real separators from quoted text and keep `$()`, backtick and
+  process-substitution execution judged. No existing assertions were removed or
+  weakened in this verifier repair.
 - Final focused scanner suite: **193 passed, 0 failed**.
-  `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`: **6 passed**,
-  for **199 passing tests** in total. Targeted `deno fmt --check`, `deno lint`
-  and frozen `deno check` passed for the scanner and its test file.
+  `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`: **6 passed**, for
+  **199 passing tests** in total. Targeted `deno fmt --check`, `deno lint` and
+  frozen `deno check` passed for the scanner and its test file.
 - Markdownlint and `git diff --check` passed after the verifier repair.
 - Workflow corpus: scanned all **16 tracked workflow files** as complete
   additions, using the base scanner on `origin/main` contents and the repaired
   scanner on working-head contents, repeated after the verifier repair. Both
-  produced the same **4 findings**, with no changed finding: one
-  stored-secret read and three fail-closed variable-target refusals. Manual
-  review of the **13 URL-bearing rows** found **0 new false positives and 0
-  observed false negatives** for this repair; none contains adjacent
-  authorities. The regression matrix supplies the positive cases.
+  produced the same **4 findings**, with no changed finding: one stored-secret
+  read and three fail-closed variable-target refusals. Manual review of the **13
+  URL-bearing rows** found **0 new false positives and 0 observed false
+  negatives** for this repair; none contains adjacent authorities. The
+  regression matrix supplies the positive cases.
 - The pre-verifier summary recorded quoted-print false positives as a
   limitation. This repair fixes that finding with durable regressions, rather
   than deferring the newly exposed false positives to #6061.
@@ -106,21 +106,21 @@ workflow commands or contacting their URL hosts.
   with the helper comment, including `file://`. Checked the overlapping
   command-target, script-row, metadata and printing exemptions. Applied the
   clarification to this diff's examples and summary. Both documents now also
-  distinguish separators in quoted print arguments from real command
-  separators and commands in substitutions. Security and threat-model text
-  does not separately describe this URL walk.
+  distinguish separators in quoted print arguments from real command separators
+  and commands in substitutions. Security and threat-model text does not
+  separately describe this URL walk.
 - `deno task check:manifests`: **948 passed, 0 failed, 1 ignored**.
-- Before this verifier repair, `timeout 1800 ./quality.sh < /dev/null`:
-  **PASSED (with skipped checks)**,
-  including both Deno unit-test passes (557.0 seconds), type check, lint,
-  format, Markdown, Mermaid, semgrep and gitleaks checks.
+- Before this verifier repair, `timeout 1800 ./quality.sh < /dev/null`: **PASSED
+  (with skipped checks)**, including both Deno unit-test passes (557.0 seconds),
+  type check, lint, format, Markdown, Mermaid, semgrep and gitleaks checks.
 - Skipped by the gate: configuration integration (no local `.config.json`) and
   Checkov (no installed binary or cached container image).
-- Before this verifier repair, `deno task pr-summary-check --base main` with
-  the issue body and current labels passed: **0 blocked, 0 not checked**.
+- Before this verifier repair, `deno task pr-summary-check --base main` with the
+  issue body and current labels passed: **0 blocked, 0 not checked**.
 
 ## Merge verification
 
-- CI, fleet review and the worker's renewed quality gate and verifier are pending.
+- CI, fleet review and the worker's renewed quality gate and verifier are
+  pending.
 
 Not checked: live fleet PRs, configuration integration and Checkov.
