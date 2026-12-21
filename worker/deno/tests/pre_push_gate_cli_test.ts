@@ -6,10 +6,18 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { runPrePushGateCli } from "../lib/pre_push_gate_cli.ts";
 import type { runPrePushGate } from "../lib/pre_push_gate.ts";
-import { runFixtureGit } from "./support/no_host_git_config.ts";
+import {
+  NO_HOST_GIT_CONFIG,
+  runFixtureGit,
+} from "./support/no_host_git_config.ts";
 
 type Gate = typeof runPrePushGate;
 
@@ -78,102 +86,155 @@ async function withSpec(
 
 const VALID = '{"preFlightCommands":["true"],"timeoutSeconds":30}';
 
-Deno.test("pre-push cli: subdirectories and symlinks resolve to the saved owner, and failed root lookups block", async () => {
+async function withCliCheckout(
+  fn: (root: string, checkout: string) => Promise<void>,
+): Promise<void> {
   const root = await Deno.makeTempDir({ prefix: "pre_push_root_" });
   try {
     const checkout = `${root}/checkout`;
     await Deno.mkdir(`${checkout}/nested`, { recursive: true });
     const init = await runFixtureGit(["init", "-q"], { cwd: checkout });
     assert(init.ok && init.value.code === 0);
-    const canonical = await Deno.realPath(checkout);
-    const paths = [`${checkout}/nested`];
-    if (Deno.build.os !== "windows") {
-      await Deno.symlink(checkout, `${root}/link`);
-      paths.push(`${root}/link/nested`);
-    }
-    await withSpec(
-      JSON.stringify({
-        cwd: canonical,
-        compareRef: "origin/claim-base",
-        preFlightCommands: ["true"],
-      }),
-      async (path) => {
-        let calls = 0;
-        const errors: string[] = [];
-        for (const cwd of paths) {
-          const result = await runPrePushGateCli(["--spec", path], {
-            cwd: () => cwd,
-            readStdin: () => Promise.resolve(""),
-            writeErr: (message) => errors.push(message),
-            gate: (opts) => {
-              calls++;
-              assertEquals(opts.cwd, canonical);
-              assertEquals(opts.compareRef, "origin/claim-base");
-              assertEquals(opts.preFlightCommands, ["true"]);
-              return okGate(opts);
-            },
-          });
-          assertEquals(result, 0, errors.join(""));
-        }
-        const blocked = await runPrePushGateCli(["--spec", path], {
-          cwd: () => root,
-          readStdin: () => Promise.resolve(""),
-          writeErr: (message) => errors.push(message),
-          gate: (opts) => {
-            calls++;
-            return okGate(opts);
-          },
-        });
-        assertEquals(blocked, 1);
-        assertStringIncludes(
-          errors.join(""),
-          "cannot resolve pre-push checkout",
-        );
-        assertStringIncludes(errors.join(""), "not a git repository");
-        assertEquals(calls, paths.length);
-      },
-    );
+    await fn(root, await Deno.realPath(checkout));
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+}
+
+async function runCli(cwd: string, specPath: string) {
+  const output = await new Deno.Command(Deno.execPath(), {
+    args: [
+      "run",
+      "--quiet",
+      "--config",
+      new URL("../deno.json", import.meta.url).pathname,
+      "--frozen",
+      "--lock",
+      new URL("../deno.lock", import.meta.url).pathname,
+      "--allow-read",
+      "--allow-write",
+      "--allow-env",
+      "--allow-run",
+      new URL("../lib/pre_push_gate_cli.ts", import.meta.url).pathname,
+      "--spec",
+      specPath,
+    ],
+    cwd,
+    env: { ...NO_HOST_GIT_CONFIG, LC_ALL: "C" },
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+  }).output();
+  return { code: output.code, stderr: new TextDecoder().decode(output.stderr) };
+}
+
+Deno.test("pre-push cli: subdirectories and symlinks resolve to the saved owner, and failed root lookups block", async () => {
+  await withCliCheckout(async (root, checkout) => {
+    await Deno.writeTextFile(
+      `${checkout}/check.sh`,
+      "if [ ! -f ready.txt ]; then\n" +
+        "  echo 'owner pre-flight requires ready.txt' >&2\n" +
+        "  exit 7\n" +
+        "fi\n" +
+        "printf 'owner checked\\n' > checked.txt\n",
+    );
+    const paths = [checkout, `${checkout}/nested`];
+    if (Deno.build.os !== "windows") {
+      await Deno.symlink(checkout, `${root}/link`);
+      paths.push(`${root}/link`, `${root}/link/nested`);
+    }
+    await withSpec(
+      JSON.stringify({
+        cwd: checkout,
+        compareRef: "origin/claim-base",
+        preFlightCommands: ["sh check.sh"],
+      }),
+      async (path) => {
+        for (const cwd of paths) {
+          const blocked = await runCli(cwd, path);
+          assertEquals(blocked.code, 1, blocked.stderr);
+          assertStringIncludes(blocked.stderr, "[PRE_PUSH_BLOCKED]");
+          assertStringIncludes(
+            blocked.stderr,
+            "owner pre-flight requires ready.txt",
+          );
+          assertStringIncludes(blocked.stderr, "exit code 7");
+          await assertRejects(
+            () => Deno.stat(`${checkout}/checked.txt`),
+            Deno.errors.NotFound,
+          );
+
+          await Deno.writeTextFile(`${checkout}/ready.txt`, "ready\n");
+          const allowed = await runCli(cwd, path);
+          assertEquals(allowed.code, 0, allowed.stderr);
+          assertStringIncludes(allowed.stderr, "pre-push gate passed");
+          assertEquals(
+            await Deno.readTextFile(`${checkout}/checked.txt`),
+            "owner checked\n",
+          );
+          await Deno.remove(`${checkout}/ready.txt`);
+          await Deno.remove(`${checkout}/checked.txt`);
+        }
+        const blocked = await runCli(root, path);
+        assertEquals(blocked.code, 1, blocked.stderr);
+        assertStringIncludes(
+          blocked.stderr,
+          "cannot resolve pre-push checkout",
+        );
+        assertStringIncludes(blocked.stderr, "not a git repository");
+      },
+    );
+  });
 });
 
 Deno.test("pre-push cli: malformed checkout binding and configuration block before the gate", async () => {
-  for (
-    const [spec, message] of [
-      [{ cwd: null }, "cwd must be an absolute checkout path"],
-      [{ cwd: "relative" }, "cwd must be an absolute checkout path"],
-      [{ cwd: undefined }, "cwd must be an absolute checkout path"],
-      [{ repository: "../other" }, "repository must be an owner/repo slug"],
-      [{ preFlightByRepo: undefined }, "preFlightByRepo must be an object"],
-      [{ preFlightByRepo: [] }, "preFlightByRepo must be an object"],
-      [
-        { preFlightByRepo: { "../other": [] } },
-        "key must be an owner/repo slug",
-      ],
-      [{ preFlightByRepo: { "o/r": null } }, "o/r must be an array"],
-      [{ preFlightByRepo: { "o/r": [""] } }, "preFlightByRepo o/r:"],
-      [{ preFlightCommands: undefined }, "preFlightCommands must be an array"],
-    ] as const
-  ) {
-    await withSpec(JSON.stringify(spec), async (path) => {
-      // JSON cannot carry undefined: remove that field after the fixture's defaults.
-      const key = Object.keys(spec)[0]!;
-      if (Object.values(spec)[0] === undefined) {
-        const raw = JSON.parse(await Deno.readTextFile(path));
-        delete raw[key];
-        await Deno.writeTextFile(path, JSON.stringify(raw));
-      }
-      const h = harness();
-      assertEquals(await h.run(["--spec", path]), 1);
-      assertStringIncludes(h.errs.join(""), message);
-      assertEquals(h.gateCalls, 0);
-    });
-  }
-  await withSpec(
-    VALID,
-    async (path) => assertEquals(await harness().run(["--spec", path]), 0),
-  );
+  await withCliCheckout(async (_root, checkout) => {
+    for (
+      const [spec, message] of [
+        [{ cwd: null }, "cwd must be an absolute checkout path"],
+        [{ cwd: "relative" }, "cwd must be an absolute checkout path"],
+        [{ cwd: undefined }, "cwd must be an absolute checkout path"],
+        [{ repository: "../other" }, "repository must be an owner/repo slug"],
+        [{ preFlightByRepo: undefined }, "preFlightByRepo must be an object"],
+        [{ preFlightByRepo: [] }, "preFlightByRepo must be an object"],
+        [
+          { preFlightByRepo: { "../other": [] } },
+          "key must be an owner/repo slug",
+        ],
+        [{ preFlightByRepo: { "o/r": null } }, "o/r must be an array"],
+        [{ preFlightByRepo: { "o/r": [""] } }, "preFlightByRepo o/r:"],
+        [
+          { preFlightCommands: undefined },
+          "preFlightCommands must be an array",
+        ],
+      ] as const
+    ) {
+      await withSpec(
+        JSON.stringify({ cwd: checkout, ...spec }),
+        async (path) => {
+          // JSON cannot carry undefined: remove that field after the fixture's defaults.
+          const key = Object.keys(spec)[0]!;
+          if (Object.values(spec)[0] === undefined) {
+            const raw = JSON.parse(await Deno.readTextFile(path));
+            delete raw[key];
+            await Deno.writeTextFile(path, JSON.stringify(raw));
+          }
+          const result = await runCli(checkout, path);
+          assertEquals(result.code, 1, result.stderr);
+          assertStringIncludes(result.stderr, "[PRE_PUSH_BLOCKED]");
+          assertStringIncludes(result.stderr, message);
+        },
+      );
+    }
+    await withSpec(
+      JSON.stringify({ cwd: checkout, preFlightCommands: [] }),
+      async (path) => {
+        const result = await runCli(checkout, path);
+        assertEquals(result.code, 0, result.stderr);
+        assertStringIncludes(result.stderr, "pre-push gate passed");
+      },
+    );
+  });
 });
 
 Deno.test("pre-push cli: no --spec blocks; with --spec the same run passes", async () => {

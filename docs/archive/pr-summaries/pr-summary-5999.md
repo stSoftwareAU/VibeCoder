@@ -75,8 +75,8 @@ flowchart TD
 
 ## Test Plan
 
-- Focused `deno task test:unit` run: **139 passed** across
-  `worker/deno/tests/pre_push_hook_test.ts`,
+- Before the verifier correction, the focused `deno task test:unit` run had
+  **139 passed** across `worker/deno/tests/pre_push_hook_test.ts`,
   `worker/deno/tests/pre_push_gate_cli_test.ts`,
   `worker/deno/tests/pre_push_target_test.ts`,
   `worker/deno/tests/claude_runner_pre_push_3394_test.ts`,
@@ -84,6 +84,16 @@ flowchart TD
   `worker/deno/tests/cross_repo_fix_test.ts`,
   `worker/deno/tests/cross_repo_pr_handoff_test.ts` and
   `worker/deno/tests/gh_spawn_test.ts`.
+- After the verifier correction, `deno task test:unit` over
+  `pre_push_gate_cli_test.ts` and `gh_spawn_test.ts`: **49 passed**. The new
+  checkout-path and malformed-spec tests run the real CLI and gate against local
+  Git fixtures. Canonical, nested, symlink and nested-symlink paths refuse a
+  failing saved pre-flight with its diagnostic, then accept the restored
+  prerequisite and produce the expected check output file. A path outside Git
+  still refuses with the root-lookup diagnostic. The new tests assert outcomes
+  instead of internal gate arguments or invocation counts; credential recovery
+  retains refusal, diagnostic and credential-file isolation checks and verifies
+  the recovered manifest response.
 - Branch outcomes: owner checks retained; dependency checks accepted; target
   pre-flight, lint and unverifiable-workflow failures refused; missing claim,
   invalid origin, undeclared target, unreadable manifests and unknown target
@@ -106,15 +116,16 @@ flowchart TD
   `worker/deno/tests/lib_sweep_coverage_test.ts`; the full gate's completeness
   stage also passed. No second implementation of the checkout-selection rule was
   found; no prompt or coding-standard rule changed.
-- `./quality.sh < /dev/null`: **PASSED (with skipped checks)** on the final
-  source revision, including unit tests, type check, formatting, lint,
+- `./quality.sh < /dev/null`: **PASSED (with skipped checks)** before this
+  test-policy correction, including unit tests, type check, formatting, lint,
   completeness, Markdown lint, Mermaid, Semgrep and gitleaks.
-- PR-summary validation passed with **0 blocked** and **0 not checked**; the
-  summary's Mermaid diagram also passed validation.
+- Before this correction, PR-summary validation passed with **0 blocked** and
+  **0 not checked**; the summary's Mermaid diagram also passed validation.
 
 ## Merge verification
 
-Hosted CI and code review remain pending; no push was assigned to this pass.
+The worker's quality-gate and verifier reruns, hosted CI and code review remain
+pending; no push was assigned to this pass.
 
 ## Not checked and remaining risk
 

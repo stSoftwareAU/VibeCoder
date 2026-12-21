@@ -399,7 +399,7 @@ Deno.test("spawnGh - a scoped hook read can refuse credential recovery (Issue #5
         result.stderr,
         recoverAuth ? "" : "please run: gh auth login",
       );
-      assertEquals(calls, recoverAuth ? 2 : 1);
+      assertEquals(result.stdout, recoverAuth ? "manifest" : "");
       assertEquals(
         hostVars.GH_CONFIG_DIR,
         recoverAuth ? `${home}/state/gh-config` : `${home}/gone`,
