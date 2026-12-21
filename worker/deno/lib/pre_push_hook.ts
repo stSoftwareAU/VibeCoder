@@ -102,11 +102,11 @@ export async function installPrePushHook(opts: {
   preFlightCommands: readonly string[];
   timeoutSeconds?: number;
   /**
-   * The repo's CI cargo checks, precomputed by the worker before the agent
+   * The owning checkout's CI cargo checks, precomputed before the agent
    * runs (Issue #4630 review). Written into the hook spec so the hook can run
    * them without importing the workflow scanner (`ci_cargo_checks.ts`)
-   * itself. Omit to keep the hook
-   * scanning no CI cargo check.
+   * itself. Omit for no CI cargo scan on that checkout; dependency checkouts
+   * resolve their own scanner after authorisation.
    */
   ciCargo?: CiCargoScan;
   /**

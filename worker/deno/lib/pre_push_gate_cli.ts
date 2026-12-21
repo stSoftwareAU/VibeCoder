@@ -5,19 +5,20 @@
  * --lock <worker>/deno.lock --allow-read --allow-write=<tmp> --allow-run
  * --allow-env pre_push_gate_cli.ts --spec <path> [-- <remote> <url>]`, using
  * the trusted worker config and an explicit frozen lock. The import graph also
- * keeps working standalone under `--no-config --no-lock` (no bare specifiers
- * at runtime), which `shellcheck_publication_test.ts` still exercises.
+ * keeps working for the owning checkout under `--no-config --no-lock`, which
+ * `shellcheck_publication_test.ts` exercises. Dependency lookups dynamically
+ * load the scanner and authorisation through the trusted worker import map.
  *
- * The spec is JSON: `{ "preFlightCommands": string[], "timeoutSeconds"?: n,
- * "ciCargo"?: CiCargoScan, "compareRef"?: string }`. The `ciCargo` entry is
- * the repo's CI cargo checks, precomputed by the worker before the agent runs
- * (Issue #4630 review): the hook passes them back as `findCiCargo` so the CI cargo checks
- * run on the agent's own push without this module importing the workflow
- * scanner (`ci_cargo_checks.ts` and its bare `@std/yaml/parse` specifier).
+ * The per-run JSON spec binds `preFlightCommands`, optional `ciCargo` and
+ * `compareRef` to its canonical checkout root (`cwd`). It also carries the
+ * claiming `repository` and a command-only `preFlightByRepo` snapshot from the
+ * worker. A push from another checkout resolves its own CI scan, configured
+ * commands and default-branch comparison after manifest authorisation; lookup
+ * failures block rather than reuse the owning checkout's inputs.
  * `compareRef` is the PR base (`origin/<branch>`, or `""` when a comparison is
  * required but the base is unknown): a CI cargo failure the base already has is
  * no verdict on the push, and an unavailable comparison is infrastructure.
- * The same base (else the checkout's default branch) places the fork commit a
+ * For the owner, the same base (else its default branch) places the fork commit a
  * failing `deno test` is compared at (Issue #4930).
  * A missing or invalid spec, unreadable stdin or any thrown error blocks the
  * push (exit 1). Git's own hook arguments (remote name, URL) are ignored.
@@ -102,14 +103,21 @@ async function readSpec(path: string): Promise<Result<PrePushSpec, string>> {
         error: "preFlightByRepo key must be an owner/repo slug",
       };
     }
-    if (!Array.isArray(raw)) return { ok: false, error: `preFlightByRepo ${repo} must be an array` };
+    if (!Array.isArray(raw)) {
+      return { ok: false, error: `preFlightByRepo ${repo} must be an array` };
+    }
     const commands = parsePreFlightCommands(raw);
     if (!commands.ok) {
       return { ok: false, error: `preFlightByRepo ${repo}: ${commands.error}` };
     }
     preFlightByRepo[repo] = commands.value;
   }
-  if (!Array.isArray(record.preFlightCommands)) return { ok: false, error: "pre-push spec preFlightCommands must be an array" };
+  if (!Array.isArray(record.preFlightCommands)) {
+    return {
+      ok: false,
+      error: "pre-push spec preFlightCommands must be an array",
+    };
+  }
   const commands = parsePreFlightCommands(record.preFlightCommands);
   if (!commands.ok) return { ok: false, error: commands.error };
   const timeout = record.timeoutSeconds;

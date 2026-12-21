@@ -17,7 +17,7 @@ const run: RunCommand = async (argv) => {
   if (argv[0] === "git") return await runGitArgv(argv);
   // The hook inherits the run's scoped credential and gh shim. A failed read
   // must not stage the worker's broader hosts.yml into the agent's reach.
-  const result = await spawnGh(argv.slice(1), { hostEnv: () => undefined });
+  const result = await spawnGh(argv.slice(1), { recoverAuth: false });
   return {
     success: result.success,
     stdout: result.stdout,

@@ -356,6 +356,66 @@ Deno.test("spawnGh - an auth failure re-stages the credential and retries once",
   }
 });
 
+Deno.test("spawnGh - a scoped hook read can refuse credential recovery (Issue #5999)", async () => {
+  const root = await Deno.makeTempDir({ prefix: "hook_credential_" });
+  try {
+    for (const recoverAuth of [false, true]) {
+      const home = `${root}/${recoverAuth}`;
+      await Deno.mkdir(`${home}/.vibe-coder/credentials/gh`, {
+        recursive: true,
+      });
+      await Deno.writeTextFile(
+        `${home}/.vibe-coder/credentials/gh/hosts.yml`,
+        "github.com:\n",
+      );
+      const hostVars: Record<string, string> = {
+        HOME: home,
+        VIBE_STATE_DIR: `${home}/state`,
+        GH_CONFIG_DIR: `${home}/gone`,
+      };
+      resetGhRestageAttempts();
+      let calls = 0;
+      _setGhSpawnRunner(() =>
+        Promise.resolve(
+          ++calls === 1
+            ? {
+              code: 4,
+              success: false,
+              stdout: "",
+              stderr: "please run: gh auth login",
+            }
+            : { code: 0, success: true, stdout: "manifest", stderr: "" },
+        )
+      );
+      const result = await spawnGh(["api", "repos/o/r/contents/Cargo.toml"], {
+        hostEnv: envFrom(hostVars),
+        setHostEnv: (name, value) => {
+          hostVars[name] = value;
+        },
+        ...{ recoverAuth },
+      });
+      assertEquals(result.success, recoverAuth);
+      assertEquals(
+        result.stderr,
+        recoverAuth ? "" : "please run: gh auth login",
+      );
+      assertEquals(calls, recoverAuth ? 2 : 1);
+      assertEquals(
+        hostVars.GH_CONFIG_DIR,
+        recoverAuth ? `${home}/state/gh-config` : `${home}/gone`,
+      );
+      assertEquals(
+        await exists(`${home}/state/gh-config/hosts.yml`),
+        recoverAuth,
+      );
+    }
+  } finally {
+    _resetGhSpawnRunner();
+    resetGhRestageAttempts();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("spawnGh - the injected roots are the only ones the re-stage reads", async () => {
   // The state root exists only in the injected map. A code path that read
   // the process environment instead would find no VIBE_STATE_DIR, stage into

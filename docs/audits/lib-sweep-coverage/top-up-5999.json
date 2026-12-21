@@ -1,0 +1,12 @@
+{
+  "issue": 5999,
+  "chunk": "top-up-5999",
+  "title": "top-up: dependency checkout pre-push inputs",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5999",
+  "definition": "pre_push_target.ts validates a dependency origin, calls the existing default-branch manifest authoriser and returns the target's CI scanner, configured commands and default-branch comparison ref; read-only gh/git operations use the existing chokepoints without credential recovery",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/lib/pre_push_target.ts"
+  ],
+  "sweptAt": "61a40a5d9d0da07059ffb5949508aa6ed49a11de"
+}

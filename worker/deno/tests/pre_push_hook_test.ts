@@ -606,6 +606,36 @@ exit 1
       green.stdout,
     );
 
+    await Deno.writeTextFile(
+      `${dep.clone}/.github/workflows/ci.yml`,
+      "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo clippy --all-targets --features dependency -- -D warnings\n",
+    );
+    await commitAll(dep.clone, "restore verifiable workflow");
+    await Deno.rename(`${bin}/gh`, `${bin}/gh.allowed`);
+    await Deno.writeTextFile(
+      `${bin}/gh`,
+      "#!/bin/bash\necho 'Not Found (HTTP 404)' >&2\nexit 1\n",
+    );
+    await Deno.chmod(`${bin}/gh`, 0o755);
+    const lookupBlocked = await dependencyPush();
+    assert(lookupBlocked.code !== 0, lookupBlocked.stderr);
+    assertStringIncludes(
+      lookupBlocked.stderr,
+      "dependency pre-push lookup refused",
+    );
+    assertStringIncludes(
+      lookupBlocked.stderr,
+      "no dependency manifest could be read",
+    );
+    assertEquals(
+      (await fixtureGit(dep.remote, ["rev-parse", "feature"])).stdout,
+      green.stdout,
+    );
+    await Deno.remove(`${bin}/gh`);
+    await Deno.rename(`${bin}/gh.allowed`, `${bin}/gh`);
+    const lookupRecovered = await dependencyPush();
+    assertEquals(lookupRecovered.code, 0, lookupRecovered.stderr);
+
     await commitRust(claim, "pub fn f() {}\n", "claim still unverifiable");
     const claimBlocked = await push(claim, hook.value.env);
     assert(claimBlocked.code !== 0, claimBlocked.stderr);
