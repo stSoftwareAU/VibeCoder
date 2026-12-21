@@ -1866,7 +1866,14 @@
     "shellcheck": {
       "hostVersion": "0.11.0",
       "selectedVersion": "0.12.0",
-      "releaseAssetDownload": "GitHub release-asset API redirect was forbidden; no version-check bypass used."
+      "releaseAssetDownload": "GitHub release-asset API redirect was forbidden; no version-check bypass used.",
+      "baseReproduction": {
+        "base": "684ce0443fd4344344282814a1e1a7e96851926b",
+        "input": "Actual newly generated shared-scan YAML, declaring fixture CLI 1.2.3; existing version probe reports 9.9.9",
+        "before": "Base helper accepted the mismatch; focused assertion failed. Base production code and version-probe test double were unchanged.",
+        "after": "Head refused with ShellCheck version mismatch: CI requires 1.2.3, worker has 9.9.9; changing only the probe to 1.2.3 passed."
+      },
+      "hostRepairLimit": "Canonical GitHub archive GET returned HTTP 403; /usr/local/bin and its ShellCheck are root-owned and not writable by this account. Host stays 0.11.0; no guarded push was attempted."
     },
     "ci": {
       "run": 50734749852,
@@ -1907,7 +1914,7 @@
       "source": "Current authoritative source URLs and results are stored in each component/action recheck field."
     },
     "validation": {
-      "fullQuality": "PASSED with skipped config integration and Checkov; unit stage took 555.2s",
+      "fullQuality": "PASSED with skipped config integration and Checkov after formatting correction; final unit stage 583.5s",
       "shellcheckTargeted": "227 passed, 0 failed before adding the final conflicting-selection assertion; the final full gate passed with that assertion",
       "containerTargeted": "186 passed, 0 failed",
       "awsReference": "exit 0: 22 assertions, 10 resources; MetadataOptions documented unsupported gap"
@@ -1968,7 +1975,36 @@
         }
       ],
       "credentials": "Fixture-only loopback headers asserted: Claude API key; DeepSeek selected bearer and no Anthropic API key. Registered provider invocation/environment builders used. No live provider contacted.",
-      "directDistributionCrossCheck": "Both native CI provider builds passed the unchanged installer checksum checks and reported 2.1.353; run 50737723570."
+      "directDistributionCrossCheck": "Both native CI provider builds passed the unchanged installer checksum checks and reported 2.1.353; run 50737723570.",
+      "configurationIsolation": {
+        "fixture": "Project SessionStart hook and ambient MCP server each write a private marker; only isolateClaudeConfig is toggled. The MCP control proves process startup, not a working MCP protocol.",
+        "cases": [
+          {
+            "provider": "claude",
+            "isolateClaudeConfig": true,
+            "hookStarted": false,
+            "mcpStarted": false
+          },
+          {
+            "provider": "deepseek",
+            "isolateClaudeConfig": true,
+            "hookStarted": false,
+            "mcpStarted": false
+          },
+          {
+            "provider": "claude",
+            "isolateClaudeConfig": false,
+            "hookStarted": true,
+            "mcpStarted": true
+          },
+          {
+            "provider": "deepseek",
+            "isolateClaudeConfig": false,
+            "hookStarted": true,
+            "mcpStarted": true
+          }
+        ]
+      }
     },
     "semgrepMirror": "GitHub Packages version metadata refused this credential with HTTP 403 (read:packages required); no credential scope was expanded.",
     "sudoTracker": "Debian security tracker also returned HTTP 403; no currency claim added.",

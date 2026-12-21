@@ -180,7 +180,11 @@ same YAML; both read no licence or provider credential.
   the fixture refused an Anthropic API-key header on that request. Each run
   exited 0 with `fixture-native-ok`, 10 input tokens and 4 output tokens.
   The two saved recordings retain parser coverage and normalise only working
-  directories, session IDs and message UUIDs. No live account was contacted.
+  directories, session IDs and message UUIDs. Separate real configuration
+  controls seeded an ambient SessionStart hook and MCP process: neither
+  started with worker isolation enabled; both started when only that setting
+  was disabled, for both providers. The MCP marker proves startup, not MCP
+  protocol fidelity. No live account was contacted.
 - Graft 0.31.0: downloaded tarball SHA-512 matches npm and SHA-256 matches the
   manifest. Installation keeps `--ignore-scripts`. The real
   `container/verify-graft.sh` succeeds on Linux ARM64 / Node 24.24.0. The real
@@ -274,15 +278,24 @@ existing delegation path. No new finding was identified in this module.
 ## Local validation
 
 The resumed run repeated `./quality.sh < /dev/null`: **passed with skipped
-checks**. Its unit stage took 555.2 seconds; lint, type checking, formatting,
+checks** after correcting the new fixture README's formatting. Its final
+unit stage took 583.5 seconds; lint, type checking, formatting,
 Semgrep, Gitleaks, workflow hygiene, completeness, Markdown and Mermaid passed.
 Config integration and Checkov were skipped for the existing stated reasons.
 The ShellCheck regression was observed failing on the checkpointed shared-scan
-implementation, then passed after the runtime-pin fix. The 227-test ShellCheck
-suite and 186-test container suite passed; the final full gate includes the
-additional conflicting-selection assertion. Three existing fixtures now report
+implementation, then passed after the runtime-pin fix. A detached-main
+reproduction using the actual new generated workflow and unchanged base
+version-probe double also failed: main accepted worker 9.9.9 against declared
+1.2.3. Head refuses that mismatch and accepts 1.2.3. The 227-test ShellCheck
+suite, 186-test container suite and 232-test native-provider/adapter suite
+passed; the final full gate includes the conflicting-selection assertion. Three existing fixtures now report
 the generated CLI's version, retaining their script, symlink and merge-scope
 assertions. Missing, malformed and conflicting pins fail closed.
+
+The host still supplies ShellCheck 0.11.0. The canonical 0.12.0 archive GET
+returned HTTP 403, and `/usr/local/bin` is root-owned and not writable by this
+account. The repository's guarded script publication requires 0.12.0. No
+manual push or version-check bypass was attempted.
 
 The actual CloudFormation reference command ran through `aws-emulator-run` as
 `agent`: 22 assertions passed across 10 property-checked resources, including
