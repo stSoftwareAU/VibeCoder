@@ -61,8 +61,8 @@ Backend/container/CI changes; no UI evidence applies.
   candidate control; that workaround is rejected. The baseline is not claimed
   protocol-qualified.
 - Discovery `a0ac7a87b974` and Lamarck `33205fbf41b3` pass their real Clippy
-  gates on 1.99.1 and fail on 1.100.1. Rustfmt passes both versions. Neither
-  repository was modified or pushed.
+  gates on 1.99.1 and fail on 1.100.1. Rustfmt passes both versions. No source changes
+  were committed or pushed to either repository.
 - `./quality.sh < /dev/null`: **passed with skipped checks**. Parallel and serial
   unit passes, lint, type checking, formatting, Semgrep, Gitleaks, workflow
   hygiene, completeness, Markdown and Mermaid passed. Config integration had
@@ -159,6 +159,10 @@ flowchart LR
   scanner has no IO/environment reads and has a sweep-ledger entry. Graft
   transitive dependencies retain existing build-time resolution risk.
 
+- Summary validation: `pr-summary-check` reported zero blocked or unchecked
+  gates; all 24 named test paths are tracked. The summary Mermaid and a direct
+  Markdown check passed.
+
 ## Deno regression avoided
 
 - Kept Deno-native workflow parsing, tests, validation and dependency policy;
@@ -173,5 +177,6 @@ flowchart LR
 - [ ] Observe standard publication and live fleet rollout separately.
 
 Skipped/unverified: Checkov, config integration, inaccessible upstream metadata,
-fresh images/CI, Gemini no-MCP and per-run settings enforcement, standalone
-Codex host gRPC, live provider accounts, publication and rollout.
+fresh images/CI, full integration/container suites, Gemini no-MCP and per-run
+settings enforcement, standalone Codex host gRPC, live provider accounts,
+publication and rollout.
