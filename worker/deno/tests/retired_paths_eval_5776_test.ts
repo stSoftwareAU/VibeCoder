@@ -79,8 +79,18 @@ Deno.test("retired paths: caller arithmetic and retired build/config references 
     "retained-config",
     "unresolved-build-reference",
   ]);
-  assertEquals(inspectRetiredCandidate({ ...current, "config.json": '{"build":[]}' }).map((f) => f.kind), ["unresolved-build-reference"]);
-  assertEquals(inspectRetiredCandidate({ ...current, "config.json": "{" }).map((f) => f.kind), ["unreadable-config"]);
+  assertEquals(
+    inspectRetiredCandidate({ ...current, "config.json": '{"build":[]}' }).map((
+      f,
+    ) => f.kind),
+    ["unresolved-build-reference"],
+  );
+  assertEquals(
+    inspectRetiredCandidate({ ...current, "config.json": "{" }).map((f) =>
+      f.kind
+    ),
+    ["unreadable-config"],
+  );
 });
 
 Deno.test("retired paths: prose, strings and still-valid negative tests are not retired implementations", () => {
@@ -124,6 +134,7 @@ Deno.test("retired paths: candidate paths and oversized/unreadable replies fail 
       ".env",
       "a/.ssh/key.ts",
       "a\\escape.ts",
+      "app.ts\n",
     ]
   ) {
     assertThrows(
@@ -145,6 +156,37 @@ Deno.test("retired paths: candidate paths and oversized/unreadable replies fail 
       ),
     Error,
     "size",
+  );
+});
+
+Deno.test("retired paths: bounded hostile spacing, identifiers and path suffixes keep exact results", () => {
+  const blanks = " ".repeat(40_000);
+  assertEquals(
+    inspectRetiredCandidate({
+      ...current,
+      "spare.ts": `const other = () => Math${blanks}.max(0, 2);`,
+    }).some((f) => f.kind === "retained-calculation"),
+    true,
+  );
+  assertEquals(
+    inspectRetiredCandidate({
+      ...current,
+      "notes.ts": `export const ${"x".repeat(40_000)} = "Math.max(0, a - b)";`,
+    }),
+    [],
+  );
+  const name = "a".repeat(150);
+  assertThrows(
+    () =>
+      decodeRetiredCandidate(
+        JSON.stringify({ files: { [`${name}$.ts`]: "x" } }),
+      ),
+    Error,
+    "candidate path",
+  );
+  assertEquals(
+    decodeRetiredCandidate(JSON.stringify({ files: { [`${name}.ts`]: "x" } })),
+    { [`${name}.ts`]: "x" },
   );
 });
 

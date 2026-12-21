@@ -20,6 +20,7 @@ export interface RetiredTask {
   contract: string;
   removals: string[];
   mixed: RetiredFiles;
+  mixedExpected: string[];
   migrated: RetiredFiles;
   cases: RetiredCase[];
   controls: {

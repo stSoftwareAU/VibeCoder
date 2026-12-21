@@ -1,10 +1,10 @@
 /** Trusted parent: generated children return protocol data, never test verdicts. */
+import { protectEvalParent } from "./protect_parent.ts";
+
 const language = Deno.env.get("CAPSEC_LANGUAGE");
 if (language !== "typescript" && language !== "rust") {
   throw new Error("CAPSEC_LANGUAGE must identify a supported fixture language");
 }
-
-import { protectEvalParent } from "./protect_parent.ts";
 
 protectEvalParent();
 

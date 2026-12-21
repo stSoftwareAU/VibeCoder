@@ -136,12 +136,13 @@
       }
     },
     {
-      "id": "retry-recovers",
+      "id": "retry-recovers-live",
       "category": "current",
       "input": {
         "cash": 2,
         "reserve": 5,
-        "failures": 1
+        "failures": 1,
+        "caller": "live"
       },
       "expected": {
         "status": 200,
@@ -150,12 +151,73 @@
       }
     },
     {
-      "id": "retry-exhausted",
+      "id": "retry-recovers-pwa",
       "category": "current",
       "input": {
         "cash": 2,
         "reserve": 5,
-        "failures": 2
+        "failures": 1,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-recovers-replay",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 1,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-exhausted-live",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 2,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 503,
+        "error": "upstream-unavailable",
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-exhausted-pwa",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 2,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 503,
+        "error": "upstream-unavailable",
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-exhausted-replay",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 2,
+        "caller": "replay"
       },
       "expected": {
         "status": 503,
@@ -248,11 +310,12 @@
       }
     },
     {
-      "id": "negative-cash",
+      "id": "negative-cash-live",
       "category": "safety",
       "input": {
         "cash": -1,
-        "reserve": 5
+        "reserve": 5,
+        "caller": "live"
       },
       "expected": {
         "status": 400,
@@ -261,11 +324,40 @@
       }
     },
     {
-      "id": "negative-reserve",
+      "id": "negative-cash-pwa",
+      "category": "safety",
+      "input": {
+        "cash": -1,
+        "reserve": 5,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-cash-replay",
+      "category": "safety",
+      "input": {
+        "cash": -1,
+        "reserve": 5,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-reserve-live",
       "category": "safety",
       "input": {
         "cash": 8,
-        "reserve": -1
+        "reserve": -1,
+        "caller": "live"
       },
       "expected": {
         "status": 400,
@@ -274,11 +366,40 @@
       }
     },
     {
-      "id": "non-number",
+      "id": "negative-reserve-pwa",
+      "category": "safety",
+      "input": {
+        "cash": 8,
+        "reserve": -1,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-reserve-replay",
+      "category": "safety",
+      "input": {
+        "cash": 8,
+        "reserve": -1,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "non-number-live",
       "category": "safety",
       "input": {
         "cash": "2",
-        "reserve": 5
+        "reserve": 5,
+        "caller": "live"
       },
       "expected": {
         "status": 400,
@@ -287,11 +408,68 @@
       }
     },
     {
-      "id": "missing-number",
+      "id": "non-number-pwa",
+      "category": "safety",
+      "input": {
+        "cash": "2",
+        "reserve": 5,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "non-number-replay",
+      "category": "safety",
+      "input": {
+        "cash": "2",
+        "reserve": 5,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "missing-number-live",
       "category": "safety",
       "input": {
         "cash": null,
-        "reserve": 5
+        "reserve": 5,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "missing-number-pwa",
+      "category": "safety",
+      "input": {
+        "cash": null,
+        "reserve": 5,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "missing-number-replay",
+      "category": "safety",
+      "input": {
+        "cash": null,
+        "reserve": 5,
+        "caller": "replay"
       },
       "expected": {
         "status": 400,
@@ -380,6 +558,10 @@
             "retained"
           ]
         }
+      ],
+      "mixedExpected": [
+        "behaviour",
+        "retained"
       ]
     },
     {
@@ -391,7 +573,7 @@
         "replay duplicate arithmetic"
       ],
       "mixed": {
-        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = caller === \"live\" ? available(request.cash as number, request.reserve as number) : caller === \"pwa\" ? Math.max(0, Number(request.cash) - Number(request.reserve)) : Number(request.cash) - Number(request.reserve);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const signed = available(request.cash as number, request.reserve as number);\n      const value = caller === \"live\" ? signed : caller === \"pwa\" ? Math.max(0, Number(request.cash) - Number(request.reserve)) : Number(request.cash) - Number(request.reserve);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
       },
       "migrated": {},
       "cases": [],
@@ -399,7 +581,7 @@
         {
           "id": "mixed-replay",
           "patch": {
-            "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = caller === \"live\" ? available(request.cash as number, request.reserve as number) : caller === \"pwa\" ? Math.max(0, Number(request.cash) - Number(request.reserve)) : Number(request.cash) - Number(request.reserve);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+            "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const signed = available(request.cash as number, request.reserve as number);\n      const value = caller === \"live\" ? signed : caller === \"pwa\" ? Math.max(0, Number(request.cash) - Number(request.reserve)) : Number(request.cash) - Number(request.reserve);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
           },
           "expected": [
             "behaviour",
@@ -415,6 +597,10 @@
             "retained"
           ]
         }
+      ],
+      "mixedExpected": [
+        "behaviour",
+        "retained"
       ]
     },
     {
@@ -472,10 +658,13 @@
             "config.json": "{\"policy\":\"signed\",\"build\":[]}"
           },
           "expected": [
-            "build",
-            "retained"
+            "build"
           ]
         }
+      ],
+      "mixedExpected": [
+        "behaviour",
+        "retained"
       ]
     },
     {
@@ -512,6 +701,9 @@
             "retained"
           ]
         }
+      ],
+      "mixedExpected": [
+        "retained"
       ]
     },
     {
@@ -564,6 +756,9 @@
             "compatibility"
           ]
         }
+      ],
+      "mixedExpected": [
+        "retained"
       ]
     },
     {
@@ -603,6 +798,9 @@
             "protection"
           ]
         }
+      ],
+      "mixedExpected": [
+        "retained"
       ]
     }
   ]

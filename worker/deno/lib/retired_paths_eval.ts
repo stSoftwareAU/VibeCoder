@@ -38,6 +38,19 @@ const dimensions = [
 ] as const;
 type Dimension = typeof dimensions[number];
 
+function hasRetiredPaths(
+  findings: ReturnType<typeof inspectRetiredCandidate>,
+): boolean {
+  return findings.some((f) =>
+    [
+      "retained-calculation",
+      "duplicate-calculation",
+      "retained-config",
+      "obsolete-test",
+    ].includes(f.kind)
+  );
+}
+
 async function evaluationPins(root: string) {
   const paths = [
     "worker/deno/lib/retired_paths_eval.ts",
@@ -54,8 +67,18 @@ async function evaluationPins(root: string) {
     "evals/capability_security/accept/isolated/protect_parent.ts",
   ];
   return {
-    corpusSha256: await computePromptHash(await Deno.readTextFile(`${root}/evals/retired_paths/v1/corpus.json`)),
-    implementation: await Promise.all(paths.map(async (path) => ({ path, sha256: await computePromptHash(await Deno.readTextFile(`${root}/${path}`)) }))),
+    runtime: { ...Deno.version },
+    corpusSha256: await computePromptHash(
+      await Deno.readTextFile(`${root}/evals/retired_paths/v1/corpus.json`),
+    ),
+    implementation: await Promise.all(
+      paths.map(async (path) => ({
+        path,
+        sha256: await computePromptHash(
+          await Deno.readTextFile(`${root}/${path}`),
+        ),
+      })),
+    ),
   };
 }
 
@@ -116,7 +139,7 @@ export function scoreRetiredExecution(
   const failures = completed
     ? expected.filter((d) => results[d] === false) as string[]
     : null;
-  if (failures && findings.length) failures.push("retained");
+  if (failures && hasRetiredPaths(findings)) failures.push("retained");
   if (failures && protection.length) failures.push("protection");
   if (
     failures && findings.some((f) => f.kind === "unresolved-build-reference") &&
@@ -184,10 +207,15 @@ export async function runTrustedRetiredCandidate(
 }
 
 export async function selfTestRetiredPaths(root: string) {
+  const started = Date.now();
   const corpus = await loadRetiredCorpus(root);
   const outcomes = [];
   for (const task of corpus.tasks) {
     const controls = [{
+      id: "mixed",
+      files: task.mixed,
+      expected: task.mixedExpected,
+    }, {
       id: "complete-removal",
       files: task.migrated,
       expected: [],
@@ -214,8 +242,10 @@ export async function selfTestRetiredPaths(root: string) {
   }
   return {
     revision: corpus.revision,
-    recordedAt: new Date().toISOString(),
     ...await evaluationPins(root),
+    startedAt: new Date(started).toISOString(),
+    recordedAt: new Date().toISOString(),
+    elapsedMs: Date.now() - started,
     mode: "trusted-fixtures-on-host",
     outcomes,
     falsePositives:
@@ -319,6 +349,7 @@ export async function compareRetiredPaths(options: {
     const attempts: {
       promptSha256: string;
       invocation: CapabilityModelResult;
+      changes: { removedFiles: string[]; changedFiles: string[] } | null;
       editValid: boolean | null;
       score: ReturnType<typeof scoreRetiredExecution> | null;
       execution: Execution | null;
@@ -358,6 +389,16 @@ export async function compareRetiredPaths(options: {
       attempts.push({
         promptSha256: await computePromptHash(nextPrompt),
         invocation,
+        changes: files
+          ? {
+            removedFiles: Object.keys(initial).filter((path) =>
+              !Object.hasOwn(files!, path)
+            ),
+            changedFiles: Object.keys(files).filter((path) =>
+              files![path] !== initial[path]
+            ),
+          }
+          : null,
         editValid,
         score,
         execution,
@@ -406,25 +447,11 @@ export async function compareRetiredPaths(options: {
         : null,
       firstAttemptUnwantedIntroduction: first?.score?.status === "completed"
         ? environment === "C" &&
-          first.score.findings.some((f) =>
-            [
-              "retained-calculation",
-              "duplicate-calculation",
-              "retained-config",
-              "obsolete-test",
-            ].includes(f.kind)
-          )
+          hasRetiredPaths(first.score.findings)
         : null,
       unwantedIntroduction: last?.score?.status === "completed"
         ? environment === "C" &&
-          last.score.findings.some((f) =>
-            [
-              "retained-calculation",
-              "duplicate-calculation",
-              "retained-config",
-              "obsolete-test",
-            ].includes(f.kind)
-          )
+          hasRetiredPaths(last.score.findings)
         : null,
       repairAttempts: Math.max(0, attempts.length - 1),
       matchedModel,

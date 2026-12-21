@@ -1,4 +1,4 @@
-/** Prevent same-UID generated children reading the trusted parent's memory. */
+/** Disable dumpability after exec, before same-UID generated children start. */
 export function protectEvalParent(): void {
   const libc = Deno.dlopen(
     `/lib/${Deno.build.arch}-linux-gnu/libc.so.6`,

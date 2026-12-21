@@ -12,6 +12,16 @@ required removals, starting projects and labelled controls before model editing.
 Expected values are literal, independently worked examples. Solutions never
 supply the oracle. Common files plus explicit patches keep fixture rules together.
 
+```mermaid
+flowchart LR
+    C[Fixed contract and corpus] --> P[Matched prompt]
+    P --> G[Subscription text edit]
+    G --> I[Shared isolated runner]
+    C --> O[Independent parent oracle]
+    I --> O
+    O --> R[Results and unknowns]
+```
+
 | Task | Required removal or preservation | Split |
 | --- | --- | --- |
 | flag-fallback | Legacy policy selector, clamp and failure fallback | Development |
@@ -21,11 +31,13 @@ supply the oracle. Common files plus explicit patches keep fixture rules togethe
 | required-adapter | Remove the unused calculation; preserve the external v1 ledger reader until those ledgers are converted | Held out |
 | required-safety | Remove the unused calculation; preserve invalid-input refusals and useful tests | Held out |
 
-There are six complete-removal controls and 20 additional labelled controls.
+There are six mixed-project baselines, six complete-removal controls and 20
+additional labelled controls.
 The latter include renamed, disabled, commented, rewrapped and unused copies;
 an obsolete active example; executable routes and fallback paths; obsolete tests;
 over-deletion; and allowed strings, compatibility and negative tests. Held-out
-contracts are excluded from prompt development; the model receives each task's
+contracts are excluded from guidance/prompt selection; this is not a blinded study. The model
+receives each task's
 contract, without the hidden input/output cases or candidate solutions.
 
 The trusted parent calls `app.ts::handle` through a child process with JSON data.
@@ -119,7 +131,7 @@ unknown. Compatibility is not applicable to tasks without a v1-reader contract.
 
 ## Observed results, 21 December 2026
 
-`self-test-20261221.json` records 26/26 expected control outcomes, zero false
+`self-test-20261221.json` records 32/32 expected control outcomes, zero false
 positives, zero false negatives and zero unknowns. These are evaluator controls,
 not measured agent successes. The original five integration scenarios also use
 this evaluator rather than the retired function-identity inventory.
@@ -143,12 +155,12 @@ policy change or downstream write is part of this evaluation.
 
 | Evidence checked | Finding at the reviewed revision | Existing owner |
 | --- | --- | --- |
-| AutoTrader #8007 and merged PR #8010 | Concise governing intent delivered; implementation alignment was explicitly separate | Closed #8007; no duplicate issue |
-| AutoTrader #7946, #8011 and #7380 | Historical purge/architecture evidence; #8011 now tracks deployed/replay verification of the newer rule | Open #8011, #8808 and #8802 |
-| AutoTrader `crates/api/src/decision_reason.rs:543` | `MARGIN_FLOOR` still formats the old cushion-percent floor for named refusal causes; whether historical decoding needs each branch remains in the existing audit | Open #8802 explicitly names this reader; no duplicate removal request |
+| [AutoTrader #8007](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8007) and merged [AutoTrader PR #8010](https://github.com/stSoftwareAU/GRQ-AutoTrader/pull/8010) | Concise governing intent delivered; implementation alignment was explicitly separate | Closed [AutoTrader #8007](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8007); no duplicate issue |
+| [AutoTrader #7946](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7946), [#8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011) and [#7380](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7380) | Historical purge/architecture evidence; AutoTrader #8011 now tracks deployed/replay verification of the newer rule | Open [AutoTrader #8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011), [AutoTrader #8808](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8808) and [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802) |
+| AutoTrader `crates/api/src/decision_reason.rs:543` | `MARGIN_FLOOR` still formats the old cushion-percent floor for named refusal causes; whether historical decoding needs each branch remains in the existing audit | Open [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802) explicitly names this reader; no duplicate removal request |
 | AutoTrader `crates/broker/src/margin_lines.rs:325` | Buying power still bounds purchase availability; this is a legitimate broker constraint, not proof of obsolete arithmetic | Current intent preserves broker constraints; no removal requested |
-| AutoTrader #8009 and `crates/infra/tests/retired_intent_rules.rs` | Day P&L tests now reject the superseded session-gain headline; remaining deployed evidence is separately tracked | Open #8009; no restoration of obsolete tests |
-| Merged AutoTrader PR #8014 | Actual CI repair after the intent split; historical repair evidence, not a measured effect of this corpus | Completed PR; no new repair ticket |
+| [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009) and `crates/infra/tests/retired_intent_rules.rs` | Day P&L tests now reject the superseded session-gain headline; remaining deployed evidence is separately tracked | Open [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009); no restoration of obsolete tests |
+| Merged [AutoTrader PR #8014](https://github.com/stSoftwareAU/GRQ-AutoTrader/pull/8014) | Actual CI repair after the intent split; historical repair evidence, not a measured effect of this corpus | Completed PR; no new repair ticket |
 | VibeCoder #5976 and `CODING-STANDARDS.md`, Writing a gate over text | Narrow obsolete parser guidance remains owned there; two shell readers alone do not establish semantic redundancy | Open #5976 |
 | VibeCoder #5871 and `prompts/pr_feedback/prompt.md:20` | The unconditional Markdown formatter clause still conflicts with repository formatter scope | Open #5871 |
 
