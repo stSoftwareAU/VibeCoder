@@ -3,6 +3,7 @@
 set -euo pipefail
 image="${1:?built image required}"
 repo=$(cd "$(dirname "$0")/../.." && pwd)
+docker image inspect --format 'Browser smoke candidate: {{.Id}} ({{.Os}}/{{.Architecture}})' "${image}"
 docker run --rm --network none \
   --volume "${repo}:/workspace:ro" --workdir /workspace \
   --env DEBUG=pw:browser --env DENO_DIR=/tmp/browser-deno-cache --env HOME=/tmp/browser-home \

@@ -32,6 +32,7 @@ async function mcp(
       profileDir: `${cwd}/../profile`,
     },
   })).mcpServers.playwright;
+  const shutdown = new AbortController();
   const child = new Deno.Command(cfg.command, {
     args: cfg.args,
     cwd,
@@ -39,7 +40,7 @@ async function mcp(
     stdin: "piped",
     stdout: "piped",
     stderr: "inherit",
-    signal: AbortSignal.timeout(120_000),
+    signal: AbortSignal.any([AbortSignal.timeout(120_000), shutdown.signal]),
   }).spawn();
   const writer = child.stdin.getWriter();
   const lines = child.stdout.pipeThrough(new TextDecoderStream());
@@ -85,6 +86,7 @@ async function mcp(
       return response.result as {
         isError?: boolean;
         content?: { text?: string }[];
+        serverInfo?: { name: string; version: string };
       };
     } finally {
       clearTimeout(timer);
@@ -92,11 +94,17 @@ async function mcp(
     }
   }
   try {
-    await call("initialize", {
+    const initialized = await call("initialize", {
       protocolVersion: "2024-11-05",
       capabilities: {},
       clientInfo: { name: "browser-security-probe", version: "1" },
     });
+    check(
+      initialized.serverInfo?.name === "Playwright" &&
+        initialized.serverInfo.version === "1.67.0-alpha-2026-12-17",
+      `Unexpected MCP server: ${JSON.stringify(initialized.serverInfo)}`,
+    );
+    console.log(`MCP server: ${JSON.stringify(initialized.serverInfo)}`);
     await writer.write(
       new TextEncoder().encode(
         '{"jsonrpc":"2.0","method":"notifications/initialized"}\n',
@@ -107,9 +115,17 @@ async function mcp(
       arguments: { url },
     });
     check(!nav.isError, `MCP navigation: ${JSON.stringify(nav)}`);
+    // Navigation returns a snapshot file link; request the inline snapshot.
+    const snapshot = await call("tools/call", {
+      name: "browser_snapshot",
+      arguments: {},
+    });
+    check(!snapshot.isError, `MCP snapshot: ${JSON.stringify(snapshot)}`);
     check(
-      nav.content?.some((item) => item.text?.includes("Patched browser probe")),
-      "MCP did not render the synthetic heading",
+      snapshot.content?.some((item) =>
+        item.text?.includes('heading "Patched browser probe"')
+      ),
+      `MCP did not render the synthetic heading: ${JSON.stringify(snapshot)}`,
     );
     const shot = await call("tools/call", {
       name: "browser_take_screenshot",
@@ -122,6 +138,8 @@ async function mcp(
     );
   } finally {
     await writer.close();
+    // Stop MCP explicitly; stdin EOF alone leaves it alive under Deno.
+    shutdown.abort();
     const status = await child.status;
     await reader;
     check(status.success, `MCP exited ${status.code}`);

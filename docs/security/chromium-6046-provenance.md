@@ -116,6 +116,16 @@ configuration now uses `fileURLToPath`; the same local invocation reaches
 synthetic executable. The smoke assertion includes child stderr and its exit
 code so a future earlier failure retains its cause.
 
+The subsequent [run 50870356151](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50870356151)
+passed the old-browser refusal and launched MCP with revision 1260 on both
+architectures. The probe then expected the heading inside the navigation
+response, but this pinned alpha driver writes automatic navigation snapshots to
+a file and returns its link. Its explicit `browser_snapshot` tool returns the
+snapshot inline when no filename is supplied. The probe now calls that tool and
+checks the rendered heading, then requests and verifies the PNG. It also records
+the MCP server's reported driver version and explicitly signals shutdown after
+closing stdin; EOF alone left the Deno server alive until the probe's deadline.
+
 The live synthetic probe against this worker's existing baked browser stopped
 with `Unexpected browser 149.0.7827.0` before navigation. This is an observed
 unsafe-version refusal, not patched-image acceptance. The new native CI probe
@@ -123,9 +133,15 @@ runs both explicit and default headless-shell navigation/PNG capture, then MCP
 from the real generated config with explicit and default resolution and a stale
 cache/PATH candidate, under `--network none`.
 
-Native candidate AMD64/ARM64 execution: pending. Image publication and digests:
-not produced. Operational rollout: not checked. The standard release path runs
-after merge and remains separate from those later operational observations.
+Native candidate AMD64/ARM64 acceptance after that probe correction: pending.
+Image publication and registry digests: not produced. The committed release
+workflow, `.github/workflows/release-tag.yml`, creates a source tag, attests a
+tool-version manifest and publishes that manifest. It does not publish OCI
+images. The launcher instead builds a content-derived image locally
+(`worker/deno/lib/container_launch.ts`). No approved image-publication target or
+credentials were supplied to this run. Publication remains an external release
+step after approval; candidate image IDs must not be presented as registry
+digests. Operational rollout is separate and has not been checked.
 
 ## Installation and cache map
 
