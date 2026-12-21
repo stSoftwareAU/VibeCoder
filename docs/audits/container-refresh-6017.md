@@ -63,7 +63,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | markdownlint-cli2 | 0.24.2 | 0.25.0 | 2026-12-18T05:35:50.450Z | updated |
 | cspell | 10.7.0 | 10.7.0 | 2026-12-02T07:49:20.047Z | current-release |
 | graft | 0.25.0 | 0.31.0 | 2026-12-17T00:22:03.026Z | updated |
-| rust | 1.99.1 | 1.99.1 | 2026-10-15 | held |
+| rust | 1.99.1 | 1.99.1 | 2026-10-15 (channel date; time unknown) | held |
 | semgrep | 1.182.1 | 1.182.1 | 2026-10-22T02:11:13.063425Z | unknown |
 | pyyaml | 6.0.5 | 6.0.5 | 2026-12-15T00:31:17.357270Z | current-release |
 | codegraph | 1.6.7 | 1.6.7 | 2026-11-30T15:13:17Z | current-release |

@@ -1065,6 +1065,12 @@ keeping those copies honest over time. No network.
 | `BP-GITLEAKS-NO-FALLBACK-<basename>`   | The workflow scans only via the licensed action, with no open-source gitleaks CLI step — Dependabot PRs receive no Actions secrets, so the action exits `ErrLicense` and scans nothing |
 | `BP-GITLEAKS-NO-PR-TRIGGER-<basename>` | No gitleaks workflow in the repo declares a `pull_request` trigger at all — the file exists, the PRs are unscanned                                                                     |
 
+The current generated template uses the manifest-pinned, checksum-verified CLI
+for both ordinary and Dependabot PRs, with full-range and merged-result scans.
+The drift scanner still accepts existing licensed-action workflows that also
+carry a CLI fallback; its Action pin and missing-fallback checks preserve that
+legacy compatibility. They do not require the new template to use an Action.
+
 A workflow qualifies as a gitleaks workflow only when it genuinely runs gitleaks
 — a `uses: gitleaks/gitleaks-action` step or a `run:` step invoking the CLI. A
 file that merely names gitleaks in a comment is not one; that conflation is the

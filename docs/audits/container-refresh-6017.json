@@ -600,7 +600,7 @@
       "after": "1.99.1",
       "latestObserved": "1.100.1",
       "publishedAt": "2026-10-15",
-      "source": "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+      "source": "https://static.rust-lang.org/dist/channel-rust-1.99.1.toml",
       "status": "held",
       "reason": "Rust stable 1.100.1 (2026-11-27) was downloaded, SHA-256 verified against the channel metadata and installed in a private prefix. Current NEAT-AI-Discovery and NEAT-AI-Lamarck Clippy gates fail on 1.100.1 and pass on 1.99.1. Rustfmt passes both checkouts on both versions. The newer compiler is incompatible with those required gates; retain 1.99.1 without dropping warnings.",
       "withdrawal": "unknown",
@@ -649,7 +649,9 @@
           "cause": "needless_range_loop in lamarck/tests/bench_support.rs:49",
           "rustfmtBoth": 0
         }
-      ]
+      ],
+      "publicationPrecision": "Official channel date only; exact publication time unknown.",
+      "selectedChannelSha256": "fb152be80975c194aa5fc684b2aec3a6e14e2b855efe2faa4e5f8ae6e590f463"
     },
     {
       "section": "toolchains",
