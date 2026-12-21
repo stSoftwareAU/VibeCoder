@@ -15,7 +15,7 @@ import {
 
 const prompts = new URL("../../../prompts/", import.meta.url);
 const read = (name: string) =>
-  Deno.readTextFile(new URL(name + "/prompt.md", prompts));
+  readRepoDoc(`prompts/${name}/prompt.md`);
 
 Deno.test("Issue #5776: replacement rule survives every shared guidelines layer", async () => {
   const template = await read("coding_guidelines");

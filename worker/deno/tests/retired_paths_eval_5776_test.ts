@@ -1,4 +1,4 @@
-import { assertEquals, assertThrows } from "@std/assert";
+import { assertEquals, assertRejects, assertThrows } from "@std/assert";
 import {
   decodeRetiredCandidate,
   inspectRetiredCandidate,
@@ -349,6 +349,7 @@ Deno.test("retired paths: unavailable subscription or execution never becomes me
 
 Deno.test("retired paths: unavailable containment records the whole matrix unknown without model spend", async () => {
   let invokes = 0;
+  const saved: number[] = [];
   const result = await compareRetiredPaths({
     root,
     model: "fixture-model",
@@ -357,6 +358,9 @@ Deno.test("retired paths: unavailable containment records the whole matrix unkno
     seed: 9,
   }, {
     now: () => 0,
+    onProgress: async (partial) => {
+      saved.push((partial.outcomes as unknown[]).length);
+    },
     invoke: () => {
       invokes++;
       throw new Error("no generation without containment");
@@ -372,6 +376,7 @@ Deno.test("retired paths: unavailable containment records the whole matrix unkno
     },
   });
   assertEquals(invokes, 0);
+  assertEquals(saved, Array.from({ length: 37 }, (_, i) => i));
   assertEquals(result.status, "partial");
   assertEquals(result.outcomes.length, 36);
   assertEquals(
@@ -380,6 +385,29 @@ Deno.test("retired paths: unavailable containment records the whole matrix unkno
       o.blocker === "runtime unavailable" && o.attempts.length === 0
     ),
     true,
+  );
+});
+
+Deno.test("retired paths: a failed evidence checkpoint stops before model generation", async () => {
+  await assertRejects(
+    () =>
+      compareRetiredPaths({
+        root,
+        model: "fixture-model",
+        effort: "low",
+        timeoutMs: 1000,
+        seed: 9,
+      }, {
+        invoke: () => {
+          throw new Error("generation must not start");
+        },
+        execute: async (task) => await recordedControl(task.id),
+        onProgress: async () => {
+          throw new Error("evaluation report directory is unwritable");
+        },
+      }),
+    Error,
+    "evaluation report directory is unwritable",
   );
 });
 

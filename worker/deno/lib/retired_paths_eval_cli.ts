@@ -1,6 +1,7 @@
 /** Explicit fixture self-test or subscription-first comparison for #5776. */
 import { parseArgs } from "node:util";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
+import { atomicWrite } from "./file_utils.ts";
 import {
   compareRetiredPaths,
   selfTestRetiredPaths,
@@ -19,12 +20,23 @@ const { values } = parseArgs({
   },
 });
 const root = decodeURIComponent(new URL("../../../", import.meta.url).pathname);
-const out = values.out ??
-  `${root}/evals/retired_paths/${
-    values.live ? "comparison" : "self-test"
-  }.json`;
+const out = resolve(
+  values.out ??
+    `${root}/evals/retired_paths/${
+      values.live ? "comparison" : "self-test"
+    }.json`,
+);
 if (values.live && !values.model) {
   throw new Error("--live requires an explicit --model");
+}
+await Deno.mkdir(dirname(out), { recursive: true });
+async function save(artefact: unknown): Promise<void> {
+  const written = await atomicWrite({
+    targetFile: out,
+    content: JSON.stringify(artefact, null, 2) + "\n",
+    mode: 0o644,
+  });
+  if (!written.ok) throw written.error;
 }
 const result = values.live
   ? await compareRetiredPaths({
@@ -33,10 +45,9 @@ const result = values.live
     effort: values.effort!,
     timeoutMs: Number(values["timeout-ms"]),
     seed: Number(values.seed),
-  }, { invoke: invokeCapabilityModel })
+  }, { invoke: invokeCapabilityModel, onProgress: save })
   : await selfTestRetiredPaths(root);
-await Deno.mkdir(dirname(out), { recursive: true });
-await Deno.writeTextFile(out, JSON.stringify(result, null, 2) + "\n");
+await save(result);
 if ("correct" in result) {
   console.log(
     `retired-paths: ${result.outcomes.length} controls; ${result.falsePositives} false positives; ${result.falseNegatives} false negatives; ${result.unknown} unknown; wrote ${out}`,

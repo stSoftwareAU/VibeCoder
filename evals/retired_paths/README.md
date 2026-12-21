@@ -78,6 +78,12 @@ to reviewed fixture sources supplied by these entry points. It is not a sandbox
 for generated code. Each project and its cache are created under a fresh owned
 temporary directory and removed afterwards.
 
+The integration file retains those five scenarios and also checks a temporary
+path containing spaces, an escaping symlink and traversal through a missing
+component onto that symlink. Each refusal has an allowed symlink control and
+reaches module-graph validation after the public behaviour passes. Both graph
+paths are canonicalised before comparison.
+
 For the opt-in comparison, use the existing subscription and an installed
 supported container runtime/worker image:
 
@@ -119,6 +125,8 @@ One sample per cell gives 36 cells. The seed permutes their execution order;
 provider, requested model, effort, contract and per-cell generation/repair budget
 stay fixed. At most one repair fits inside the original budget; isolated
 execution has the shared separate 60-second bound. No best-of sampling occurs.
+The CLI atomically checkpoints completed cells as partial evidence; an interrupted
+run retains its completed cells, and a failed checkpoint stops generation.
 
 Artefacts retain corpus, prompt and implementation hashes, guidance versions,
 model attempts, source replies, served models, first/final correctness, required
@@ -134,6 +142,8 @@ unknown. Compatibility is not applicable to tasks without a v1-reader contract.
 positives, zero false negatives and zero unknowns. These are evaluator controls,
 not measured agent successes. The original five integration scenarios also use
 this evaluator rather than the retired function-identity inventory.
+Elapsed time and the UTC invocation timestamp are in the artefact. Timings are
+indicative measurements from a shared host, not a performance gate.
 
 `comparison-20261221.json` records an attempted live run on the single host
 `vibe-coder-55664`. Preflight returned: `No supported container runtime is

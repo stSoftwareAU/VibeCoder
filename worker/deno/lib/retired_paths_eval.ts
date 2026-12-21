@@ -54,11 +54,13 @@ function hasRetiredPaths(
 async function evaluationPins(root: string) {
   const paths = [
     "worker/deno/lib/retired_paths_eval.ts",
+    "worker/deno/lib/retired_paths_eval_cli.ts",
     "worker/deno/lib/retired_paths_fixture.ts",
     "worker/deno/lib/array_utils.ts",
     "worker/deno/lib/test_protection_scan.ts",
     "worker/deno/lib/markdown_code_spans.ts",
     "worker/deno/lib/fenced_json.ts",
+    "worker/deno/lib/file_utils.ts",
     "worker/deno/lib/capability_security_eval.ts",
     "worker/deno/lib/capability_security_eval_container.ts",
     "worker/deno/lib/capability_security_eval_provider.ts",
@@ -275,6 +277,8 @@ export interface RetiredComparisonDeps {
   invoke: (request: CapabilityModelRequest) => Promise<CapabilityModelResult>;
   execute?: Execute;
   now?: () => number;
+  /** The CLI checkpoints completed cells so interruption preserves evidence. */
+  onProgress?: (partial: Record<string, unknown>) => Promise<void>;
 }
 
 /** A repeatable permutation, varying arm/case order without adapting to scores. */
@@ -338,6 +342,39 @@ export async function compareRetiredPaths(options: {
       ["A", "B", "C"].map((environment) => ({ task, arm, environment }))
     )
   );
+  const metadata = {
+    revision: corpus.revision,
+    mode: "subscription-text-edit-comparison",
+    settings: {
+      model: options.model,
+      provider: "claude-subscription",
+      effort: options.effort,
+      timeoutMs: options.timeoutMs,
+      seed: options.seed,
+      samples: 1,
+      maxRepairs: 1,
+      plannedCells: cells.length,
+    },
+    ...await evaluationPins(options.root),
+    guidance: await Promise.all(
+      guidance.map(async (g) => ({
+        name: g.name,
+        sha256: await computePromptHash(g.text),
+        text: g.text,
+      })),
+    ),
+    actualSubscriptionCost: null,
+    productionMergeTime: null,
+    fleetEffect:
+      "unknown: a bounded sanitised text-edit evaluation is not fleet telemetry",
+  };
+  await deps.onProgress?.({
+    ...metadata,
+    status: "partial",
+    elapsedMs: now() - started,
+    preflight,
+    outcomes: [],
+  });
   const outcomes = [];
   for (const cell of shuffled(cells, options.seed)) {
     const cellStarted = now();
@@ -467,36 +504,21 @@ export async function compareRetiredPaths(options: {
       elapsedMs: now() - cellStarted,
       blocker: executionBlocker,
     });
+    await deps.onProgress?.({
+      ...metadata,
+      status: "partial",
+      elapsedMs: now() - started,
+      preflight,
+      outcomes,
+    });
   }
   const complete = outcomes.every((o) => o.finalCorrect !== null);
   return {
-    revision: corpus.revision,
-    mode: "subscription-text-edit-comparison",
+    ...metadata,
     status: complete ? "completed" : "partial",
-    settings: {
-      model: options.model,
-      provider: "claude-subscription",
-      effort: options.effort,
-      timeoutMs: options.timeoutMs,
-      seed: options.seed,
-      samples: 1,
-      maxRepairs: 1,
-    },
     recordedAt: new Date().toISOString(),
-    ...await evaluationPins(options.root),
-    guidance: await Promise.all(
-      guidance.map(async (g) => ({
-        name: g.name,
-        sha256: await computePromptHash(g.text),
-        text: g.text,
-      })),
-    ),
     elapsedMs: now() - started,
     preflight,
     outcomes,
-    actualSubscriptionCost: null,
-    productionMergeTime: null,
-    fleetEffect:
-      "unknown: a bounded sanitised text-edit evaluation is not fleet telemetry",
   };
 }
