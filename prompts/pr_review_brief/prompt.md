@@ -89,6 +89,11 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    demand that an obsolete implementation-detail test or approved superseded
    behaviour be restored, and raise nothing on code the repair did not
    change.
+   For an approved replacement, trace affected callers and check the diff
+   for superseded code retained behind flags or as copies, even if unreachable.
+   Cite concrete remnants against the approved scope. Protect safety coverage
+   and current compatibility requirements. Never request restoration solely
+   because the previous implementation or its tests existed.
 4. Check the tests against the repository's canonical testing guidance.
    New behaviour and real bug fixes usually need a test that would fail on
    the externally meaningful regression; existing coverage may suffice.
