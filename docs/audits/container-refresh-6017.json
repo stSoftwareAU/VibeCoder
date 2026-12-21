@@ -27,11 +27,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "npm registry",
+        "source": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code",
         "latestObserved": "2.1.353",
-        "publishedAt": "2026-12-18T17:37:34.129Z"
+        "publishedAt": "2026-12-18T17:37:34.129Z",
+        "engines": {
+          "node": ">=18.0.0"
+        }
       }
     },
     {
@@ -70,9 +73,9 @@
       },
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/openai/codex/releases?per_page=30",
         "latestObserved": "rust-v0.179.0",
         "publishedAt": "2026-12-17T22:51:58Z"
       },
@@ -108,11 +111,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "npm registry",
+        "source": "https://registry.npmjs.org/@google%2Fgemini-cli",
         "latestObserved": "0.74.1",
-        "publishedAt": "2026-12-17T20:56:09.845Z"
+        "publishedAt": "2026-12-17T20:56:09.845Z",
+        "engines": {
+          "node": ">=20"
+        }
       },
       "smoke": "Candidate reduced-argv loopback stream succeeds and is replayed through the parser. Actual no-MCP worker argv fails on both candidate and baseline before provider contact. The baseline is not claimed protocol-qualified; fixing the existing adapter and validating per-run containment remains within #6017."
     },
@@ -140,11 +146,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "npm registry",
+        "source": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code",
         "latestObserved": "2.1.353",
-        "publishedAt": "2026-12-18T17:37:34.129Z"
+        "publishedAt": "2026-12-18T17:37:34.129Z",
+        "engines": {
+          "node": ">=18.0.0"
+        }
       }
     },
     {
@@ -171,9 +180,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/koalaman/shellcheck/releases?per_page=30",
         "latestObserved": "v0.12.0",
         "publishedAt": "2026-12-03T04:47:02Z"
       },
@@ -210,9 +219,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/rhysd/actionlint/releases?per_page=30",
         "latestObserved": "v1.7.12",
         "publishedAt": "2026-03-30T17:49:21Z"
       },
@@ -249,9 +258,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases?per_page=30",
         "latestObserved": "0.22.3",
         "publishedAt": "2026-12-03T09:23:53Z"
       },
@@ -288,9 +297,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/gitleaks/gitleaks/releases?per_page=30",
         "latestObserved": "v8.30.1",
         "publishedAt": "2026-03-21T02:17:58Z"
       },
@@ -327,9 +336,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/PowerShell/PowerShell/releases?per_page=30",
         "latestObserved": "v7.7.1",
         "publishedAt": "2026-12-08T19:29:32Z"
       },
@@ -364,9 +373,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/bats-core/bats-core/releases?per_page=30",
         "latestObserved": "v1.14.0",
         "publishedAt": "2026-07-21T19:55:47Z"
       },
@@ -396,9 +405,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "PyPI JSON API",
+        "source": "https://pypi.org/pypi/codespell/json",
         "latestObserved": "2.4.3",
         "publishedAt": "2026-07-15T11:51:52.925076Z",
         "yanked": false
@@ -428,9 +437,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "PyPI JSON API",
+        "source": "https://pypi.org/pypi/uv/json",
         "latestObserved": "0.14.0",
         "publishedAt": "2026-12-17T22:56:35.296922Z",
         "yanked": false
@@ -473,8 +482,11 @@
         }
       ],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "recheck": {
+        "source": "https://nodejs.org/dist/index.json",
+        "error": "curl: (22) The requested URL returned error: 403"
+      }
     },
     {
       "section": "toolchains",
@@ -498,11 +510,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "npm registry",
+        "source": "https://registry.npmjs.org/npm",
         "latestObserved": "12.2.3",
-        "publishedAt": "2026-11-18T00:32:29.486Z"
+        "publishedAt": "2026-11-18T00:32:29.486Z",
+        "engines": {
+          "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+        }
       }
     },
     {
@@ -527,11 +542,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "npm registry",
+        "source": "https://registry.npmjs.org/markdownlint-cli2",
         "latestObserved": "0.25.0",
-        "publishedAt": "2026-12-18T05:35:50.450Z"
+        "publishedAt": "2026-12-18T05:35:50.450Z",
+        "engines": {
+          "node": ">=22"
+        }
       }
     },
     {
@@ -556,11 +574,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "npm registry",
+        "source": "https://registry.npmjs.org/cspell",
         "latestObserved": "10.7.0",
-        "publishedAt": "2026-12-02T07:49:20.047Z"
+        "publishedAt": "2026-12-02T07:49:20.047Z",
+        "engines": {
+          "node": ">=22.18.0"
+        }
       }
     },
     {
@@ -585,11 +606,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "npm registry",
+        "source": "https://registry.npmjs.org/@nanonets%2Fgraft",
         "latestObserved": "0.31.0",
-        "publishedAt": "2026-12-17T00:22:03.026Z"
+        "publishedAt": "2026-12-17T00:22:03.026Z",
+        "engines": {
+          "node": "^20.16.0 || >=22.3.0"
+        }
       },
       "smoke": "Integrity-verified npm 0.31.0 installed with --ignore-scripts in a private prefix. container/verify-graft.sh passed on Linux ARM64 / Node 24.24.0: 2 nodes, one edge, returned exact TypeScript definition."
     },
@@ -625,12 +649,14 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
         "source": "https://static.rust-lang.org/dist/channel-rust-stable.toml",
         "latestObserved": "1.100.1",
         "publishedAt": "2026-11-27",
-        "channelSha256": "5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273"
+        "channelSha256": "5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273",
+        "currentChannelVersion": "version = \"1.100.1 (20ddd0171 2026-11-25)\"",
+        "currentChannelDate": "date = \"2026-11-27\""
       },
       "compatibilityRuns": [
         {
@@ -677,9 +703,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "PyPI JSON API",
+        "source": "https://pypi.org/pypi/semgrep/json",
         "latestObserved": "1.190.0",
         "publishedAt": "2026-12-17T19:22:45.169486Z",
         "yanked": false
@@ -709,9 +735,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "PyPI JSON API",
+        "source": "https://pypi.org/pypi/PyYAML/json",
         "latestObserved": "6.0.5",
         "publishedAt": "2026-12-15T00:31:17.357270Z",
         "yanked": false
@@ -741,9 +767,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/colbymchenry/codegraph/releases?per_page=30",
         "latestObserved": "v1.6.7",
         "publishedAt": "2026-11-30T15:13:17Z"
       },
@@ -780,9 +806,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/rtk-ai/rtk/releases?per_page=30",
         "latestObserved": "v1.4.0",
         "publishedAt": "2026-12-16T08:26:32Z"
       },
@@ -819,11 +845,10 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
-        "latestObserved": "2.7.0",
-        "publishedAt": "2026-12-15T06:48:25Z"
+        "source": "https://hub.docker.com/r/floci/floci",
+        "error": "curl: (22) The requested URL returned error: 403"
       },
       "assetDigestMatches": {
         "amd64": [],
@@ -852,9 +877,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/microsoft/TokenEconomizer/releases?per_page=30",
         "latestObserved": "v0.1.0",
         "publishedAt": "2026-10-26T17:03:30Z"
       },
@@ -886,13 +911,10 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "gh api repos/aws/aws-cli/commits?path=CHANGELOG.rst&sha=v2",
-        "latestObserved": "2.44.5",
-        "sourceCommit": "1fd455a310c78dd156c2297d874be3f80694a914",
-        "sourceCommittedAt": "2026-12-18T22:11:36Z",
-        "binaryPublication": "unknown; official binary host HTTP 403"
+        "source": "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.5.zip",
+        "error": "curl: (22) The requested URL returned error: 403"
       }
     },
     {
@@ -919,8 +941,11 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "recheck": {
+        "source": "https://downloads.aws.com/aws-emulator/versions.json",
+        "error": "curl: (22) The requested URL returned error: 403"
+      }
     },
     {
       "section": "tools",
@@ -946,9 +971,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/cli/cli/releases?per_page=30",
         "latestObserved": "v2.108.0",
         "publishedAt": "2026-12-16T21:45:37Z"
       },
@@ -983,9 +1008,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "PyPI JSON API",
+        "source": "https://pypi.org/pypi/pip/json",
         "latestObserved": "26.3.1",
         "publishedAt": "2026-12-10T06:47:33.919026Z",
         "yanked": false
@@ -1015,9 +1040,9 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "recheck": {
-        "source": "GitHub releases API",
+        "source": "https://api.github.com/repos/jqlang/jq/releases?per_page=30",
         "latestObserved": "jq-1.8.2",
         "publishedAt": "2026-06-20T14:11:27Z"
       },
@@ -1065,24 +1090,42 @@
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "recheck": "Owned by open #6046; pin not changed here."
     },
     {
       "section": "images",
       "component": "docker.io/library/ruby",
       "before": "3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
-      "after": "3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
-      "latestObserved": "unknown",
-      "publishedAt": null,
-      "source": "https://hub.docker.com/v2/repositories/library/ruby/tags/3.4-trixie",
-      "status": "unknown",
-      "reason": "Docker Hub and the OCI registry return HTTP 403. New index publication time, architecture manifests and raw image binary hashes cannot be verified; retain the complete coupled pin.",
-      "withdrawal": "unknown",
-      "integrity": "Existing multi-architecture index digest retained; not independently re-resolved here.",
+      "after": "3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+      "latestObserved": "3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+      "publishedAt": "unknown; index observed by 2026-12-20T01:55:50Z",
+      "source": "https://github.com/docker-library/repo-info/blob/03f0eced2dd8952d662ed464edbaf3be06614a28/repos/ruby/remote/3.4-trixie.md",
+      "status": "updated",
+      "reason": "Newest index in the Docker Official Images snapshot. Snapshot commit proves availability more than 24 hours before selection. Retains Ruby 3.4 / Debian trixie; both supported architectures report Ruby 3.4.13.",
+      "withdrawal": "Current official tag metadata still advertises this index; live registry availability remains unverified.",
+      "integrity": "OCI index and AMD64/ARM64 manifest digests copied from the immutable upstream Docker Official Images metadata snapshot; registry pull remains unverified.",
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:24:38.002627+00:00",
+      "recheck": {
+        "source": "https://github.com/docker-library/repo-info/blob/03f0eced2dd8952d662ed464edbaf3be06614a28/repos/ruby/remote/3.4-trixie.md",
+        "snapshotCommit": "03f0eced2dd8952d662ed464edbaf3be06614a28",
+        "indexObservedBy": "2026-12-20T01:55:50Z",
+        "indexDigest": "sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+        "platforms": {
+          "amd64": {
+            "manifest": "sha256:83f677f09c38ac7c01d6beb2ceb229737f906a75956122bbf37e66c47d9cfc95",
+            "rubyVersion": "3.4.13",
+            "lastLayerModified": "2026-12-19T05:38:50Z"
+          },
+          "arm64": {
+            "manifest": "sha256:86c8b58de8bcf7dd28875820a03adf531fa2349463ce6db91589f1c6b4dccc18",
+            "rubyVersion": "3.4.13",
+            "lastLayerModified": "2026-12-19T05:41:35Z"
+          }
+        },
+        "packageInventory": "Upstream local/3.4-trixie.md names an older, different image ID; excluded as evidence for this digest."
+      }
     },
     {
       "section": "images",
@@ -1097,8 +1140,11 @@
       "withdrawal": "unknown",
       "integrity": "Existing multi-architecture index digest retained; not independently re-resolved here.",
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "recheck": {
+        "source": "https://hub.docker.com/v2/repositories/denoland/deno/tags/bin-2.9.9",
+        "error": "curl: (22) The requested URL returned error: 403"
+      }
     },
     {
       "section": "images",
@@ -1113,8 +1159,11 @@
       "withdrawal": "unknown",
       "integrity": "Existing multi-architecture index digest retained; not independently re-resolved here.",
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "recheck": {
+        "source": "https://hub.docker.com/v2/repositories/floci/floci/tags/2.3.0",
+        "error": "curl: (22) The requested URL returned error: 403"
+      }
     },
     {
       "section": "extra-arg",
@@ -1127,8 +1176,11 @@
       "status": "unknown",
       "reason": "Debian security package index returns HTTP 403; preserve the exact package pin.",
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "recheck": {
+        "source": "https://deb.debian.org/debian-security/dists/trixie-security/main/",
+        "error": "curl: (22) The requested URL returned error: 403"
+      }
     },
     {
       "section": "extra-arg",
@@ -1140,8 +1192,8 @@
       "status": "blocked",
       "reason": "Open #6046 owns this exact bundle and all browser artefacts.",
       "ageException": null,
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "recheck": "HTTP 403 from the recorded authoritative host; browser entries remain exclusively blocked on #6046."
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "recheck": "Owned by open #6046; pin not changed here."
     },
     {
       "section": "ci-only",
@@ -1154,8 +1206,13 @@
       "status": "updated",
       "integrity": "Linux AMD64 SHA-256 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 matches the release asset digest.",
       "reason": "Newest eligible stable release; validate-scripts.yml verifies its archive before execution.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/zizmorcore/zizmor/releases?per_page=30",
+        "latestObserved": "v1.33.1",
+        "publishedAt": "2026-11-22T22:36:57Z"
+      }
     },
     {
       "section": "ci-only",
@@ -1168,8 +1225,13 @@
       "status": "updated",
       "integrity": "Linux AMD64 SHA-256 95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6 matches the release asset digest.",
       "reason": "Newest eligible stable release; full-history secret scan remains unchanged.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/trufflesecurity/trufflehog/releases?per_page=30",
+        "latestObserved": "v3.100.2",
+        "publishedAt": "2026-12-17T15:52:12Z"
+      }
     },
     {
       "section": "ci-only",
@@ -1182,8 +1244,13 @@
       "status": "updated",
       "integrity": "Immutable trivy-action SHA ed142fd0673e97e23eac54620cfb913e5ce36c25 forwards the exact version to setup-trivy SHA 3fb12ec12f41e471780db15c232d5dd185dcb514.",
       "reason": "The action definition was read in this run: its default is v0.70.0, independent of its own action version. Workflow now passes v0.77.0 and asserts the actual binary version; CI execution pending.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/aquasecurity/trivy/releases?per_page=30",
+        "latestObserved": "v0.77.0",
+        "publishedAt": "2026-12-01T10:54:41Z"
+      }
     },
     {
       "section": "ci-only",
@@ -1196,8 +1263,13 @@
       "status": "updated",
       "integrity": "cargo install --locked; no prebuilt checksum is declared.",
       "reason": "GitHub release metadata confirms the selected version. crates.io returns HTTP 403 in this run; the earlier crate/build assertions in PR #6034 were not repeated here.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/rustsec/rustsec/releases?per_page=30",
+        "latestObserved": "cargo-audit/v0.23.0",
+        "publishedAt": "2026-11-10T13:59:23Z"
+      }
     },
     {
       "section": "ci-only",
@@ -1210,8 +1282,13 @@
       "status": "current-release",
       "integrity": "cargo install --locked; no prebuilt checksum is declared.",
       "reason": "Newest eligible GitHub stable release; crates.io inaccessible.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/killercup/cargo-edit/releases?per_page=30",
+        "latestObserved": "v0.13.14",
+        "publishedAt": "2026-10-21T21:59:24Z"
+      }
     },
     {
       "section": "ci-only",
@@ -1224,8 +1301,14 @@
       "status": "unknown",
       "integrity": "Retain bridgecrew/checkov:3.3.29@sha256:3cc125b5337717b7303dbddd4e79374c120687b5ff6a24f9abdad56b562469f3 in CI and the local gate.",
       "reason": "PyPI latest 3.4.15 published 2026-12-13T09:47:04.303369Z, but corresponding OCI tag, index digest and image availability cannot be verified (registry HTTP 403). Keep coupled image pins; not claimed current.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://pypi.org/pypi/checkov/json",
+        "latestObserved": "3.4.15",
+        "publishedAt": "2026-12-13T09:47:04.303369Z",
+        "yanked": false
+      }
     },
     {
       "section": "ci-only",
@@ -1238,8 +1321,13 @@
       "status": "current-release",
       "integrity": "CodeQL action SHA 536ab0cf61cdc964bbc218ac93b5274e7c297b2c, defaults.json: bundleVersion=codeql-bundle-v2.27.7; cliVersion=2.27.7.",
       "reason": "Action default and CLI release metadata agree. CLI execution in the CI job is not observed here.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/github/codeql-action/releases?per_page=30",
+        "latestObserved": "codeql-bundle-v2.27.7",
+        "publishedAt": "2026-12-14T17:56:13Z"
+      }
     },
     {
       "section": "ci-only",
@@ -1252,8 +1340,13 @@
       "status": "updated",
       "integrity": "taiki-e/install-action immutable SHA 8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 installs cargo-llvm-cov@0.9.4.",
       "reason": "Newest eligible stable release; Cargo.toml at v0.9.4 declares rust-version 1.87, compatible with retained 1.99.1. Fresh CI execution pending.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
-      "ageException": null
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases?per_page=30",
+        "latestObserved": "v0.9.4",
+        "publishedAt": "2026-12-06T14:09:12Z"
+      }
     }
   ],
   "actions": [
@@ -1266,7 +1359,7 @@
       "publishedAt": "2026-07-20T15:10:05Z",
       "source": "https://api.github.com/repos/actions/checkout/commits/v7.0.1",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1278,7 +1371,7 @@
       "publishedAt": "2026-12-02T02:48:31Z",
       "source": "https://api.github.com/repos/actions/setup-node/commits/v7.2.0",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1290,7 +1383,7 @@
       "publishedAt": "2026-10-07T10:08:14Z",
       "source": "https://api.github.com/repos/actions/upload-artifact/commits/v7.0.2",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1302,7 +1395,7 @@
       "publishedAt": "2026-07-03T09:28:53Z",
       "source": "https://api.github.com/repos/denoland/setup-deno/commits/v2.0.5",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1314,7 +1407,7 @@
       "publishedAt": "2026-05-30T21:42:15Z",
       "source": "https://api.github.com/repos/gitleaks/gitleaks-action/commits/v3.0.0",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1326,7 +1419,7 @@
       "publishedAt": "2026-11-14T04:53:09Z",
       "source": "https://api.github.com/repos/actions/setup-java/commits/v6.3.0",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1338,7 +1431,7 @@
       "publishedAt": "2026-11-17T22:04:02Z",
       "source": "https://api.github.com/repos/actions/dependency-review-action/commits/v5.0.1",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1350,7 +1443,7 @@
       "publishedAt": "2022-07-15T18:16:27Z",
       "source": "https://api.github.com/repos/dtolnay/rust-toolchain/commits/v1",
       "reason": "Rolling v1 tag resolves to this immutable 2026-12-10 commit; the 2022 release timestamp is not its current commit age.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1362,7 +1455,7 @@
       "publishedAt": "2026-12-19T10:14:26Z",
       "source": "https://api.github.com/repos/taiki-e/install-action/commits/v2.91.5",
       "reason": "Newest eligible stable release; catalogue and rendered templates use the resolved SHA.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1374,7 +1467,7 @@
       "publishedAt": "2026-09-17T00:48:02Z",
       "source": "https://api.github.com/repos/codecov/codecov-action/commits/v7.1.1",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1386,7 +1479,7 @@
       "publishedAt": "2026-12-14T15:59:31Z",
       "source": "https://api.github.com/repos/peter-evans/create-pull-request/commits/v8.1.4",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1398,7 +1491,7 @@
       "publishedAt": null,
       "source": "https://api.github.com/repos/dependency-check/Dependency-Check_Action/commits/main",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1410,7 +1503,7 @@
       "publishedAt": null,
       "source": "https://api.github.com/repos/ludeeus/action-shellcheck/commits/master",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1422,7 +1515,7 @@
       "publishedAt": "2026-06-26T19:17:06Z",
       "source": "https://api.github.com/repos/actions/cache/commits/v6.1.0",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1434,7 +1527,7 @@
       "publishedAt": "2026-04-22T09:39:33Z",
       "source": "https://api.github.com/repos/aquasecurity/trivy-action/commits/v0.36.0",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1446,7 +1539,7 @@
       "publishedAt": "2026-08-06T19:59:04Z",
       "source": "https://api.github.com/repos/actions/attest-build-provenance/commits/v4.2.2",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     },
     {
@@ -1458,7 +1551,7 @@
       "publishedAt": "2026-12-14T18:03:27Z",
       "source": "https://api.github.com/repos/github/codeql-action/commits/v4.39.7",
       "reason": "Resolved in this run; existing supported reference retained.",
-      "recheckedAt": "2026-12-21T03:42:37.283469+00:00",
+      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "resolutionVerified": true
     }
   ],
@@ -1469,7 +1562,7 @@
     },
     {
       "name": "BASE_IMAGE",
-      "value": "docker.io/library/ruby:3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7"
+      "value": "docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0"
     },
     {
       "name": "FLOCI_IMAGE",
@@ -1679,7 +1772,7 @@
     "node": "FLEET_NODE_VERSION, retaining #6015/#6016 controls",
     "deno": "Exact version derived from the bin image tag; no floating v2.x in the two generated jobs",
     "npm": "Manifest version and noarch checksum",
-    "shellcheck": "Manifest version and AMD64 archive checksum; shared scanner recognised by publication gate",
+    "shellcheck": "Manifest version and AMD64 archive checksum; publication gate enforces the generated CLI version independently of its shell-file selection",
     "gitleaks": "Manifest version and AMD64 archive checksum; full-range and merged-result scans; prompt example matches template",
     "rust": "Manifest version as default; existing owner-controlled matrices are not overwritten"
   },
@@ -1691,5 +1784,57 @@
     "fullQuality": "PASSED (with skipped checks): parallel and serial unit passes, lint, type check, formatter, Semgrep, Gitleaks, workflow hygiene, completeness and documentation checks. Config integration skipped (no worker config); Checkov skipped (no pinned executable/image/runtime).",
     "manifestGate": "PASSED: 945 tests, 0 failures, 1 ignored",
     "gateRepairs": "370 focused tests passed after adapting the matrix to required-context expansion, preserving third-party allow-list coverage through Deno/codecov, retaining the Dependabot regression fixture and regenerating inventory."
+  },
+  "resumeVerification": {
+    "checkedAt": "2026-12-21T05:24:38.002627+00:00",
+    "main": "684ce0443fd4344344282814a1e1a7e96851926b",
+    "classification": "partially superseded",
+    "awsReference": {
+      "command": "sudo -n -u agent -- bash infra/cloudformation/test-aws-emulator.sh",
+      "result": "exit 0; 22 assertions passed; 10 resources property-checked",
+      "unsupported": "AWS::EC2::Instance MetadataOptions is not applied by the emulator; existing documented gap reproduced."
+    },
+    "shellcheck": {
+      "hostVersion": "0.11.0",
+      "selectedVersion": "0.12.0",
+      "releaseAssetDownload": "GitHub release-asset API redirect was forbidden; no version-check bypass used."
+    },
+    "ci": {
+      "run": 50734749852,
+      "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50734749852",
+      "revision": "b730a4feb9ad1d6df904a636c94290123b91a5c8",
+      "status": "Both native provider-variants jobs and default ARM64 job passed; default AMD64 job still running.",
+      "providerImages": {
+        "amd64": {
+          "configId": "sha256:d5826ac9da953b6434568b0e4e50406d5af35257c2c8ac4a68f58719555324f5",
+          "versions": {
+            "claude": "2.1.322 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.322 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
+          "scope": "Earlier checkpoint container definition, before the Ruby base refresh; config ID, not a registry manifest digest."
+        },
+        "arm64": {
+          "configId": "sha256:ffbaec62de741736434690205ba52228923bdf11d627fdb02fd986b549b30626",
+          "versions": {
+            "claude": "2.1.322 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.322 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
+          "scope": "Earlier checkpoint container definition, before the Ruby base refresh; config ID, not a registry manifest digest."
+        }
+      }
+    },
+    "releaseRecheck": {
+      "checkedAt": "2026-12-21T05:21:33.751528+00:00",
+      "components": 43,
+      "browserEntriesLeftWithOwner": 2,
+      "actionRefsVerified": 17,
+      "source": "Current authoritative source URLs and results are stored in each component/action recheck field."
+    }
   }
 }

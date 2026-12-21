@@ -76,7 +76,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | pip | 26.3.1 | 26.3.1 | 2026-12-10T06:47:33.919026Z | current-release |
 | jq | 1.8.2 | 1.8.2 | 2026-06-20T14:11:27Z | current-release |
 | playwright-core | 1.61.0-alpha-1778188671000 | 1.61.0-alpha-1778188671000 | unknown | blocked |
-| docker.io/library/ruby | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | unknown | unknown |
+| docker.io/library/ruby | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | 3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | present by 2026-12-20T01:55:50Z | updated |
 | docker.io/denoland/deno | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | unknown | unknown |
 | docker.io/floci/floci | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | unknown | unknown |
 | sudo | 1.9.16p2-3+deb13u5 | 1.9.16p2-3+deb13u5 | unknown | unknown |
@@ -111,12 +111,19 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   binary publication, signature and checksums are unknown. AWS Emulator's
   official LTS `versions.json` and package host also return HTTP 403; retain
   its version, package revision and both checksums.
-- Ruby 3.4-trixie and Deno bin-2.9.9: Docker Hub and OCI endpoints return
-  HTTP 403. Retain the complete digest references. Debian's security index
+- Ruby 3.4-trixie: the immutable Docker Official Images metadata snapshot
+  `03f0eced2dd8952d662ed464edbaf3be06614a28` records the selected OCI index
+  and separate AMD64/ARM64 manifest digests, both with Ruby 3.4.13. The snapshot
+  existed by 20 December, 01:55:50 UTC, proving more than 24 hours of age.
+  Exact registry publication time is unknown; no advisory exception is used.
+  The upstream local package list names a different image ID and is excluded.
+- Deno bin-2.9.9: Docker Hub and OCI endpoints return HTTP 403. Retain its
+  complete digest reference. Debian's security index
   returns HTTP 403, so sudo's exact `1.9.16p2-3+deb13u5` pin is retained.
-- The base's bash, coreutils, git, curl, ca-certificates, Ruby and Python package
-  versions, and the browser apt dependency inventory, remain unknown without a
-  built/pulled image. Host packages are not substituted for image evidence.
+- Ruby 3.4.13 is recorded in both platform metadata sections. The base's
+  bash, coreutils, git, curl, ca-certificates and Python package versions, and
+  the browser apt dependency inventory, remain unknown without a built/pulled
+  image. Host packages are not substituted for image evidence.
 
 ## CI and worker parity
 
@@ -131,7 +138,7 @@ CI execution claim.
 | Node | 24.24.0 | Local `.node-version`; generated patched fleet pin | Existing #6015/#6016 assertions and advisory floor preserved |
 | Deno | bin-2.9.9, digest unchanged | Local `.deno-version`; generated exact manifest version | Floating generated `v2.x` retired; positive and negative drift checks |
 | npm | 12.2.3, noarch SHA-256 | Local shared installer; generated manifest version and checksum | `ci_npm_parity_6017_test.ts`, real installer tests |
-| ShellCheck | 0.12.0, both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Generated scan tests used host 0.11.0; 0.12.0 download was forbidden; publication gate recognises the shared body |
+| ShellCheck | 0.12.0, both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Generated scan tests used host 0.11.0; 0.12.0 download was forbidden; publication gate recognises the shared body and enforces its version |
 | actionlint | 1.7.12 | Same local AMD64 archive | Existing CI/container parity checks |
 | PowerShell | 7.7.1 | Linux test jobs use the shared fragment | Existing pwsh drift tests; no silent runner-provided version or new OS matrix |
 | markdownlint-cli2 | 0.25.0 | Local exact npm install; generated manifest pin | Existing parity test and manifest-derived template |
@@ -152,8 +159,8 @@ The generated ShellCheck scan retains the named shell files and executable
 extensionless scripts, skips `.git`, Go files and `mvnw`, and propagates lint
 failure. Its complete script and severity have one owner in
 `worker/deno/lib/shellcheck_template.ts`; the publication gate recognises that
-body and retains changed-file checks. Edited scripts use the existing explicit
-delegation path. Gitleaks' prompt example and deterministic template parse to the
+body, enforces its declared CLI version, and retains changed-file checks.
+Edited scripts use the existing explicit delegation path. Gitleaks' prompt example and deterministic template parse to the
 same YAML; both read no licence or provider credential.
 
 ## Real compatibility observations

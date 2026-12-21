@@ -27,7 +27,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | --- | --- | --- | --- |
 | docker.io/denoland/deno:bin-2.9.9 | sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | container/Containerfile:19 (ARG DENO_IMAGE) | digest-pinned |
 | docker.io/floci/floci:2.3.0 | sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | container/Containerfile:21 (ARG FLOCI_IMAGE) | digest-pinned |
-| docker.io/library/ruby:3.4-trixie | sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | container/Containerfile:23 (ARG BASE_IMAGE) | digest-pinned |
+| docker.io/library/ruby:3.4-trixie | sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | container/Containerfile:23 (ARG BASE_IMAGE) | digest-pinned |
 
 ## Container tools (container/tools.json)
 

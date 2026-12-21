@@ -10,7 +10,7 @@
     {
       "name": "docker.io/library/ruby",
       "tag": "3.4-trixie",
-      "digest": "sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
+      "digest": "sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
       "arg": "BASE_IMAGE",
       "provides": [
         "bash",
