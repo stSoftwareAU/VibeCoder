@@ -5,6 +5,7 @@
 The fleet secret scan now reads unquoted shell assignment values and literal
 positional hosts passed to unlisted programs. Assignment and shell-argument
 findings identify their source without assuming the value was quoted.
+
 Closes #5975.
 
 ## Spec
@@ -25,28 +26,29 @@ Closes #5975.
   their existing treatment.
 - Shell quoting is decoded before checking the whole assignment or argument.
   Comparisons, module specifiers, metadata and echo-only rows retain their
-  exclusions. Known non-target option values, redirections and trailing
-  comments are excluded; a separate word after an unknown option is
-  positional, while its attached value is outside this positional rule.
+  exclusions. Known non-target option values, redirections and trailing comments
+  are excluded; a separate word after an unknown option is positional, while its
+  attached value is outside this positional rule.
 - Existing URL, host-only and per-command target verdicts retain their guards.
-  The new checks only add findings. Closed GitHub expressions are opaque to
-  the new shell reads; the existing quoted call-argument and URL checks still
-  apply. Unclosed expressions and exhausted command-read budgets fail closed.
+  The new checks only add findings. Closed GitHub expressions are opaque to the
+  new shell reads; the existing quoted call-argument and URL checks still apply.
+  Unclosed expressions and exhausted command-read budgets fail closed.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@684ce0443fd4 — since 2026-12-15T23:13:19Z (issue opened) — 3 overlapping, 0 cited by an owner, 0 delivered by this issue
-  Classification: **actionable**. Read the listed commits through the GitHub
-  API and their PRs: `b3dfda17582d` adds per-command target checks,
-  `2758a5a100c7` preserves visible run/script block contents, and
+- Intent revalidation: review — reviewed main@684ce0443fd4 — since
+  2026-12-15T23:13:19Z (issue opened) — 3 overlapping, 0 cited by an owner, 0
+  delivered by this issue Classification: **actionable**. Read the listed
+  commits through the GitHub API and their PRs: `b3dfda17582d` adds per-command
+  target checks, `2758a5a100c7` preserves visible run/script block contents, and
   `40477ea4e9c0` reads quoted literals. None delivers the missing unquoted
   assignment or positional-host policy. No root `INTENT.md` is tracked.
 - Graft tools were unavailable; inspection used targeted repository reads.
-- The archived worker log confirms the earlier pre-push unit command exited
-  1, but retains only the beginning of its output, without a failing test.
-  Its recovery turn timed out after 600 seconds without identifying one.
-  The current full quality gate's unit passes succeeded. The earlier failure
-  is not reproduced or attributed; this resume leaves production code intact.
+- The archived worker log confirms the earlier pre-push unit command exited 1,
+  but retains only the beginning of its output, without a failing test. Its
+  recovery turn timed out after 600 seconds without identifying one. The current
+  full quality gate's unit passes succeeded. The earlier failure is not
+  reproduced or attributed; this resume leaves production code intact.
 
 ## Evidence
 
@@ -62,31 +64,31 @@ flowchart LR
     H -- disallowed host --> F[Finding]
 ```
 
-- Rule owner: `hostOfLiteral` in
-  `worker/deno/lib/fleet_review_secret_scan.ts`. Both `hostLiteralsIn` and the
-  new `shellLiteralProblem` use it. `shellCommandsIn` collects assignment
-  values before discarding prefixes; `commandWords` reads a complete quoted
-  word; `targetsOf` retains the existing option-value exclusions.
-- Updated matching descriptions in `CODING-STANDARDS.md`, scanner comments
-  and `.claude/skills/review-fleet-prs/SKILL.md`. Checked the overlapping
-  network-target, assignment, comparison, module-specifier, block-owner and
-  echo rules. No prompt restates this scanner's literal-reading rule.
-  Applied the rule to this diff's descriptions, examples, fixtures and this
-  summary: no contradictory restatement found. No workflow/action file changes.
+- Rule owner: `hostOfLiteral` in `worker/deno/lib/fleet_review_secret_scan.ts`.
+  Both `hostLiteralsIn` and the new `shellLiteralProblem` use it.
+  `shellCommandsIn` collects assignment values before discarding prefixes;
+  `commandWords` reads a complete quoted word; `targetsOf` retains the existing
+  option-value exclusions.
+- Updated matching descriptions in `CODING-STANDARDS.md`, scanner comments and
+  `.claude/skills/review-fleet-prs/SKILL.md`. Checked the overlapping
+  network-target, assignment, comparison, module-specifier, block-owner and echo
+  rules. No prompt restates this scanner's literal-reading rule. Applied the
+  rule to this diff's descriptions, examples, fixtures and this summary: no
+  contradictory restatement found. No workflow/action file changes.
 - Provenance: #5975 — Fleet secret scan: a host written without quotes, or
   passed as a bare argument to an unlisted program, is not read.
 
 ## Test Plan
 
-- `worker/deno/tests/fleet_review_secret_scan_test.ts` exercises assignments
-  and quoted/unquoted positional arguments through `scanSecretExposure`,
-  including inline commands, run/script blocks, continuations, declaration
-  built-ins, escaped words, IPv4, IPv6 and punycode.
-  Replayed the final scanner test file in a detached checkout of unchanged
-  base production code `684ce0443fd4`: **173 passed, 46 failed**. All ten
-  unquoted-assignment cases and all 28 positional-argument cases returned no
-  finding. The other failures cover changed diagnostics, dotted arguments
-  and the additional shell-read guards. No test doubles changed.
+- `worker/deno/tests/fleet_review_secret_scan_test.ts` exercises assignments and
+  quoted/unquoted positional arguments through `scanSecretExposure`, including
+  inline commands, run/script blocks, continuations, declaration built-ins,
+  escaped words, IPv4, IPv6 and punycode. Replayed the final scanner test file
+  in a detached checkout of unchanged base production code `684ce0443fd4`: **173
+  passed, 46 failed**. All ten unquoted-assignment cases and all 28
+  positional-argument cases returned no finding. The other failures cover
+  changed diagnostics, dotted arguments and the additional shell-read guards. No
+  test doubles changed.
 - New controls:
   `worker/deno/tests/fleet_review_secret_scan_test.ts::"shell host look-alikes keep their exclusions (Issue #5975)"`,
   `worker/deno/tests/fleet_review_secret_scan_test.ts::"shell assignment parsing keeps the whole value and its origin (Issue #5975)"`,
@@ -96,28 +98,28 @@ flowchart LR
   `worker/deno/tests/fleet_review_secret_scan_test.ts::"unclosed GitHub expressions fail closed during shell literal reads (Issue #5975)"`.
   The silent look-alike control also passes against base production code.
 - Intentionally changed five silent dotted-argument fixtures to assert their
-  specific shell-argument finding. The issue asks whether these should
-  "fail closed as call arguments do"; this PR chooses yes. The two carried-call
-  boundary tests now use comparisons containing the same host-shaped name,
-  so a wrongly carried call still produces an unwanted finding. IPv6,
+  specific shell-argument finding. The issue asks whether these should "fail
+  closed as call arguments do"; this PR chooses yes. The two carried-call
+  boundary tests now use comparisons containing the same host-shaped name, so a
+  wrongly carried call still produces an unwanted finding. IPv6,
   escaped-assignment and assigned-host tests keep their behaviour assertions
   with the accurate `the value` diagnostic. No test was removed or skipped.
 - Final targeted run from `worker/deno`, using `deno task test:unit` on the
   scanner file and `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`:
-  **225 passed, 0 failed**. Formatting, lint and type checks passed in the
-  full gate. Existing per-command target, block-owner, comparison and
+  **225 passed, 0 failed**. Formatting, lint and type checks passed in the full
+  gate. Existing per-command target, block-owner, comparison and
   module-specifier regressions passed in the same scanner file.
-- `timeout 1800 ./quality.sh < /dev/null` passed on checkpoint
-  `834430974`, including both unit-test passes, type checking, lint, formatting,
+- `timeout 1800 ./quality.sh < /dev/null` passed on checkpoint `834430974`,
+  including both unit-test passes, type checking, lint, formatting,
   completeness, workflow hygiene, Mermaid, markdownlint, Semgrep and gitleaks.
   The parallel pass ran 39,971 tests with zero failures; both unit passes
-  together took 551 seconds. Configuration integration was skipped because
-  its Deno/config prerequisite was unavailable; Checkov was skipped because
-  neither the pinned binary nor its local container image was available.
-  These skips are not passes.
+  together took 551 seconds. Configuration integration was skipped because its
+  Deno/config prerequisite was unavailable; Checkov was skipped because neither
+  the pinned binary nor its local container image was available. These skips are
+  not passes.
 - `deno task pr-summary-check` passed with zero blocked and zero not-checked
-  gates. Criteria, independent-review and bug-label reproduction gates were
-  not applicable.
+  gates. Criteria, independent-review and bug-label reproduction gates were not
+  applicable.
 
 ### Corpus comparison
 
@@ -128,19 +130,19 @@ Fixture replay captured distinct real `scanSecretExposure` inputs; both sides
 normalised only the assignment message's removed word `quoted` before comparing
 findings.
 
-| Corpus | Inputs | Base findings | Head findings | Outcome |
-| --- | ---: | ---: | ---: | --- |
-| Tracked workflows/actions | 16 workflows, 0 action files | 4 | 19 | 15 added, none lost |
-| Scanner fixture diffs | 668 distinct diffs | 366 | 422 | 56 added, none lost |
+| Corpus                    |                       Inputs | Base findings | Head findings | Outcome             |
+| ------------------------- | ---------------------------: | ------------: | ------------: | ------------------- |
+| Tracked workflows/actions | 16 workflows, 0 action files |             4 |            19 | 15 added, none lost |
+| Scanner fixture diffs     |           668 distinct diffs |           366 |           422 | 56 added, none lost |
 
 - Workflows: **14 accepted ambiguity false positives**, including bare
   `mod.ts`/`serve.ts` and dotted script expressions; **one new unread-input
   block** on nested script text. The three existing unread `curl` targets and
   existing stored-secret read remain. This unlabelled corpus does not establish
   a false-negative count; none is claimed.
-- Fixtures: 48 newly detected literal-host cases, five accepted ambiguity
-  false positives, and three explicit unread-input blocks (one command budget,
-  two unclosed expressions). **Zero unexpected findings or missed fixture
+- Fixtures: 48 newly detected literal-host cases, five accepted ambiguity false
+  positives, and three explicit unread-input blocks (one command budget, two
+  unclosed expressions). **Zero unexpected findings or missed fixture
   expectations** on the completed implementation; no base finding was lost.
 - The 1,778 base archived PR summaries and the test file's raw TypeScript are
   outside the workflow/action path rule. They were not treated as executable
@@ -152,7 +154,7 @@ findings.
 
 Required CI and the worker's pre-PR review have not run in this executor phase.
 
-Not performed: live fleet PR review or pushing; no push was assigned.
-Gate skips: configuration integration and Checkov. Remaining risk: deliberate
+Not performed: live fleet PR review or pushing; no push was assigned. Gate
+skips: configuration integration and Checkov. Remaining risk: deliberate
 ambiguity holds, bounded lexical inspection rather than full shell/interpreter
 evaluation, and the earlier pre-push failure's unrecoverable test identity.
