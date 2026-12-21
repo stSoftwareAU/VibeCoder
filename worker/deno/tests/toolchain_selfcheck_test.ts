@@ -314,7 +314,7 @@ const REAL_IMAGE_OUTPUT: Record<
   },
   // `cspell --version` prints the bare version (Issue #3689).
   cspell: { command: "10.7.0\n" },
-  // Captured from the image's own binary (Issue #2097): `graft --version`
+  // The CLI reports the bare version (also observed in the 0.31.0 smoke):
   // prints the bare version, so the manifest entry needs no versionArgs.
   graft: { command: "0.31.0\n" },
   rust: { command: "cargo 1.99.1 (5f94df478 2026-08-27)\n" },

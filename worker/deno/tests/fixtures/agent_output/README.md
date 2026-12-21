@@ -93,14 +93,18 @@ accepts **both** envelope generations, which is why one fixture is the legacy
 These older derived cases retain coverage for errors and the legacy envelope;
 the 0.179.0 success recording above adds current CLI compatibility evidence.
 
-## Recorded — Gemini CLI 0.74.1
+## Recorded — rejected Gemini CLI 0.74.1 candidate
 
 `gemini-0.74.1-recorded.jsonl` is unedited stdout from the integrity-verified
 noarch npm bundle, run on Node 24.24.0 / Linux ARM64 with a private HOME and
 synthetic API key. `GOOGLE_GEMINI_BASE_URL` pointed to a loopback server, which
 answered one `streamGenerateContent` request with `gemini fixture success`
 and usage of 12 input / 3 output tokens. The CLI exited 0. This checks the
-stream protocol and parser without a live model or container build.
+stream protocol and parser without a live model or container build. The reduced
+arguments used for this recording omit the worker's empty MCP allow-list. The
+actual worker invocation is incompatible, and the candidate skips worker-owned
+system settings; the shipping pin remains 0.68.0. This recording is parser
+evidence, not provider containment or upgrade qualification.
 
 ## Derived — Gemini CLI 0.68.0 (`--output-format stream-json`)
 

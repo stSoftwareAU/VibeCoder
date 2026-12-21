@@ -48,7 +48,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | --- | --- | --- | --- | --- |
 | claude | 2.1.322 | 2.1.322 | 2026-11-10T01:58:41.811Z | unknown |
 | codex | 0.167.2 | 0.179.0 | 2026-12-17T22:51:58Z | updated |
-| gemini | 0.68.0 | 0.74.1 | 2026-12-17T20:56:09.845Z | updated |
+| gemini | 0.68.0 | 0.68.0 | 2026-11-10T21:22:49.277Z | held |
 | deepseek | 2.1.322 | 2.1.322 | 2026-11-10T01:58:41.811Z | unknown |
 | shellcheck | 0.11.0 | 0.12.0 | 2026-12-03T04:47:02Z | updated |
 | actionlint | 1.7.12 | 1.7.12 | 2026-03-30T17:49:21Z | current-release |
@@ -95,6 +95,8 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 - Claude/DeepSeek: npm advertises 2.1.353 (18 December, 17:37 UTC), but the
   official native manifest and binaries return HTTP 403. Their independent
   2.1.322 pins are retained; an npm tarball is not proof of the native assets.
+- Gemini: retain 0.68.0 because the newest candidate fails the worker protocol
+  and skips its per-run containment settings; see the real observations below.
 - Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
   warnings or overwrite other repositories' toolchain policies.
 - Semgrep: 1.190.0 wheels are published, non-yanked and old enough. OCI metadata
@@ -169,11 +171,14 @@ same YAML; both read no licence or provider credential.
   completed successfully using the worker's argument builder, including hooks. The recorded stream covers tool output versus final
   answer and aggregated token usage. `codex-code-mode-host --help` exits 0;
   the complete standalone gRPC protocol is not verified.
-- Gemini 0.74.1: the verified noarch tarball includes its complete chunked
-  bundle, declares Node >=20 and no regular dependencies. On Node 24.24.0,
-  the CLI completed a loopback `streamGenerateContent` exchange with a synthetic
-  key and the worker's actual argument builder (including its MCP allow-list). Its raw `stream-json` output is replayed through the production adapter.
-  This is not live subscription or model-service evidence.
+- Gemini 0.74.1: the candidate tarball passes npm integrity and a reduced-argv
+  loopback protocol exchange. The actual worker argv fails before the first
+  request: `Invalid policy rule: mcpName is required if specified (cannot be
+  empty)`. Omitting the flag is unsafe: 0.74.1 skips the worker-owned system
+  settings directory because it is not root-owned, and the control probe then
+  started an unselected user MCP server. The baseline 0.68.0 pin and containment
+  code are retained. The candidate recording tests parsing only; it does not
+  qualify the upgrade. No workaround that widens MCP or tool permissions ships.
 - Credential containment and provider selection retain their existing
   regression suites; no live credential or authentication service is used for
   those tests.

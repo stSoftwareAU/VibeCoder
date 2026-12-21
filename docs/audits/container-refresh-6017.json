@@ -90,19 +90,19 @@
       "section": "providers",
       "component": "gemini",
       "before": "0.68.0",
-      "after": "0.74.1",
+      "after": "0.68.0",
       "latestObserved": "0.74.1",
-      "publishedAt": "2026-12-17T20:56:09.845Z",
+      "publishedAt": "2026-11-10T21:22:49.277Z",
       "source": "https://registry.npmjs.org/@google%2Fgemini-cli/0.74.1",
-      "status": "updated",
-      "reason": "Newest eligible stable release; engines.node accepts Node 24.24.0.",
+      "status": "held",
+      "reason": "Verified 0.74.1 rejects the worker empty MCP allow-list before any provider request (Invalid policy rule: mcpName is required if specified). It also skips worker-owned per-run system settings because their parent is not root-owned. A loopback control with that flag omitted started an unselected user MCP server. Retain the baseline version and containment implementation; no security bypass to complete an upgrade.",
       "withdrawal": "Selected version has no npm deprecation marker.",
-      "integrity": "Re-downloaded the selected tarball; SHA-512 matches npm dist.integrity and SHA-256 matches the manifest. Downloaded npm tarball SHA-512 matched registry integrity; SHA-256 recorded below.",
+      "integrity": "Candidate 0.74.1 tarball SHA-512 matches npm integrity and SHA-256 is 12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412. Retained 0.68.0 manifest checksum is unchanged.",
       "beforeSha256": {
         "noarch": "325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006"
       },
       "afterSha256": {
-        "noarch": "12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412"
+        "noarch": "325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006"
       },
       "hostSha256": null,
       "codeModeHost": null,
@@ -114,7 +114,7 @@
         "latestObserved": "0.74.1",
         "publishedAt": "2026-12-17T20:56:09.845Z"
       },
-      "smoke": "Verified noarch package on Node 24.24.0 / ARM64: --version and real streamGenerateContent loopback exchange exit 0. Worker buildGeminiArgs including empty MCP allow-list works. Fixture API key/private HOME; no live model used. Raw stream replayed through production decoder."
+      "smoke": "Candidate 0.74.1 parser recording and loopback exchange succeed with reduced arguments. Actual worker argv fails before provider request. Removing the empty flag is not a safe fix: the root-ownership check skips per-run settings and an unselected server starts. Candidate is not qualified for production."
     },
     {
       "section": "providers",
