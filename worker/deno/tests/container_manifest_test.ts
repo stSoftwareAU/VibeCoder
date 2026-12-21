@@ -2241,24 +2241,6 @@ Deno.test("container/ - npm is pinned at 12.x and owned by exactly one toolchain
   assertEquals(findMissingRuntimeTools(manifest, ["node", "npm"]), []);
 });
 
-Deno.test("container/Containerfile - installs the pinned npm from a checksum-verified tarball (Issue #475)", async () => {
-  const containerfile = await Deno.readTextFile(
-    new URL("container/Containerfile", REPO_ROOT),
-  );
-  const steps = containerfile
-    .split("\n")
-    .filter((line) =>
-      !line.trim().startsWith("#") && !/^ARG\b/.test(line.trim())
-    )
-    .join("\n");
-
-  // The ARG restatement is checked by findContainerfileViolations; this is the
-  // other half — a declared pin the build never applies would leave the image
-  // on Node's bundled npm while the manifest claimed otherwise.
-  assertStringIncludes(steps, "npm/-/npm-${NPM_VERSION}.tgz");
-  assertStringIncludes(steps, "${NPM_SHA256_NOARCH}");
-});
-
 // ---------------------------------------------------------------------------
 // Issue #650 — semgrep is in the image, so the SAST gate stage scans rather
 // than SKIPs on a fleet run

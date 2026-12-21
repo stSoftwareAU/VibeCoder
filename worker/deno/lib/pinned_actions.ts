@@ -114,8 +114,8 @@ export const PINNED_ACTIONS: Readonly<Record<string, ActionPin>> = {
   // The ref no longer names the tool once pinned, so consumers must pass
   // an explicit `tool:` input (see the Rust quality template).
   "taiki-e/install-action": {
-    sha: "501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c",
-    version: "v2.91.3",
+    sha: "8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112",
+    version: "v2.91.5",
   },
   "codecov/codecov-action": {
     sha: "303a32d7a59b442fa8d48b6a1cc6825c09c847a5",

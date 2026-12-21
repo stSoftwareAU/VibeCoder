@@ -16,6 +16,7 @@ import {
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
 import { FLEET_NODE_VERSION } from "./node_runtime_policy.ts";
 import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
+import containerTools from "../../../container/tools.json" with { type: "json" };
 
 // ---------------------------------------------------------------------------
 // Shared hardening fragments (Issue #1639)
@@ -104,7 +105,13 @@ const CHECKOUT_NO_CREDENTIALS = `        with:
  * outside the 24h supply-chain quarantine. Bump this in lock-step with
  * `container/tools.json` and `.github/workflows/markdown-lint.yml`.
  */
-const MARKDOWNLINT_CLI2_VERSION = "0.25.0";
+const MARKDOWNLINT_CLI2_VERSION = containerTools.toolchains.find((t) =>
+  t.id === "markdownlint-cli2"
+)!.version;
+const NPM_PIN = containerTools.toolchains.find((t) => t.id === "npm")!;
+const CONTAINER_RUST_VERSION = containerTools.toolchains.find((t) =>
+  t.id === "rust"
+)!.version;
 
 /**
  * Exact `cargo-audit` version installed by the cargo-audit template.
@@ -116,7 +123,7 @@ const MARKDOWNLINT_CLI2_VERSION = "0.25.0";
  * Bump in lock-step with `.github/workflows/cargo-audit.yml`, which tests keep
  * equal to this constant, so bumps stay deliberate.
  */
-const CARGO_AUDIT_VERSION = "0.22.2";
+const CARGO_AUDIT_VERSION = "0.23.0";
 
 /**
  * setup-node pinned to the fleet's patched Node, then the effective runtime
@@ -126,7 +133,19 @@ const SETUP_NODE_STEPS = `      - uses: ${pinnedAction("actions/setup-node")}
         with:
           node-version: "${FLEET_NODE_VERSION}"
       - name: Assert Node runtime
-        run: test "$(node --version)" = "v${FLEET_NODE_VERSION}"`;
+        run: test "$(node --version)" = "v${FLEET_NODE_VERSION}"
+      - name: Install the fleet npm
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          archive="$workdir/npm.tgz"
+          curl -fsSL --retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20 \\
+            -o "$archive" "https://registry.npmjs.org/npm/-/npm-${NPM_PIN.version}.tgz"
+          echo "${NPM_PIN.sha256.noarch}  $archive" | sha256sum -c -
+          npm install -g --ignore-scripts "$archive"
+          hash -r
+          test "$(npm --version)" = "${NPM_PIN.version}"`;
 
 /**
  * Exact `cargo-edit` version installed by the cargo-upgrade template.
@@ -685,7 +704,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
       # not already have, at every severity: a new advisory, crate version,
@@ -895,7 +914,7 @@ ${
 ${CHECKOUT_NO_CREDENTIALS}
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and crate. A repeated run updates
@@ -1054,7 +1073,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-edit --version ${CARGO_EDIT_VERSION}
       - run: cargo upgrade
       - run: cargo update
@@ -1109,7 +1128,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings

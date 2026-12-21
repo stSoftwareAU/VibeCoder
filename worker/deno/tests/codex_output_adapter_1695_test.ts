@@ -32,6 +32,19 @@ const LEGACY = fixture("codex-0.147.0-legacy-envelope.jsonl");
 /** Fixed clock so a `resets_in_seconds` window is asserted exactly. */
 const NOW_MS = Date.UTC(2026, 8, 9, 4, 0, 0);
 
+Deno.test("codex adapter - real 0.179.0 JSON stream preserves the completed result and usage", () => {
+  const decoded = CODEX_OUTPUT_ADAPTER.decode(
+    fixture("codex-0.179.0-recorded.jsonl"),
+  );
+  assertEquals(decoded.status, "completed");
+  assertEquals(decoded.textSource, "final");
+  assertEquals(decoded.text, "fixture success");
+  assertEquals(decoded.sessionId, "01a29653-0200-7ff1-bc70-a81e81d48b5d");
+  assertEquals(decoded.usage?.inputTokens, 8);
+  assertEquals(decoded.usage?.cacheReadTokens, 4);
+  assertEquals(decoded.usage?.outputTokens, 3);
+});
+
 Deno.test("codex adapter - a completed turn yields the final agent message, session, usage and progress", () => {
   const decoded = CODEX_OUTPUT_ADAPTER.decode(SUCCESS);
 

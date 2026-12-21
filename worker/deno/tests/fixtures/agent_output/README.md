@@ -8,9 +8,26 @@ machine, **derived** means it was written to the CLI's documented event shape
 because that CLI could not be run here. Nothing is presented as a recording that
 is not one.
 
-No fixture carries a credential: the recordings were made with no provider
-credential present, which is exactly why several of them are authentication
-failures.
+No fixture carries a credential. Authentication-failure recordings used no
+provider credential; the Codex success recording below used only a synthetic
+key against a loopback server.
+
+## Recorded — Codex CLI 0.179.0
+
+`codex-0.179.0-recorded.jsonl` is unedited stdout from the real ARM64 CLI,
+run on a Linux ARM64 host with an empty private HOME/CODEX_HOME and a fixture-only
+Responses API server on `127.0.0.1`. No provider service was contacted. The
+published `@openai/codex@0.179.0-linux-arm64` tarball's SHA-512 matched npm's
+integrity field; its SHA-256 is
+`8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233`.
+
+The server sent `response.created`, an assistant message with `fixture success`,
+and `response.completed` with 12 input tokens (4 cached), 3 output tokens and
+15 total tokens. The CLI exited 0 after one `/v1/responses` request. The
+recording includes its fallback-model metadata warning; the adapter must still
+return the final message, session and usage. The same distribution's
+`codex-code-mode-host --help` exited 0. This checks the CLI protocol and host
+executable, not a live model's tool execution or either container architecture.
 
 ## Recorded — Claude Code 2.1.261 (the `container/tools.json` pin)
 
@@ -63,9 +80,8 @@ accepts **both** envelope generations, which is why one fixture is the legacy
 | `codex-0.147.0-malformed.jsonl`         | A non-JSON log line and a truncated final line: the agent message is still recovered and the malformed lines are counted, never thrown on.                  |
 | `codex-0.147.0-legacy-envelope.jsonl`   | The `{"id":…,"msg":{…}}` protocol shape with `agent_message`, `token_count` and `task_complete`.                                                            |
 
-When a Codex CLI becomes runnable here, replace the derived files with
-recordings and move their rows into a "Recorded" table above — the tests read
-the files, so nothing else changes.
+These older derived cases retain coverage for errors and the legacy envelope;
+the 0.179.0 success recording above adds current CLI compatibility evidence.
 
 ## Derived — Gemini CLI 0.68.0 (`--output-format stream-json`)
 
