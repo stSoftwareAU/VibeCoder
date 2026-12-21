@@ -215,13 +215,8 @@ function provisionSubscriptionLogin(providerId: string, text: string): string {
       "Refusing to launch: unsupported subscription login provider (Issue #5973).",
     );
   }
-  // Preserve recognised seeds byte for byte, including the CLI's formatting.
-  const sameFields =
-    Object.keys(projected).length === Object.keys(record).length &&
-    (providerId !== "codex" ||
-      Object.keys(projected.tokens as object).length ===
-        Object.keys(record.tokens as object).length);
-  return sameFields ? text : JSON.stringify(projected);
+  // Serialise the projection so duplicate JSON keys cannot retain another token.
+  return JSON.stringify(projected);
 }
 
 /**

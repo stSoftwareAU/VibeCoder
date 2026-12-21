@@ -1156,7 +1156,7 @@ Deno.test("Issue #5973: a spent claim does not override a label the host measure
   }
 });
 
-Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach their staged mounts byte for byte, and a KEY=value second credential beside them does not", async () => {
+Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach their staged mounts with their login fields preserved, and a KEY=value second credential beside them does not", async () => {
   const { home, credentialDir } = await makeHome();
   const codexSecond = "synthetic-5973-codex-seed-second";
   const geminiSecond = "synthetic-5973-gemini-seed-second";
@@ -1217,12 +1217,12 @@ Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach thei
     const codexSource = mountFor("codex");
     const geminiSource = mountFor("gemini");
     assertEquals(
-      await Deno.readFile(`${codexSource}/auth.json`),
-      new TextEncoder().encode(codexSeed),
+      JSON.parse(await Deno.readTextFile(`${codexSource}/auth.json`)),
+      JSON.parse(codexSeed),
     );
     assertEquals(
-      await Deno.readFile(`${geminiSource}/oauth_creds.json`),
-      new TextEncoder().encode(geminiSeed),
+      JSON.parse(await Deno.readTextFile(`${geminiSource}/oauth_creds.json`)),
+      JSON.parse(geminiSeed),
     );
     assertEquals(
       await Deno.readTextFile(`${geminiSource}/provider.env`),
@@ -1270,7 +1270,10 @@ Deno.test("Issue #5973: provisioning excludes arbitrary JSON and bare credential
       selectToken: pick("provider"),
     });
     assertEquals(await names(sources.codex!), ["auth.json"]);
-    assertEquals(await Deno.readTextFile(`${sources.codex}/auth.json`), seed);
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${sources.codex}/auth.json`)),
+      JSON.parse(seed),
+    );
     assertEquals(
       await Deno.readTextFile(`${credentialDir}/codex/alternate-account`),
       "synthetic-5973-backup-bare",
@@ -1574,6 +1577,29 @@ Deno.test("Issue #5973: Gemini subscription seeds reject invalid fields and acce
         valid,
       );
     }
+  } finally {
+    await Deno.remove(home, { recursive: true });
+  }
+});
+
+Deno.test("Issue #5973: duplicate login JSON fields cannot carry a second credential into the stage", async () => {
+  const { home, credentialDir } = await makeHome();
+  try {
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/auth.json`,
+      '{"tokens":{"access_token":"synthetic-other-access","refresh_token":"synthetic-other-refresh"},"tokens":{"access_token":"synthetic-selected-access","refresh_token":"synthetic-selected-refresh"}}',
+    );
+    const staged = await stageSelectedProviderCredentials({
+      credentialDir,
+      stageRoot: `${home}/stage`,
+      containerName: "duplicate-login",
+      providers: [resolveAgentProvider("codex")],
+      selectToken: pick("provider"),
+    });
+    assertEquals(
+      await Deno.readTextFile(`${staged.codex}/auth.json`),
+      '{"tokens":{"access_token":"synthetic-selected-access","refresh_token":"synthetic-selected-refresh"}}',
+    );
   } finally {
     await Deno.remove(home, { recursive: true });
   }

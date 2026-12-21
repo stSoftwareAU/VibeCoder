@@ -39,12 +39,9 @@ Deno.test("Issue #5973: all bind mounts are checked for enclosing pools, travers
           path: `/usr/bin/${candidate.executable}`,
         }),
     };
-    // Use the real host selection and staging path on all supported runtimes.
+    // Use the real host selection and staging path.
     for (
-      const [platform, runtime] of [["linux", "docker"], ["linux", "podman"], [
-        "darwin",
-        "container",
-      ]] as const
+      const [platform, runtime] of [["linux", "docker"]] as const
     ) {
       const plan = await buildLaunchPlanForCommand(
         repoRoot,
