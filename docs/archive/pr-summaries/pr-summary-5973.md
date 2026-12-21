@@ -12,7 +12,7 @@ Replaced permissive provider-directory copying with explicit token and subscript
 ### Essential Design Decisions
 
 - `stageSelectedProviderCredentials` owns provisioning: recognised selected-file entries; without an API credential, supported Codex/Gemini subscription fields; host-written pool metadata. JSON is serialised after projection so duplicate keys cannot retain a second account.
-- `buildContainerLaunchPlan` refuses missing/original-pool provider sources. `buildLaunchPlanForCommand` canonicalises bind sources through `assertProviderMountIsolation`, including read-only and enclosing mounts.
+- `buildContainerLaunchPlan` refuses missing provider sources. Original-pool and symlink checks belong to the canonical production boundary. `buildLaunchPlanForCommand` canonicalises bind sources through `assertProviderMountIsolation`, including read-only and enclosing mounts.
 - A container-wide provider pin would prevent Quorum's concurrent, explicitly selected providers (`quorum_orchestrator.ts`, `claude_runner.ts`). This increment keeps that supported orchestration and records the missing per-invocation boundary below.
 
 ### Undiscoverable Facts
@@ -25,7 +25,7 @@ Replaced permissive provider-directory copying with explicit token and subscript
 
 - Security regression: `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: provisioning excludes arbitrary JSON and bare credentials beside selected subscription login material` failed on `origin/main` (`684ce044`) in a disposable checkout: `alternate-account` and `auth.json.bak` were staged. The same identifier passes at the head.
 - The original arbitrary-file backup trigger is closed with no trivial filename/content bypass through the changed copy path: it no longer copies arbitrary files, projects recognised login fields and serialises them to remove duplicate-key content. The broader exposure to other enabled providers and shared agent state remains open.
-- `worker/deno/tests/provider_launch_mounts_5973_test.ts` checks read-only/writable enclosing mounts, traversal after a missing component, symlink aliases, invalid staged sources and production-boundary refusal/cleanup, with an allowed plan control.
+- `worker/deno/tests/provider_launch_mounts_5973_test.ts` checks read-only/writable enclosing mounts, traversal after a missing component, symlink aliases, invalid staged sources, with an allowed plan control. Production-boundary refusal/cleanup and concurrent-stage retention are covered by `worker/deno/tests/provider_credential_stage_5973_test.ts::Issue #5973: the production launch boundary rejects enclosing logs and aliased credentials without removing concurrent staging`.
 - `worker/deno/tests/provider_credential_stage_5973_test.ts` initialises a real Codex home from the projected synthetic seed and checks ChatGPT mode; the Gemini adapter accepts the projected refreshable login.
 - #5973: Keep unselected provider credentials outside the agent container during launch and recovery (R9). #5972: Unattended holiday completion regression: prove approved batches finish safely without human babysitting (closed); its existing harness now checks JSON and bare-key backups during relaunch and concurrent cleanup.
 - Backend/CLI change; no visual surface changed.
@@ -49,12 +49,16 @@ flowchart LR
 - Added provisioning regressions in `worker/deno/tests/provider_credential_stage_5973_test.ts`: JSON/bare backups, alternate-account fields, duplicate JSON keys, API-plus-subscription exclusion, ambiguous credentials, invalid subscription fields and login initialisation. The cited backup test was observed red on base and green at head; the duplicate-key case was also observed failing before serialisation and passing afterwards.
 - Edited existing staging expectations: arbitrary notes no longer belong in the stage, regardless of size. Original host files remain present. Login assertions preserve parsed credential fields rather than byte formatting; byte preservation could retain duplicate JSON keys. Existing token selection, subscription, pool metadata, rotation, bounded-input and cleanup checks remain.
 - Updated launch fixtures and mount assertions to supply staged paths in `worker/deno/tests/container_launch_test.ts`, `worker/deno/tests/container_image_provider_set_test.ts`, `worker/deno/tests/container_extension_launch_test.ts`, `worker/deno/tests/container_containment_test.ts`, `worker/deno/tests/containment_docs_test.ts`, `worker/deno/tests/credential_isolation_5849_test.ts`, `worker/deno/tests/multi_provider_credentials_test.ts` and `worker/deno/tests/recovery_authority_4417_test.ts`. Read-only mode, enabled/disabled provider coverage, runtime controls and recovery-authority assertions remain.
-- Targeted `deno task test:unit` run: **182 passed, 0 failed**. `deno task test` on `worker/deno/tests/multi_provider_credentials_test.ts` and `worker/deno/tests/container_containment_test.ts`: **32 passed, 0 failed, 1 ignored** (live container test not enabled).
-- Targeted formatting, lint and type checks passed. Full `./quality.sh` has not run yet.
+- Targeted `deno task test:unit` run: **183 passed, 0 failed**. `deno task test` on `worker/deno/tests/multi_provider_credentials_test.ts` and `worker/deno/tests/container_containment_test.ts`: **32 passed, 0 failed, 1 ignored** (live container test not enabled).
+- Targeted formatting, lint and type checks passed. The new filesystem-only mount test avoids production setup subprocesses; production-boundary checks live with the existing launch/staging fixtures. The full `./quality.sh` run was interrupted on budget wind-down (exit 143), before its final Deno results. Completeness, source-target, Mermaid, Markdownlint, Semgrep, gitleaks and release-tag checks passed; config integration and Checkov were skipped. No complete full-gate pass is claimed.
 - An earlier attempt to target `test:integration` selected the whole integration set and reached its 600-second timeout. It is not reported as passed; the intended touched integration files were then run directly as above.
 
 ## Merge verification
 
-CI and the full local quality gate have not yet been verified.
+CI and completion of the full local quality gate remain unverified. The final-head rerun was skipped for budget. Resume with `timeout 1200 ./quality.sh < /dev/null` before PR creation, then implement the per-agent provider/account and state boundary identified above.
 
-Skipped/not checked: per-agent provider/account and state isolation remains unfinished; no live-runtime enforcement verification or CI result is claimed.
+<!-- vibe-quality-gate-skipped required="1080s" remaining="252s" -->
+
+**Full quality gate skipped — not enough run budget.** The full gate is skipped: it needs 1080s (gate assumed 15m plus 180s to fix, commit and push) and only 252s of run budget remain. The targeted checks (formatter, linter, type check and the tests covering the change) were run instead; the worker runs the full gate again before the PR is raised.
+
+Skipped/not checked: per-agent provider/account and state isolation remains unfinished; full-gate completion, config integration, Checkov, live-runtime enforcement and CI are unverified.

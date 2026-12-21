@@ -22,8 +22,18 @@ Deno.test("Issue #5973: all bind mounts are checked for enclosing pools, travers
       `${selectedSource}/provider.env`,
       "CLAUDE_CODE_OAUTH_TOKEN=synthetic-selected\n",
     );
+    const fixture = launchInputs(credentialDir);
     const plan = buildContainerLaunchPlan({
-      ...launchInputs(credentialDir),
+      ...fixture,
+      hostPaths: {
+        ...fixture.hostPaths,
+        homeDir: home,
+        baseDir: `${home}/checkout`,
+        workDir: `${home}/work`,
+        logDir: `${home}/logs`,
+        configFile: `${home}/checkout/config.json`,
+        configStageDir: `${home}/config`,
+      },
       agentProviders: [resolveAgentProvider("claude")],
       providerCredentialSources: { claude: selectedSource },
     });
