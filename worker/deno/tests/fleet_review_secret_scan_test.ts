@@ -3291,6 +3291,70 @@ Deno.test("shell assignment parsing keeps the whole value and its origin (Issue 
   ) expectSilent(diffOf(WF, [`      - run: ${run}`]));
 });
 
+for (
+  const [shape, run] of [
+    ["assignment", 'VALUE="peer.example; suffix" ./send-report'],
+    ["positional argument", './send-report "safe; tool peer.example"'],
+    ["comparison", 'test -n "safe; tool peer.example"'],
+  ]
+) {
+  Deno.test(`quoted shell delimiters stay inside the ${shape} (Issue #5975)`, () => {
+    expectSilent(diffOf(WF, [`      - run: ${run}`]));
+    expectSilent(diffOf(WF, ["      - run: |", `          ${run}`]));
+    expectSilent(diffOf(WF, ["      - script: |", `          ${run}`]));
+  });
+}
+
+Deno.test("literal shell delimiters respect quoting and escapes (Issue #5975)", () => {
+  for (const delimiter of [";", "&", "|", "(", "`"]) {
+    for (
+      const run of [
+        `VALUE='peer.example${delimiter} suffix' ./send-report`,
+        `./send-report 'safe${delimiter} tool peer.example'`,
+        `test -n 'safe${delimiter} tool peer.example'`,
+        `VALUE=peer.example\\${delimiter}suffix ./send-report`,
+        `./send-report safe\\${delimiter}tool peer.example/suffix`,
+        `test -n safe\\${delimiter} tool peer.example`,
+      ]
+    ) expectSilent(diffOf(WF, [`      - run: ${run}`]));
+  }
+  for (const delimiter of [";", "&&", "||", "|"]) {
+    expectFinding(
+      diffOf(WF, [
+        `      - run: test -n "safe; tool peer.example" ${delimiter} ./send-report peer.example`,
+      ]),
+      WF,
+      2,
+      "the shell argument `peer.example` reads as a host",
+    );
+    expectFinding(
+      diffOf(WF, [
+        `      - run: ./send-report "safe; tool peer.example" ${delimiter} VALUE=peer.example ./send-report`,
+      ]),
+      WF,
+      2,
+      "the value `peer.example` assigned to a variable reads as a host",
+    );
+  }
+  for (
+    const run of [
+      './send-report "$(tool peer.example)"',
+      './send-report "safe $(tool peer.example) suffix"',
+      "./send-report `tool peer.example`",
+      "(./send-report peer.example)",
+      './send-report "safe; tool peer.example" peer.example',
+      'VALUE="peer.example; suffix" ./send-report peer.example',
+    ]
+  ) {
+    expectFinding(
+      diffOf(WF, [`      - run: ${run}`]),
+      WF,
+      2,
+      "the shell argument `peer.example` reads as a host",
+    );
+  }
+});
+
 Deno.test("shell positional reads fail closed at their shared budget (Issue #5975)", () => {
   expectSilent(diffOf(WF, ["      - run: ./send-report $(tool notes.txt)"]));
   expectFinding(

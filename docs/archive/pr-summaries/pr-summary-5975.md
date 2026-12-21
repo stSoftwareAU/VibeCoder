@@ -5,6 +5,8 @@
 The fleet secret scan now reads unquoted shell assignment values and literal
 positional hosts passed to unlisted programs. Assignment and shell-argument
 findings identify their source without assuming the value was quoted.
+The literal reader preserves quoted and escaped delimiters, so text inside a
+whole value is not mistaken for a separate command or a truncated host.
 
 Closes #5975.
 
@@ -25,6 +27,10 @@ Closes #5975.
   such as `1.2.3`, recognised extensions, package hosts and loopback retain
   their existing treatment.
 - Shell quoting is decoded before checking the whole assignment or argument.
+  Quoted and escaped delimiters stay inside that value; actual separators and
+  command substitutions still expose separate commands. This boundary handling
+  applies to the new literal reader; existing network and secret-command
+  callers retain their segment walk.
   Comparisons, module specifiers, metadata and echo-only rows retain their
   exclusions. Known non-target option values, redirections and trailing comments
   are excluded; a separate word after an unknown option is positional, while its
@@ -46,9 +52,10 @@ Closes #5975.
 - Graft tools were unavailable; inspection used targeted repository reads.
 - The archived worker log confirms the earlier pre-push unit command exited 1,
   but retains only the beginning of its output, without a failing test. Its
-  recovery turn timed out after 600 seconds without identifying one. The current
-  full quality gate's unit passes succeeded. The earlier failure is not
-  reproduced or attributed; this resume leaves production code intact.
+  recovery turn timed out after 600 seconds without identifying one. The
+  checkpoint's full quality gate unit passes succeeded. The earlier failure is not
+  reproduced or attributed. The verifier's later quoted-delimiter regression
+  was reproduced and fixed in the scanner and its tests.
 
 ## Evidence
 
@@ -67,6 +74,9 @@ flowchart LR
 - Rule owner: `hostOfLiteral` in `worker/deno/lib/fleet_review_secret_scan.ts`.
   Both `hostLiteralsIn` and the new `shellLiteralProblem` use it.
   `shellCommandsIn` collects assignment values before discarding prefixes;
+  its literal-reading path uses `literalSegmentBreaks` to preserve quotes and
+  escapes while locating command boundaries. Existing callers keep their
+  previous splitting behaviour.
   `commandWords` reads a complete quoted word; `targetsOf` retains the existing
   option-value exclusions.
 - Updated matching descriptions in `CODING-STANDARDS.md`, scanner comments and
@@ -83,7 +93,7 @@ flowchart LR
 - `worker/deno/tests/fleet_review_secret_scan_test.ts` exercises assignments and
   quoted/unquoted positional arguments through `scanSecretExposure`, including
   inline commands, run/script blocks, continuations, declaration built-ins,
-  escaped words, IPv4, IPv6 and punycode. Replayed the final scanner test file
+  escaped words, IPv4, IPv6 and punycode. Replayed the checkpoint scanner test file
   in a detached checkout of unchanged base production code `684ce0443fd4`: **173
   passed, 46 failed**. All ten unquoted-assignment cases and all 28
   positional-argument cases returned no finding. The other failures cover
@@ -104,11 +114,21 @@ flowchart LR
   wrongly carried call still produces an unwanted finding. IPv6,
   escaped-assignment and assigned-host tests keep their behaviour assertions
   with the accurate `the value` diagnostic. No test was removed or skipped.
-- Final targeted run from `worker/deno`, using `deno task test:unit` on the
+- Reproduced all three verifier cases through `scanSecretExposure`: the quoted
+  assignment, positional argument and comparison each incorrectly returned a
+  finding before the fix. Their three new `quoted shell delimiters stay inside
+  the ... (Issue #5975)` tests now assert empty findings for inline commands and
+  run/script blocks. A fourth regression, `literal shell delimiters respect
+  quoting and escapes (Issue #5975)`, covers single quotes, escaped delimiters,
+  real separators, command substitutions and actual literal hosts. All four
+  failed on the pre-fix head and pass after the repair.
+- Targeted run after the delimiter repair from `worker/deno`, using
+  `deno task test:unit` on the
   scanner file and `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`:
-  **225 passed, 0 failed**. Formatting, lint and type checks passed in the full
-  gate. Existing per-command target, block-owner, comparison and
-  module-specifier regressions passed in the same scanner file.
+  **229 passed, 0 failed**. Existing per-command target, block-owner, comparison
+  and module-specifier regressions passed in the same scanner file. Targeted
+  formatting, lint and type checks passed after the repair.
+  `deno task check:manifests` also passed: **948 passed, 0 failed, 1 ignored**.
 - `timeout 1800 ./quality.sh < /dev/null` passed on checkpoint `834430974`,
   including both unit-test passes, type checking, lint, formatting,
   completeness, workflow hygiene, Mermaid, markdownlint, Semgrep and gitleaks.
@@ -117,15 +137,18 @@ flowchart LR
   Deno/config prerequisite was unavailable; Checkov was skipped because neither
   the pinned binary nor its local container image was available. These skips are
   not passes.
-- `deno task pr-summary-check` passed with zero blocked and zero not-checked
-  gates. Criteria, independent-review and bug-label reproduction gates were not
-  applicable.
+- The checkpoint's `deno task pr-summary-check` reported zero blocked and zero
+  not-checked gates. The post-repair check with `--base origin/main` reports
+  zero blocked and three not checked: criteria and independent review had no
+  issue-body input, and reproduction status had no label input. These are not
+  passes.
 
 ### Corpus comparison
 
-Checkpoint evidence compares base `684ce0443fd4` with the completed
-implementation; this resume changes no scanner or test source. Workflow files
-were represented as fully added diffs, using `main` as the default branch.
+Checkpoint evidence compares base `684ce0443fd4` with the implementation before
+the quoted-delimiter repair. This corpus replay has not been repeated after
+that repair. Workflow files were represented as fully added diffs, using `main`
+as the default branch.
 Fixture replay captured distinct real `scanSecretExposure` inputs; both sides
 normalised only the assignment message's removed word `quoted` before comparing
 findings.
@@ -143,7 +166,7 @@ findings.
 - Fixtures: 48 newly detected literal-host cases, five accepted ambiguity false
   positives, and three explicit unread-input blocks (one command budget, two
   unclosed expressions). **Zero unexpected findings or missed fixture
-  expectations** on the completed implementation; no base finding was lost.
+  expectations** at that checkpoint; no base finding was lost in that replay.
 - The 1,778 base archived PR summaries and the test file's raw TypeScript are
   outside the workflow/action path rule. They were not treated as executable
   workflow code; applicable workflow examples were exercised through fixture
@@ -152,7 +175,9 @@ findings.
 
 ## Merge verification
 
-Required CI and the worker's pre-PR review have not run in this executor phase.
+Required CI, the full quality gate and the worker's pre-PR verifier need to run
+again for the repaired head. The earlier verifier's quoted-delimiter findings
+are covered by the passing public-entry-point regressions above.
 
 Not performed: live fleet PR review or pushing; no push was assigned. Gate
 skips: configuration integration and Checkov. Remaining risk: deliberate

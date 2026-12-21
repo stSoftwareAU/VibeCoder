@@ -1004,12 +1004,61 @@ interface ShellCommand {
 }
 
 /**
+ * Segment boundaries for literal reads. Ordinary quotes and escapes keep
+ * delimiters literal; command substitutions still expose the commands inside
+ * them, including substitutions inside double quotes. The older network and
+ * secret-command checks keep their existing segment walk.
+ */
+function* literalSegmentBreaks(
+  body: string,
+): Generator<{ start: number; end: number }> {
+  let quote = "";
+  let backtickQuote: string | null = null;
+  const groups: string[] = [];
+  for (let i = 0; i < body.length; i++) {
+    const c = body.charAt(i);
+    if (quote === "'") {
+      if (c === "'") quote = "";
+    } else if (c === "\\") {
+      const next = body.charAt(i + 1);
+      if (quote === "" || DOUBLE_QUOTE_ESCAPES.includes(next)) i++;
+    } else if (body.startsWith("$(", i)) {
+      groups.push(quote);
+      quote = "";
+      yield { start: i, end: i + 2 };
+      i++;
+    } else if (c === "`") {
+      if (backtickQuote === null) {
+        backtickQuote = quote;
+        quote = "";
+      } else {
+        quote = backtickQuote;
+        backtickQuote = null;
+      }
+      yield { start: i, end: i + 1 };
+    } else if (c === quote) {
+      quote = "";
+    } else if (quote === "") {
+      if (c === "'" || c === '"') quote = c;
+      else if (c === ")") quote = groups.pop() ?? "";
+      else if (c === "(") {
+        groups.push(quote);
+        yield { start: i, end: i + 1 };
+      } else if (c === ";" || c === "&" || c === "|") {
+        yield { start: i, end: i + 1 };
+      }
+    }
+  }
+}
+
+/**
  * The command of each shell segment of a shell text: the first word that is
  * not a prefix, a shell, a shell's `-c` flag or an inline variable assignment
  * (`NAME=value`, before the command or after `env`), quotes stripped. The network
  * and `gh secret` checks both read commands through this one walk. When
  * `assignments` is supplied, collect each prefix assignment's decoded whole
- * word before discarding it; spaces inside quotes stay part of its value.
+ * word before discarding it and preserve quoted or escaped segment boundaries.
+ * Spaces inside quotes stay part of the value.
  */
 function shellCommandsIn(
   body: string,
@@ -1018,9 +1067,15 @@ function shellCommandsIn(
   const out: ShellCommand[] = [];
   const segments: { start: number; text: string }[] = [];
   let start = 0;
-  for (const m of body.matchAll(new RegExp(SEGMENT_SPLIT.source, "g"))) {
-    segments.push({ start, text: body.slice(start, m.index) });
-    start = m.index + m[0].length;
+  const breaks = assignments === undefined
+    ? Array.from(
+      body.matchAll(new RegExp(SEGMENT_SPLIT.source, "g")),
+      (m) => ({ start: m.index, end: m.index + m[0].length }),
+    )
+    : literalSegmentBreaks(body);
+  for (const at of breaks) {
+    segments.push({ start, text: body.slice(start, at.start) });
+    start = at.end;
   }
   segments.push({ start, text: body.slice(start) });
   for (const segment of segments) {
