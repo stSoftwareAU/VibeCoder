@@ -13,8 +13,8 @@ publication and three owning-repository remediations remain.
 ### Intent and Rationale
 
 - MCP's driver-default browser lacks the verified fix. Stable Playwright 1.66.1
-  supplies the patched external browser; both native integrations passed on the
-  earlier implementation.
+  supplies the patched external browser; both native integrations passed on
+  `37ccd757aac6`.
 - Keep this critical remediation independent of the routine refresh #6017.
 
 ### Essential Design Decisions
@@ -45,9 +45,9 @@ publication and three owning-repository remediations remain.
   `browsers.json` belongs to the npm package. Main remained `684ce0443fd4`
   during this run.
 - Native CI and the full local gate passed on implementation commit
-  `167695ba639c9ef3fda0a0fc196612511afe9f66`. The head additionally fixes
-  existing-volume npm metadata upgrades and native-check path selection; native
-  CI for these changes remains pending.
+  `167695ba639c9ef3fda0a0fc196612511afe9f66`. The subsequent
+  existing-volume npm metadata and native-check path changes passed both
+  native builds in [Quality](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50888391536).
 - AutoTrader #9282 owns its PWA remediation and independently selected the same
   verified bundle. Three other accessibility workflows have immutable source
   references and concrete remediation targets, but no owning-repository fix
@@ -93,8 +93,8 @@ publication and three owning-repository remediations remain.
   updated its seeding contract. The provenance report now links release
   readback, immutable fleet workflow sources and AutoTrader's
   [matching bundle decision](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/9282#issuecomment-7921386540).
-- The verifier's four findings are repaired: entrypoint metadata refresh fixes
-  offline resolution for configurations produced by both screenshot setup and
+- Refreshing seeded npm metadata at startup restores offline resolution
+  for configurations produced by both screenshot setup and
   per-run `agent_mcp_config.ts`; the native upgrade probe uses the generated
   command. `detect-image-changes.sh` now includes all six browser production and
   smoke paths, each exercised through the real filter with an isolated edit.
@@ -120,9 +120,10 @@ flowchart LR
   evidence. Confirm no old/vulnerable executable can be selected via PATH, stale
   layer or cache. Deterministic mismatch/unsafe-floor regression tests for
   manifest/installer/lock/CI, with clean CI and existing containment tests. —
-  evidence: native run `50875458430`, browser security/manifest regressions and
-  the existing-volume upgrade probe — reviewer: partial — reason: final native
-  and required CI not yet verified — remaining: merge-verification-only
+  evidence: native runs `50875458430` and `50888391536`, browser security and
+  manifest regressions and the existing-volume upgrade probe — reviewer:
+  partial — reason: required CI must rerun after the sweep ledger correction
+  — remaining: merge-verification-only
 - **missing** — Publish rebuilt images through the standard release pipeline
   once green. Record image digests and release status; separate later
   operational fleet rollout verification from code-only acceptance so it does
@@ -199,10 +200,14 @@ flowchart LR
   accepted controls. The host and baked offline-policy fixtures share a browser
   cache path, so only the baked mode decides the dependency policy.
 - Existing manifest fixtures now carry approved browser metadata so their
-  checksum/path refusals still reach the same checks. The obsolete installer =
-  MCP-driver assumption is replaced by explicit stable-browser and exact-driver
-  checks. Existing cache, pin, permission and workflow assertions remain; no
-  behaviour assertions were removed. Audit fixtures gained valid caches so
+  checksum/path refusals still reach the same checks. The base assumed that
+  MCP’s driver version also selected the baked browser. The patched browser
+  requires a separate stable installer. The image must still match that pin
+  and the seed must retain MCP's exact alpha dependencies. Coverage lives in
+  `worker/deno/tests/container_manifest_test.ts::container/ - the baked browser matches the version the MCP server uses`
+  and
+  `worker/deno/tests/container_manifest_test.ts::container/deno-seed - pins agree with screenshot.ts, the Containerfile ARG and the worker lockfile (Issue #4392)`.
+  Audit fixtures gained valid caches so
   existing schedule/permission tests still reach their named rules.
 - Scoped corpus runs: both workflow files produced four expected base findings;
   the Containerfile/manifest pair produced four expected unsafe-bundle findings.
@@ -233,13 +238,21 @@ package manifest, lockfile or test framework was introduced.
 
 ## Merge verification
 
-The native Container Build passed on the earlier implementation. The head's
-entrypoint and smoke-probe changes still need both native builds. This host has
-neither Docker nor Podman. Ready-PR Quality, advisory qualification, Checkov and
-review have not been observed: draft #6066 deliberately fails its required
-Quality gate while its gated jobs are skipped. That is draft gating, not an
-observed implementation failure. Independent Spec and Standards reviews are
-recorded above; neither turns unavailable execution into a pass.
+Both native Container Build jobs, both advisory qualification jobs and
+Checkov passed in Quality run `50888391536` on `37ccd757aac6`. The earlier
+draft run skipped all eight dependencies and closed the aggregate gate.
+The ready run failed validation because `top-up-6046` recorded a feature
+commit as its sweep baseline. The ledger now records the merge base with
+`origin/main` (`684ce0443fd4`), which survives squash merging.
+
+The workflow's `sweep-drift` ancestry check failed locally before the
+correction and passed afterwards with zero unowned paths. The targeted
+`deno task test:unit` run passed all 212 tests across
+`worker/deno/tests/lib_sweep_coverage_test.ts`,
+`worker/deno/tests/lib_sweep_top_up_files_test.ts`,
+`worker/deno/tests/sweep_drift_command_test.ts` and
+`worker/deno/tests/container_manifest_test.ts`. The aggregate Quality result
+for the corrected ledger awaits a pushed run.
 
 The standard release readback is recorded in the provenance report. No OCI
 publication has occurred and no registry manifest digest is claimed. The

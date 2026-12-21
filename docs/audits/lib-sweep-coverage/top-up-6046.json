@@ -11,5 +11,5 @@
     "worker/deno/setup/playwright_fs_preload.ts",
     "worker/deno/setup/playwright_mcp_launcher.ts"
   ],
-  "sweptAt": "656a77f25d00c233ba1f85099ac35825c6f3e2af"
+  "sweptAt": "684ce0443fd4344344282814a1e1a7e96851926b"
 }
