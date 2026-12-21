@@ -47,8 +47,9 @@
  *     redirections and trailing comments are not positional arguments;
  *     unknown options leave the following word positional. Host assignments
  *     (`HOST=evil.example`, including declaration built-ins) count before
- *     command prefixes are discarded. GitHub expressions remain opaque runtime
- *     values. A literal only adds a finding and never clears one: a network
+ *     command prefixes are discarded. Closed GitHub expressions remain opaque
+ *     runtime values; an unclosed span encountered by the literal reader fails
+ *     closed. A literal only adds a finding and never clears one: a network
  *     command whose URL cannot be read still fails closed. A network
  *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
@@ -1486,17 +1487,22 @@ const ASSIGNMENT_COMMANDS: ReadonlySet<string> = new Set([
 function shellLiteralProblem(body: string): string | null {
   // Every host shape contains a dot or colon; avoid rereading call-only code.
   if (!body.includes(".") && !body.includes(":")) return null;
+  const uncommented = shellCommands(body)
+    .map((c) => c.words.join(" ")).join(";");
   // Expressions are runtime values, including dotted names inside shell groups.
   const parts: string[] = [];
   let from = 0;
-  expressionsIn(body, (start, end) => {
-    parts.push(body.slice(from, start), "$EXPRESSION");
+  let unclosed = false;
+  expressionsIn(uncommented, (start, end) => {
+    parts.push(uncommented.slice(from, start), "$EXPRESSION");
+    unclosed ||= !uncommented.endsWith("}}", end);
     from = end;
   });
-  parts.push(body.slice(from));
-  // Keep positions in one comment-free body, including nested shell commands.
-  const shell = shellCommands(parts.join(""))
-    .map((c) => c.words.join(" ")).join(";");
+  if (unclosed) {
+    return "a GitHub expression never closes, so shell host literals after it are not checked";
+  }
+  parts.push(uncommented.slice(from));
+  const shell = parts.join("");
   const assignments: string[] = [];
   const commands = shellCommandsIn(shell, assignments);
   const assignedProblem = (word: string): string | null => {

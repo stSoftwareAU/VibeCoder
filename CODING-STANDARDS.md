@@ -2128,10 +2128,11 @@ does not depend on the agent noticing:
     Shell comparison commands (`[`, `[[`, `test`), known non-target option
     values, redirections and trailing comments are not positional destinations.
     For an unknown option, a following separate word is positional; an attached
-    option value is outside this positional-literal rule. Versions, recognised
-    file extensions, package hosts and loopback keep the exclusions above.
-    GitHub `${{ }}` expressions remain opaque runtime values. Nested
-    command reads share a linear budget; exhaustion is a finding.
+    option value is outside this positional-literal rule. `1.2.3`-style versions,
+    recognised file extensions, package hosts and loopback keep their exclusions.
+    Closed GitHub `${{ }}` expressions remain opaque runtime values. An
+    unclosed span encountered by the literal reader fails closed. Nested command
+    reads share a linear budget; exhaustion is a finding.
     A literal, or a host read from a URL under a scheme other than http(s),
     can add a finding but never clears one: a network command or interpreter
     network API whose target cannot be read still fails closed, even when a package host

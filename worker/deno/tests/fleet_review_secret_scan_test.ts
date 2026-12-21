@@ -3322,9 +3322,21 @@ Deno.test("runtime expressions inside shell groups are not literal hosts (Issue 
     2,
     "the shell argument `evil.example` reads as a host that is not a package host",
   );
+});
+
+Deno.test("unclosed GitHub expressions fail closed during shell literal reads (Issue #5975)", () => {
+  for (
+    const expression of ["${{ matrix.peer", "${{".repeat(10000) + "matrix.peer"]
+  ) {
+    expectFinding(
+      diffOf(WF, [`      - run: ./send-report ${expression}`]),
+      WF,
+      2,
+      "a GitHub expression never closes, so shell host literals after it are not checked",
+    );
+  }
+  expectSilent(diffOf(WF, ["      - run: ./send-report ${{ matrix.peer }}"]));
   expectSilent(
-    diffOf(WF, [
-      `      - run: ./send-report ${"${{".repeat(10000)}matrix.peer`,
-    ]),
+    diffOf(WF, ["      - run: ./send-report notes.txt # ${{ matrix.peer"]),
   );
 });
