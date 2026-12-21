@@ -635,7 +635,10 @@ The three files under `container/deno-seed/` contribute to the container image
 identity. The dependency-audit workflow's Deno module caches separately use
 `deno-browser-v2`, the runner OS and architecture, and a hash of both the worker
 and seed lockfiles, with no restore keys. Changing the seed lockfile invalidates
-both workflow caches and the image tag. This cache change does
+both workflow caches and the image tag. The dependency-audit workflow validator
+checks both scheduled jobs for the exact key, a single module cache and absence
+of restore keys; its tests exercise parsed YAML and stale-key refusals.
+This cache change does
 not upgrade the installed browser; the incomplete security bundle verification
 is recorded in [the issue 6046 evidence](security/chromium-6046-provenance.md).
 
