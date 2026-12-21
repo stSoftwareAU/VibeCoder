@@ -1846,8 +1846,15 @@ async function _processFeedbackWithHeartbeat(
   const formatRound = () =>
     formatBeforeGate(deps, processorDeps.workDir, undefined);
   let verifierFailure: Error | undefined;
+  let verificationRan = false;
+  let settlementVerified = false;
+  let evidenceReply: string | undefined;
+  let evidenceRevisions: { headSha: string; baseSha: string } | undefined;
+  let settlementOnly = false;
+  let settlementReply: string | undefined;
   const verifyBeforePush = commentType === "pr_review"
     ? async () => {
+      verificationRan = true;
       const checked =
         await (processorDeps.feedbackVerifierFn ?? verifyFeedbackFix)({
           repo,
@@ -1861,6 +1868,8 @@ async function _processFeedbackWithHeartbeat(
           runId: getRunId(),
           timeoutSeconds: claudeTimeout,
           logger,
+          settlementOnly,
+          agentReply: settlementReply,
         }, {
           runGh: (args) => deps.github.runGhCommand(args),
           runGitCommand: deps.git.runGitCommand,
@@ -1873,6 +1882,9 @@ async function _processFeedbackWithHeartbeat(
         };
       }
       verifierFailure = checked.ok ? undefined : checked.error;
+      settlementVerified = checked.ok && checked.settlementVerified === true;
+      evidenceReply = checked.ok ? checked.evidenceReply : undefined;
+      evidenceRevisions = checked.ok ? checked.revisions : undefined;
       return checked;
     }
     : undefined;
@@ -2308,10 +2320,32 @@ async function _processFeedbackWithHeartbeat(
   // Read .pr_response_message if Claude created one (Issue #1458).
   // Used as the PR comment body when push succeeds, replacing the hardcoded
   // default with Claude's own summary of what it fixed.
-  const customMessage = await readPrResponseMessage(
+  let customMessage = await readPrResponseMessage(
     processorDeps.workDir,
     logger,
   );
+
+  // Finalisation has no before-push callback when nothing changed. Adjudicate
+  // that rebuttal here, after the ordinary branch, gate and publication guards.
+  if (commentType === "pr_review" && !hasChanges && customMessage !== undefined && !verificationRan) {
+    settlementOnly = true;
+    settlementReply = customMessage;
+    const checked = await verifyBeforePush!();
+    if (!checked.ok) return await holdUnverifiedReview(checked.error);
+  }
+  if (evidenceRevisions !== undefined) {
+    try {
+      const live = JSON.parse(await deps.github.runGhCommand([
+        "pr", "view", String(prNumber), "--repo", repo, "--json", "headRefOid,baseRefOid",
+      ]));
+      if (live.headRefOid !== evidenceRevisions.headSha || live.baseRefOid !== evidenceRevisions.baseSha) {
+        return await holdUnverifiedReview(new Error("Rebuttal evidence is stale: the PR head or base changed"));
+      }
+    } catch (error) {
+      return await holdUnverifiedReview(error instanceof Error ? error : new Error(String(error)));
+    }
+    customMessage = `${customMessage ?? "Review feedback addressed."}\n\n${evidenceReply}`;
+  }
 
   // Detect escape-hatch invocation (Issue #1826). When Claude raises a
   // follow-up issue and posts a hand-off message instead of looping on a
@@ -2493,12 +2527,12 @@ async function _processFeedbackWithHeartbeat(
     // Issue #3383/#3408: the fix is verified on the remote — dismiss the
     // review once the reply announcing it actually landed on the PR.
     if (commentType === "pr_review") {
-      if (posted) {
+      if (posted && (!verificationRan || settlementVerified)) {
         await retireReview("addressed");
       } else {
         await chargeReviewFailure(
-          "The fix was pushed, but the PR comment reporting it could not " +
-            "be posted.",
+          posted ? "The fix was pushed; independent verification was unavailable, so the review stays outstanding." :
+            "The fix was pushed, but the PR comment reporting it could not be posted.",
         );
       }
     }
@@ -2528,11 +2562,12 @@ async function _processFeedbackWithHeartbeat(
     // actually landed on the PR. A rebuttal that never posted must charge a
     // failed attempt instead of dismissing a review nothing was said about.
     rebuttalPosted = posted;
-    if (posted) {
+    if (posted && (commentType !== "pr_review" || settlementVerified)) {
       await retireReview("rebuttal");
     } else {
       await chargeReviewFailure(
-        "A rebuttal was prepared, but the PR comment posting it failed.",
+        posted ? "The rebuttal lacks conclusive independent verification; the review stays outstanding." :
+          "A rebuttal was prepared, but the PR comment posting it failed.",
       );
     }
   } else if (isReviewerChangeRequest(commentType)) {

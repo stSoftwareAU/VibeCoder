@@ -2096,6 +2096,23 @@ async function reviewsVerifiedAtPublishedHead(options: {
     const matches = verdicts.filter((verdict) => verdict.id === review.id);
     const verdict = matches.length === 1 ? matches[0] : undefined;
     if (unavailable === undefined && verdict?.verified === true) {
+      if (verdict.rebuttal !== undefined) {
+        try {
+          const live = JSON.parse(await gh([
+            "pr", "view", String(pr.number), "--repo", repo, "--json", "headRefOid,baseRefOid",
+          ]));
+          if (verdict.revisions?.headSha !== expectedHead || live.headRefOid !== expectedHead || live.baseRefOid !== verdict.revisions?.baseSha) {
+            outage ??= "rebuttal evidence is stale: the PR head or base changed";
+            continue;
+          }
+          const text = neutraliseAgentMarkers(redactSecrets(verdict.rebuttal)).text;
+          await gh(["pr", "comment", String(pr.number), "--repo", repo, "--body",
+            `Review ${review.id}: ${text}\n\nReviewed head ${expectedHead}, base ${verdict.revisions.baseSha}.\n\n<!-- vibe-agent-authored -->`]);
+        } catch (error) {
+          outage ??= `could not publish independently checked rebuttal: ${error instanceof Error ? error.message : String(error)}`;
+          continue;
+        }
+      }
       verified.push(review);
       continue;
     }

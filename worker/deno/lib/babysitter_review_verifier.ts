@@ -13,6 +13,8 @@ import type { Logger } from "../types.ts";
 import {
   type EarlierVerdict,
   extractEarlierFindings,
+  parseEarlierVerdicts,
+  verifiedEarlierDisproofs,
 } from "./earlier_findings.ts";
 import {
   defaultPrePrVerifierDeps,
@@ -43,6 +45,9 @@ export interface ReviewVerificationOutcome {
    * retried without running the agent again; a judgement is not.
    */
   unavailable?: boolean;
+  /** Present for independently disproved findings; rechecked before posting/dismissal. */
+  revisions?: { headSha: string; baseSha: string };
+  rebuttal?: string;
 }
 
 export interface ReviewVerificationInput {
@@ -88,7 +93,7 @@ export interface ReviewVerificationDeps {
 /** The verifier pass: its verdicts, or why it could not run (full reason text). */
 type PassResult =
   | { kind: "unavailable"; reason: string }
-  | { kind: "checked"; verdicts: readonly EarlierVerdict[] };
+  | { kind: "checked"; verdicts: readonly EarlierVerdict[]; disproved: ReadonlySet<number>; revisions?: { headSha: string; baseSha: string } };
 
 /**
  * Judge one finding (verifier numbering) from the verdicts the pass returned.
@@ -99,6 +104,7 @@ function judgeFinding(
   n: number,
   verdicts: readonly EarlierVerdict[],
   splitOutIssues: readonly number[],
+  disproved: ReadonlySet<number>,
 ): { fixed: true; note: string } | { fixed: false; problem: string } {
   const matches = verdicts.filter((v) => v.index === n);
   if (matches.length === 0) {
@@ -115,6 +121,9 @@ function judgeFinding(
   }
   const v = matches[0]!;
   if (v.verdict === "fixed") return { fixed: true, note: v.note.trim() };
+  if (v.verdict === "disproved" && disproved.has(n)) {
+    return { fixed: true, note: `finding ${n} independently disproved: ${v.note.trim()} (contract: ${v.evidence!.contract.file}; sources: ${v.evidence!.sources.map((s) => s.file).join(", ")})` };
+  }
   if (v.verdict === "blocked") {
     const named = [...v.note.matchAll(/#(\d+)\b/g)].map((m) => Number(m[1]));
     if (named.some((issue) => splitOutIssues.includes(issue))) {
@@ -188,7 +197,16 @@ async function runPass(
         reason: `verifier unavailable: ${result.reason}`,
       };
     }
-    return { kind: "checked", verdicts: result.review.earlierFindings ?? [] };
+    const verdicts = parseEarlierVerdicts(result.review.earlierFindings);
+    const disproved = result.revisions === undefined ? new Set<number>() :
+      await verifiedEarlierDisproofs(previousFindings, verdicts, {
+        ...result.revisions,
+        readSource: async (sha, file) => {
+          const r = await (deps.verifierDeps ?? defaultPrePrVerifierDeps).runGit(["show", `${sha}:${file}`], input.repoPath);
+          return r?.code === 0 ? r.stdout : null;
+        },
+      });
+    return { kind: "checked", verdicts, disproved, revisions: result.revisions };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // A spent quota is normal (Issue #5072): one quiet line, not an error.
@@ -248,13 +266,17 @@ export async function verifyBabysitterReviews(
       };
     }
     const judgements = owned.map((n) =>
-      judgeFinding(n, pass.verdicts, input.splitOutIssues ?? [])
+      judgeFinding(n, pass.verdicts, input.splitOutIssues ?? [], pass.disproved)
     );
     const problems = judgements.flatMap((j) => j.fixed ? [] : [j.problem]);
     if (problems.length > 0) {
       return { id: review.id, verified: false, reason: problems.join("; ") };
     }
     const notes = judgements.flatMap((j) => j.fixed ? [j.note] : []);
-    return { id: review.id, verified: true, reason: notes.join("; ") };
+    const rebuttal = notes.filter((_, i) => pass.disproved.has(owned[i]!)).join("\n");
+    return {
+      id: review.id, verified: true, reason: notes.join("; "),
+      ...(rebuttal ? { rebuttal, revisions: pass.revisions } : {}),
+    };
   });
 }

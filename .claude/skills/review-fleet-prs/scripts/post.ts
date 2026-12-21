@@ -1,6 +1,7 @@
 import {
   type EarlierFinding,
   earlierFindingGaps,
+  verifiedEarlierDisproofs,
 } from "../../../../worker/deno/lib/earlier_findings.ts";
 import {
   applyCapabilityJudgement,
@@ -133,6 +134,7 @@ export function reviewForPost(
     dummyTestScan?: DummyTestScan;
     secretExposureScan?: SecretExposureScan;
   },
+  independentlyDisproved: ReadonlySet<number> = new Set(),
 ): FableReview {
   const state = pr.checklistState as ChecklistState | undefined;
   if (
@@ -155,6 +157,7 @@ export function reviewForPost(
       ...earlierFindingGaps(
         pr.previousFindings,
         review.earlierFindings ?? [],
+        independentlyDisproved,
       ),
     ],
   };
@@ -169,6 +172,27 @@ export function reviewForPost(
   return pr.secretExposureScan
     ? applyDummyTestScan(withDummy, pr.secretExposureScan)
     : withDummy;
+}
+
+/** Check disproof citations using the same contract as the disposable verifier. */
+export async function reviewForPostWithEvidence(
+  raw: unknown,
+  pr: Parameters<typeof reviewForPost>[1] & { repo: string; headSha: string; baseRef: string },
+  gh: RunGh,
+): Promise<{ review: FableReview; baseSha?: string }> {
+  const parsed = parseFableReview(typeof raw === "string" ? raw : JSON.stringify(raw));
+  if (!parsed.earlierFindings?.some((v) => v.verdict === "disproved")) {
+    return { review: reviewForPost(raw, pr) };
+  }
+  const baseSha = (await gh(["api", `repos/${pr.repo}/commits/${encodeURIComponent(pr.baseRef)}`, "--jq", ".sha"])).trim();
+  const checked = await verifiedEarlierDisproofs(pr.previousFindings, parsed.earlierFindings, {
+    headSha: pr.headSha, baseSha,
+    readSource: async (sha, file) => await gh([
+      "api", `repos/${pr.repo}/contents/${file.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`,
+      "-H", "Accept: application/vnd.github.raw+json",
+    ]),
+  });
+  return { review: reviewForPost(raw, pr, checked), baseSha };
 }
 
 async function run(cmd: string, args: string[]) {
@@ -541,7 +565,7 @@ export interface LivePr {
 // approved (Issue #4655). A moved head leaves its claim at the old sha: the
 // gate ignores claims at other heads, and it expires (Issue #4398).
 export async function headStillCurrent(
-  pr: { repo: string; number: number; headSha: string },
+  pr: { repo: string; number: number; headSha: string; evidenceBaseSha?: string },
   runGh: RunGh,
 ): Promise<{ ok: true; live: LivePr } | { ok: false; reason: string }> {
   const live: LivePr = JSON.parse(
@@ -552,11 +576,14 @@ export async function headStillCurrent(
       "-R",
       pr.repo,
       "--json",
-      "headRefOid,state,mergeStateStatus,isDraft,mergeable",
+      "headRefOid,state,mergeStateStatus,isDraft,mergeable" + (pr.evidenceBaseSha ? ",baseRefOid" : ""),
     ]),
   );
   if (live.headRefOid !== pr.headSha || live.state !== "OPEN") {
     return { ok: false, reason: `now ${live.headRefOid} ${live.state}` };
+  }
+  if (pr.evidenceBaseSha && (live as LivePr & { baseRefOid?: string }).baseRefOid !== pr.evidenceBaseSha) {
+    return { ok: false, reason: "base changed after rebuttal adjudication" };
   }
   return { ok: true, live };
 }
@@ -609,12 +636,16 @@ export async function postTestPolicy(
 export async function main() {
   const inputPath = Deno.args.find((a) => a.startsWith("--input="))?.slice(8);
   if (!inputPath) throw new Error("--input=<file> is required");
-  const { pr, review: raw }: Input = JSON.parse(
+  const { pr, review: raw }: Input & { pr: { evidenceBaseSha?: string } } = JSON.parse(
     await Deno.readTextFile(inputPath),
   );
   let review;
   try {
-    review = reviewForPost(raw, pr);
+    // The persisted gate entry is never proof: regenerate evidence each pass.
+    delete pr.evidenceBaseSha;
+    const checked = await reviewForPostWithEvidence(raw, pr, (args) => run("gh", args));
+    review = checked.review;
+    pr.evidenceBaseSha = checked.baseSha;
   } catch (e) {
     console.log(
       JSON.stringify({ posted: false, reason: (e as Error).message }),

@@ -284,6 +284,8 @@ interface RunOptions {
   logger?: Logger;
   captured?: CapturedGh;
   feedbackVerifierFn?: PrFeedbackProcessorDeps["feedbackVerifierFn"];
+  /** Real finalisation has no before-push callback when there is no work to push. */
+  noPushCallback?: boolean;
   qualityInstructions?: string;
   finaliseError?: string;
   /** The pre-push gate could not run: no verdict on the branch (#4630). */
@@ -374,7 +376,7 @@ async function runScenario(options: RunOptions) {
           if (options.finaliseError) {
             return { ok: false, error: new Error(options.finaliseError) };
           }
-          if (options.feedbackVerifierFn && args[7]) {
+          if (options.feedbackVerifierFn && args[7] && !options.noPushCallback) {
             const verdict = await args[7]();
             if (!verdict.ok) return verdict;
           }
@@ -1214,6 +1216,23 @@ Deno.test("review-fix verifier - persistent findings stay outstanding without pu
     captured.calls.some((args) => args.includes("standing-violation")),
     false,
   );
+});
+
+Deno.test("review-fix verifier - an unsupported no-change rebuttal cannot retire the review", async () => {
+  const events: string[] = [];
+  let checks = 0;
+  const { result, captured } = await runScenario({
+    input: makeInput(), events, runBehaviours: ["rebuttal"], noPushCallback: true,
+    feedbackVerifierFn: () => {
+      checks++;
+      return Promise.resolve({ ok: false, error: new Error("No independent evidence for finding 1") });
+    },
+  });
+  assertEquals(checks, 1);
+  assertEquals(result.ok && result.value.processed, false);
+  assertEquals(events.some((e) => e.startsWith("markCommentProcessed:")), false);
+  assertEquals(captured.comments.some((c) => c.startsWith("Rebuttal for")), false);
+  assertEquals(captured.calls.some((args) => args.includes("--disable-auto")), false);
 });
 
 Deno.test("review-fix verifier - recovery must clear before pushing", async () => {

@@ -104,6 +104,24 @@ Deno.test("earlier findings - malformed verdicts never become a clean result", (
   }
 });
 
+Deno.test("earlier findings - independently disproved is distinct from fixed and preserves its evidence", () => {
+  const verdict = {
+    index: 1,
+    verdict: "disproved",
+    note: "Clamping would break the signed adjustment caller.",
+    evidence: {
+      finding: "Clamp negative adjustments",
+      headSha: "a".repeat(40),
+      baseSha: "b".repeat(40),
+      contract: { file: "INTENT.md", quote: "Adjustments remain signed." },
+      sources: [{ file: "adjust.ts", quote: "return amount - reserve;" }],
+    },
+  };
+  assertEquals(parseEarlierVerdicts([verdict]), [verdict]);
+  // Parsing is not independent validation and cannot by itself retire a finding.
+  assertEquals(earlierFindingGaps(["Clamp negative adjustments"], parseEarlierVerdicts([verdict])).length, 1);
+});
+
 const original = {
   file: "a.ts",
   line: 2,
