@@ -10,8 +10,7 @@
  *      (`milestone/<slug>`, Issue #1300) — the dominant merge path.
  *   2. The filter is not the bare `["*"]`, which reads as "every branch"
  *      but never matches a `/`.
- *   3. Both scan paths survive — the licensed `gitleaks-action` and the
- *      licence-less open-source CLI fallback (Issue #2981).
+ *   3. Full-range and merged-result scans run without a licence condition.
  *   4. Every `uses:` is pinned to a 40-character commit SHA (Issue #1756).
  *
  * Branch-filter matching reuses `anyBranchMatches` from
@@ -97,25 +96,20 @@ Deno.test(
   },
 );
 
-Deno.test(
-  "gitleaks template - keeps both the licensed and licence-less scan paths",
-  () => {
-    const template = gitleaksTemplate();
-    assert(
-      template.includes("Gitleaks (licensed action)") &&
-        template.includes("env.GITLEAKS_LICENSE != ''") &&
-        template.includes("gitleaks/gitleaks-action"),
-      "gitleaks template must keep the licensed gitleaks-action path",
-    );
-    assert(
-      template.includes("Gitleaks (open-source CLI fallback)") &&
-        template.includes("env.GITLEAKS_LICENSE == ''") &&
-        template.includes("gitleaks git"),
-      "gitleaks template must keep the licence-less CLI fallback " +
-        "(Issue #2981 — Dependabot PRs receive no Actions secrets)",
-    );
-  },
-);
+Deno.test("gitleaks template runs its verified CLI without a licence condition", () => {
+  const parsed = parseYaml(gitleaksTemplate()) as {
+    jobs: { gitleaks: { steps: Record<string, unknown>[]; env?: unknown } };
+  };
+  assertEquals(parsed.jobs.gitleaks.env, undefined);
+  const scans = parsed.jobs.gitleaks.steps.filter((step) =>
+    typeof step.run === "string" && step.run.includes("gitleaks git ")
+  );
+  assertEquals(scans.map((step) => step.name), [
+    "Scan every commit in the pull request (base..head)",
+    "Scan the merged result (refs/pull/N/merge)",
+  ]);
+  assertEquals(scans.map((step) => step.if), [undefined, undefined]);
+});
 
 Deno.test(
   "gitleaks template - every uses: is pinned to a 40-character SHA",
@@ -190,20 +184,6 @@ Deno.test(
   },
 );
 
-Deno.test(
-  "gitleaks template - comments describe gitleaks-action v3, not v2",
-  () => {
-    const template = gitleaksTemplate();
-    assert(
-      template.includes("gitleaks-action@v3"),
-      "template comments must describe the v3 action that is actually pinned",
-    );
-    assertFalse(
-      template.includes("gitleaks-action@v2"),
-      "template comments must not describe the superseded v2 action",
-    );
-  },
-);
 
 Deno.test(
   "gitleaks template - records the environment/config omission decision",

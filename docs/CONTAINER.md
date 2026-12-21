@@ -109,7 +109,7 @@ calls it. Its row says so, and it is deliberately absent from
 | `pwsh` 7.7.1 (PowerShell 7, tarball in `/opt/microsoft/powershell/7`) | `pwsh`                  | This repo's `.ps1` launcher suites — the gate runs the `run.ps1` ones and fails loud without it  |
 | `bats-core` 1.14.0                                  | `bats`                                    | NEAT-AI-core and NEAT-AI-scorer, whose gates run `bats tests/scripts` — skipped without it       |
 | `codespell` 2.4.3 (wheel in a `/opt/codespell` venv) | `codespell`                              | NEAT-AI-core's spelling check, and NEAT-AI-scorer's `scripts/spell-check.sh`, which exits 1 without it |
-| `uv` 0.13.14 (`uv` and `uvx` unpacked from the release wheel into `/usr/local/bin`) | `uv`, `uvx` | The Deno migration (phase 0): the Python runner for scripts moved off Deno and bash; no monitored repository's gate invokes it yet |
+| `uv` 0.14.0 (`uv` and `uvx` unpacked from the release wheel into `/usr/local/bin`) | `uv`, `uvx` | The Deno migration (phase 0): the Python runner for scripts moved off Deno and bash; no monitored repository's gate invokes it yet |
 | `pyyaml` 6.0.5 (wheel in the system interpreter's `purelib`) | *module* `yaml` — no command | NEAT-AI-core's workflow-assertion BATS suites, which parse workflow YAML with `python3 -c "import yaml"` |
 | `codegraph` 1.6.7 (bundle in `/opt/codegraph`, symlinked onto the PATH) | `codegraph` | The CodeGraph repo-context trial (Issue #2145) — the worker's own runs, not a monitored repository's gate |
 | `rtk` 1.4.0 (bare binary  in `/usr/local/bin`)      | `rtk`                                     | The RTK trial (Issue #2328) — the worker's own runs, not a monitored repository's gate           |

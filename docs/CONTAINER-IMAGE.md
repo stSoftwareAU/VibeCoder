@@ -471,7 +471,7 @@ covers both architectures (nothing compiled is bundled), and the install is
 — so unlike semgrep it leaves no unverified wheel coming from the index. Its
 cost is a few megabytes rather than 350.
 
-`uv` 0.13.14 (with `uvx`) is baked in for the Deno migration's phase 0: the
+`uv` 0.14.0 (with `uvx`) is baked in for the Deno migration's phase 0: the
 plan moves the fleet's small scripts off Deno and bash onto Python, run with
 uv. `container/toolchains/uv.sh` fetches uv's official release wheel for the
 build architecture from `files.pythonhosted.org`, verifies it against the

@@ -462,6 +462,15 @@ const SHELLCHECK_WORKFLOW = (
 ) =>
   `jobs:\n  lint:\n    env:\n      SHELLCHECK_VERSION: "${version}"\n    steps:\n      - run: |\n          find . -name "*.sh" -type f -exec shellcheck ${flags} {} +\n`;
 
+const LEGACY_SHELLCHECK_ACTION_WORKFLOW = `jobs:
+  lint:
+    steps:
+      - uses: ludeeus/action-shellcheck@00b27aa7cb85167568cb48a3838b75f4265f2bca
+        with:
+          scandir: .
+          severity: warning
+`;
+
 const SYNCED_SHELLCHECK_WORKFLOW =
   WORKFLOW_SPECS.find((spec) => spec.id === "shellcheck")!.template;
 
@@ -3091,22 +3100,22 @@ Deno.test("repoShellcheckPolicy: invalid policies return explicit errors", async
         "unsupported ShellCheck action in workflow",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace(
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace(
           "severity: warning",
           "severity: warning\n          ignore_paths: vendor",
         ),
         "unsupported ShellCheck action option ignore_paths",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace("scandir: .", "scandir: scripts"),
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace("scandir: .", "scandir: scripts"),
         "unsupported ShellCheck action option scandir",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace("warning", "loud"),
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace("warning", "loud"),
         "unsupported ShellCheck action option severity",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace(
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace(
           "        with:\n          scandir: .",
           "        env:\n          SHELLCHECK_OPTS: -e SC2086\n        with:\n          scandir: .",
         ),
@@ -3445,7 +3454,7 @@ Deno.test("runPrePushGate: a cargo probe that cannot start is infrastructure, an
   }
 });
 
-Deno.test("repoShellcheckPolicy: the worker's synced ludeeus template is a supported policy", async () => {
+Deno.test("repoShellcheckPolicy: the worker's synced ShellCheck template is a supported policy", async () => {
   const root = await Deno.makeTempDir();
   const path = ".github/workflows/shellcheck.yml";
   await Deno.mkdir(`${root}/.github/workflows`, { recursive: true });
@@ -4000,7 +4009,7 @@ Deno.test("runPrePushGate: unrelated workflow changes do not trigger an unsuppor
   }
 });
 
-Deno.test("runPrePushGate: a synced ludeeus workflow plans --severity for a changed script", async () => {
+Deno.test("runPrePushGate: a synced ShellCheck workflow plans --severity for a changed script", async () => {
   const { root, clone } = await makeRepoWithDocCommit();
   try {
     await git(clone, "push", "-q", "origin", "HEAD:main");
@@ -4035,7 +4044,7 @@ Deno.test("runPrePushGate: a synced ludeeus workflow plans --severity for a chan
 
 for (
   const [label, workflow] of [
-    ["the worker's synced ludeeus template", SYNCED_SHELLCHECK_WORKFLOW],
+    ["the worker's synced ShellCheck template", SYNCED_SHELLCHECK_WORKFLOW],
     [
       "an unsupported ShellCheck action",
       "jobs:\n  lint:\n    steps:\n      - uses: example/shellcheck-action@v1\n",

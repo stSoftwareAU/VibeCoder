@@ -104,6 +104,7 @@
  * Australian English spelling throughout (behaviour, colour, organisation).
  */
 
+import { isTemplateShellcheckScan, SHELLCHECK_TEMPLATE_SEVERITY } from "./shellcheck_template.ts";
 import type { Result } from "../types.ts";
 import { canRunBinary } from "./markdownlint_check.ts";
 import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
@@ -473,7 +474,7 @@ const SHELLCHECK_ACTION_SEVERITIES = ["error", "warning", "info", "style"];
 
 /**
  * Flags for each `ludeeus/action-shellcheck` step in a workflow (the template
- * the worker syncs into Bash repositories). Only `scandir: .` and `severity`
+ * legacy repositories may retain). Only `scandir: .` and `severity`
  * are understood; any other input, a `SHELLCHECK_OPTS` override or another
  * ShellCheck action is an unsupported policy, never an implicit pass. The
  * action's file selection is applied by the gate.
@@ -591,6 +592,9 @@ export async function repoShellcheckPolicy(
     }
     const actionFlags = shellcheckActionFlags(text, path);
     if (!actionFlags.ok) return actionFlags;
+    if (runSteps.some(isTemplateShellcheckScan)) {
+      actionFlags.value.push([`--severity=${SHELLCHECK_TEMPLATE_SEVERITY}`]);
+    }
     for (const flags of actionFlags.value) {
       policies.push({
         version: null,
@@ -599,7 +603,7 @@ export async function repoShellcheckPolicy(
         workflowFiles: [path],
       });
     }
-    const commands = runSteps.flatMap(executableShellCommands).filter(
+    const commands = runSteps.filter((step) => !isTemplateShellcheckScan(step)).flatMap(executableShellCommands).filter(
       isShellcheckInvocation,
     );
     if (
@@ -799,6 +803,7 @@ export async function shellcheckDelegations(
     const bodies = workflowRunStepBodies(text);
     if (!bodies.ok) return bodies;
     for (const step of bodies.value) {
+      if (isTemplateShellcheckScan(step)) continue;
       const inline = executableShellCommands(step).filter(
         isShellcheckInvocation,
       );

@@ -5917,9 +5917,11 @@ gates do (see that bullet):
    - `shellcheck` on changed `.sh` files when a tracked workflow contains the
      supported `find . -name "*.sh" -type f -exec shellcheck … {} +` form, or on
      the action's named shell files and executable extensionless shell scripts for a
-     `ludeeus/action-shellcheck` step (the shape the worker syncs into Bash
-     repositories) that sets only `scandir: .` and `severity`, which the gate
-     runs as `--severity=<level>`. The gate carries the
+     `ludeeus/action-shellcheck` step that sets only `scandir: .` and
+     `severity`, which the gate runs as `--severity=<level>`. The generated
+     ShellCheck template now installs the manifest CLI and emits a shared
+     scan script; the gate recognises that complete script and applies the
+     same shell-file selection with `--severity=warning`. The gate carries the
      workflow's options (including exclusions, an explicit shell dialect and
      value-taking options such as `-S warning` or `--enable all`) and runs from
      the repository root. It selects the nearest tracked `.shellcheckrc` or
