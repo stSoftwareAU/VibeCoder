@@ -40,8 +40,8 @@
     },
     {
       "name": "docker.io/floci/floci",
-      "tag": "2.3.0",
-      "digest": "sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9",
+      "tag": "2.7.0",
+      "digest": "sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687",
       "arg": "FLOCI_IMAGE",
       "provides": [],
       "notes": "The multi-arch floci image (OCI index digest) whose /app/application Quarkus native binary the floci fragment copies out via a COPY --from=floci stage; nothing from the image's own runtime is used (Issue #3367)."
@@ -411,7 +411,7 @@
     },
     {
       "id": "semgrep",
-      "version": "1.182.1",
+      "version": "1.190.0",
       "versionArg": "SEMGREP_VERSION",
       "commands": [
         "semgrep"
@@ -419,8 +419,8 @@
       "versionCommand": "semgrep",
       "source": "https://pypi.org/project/semgrep",
       "sha256": {
-        "amd64": "bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40",
-        "arm64": "3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3"
+        "arm64": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08",
+        "amd64": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
       },
       "repos": [
         "stSoftwareAU/VibeCoder"
@@ -483,7 +483,7 @@
     },
     {
       "id": "floci",
-      "version": "2.3.0",
+      "version": "2.7.0",
       "fragment": "toolchains/floci.sh",
       "commands": [
         "floci"
@@ -491,8 +491,8 @@
       "versionCommand": "floci",
       "source": "https://hub.docker.com/r/floci/floci",
       "sha256": {
-        "amd64": "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
-        "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
+        "amd64": "ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1",
+        "arm64": "379c7f9f40c31bb267af87478d85caff659ae1fa77fd1523e83763bbbe5a97fa"
       },
       "repos": [
         "stSoftwareAU/VibeCoder"
@@ -520,7 +520,7 @@
     },
     {
       "id": "aws-cli",
-      "version": "2.40.3",
+      "version": "2.44.5",
       "fragment": "toolchains/aws-cli.sh",
       "commands": [
         "aws"
@@ -528,13 +528,13 @@
       "versionCommand": "aws",
       "source": "https://awscli.amazonaws.com",
       "sha256": {
-        "amd64": "4770c06c4ecfc8ba94b60d89e6c7018ab7ea2cf5341b1ef05f6f93c5d6e8b705",
-        "arm64": "4c5f080c6c294eb0da77734c4520f5b5089cf45a4ee757ca34ddf7f9e512e66a"
+        "amd64": "3a82acac31f98f4d89e09ac9d2ced10ec21a1092608d433f5b4949bac2688aa5",
+        "arm64": "6b06897de683ac09777eb96f8b1a5834fbf16a814f9a81dee23ba9960f43702b"
       },
       "repos": [
         "stSoftwareAU/VibeCoder"
       ],
-      "notes": "AWS CLI v2 for the AWS Emulator workflow (Issue #5109). The sha256 pins are of awscli-exe-linux-x86_64-2.40.3.zip (amd64) and awscli-exe-linux-aarch64-2.40.3.zip (arm64). They were computed by downloading each zip on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses awscli.amazonaws.com and downloads.aws.com, so they are not copied from a vendor checksum file. Version 2.40.3 was published on 2026-11-13 (20:18 UTC), which is past the 24 hour quarantine. The fragment fetches only the versioned URL, never a latest alias, verifies with sha256sum -c, and runs aws/install into /usr/local/aws-cli with the symlink in /usr/local/bin."
+      "notes": "AWS CLI v2 for the AWS Emulator workflow (Issue #5109). Both versioned Linux zip archives were downloaded from awscli.amazonaws.com and independently SHA-256 verified on 2026-12-21 for Issue #6017. Version 2.44.5 was published on 2026-12-18, past the 24-hour quarantine. The shared fragment verifies these exact bytes before installing and is used by the container and AWS CI workflow."
     },
     {
       "id": "aws-emulator",

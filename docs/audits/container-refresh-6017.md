@@ -64,21 +64,21 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | cspell | 10.7.0 | 10.7.0 | 2026-12-02T07:49:20.047Z | current-release |
 | graft | 0.25.0 | 0.31.0 | 2026-12-17T00:22:03.026Z | updated |
 | rust | 1.99.1 | 1.99.1 | 2026-10-15 (channel date; time unknown) | held |
-| semgrep | 1.182.1 | 1.182.1 | 2026-10-22T02:11:13.063425Z | unknown |
+| semgrep | 1.182.1 | 1.190.0 | 2026-12-17T19:22:52.522892Z | updated |
 | pyyaml | 6.0.5 | 6.0.5 | 2026-12-15T00:31:17.357270Z | current-release |
 | codegraph | 1.6.7 | 1.6.7 | 2026-11-30T15:13:17Z | current-release |
 | rtk | 1.4.0 | 1.4.0 | 2026-12-16T08:26:32Z | current-release |
-| floci | 2.3.0 | 2.3.0 | unknown | unknown |
+| floci | 2.3.0 | 2.7.0 | 2026-12-15T07:09:24.454006Z | updated |
 | tokeneconomizer | 0.1.0 | 0.1.0 | 2026-10-26T17:03:30Z | current-release |
-| aws-cli | 2.40.3 | 2.40.3 | unknown | unknown |
+| aws-cli | 2.40.3 | 2.44.5 | 2026-12-18T22:50:24Z | updated |
 | aws-emulator | 1.0.385 | 1.0.385 | unknown | unknown |
 | gh | 2.108.0 | 2.108.0 | 2026-12-16T21:45:37Z | current-release |
 | pip | 26.3.1 | 26.3.1 | 2026-12-10T06:47:33.919026Z | current-release |
 | jq | 1.8.2 | 1.8.2 | 2026-06-20T14:11:27Z | current-release |
 | playwright-core | 1.61.0-alpha-1778188671000 | 1.61.0-alpha-1778188671000 | unknown | blocked |
 | docker.io/library/ruby | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | 3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | present by 2026-12-20T01:55:50Z | updated |
-| docker.io/denoland/deno | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | unknown | unknown |
-| docker.io/floci/floci | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | unknown | unknown |
+| docker.io/denoland/deno | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | 2026-12-09T10:48:18.471870Z | current-release |
+| docker.io/floci/floci | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | 2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687 | 2026-12-15T07:09:24.454006Z | updated |
 | sudo | 1.9.16p2-3+deb13u5 | 1.9.16p2-3+deb13u5 | unknown | unknown |
 | playwright-mcp | 0.0.75 | 0.0.75 | unknown | blocked |
 | zizmor | 1.29.0 | 1.33.1 | 2026-11-22T22:36:57Z | updated |
@@ -86,7 +86,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | Trivy | 0.70.0 (Action default) | 0.77.0 | 2026-12-01T10:54:41Z | updated |
 | cargo-audit | 0.22.2 | 0.23.0 | 2026-11-10T13:59:23Z | updated |
 | cargo-edit | 0.13.14 | 0.13.14 | 2026-10-21T21:59:24Z | current-release |
-| Checkov | 3.3.29 | 3.3.29 | 2026-10-13T11:40:02.495789Z | unknown |
+| Checkov | 3.3.29 | 3.4.15 | 2026-12-13T09:58:51.320924Z | updated |
 | CodeQL | 2.27.7 | 2.27.7 | 2026-12-14T17:56:13Z | current-release |
 | cargo-llvm-cov | floating action input | 0.9.4 | 2026-12-06T14:09:12Z | updated |
 
@@ -105,28 +105,30 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   candidate fail the worker no-MCP protocol; see the real observations below.
 - Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
   warnings or overwrite other repositories' toolchain policies.
-- Semgrep: 1.190.0 wheels are published, non-yanked and old enough. OCI metadata
-  returns HTTP 403, so the wheel and both CI image references stay coupled at
-  1.182.1. Checkov similarly retains its complete 3.3.29 image reference: PyPI
-  advertises 3.4.15, but its matching image cannot be verified.
-- Floci: GitHub reports 2.7.0, published 15 December, with standalone native
-  asset digests. Its OCI index and the identity of `/app/application` inside
-  that image remain unverified. A standalone asset is not assumed to match
-  the image payload: both the 2.3.0 image and its native hashes remain together.
-- AWS CLI: the upstream v2 changelog commit `1fd455a310c7` names 2.44.5
-  (18 December, 22:11 UTC). The actual distribution host returns HTTP 403;
-  binary publication, signature and checksums are unknown. AWS Emulator's
-  official LTS `versions.json` and package host also return HTTP 403; retain
-  its version, package revision and both checksums.
+- Semgrep and Checkov: host-side verification resolved the earlier worker-egress
+  failures. Semgrep 1.190.0's non-yanked Linux wheels were downloaded and matched
+  to their PyPI hashes. Its OCI index and both platform manifests were verified,
+  then all CI/local references moved together. Checkov 3.4.15's OCI index and
+  both platform manifests were likewise verified. Exact receipts are in JSON.
+- Floci: the 2.7.0 OCI index, AMD64/ARM64 manifests and every downloaded layer
+  matched their content digests. The native `/app/application` was independently
+  extracted and hashed for each platform; those hashes and the image move together.
+- AWS CLI: both 2.44.5 versioned Linux archives are now independently downloaded
+  and hashed from the official distribution host. The last-modified timestamp
+  clears the release-age floor. No signature-verification claim is made. The
+  shared CI/container installer still verifies the exact archive and runs the
+  installed version check. AWS Emulator's official LTS endpoint still returns
+  HTTP 403; its existing version, revision and hashes remain held as unknown.
 - Ruby 3.4-trixie: the immutable Docker Official Images metadata snapshot
   `03f0eced2dd8952d662ed464edbaf3be06614a28` records the selected OCI index
   and separate AMD64/ARM64 manifest digests, both with Ruby 3.4.13. The snapshot
   existed by 20 December, 01:55:50 UTC, proving more than 24 hours of age.
   Exact registry publication time is unknown; no advisory exception is used.
   The upstream local package list names a different image ID and is excluded.
-- Deno bin-2.9.9: Docker Hub and OCI endpoints return HTTP 403. Retain its
-  complete digest reference. Debian's security index
-  returns HTTP 403, so sudo's exact `1.9.16p2-3+deb13u5` pin is retained.
+- Deno bin-2.9.9: the host verified the existing OCI index and both platform
+  manifests; Docker Hub records publication on 9 December, 10:48:18 UTC. No
+  change is needed. Debian's security index is now reachable but does not list
+  the pinned sudo package; distro-package currency remains unverified.
 - Ruby 3.4.13 is recorded in both platform metadata sections. The base's
   bash, coreutils, git, curl, ca-certificates and Python package versions, and
   the browser apt dependency inventory, remain unknown without a built/pulled

@@ -147,7 +147,7 @@ export const PINNED_ACTIONS: Readonly<Record<string, ActionPin>> = {
  * job (Issue #4341). A test asserts the two references stay in lock-step.
  */
 export const SEMGREP_IMAGE_DIGEST =
-  "sha256:451b3d875c00dac7ed5db5293e584a07de11449a409c10b3c2d2652f429630b6";
+  "sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402";
 
 /**
  * Release tag the digest was captured from (Issue #4403): a bare digest is
@@ -155,7 +155,7 @@ export const SEMGREP_IMAGE_DIGEST =
  * carries the tag too — `semgrep/semgrep:<tag>@<digest>` stays byte-for-byte
  * pinned AND trackable by an updater.
  */
-export const SEMGREP_IMAGE_TAG = "1.182.1";
+export const SEMGREP_IMAGE_TAG = "1.190.0";
 
 /** Fully-qualified, tag+digest-pinned Semgrep container image reference. */
 export const SEMGREP_IMAGE =
@@ -163,15 +163,15 @@ export const SEMGREP_IMAGE =
 
 /**
  * Checkov container image digest: the multi-arch OCI index (manifest-list)
- * digest of `bridgecrew/checkov:3.3.29`, resolved from the Docker Hub registry
- * on 2026-10-20. The tag was pushed 2026-10-13, so it is past the 24h
+ * digest of `bridgecrew/checkov:3.4.15`, resolved from the Docker Hub registry
+ * on 2026-12-21. The tag was pushed 2026-12-13, so it is past the 24h
  * supply-chain quarantine (Issue #1613).
  */
 export const CHECKOV_IMAGE_DIGEST =
-  "sha256:3cc125b5337717b7303dbddd4e79374c120687b5ff6a24f9abdad56b562469f3";
+  "sha256:acd111fb24e3d81856817aa2fbd113f39f0d40fcc895fb7670e5421731a053bc";
 
 /** Release tag the Checkov digest was resolved from. */
-export const CHECKOV_IMAGE_TAG = "3.3.29";
+export const CHECKOV_IMAGE_TAG = "3.4.15";
 
 /**
  * Fully-qualified, tag+digest-pinned Checkov container image reference. This

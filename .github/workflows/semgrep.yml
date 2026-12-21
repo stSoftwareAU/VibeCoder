@@ -31,8 +31,8 @@ jobs:
       # AND carrying the release tag so an updater can resolve a bump against
       # it (Issue #4403, GHA-SUPPLY-011): a bare digest froze at
       # `latest`-of-2026-06-20 with nothing able to move it.
-      # Manifest-list digest of semgrep/semgrep:1.182.1 (released 2026-10-22).
-      image: semgrep/semgrep:1.182.1@sha256:451b3d875c00dac7ed5db5293e584a07de11449a409c10b3c2d2652f429630b6
+      # Manifest-list digest of semgrep/semgrep:1.190.0 (released 2026-12-17).
+      image: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

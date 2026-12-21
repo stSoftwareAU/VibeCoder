@@ -66,7 +66,7 @@ jobs:
           sudo install -m 0755 container/aws-emulator-run.sh /usr/local/bin/aws-emulator-run
 
       - name: Install the pinned AWS CLI
-        # The runner image ships its own aws-cli; replace it with the 2.40.3
+        # The runner image ships its own aws-cli; replace it with the 2.44.5
         # the worker container uses, through the same sha256-checked fragment,
         # so CI and the container run the same CLI (Issue #5110).
         run: |

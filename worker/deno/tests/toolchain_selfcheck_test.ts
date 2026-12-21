@@ -318,7 +318,7 @@ const REAL_IMAGE_OUTPUT: Record<
   // prints the bare version, so the manifest entry needs no versionArgs.
   graft: { command: "0.31.0\n" },
   rust: { command: "cargo 1.99.1 (5f94df478 2026-08-27)\n" },
-  semgrep: { command: "1.182.1\n" },
+  semgrep: { command: "1.190.0\n" },
   pyyaml: { module: "6.0.5\n" },
   // The bare-version shape was captured by running the 1.6.2 tarball
   // (Issue #2153); the version token follows the 1.6.7 pin (Issue #6017),
@@ -331,7 +331,7 @@ const REAL_IMAGE_OUTPUT: Record<
   // The native binary has no --version flag, so container/toolchains/
   // floci.sh installs a /usr/local/bin/floci wrapper whose --version prints
   // "floci <pinned version>" (Issue #3367).
-  floci: { command: "floci 2.3.0\n" },
+  floci: { command: "floci 2.7.0\n" },
   // The wrapper container/toolchains/tokeneconomizer.sh installs prints
   // "tokeneconomizer <version> (commit <commit>)" for --version. Captured by
   // running the real fragment against the real pinned archive (Issue #4955);

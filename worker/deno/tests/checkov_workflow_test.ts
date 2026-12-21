@@ -277,7 +277,7 @@ Deno.test("checkov_workflow - checkov.yml and quality.yml are in lock-step", asy
 
 Deno.test("checkov_workflow - a changed image digest is reported", async () => {
   const { checkov, quality } = await readWorkflows();
-  const fixture = checkov.replace("sha256:3cc125b5", "sha256:3cc125b4");
+  const fixture = checkov.replace(/sha256:[a-f0-9]{64}/, `sha256:${"0".repeat(64)}`);
   assert(fixture !== checkov, "fixture did not change the digest");
   assertProblem(
     lockStepProblems(fixture, quality),

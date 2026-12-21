@@ -735,12 +735,12 @@
       "section": "toolchains",
       "component": "semgrep",
       "before": "1.182.1",
-      "after": "1.182.1",
+      "after": "1.190.0",
       "latestObserved": "1.190.0",
-      "publishedAt": "2026-10-22T02:11:13.063425Z",
+      "publishedAt": "2026-12-17T19:22:18.405783Z",
       "source": "https://pypi.org/pypi/semgrep/1.182.1/json",
-      "status": "unknown",
-      "reason": "1.190.0 wheels are published and eligible, but the matching OCI image index is HTTP 403. Keep wheel and both CI image pins at 1.182.1 together; the current version is not claimed up to date.",
+      "status": "updated",
+      "reason": "Official Docker Hub tag metadata and OCI index were fetched on the host; the downloaded index and each selected architecture manifest match their content digests. Both AMD64 and ARM64 are present. The worker egress failure is no longer an integrity blocker.",
       "withdrawal": "Selected release files are not yanked.",
       "integrity": "PyPI SHA-256 matches: semgrep-1.182.1-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_aarch64.whl, semgrep-1.182.1-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_x86_64.whl",
       "beforeSha256": {
@@ -748,8 +748,8 @@
         "arm64": "3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3"
       },
       "afterSha256": {
-        "amd64": "bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40",
-        "arm64": "3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3"
+        "arm64": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08",
+        "amd64": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
       },
       "hostSha256": null,
       "codeModeHost": null,
@@ -761,6 +761,41 @@
         "latestObserved": "1.190.0",
         "publishedAt": "2026-12-17T19:22:45.169486Z",
         "yanked": false
+      },
+      "registryVerification": {
+        "version": "1.190.0",
+        "digest": "sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402",
+        "publishedAt": "2026-12-17T19:22:18.405783Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:0c0fe9fef107f51e1f5b14be4214f6763da376af817efef17e30a859671dbdf9"
+          },
+          "arm64": {
+            "digest": "sha256:82f057d07952bcd966c988de398c4547159d3a8efe368affd6c47b2c9277d567"
+          }
+        }
+      },
+      "wheelVerification": {
+        "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_aarch64.whl": {
+          "url": "https://files.pythonhosted.org/packages/ff/3f/aa8a96b3e3b8f92fea02c4539eb684f8860359fc17b1799006f2a121741e/semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_aarch64.whl",
+          "digests": {
+            "blake2b_256": "ff3faa8a96b3e3b8f92fea02c4539eb684f8860359fc17b1799006f2a121741e",
+            "md5": "b6dc221a929bf48e086be85606a0ba48",
+            "sha256": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08"
+          },
+          "upload_time_iso_8601": "2026-12-17T19:22:48.901094Z",
+          "yanked": false
+        },
+        "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl": {
+          "url": "https://files.pythonhosted.org/packages/3f/42/7f8434f18c4a915ef59b444d074ad8a57cbec65d45df284f21654f94789d/semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl",
+          "digests": {
+            "blake2b_256": "3f427f8434f18c4a915ef59b444d074ad8a57cbec65d45df284f21654f94789d",
+            "md5": "a8321d44686ad882646b7d657bfe41bf",
+            "sha256": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
+          },
+          "upload_time_iso_8601": "2026-12-17T19:22:52.522892Z",
+          "yanked": false
+        }
       }
     },
     {
@@ -877,12 +912,12 @@
       "section": "toolchains",
       "component": "floci",
       "before": "2.3.0",
-      "after": "2.3.0",
+      "after": "2.7.0",
       "latestObserved": "2.7.0",
-      "publishedAt": null,
+      "publishedAt": "2026-12-15T07:09:24.454006Z",
       "source": "https://hub.docker.com/r/floci/floci",
-      "status": "unknown",
-      "reason": "GitHub publishes the 2.7.0 standalone native asset digests, but the OCI index and identity of /app/application inside that image cannot be verified. Retain the coupled 2.3.0 image/native pins rather than assume a standalone release binary matches the image payload.",
+      "status": "updated",
+      "reason": "Official Docker Hub tag metadata and OCI index were fetched on the host; the downloaded index and each selected architecture manifest match their content digests. Both AMD64 and ARM64 are present. The worker egress failure is no longer an integrity blocker. Every downloaded layer was digest-verified; /app/application was extracted from each image and hashed independently.",
       "withdrawal": "unknown",
       "integrity": "Retained baseline pin; artefact was not downloaded again in this run.",
       "beforeSha256": {
@@ -890,8 +925,8 @@
         "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
       },
       "afterSha256": {
-        "amd64": "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
-        "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
+        "amd64": "ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1",
+        "arm64": "379c7f9f40c31bb267af87478d85caff659ae1fa77fd1523e83763bbbe5a97fa"
       },
       "hostSha256": null,
       "codeModeHost": null,
@@ -912,6 +947,21 @@
       "assetDigestMatches": {
         "amd64": [],
         "arm64": []
+      },
+      "registryVerification": {
+        "version": "2.7.0",
+        "digest": "sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687",
+        "publishedAt": "2026-12-15T07:09:24.454006Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:94a3fd95f8ea95db5c1ca485e394c7fd6858c90226c0817fafdd5f383cb4fd30",
+            "binarySha256": "ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1"
+          },
+          "arm64": {
+            "digest": "sha256:c5185559dce01b41dc416593aa3deb2405832744ad9b87cefad2800508f47d3a",
+            "binarySha256": "379c7f9f40c31bb267af87478d85caff659ae1fa77fd1523e83763bbbe5a97fa"
+          }
+        }
       }
     },
     {
@@ -950,12 +1000,12 @@
       "section": "toolchains",
       "component": "aws-cli",
       "before": "2.40.3",
-      "after": "2.40.3",
+      "after": "2.44.5",
       "latestObserved": "2.44.5",
-      "publishedAt": null,
+      "publishedAt": "2026-12-18T22:50:24Z",
       "source": "https://awscli.amazonaws.com",
-      "status": "unknown",
-      "reason": "Official v2 changelog now lists 2.44.5. Binary publication time, signatures and hashes are unknown: awscli.amazonaws.com is inaccessible. Changelog presence alone does not select a binary.",
+      "status": "updated",
+      "reason": "Both versioned Linux zip archives were downloaded from the official AWS distribution host and independently hashed. The release clears the 24-hour floor. Signature verification was not performed; build-time checksum and executable-version checks remain mandatory.",
       "withdrawal": "unknown",
       "integrity": "Retained baseline pin; artefact was not downloaded again in this run.",
       "beforeSha256": {
@@ -963,8 +1013,8 @@
         "arm64": "4c5f080c6c294eb0da77734c4520f5b5089cf45a4ee757ca34ddf7f9e512e66a"
       },
       "afterSha256": {
-        "amd64": "4770c06c4ecfc8ba94b60d89e6c7018ab7ea2cf5341b1ef05f6f93c5d6e8b705",
-        "arm64": "4c5f080c6c294eb0da77734c4520f5b5089cf45a4ee757ca34ddf7f9e512e66a"
+        "amd64": "3a82acac31f98f4d89e09ac9d2ced10ec21a1092608d433f5b4949bac2688aa5",
+        "arm64": "6b06897de683ac09777eb96f8b1a5834fbf16a814f9a81dee23ba9960f43702b"
       },
       "hostSha256": null,
       "codeModeHost": null,
@@ -974,7 +1024,19 @@
       "recheck": {
         "source": "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.5.zip",
         "error": "curl: (22) The requested URL returned error: 403"
-      }
+      },
+      "distributionVerification": [
+        {
+          "source": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.5.zip",
+          "sha256": "3a82acac31f98f4d89e09ac9d2ced10ec21a1092608d433f5b4949bac2688aa5",
+          "size": 80782557
+        },
+        {
+          "source": "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.5.zip",
+          "sha256": "6b06897de683ac09777eb96f8b1a5834fbf16a814f9a81dee23ba9960f43702b",
+          "size": 78236649
+        }
+      ]
     },
     {
       "section": "toolchains",
@@ -1192,10 +1254,10 @@
       "before": "bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9",
       "after": "bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9",
       "latestObserved": "unknown",
-      "publishedAt": null,
+      "publishedAt": "2026-12-09T10:48:18.47187Z",
       "source": "https://hub.docker.com/v2/repositories/denoland/deno/tags/bin-2.9.9",
-      "status": "unknown",
-      "reason": "Docker Hub and the OCI registry return HTTP 403. New index publication time, architecture manifests and raw image binary hashes cannot be verified; retain the complete coupled pin.",
+      "status": "current-release",
+      "reason": "Official Docker Hub tag metadata and OCI index were fetched on the host; the downloaded index and each selected architecture manifest match their content digests. Both AMD64 and ARM64 are present. The worker egress failure is no longer an integrity blocker.",
       "withdrawal": "unknown",
       "integrity": "Existing multi-architecture index digest retained; not independently re-resolved here.",
       "ageException": null,
@@ -1209,18 +1271,31 @@
           "source": "https://github.com/denoland/deno/releases/tag/v2.9.9",
           "imageIndexPublication": "unknown"
         }
+      },
+      "registryVerification": {
+        "version": "bin-2.9.9",
+        "digest": "sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9",
+        "publishedAt": "2026-12-09T10:48:18.47187Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:b3923363c61f9243213f6a5d904b15779cc60949b5aff80931fa54ffea48ee52"
+          },
+          "arm64": {
+            "digest": "sha256:bf237d65b067bc061036cafebfca138b5f034a2e2f9433d4e73cb1df008d3614"
+          }
+        }
       }
     },
     {
       "section": "images",
       "component": "docker.io/floci/floci",
       "before": "2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9",
-      "after": "2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9",
+      "after": "2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687",
       "latestObserved": "unknown",
-      "publishedAt": null,
+      "publishedAt": "2026-12-15T07:09:24.454006Z",
       "source": "https://hub.docker.com/v2/repositories/floci/floci/tags/2.3.0",
-      "status": "unknown",
-      "reason": "Docker Hub and the OCI registry return HTTP 403. New index publication time, architecture manifests and raw image binary hashes cannot be verified; retain the complete coupled pin.",
+      "status": "updated",
+      "reason": "Official Docker Hub tag metadata and OCI index were fetched on the host; the downloaded index and each selected architecture manifest match their content digests. Both AMD64 and ARM64 are present. The worker egress failure is no longer an integrity blocker.",
       "withdrawal": "unknown",
       "integrity": "Existing multi-architecture index digest retained; not independently re-resolved here.",
       "ageException": null,
@@ -1228,6 +1303,21 @@
       "recheck": {
         "source": "https://hub.docker.com/v2/repositories/floci/floci/tags/2.3.0",
         "error": "curl: (22) The requested URL returned error: 403"
+      },
+      "registryVerification": {
+        "version": "2.7.0",
+        "digest": "sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687",
+        "publishedAt": "2026-12-15T07:09:24.454006Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:94a3fd95f8ea95db5c1ca485e394c7fd6858c90226c0817fafdd5f383cb4fd30",
+            "binarySha256": "ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1"
+          },
+          "arm64": {
+            "digest": "sha256:c5185559dce01b41dc416593aa3deb2405832744ad9b87cefad2800508f47d3a",
+            "binarySha256": "379c7f9f40c31bb267af87478d85caff659ae1fa77fd1523e83763bbbe5a97fa"
+          }
+        }
       }
     },
     {
@@ -1359,13 +1449,13 @@
       "section": "ci-only",
       "component": "Checkov",
       "before": "3.3.29",
-      "after": "3.3.29",
+      "after": "3.4.15",
       "latestObserved": "3.4.15",
-      "publishedAt": "2026-10-13T11:40:02.495789Z",
+      "publishedAt": "2026-12-13T09:58:51.320924Z",
       "source": "https://pypi.org/pypi/checkov/json",
-      "status": "unknown",
+      "status": "updated",
       "integrity": "Retain bridgecrew/checkov:3.3.29@sha256:3cc125b5337717b7303dbddd4e79374c120687b5ff6a24f9abdad56b562469f3 in CI and the local gate.",
-      "reason": "PyPI latest 3.4.15 published 2026-12-13T09:47:04.303369Z, but corresponding OCI tag, index digest and image availability cannot be verified (registry HTTP 403). Keep coupled image pins; not claimed current.",
+      "reason": "Official Docker Hub tag metadata and OCI index were fetched on the host; the downloaded index and each selected architecture manifest match their content digests. Both AMD64 and ARM64 are present. The worker egress failure is no longer an integrity blocker.",
       "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
       "ageException": null,
       "recheck": {
@@ -1373,6 +1463,19 @@
         "latestObserved": "3.4.15",
         "publishedAt": "2026-12-13T09:47:04.303369Z",
         "yanked": false
+      },
+      "registryVerification": {
+        "version": "3.4.15",
+        "digest": "sha256:acd111fb24e3d81856817aa2fbd113f39f0d40fcc895fb7670e5421731a053bc",
+        "publishedAt": "2026-12-13T09:58:51.320924Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:9aa854e6872c2007aa6e626bfb34e0b56e4fbe5787f4360730b6f7c030d86f41"
+          },
+          "arm64": {
+            "digest": "sha256:d3fbe0c5f63290ef0f12199f8037b022f199676d4881b1d400f0d88bf0203d41"
+          }
+        }
       }
     },
     {

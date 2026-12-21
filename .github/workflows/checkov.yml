@@ -49,7 +49,7 @@ jobs:
           set -euo pipefail
           status=0
           docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint checkov \
-            bridgecrew/checkov:3.3.29@sha256:3cc125b5337717b7303dbddd4e79374c120687b5ff6a24f9abdad56b562469f3 \
+            bridgecrew/checkov:3.4.15@sha256:acd111fb24e3d81856817aa2fbd113f39f0d40fcc895fb7670e5421731a053bc \
             -d . --framework cloudformation -o json --skip-download \
             > "$RUNNER_TEMP/checkov.json" || status=$?
           deno run --frozen --lock=worker/deno/deno.lock --config worker/deno/deno.json --allow-read \
