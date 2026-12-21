@@ -209,7 +209,7 @@ if (import.meta.main) {
     await Deno.mkdir(poison);
     await Deno.writeTextFile(
       `${poison}/chromium`,
-      "#!/bin/sh\nprintf 'Chromium 149.0.7827.0\\n'\nexit 91\n",
+      "#!/bin/sh\nprintf 'Chromium 149.0.7827.0\\n'\nexit 0\n",
       { mode: 0o755 },
     );
     const path = Deno.env.get("PATH");

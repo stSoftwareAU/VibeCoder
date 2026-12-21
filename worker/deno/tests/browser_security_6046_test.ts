@@ -107,12 +107,10 @@ Deno.test("browser manifest refuses unsafe versions and incorrect revisions", as
   const tool = raw.tools.find((entry: { name: string }) =>
     entry.name === "playwright-core"
   );
-  Object.assign(tool, {
-    version: "1.66.1",
-    browserVersion: "161.0.8219.4",
-    browserRevision: "1260",
-    ffmpegRevision: "1013",
-  });
+  tool.version = "1.66.1";
+  tool.browserVersion = "161.0.8219.4";
+  tool.browserRevision = "1260";
+  tool.ffmpegRevision = "1013";
   const check = () =>
     findBrowserInstallViolations(
       containerfile,
