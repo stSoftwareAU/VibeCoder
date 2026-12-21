@@ -202,11 +202,15 @@ export function createContainerRestartBackoffCommand(
       // a given declaration (Issue #342).
       let launchLogs = optionalString(args["log-dir"]) ?? logDir();
       const stageRoot = providerCredentialStageRoot(resolveContainerLaunchHostPaths(Deno.cwd(), env).homeDir);
-      const launchRecord = `${stageRoot}/.last-worker-launch`;
-      const launchedName = await readCredentialInput(launchRecord);
-      if (launchedName !== null) {
-        providerCredentialStageDir(stageRoot, launchedName);
-        if (!optionalString(args["log-dir"])) launchLogs = `${launchLogs}/launches/${launchedName}`;
+      const launchRecord = `${stageRoot}/.last-worker-launch-v1.json`;
+      const savedLaunch = await readCredentialInput(launchRecord);
+      let launchedProvider: string | undefined;
+      if (savedLaunch !== null) {
+        const launched = JSON.parse(savedLaunch) as { name?: unknown; provider?: unknown };
+        if (typeof launched.name !== "string" || typeof launched.provider !== "string") throw new Error("Malformed host launch record");
+        providerCredentialStageDir(stageRoot, launched.name);
+        launchedProvider = resolveAgentProvider(launched.provider).id;
+        if (!optionalString(args["log-dir"])) launchLogs = `${launchLogs}/launches/${launched.name}`;
         await Deno.remove(launchRecord);
       }
       const quotaPause = await consumeQuotaPauseMarker(launchLogs);
@@ -214,7 +218,7 @@ export function createContainerRestartBackoffCommand(
       // named the one it found spent. Its usage-limit signal lives in the work
       // volume, which the next launch plan cannot read, so the label is kept on
       // the host, outside every container mount, for that plan's selection.
-      if (quotaPause?.providerRelaunch) {
+      if (quotaPause?.providerRelaunch && quotaPause.providerRelaunch === launchedProvider) {
         await recordHostProviderOutage(
           providerCredentialStageRoot(resolveContainerLaunchHostPaths(Deno.cwd(), env).homeDir),
           quotaPause.providerRelaunch,

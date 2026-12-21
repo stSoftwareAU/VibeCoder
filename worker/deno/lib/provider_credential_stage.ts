@@ -368,6 +368,7 @@ export async function stageSelectedProviderCredentials(options: {
       }
       const launchEntries = selectedEntries.filter(entry => !options.stateHomes || !pointers.has(entry.name));
       // A provider-specific allowlist excludes JSON and bare-key backups.
+      let provisionedLogin = false;
       if (secrets.length === 0) {
         const loginFile = provider.id === "codex" ? "auth.json" :
           provider.id === "gemini" ? "oauth_creds.json" : null;
@@ -381,6 +382,7 @@ export async function stageSelectedProviderCredentials(options: {
           else login = await readCredentialInput(source);
           if (login !== null) {
             const provisioned = provisionSubscriptionLogin(provider.id, login);
+            provisionedLogin = true;
             await writePrivateFile(`${stagedSub}/${loginFile}`, provisioned);
             const home = options.stateHomes?.[provider.id];
             if (home) {
@@ -394,6 +396,9 @@ export async function stageSelectedProviderCredentials(options: {
             }
           }
         }
+      }
+      if (secrets.length === 0 && !provisionedLogin) {
+        throw new Error(`Cannot launch: ${provider.id} has no provisioned selected credential or subscription login (Issue #5973).`);
       }
       if (selectedPath !== null || launchEntries.length > 0) {
         const base = selectedPath?.split(/[\\/]/).pop() ?? provider.credentials.file;
@@ -419,15 +424,15 @@ export async function stageSelectedProviderCredentials(options: {
       );
       staged[subdir] = stagedSub;
     }
+    if (subscriptions.length > 0) {
+      await writePrivateFile(`${containerDir}/.subscriptions.json`, JSON.stringify(subscriptions));
+    }
   } catch (error) {
     await removeStagedProviderCredentials(
       options.stageRoot,
       options.containerName,
     );
     throw error;
-  }
-  if (subscriptions.length > 0) {
-    await writePrivateFile(`${containerDir}/.subscriptions.json`, JSON.stringify(subscriptions));
   }
   return staged;
 }

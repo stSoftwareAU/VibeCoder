@@ -413,7 +413,8 @@ function Remove-StagedCredentials {
         # An absent copy is the normal case; a copy that will not go away is
         # a credential left on disk and must be reported (path only, never
         # contents), without throwing out of Exit-Launcher (Issue #5973).
-        if (-not (Test-Path -LiteralPath $stagedCopy)) { return }
+        $stagedConfig = Join-Path $ConfigStageDir $ContainerName
+        if (-not (Test-Path -LiteralPath $stagedCopy) -and -not (Test-Path -LiteralPath $stagedConfig)) { return }
         try {
             $cleanupArgs = @("run", "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
                 "--allow-env", "--allow-read", "--allow-write", "--allow-run",

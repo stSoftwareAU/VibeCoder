@@ -666,11 +666,13 @@ export async function buildLaunchPlanForCommand(
     }
 
     if (!options.reviewRound) {
-      await Deno.writeTextFile(`${stageRoot}/.last-worker-launch`, containerName, { mode: 0o600 });
+      await Deno.writeTextFile(`${stageRoot}/.last-worker-launch-v1.json`, JSON.stringify({ name: containerName, provider: launchProvider.id }), { mode: 0o600 });
     }
     return plan;
   } catch (error) {
     await removeStagedProviderCredentials(stageRoot, containerName);
+    try { await Deno.remove(hostPaths.configStageDir, { recursive: true }); }
+    catch (cleanupError) { if (!(cleanupError instanceof Deno.errors.NotFound)) throw cleanupError; }
     throw error;
   }
 }

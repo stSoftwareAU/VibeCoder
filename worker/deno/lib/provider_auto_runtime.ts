@@ -349,7 +349,13 @@ async function codexStatus(
       };
     }
     if (snapshot.authMode === "chatgpt") {
-      const budget = await probe({ codexHome: home });
+      const budget = await probe({
+        codexHome: home,
+        parentEnv: Object.fromEntries(["PATH", "HOME", "USERPROFILE", "OPENAI_API_KEY", "CODEX_API_KEY"].flatMap(name => {
+          const value = env(name);
+          return value === undefined ? [] : [[name, value]];
+        })),
+      });
       if (budget.known) {
         return subscriptionStatusFromQuotaCandidate(
           quotaCandidateFromCodexBudget("active", budget),

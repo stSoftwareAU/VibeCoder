@@ -1232,7 +1232,7 @@ Deno.test("Issue #5973: a pinned production launch exposes one provider and excl
       ["codex/provider.env", `CODEX_API_KEY=${other}\n`],
       ["claude/auth-backup.json", JSON.stringify({access_token: backup})],
       ["claude/old-key.txt", bare],
-    ]) {
+    ] as const) {
       await Deno.writeTextFile(`${credentialDir}/${path}`, text);
       await Deno.chmod(`${credentialDir}/${path}`, 0o600);
     }

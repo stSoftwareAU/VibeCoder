@@ -167,11 +167,7 @@ export async function selectProviderForLaunch(input: {
         ...(!input.resolveStatus && policy.alternatives.includes(id) ? { availability: "available" as const } : {}),
       };
     }
-    if (outages[id]) {
-      const recovered = status.availability === "available" && status.windows.some(window => (window.remainingPercent ?? 0) > 0);
-      if (recovered) delete outages[id];
-      else status = { ...status, availability: "exhausted" };
-    }
+    if (outages[id]) status = { ...status, availability: "exhausted" };
     statuses.push(status);
   }
   const outagePath = `${input.stageRoot}/${OUTAGE_FILE}`;

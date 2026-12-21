@@ -21,8 +21,9 @@ export async function stageReviewLaunchState(
   const baselines: Record<string, number> = {};
   await Deno.mkdir(`${round}/shared-state`, { recursive: true });
   for (const file of RECORD_FILES) {
-    const source = await readCredentialInput(`${shared}/${file}`, HISTORY_CAP) ?? "";
-    const text = redactSecrets(source);
+    const source = await readCredentialInput(`${shared}/${file}`, HISTORY_CAP);
+    if (source === null && !file.endsWith(".jsonl")) continue;
+    const text = redactSecrets(source ?? "");
     await Deno.writeTextFile(`${round}/shared-state/${file}`, text);
     if (file.endsWith(".jsonl")) baselines[file] = text.split("\n").filter(line => line.trim()).length;
   }

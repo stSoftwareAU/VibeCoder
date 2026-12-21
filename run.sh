@@ -427,7 +427,7 @@ on_exit() {
   if [[ -n "${CREDENTIAL_STAGE_DIR:-}" && -n "${CONTAINER_NAME:-}" &&
     "${CONTAINER_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
     "${CONTAINER_NAME}" != "." && "${CONTAINER_NAME}" != ".." ]]; then
-    if [[ -d "${CREDENTIAL_STAGE_DIR}/${CONTAINER_NAME}" ]]; then
+    if [[ -d "${CREDENTIAL_STAGE_DIR}/${CONTAINER_NAME}" || -d "${CONFIG_STAGE_DIR}/${CONTAINER_NAME}" ]]; then
       bounded 60 "${DENO_CMD}" run --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
         --allow-env --allow-read --allow-write --allow-run \
         "${BASE_DIR}/worker/deno/mod.ts" container-launch-plan --cleanup \

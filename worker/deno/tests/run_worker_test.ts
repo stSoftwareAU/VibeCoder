@@ -275,11 +275,13 @@ for (
       name:
         "a quota-paused run hands its spent pool label to the host through the quota-pause marker",
       spent: { label: "provider-2", resetEpochMs: 1_700_000_000_000 },
+      provider: "codex",
     },
     {
       name:
         "a quota-paused run without a spent pool label leaves the marker's spentCredential unset",
       spent: undefined,
+      provider: undefined,
     },
   ]
 ) {
@@ -305,6 +307,7 @@ for (
               quotaPaused: true,
               quotaResetEpochMs: resetEpochMs,
               ...(scenario.spent ? { spentCredential: scenario.spent } : {}),
+              ...(scenario.provider ? { providerRelaunch: scenario.provider } : {}),
             }),
           declareQuotaPause: async (dir, marker) => {
             const written = await writeQuotaPauseMarker(dir, marker);
@@ -319,6 +322,7 @@ for (
       const marker = await consumeQuotaPauseMarker(logDir);
       assert(marker, "the run must leave a quota-pause marker");
       assertEquals(marker.spentCredential, scenario.spent);
+      assertEquals(marker.providerRelaunch, scenario.provider);
     } finally {
       await Deno.remove(home, { recursive: true });
     }
