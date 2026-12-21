@@ -406,7 +406,14 @@ export function reviewBody(
   const checklist = checklistLines(review);
   for (const v of review.earlierFindings ?? []) {
     if (v.verdict !== "disproved") continue;
-    lines.push("", `Finding ${v.index} independently disproved: ${plain(v.note)}. Head ${plain(v.evidence!.headSha)}, base ${plain(v.evidence!.baseSha)}; contract: ${plain(v.evidence!.contract.file)}; sources: ${v.evidence!.sources.map((s) => plain(s.file)).join(", ")}.`);
+    lines.push(
+      "",
+      `Finding ${v.index} independently disproved: ${plain(v.note)}. Head ${
+        plain(v.evidence!.headSha)
+      }, base ${plain(v.evidence!.baseSha)}; contract: ${
+        plain(v.evidence!.contract.file)
+      }; sources: ${v.evidence!.sources.map((s) => plain(s.file)).join(", ")}.`,
+    );
   }
   if (checklist.length > 0) lines.push("", ...checklist);
   if (filed.length > 0) {

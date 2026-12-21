@@ -7,7 +7,10 @@ import {
   reviewRepairFindings,
   verifiedEarlierDisproofs,
 } from "../lib/earlier_findings.ts";
-import { ARITHMETIC, rebuttalFixture } from "./support/review_rebuttal_fixture.ts";
+import {
+  ARITHMETIC,
+  rebuttalFixture,
+} from "./support/review_rebuttal_fixture.ts";
 import { git } from "./support/git_repo_fixture.ts";
 
 Deno.test("review retry findings keep original problem and Fix across re-reviews", () => {
@@ -110,7 +113,7 @@ Deno.test("earlier findings - malformed verdicts never become a clean result", (
 Deno.test("earlier findings - independently disproved is distinct from fixed and preserves its evidence", () => {
   const verdict = {
     index: 1,
-    verdict: "disproved",
+    verdict: "disproved" as const,
     note: "Clamping would break the signed adjustment caller.",
     evidence: {
       finding: "Clamp negative adjustments",
@@ -122,7 +125,13 @@ Deno.test("earlier findings - independently disproved is distinct from fixed and
   };
   assertEquals(parseEarlierVerdicts([verdict]), [verdict]);
   // Parsing is not independent validation and cannot by itself retire a finding.
-  assertEquals(earlierFindingGaps(["Clamp negative adjustments"], parseEarlierVerdicts([verdict])).length, 1);
+  assertEquals(
+    earlierFindingGaps(
+      ["Clamp negative adjustments"],
+      parseEarlierVerdicts([verdict]),
+    ).length,
+    1,
+  );
 });
 
 const original = {
@@ -307,23 +316,63 @@ Deno.test("disproof evidence - authentic citations resolve one finding; fabricat
   const f = await rebuttalFixture();
   try {
     const verdict = f.disproof(ARITHMETIC);
-    const check = (verdicts: ReturnType<typeof parseEarlierVerdicts>, revisions = { headSha: f.headSha, baseSha: f.baseSha }) =>
+    const check = (
+      verdicts: ReturnType<typeof parseEarlierVerdicts>,
+      revisions = { headSha: f.headSha, baseSha: f.baseSha },
+    ) =>
       verifiedEarlierDisproofs([ARITHMETIC], verdicts, {
         ...revisions,
-        readSource: async (sha, file) => { const r = await git(["show", `${sha}:${file}`], f.clone); return r.code === 0 ? r.stdout : null; },
+        readSource: async (sha, file) => {
+          const r = await git(["show", `${sha}:${file}`], f.clone);
+          return r.code === 0 ? r.stdout : null;
+        },
       });
     const accepted = await check([verdict]);
     assertEquals(earlierFindingGaps([ARITHMETIC], [verdict], accepted), []);
-    for (const invalid of [
-      [], [verdict, verdict],
-      [{ ...verdict, evidence: { ...verdict.evidence!, finding: "Another finding" } }],
-      [{ ...verdict, evidence: { ...verdict.evidence!, sources: [{ file: "adjust.ts", quote: "return 0;" }] } }],
-      [{ ...verdict, evidence: { ...verdict.evidence!, contract: { file: "CONTRACT.md", quote: "Clamp everything." } } }],
-    ]) assertEquals((await check(invalid)).size, 0);
-    assertEquals((await check([verdict], { headSha: f.baseSha, baseSha: f.baseSha })).size, 0);
-    assertEquals((await check([verdict], { headSha: f.headSha, baseSha: f.headSha })).size, 0);
-    for (const evidence of [undefined, {}, { ...verdict.evidence, sources: [] }, { ...verdict.evidence, contract: { file: "CONTRACT.md", quote: " " } }, { ...verdict.evidence, sources: [{ file: "../outside", quote: "text" }] }]) {
+    for (
+      const invalid of [
+        [],
+        [verdict, verdict],
+        [{
+          ...verdict,
+          evidence: { ...verdict.evidence!, finding: "Another finding" },
+        }],
+        [{
+          ...verdict,
+          evidence: {
+            ...verdict.evidence!,
+            sources: [{ file: "adjust.ts", quote: "return 0;" }],
+          },
+        }],
+        [{
+          ...verdict,
+          evidence: {
+            ...verdict.evidence!,
+            contract: { file: "CONTRACT.md", quote: "Clamp everything." },
+          },
+        }],
+      ]
+    ) assertEquals((await check(invalid)).size, 0);
+    assertEquals(
+      (await check([verdict], { headSha: f.baseSha, baseSha: f.baseSha })).size,
+      0,
+    );
+    assertEquals(
+      (await check([verdict], { headSha: f.headSha, baseSha: f.headSha })).size,
+      0,
+    );
+    for (
+      const evidence of [undefined, {}, { ...verdict.evidence, sources: [] }, {
+        ...verdict.evidence,
+        contract: { file: "CONTRACT.md", quote: " " },
+      }, {
+        ...verdict.evidence,
+        sources: [{ file: "../outside", quote: "text" }],
+      }]
+    ) {
       assertThrows(() => parseEarlierVerdicts([{ ...verdict, evidence }]));
     }
-  } finally { await f.cleanup(); }
+  } finally {
+    await f.cleanup();
+  }
 });

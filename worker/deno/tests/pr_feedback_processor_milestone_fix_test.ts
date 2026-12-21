@@ -319,26 +319,33 @@ Deno.test("processPrFeedback - gated head: pr_review fix PR creation failure => 
     },
   });
 
+  const workDir = await Deno.makeTempDir({ prefix: "milestone-fix-review-" });
   const processorDeps: PrFeedbackProcessorDeps = {
     promptsDir: PROMPTS_DIR,
     logger: makeSilentLogger(),
     deps,
-    workDir: "/tmp/test-milestone-fix-pr-fail-review",
-    workRoot: "/tmp/test-milestone-fix-pr-fail-review",
+    workDir,
+    workRoot: workDir,
     verifyPushFn: REMOTE_CONFIRMS_PUSH,
+    feedbackVerifierFn: () =>
+      Promise.resolve({ ok: true, value: undefined, settlementVerified: true }),
   };
 
-  const result = await processPrFeedback(
-    makeInput({ commentType: "pr_review" }),
-    processorDeps,
-  );
-  assertEquals(result.ok, true);
+  try {
+    const result = await processPrFeedback(
+      makeInput({ commentType: "pr_review" }),
+      processorDeps,
+    );
+    assertEquals(result.ok, true);
 
-  assertEquals(markCommentProcessedSpy.length, 0);
-  assertEquals(handlePrCommentFailureSpy.length, 1);
-  assertStringIncludes(handlePrCommentFailureSpy[0] ?? "", "could not raise");
-  for (const body of captured.comments) {
-    assertEquals(body.includes("manually"), false);
+    assertEquals(markCommentProcessedSpy.length, 0);
+    assertEquals(handlePrCommentFailureSpy.length, 1);
+    assertStringIncludes(handlePrCommentFailureSpy[0] ?? "", "could not raise");
+    for (const body of captured.comments) {
+      assertEquals(body.includes("manually"), false);
+    }
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
   }
 });
 

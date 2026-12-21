@@ -453,7 +453,8 @@ Issue #3114 widened the rule from paths and copies to the whole defect
 class. A finding's locations are examples, not the list: before
 committing, the agent states the defect as a class — the false claim, the
 missing guard or rule, the uncovered order of a race, the stale clock —
-and finds every instance of it in the head. That covers every caller or
+and finds every instance in the head caused, newly exposed/aggravated by
+this PR, or covered by its approved requirements. That covers every caller or
 builder of the same shape, test names as well as code comments and docs,
 each order of the parties to a race and every window between their
 steps, and every later iteration of a loop that reads a time budget.
@@ -462,7 +463,9 @@ Each instance is fixed or rebutted with the reason, and
 were fixed. Re-reviews had kept raising findings as "only partly fixed"
 because the fix stopped at the named locations (VibeCoder#3066, #3068, #3065,
 GRQ-AutoTrader#2210, #2220); another instance of the class left in the
-head is now a blocking self-review finding.
+head is a blocking self-review finding when it meets that material scope test.
+Unrelated unchanged debt is deduplicated and linked separately; insignificant
+preferences need neither changes nor tickets.
 
 #### Verify the description that will be published (Issue #3982)
 
@@ -736,9 +739,9 @@ Sometimes a review comment asks for something that looks too large for one run,
 or turns on a product choice. The pr_feedback prompt's **Decide, Never Hand
 Back** rule has the agent decide such a choice itself, stating the assumption in
 `.pr_response_message` so the reviewer can overturn it with one more comment,
-and rebut a request it judges wrong for this PR with the reasons. Work
-discovered on the way (a new edge case, stricter semantics, hardening beyond a
-criterion's words, or a pre-existing defect) may instead be **split out** to an
+and rebut a request it judges wrong for this PR with the reasons. Actionable unrelated pre-existing work that the PR neither causes nor newly
+exposes/aggravates and its approved requirements do not cover may be **split
+out** to an
 open `idle-task` issue, linked in `.pr_response_message` as "Split out to #N"
 (Issue #5896). It never asks for `needs-human`, never asks the reviewer to
 clarify, and never files a follow-up issue for the remainder of the issue's own

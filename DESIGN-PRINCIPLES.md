@@ -36,9 +36,8 @@ to complete that issue; nothing more from a person is needed or wanted.
   A run that runs out of time may push a **draft** PR marked `Part of #N` and
   the worker carries on with the same issue automatically. It never files a new
   issue for the remainder: a new issue needs a human to read and
-  approve it, and the original issue was already approved. Discovered work (a
-  new edge case, stricter semantics, hardening beyond a criterion's words, a
-  pre-existing defect) is the exception and goes to a new `idle-task` issue
+  approve it, and the original issue was already approved. Actionable unrelated pre-existing work that the PR neither causes nor
+  newly exposes/aggravates, and its approved requirements do not cover, is the exception and goes to a new `idle-task` issue
   (Issue #5896). "You ask for a
   hamburger, you don't get two buns and a follow-up ticket for the patty."
   Finishing in the PR never requires a human verification that cannot happen
@@ -936,7 +935,8 @@ an actionable unrelated pre-existing defect that the PR neither causes nor
 newly exposes/aggravates goes in the review's `unrelatedIssues`. Insignificant
 preferences and nits need neither changes nor tickets. It is filed as a new issue
 labelled `idle-task`, deduplicated against open issues, at most 3 per review,
-and does not block. If the review finds log4j in use but this PR did not add it,
+and does not block. If the review finds unrelated log4j use this PR did not add or aggravate,
+and no current required check or security policy requires its correction here,
 the PR is approved and an issue is filed to update log4j. (3) An earlier finding
 is not escalated: a re-review judges its original ask against the current
 contract and callers, with a reproducer or precise source evidence. Independently

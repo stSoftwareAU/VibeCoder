@@ -484,7 +484,9 @@ export interface PrePrVerifierInput {
 
 export type PrePrVerifierResult =
   | {
-    status: "checked"; review: ReviewReply; run?: ClaudeRunResult;
+    status: "checked";
+    review: ReviewReply;
+    run?: ClaudeRunResult;
     /** Worker-resolved revisions, not values supplied by the model. */
     revisions?: { headSha: string; baseSha: string };
   }
@@ -1304,8 +1306,11 @@ async function verifyInCheckout(
   try {
     const parsed = parseReviewReply(run.output ?? "");
     const disproved = await verifiedEarlierDisproofs(
-      input.previousFindings ?? [], parsed.earlierFindings ?? [], {
-        headSha, baseSha,
+      input.previousFindings ?? [],
+      parsed.earlierFindings ?? [],
+      {
+        headSha,
+        baseSha,
         readSource: async (sha, file) => {
           const r = await deps.runGit(["show", `${sha}:${file}`], checkout);
           return r?.code === 0 ? r.stdout : null;

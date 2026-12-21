@@ -1792,7 +1792,7 @@ export interface BabysitterRepairFinishDeps {
   syncBodyFn?: typeof syncPrBodyFromSummary;
   /**
    * Dismisses the reviews a repair addressed. Called only with the reviews the
-   * independent verifier judged fixed (Issue #4657).
+   * independent verifier judged resolved (Issue #4657).
    */
   dismiss?: (reviews: Review[], expectedHead: string) => Promise<void>;
   /**
@@ -2028,7 +2028,7 @@ const REVIEW_VERIFICATION_TIMEOUT_SECONDS = 15 * 60;
 const VERIFIER_REASON_LOG_CHARS = 300;
 
 /**
- * The reviews the independent verifier judged fixed at the published head and
+ * The reviews the independent verifier judged resolved at the published head and
  * description (Issue #4657). A review is verified only when exactly one verdict
  * for its id says verified. A verifier throw is an outage, and a head or
  * description that moved while the verifier ran makes the evidence stale; both
@@ -2100,22 +2100,49 @@ async function reviewsVerifiedAtPublishedHead(options: {
     if (unavailable === undefined && verdict?.verified === true) {
       if (verdict.rebuttal !== undefined) {
         try {
-          const live = JSON.parse(await gh([
-            "pr", "view", String(pr.number), "--repo", repo, "--json", "headRefOid,baseRefOid",
-          ]));
-          if (verdict.revisions?.headSha !== expectedHead || live.headRefOid !== expectedHead || live.baseRefOid !== verdict.revisions?.baseSha) {
-            outage ??= "rebuttal evidence is stale: the PR head or base changed";
+          const live = JSON.parse(
+            await gh([
+              "pr",
+              "view",
+              String(pr.number),
+              "--repo",
+              repo,
+              "--json",
+              "headRefOid,baseRefOid",
+            ]),
+          );
+          if (
+            verdict.revisions?.headSha !== expectedHead ||
+            live.headRefOid !== expectedHead ||
+            live.baseRefOid !== verdict.revisions?.baseSha
+          ) {
+            outage ??=
+              "rebuttal evidence is stale: the PR head or base changed";
             continue;
           }
-          const text = neutraliseAgentMarkers(redactSecrets(verdict.rebuttal)).text;
-          await gh(["pr", "comment", String(pr.number), "--repo", repo, "--body",
-            `Review ${review.id}: ${text}\n\nReviewed head ${expectedHead}, base ${verdict.revisions.baseSha}.\n\n<!-- vibe-agent-authored -->`]);
+          const text =
+            neutraliseAgentMarkers(redactSecrets(verdict.rebuttal)).text;
+          await gh([
+            "pr",
+            "comment",
+            String(pr.number),
+            "--repo",
+            repo,
+            "--body",
+            `Review ${review.id}: ${text}\n\nReviewed head ${expectedHead}, base ${verdict.revisions.baseSha}.\n\n<!-- vibe-agent-authored -->`,
+          ]);
         } catch (error) {
-          outage ??= `could not publish independently checked rebuttal: ${error instanceof Error ? error.message : String(error)}`;
+          outage ??= `could not publish independently checked rebuttal: ${
+            error instanceof Error ? error.message : String(error)
+          }`;
           continue;
         }
       }
-      verified.push(verdict.rebuttal === undefined ? review : { ...review, verifiedRebuttal: true });
+      verified.push(
+        verdict.rebuttal === undefined
+          ? review
+          : { ...review, verifiedRebuttal: true },
+      );
       continue;
     }
     if (verdict?.unavailable === true) {
@@ -2162,7 +2189,7 @@ export interface BabysitterRepairFinish {
  * head, since it lags behind the push. The body sync runs
  * on the committed summary at that head. Inside the sync, the guarded
  * description is published and checked. Reviews are then dismissed only for
- * those whose every finding the independent verifier judged fixed at the
+ * those whose every finding the independent verifier judged resolved at the
  * published head and description (Issue #4657). An outage, a partial or
  * missing verdict, or a moved head or description keeps them open without
  * blocking the push. A CI or conflict repair addresses no review, so it has

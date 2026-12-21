@@ -43,17 +43,43 @@ import { buildRepairPrompt } from "../commands/fleet_pr_babysitter.ts";
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
 Deno.test("material scope policy reaches every existing guidelines phase and babysitter repair kind", async () => {
-  for (const [phase, layer] of Object.entries(CODING_GUIDELINES_LAYER_BY_PHASE)) {
-    const result = await buildCodingGuidelines(false, PROMPTS_DIR, undefined, layer);
+  for (
+    const [phase, layer] of Object.entries(CODING_GUIDELINES_LAYER_BY_PHASE)
+  ) {
+    const result = await buildCodingGuidelines(
+      false,
+      PROMPTS_DIR,
+      undefined,
+      layer,
+    );
     assert(result.ok, phase);
     const text = result.value.replace(/\s+/g, " ");
-    for (const phrase of ["Material, scoped improvements fleet-wide", "newly exposed or aggravated defects", "unmet approved requirements", "human/bot-authored PRs", "Insignificant preferences and nits need neither changes nor tickets", "independent review/retry path"]) {
+    for (
+      const phrase of [
+        "Material, scoped improvements fleet-wide",
+        "newly exposed or aggravated defects",
+        "unmet approved requirements",
+        "human/bot-authored PRs",
+        "Insignificant preferences and nits need neither changes nor tickets",
+        "independent review/retry path",
+      ]
+    ) {
       assertStringIncludes(text, phrase, phase);
     }
   }
-  for (const kind of ["failed CI", "merge conflicts", "requested review changes"]) {
+  for (
+    const kind of ["failed CI", "merge conflicts", "requested review changes"]
+  ) {
     const prompt = buildRepairPrompt(kind, 77, "owner/repo", null, "");
-    for (const phrase of ["material, scoped improvements fleet-wide", "reviewed revision", "relevant callers", "Insignificant preferences need neither changes nor tickets", "existing independent verifier"]) assertStringIncludes(prompt, phrase, kind);
+    for (
+      const phrase of [
+        "material, scoped improvements fleet-wide",
+        "reviewed revision",
+        "relevant callers",
+        "Insignificant preferences need neither changes nor tickets",
+        "existing independent verifier",
+      ]
+    ) assertStringIncludes(prompt, phrase, kind);
   }
 });
 

@@ -6,7 +6,11 @@ import {
 import { runGitCommand } from "./git_timeout.ts";
 import type { Logger, Result } from "../types.ts";
 import { prResponseMessagePath } from "./pr_branch_preparation.ts";
-import { earlierFindingGaps, extractEarlierFindings, verifiedEarlierDisproofs } from "./earlier_findings.ts";
+import {
+  earlierFindingGaps,
+  extractEarlierFindings,
+  verifiedEarlierDisproofs,
+} from "./earlier_findings.ts";
 import { neutraliseAgentMarkers } from "./agent_marker_neutralisation.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import {
@@ -49,7 +53,8 @@ export interface FeedbackVerifierDeps {
 /**
  * Incomplete evidence (a blocked verdict) holds the review open. An unavailable
  * verifier (could not run) is logged and does not block: it never means fixed,
- * the fix is pushed and the fleet review of the pushed head decides. Mirrors the
+ * the fix can be pushed but its review stays outstanding for independent review.
+ * A no-change rebuttal requires a conclusive verdict. Mirrors the
  * new-PR path in `phases/completion_phase.ts` (Issue #3395; Issue #4509).
  */
 export async function verifyFeedbackFix(
@@ -104,7 +109,11 @@ export async function verifyFeedbackFix(
     }
     let response = input.agentReply ?? "";
     try {
-      if (input.agentReply === undefined) response = await Deno.readTextFile(prResponseMessagePath(input.repoPath));
+      if (input.agentReply === undefined) {
+        response = await Deno.readTextFile(
+          prResponseMessagePath(input.repoPath),
+        );
+      }
     } catch (error) {
       if (!(error instanceof Deno.errors.NotFound)) throw error;
     }
@@ -129,7 +138,12 @@ export async function verifyFeedbackFix(
         { repo: input.repo, prNumber: input.prNumber, reason: result.reason },
       );
       return input.settlementOnly
-        ? { ok: false, error: new Error(`Independent rebuttal verification was not checked: ${result.reason}`) }
+        ? {
+          ok: false,
+          error: new Error(
+            `Independent rebuttal verification was not checked: ${result.reason}`,
+          ),
+        }
         : { ok: true, value: undefined, settlementVerified: false };
     }
     input.logger.info("Review-fix verifier verdicts", {
@@ -141,11 +155,14 @@ export async function verifyFeedbackFix(
     const previous = extractEarlierFindings(input.commentBody);
     const verdicts = result.review.earlierFindings ?? [];
     const git = deps.runGitCommand ?? runGitCommand;
-    const disproved = result.revisions === undefined ? new Set<number>() :
-      await verifiedEarlierDisproofs(previous, verdicts, {
+    const disproved = result.revisions === undefined
+      ? new Set<number>()
+      : await verifiedEarlierDisproofs(previous, verdicts, {
         ...result.revisions,
         readSource: async (sha, file) => {
-          const r = await git(["show", `${sha}:${file}`], { cwd: input.repoPath });
+          const r = await git(["show", `${sha}:${file}`], {
+            cwd: input.repoPath,
+          });
           return r.ok && r.value.code === 0 ? r.value.stdout : null;
         },
       });
@@ -153,15 +170,34 @@ export async function verifyFeedbackFix(
     if (prePrVerifierBlocked(result) || gaps.length > 0) {
       return {
         ok: false,
-        error: new Error(buildPrePrVerifierGateComment({ ...result.review, findings: [...result.review.findings, ...gaps] })),
+        error: new Error(
+          buildPrePrVerifierGateComment({
+            ...result.review,
+            findings: [...result.review.findings, ...gaps],
+          }),
+        ),
       };
     }
-    const evidenceReply = verdicts.filter((v) => disproved.has(v.index)).map((v) =>
-      `Finding ${v.index} independently disproved: ${v.note.trim()} (head ${v.evidence!.headSha}, base ${v.evidence!.baseSha}; contract: ${v.evidence!.contract.file}; sources: ${v.evidence!.sources.map((s) => s.file).join(", ")}).`
+    const evidenceReply = verdicts.filter((v) => disproved.has(v.index)).map((
+      v,
+    ) =>
+      `Finding ${v.index} independently disproved: ${v.note.trim()} (head ${
+        v.evidence!.headSha
+      }, base ${v.evidence!.baseSha}; contract: ${
+        v.evidence!.contract.file
+      }; sources: ${v.evidence!.sources.map((s) => s.file).join(", ")}).`
     ).join("\n");
     return {
-      ok: true, value: undefined, settlementVerified: true,
-      ...(evidenceReply ? { evidenceReply: neutraliseAgentMarkers(redactSecrets(evidenceReply)).text, revisions: result.revisions } : {}),
+      ok: true,
+      value: undefined,
+      settlementVerified: true,
+      ...(evidenceReply
+        ? {
+          evidenceReply:
+            neutraliseAgentMarkers(redactSecrets(evidenceReply)).text,
+          revisions: result.revisions,
+        }
+        : {}),
     };
   } catch (error) {
     return {

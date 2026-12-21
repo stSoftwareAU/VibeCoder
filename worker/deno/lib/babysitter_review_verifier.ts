@@ -1,7 +1,7 @@
 /**
  * Independent verification of the fleet PR babysitter's review fixes (Issue #4657).
  *
- * Before a babysitter dismisses a review as fixed, every finding of that review
+ * Before a babysitter dismisses a review as resolved, every finding of that review
  * is judged by the pre-PR verifier against the live PR description at the head.
  * The repair agent's final reply is untrusted evidence: it is shown to the
  * verifier, never taken as the decision. The verifier model runs with a
@@ -34,7 +34,7 @@ export interface ReviewToVerify {
   body?: string | null;
 }
 
-/** verified=true means every finding of that review was independently judged fixed or split out to a filed issue; reason is the verdict notes or why it stays open. */
+/** verified=true means each finding was independently fixed, disproved or split out to a filed issue; reason explains the outcome. */
 export interface ReviewVerificationOutcome {
   id: number;
   verified: boolean;
@@ -93,11 +93,16 @@ export interface ReviewVerificationDeps {
 /** The verifier pass: its verdicts, or why it could not run (full reason text). */
 type PassResult =
   | { kind: "unavailable"; reason: string }
-  | { kind: "checked"; verdicts: readonly EarlierVerdict[]; disproved: ReadonlySet<number>; revisions?: { headSha: string; baseSha: string } };
+  | {
+    kind: "checked";
+    verdicts: readonly EarlierVerdict[];
+    disproved: ReadonlySet<number>;
+    revisions?: { headSha: string; baseSha: string };
+  };
 
 /**
  * Judge one finding (verifier numbering) from the verdicts the pass returned.
- * A `fixed` verdict resolves it; so does a `blocked` verdict whose note names an
+ * A `fixed` verdict or independently checked disproof resolves it; so does a `blocked` verdict whose note names an
  * issue the runner filed for a split-out finding (Issue #5896).
  */
 function judgeFinding(
@@ -122,7 +127,13 @@ function judgeFinding(
   const v = matches[0]!;
   if (v.verdict === "fixed") return { fixed: true, note: v.note.trim() };
   if (v.verdict === "disproved" && disproved.has(n)) {
-    return { fixed: true, note: `finding ${n} independently disproved: ${v.note.trim()} (contract: ${v.evidence!.contract.file}; sources: ${v.evidence!.sources.map((s) => s.file).join(", ")})` };
+    return {
+      fixed: true,
+      note:
+        `finding ${n} independently disproved: ${v.note.trim()} (contract: ${
+          v.evidence!.contract.file
+        }; sources: ${v.evidence!.sources.map((s) => s.file).join(", ")})`,
+    };
   }
   if (v.verdict === "blocked") {
     const named = [...v.note.matchAll(/#(\d+)\b/g)].map((m) => Number(m[1]));
@@ -198,15 +209,22 @@ async function runPass(
       };
     }
     const verdicts = parseEarlierVerdicts(result.review.earlierFindings);
-    const disproved = result.revisions === undefined ? new Set<number>() :
-      await verifiedEarlierDisproofs(previousFindings, verdicts, {
+    const disproved = result.revisions === undefined
+      ? new Set<number>()
+      : await verifiedEarlierDisproofs(previousFindings, verdicts, {
         ...result.revisions,
         readSource: async (sha, file) => {
-          const r = await (deps.verifierDeps ?? defaultPrePrVerifierDeps).runGit(["show", `${sha}:${file}`], input.repoPath);
+          const r = await (deps.verifierDeps ?? defaultPrePrVerifierDeps)
+            .runGit(["show", `${sha}:${file}`], input.repoPath);
           return r?.code === 0 ? r.stdout : null;
         },
       });
-    return { kind: "checked", verdicts, disproved, revisions: result.revisions };
+    return {
+      kind: "checked",
+      verdicts,
+      disproved,
+      revisions: result.revisions,
+    };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // A spent quota is normal (Issue #5072): one quiet line, not an error.
@@ -224,7 +242,7 @@ async function runPass(
 /**
  * Judge each review independently (Issue #4657). A review is verified only when
  * it has at least one readable finding and every finding has exactly one
- * verdict, and that verdict is `fixed` or a `blocked` split-out whose note names
+ * verdict, and that verdict is `fixed`, independently `disproved`, or a `blocked` split-out whose note names
  * an issue the runner filed (`splitOutIssues`, Issue #5896). The verifier's own new findings never
  * un-verify a review. An outage (verifier not checked, or thrown) keeps every
  * readable review open, so this fails closed and never throws. Returns one
@@ -273,9 +291,13 @@ export async function verifyBabysitterReviews(
       return { id: review.id, verified: false, reason: problems.join("; ") };
     }
     const notes = judgements.flatMap((j) => j.fixed ? [j.note] : []);
-    const rebuttal = notes.filter((_, i) => pass.disproved.has(owned[i]!)).join("\n");
+    const rebuttal = notes.filter((_, i) => pass.disproved.has(owned[i]!)).join(
+      "\n",
+    );
     return {
-      id: review.id, verified: true, reason: notes.join("; "),
+      id: review.id,
+      verified: true,
+      reason: notes.join("; "),
       ...(rebuttal ? { rebuttal, revisions: pass.revisions } : {}),
     };
   });
