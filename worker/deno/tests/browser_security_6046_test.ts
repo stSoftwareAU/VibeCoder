@@ -177,3 +177,20 @@ Deno.test("browser smoke rejects network-enabled containers with a loopback cont
     "loopback-only networking",
   );
 });
+
+Deno.test("MCP verifier config argument reads the pinned worker import map", async () => {
+  const server =
+    JSON.parse(generateMcpConfig({ scriptDir: "/workspace" })).mcpServers
+      .playwright;
+  const configArg = server.args.find((arg: string) =>
+    arg.startsWith("--config=")
+  );
+  assertEquals(typeof configArg, "string");
+  const config = JSON.parse(
+    await Deno.readTextFile(configArg.slice("--config=".length)),
+  );
+  assertEquals(
+    config.imports["@vibe/patched-browser"],
+    "npm:playwright-core@1.66.1",
+  );
+});

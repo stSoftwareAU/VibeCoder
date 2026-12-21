@@ -19,6 +19,7 @@
  *   never to the mounted host checkout.
  */
 
+import { fileURLToPath } from "node:url";
 import {
   isSharedTmpPath,
   sharedTmpStateDir,
@@ -40,7 +41,7 @@ import {
 /**
  * Pinned version of @playwright/mcp.
  *
- * Issue #2308: do NOT use `@latest`. Bumping this string is the deliberate,
+ * Issue #2308: do NOT use `@latest`. Bumping the shared bundle pin is the deliberate,
  * reviewable knob — matching the SHA-pinning discipline already applied to
  * GitHub Actions.
  *
@@ -740,7 +741,9 @@ export function generateMcpConfig(config: ScreenshotConfig): string {
         args.indexOf(`npm:@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`),
       ).map((arg) =>
         arg === "--no-config"
-          ? `--config=${new URL("../deno.json", import.meta.url).href}`
+          ? `--config=${
+            fileURLToPath(new URL("../deno.json", import.meta.url))
+          }`
           : arg
       ),
       new URL("./playwright_mcp_launcher.ts", import.meta.url).href,
