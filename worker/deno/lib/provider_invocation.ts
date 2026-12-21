@@ -1,0 +1,278 @@
+/** Selected-provider material and private invocation state (Issue #5973). */
+import { posix } from "node:path";
+import type { AgentProviderDescriptor } from "./agent_provider.ts";
+import { type EnvLookup } from "./env_lookup.ts";
+import { resolveAgentStateDir } from "./agent_state_dir.ts";
+import { resolveCredentialDir } from "./credential_preflight.ts";
+import {
+  provisionSubscriptionLogin,
+  readCredentialInput,
+} from "./provider_credential_stage.ts";
+import { canonicalLaunchPath } from "./provider_launch_mounts.ts";
+import {
+  type AgentCredentialRootMask,
+  agentCredentialRootMask,
+} from "./agent_credential_mask.ts";
+import { copyDirectory } from "./session_manager.ts";
+import { withFileLock } from "./file_lock.ts";
+import { isPersistableSessionId } from "./session_resume.ts";
+
+const contains = (parent: string, child: string) =>
+  parent === child || child.startsWith(`${parent}/`);
+
+async function digest(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(text),
+  );
+  return Array.from(
+    new Uint8Array(bytes),
+    (b) => b.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** The worker owns cleanup; the child sees only this invocation's directory. */
+export interface ProviderInvocation {
+  masks: string[];
+  rootMask: AgentCredentialRootMask;
+  /** Publish the recovery pointer after the verified child starts. */
+  started(): Promise<void>;
+  /** Save supported session data, persist a subscription refresh, then remove temporary material. */
+  finish(sessionId?: string): Promise<void>;
+}
+
+/**
+ * Prepare before probing the namespace. This does not establish enforcement:
+ * callers must verify and apply these masks, and refuse when that fails.
+ * Mutates only the already filtered child environment, never process state.
+ */
+export async function prepareProviderInvocation(input: {
+  provider: AgentProviderDescriptor;
+  childEnv: Record<string, string>;
+  env: EnvLookup;
+  workDir: string;
+  cwd: string;
+  sessionId?: string;
+}): Promise<ProviderInvocation> {
+  const { provider, childEnv, env } = input;
+  const stateRoot = resolveAgentStateDir(input.workDir);
+  if (!posix.isAbsolute(stateRoot) || !env("HOME")) {
+    throw new Error(
+      "provider isolation requires an absolute state root and HOME",
+    );
+  }
+  await Deno.mkdir(stateRoot, { recursive: true, mode: 0o700 });
+  const root = await canonicalLaunchPath(stateRoot);
+  const own = await Deno.makeTempDir({ dir: root, prefix: "invocation-" });
+  const config = `${own}/config`;
+  await Deno.mkdir(config, { mode: 0o700 });
+  let login: { source: string; own: string; original: string } | undefined;
+  let finished = false;
+  let started = false;
+  try {
+    const stateVariable = provider.id === "codex"
+      ? "CODEX_HOME"
+      : provider.id === "gemini"
+      ? "GEMINI_CLI_HOME"
+      : "CLAUDE_CONFIG_DIR";
+    const selectedHome = childEnv[stateVariable];
+    const subscription =
+      (provider.id === "codex" || provider.id === "gemini") && selectedHome;
+    if (subscription) {
+      const relative = provider.id === "codex"
+        ? "auth.json"
+        : ".gemini/oauth_creds.json";
+      const source = await canonicalLaunchPath(`${selectedHome}/${relative}`);
+      const original = await readCredentialInput(source);
+      if (original === null) {
+        throw new Error("selected subscription login is missing");
+      }
+      const ownLogin = `${config}/${relative}`;
+      await Deno.mkdir(posix.dirname(ownLogin), {
+        recursive: true,
+        mode: 0o700,
+      });
+      await Deno.writeTextFile(
+        ownLogin,
+        provisionSubscriptionLogin(provider.id, original),
+        { mode: 0o600, createNew: true },
+      );
+      login = { source, own: ownLogin, original };
+    }
+    // The account identity is never written into the index's filename or logs.
+    const authority = subscription
+      ? `${provider.id}:${await canonicalLaunchPath(selectedHome!)}`
+      : provider.credentials.envVars.map((name) => childEnv[name] ?? "").join(
+        "\0",
+      );
+    const sessionKey = async (id: string) =>
+      `${root}/sessions-v1/${await digest(
+        `${provider.id}\0${authority}\0${id}`,
+      )}.json`;
+    const selectedSession =
+      input.sessionId && isPersistableSessionId(input.sessionId, provider.id)
+        ? input.sessionId
+        : undefined;
+    const copyState = async (from: string, to: string) => {
+      await Deno.mkdir(to, { recursive: true, mode: 0o700 });
+      if (provider.id !== "gemini") return await copyDirectory(from, to);
+      const chats = `${from}/.gemini/tmp`;
+      if (await canonicalLaunchPath(chats) !== chats) {
+        throw new Error("session state aliases another path");
+      }
+      try {
+        await copyDirectory(chats, `${to}/.gemini/tmp`, "sessions");
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+    };
+    if (selectedSession) {
+      const index = await readCredentialInput(
+        await sessionKey(selectedSession),
+      );
+      if (index !== null) {
+        const saved: unknown = JSON.parse(index);
+        if (
+          typeof saved !== "string" ||
+          !/^(?:invocation|session)-[A-Za-z0-9_-]+$/.test(saved)
+        ) {
+          throw new Error("invalid isolated session index");
+        }
+        const previous = `${root}/${saved}/config`;
+        const actual = await canonicalLaunchPath(previous);
+        if (actual !== previous) {
+          throw new Error("isolated session state aliases another path");
+        }
+        await copyState(previous, config);
+      }
+    }
+    const rootMask = agentCredentialRootMask({
+      root,
+      ownDir: own,
+      keep: [input.cwd],
+    });
+    if (!rootMask) throw new Error("state isolation would hide the checkout");
+    const candidates = [
+      resolveCredentialDir(env),
+      `${env("HOME")}/.claude`,
+      `${env("HOME")}/.claude.json`,
+      `${env("HOME")}/.codex`,
+      `${env("HOME")}/.gemini`,
+      env("CLAUDE_CONFIG_DIR"),
+      env("CODEX_HOME"),
+      env("GEMINI_CLI_HOME"),
+    ];
+    const masks: string[] = [];
+    const cwd = await canonicalLaunchPath(input.cwd);
+    for (const candidate of candidates) {
+      if (!candidate) continue;
+      if (!posix.isAbsolute(candidate)) {
+        throw new Error("provider state path is not absolute");
+      }
+      const path = await canonicalLaunchPath(candidate);
+      if (contains(path, cwd) || contains(path, own)) {
+        throw new Error(
+          "provider isolation would hide the checkout or invocation state",
+        );
+      }
+      if (
+        !contains(root, path) && !masks.some((mask) => contains(mask, path))
+      ) {
+        masks.push(path);
+      }
+    }
+    // Provider selection belongs to the worker. No alternate CLI home is passed.
+    for (
+      const name of [
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "GEMINI_CLI_HOME",
+        "VIBE_CREDENTIAL_DIR",
+      ]
+    ) delete childEnv[name];
+    childEnv[stateVariable] = config;
+    if (provider.id === "gemini" && subscription) {
+      childEnv.GOOGLE_GENAI_USE_GCA = "true";
+    }
+    const saveIndex = async (id: string, directory = own) => {
+      const target = await sessionKey(id);
+      await Deno.mkdir(posix.dirname(target), { recursive: true, mode: 0o700 });
+      const temporary = `${target}.${posix.basename(own)}`;
+      await Deno.writeTextFile(
+        temporary,
+        JSON.stringify(posix.basename(directory)),
+        {
+          createNew: true,
+          mode: 0o600,
+        },
+      );
+      await Deno.rename(temporary, target);
+    };
+    return {
+      masks,
+      rootMask,
+      async started() {
+        started = true;
+        if (selectedSession) await saveIndex(selectedSession);
+      },
+      async finish(sessionId) {
+        if (finished) return;
+        finished = true;
+        try {
+          if (!started) return;
+          if (await canonicalLaunchPath(config) !== config) {
+            throw new Error("invocation state aliases another path");
+          }
+          if (login) {
+            if (await canonicalLaunchPath(login.own) !== login.own) {
+              throw new Error("subscription state aliases another path");
+            }
+            const refreshed = await readCredentialInput(login.own);
+            if (
+              refreshed !== null &&
+              refreshed !==
+                provisionSubscriptionLogin(provider.id, login.original)
+            ) {
+              const projected = provisionSubscriptionLogin(
+                provider.id,
+                refreshed,
+              );
+              await withFileLock(`${login.source}.refresh.lock`, async () => {
+                if (
+                  await readCredentialInput(login!.source) !== login!.original
+                ) return;
+                // Compare under the shared lock: an older concurrent invocation cannot overwrite a newer refresh.
+                const temporary = `${login!.source}.${posix.basename(own)}`;
+                await Deno.writeTextFile(temporary, projected, {
+                  mode: 0o600,
+                  createNew: true,
+                });
+                await Deno.rename(temporary, login!.source);
+              });
+            }
+          }
+        } finally {
+          const id = sessionId && isPersistableSessionId(sessionId, provider.id)
+            ? sessionId
+            : selectedSession;
+          try {
+            if (started && id && await canonicalLaunchPath(config) === config) {
+              const saved = await Deno.makeTempDir({
+                dir: root,
+                prefix: "session-",
+              });
+              await copyState(config, `${saved}/config`);
+              await saveIndex(id, saved);
+            }
+          } finally {
+            // Recursive removal does not follow child-written symlinks.
+            await Deno.remove(own, { recursive: true });
+          }
+        }
+      },
+    };
+  } catch (error) {
+    await Deno.remove(own, { recursive: true });
+    throw error;
+  }
+}

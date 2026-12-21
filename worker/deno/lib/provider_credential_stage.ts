@@ -127,7 +127,10 @@ function refusalForFailures(
 }
 
 /** Project a supported subscription login onto its single-account schema. */
-function provisionSubscriptionLogin(providerId: string, text: string): string {
+export function provisionSubscriptionLogin(
+  providerId: string,
+  text: string,
+): string {
   let raw: unknown;
   try {
     raw = JSON.parse(text);

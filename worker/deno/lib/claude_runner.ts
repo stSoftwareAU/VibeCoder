@@ -84,6 +84,11 @@ import {
   probeAgentCredentialMask,
 } from "./agent_credential_mask.ts";
 import { resolveOwnUid } from "./private_cache_dir.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import {
+  prepareProviderInvocation,
+  type ProviderInvocation,
+} from "./provider_invocation.ts";
 import { posix } from "node:path";
 import { AgentTurnLimitError } from "./claude_turn_limit.ts";
 import {
@@ -1744,6 +1749,8 @@ async function runClaudeWithTimeoutBody(
   // Roots hidden from the agent except its own token directory, so it cannot
   // read other concurrent runs' tokens (Issue #5879).
   let agentCredentialRootMasks: AgentCredentialRootMask[] = [];
+  let providerInvocation: ProviderInvocation | undefined;
+  let providerSessionId: string | undefined;
   let prePushHook: PrePushHook | undefined;
   // The provider's per-run settings file (Issue #5341), removed in `finally`.
   let runSettings: AgentRunSettings | undefined;
@@ -1839,6 +1846,43 @@ async function runClaudeWithTimeoutBody(
     const warnSink = (m: string) => (logger?.warn(m) ?? console.error(m));
     const credentialRoot = options.agentCredentialRoot ?? agentCredentialRoot();
     const unshareBinary = options.unshareBinary ?? "unshare";
+    // Container providers are isolated even when no GitHub App is configured.
+    if (runningInContainerImage(appEnv)) {
+      try {
+        if (Deno.build.os !== "linux") {
+          throw new Error("Linux namespaces are required");
+        }
+        providerInvocation = await prepareProviderInvocation({
+          provider,
+          childEnv: sanitisedEnv,
+          env: appEnv,
+          workDir: options.workDir ?? appEnv("WORK_DIR") ?? "",
+          cwd: cwd ?? Deno.cwd(),
+          sessionId: invocationRequest.sessionResumeState?.sessionId,
+        });
+        const probe = await probeAgentCredentialMask(
+          providerInvocation.masks,
+          resolveOwnUid(),
+          unshareBinary,
+          [providerInvocation.rootMask],
+          true,
+        );
+        if (!probe.ok) throw new Error(probe.reason);
+        agentCredentialMasks = providerInvocation.masks;
+        agentCredentialRootMasks = [providerInvocation.rootMask];
+      } catch (error) {
+        return {
+          ok: false,
+          error: new Error(
+            `[SECURITY] [PROVIDER_ISOLATION_UNAVAILABLE] Refused to start the agent: ${
+              redactSecrets(
+                error instanceof Error ? error.message : String(error),
+              )
+            }`,
+          ),
+        };
+      }
+    }
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
       repository: agentRunTargetRepository(),
@@ -1900,8 +1944,8 @@ async function runClaudeWithTimeoutBody(
             rootMasks,
           );
           if (probe.ok) {
-            agentCredentialMasks = masks;
-            agentCredentialRootMasks = rootMasks;
+            agentCredentialMasks.push(...masks);
+            agentCredentialRootMasks.push(...rootMasks);
             logger?.info(
               `Agent credential mask: ${masks.length} path(s) and ${rootMasks.length} root(s) hidden from the agent (Issue #5879)`,
             );
@@ -2072,6 +2116,7 @@ async function runClaudeWithTimeoutBody(
         agentCredentialMasks,
         unshareBinary,
         agentCredentialRootMasks,
+        providerInvocation !== undefined,
       )
       : { binary: spawnBinary, args: spawnArgs };
 
@@ -2152,6 +2197,7 @@ async function runClaudeWithTimeoutBody(
       },
       clock.now(),
     );
+    await providerInvocation?.started();
     const child = spawnCommandWithTimeout(launch.binary, {
       args: launch.args,
       cwd,
@@ -3332,6 +3378,7 @@ async function runClaudeWithTimeoutBody(
     // adapter yet keeps that shared extraction rather than being decoded with
     // another vendor's parser.
     const agentOutput = provider.output?.decode(rawOutput);
+    providerSessionId = agentOutput?.sessionId;
     const output = agentOutput?.text ?? extractStreamJsonText(rawOutput);
 
     // Resolve the requested model and effort once (Issue #2392, #2647) so both
@@ -3728,6 +3775,19 @@ async function runClaudeWithTimeoutBody(
     // Flush the transcript's trailing partial line, whatever path exits.
     transcript?.close();
     // The shim directory is per-spawn — remove it once the child has exited.
+    if (providerInvocation) {
+      try {
+        await providerInvocation.finish(providerSessionId);
+      } catch (error) {
+        console.error(
+          `[PROVIDER_ISOLATION_CLEANUP_FAILED] ${
+            redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
+          }`,
+        );
+      }
+    }
     if (ghGuard) await ghGuard.cleanup();
     // Revoke the run's own GitHub token once the agent has exited (Issue #5879).
     // A failed stop is logged, never a reason to fail the run.

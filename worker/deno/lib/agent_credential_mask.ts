@@ -218,12 +218,18 @@ export function maskedAgentSpawn(
   masks: string[],
   unshareBinary = "unshare",
   rootMasks: AgentCredentialRootMask[] = [],
+  privateProc = false,
 ): { binary: string; args: string[] } {
   return {
     binary: "/bin/sh",
     args: [
       "-c",
-      AGENT_CREDENTIAL_MASK_OUTER_SCRIPT,
+      privateProc
+        ? AGENT_CREDENTIAL_MASK_OUTER_SCRIPT.replace(
+          "--mount --",
+          "--mount --pid --fork --kill-child=KILL --mount-proc --",
+        )
+        : AGENT_CREDENTIAL_MASK_OUTER_SCRIPT,
       "vibe-agent-mask-outer",
       unshareBinary,
       AGENT_CREDENTIAL_MASK_SCRIPT,
@@ -236,6 +242,9 @@ export function maskedAgentSpawn(
     ],
   };
 }
+
+// A private /proc prevents /proc/<worker>/root, fd and environ bypasses. The
+// supervisor propagates exit and kills its PID-namespace child when reaped.
 
 /** The first non-empty stderr line, trimmed and capped. */
 function firstStderrLine(stderr: Uint8Array): string | undefined {
@@ -261,6 +270,7 @@ export async function probeAgentCredentialMask(
   expectedUid: number | null,
   unshareBinary = "unshare",
   rootMasks: AgentCredentialRootMask[] = [],
+  privateProc = false,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (expectedUid === null) {
     return {
@@ -273,7 +283,9 @@ export async function probeAgentCredentialMask(
     "/bin/sh",
     [
       "-c",
-      AGENT_CREDENTIAL_MASK_PROBE_SCRIPT,
+      (privateProc
+        ? 'test "$$" -eq 1 || { echo "private process namespace was not established" >&2; exit 5; }; '
+        : "") + AGENT_CREDENTIAL_MASK_PROBE_SCRIPT,
       "probe",
       String(masks.length),
       ...masks,
@@ -283,6 +295,7 @@ export async function probeAgentCredentialMask(
     masks,
     unshareBinary,
     rootMasks,
+    privateProc,
   );
   try {
     const output = await commandOutputWithTimeout(spawn.binary, {

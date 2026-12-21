@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import type { ContainerLaunchPlan } from "./container_launch.ts";
 
 /** Normalise the entire path before following its longest existing prefix. */
-async function canonicalLaunchPath(path: string): Promise<string> {
+export async function canonicalLaunchPath(path: string): Promise<string> {
   let existing = resolve(path);
   const missing: string[] = [];
   for (;;) {

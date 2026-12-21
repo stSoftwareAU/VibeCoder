@@ -66,7 +66,7 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { buildLaunchPlanForCommand } from "../commands/container_launch_plan.ts";
 import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
 import {
@@ -89,6 +89,8 @@ import {
 import { readRepoDoc, section } from "./support/markdown_docs.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
 import { WORKER_ONLY_SECRET_ENV_VARS } from "../lib/agent_env.ts";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { withAgentStub } from "./support/agent_stub.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import {
   mountedHostsPath,
@@ -123,6 +125,44 @@ import {
 } from "./support/agent_run_credential_fixtures.ts";
 
 const SELECTED = "synthetic-5849-selected-provider-token";
+
+Deno.test("Issue #5973: a container invocation without GitHub provisioning refuses an unverifiable provider boundary", async () => {
+  await withAgentStub("printf 'harmless-agent-operation\\n'", async (stub) => {
+    const home = `${stub.dir}/home`;
+    const work = `${stub.dir}/work`;
+    await Deno.mkdir(home);
+    await Deno.mkdir(work);
+    const parent = {
+      HOME: home,
+      WORK_DIR: work,
+      PATH: "/usr/bin:/bin",
+      VIBE_IMAGE_AGENT_PROVIDERS: "claude,codex",
+      CLAUDE_CODE_OAUTH_TOKEN: SELECTED,
+      OPENAI_API_KEY: "synthetic-other-provider",
+    };
+    const result = await runClaudeWithTimeout({
+      prompt: "harmless credential boundary check",
+      agentProvider: "claude",
+      agentBinaryPath: stub.path,
+      parentEnv: parent,
+      env: (name) => parent[name as keyof typeof parent],
+      workDir: work,
+      unshareBinary: `${stub.dir}/missing-unshare`,
+      timeoutSeconds: 60,
+    });
+    assertEquals(result.ok, false, "an unrestricted child must never run");
+    if (result.ok) throw new Error("unexpected unrestricted launch");
+    assertStringIncludes(
+      result.error.message,
+      "[PROVIDER_ISOLATION_UNAVAILABLE]",
+    );
+    assertEquals(result.error.message.includes(SELECTED), false);
+    assertEquals(
+      await Array.fromAsync(Deno.readDir(`${work}-agent-state`)),
+      [],
+    );
+  });
+});
 const UNSELECTED = "synthetic-5849-unselected-provider-token";
 const BROAD_GH = "synthetic-5849-broad-gh-credential";
 const RUN_GH = "synthetic-5849-run-scoped-gh-token";
