@@ -293,19 +293,16 @@ Deno.test("DEFAULT_FEASIBILITY_MODELS names the Codex consumer labels", () => {
   assert(keys.includes("codex:gpt-6.1-sol"));
 });
 
-Deno.test("buildFeasibilityCombinations yields 35 rows with the expected role counts", () => {
-  // Seven candidates: Claude's four production tiers (Fable reviews and
-  // plans, Opus manages, Sonnet executes, Haiku trivial — owner policy #5081)
-  // and the three Codex tiers (Astra, 6.1 Sol, Luna). Each is a manager once
-  // (7), and an executor and a reviewer under each of the two manager
-  // providers (2 × 7 = 14 each): 7 + 14 + 14 = 35.
+Deno.test("buildFeasibilityCombinations yields 40 rows with the expected role counts", () => {
+  // Five Claude choices including the explicit review pin, plus three Codex
+  // models. Each can manage or work under either manager provider.
   const combinations = buildFeasibilityCombinations(DEFAULT_FEASIBILITY_MODELS);
-  assertEquals(combinations.length, 35);
+  assertEquals(combinations.length, 40);
   const count = (role: string) =>
     combinations.filter((entry) => entry.role === role).length;
-  assertEquals(count("manager"), 7);
-  assertEquals(count("executor"), 14);
-  assertEquals(count("reviewer"), 14);
+  assertEquals(count("manager"), 8);
+  assertEquals(count("executor"), 16);
+  assertEquals(count("reviewer"), 16);
 });
 
 Deno.test("DEFAULT_FEASIBILITY_MODELS covers every Claude role model (Issue #5081)", () => {
@@ -317,7 +314,13 @@ Deno.test("DEFAULT_FEASIBILITY_MODELS covers every Claude role model (Issue #508
   );
   assertEquals(
     keys.filter((key) => key.startsWith("claude:")),
-    ["claude:fable", "claude:opus", "claude:sonnet", "claude:haiku"],
+    [
+      "claude:fable",
+      "claude:opus",
+      "claude:sonnet",
+      "claude:haiku",
+      "claude:claude-opus-5-6",
+    ],
   );
 });
 

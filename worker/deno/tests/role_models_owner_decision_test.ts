@@ -1,13 +1,9 @@
 /**
- * The owner's role-model policy of 2026-11-12 (Issue #5081, superseding the
- * 2026-10-22 decision of #4142): code review and planning take the best model
- * the subscriptions can afford, the actual work takes the daily drivers, and
- * trivial work the cheapest — and when the provider is Codex each role maps
- * to the similar OpenAI model from the account's catalogue:
- *
+ * The owner's 2026-12-22 review policy separates the Claude review model
+ * from the planning tier. Other role selections follow Issue #5081.
  * | Role     | Claude | Codex         |
  * | -------- | ------ | ------------- |
- * | reviewer | fable  | `gpt-6-astra` |
+ * | reviewer | Opus 5.6 | `gpt-6-astra` |
  * | planning | fable  | `gpt-6-astra` |
  * | manager  | opus   | `gpt-6.1-sol` |
  * | executor | sonnet | `gpt-6.1-sol` |
@@ -43,7 +39,7 @@ import {
 } from "../lib/config_defaults.ts";
 import { getContextWindowSize } from "../lib/context_budget.ts";
 
-Deno.test("role models - both in-run reviewers run on Fable at every executor tier", () => {
+Deno.test("role models - both in-run reviewers run on Opus 5.6 at every executor tier", () => {
   for (const subAgentTier of ["sonnet", "haiku"] as const) {
     const agents = buildIssueRunAgents({
       executorSplit: true,
@@ -57,13 +53,13 @@ Deno.test("role models - both in-run reviewers run on Fable at every executor ti
       const reviewer = agents[name]!;
       assertEquals(
         reviewer.model,
-        "fable",
+        "claude-opus-5-6",
         `${name} on the ${subAgentTier} tier`,
       );
       assertEquals(reviewer.effort, "medium", `${name} effort`);
       assert(
         !reviewer.prompt.includes(HAIKU_SUB_AGENT_GUIDANCE),
-        `${name} runs on Fable and must not carry the Haiku guidance`,
+        `${name} runs on Opus 5.6 and must not carry the Haiku guidance`,
       );
     }
   }
@@ -86,7 +82,11 @@ Deno.test("role models - planning-shaped phases take the Fable top tier, trivial
   assertEquals(DEFAULT_CLAUDE_MODEL_SPELLING_FIX, "haiku");
 });
 
-Deno.test("role models - the orchestrator's reviewer defaults to its own Fable role, not the manager", () => {
+Deno.test("role models - the orchestrator's reviewer defaults to its own Opus 5.6 role", () => {
+  assertEquals(
+    effectiveRoleSelections({ reviewer: { model: "fable" } }).reviewer.model,
+    "fable",
+  );
   const roles = effectiveRoleSelections({});
   assertEquals(roles.manager, {
     provider: "claude",
@@ -96,7 +96,7 @@ Deno.test("role models - the orchestrator's reviewer defaults to its own Fable r
   assertEquals(roles.executor.model, "sonnet");
   assertEquals(roles.reviewer, {
     provider: "claude",
-    model: "fable",
+    model: "claude-opus-5-6",
     effort: "high",
   });
 });

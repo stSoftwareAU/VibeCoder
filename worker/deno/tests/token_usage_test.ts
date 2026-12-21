@@ -208,13 +208,39 @@ Deno.test("token_usage - lookupModelPricing returns pricing for Sonnet 5 (Issue 
   assertEquals(pricing?.cacheReadPerMillion, 0.20);
 });
 
-Deno.test("token_usage - lookupModelPricing returns pricing for Sonnet 5.5 (Issue #2812)", () => {
-  for (const model of ["claude-sonnet-5-5", "claude-sonnet-5-5-20260915"]) {
+Deno.test("token_usage - Sonnet 5.5 and 5.6 charge five percent for cache reads", () => {
+  for (
+    const model of [
+      "sonnet",
+      "claude-sonnet-5-5",
+      "claude-sonnet-5-5-20260915",
+      "claude-sonnet-5-6",
+      "claude-sonnet-5-6-20261221",
+    ]
+  ) {
     const pricing = lookupModelPricing(model);
     assertEquals(pricing?.inputPerMillion, 2, model);
     assertEquals(pricing?.outputPerMillion, 10, model);
     assertEquals(pricing?.cacheWritePerMillion, 2.50, model);
-    assertEquals(pricing?.cacheReadPerMillion, 0.20, model);
+    assertEquals(pricing?.cacheReadPerMillion, 0.10, model);
+  }
+});
+
+Deno.test("token_usage - Opus 5.6 and Sonnet 5.6 have explicit list prices", () => {
+  for (
+    const [model, rate] of [["claude-opus-5-6", 4], [
+      "claude-sonnet-5-6",
+      2,
+    ]] as const
+  ) {
+    const pricing = {
+      inputPerMillion: rate,
+      outputPerMillion: rate * 5,
+      cacheWritePerMillion: rate * 1.25,
+      cacheReadPerMillion: rate * 0.05,
+    };
+    assertEquals(MODEL_PRICING.get(model), pricing);
+    assertEquals(lookupModelPricing(model), pricing);
   }
 });
 

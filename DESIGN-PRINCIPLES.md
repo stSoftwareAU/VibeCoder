@@ -337,14 +337,11 @@ explicit fallback can also select a metered provider.
   `worker/deno/lib/babysitter_provider_choice.ts`. An operator who names
   DeepSeek explicitly as a provider is making a separate, deliberate choice,
   which is not overflow.
-- **Reviewer-round overflow.** Prefer **Fable → Astra → Opus → DeepSeek**.
-  Try Fable on every available Claude subscription once before Astra
-  (`gpt-6-astra`). A model-specific Fable cap triggers the chain without
-  marking the whole Claude subscription spent. Astra needs a credential
-  reachable inside the round, such as its own persistent Codex login
-  (Issue #5127). If Astra has no credential, executable or quota, try Opus across
-  the available Claude subscriptions, then DeepSeek as paid overflow. Fable
-  refusals do not exclude those subscriptions from Opus. Other failures stop
+- **Reviewer-round overflow.** Try Opus 5.6 on each available Claude
+  subscription, then Codex Astra with a reachable credential, then DeepSeek.
+  Only an explicit Fable override adds an Opus attempt after Astra. Each
+  model has its own list of tried subscriptions. A Fable cap exhausts that
+  model alone. Only a usage limit triggers rotation. Other failures stop
   the round. The reviewer builds a separate image containing Claude and Codex
   without adding worker credential mounts; its egress includes both providers. Implementation: `worker/deno/lib/review_round.ts`, launched
   by `.claude/skills/review-fleet-prs/scripts/run.sh`.
