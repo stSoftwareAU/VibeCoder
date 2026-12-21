@@ -458,6 +458,42 @@ Deno.test("Issue #5973: a failed recovery-index write removes only its temporary
   }
 });
 
+Deno.test("Issue #5973: an unselected subscription login alias is hidden at its canonical target", async () => {
+  if (Deno.build.os === "windows") return; // Unix credential links are the case under test.
+  const fixture = await providerInvocationFixture();
+  try {
+    const home = `${fixture.dir}/codex-state`;
+    const target = `${fixture.dir}/outside-auth.json`;
+    await Deno.mkdir(home);
+    await Deno.writeTextFile(target, "synthetic-unselected-login");
+    await Deno.symlink(target, `${home}/auth.json`);
+    fixture.parent.CODEX_HOME = `${fixture.dir}/missing/../codex-state`;
+    const run = await fixture.prepare("claude");
+    try {
+      assert(run.invocation.masks.includes(target), "the unselected login must also be hidden through its external target");
+      assertEquals(run.child.CODEX_HOME, undefined);
+    } finally { await run.invocation.finish(); }
+    assertEquals(await Deno.readTextFile(target), "synthetic-unselected-login");
+  } finally { await fixture.cleanup(); }
+});
+
+Deno.test("Issue #5973: Gemini can keep its subscription under HOME while only its CLI state is hidden", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const seed = `${fixture.dir}/seed`;
+    await Deno.mkdir(seed);
+    await Deno.writeTextFile(`${seed}/oauth_creds.json`, JSON.stringify({ refresh_token: "synthetic-google-home-refresh" }), { mode: 0o600 });
+    fixture.parent.GEMINI_CLI_HOME = fixture.parent.HOME!;
+    await initialiseGeminiHome(seed, fixture.env);
+    const run = await fixture.prepare("gemini");
+    try {
+      assertEquals(resolveGeminiAuthMode(run.config).mode, "login");
+      assert(run.invocation.masks.includes(`${fixture.parent.HOME}/.gemini`));
+      assertEquals(run.invocation.masks.includes(fixture.parent.HOME!), false);
+    } finally { await run.invocation.finish(); }
+  } finally { await fixture.cleanup(); }
+});
+
 Deno.test("Issue #5973: private process and mount namespaces hide unselected providers and concurrent state", async (t) => {
   const fixture = await providerInvocationFixture();
   try {
