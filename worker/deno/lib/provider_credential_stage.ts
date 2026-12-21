@@ -9,6 +9,7 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import { canonicalLaunchPath } from "./provider_launch_mounts.ts";
 import type { AgentProviderDescriptor } from "./agent_provider.ts";
 import {
   CLAUDE_POOL_STATE_FILE,
@@ -90,11 +91,21 @@ export async function finaliseStagedProviderCredentials(
   containerName: string,
 ): Promise<void> {
   const dir = providerCredentialStageDir(stageRoot, containerName);
+  const root = await canonicalLaunchPath(stageRoot);
+  const own = await canonicalLaunchPath(dir);
+  if (own !== `${root}/${containerName}` && own !== `${root}\\${containerName}`) {
+    throw new Error("Refusing provider cleanup: launch directory is a symlink; state retained");
+  }
   const manifest = await readCredentialInput(`${dir}/.subscriptions.json`);
   if (manifest !== null) {
     const subscriptions = JSON.parse(manifest) as StagedSubscription[];
     for (const subscription of subscriptions) {
-      const refreshed = await readCredentialInput(`${dir}/${subscription.runtime}`);
+      const runtime = await canonicalLaunchPath(`${dir}/${subscription.runtime}`);
+      const state = `${own}/state`;
+      if (!runtime.startsWith(`${state}/`) && !runtime.startsWith(`${own}\\state\\`)) {
+        throw new Error("Refusing provider cleanup: runtime login escapes this launch; state retained");
+      }
+      const refreshed = await readCredentialInput(runtime);
       if (refreshed === null) continue; // The CLI never initialised this login.
       const original = await readCredentialInput(`${dir}/${subscription.staged}`);
       const current = await readCredentialInput(subscription.source);

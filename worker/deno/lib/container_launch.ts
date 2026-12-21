@@ -1343,6 +1343,11 @@ export function buildContainerLaunchPlan(
     ...providers.map(provider => {
       const staged = inputs.providerCredentialSources?.[provider.credentials.subdir];
       if (!staged) throw new Error(`Refusing to launch: ${provider.id} requires staged credentials (Issue #5973).`);
+      const source = normalise(staged, style);
+      const pool = normalise(hostPaths.credentialDir, style);
+      if (isAtOrAbove(source, pool, style) || isAtOrAbove(pool, source, style)) {
+        throw new Error("Refusing to launch: original provider directory cannot replace staged isolation (Issue #5973).");
+      }
       return { source: normalise(staged, style), target: `${targets.credentials}/${provider.credentials.subdir}`, readOnly: true };
     }),
   ];

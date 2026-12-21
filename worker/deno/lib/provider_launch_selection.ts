@@ -104,8 +104,13 @@ export async function selectProviderForLaunch(input: {
     configuredMode: input.config.agent_provider_mode,
     configuredProvider: preferred,
     configuredProviders: input.providers.map(provider => provider.id),
-    environmentProvider: input.env("VIBE_AGENT_PROVIDER"),
   });
+  const emergencyPin = mode.mode === "auto" ? input.env("VIBE_AGENT_PROVIDER")?.trim() : undefined;
+  if (emergencyPin) {
+    const pinned = input.providers.find(provider => provider.id === emergencyPin);
+    if (!pinned) throw new Error("Refusing to launch: operator provider pin is not enabled");
+    return pinned;
+  }
   const fallback = input.config.agent_provider_fallback;
   if (fallback !== undefined && (!Array.isArray(fallback) || fallback.some(id => typeof id !== "string"))) {
     throw new Error("Refusing to launch: agent_provider_fallback must be an array of provider ids");
@@ -117,7 +122,7 @@ export async function selectProviderForLaunch(input: {
     subscriptions: input.providers.filter(provider => isSubscriptionCapable(provider.id)).map(provider => provider.id),
   });
   const outages = await readHostProviderOutages(input.stageRoot, input.now);
-  const pinned = input.env("VIBE_AGENT_PROVIDER")?.trim() || preferred;
+  const pinned = preferred;
   if (mode.mode === "pinned" && (!outages[pinned] || policy.mode === "pinned")) {
     return input.providers.find(provider => provider.id === pinned)!;
   }
@@ -156,7 +161,11 @@ export async function selectProviderForLaunch(input: {
       status = await (input.resolveStatus ?? resolveAutomaticProviderStatus)(id, {
         workDir: "", env: hostEnv, now: input.now,
       });
-      if (billing.billingMode === "metered") status = { ...status, billingMode: "metered" };
+      if (billing.billingMode === "metered") status = {
+        ...status,
+        billingMode: "metered",
+        ...(!input.resolveStatus && policy.alternatives.includes(id) ? { availability: "available" as const } : {}),
+      };
     }
     if (outages[id]) {
       const recovered = status.availability === "available" && status.windows.some(window => (window.remainingPercent ?? 0) > 0);

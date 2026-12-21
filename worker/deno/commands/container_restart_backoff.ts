@@ -67,6 +67,8 @@ import { resolveContainerLaunchHostPaths } from "../lib/container_launch.ts";
 import {
   providerCredentialStageRoot,
   recordHostSpentCredential,
+  readCredentialInput,
+  providerCredentialStageDir,
 } from "../lib/provider_credential_stage.ts";
 
 function optionalString(value: unknown): string | undefined {
@@ -198,9 +200,16 @@ export function createContainerRestartBackoffCommand(
 
       // Consumed here, so exactly one launcher outcome is ever classified from
       // a given declaration (Issue #342).
-      const quotaPause = await consumeQuotaPauseMarker(
-        optionalString(args["log-dir"]) ?? logDir(),
-      );
+      let launchLogs = optionalString(args["log-dir"]) ?? logDir();
+      const stageRoot = providerCredentialStageRoot(resolveContainerLaunchHostPaths(Deno.cwd(), env).homeDir);
+      const launchRecord = `${stageRoot}/.last-worker-launch`;
+      const launchedName = await readCredentialInput(launchRecord);
+      if (launchedName !== null) {
+        providerCredentialStageDir(stageRoot, launchedName);
+        if (!optionalString(args["log-dir"])) launchLogs = `${launchLogs}/launches/${launchedName}`;
+        await Deno.remove(launchRecord);
+      }
+      const quotaPause = await consumeQuotaPauseMarker(launchLogs);
       // Issue #5973: a run that ended so the host selects another pool token
       // named the one it found spent. Its usage-limit signal lives in the work
       // volume, which the next launch plan cannot read, so the label is kept on

@@ -1111,12 +1111,8 @@ export function createReviewRoundDeps(
       try {
         exported = await applyProviderCredentialEnv({
           dir: options.credentialDir,
-          // The state initialiser sees the process environment only. A
-          // CODEX_HOME that provider.env exports names the worker's durable
-          // home, which the round's container does not mount: seeding a login
-          // into a throwaway home there would run Codex on a stale one-time
-          // seed (or refresh it and invalidate the durable login). That home
-          // is checked for an existing login below, and skipped when absent.
+          // Collect the staged pointer before initialising this launch's own
+          // subscription home below; no other provider home is mounted.
           env: envLookup(processEnv),
           providers: [codexProvider],
           selectToken: selectFirstProviderToken,

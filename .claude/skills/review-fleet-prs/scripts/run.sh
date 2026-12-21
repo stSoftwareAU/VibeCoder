@@ -225,6 +225,7 @@ EOF
 round_container() {
   local name=$1 planfile labelfile token key value arg enforced="" proxy="" provider=${4:-claude}
   local exists_args=() ensure_dirs=() run_args=() exclude=()
+  ROUND_DIR=$2
   planfile="$2/plan"
   labelfile="$2/claude-label"
   RUNTIME="" ROUND_VOLUMES=() ROUND_EGRESS="" ROUND_CLAUDE_LABEL="" ROUND_PROVIDER=$provider
@@ -233,11 +234,11 @@ round_container() {
   if ! (cd "$CHECKOUT" && deno run --frozen --lock=worker/deno/deno.lock \
     --allow-env --allow-read --allow-run \
     --allow-sys=hostname,systemMemoryInfo \
-    --allow-write="$planfile,$planfile.Containerfile,$labelfile,$HOME/.vibe-coder/run-config,$HOME/.vibe-coder/run-credentials" \
+    --allow-write="$2,$HOME/.vibe-coder/run-config,$HOME/.vibe-coder/run-credentials" \
     --allow-net=api.anthropic.com \
     worker/deno/mod.ts container-launch-plan --review-round --base-dir "$CHECKOUT" \
     --container-name "$name" --out "$planfile" --pool-label-out "$labelfile" \
-    --review-provider "$provider" \
+    --review-provider "$provider" --run-log-dir "$2" \
     ${exclude[@]+"${exclude[@]}"} </dev/null >"$errfile" \
     2>&1); then
     errors <"$errfile"
@@ -284,15 +285,6 @@ round_container() {
     return 1
   fi
   for arg in ${ensure_dirs[@]+"${ensure_dirs[@]}"}; do mkdir -p "$arg"; done
-  # Older runners kept a login under the shared log mount. Move the whole
-  # directory outside that mount; preserve it rather than deleting any state.
-  if [[ -d "$STATE_DIR/codex" ]]; then
-    if [[ -e "$HOME/.vibe-coder/review-codex" ]] ||
-      ! mv "$STATE_DIR/codex" "$HOME/.vibe-coder/review-codex"; then
-      LAST_ERROR="cannot isolate the previous reviewer Codex home; state retained"
-      return 1
-    fi
-  fi
   round_args "${run_args[@]}"
 }
 
@@ -313,9 +305,10 @@ round_args() {
         continue
       fi
       # The log directory's mount carries this state directory.
-      if [[ $src == "$(dirname "$STATE_DIR")" ]]; then
+      if [[ $src == "$ROUND_DIR" ]]; then
         value=${run_args[i + 1]#*:}
-        C_STATE_DIR="${value%%:*}/$(basename "$STATE_DIR")"
+        C_DIR=${value%%:*}
+        C_STATE_DIR="$C_DIR/shared-state"
       fi
     fi
     [[ $i -gt 0 && ${run_args[i - 1]} == --workdir ]] && C_BASE=$arg
@@ -601,6 +594,7 @@ round_job() {
   printf '%s' "$err" >"$dir/error"
   echo "$rc" >"$dir/rc"
   return "$rc"
+
 }
 
 # Removes the selected provider token the round's plan staged for its container
@@ -867,7 +861,7 @@ start_review() {
     release_claim "$repo" "$number"
     return 1
   fi
-  C_DIR="$C_STATE_DIR/rounds/$(basename "$dir")"
+  # C_DIR is the round-only log mount selected by round_args.
   # The round runs in the container, so every path it is given is the
   # container's; the prompt is a file in the round's own directory.
   cat >"$dir/prompt.md" <<PROMPT
@@ -934,7 +928,7 @@ start_learn() {
     remove_round_credentials "$ROUND_NAME"
     return 1
   fi
-  C_DIR="$C_STATE_DIR/rounds/$(basename "$dir")"
+  # C_DIR is the round-only log mount selected by round_args.
   cat >"$dir/prompt.md" <<PROMPT
 Use the review-fleet-prs skill's step '3. Learn from recurring findings',
 and only that step, then stop. Do NOT start gate.ts, and do not review or

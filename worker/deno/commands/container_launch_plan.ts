@@ -76,6 +76,7 @@ import {
   stageSelectedProviderCredentials,
   finaliseStagedProviderCredentials,
 } from "../lib/provider_credential_stage.ts";
+import { stageReviewLaunchState, collectReviewLaunchState } from "../lib/review_launch_state.ts";
 import { assertProviderMountIsolation } from "../lib/provider_launch_mounts.ts";
 import { selectProviderForLaunch } from "../lib/provider_launch_selection.ts";
 import type { AutomaticProviderStatusResolver } from "../lib/provider_auto_runtime.ts";
@@ -207,7 +208,8 @@ export async function buildLaunchPlanForCommand(
   );
 
   hostPaths.configStageDir = `${hostPaths.configStageDir}/${containerName}`;
-  if (options.runLogDir) hostPaths.logDir = options.runLogDir;
+  const reviewerCodexHome = `${hostPaths.logDir}/review-fleet-prs/codex`;
+  hostPaths.logDir = options.runLogDir ?? `${hostPaths.logDir}/launches/${containerName}`;
 
   // Read before the plan is built: the configuration decides which providers
   // are enabled, and therefore which credential directories are mounted.
@@ -591,7 +593,7 @@ export async function buildLaunchPlanForCommand(
       containerName,
       providers: [launchProvider],
       selectToken,
-      ...(options.reviewRound ? { subscriptionHomes: { codex: `${hostPaths.homeDir}/.vibe-coder/review-codex` } } : {}),
+      ...(options.reviewRound ? { subscriptionHomes: { codex: reviewerCodexHome } } : {}),
       stateHomes: {
         codex: `${containerTargetPaths(manifest).agentState}/codex`,
         gemini: `${containerTargetPaths(manifest).agentState}/gemini`,
@@ -606,6 +608,13 @@ export async function buildLaunchPlanForCommand(
     });
 
     await Deno.mkdir(`${providerCredentialStageDir(stageRoot, containerName)}/state`, { recursive: true, mode: 0o700 });
+    if (options.reviewRound && options.runLogDir) {
+      await stageReviewLaunchState(
+        providerCredentialStageDir(stageRoot, containerName),
+        reviewerCodexHome.slice(0, -"/codex".length),
+        options.runLogDir,
+      );
+    }
     const plan = buildContainerLaunchPlan({
       claimFloors,
       descriptor,
@@ -656,6 +665,9 @@ export async function buildLaunchPlanForCommand(
       );
     }
 
+    if (!options.reviewRound) {
+      await Deno.writeTextFile(`${stageRoot}/.last-worker-launch`, containerName, { mode: 0o600 });
+    }
     return plan;
   } catch (error) {
     await removeStagedProviderCredentials(stageRoot, containerName);
@@ -728,6 +740,7 @@ export const containerLaunchPlanCommand: Command = {
     try {
       if (args["cleanup"] === true) {
         const paths = resolveContainerLaunchHostPaths(baseDir, name => Deno.env.get(name));
+        await collectReviewLaunchState(providerCredentialStageDir(providerCredentialStageRoot(paths.homeDir), containerName));
         await finaliseStagedProviderCredentials(providerCredentialStageRoot(paths.homeDir), containerName);
         try { await Deno.remove(providerCredentialStageDir(paths.configStageDir, containerName), { recursive: true }); }
         catch (error) { if (!(error instanceof Deno.errors.NotFound)) throw error; }

@@ -46,6 +46,7 @@ export function dockerDescriptor(): ContainerRuntimeDescriptor {
 export function launchInputs(credentialDir: string): ContainerLaunchInputs {
   return {
     descriptor: dockerDescriptor(),
+    providerCredentialSources: Object.fromEntries(["claude", "codex", "gemini", "deepseek"].map(id => [id, `${credentialDir}-staged/${id}`])),
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",
     containerName: "vibe-coder-920",

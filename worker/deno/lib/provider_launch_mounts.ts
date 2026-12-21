@@ -2,7 +2,7 @@
 import { basename, dirname, join, resolve } from "node:path";
 import type { ContainerLaunchPlan } from "./container_launch.ts";
 
-async function canonical(path: string): Promise<string> {
+export async function canonicalLaunchPath(path: string): Promise<string> {
   let existing = resolve(path);
   const missing: string[] = [];
   for (;;) {
@@ -31,15 +31,15 @@ export async function assertProviderMountIsolation(
     stateSource: string;
   },
 ): Promise<void> {
-  const credentialRoot = await canonical(input.credentialDir);
-  const stageRoot = await canonical(input.stageRoot);
-  const gh = await canonical(`${input.credentialDir}/gh`);
+  const credentialRoot = await canonicalLaunchPath(input.credentialDir);
+  const stageRoot = await canonicalLaunchPath(input.stageRoot);
+  const gh = await canonicalLaunchPath(`${input.credentialDir}/gh`);
   const allowed = new Set(await Promise.all([
     ...Object.values(input.providerSources), input.stateSource,
-  ].map(canonical)));
+  ].map(canonicalLaunchPath)));
   for (const mount of plan.mounts) {
     if (mount.volume) continue;
-    const source = await canonical(mount.source);
+    const source = await canonicalLaunchPath(mount.source);
     if (source === gh) continue;
     if (allowed.has(source)) {
       if (!contains(stageRoot, source) || source === stageRoot || contains(credentialRoot, source)) {

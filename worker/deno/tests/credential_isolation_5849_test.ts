@@ -521,7 +521,7 @@ Deno.test("Issue #5879: on every supported runtime and provider the launch plan 
         const subdir of [GH_CREDENTIAL_SUBDIR, provider.credentials.subdir]
       ) {
         const mount = hostMounts.find((candidate) =>
-          candidate.source === `${credentialsDir}/${subdir}`
+          candidate.source === `${credentialsDir}${subdir === GH_CREDENTIAL_SUBDIR ? "" : "-staged"}/${subdir}`
         );
         assert(mount, `${label}: ${subdir} credentials must be mounted`);
         assertEquals(mount.readOnly, true, `${label}: ${subdir} read-only`);
