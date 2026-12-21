@@ -97,10 +97,7 @@ function inputs(
       configStageDir: "/home/operator/.vibe-coder/run-config",
       credentialDir: "/home/operator/.vibe-coder/credentials",
     },
-    agentProviders: [resolveAgentProvider(providers[0]!)],
-    imageAgentProviders: providers.map(resolveAgentProvider),
-    agentStateSource: "/home/operator/.vibe-coder/run-credentials/fixture/state",
-    providerCredentialSources: Object.fromEntries(providers.map(id => [id, `/home/operator/.vibe-coder/credentials-staged/${id}`])),
+    agentProviders: providers.map(resolveAgentProvider),
     ...overrides,
   };
 }

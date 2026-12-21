@@ -31,8 +31,8 @@ import { appleWorkerArgs } from "./apple_egress_launch.ts";
 
 import { startEgressSidecar, stopEgressSidecar } from "./egress_sidecar.ts";
 import {
-  buildContainerLaunchPlan,
   AGENT_STATE_VOLUME_NAME,
+  buildContainerLaunchPlan,
   type ContainerLaunchPlan,
   containerTargetPaths,
   resolveContainerLaunchHostPaths,

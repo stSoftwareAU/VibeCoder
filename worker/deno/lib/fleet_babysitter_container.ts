@@ -61,7 +61,7 @@ import { redactSecrets } from "./secret_redaction.ts";
 import {
   PROVIDER_CREDENTIAL_STAGE_SUFFIX,
   providerCredentialStageRoot,
-  finaliseStagedProviderCredentials,
+  removeStagedProviderCredentials,
 } from "./provider_credential_stage.ts";
 import { startEgressSidecar, stopEgressSidecar } from "./egress_sidecar.ts";
 import { runGitCommand } from "./git_timeout.ts";
@@ -1601,7 +1601,7 @@ async function discardStagedCredentials(
   try {
     const home = env("HOME") ?? env("USERPROFILE");
     if (home === undefined || home === "") return;
-    await finaliseStagedProviderCredentials(
+    await removeStagedProviderCredentials(
       providerCredentialStageRoot(home),
       containerName,
     );

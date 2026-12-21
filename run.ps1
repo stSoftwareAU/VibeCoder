@@ -413,18 +413,15 @@ function Remove-StagedCredentials {
         # An absent copy is the normal case; a copy that will not go away is
         # a credential left on disk and must be reported (path only, never
         # contents), without throwing out of Exit-Launcher (Issue #5973).
-        $stagedConfig = Join-Path $ConfigStageDir $ContainerName
-        if (-not (Test-Path -LiteralPath $stagedCopy) -and -not (Test-Path -LiteralPath $stagedConfig)) { return }
+        if (-not (Test-Path -LiteralPath $stagedCopy)) { return }
         try {
-            $cleanupArgs = @("run", "--frozen", "--lock=$BaseDir/worker/deno/deno.lock",
-                "--allow-env", "--allow-read", "--allow-write", "--allow-run",
-                "$BaseDir/worker/deno/mod.ts", "container-launch-plan", "--cleanup",
-                "--base-dir", "$BaseDir", "--container-name", "$ContainerName")
-            $cleanup = Invoke-HostCommand -FilePath $DenoCmd -Capture -ArgumentList $cleanupArgs
-            if ($cleanup.ExitCode -ne 0) { throw "provider launch finalisation failed" }
+            Remove-Item -LiteralPath $stagedCopy -Recurse -Force -ErrorAction Stop
         } catch {
+            # Fall through to the leftover check below.
+        }
+        if (Test-Path -LiteralPath $stagedCopy) {
             [Console]::Error.WriteLine(
-                "[run.ps1] warning: provider launch finalisation failed; material retained for recovery (Issue #5973)")
+                "[run.ps1] warning: could not remove staged provider credential copy $stagedCopy - remove it by hand (Issue #5973)")
         }
     }
 }

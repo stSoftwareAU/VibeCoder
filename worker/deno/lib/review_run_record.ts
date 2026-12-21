@@ -50,21 +50,3 @@ export interface ReviewRunRecord {
   };
   attempts: ReviewRunAttempt[];
 }
-
-/** Read bounded continuation metadata without accepting stream path traversal. */
-export function parseReviewRunRecord(text: string): ReviewRunRecord {
-  const malformed = () => new Error("Review attempt history is malformed; round retained");
-  let raw: unknown;
-  try { raw = JSON.parse(text); } catch { throw malformed(); }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw malformed();
-  const record = raw as ReviewRunRecord;
-  if (typeof record.round !== "string" || !Array.isArray(record.attempts) || record.attempts.length > 64) throw malformed();
-  for (const [index, entry] of record.attempts.entries()) {
-    if (!entry || typeof entry !== "object" || entry.attempt !== index + 1 ||
-      entry.stream !== `stream-${index + 1}.jsonl` || typeof entry.provider !== "string" ||
-      (entry.model !== null && typeof entry.model !== "string") ||
-      (entry.effort !== null && typeof entry.effort !== "string") ||
-      (entry.code !== undefined && (!Number.isInteger(entry.code) || entry.code < 0 || entry.code > 255))) throw malformed();
-  }
-  return record;
-}

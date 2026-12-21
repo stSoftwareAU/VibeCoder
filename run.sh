@@ -427,13 +427,8 @@ on_exit() {
   if [[ -n "${CREDENTIAL_STAGE_DIR:-}" && -n "${CONTAINER_NAME:-}" &&
     "${CONTAINER_NAME}" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ &&
     "${CONTAINER_NAME}" != "." && "${CONTAINER_NAME}" != ".." ]]; then
-    if [[ -d "${CREDENTIAL_STAGE_DIR}/${CONTAINER_NAME}" || -d "${CONFIG_STAGE_DIR}/${CONTAINER_NAME}" ]]; then
-      bounded 60 "${DENO_CMD}" run --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \
-        --allow-env --allow-read --allow-write --allow-run \
-        "${BASE_DIR}/worker/deno/mod.ts" container-launch-plan --cleanup \
-        --base-dir "${BASE_DIR}" --container-name "${CONTAINER_NAME}" </dev/null >&2 ||
-        echo "[run.sh] warning: provider launch finalisation failed; material retained for recovery (Issue #5973)" >&2
-    fi
+    rm -rf "${CREDENTIAL_STAGE_DIR:?}/${CONTAINER_NAME:?}" ||
+      echo "[run.sh] warning: could not remove the staged provider credentials at ${CREDENTIAL_STAGE_DIR}/${CONTAINER_NAME} (Issue #5973)" >&2
   fi
   if [[ -n "${WEDGE_MARKER}" ]]; then
     rm -f "${WEDGE_MARKER}"

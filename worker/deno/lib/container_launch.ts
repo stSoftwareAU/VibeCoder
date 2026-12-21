@@ -179,14 +179,11 @@ export interface ContainerLaunchHostPaths {
 /** Everything the plan is built from. */
 export interface ContainerLaunchInputs {
   /**
-   * Host directory to mount for a provider credential sub-directory instead
-   * of `${credentialDir}/${subdir}`, keyed by `credentials.subdir`. The
-   * launch-plan command passes the staged single-token copy so unselected
-   * pool credentials never reach the container (Issue #5973).
+   * Required staged source for every enabled provider, keyed by credential
+   * sub-directory. An absent source refuses the launch; the original provider
+   * directory is never a fallback (Issue #5973).
    */
   providerCredentialSources?: Readonly<Record<string, string>>;
-  /** This launch's writable agent state; never the shared historical store. */
-  agentStateSource?: string;
   /** The resolved container runtime (Issue #4063). */
   descriptor: ContainerRuntimeDescriptor;
   /** The parsed `container/tools.json` (Issue #4061). */
@@ -1257,7 +1254,6 @@ export function buildContainerLaunchPlan(
 ): ContainerLaunchPlan {
   const { descriptor, manifest, image, containerName, hostPaths } = inputs;
   const providers = inputs.agentProviders ?? enabledAgentProviders();
-  if (providers.length !== 1) throw new Error("Refusing to launch: exactly one provider must be selected by trusted orchestration (Issue #5973).");
   // The image the container runs: the operator's layer when one is configured
   // (Issue #980), else the standard image, exactly as before.
   const runImage = inputs.containerExtension?.image ?? image;
@@ -1304,10 +1300,8 @@ export function buildContainerLaunchPlan(
   const workVolume = inputs.volumes?.work ?? WORK_VOLUME_NAME;
   const approvalStateVolume = inputs.volumes?.approvalState ??
     APPROVAL_STATE_VOLUME_NAME;
-  const agentStateVolume = inputs.volumes?.agentState;
-  if (!inputs.agentStateSource && !agentStateVolume) {
-    throw new Error("Refusing to launch: private agent state is required (Issue #5973).");
-  }
+  const agentStateVolume = inputs.volumes?.agentState ??
+    AGENT_STATE_VOLUME_NAME;
   const mounts: ContainerMount[] = [
     // The worker's own checkout: the driver it executes, and nothing else.
     // Read-only (Issue #514) — there is no reason the Vibe Coder should ever
@@ -1327,9 +1321,7 @@ export function buildContainerLaunchPlan(
       target: targets.approvalState,
       volume: true,
     },
-    inputs.agentStateSource
-      ? { source: normalise(inputs.agentStateSource, style), target: targets.agentState }
-      : { source: agentStateVolume!, target: targets.agentState, volume: true },
+    { source: agentStateVolume, target: targets.agentState, volume: true },
     { source: normalise(hostPaths.logDir, style), target: targets.logs },
     // The staged copy of the configuration, read-only, in its own directory
     // outside the checkout mount: the worker reads this copy via CONFIG_PATH,
@@ -1341,16 +1333,39 @@ export function buildContainerLaunchPlan(
       target: targets.config,
       readOnly: true,
     },
-    { source: joinPath(normalise(hostPaths.credentialDir, style), GH_CREDENTIAL_SUBDIR, style), target: `${targets.credentials}/${GH_CREDENTIAL_SUBDIR}`, readOnly: true },
-    ...providers.map(provider => {
-      const staged = inputs.providerCredentialSources?.[provider.credentials.subdir];
-      if (!staged) throw new Error(`Refusing to launch: ${provider.id} requires staged credentials (Issue #5973).`);
+    // The worker keeps each enabled provider available for trusted fallback.
+    // A provider mount must use staged inputs; missing isolation fails closed.
+    {
+      source: joinPath(
+        normalise(hostPaths.credentialDir, style),
+        GH_CREDENTIAL_SUBDIR,
+        style,
+      ),
+      target: `${targets.credentials}/${GH_CREDENTIAL_SUBDIR}`,
+      readOnly: true,
+    },
+    ...providers.map((provider) => {
+      const staged = inputs.providerCredentialSources
+        ?.[provider.credentials.subdir];
+      if (!staged) {
+        throw new Error(
+          `Refusing to launch: ${provider.id} requires staged credentials (Issue #5973).`,
+        );
+      }
       const source = normalise(staged, style);
       const pool = normalise(hostPaths.credentialDir, style);
-      if (isAtOrAbove(source, pool, style) || isAtOrAbove(pool, source, style)) {
-        throw new Error("Refusing to launch: original provider directory cannot replace staged isolation (Issue #5973).");
+      if (
+        isAtOrAbove(source, pool, style) || isAtOrAbove(pool, source, style)
+      ) {
+        throw new Error(
+          "Refusing to launch: original provider directory cannot replace staged isolation (Issue #5973).",
+        );
       }
-      return { source: normalise(staged, style), target: `${targets.credentials}/${provider.credentials.subdir}`, readOnly: true };
+      return {
+        source: normalise(staged, style),
+        target: `${targets.credentials}/${provider.credentials.subdir}`,
+        readOnly: true,
+      };
     }),
   ];
 
@@ -1469,7 +1484,6 @@ export function buildContainerLaunchPlan(
   // this points every command inside the container at the staged read-only
   // copy rather than the writable one in the checkout mount.
   runArgs.push("--env", `CONFIG_PATH=${targets.config}/.config.json`);
-  runArgs.push("--env", `VIBE_LAUNCH_PROVIDER=${providers[0]!.id}`);
   // The staged configuration still names the operator's *host* prompt paths —
   // one `.config.json` works in both modes — so the worker is handed the map
   // from each of those paths to where the mount above makes it readable
@@ -1675,7 +1689,7 @@ export function buildContainerLaunchPlan(
     volumes: volumeMounts.map((mount) => mount.source),
     // Clones and caches only (Issue #2216) — never the content-approval
     // store, whatever its size says or fails to say.
-    resettableVolumes: inputs.agentStateSource ? [workVolume] : [workVolume, agentStateVolume!],
+    resettableVolumes: [workVolume, agentStateVolume],
     initArgs,
     volumeRemoveArgs: [...dialect.volumeRemoveArgs],
     imageRemoveArgs: [...dialect.imageRemoveArgs],

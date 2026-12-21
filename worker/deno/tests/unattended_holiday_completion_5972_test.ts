@@ -927,8 +927,6 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
   await withTempDir(async (dir) => {
     const TOKEN_1 = `${SYNTHETIC_PREFIX}pool-token-1`;
     const TOKEN_2 = `${SYNTHETIC_PREFIX}pool-token-2`;
-    const CODEX = `${SYNTHETIC_PREFIX}codex-selected`;
-    const BACKUP = `${SYNTHETIC_PREFIX}json-backup`;
     const credentialDir = `${dir}/credentials`;
     for (const sub of ["gh", "claude", "codex", "deepseek"]) {
       await Deno.mkdir(`${credentialDir}/${sub}`, { recursive: true });
@@ -943,8 +941,6 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
       await Deno.writeTextFile(path, `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`);
       await Deno.chmod(path, 0o600);
     }
-    await Deno.writeTextFile(`${credentialDir}/codex/provider.env`, `CODEX_API_KEY=${CODEX}\n`, { mode: 0o600 });
-    await Deno.writeTextFile(`${credentialDir}/claude/backup.json`, JSON.stringify({ access_token: BACKUP }));
     await Deno.writeTextFile(`${dir}/config.json`, "{}");
     const environment: Record<string, string> = {
       HOME: dir,
@@ -952,9 +948,8 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
       CONFIG_PATH: `${dir}/config.json`,
       WORK_DIR: `${dir}/work`,
     };
-    const launch = async (containerName: string, label: string, provider = "claude") => {
-      await Deno.writeTextFile(`${dir}/config.json`, JSON.stringify({ agent_provider: provider, agent_providers: ["claude", "codex"], agent_provider_mode: "pinned" }));
-      return await buildLaunchPlanForCommand(LAUNCHER_REPO_ROOT, containerName, {
+    const launch = (containerName: string, label: string) =>
+      buildLaunchPlanForCommand(LAUNCHER_REPO_ROOT, containerName, {
         env: (name: string) => environment[name],
         probe: (candidate: { executable: string }) =>
           Promise.resolve({
@@ -964,7 +959,6 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
         selectProviderToken: (tokens) =>
           tokens.find((token) => token.label === label) ?? null,
       });
-    };
     /** Every synthetic pool token readable through a plan's mounts. */
     const exposed = async (plan: ContainerLaunchPlan): Promise<string[]> => {
       const found: string[] = [];
@@ -982,7 +976,7 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
           return;
         }
         const text = await Deno.readTextFile(path);
-        for (const token of [TOKEN_1, TOKEN_2, CODEX, BACKUP]) {
+        for (const token of [TOKEN_1, TOKEN_2]) {
           if (text.includes(token)) found.push(token);
         }
       };
@@ -1000,9 +994,6 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
     assertEquals(await exposed(first), [TOKEN_1]);
     const relaunched = await launch("vibe-holiday-2", "provider-2");
     assertEquals(await exposed(relaunched), [TOKEN_2]);
-    const switched = await launch("vibe-holiday-codex", "provider", "codex");
-    assertEquals(await exposed(switched), [CODEX]);
-    assertEquals(await exposed(relaunched), [TOKEN_2]);
 
     // The first launch's launcher exits and removes only its own copy.
     await removeStagedProviderCredentials(
@@ -1011,6 +1002,5 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
     );
     assertEquals(await exposed(first), []);
     assertEquals(await exposed(relaunched), [TOKEN_2]);
-    assertEquals(await exposed(switched), [CODEX]);
   });
 });

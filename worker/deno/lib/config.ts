@@ -668,7 +668,7 @@ export async function loadConfig(
   const providerFallbackPolicy = resolveProviderFallbackPolicy({
     preferred: agentProvider,
     enabled: enabledAgentProviderIds,
-    fallback: env("VIBE_LAUNCH_PROVIDER") ? [] : file.agent_provider_fallback,
+    fallback: file.agent_provider_fallback,
     // Issue #5079: subscriptions before the pay-per-call alternatives.
     subscriptions: enabledAgentProviderIds.filter(isSubscriptionCapable),
   });

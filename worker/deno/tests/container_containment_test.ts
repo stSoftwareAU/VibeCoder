@@ -544,11 +544,17 @@ async function buildHostFixture(
   await Deno.writeTextFile(customPromptFile, `custom prompt ${token}\n`);
   await Deno.chmod(customPromptFile, 0o666);
 
-  const stagedProvider = `${root}/provider-staged/${provider.credentials.subdir}`;
+  const stagedProvider =
+    `${root}/provider-staged/${provider.credentials.subdir}`;
   await makeSharedDir(stagedProvider, 0o777);
-  await Deno.copyFile(`${hostPaths.credentialDir}/${provider.credentials.subdir}/${token}.credential`, `${stagedProvider}/${token}.credential`);
+  await Deno.copyFile(
+    `${hostPaths.credentialDir}/${provider.credentials.subdir}/${token}.credential`,
+    `${stagedProvider}/${token}.credential`,
+  );
   const plan = buildContainerLaunchPlan({
-    providerCredentialSources: { [provider.credentials.subdir]: stagedProvider },
+    providerCredentialSources: {
+      [provider.credentials.subdir]: stagedProvider,
+    },
     descriptor: context.descriptor,
     manifest: MANIFEST,
     image: context.image,
@@ -1477,7 +1483,9 @@ Deno.test({
 function samplePlan(): ContainerLaunchPlan {
   const candidate = CONTAINER_RUNTIMES.docker;
   return buildContainerLaunchPlan({
-    providerCredentialSources: { claude: "/home/operator/.vibe-coder/credentials-staged/claude" },
+    providerCredentialSources: {
+      claude: "/home/operator/.vibe-coder/credentials-staged/claude",
+    },
     descriptor: {
       platform: "linux",
       kind: "docker",
@@ -1789,7 +1797,9 @@ Deno.test("containment harness - the read-only root and its writable exceptions 
 function sampleExtensionPlan(): ContainerLaunchPlan {
   const candidate = CONTAINER_RUNTIMES.docker;
   return buildContainerLaunchPlan({
-    providerCredentialSources: { claude: "/home/operator/.vibe-coder/credentials-staged/claude" },
+    providerCredentialSources: {
+      claude: "/home/operator/.vibe-coder/credentials-staged/claude",
+    },
     descriptor: {
       platform: "linux",
       kind: "docker",

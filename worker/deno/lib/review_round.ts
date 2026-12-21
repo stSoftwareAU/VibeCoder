@@ -42,7 +42,6 @@ import {
   resolveCredentialDir,
   selectFirstProviderToken,
 } from "./credential_preflight.ts";
-import { readCredentialInput } from "./claude_pool_state.ts";
 import { createClaudeCredentialPool } from "./claude_credential_pool.ts";
 import type { ClaudeBudgetFetch } from "./claude_token_budget.ts";
 import { detectUsageLimit } from "./claude_executor.ts";
@@ -61,7 +60,6 @@ import { DEFAULT_CODEX_MODEL_TOP_TIER } from "./config_defaults.ts";
 import { buildDeepSeekChildEnv } from "./deepseek_env.ts";
 import {
   REVIEW_RUN_FILE,
-  parseReviewRunRecord,
   type ReviewRunAttempt,
   type ReviewRunRecord,
 } from "./review_run_record.ts";
@@ -128,9 +126,7 @@ export interface ReviewRoundOptions {
    * requested model and Codex were already tried in an earlier container, so
    * the round starts at the step-down model on this container's subscription.
    */
-  startPhase?: "primary" | "step-down" | "codex" | "fallback";
-  /** The one provider the host staged into this isolated container. */
-  launchProvider?: string;
+  startPhase?: "primary" | "step-down";
   /**
    * The round's own directory. When set, each attempt is recorded in its
    * {@link REVIEW_RUN_FILE} and streams to its own file there.
@@ -181,10 +177,6 @@ export const REVIEW_ROUND_RELAUNCH_EXIT = 79;
  * that model excluded (Issue #5973).
  */
 export const REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT = 80;
-
-/** Host rebuilds the round with Codex or DeepSeek credentials alone. */
-export const REVIEW_CODEX_RELAUNCH_EXIT = 81;
-export const REVIEW_FALLBACK_RELAUNCH_EXIT = 82;
 
 /** The round's seams; production uses {@link createReviewRoundDeps}. */
 export interface ReviewRoundDeps {
@@ -308,10 +300,6 @@ export async function runReviewRound(
       }
       : {}),
   };
-  if (options.launchProvider && (options.startPhase || options.triedLabels?.length) && roundDir) {
-    const text = await readCredentialInput(`${roundDir}/${REVIEW_RUN_FILE}`);
-    if (text !== null) record.attempts = parseReviewRunRecord(text).attempts;
-  }
   // Each attempt is recorded before it starts, so a review posted while it
   // runs can name its provider and model, and again with its exit status.
   const runAttempt = async (
@@ -345,13 +333,7 @@ export async function runReviewRound(
   let relaunchFor: string | null = null;
   /** The status that asks the runner for that relaunch, by model. */
   let relaunchExit = REVIEW_ROUND_RELAUNCH_EXIT;
-  let requestedLaunchExit: number | undefined;
-  const phase = options.startPhase;
-  const isolatedPhaseProvider = phase === "codex" ? CODEX_PROVIDER_ID : phase === "fallback" ? DEEPSEEK_PROVIDER_ID : CLAUDE_PROVIDER_ID;
-  if (options.launchProvider && options.launchProvider !== isolatedPhaseProvider) {
-    throw new Error("Refusing review phase: host launch selected a different provider (Issue #5973).");
-  }
-  let held = phase === "codex" || phase === "fallback" ? undefined : await deps.exportStartCredential(setEnv);
+  let held = await deps.exportStartCredential(setEnv);
   if (held !== undefined) {
     deps.log(`round on Claude subscription ${held}`);
   }
@@ -406,12 +388,6 @@ export async function runReviewRound(
   );
   const triedBefore = options.triedLabels ?? [];
   let attempt: ReviewRoundAttempt;
-  if (phase === "fallback") return await runFallback({ code: 1, output: "", unavailable: true });
-  if (phase === "codex") {
-    const codex = await runCodexLink();
-    if (codex !== null && (codex.code === 0 || (!usageLimited(codex) && !codex.unavailable))) return codex.code;
-    return /^(claude-)?fable/.test(requested) ? REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT : REVIEW_FALLBACK_RELAUNCH_EXIT;
-  }
   if (options.startPhase === "step-down") {
     // Issue #5973: an earlier container already tried the requested model on
     // every subscription with budget, and Codex, so neither runs again.
@@ -423,12 +399,17 @@ export async function runReviewRound(
     if (relaunchFor !== null) return REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT;
   } else {
     attempt = await runPrimaryAndStepDown();
-    if (requestedLaunchExit !== undefined) return requestedLaunchExit;
     if (relaunchFor !== null) return relaunchExit;
   }
   return await runFallback(attempt);
 
-  async function runCodexLink(): Promise<ReviewRoundAttempt | null> {
+  async function runPrimaryAndStepDown(): Promise<ReviewRoundAttempt> {
+    let attempt = await runClaudePool(args, triedBefore);
+    if (relaunchFor !== null) return attempt;
+    // Prefer Astra before the Opus step-down when Fable is spent. Run Codex
+    // with the same prompt. Codex is another vendor's subscription, so a refusal
+    // from it that is not a usage limit ends the round here, before DeepSeek.
+    if (attempt.code !== 0 && usageLimited(attempt)) {
       const codex = await deps.exportCodexCredential();
       if (codex !== null) {
         deps.log(
@@ -454,7 +435,7 @@ export async function runReviewRound(
           prompt,
           systemPrompt: CODEX_ROUND_NOTE,
         });
-        return await runAttempt(
+        attempt = await runAttempt(
           {
             provider: CODEX_PROVIDER_ID,
             model: REVIEW_CODEX_MODEL,
@@ -464,22 +445,7 @@ export async function runReviewRound(
         );
       } else {
         deps.log("no Codex credential; skipping the codex fallback");
-        return null;
       }
-  }
-
-  async function runPrimaryAndStepDown(): Promise<ReviewRoundAttempt> {
-    let attempt = await runClaudePool(args, triedBefore);
-    if (relaunchFor !== null) return attempt;
-    // Prefer Astra before the Opus step-down when Fable is spent. Run Codex
-    // with the same prompt. Codex is another vendor's subscription, so a refusal
-    // from it that is not a usage limit ends the round here, before DeepSeek.
-    if (attempt.code !== 0 && usageLimited(attempt)) {
-      if (options.launchProvider && options.launchProvider !== CODEX_PROVIDER_ID) {
-        requestedLaunchExit = REVIEW_CODEX_RELAUNCH_EXIT;
-        return attempt;
-      }
-      attempt = await runCodexLink() ?? attempt;
     }
     // Fable's model cap does not exhaust Opus on any Claude subscription.
     if (
@@ -512,7 +478,6 @@ export async function runReviewRound(
       attempt.code !== 0 &&
       (usageLimited(attempt) || attempt.unavailable === true)
     ) {
-      if (options.launchProvider && options.launchProvider !== DEEPSEEK_PROVIDER_ID) return REVIEW_FALLBACK_RELAUNCH_EXIT;
       const fallback = await deps.exportFallbackCredential(setEnv);
       if (fallback !== null) {
         deps.log(`INFO: round fell back to provider ${fallback.providerId}`);
@@ -1108,8 +1073,12 @@ export function createReviewRoundDeps(
       try {
         exported = await applyProviderCredentialEnv({
           dir: options.credentialDir,
-          // Collect the staged pointer before initialising this launch's own
-          // subscription home below; no other provider home is mounted.
+          // The state initialiser sees the process environment only. A
+          // CODEX_HOME that provider.env exports names the worker's durable
+          // home, which the round's container does not mount: seeding a login
+          // into a throwaway home there would run Codex on a stale one-time
+          // seed (or refresh it and invalidate the durable login). That home
+          // is checked for an existing login below, and skipped when absent.
           env: envLookup(processEnv),
           providers: [codexProvider],
           selectToken: selectFirstProviderToken,
@@ -1139,12 +1108,6 @@ export function createReviewRoundDeps(
       const ambientCredential = [...CODEX_API_KEY_ENV_VARS, CODEX_HOME_ENV_VAR]
         .some((name) => Boolean(env[name]));
       if (exported.length === 0 && !ambientCredential) return null;
-      if (processEnv.VIBE_LAUNCH_PROVIDER === CODEX_PROVIDER_ID) {
-        await codexProvider.credentials.initialiseState?.(
-          `${options.credentialDir ?? resolveCredentialDir(envLookup(processEnv))}/${codexProvider.credentials.subdir}`,
-          envLookup(env),
-        );
-      }
       const childEnv = codexProvider.buildChildEnv(env);
       const unusable = codexChildLoginMissing(childEnv);
       if (unusable !== null) {

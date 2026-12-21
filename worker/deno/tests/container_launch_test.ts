@@ -72,9 +72,23 @@ function inputs(
   overrides: Partial<ContainerLaunchInputs> = {},
 ): ContainerLaunchInputs {
   return {
-    providerCredentialSources: Object.fromEntries(["claude", "codex", "gemini", "deepseek"].map(id => [id, `${overrides.hostPaths?.credentialDir ?? "/home/operator/.vibe-coder/credentials"}-staged/${id}`])),
+    providerCredentialSources: Object.fromEntries(
+      ["claude", "codex", "gemini", "deepseek"].map(
+        (id) => [
+          id,
+          `${
+            overrides.hostPaths?.credentialDir ??
+              "/home/operator/.vibe-coder/credentials"
+          }-staged/${id}`,
+        ],
+      ),
+    ),
     descriptor: descriptorFor("docker"),
-    volumes: { work: WORK_VOLUME_NAME, approvalState: APPROVAL_STATE_VOLUME_NAME, agentState: AGENT_STATE_VOLUME_NAME },
+    volumes: {
+      work: WORK_VOLUME_NAME,
+      approvalState: APPROVAL_STATE_VOLUME_NAME,
+      agentState: AGENT_STATE_VOLUME_NAME,
+    },
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",
     containerName: "vibe-coder-4242",
@@ -1270,7 +1284,13 @@ Deno.test("buildContainerLaunchPlan - exposes only the active provider's credent
   };
 
   const plan = buildContainerLaunchPlan(
-    inputs({ agentProviders: [nextProvider], providerCredentialSources: { "next-provider": "/home/operator/.vibe-coder/credentials-staged/next-provider" } }),
+    inputs({
+      agentProviders: [nextProvider],
+      providerCredentialSources: {
+        "next-provider":
+          "/home/operator/.vibe-coder/credentials-staged/next-provider",
+      },
+    }),
   );
   const targets = containerTargetPaths(MANIFEST);
   const readOnly = plan.mounts.filter((mount) => mount.readOnly);

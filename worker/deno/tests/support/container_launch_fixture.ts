@@ -7,7 +7,12 @@
  */
 
 import { fileURLToPath } from "node:url";
-import { AGENT_STATE_VOLUME_NAME, APPROVAL_STATE_VOLUME_NAME, type ContainerLaunchInputs, WORK_VOLUME_NAME } from "../../lib/container_launch.ts";
+import {
+  AGENT_STATE_VOLUME_NAME,
+  APPROVAL_STATE_VOLUME_NAME,
+  type ContainerLaunchInputs,
+  WORK_VOLUME_NAME,
+} from "../../lib/container_launch.ts";
 import {
   type ContainerManifest,
   parseContainerManifest,
@@ -19,7 +24,8 @@ import {
 } from "../../lib/container_runtime.ts";
 
 /** Repository root without invoking environment or process probes. */
-export const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url)).replace(/[\\/]+$/, "");
+export const REPO_ROOT = fileURLToPath(new URL("../../../../", import.meta.url))
+  .replace(/[\\/]+$/, "");
 
 /** The repository's real manifest — the source of the in-container layout. */
 export const MANIFEST: ContainerManifest = parseContainerManifest(
@@ -50,8 +56,16 @@ export function dockerDescriptor(): ContainerRuntimeDescriptor {
 export function launchInputs(credentialDir: string): ContainerLaunchInputs {
   return {
     descriptor: dockerDescriptor(),
-    volumes: { work: WORK_VOLUME_NAME, approvalState: APPROVAL_STATE_VOLUME_NAME, agentState: AGENT_STATE_VOLUME_NAME },
-    providerCredentialSources: Object.fromEntries(["claude", "codex", "gemini", "deepseek"].map(id => [id, `${credentialDir}-staged/${id}`])),
+    volumes: {
+      work: WORK_VOLUME_NAME,
+      approvalState: APPROVAL_STATE_VOLUME_NAME,
+      agentState: AGENT_STATE_VOLUME_NAME,
+    },
+    providerCredentialSources: Object.fromEntries(
+      ["claude", "codex", "gemini", "deepseek"].map(
+        (id) => [id, `${credentialDir}-staged/${id}`],
+      ),
+    ),
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",
     containerName: "vibe-coder-920",

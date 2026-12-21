@@ -186,8 +186,6 @@ async function readModeConfig(
   readTextFile: (path: string) => Promise<string>,
   workDir: string,
 ): Promise<AutomaticProviderConfig> {
-  const launchProvider = env("VIBE_LAUNCH_PROVIDER")?.trim();
-  if (launchProvider) return resolveAutomaticProviderConfig({ environmentProvider: launchProvider });
   const environmentProvider = env(AGENT_PROVIDER_ENV)?.trim();
   const path = env("CONFIG_PATH")?.trim() || ".config.json";
   let raw: RawProviderModeConfig = {};
@@ -349,13 +347,7 @@ async function codexStatus(
       };
     }
     if (snapshot.authMode === "chatgpt") {
-      const budget = await probe({
-        codexHome: home,
-        parentEnv: Object.fromEntries(["PATH", "HOME", "USERPROFILE", "OPENAI_API_KEY", "CODEX_API_KEY"].flatMap(name => {
-          const value = env(name);
-          return value === undefined ? [] : [[name, value]];
-        })),
-      });
+      const budget = await probe({ codexHome: home });
       if (budget.known) {
         return subscriptionStatusFromQuotaCandidate(
           quotaCandidateFromCodexBudget("active", budget),

@@ -5,14 +5,12 @@
  * the next subscription with budget. Issue #5083 adds the Codex link to the
  * chain, between the Claude subscriptions and DeepSeek.
  */
-import { assert, assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
   CODEX_ROUND_NOTE,
   renderCodexStreamLine,
   renderStreamLine,
   REVIEW_ROUND_RELAUNCH_EXIT,
-  REVIEW_CODEX_RELAUNCH_EXIT,
-  REVIEW_FALLBACK_RELAUNCH_EXIT,
   REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT,
   type ReviewRoundDeps,
   type ReviewRunRecord,
@@ -1124,32 +1122,4 @@ Deno.test("a relaunched round never asks again for a subscription an earlier con
   );
   assertEquals(fourth.models, ["claude-opus-5-5:sub-a"]);
   assertEquals(fourth.completedBy(), ["claude:claude-opus-5-5"]);
-});
-
-Deno.test("Issue #5973: an isolated review returns to the host before exporting a fallback credential", async () => {
-  const first = fakeDeps([{ code: 1, output: USAGE_LIMIT }], { next: null, codex: CODEX_CREDENTIAL });
-  first.deps.exportCodexCredential = () => { throw new Error("unselected credential reached the container"); };
-  first.deps.exportFallbackCredential = () => { throw new Error("unselected credential reached the container"); };
-  assertEquals(await runReviewRound("review", ["--model", "claude-fable-5-2"], first.deps, { launchProvider: "claude" }), REVIEW_CODEX_RELAUNCH_EXIT);
-  const allowed = fakeDeps([{ code: 0, output: "review completed" }]);
-  assertEquals(await runReviewRound("review", ["--model", "claude-fable-5-2"], allowed.deps, { launchProvider: "claude" }), 0);
-});
-
-Deno.test("Issue #5973: isolated review links preserve subscription, model step-down and terminal failure outcomes", async () => {
-  for (const scenario of [
-    { model: "claude-fable-5-2", code: 0, limited: false, expected: 0 },
-    { model: "claude-fable-5-2", code: 7, limited: false, expected: 7 },
-    { model: "claude-fable-5-2", code: 1, limited: true, expected: REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT },
-    { model: "claude-opus-5-5", code: 1, limited: true, expected: REVIEW_FALLBACK_RELAUNCH_EXIT },
-  ]) {
-    const f = fakeDeps([{ code: scenario.code, output: "Codex result", usageLimited: scenario.limited }], { codex: CODEX_CREDENTIAL });
-    f.deps.exportStartCredential = () => { throw new Error("Claude credential is outside the Codex launch"); };
-    assertEquals(await runReviewRound("review", ["--model", scenario.model], f.deps, { launchProvider: "codex", startPhase: "codex" }), scenario.expected);
-  }
-  const step = fakeDeps([{ code: 1, output: USAGE_LIMIT }], { next: null });
-  assertEquals(await runReviewRound("review", ["--model", "claude-fable-5-2"], step.deps, { launchProvider: "claude", startPhase: "step-down" }), REVIEW_FALLBACK_RELAUNCH_EXIT);
-  const fallback = fakeDeps([{ code: 0, output: "completed with authorised fallback" }]);
-  fallback.deps.exportStartCredential = () => { throw new Error("Claude credential is outside the DeepSeek launch"); };
-  assertEquals(await runReviewRound("review", [], fallback.deps, { launchProvider: "deepseek", startPhase: "fallback" }), 0);
-  await assertRejects(() => runReviewRound("review", [], fallback.deps, { launchProvider: "claude", startPhase: "fallback" }), Error, "host launch selected a different provider");
 });

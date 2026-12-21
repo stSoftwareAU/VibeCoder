@@ -19,7 +19,6 @@ import {
 } from "../../../.claude/skills/review-fleet-prs/scripts/test_change_policy.ts";
 import {
   REVIEW_ROUND_RELAUNCH_EXIT,
-  REVIEW_CODEX_RELAUNCH_EXIT,
   REVIEW_ROUND_STEP_DOWN_RELAUNCH_EXIT,
 } from "../lib/review_round.ts";
 import { PROVIDER_CREDENTIAL_STAGE_SUFFIX } from "../lib/provider_credential_stage.ts";
@@ -84,25 +83,8 @@ async function fixture(
   *post.ts*) echo "$*" >> "$HOME/post-args"
     for a in "$@"; do case "$a" in --input=*) cat "\${a#--input=}" >> "$HOME/post-inputs"; echo >> "$HOME/post-inputs" ;; esac; done
     echo '{"posted":true,"outcome":"changes_requested"}'; exit 0 ;;
-  *container-launch-plan*--cleanup*) cname=""; prev=""
-    for a in "$@"; do [ "$prev" = "--container-name" ] && cname="$a"; prev="$a"; done
-    rm -r "$HOME/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/$cname"; exit 0 ;;
-  *container-launch-plan*) out=""; rd=""; provider=claude; prev=""
-    for a in "$@"; do
-      [ "$prev" = "--out" ] && out="$a"
-      [ "$prev" = "--run-log-dir" ] && rd="$a"
-      [ "$prev" = "--review-provider" ] && provider="$a"
-      prev="$a"
-    done
-    printf '%s' "$rd" > "$HOME/plan-log-dir"
-    cname=""; prev=""
-    for a in "$@"; do [ "$prev" = "--container-name" ] && cname="$a"; prev="$a"; done
-    staged="$HOME/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/$cname/$provider"
-    mkdir -p "$staged" "$HOME/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/$cname/state"
-    if [ ! -f "$staged/provider.env" ]; then
-      case "$provider" in claude) key=CLAUDE_CODE_OAUTH_TOKEN ;; codex) key=CODEX_API_KEY ;; deepseek) key=DEEPSEEK_API_KEY ;; esac
-      printf '%s=%s\\n' "$key" "synthetic-$provider" > "$staged/provider.env"
-    fi
+  *container-launch-plan*) out=""; prev=""
+    for a in "$@"; do [ "$prev" = "--out" ] && out="$a"; prev="$a"; done
     echo "$*" > "$HOME/plan-args"
     [ -f "$HOME/no-plan" ] && { echo "Cannot launch: no config" >&2; exit 1; }
     [ -f "$HOME/plan-refused" ] && {
@@ -115,11 +97,9 @@ async function fixture(
       "ensure=$HOME/ensured" volume=vibe-work volume-resettable=vibe-work \
       run=run run=--rm run=--name run=vibe-coder-plan \
       run=--volume run=vibe-work:/home/vibe/auto-issue-work \
-      run=--volume "run=$rd:/home/vibe/logs" \
+      run=--volume "run=$HOME/logs:/home/vibe/logs" \
       run=--volume "run=$HOME/repo:/workspace:ro" \
-      run=--volume "run=$staged:/home/vibe/.vibe-coder/credentials/$provider:ro" \
       run=--workdir run=/workspace run=--env run=VIBE_BASE_DIR=/workspace \
-      run=--env "run=VIBE_LAUNCH_PROVIDER=$provider" \
       "run=$image" > "$out"
     [ -f "$HOME/plan-egress" ] && tr '\\n' '\\000' < "$HOME/plan-egress" >> "$out"
     exit 0 ;;
@@ -134,7 +114,7 @@ async function fixture(
     printf '%s\\000' run --env HTTPS_PROXY=http://10.0.0.2:3128 --rm \
       --name vibe-coder-plan --network vibe-egress-owned-1-abc \
       --volume vibe-work:/home/vibe/auto-issue-work \
-      --volume "$(cat "$HOME/plan-log-dir"):/home/vibe/logs" \
+      --volume "$HOME/logs:/home/vibe/logs" \
       --volume "$HOME/repo:/workspace:ro" \
       --workdir /workspace vibe-coder:test > "$ready"
     while :; do sleep 0.1; done ;;
@@ -176,7 +156,7 @@ case "$*" in *vibe-coder:worker*) echo "codex: not found" >&2; exit 127 ;; esac
 echo round >> "$HOME/order"
 echo "GH_TOKEN=\${GH_TOKEN:-}" > "$HOME/claude-args"
 printf '%s\\n' "$@" >> "$HOME/claude-args"
-[ -x "$HOME/round" ] && exec "$HOME/round" "$@"
+[ -x "$HOME/round" ] && exec "$HOME/round"
 exit 0`,
   );
   // The worktree has no .config.json, so the round's test-policy snapshot
@@ -264,12 +244,12 @@ Deno.test("run.sh --once reviews the gate's ready PRs in one headless round in t
     prompt,
     "/workspace/.claude/skills/review-fleet-prs/scripts",
   );
-  assertStringIncludes(prompt, "--state-dir=/home/vibe/logs/shared-state");
+  assertStringIncludes(prompt, "--state-dir=/home/vibe/logs/review-fleet-prs");
   // The headless session may write its round files: only an Edit rule on
   // an absolute (//-anchored) path allows that.
   assertStringIncludes(
     args,
-    '"Edit(//home/vibe/logs/**)',
+    '"Edit(//home/vibe/logs/review-fleet-prs/rounds/',
   );
   // The log sits beside the Vibe Coder's own, not in a hidden directory.
   assertStringIncludes(
@@ -579,7 +559,7 @@ async function countPlans(home: string) {
     path,
     body.replace(
       "#!/bin/sh\n",
-      '#!/bin/sh\ncase "$*" in *--cleanup*) ;; *container-launch-plan*) echo plan >> "$HOME/plans" ;; esac\n',
+      '#!/bin/sh\ncase "$*" in *container-launch-plan*) echo plan >> "$HOME/plans" ;; esac\n',
     ),
   );
 }
@@ -594,7 +574,7 @@ async function poolPlan(home: string) {
   const path = `${home}/bin/deno`;
   const body = await Deno.readTextFile(path);
   const stage =
-    `case "$*" in *--cleanup*) ;; *container-launch-plan*) cname=""; ex=""; lo=""; pv=""
+    `case "$*" in *container-launch-plan*) cname=""; ex=""; lo=""; pv=""
   for a in "$@"; do
     [ "$pv" = "--container-name" ] && cname="$a"
     [ "$pv" = "--exclude-pool-labels" ] && ex="$a"
@@ -725,7 +705,7 @@ async function stageCredentials(home: string) {
   const body = await Deno.readTextFile(path);
   const staged = `"$HOME/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/$cname/claude"`;
   const stage =
-    `case "$*" in *--cleanup*) ;; *container-launch-plan*) cname=""; pv=""; for arg in "$@"; do [ "$pv" = "--container-name" ] && cname="$arg"; pv="$arg"; done; echo "$cname" >> "$HOME/plan-names"; mkdir -p ${staged} && echo "CLAUDE_CODE_OAUTH_TOKEN=synthetic" > ${staged}/provider.env ;; esac`;
+    `case "$*" in *container-launch-plan*) cname=""; pv=""; for arg in "$@"; do [ "$pv" = "--container-name" ] && cname="$arg"; pv="$arg"; done; echo "$cname" >> "$HOME/plan-names"; mkdir -p ${staged} && echo "CLAUDE_CODE_OAUTH_TOKEN=synthetic" > ${staged}/provider.env ;; esac`;
   await Deno.writeTextFile(
     path,
     body.replace("#!/bin/sh\n", () => `#!/bin/sh\n${stage}\n`),
@@ -782,7 +762,7 @@ Deno.test("run.sh fails a round whose relaunch cannot be re-planned, and removes
     body.replace(
       "#!/bin/sh\n",
       () =>
-        '#!/bin/sh\ncase "$*" in *--cleanup*) ;; *container-launch-plan*) [ -f "$HOME/planned" ] && { echo "Cannot launch: no config" >&2; exit 1; }; : > "$HOME/planned" ;; esac\n',
+        '#!/bin/sh\ncase "$*" in *container-launch-plan*) [ -f "$HOME/planned" ] && { echo "Cannot launch: no config" >&2; exit 1; }; : > "$HOME/planned" ;; esac\n',
     ),
   );
   await claudeStub(home, `exit ${REVIEW_ROUND_RELAUNCH_EXIT}`);
@@ -1672,18 +1652,26 @@ Deno.test("run.sh releases the claim of a round it leaves running when it stops 
 // Issue #5127: the round's own Codex home, on the log directory's mount.
 // ---------------------------------------------------------------------------
 
-const CODEX_ENV = "VIBE_REVIEW_CODEX_HOME=";
+const CODEX_ENV =
+  "--env\nVIBE_REVIEW_CODEX_HOME=/home/vibe/logs/review-fleet-prs/codex\n";
 
-Deno.test("run.sh mounts only the round directory and leaves shared Codex state outside its launch (Issue #5973)", async () => {
+Deno.test("run.sh gives the round its own Codex home on the log directory's mount, owner-only (Issue #5127)", async () => {
   const home = await fixture(READY);
   const { code, output } = await run(home, "--once");
   assertEquals(code, 0, output);
   const args = (await claudeArgs(home))!;
-  assertStringIncludes(args, "VIBE_LAUNCH_PROVIDER=claude");
-  assert(!args.includes(CODEX_ENV));
-  assert(!args.includes(`${home}/logs:/home/vibe/logs`));
-  assertStringIncludes(args, "/home/vibe/logs");
-  await assertRejects(() => Deno.stat(`${home}/logs/review-fleet-prs/codex`), Deno.errors.NotFound);
+  assert(args, "the round was not started");
+  assertStringIncludes(args, CODEX_ENV);
+  assert(
+    args.indexOf(CODEX_ENV) < args.indexOf("vibe-coder:test\nreview-round\n"),
+    args,
+  );
+  const codexHome = `${home}/logs/review-fleet-prs/codex`;
+  const info = await Deno.stat(codexHome);
+  assert(info.isDirectory);
+  assertEquals(info.mode! & 0o777, 0o700);
+  // run.sh writes no login: it is the operator's own.
+  await assertRejects(() => Deno.stat(`${codexHome}/auth.json`));
 });
 
 Deno.test("run.sh keeps the round Codex home's login across passes (Issue #5127)", async () => {
@@ -1703,24 +1691,24 @@ Deno.test("run.sh keeps the round Codex home's login across passes (Issue #5127)
   );
 });
 
-Deno.test("run.sh keeps the shared Codex home out of an Apple round too (Issue #5127)", async () => {
+Deno.test("run.sh passes the round's Codex home on an Apple round too (Issue #5127)", async () => {
   const home = await fixture(READY);
   await Deno.writeTextFile(`${home}/plan-egress`, APPLE_EGRESS);
   const { code, output } = await run(home, "--once");
   assertEquals(code, 0, output);
   const args = (await claudeArgs(home))!;
   assertStringIncludes(args, "--network\nvibe-egress-owned-1-abc\n");
-  assert(!args.includes(CODEX_ENV));
+  assertStringIncludes(args, CODEX_ENV);
 });
 
-Deno.test("run.sh keeps an isolated Claude round running when the unused legacy Codex home is invalid (Issue #5973)", async () => {
+Deno.test("run.sh fails a round whose Codex home cannot be created, without starting it (Issue #5127)", async () => {
   const home = await fixture(READY);
   await Deno.mkdir(`${home}/logs/review-fleet-prs`, { recursive: true });
   await Deno.writeTextFile(`${home}/logs/review-fleet-prs/codex`, "");
   const { code } = await run(home, "--once");
-  assertEquals(code, 0);
-  assertStringIncludes((await claudeArgs(home))!, "VIBE_LAUNCH_PROVIDER=claude");
-  assertEquals(await Deno.readTextFile(`${home}/logs/review-fleet-prs/codex`), "");
+  assertEquals(code, 1);
+  assertEquals(await claudeArgs(home), null);
+  assertStringIncludes(await runnerLog(home), "Codex home");
 });
 
 Deno.test("run.sh hands the round a read-only snapshot of only the test-change policy, which post.ts reads (Issue #5174)", async () => {
@@ -1807,24 +1795,4 @@ Deno.test("run.sh starts no round when the test-change policy cannot be snapshot
   const released = await recorded(home, "release-args");
   assert(released, "the claim was released");
   assertStringIncludes(released, "--number=7");
-});
-
-Deno.test("Issue #5973: the unattended reviewer rebuilds an isolated launch before changing provider", async () => {
-  const home = await fixture(READY);
-  await claudeStub(home, `
-provider=""; credential=""; previous=""
-for arg in "$@"; do
-  case "$arg" in VIBE_LAUNCH_PROVIDER=*) provider=\${arg#VIBE_LAUNCH_PROVIDER=} ;; esac
-  if [ "$previous" = --volume ]; then
-    case "$arg" in *:/home/vibe/.vibe-coder/credentials/*:ro) source=\${arg%%:*}; credential=$(cut -d= -f2 "$source/provider.env") ;; esac
-  fi
-  previous=$arg
-done
-[ "$credential" = "synthetic-$provider" ] || exit 17
-echo "$provider" >> "$HOME/providers-served"
-case "$provider" in claude) exit ${REVIEW_CODEX_RELAUNCH_EXIT} ;; codex) exit 0 ;; *) exit 18 ;; esac`);
-  const result = await run(home, "--once");
-  assertEquals(result.code, 0, result.output);
-  assertEquals((await recorded(home, "providers-served"))!.trim().split("\n"), ["claude", "codex"]);
-  assertStringIncludes((await recorded(home, "escalate-args"))!, "--result=ok");
 });

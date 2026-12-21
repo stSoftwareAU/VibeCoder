@@ -36,7 +36,6 @@ import {
   readLaunchPhaseMarker,
   recordContainerRestartOutcome,
 } from "../lib/container_restart_backoff.ts";
-import { recordHostProviderOutage } from "../lib/provider_launch_selection.ts";
 import { poolHasAnotherTokenWithBudget } from "../lib/claude_pool_budget.ts";
 import {
   discoverProviderTokenFiles,
@@ -67,8 +66,6 @@ import { resolveContainerLaunchHostPaths } from "../lib/container_launch.ts";
 import {
   providerCredentialStageRoot,
   recordHostSpentCredential,
-  readCredentialInput,
-  providerCredentialStageDir,
 } from "../lib/provider_credential_stage.ts";
 
 function optionalString(value: unknown): string | undefined {
@@ -200,31 +197,13 @@ export function createContainerRestartBackoffCommand(
 
       // Consumed here, so exactly one launcher outcome is ever classified from
       // a given declaration (Issue #342).
-      let launchLogs = optionalString(args["log-dir"]) ?? logDir();
-      const stageRoot = providerCredentialStageRoot(resolveContainerLaunchHostPaths(Deno.cwd(), env).homeDir);
-      const launchRecord = `${stageRoot}/.last-worker-launch-v1.json`;
-      const savedLaunch = await readCredentialInput(launchRecord);
-      let launchedProvider: string | undefined;
-      if (savedLaunch !== null) {
-        const launched = JSON.parse(savedLaunch) as { name?: unknown; provider?: unknown };
-        if (typeof launched.name !== "string" || typeof launched.provider !== "string") throw new Error("Malformed host launch record");
-        providerCredentialStageDir(stageRoot, launched.name);
-        launchedProvider = resolveAgentProvider(launched.provider).id;
-        if (!optionalString(args["log-dir"])) launchLogs = `${launchLogs}/launches/${launched.name}`;
-        await Deno.remove(launchRecord);
-      }
-      const quotaPause = await consumeQuotaPauseMarker(launchLogs);
+      const quotaPause = await consumeQuotaPauseMarker(
+        optionalString(args["log-dir"]) ?? logDir(),
+      );
       // Issue #5973: a run that ended so the host selects another pool token
       // named the one it found spent. Its usage-limit signal lives in the work
       // volume, which the next launch plan cannot read, so the label is kept on
       // the host, outside every container mount, for that plan's selection.
-      if (quotaPause?.providerRelaunch && quotaPause.providerRelaunch === launchedProvider) {
-        await recordHostProviderOutage(
-          providerCredentialStageRoot(resolveContainerLaunchHostPaths(Deno.cwd(), env).homeDir),
-          quotaPause.providerRelaunch,
-          Date.now(),
-        );
-      }
       if (quotaPause?.spentCredential) {
         try {
           await recordHostSpentCredential(

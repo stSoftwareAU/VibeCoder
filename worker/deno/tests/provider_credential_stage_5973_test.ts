@@ -282,7 +282,7 @@ Deno.test("Issue #5973: the container name must be a safe path segment", () => {
   );
 });
 
-Deno.test("Issue #5973: unrecognised regular files and directories stay on the host", async () => {
+Deno.test("Issue #5973: unrelated regular files and directories remain on the host", async () => {
   const { home, credentialDir } = await makeHome();
   try {
     await Deno.writeTextFile(`${credentialDir}/claude/notes.txt`, "hello");
@@ -298,7 +298,11 @@ Deno.test("Issue #5973: unrecognised regular files and directories stay on the h
       log: (m) => logged.push(m),
     });
     assertEquals(await names(staged.claude!), ["provider.env"]);
-    assertEquals(await Deno.readTextFile(`${credentialDir}/claude/nested/x.txt`), "no");
+    assert(logged.some((line) => line.includes("nested")));
+    assertEquals(
+      await Deno.readTextFile(`${credentialDir}/claude/notes.txt`),
+      "hello",
+    );
     assert(
       (await discoverProviderTokenFiles(credentialDir, claude)).length === 2,
     );
@@ -573,12 +577,12 @@ Deno.test("Issue #5973: a credential kept under a non-token name is not staged, 
       selectToken: pick("provider"),
       log: (m) => logged.push(m),
     });
-    // Only the selected credential is provisioned, including when a backup is text.
+    // The harmless non-token file is still staged (control).
     assertEquals(await names(staged.claude!), ["provider.env"]);
     for (const [path, text] of await readAll(staged.claude!)) {
       assert(!text.includes(TOKEN_B), `${path} holds the unselected token`);
     }
-    assertEquals(await Deno.readTextFile(`${credentialDir}/claude/provider.env.bak`), `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN_B}\n`);
+    assert(logged.some((line) => line.includes("provider.env.bak")));
     assert(!logged.some((line) => line.includes(TOKEN_B)));
   } finally {
     await Deno.remove(home, { recursive: true });
@@ -607,7 +611,7 @@ Deno.test("Issue #5973: the launch-plan command stages only the selected token o
         const launch = launchEnv(home, credentialDir);
         Deno.writeTextFileSync(
           `${home}/config.json`,
-          JSON.stringify({ agent_provider: providers.at(-1), agent_providers: providers, agent_provider_mode: "pinned" }),
+          JSON.stringify({ agent_providers: providers }),
         );
         await Deno.writeTextFile(
           `${credentialDir}/codex/provider.env`,
@@ -632,17 +636,20 @@ Deno.test("Issue #5973: the launch-plan command stages only the selected token o
         });
         const where = `${platform} ${runtime} ${providers.join(",")}`;
         assertEquals(plan.runtime, `/usr/bin/${runtime}`, where);
-        const selectedId = providers.at(-1)!;
-        const selectedMount = plan.mounts.find(m => m.target.endsWith(`/${selectedId}`))!;
-        assert(selectedMount.readOnly, where);
-        assert(selectedMount.source.includes(`/run-credentials/${name}/`), where);
+        const claudeMount = plan.mounts.find((m) =>
+          m.target.endsWith("/claude")
+        )!;
+        assert(claudeMount.readOnly, where);
+        assert(
+          claudeMount.source.includes(`/run-credentials/${name}/`),
+          where,
+        );
         const contents: string[] = [];
         for (const m of plan.mounts) {
           if (m.volume || m.source === REPO_ROOT) continue;
           contents.push(...(await readAll(m.source)).values());
         }
-        assert(contents.some((v) => v.includes(selectedId === "claude" ? TOKEN_B : "synthetic-5973-codex")), where);
-        assertEquals(plan.mounts.some(m => m.target.endsWith("/claude")), selectedId === "claude", where);
+        assert(contents.some((v) => v.includes(TOKEN_B)), where);
         assert(!contents.some((v) => v.includes(TOKEN_A)), where);
         // A provider change mounts the newly enabled provider, and only then.
         assertEquals(
@@ -762,7 +769,7 @@ Deno.test("Issue #5973: with budgets unchanged after a model cap, the production
 // Bounded credential inputs (Issue #5973)
 // ---------------------------------------------------------------------------
 
-Deno.test("Issue #5973: the plan leaves both bounded and oversized unrecognised files on the host", async () => {
+Deno.test("Issue #5973: the plan leaves both oversized and allowed-size unrelated files on the host", async () => {
   const { home, credentialDir } = await makeHome();
   const logged: string[] = [];
   try {
@@ -783,7 +790,13 @@ Deno.test("Issue #5973: the plan leaves both bounded and oversized unrecognised 
       log: (message) => logged.push(message),
     });
     assertEquals(await names(staged["claude"]!), ["provider.env"]);
-    assertEquals((await Deno.stat(`${credentialDir}/claude/backup.tar`)).size, MAX_CREDENTIAL_INPUT_BYTES + 1);
+    assert(
+      logged.some((line) =>
+        line.includes("backup.tar") &&
+        line.includes("not a provisioned launch input")
+      ),
+      logged.join("\n"),
+    );
     assert(!logged.join("\n").includes("bbbb"), "no file contents logged");
   } finally {
     await Deno.remove(home, { recursive: true });
@@ -1006,7 +1019,7 @@ Deno.test("Issue #5973: a non-pooled provider's second credential under a non-to
     const launch = launchEnv(home, credentialDir);
     Deno.writeTextFileSync(
       `${home}/config.json`,
-      JSON.stringify({ agent_provider: "codex", agent_providers: ["claude", "codex"], agent_provider_mode: "pinned" }),
+      JSON.stringify({ agent_providers: ["claude", "codex"] }),
     );
     await Deno.writeTextFile(
       `${credentialDir}/codex/provider.env`,
@@ -1185,15 +1198,19 @@ Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach thei
       await Deno.chmod(path, 0o600);
     }
     const name = "vibe-seeds-5973";
-    const plans = [];
-    for (const provider of ["codex", "gemini"]) {
-      await Deno.writeTextFile(`${home}/config.json`, JSON.stringify({ agent_provider: provider, agent_providers: ["claude", "codex", "gemini"], agent_provider_mode: "pinned" }));
-      plans.push(await buildLaunchPlanForCommand(REPO_ROOT, `${name}-${provider}`, { ...launch, selectProviderToken: pick("provider") }));
-    }
-    const codexSource = plans[0]!.mounts.find(m => m.target.endsWith("/codex"))!.source;
-    const geminiSource = plans[1]!.mounts.find(m => m.target.endsWith("/gemini"))!.source;
-    assertEquals(plans[0]!.mounts.some(m => m.target.endsWith("/gemini")), false);
-    assertEquals(plans[1]!.mounts.some(m => m.target.endsWith("/codex")), false);
+    const plan = await buildLaunchPlanForCommand(REPO_ROOT, name, {
+      ...launch,
+      selectProviderToken: pick("provider"),
+    });
+    const mountFor = (sub: string) => {
+      const mount = plan.mounts.find((m) => m.target.endsWith(`/${sub}`));
+      assert(mount !== undefined, `no ${sub} mount in the plan`);
+      assertEquals(mount.readOnly, true);
+      assert(mount.source.includes(`/run-credentials/${name}/${sub}`));
+      return mount.source;
+    };
+    const codexSource = mountFor("codex");
+    const geminiSource = mountFor("gemini");
     assertEquals(
       await Deno.readFile(`${codexSource}/auth.json`),
       new TextEncoder().encode(codexSeed),
@@ -1204,10 +1221,10 @@ Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach thei
     );
     assertEquals(
       await Deno.readTextFile(`${geminiSource}/provider.env`),
-      "GEMINI_CLI_HOME=/home/vibe/auto-issue-work-agent-state/gemini\n",
+      geminiEnv,
     );
     const contents: string[] = [];
-    for (const m of plans.flatMap(plan => plan.mounts)) {
+    for (const m of plan.mounts) {
       if (m.volume || m.source === REPO_ROOT) continue;
       contents.push(...(await readAll(m.source)).values());
     }
@@ -1218,58 +1235,41 @@ Deno.test("Issue #5973: the Codex and Gemini subscription login seeds reach thei
   }
 });
 
-Deno.test("Issue #5973: a pinned production launch exposes one provider and excludes JSON and bare-key backups", async () => {
-  const { home, credentialDir } = await makeHome();
-  try {
-    const launch = launchEnv(home, credentialDir);
-    await Deno.writeTextFile(`${home}/config.json`, JSON.stringify({
-      agent_provider: "claude", agent_providers: ["claude", "codex"], agent_provider_mode: "pinned",
-    }));
-    const other = "synthetic-5973-unselected-codex";
-    const backup = "synthetic-5973-json-backup";
-    const bare = "synthetic-5973-bare-backup";
-    for (const [path, text] of [
-      ["codex/provider.env", `CODEX_API_KEY=${other}\n`],
-      ["claude/auth-backup.json", JSON.stringify({access_token: backup})],
-      ["claude/old-key.txt", bare],
-    ] as const) {
-      await Deno.writeTextFile(`${credentialDir}/${path}`, text);
-      await Deno.chmod(`${credentialDir}/${path}`, 0o600);
-    }
-    const plan = await buildLaunchPlanForCommand(REPO_ROOT, "vibe-one-provider", {
-      ...launch, selectProviderToken: pick("provider"),
-    });
-    const contents: string[] = [];
-    for (const mount of plan.mounts) {
-      if (mount.volume || mount.source === REPO_ROOT) continue;
-      contents.push(...(await readAll(mount.source)).values());
-    }
-    assert(contents.some(text => text.includes(TOKEN_A)), "the selected token remains usable");
-    for (const forbidden of [TOKEN_B, other, backup, bare]) {
-      assert(!contents.some(text => text.includes(forbidden)), "a second credential is readable through a launch mount");
-    }
-    assertEquals(plan.mounts.filter(m => /\/credentials\/(claude|codex)$/.test(m.target)).length, 1);
-  } finally {
-    await Deno.remove(home, { recursive: true });
-  }
-});
-
 Deno.test("Issue #5973: provisioning excludes arbitrary JSON and bare credentials beside selected subscription login material", async () => {
   const { home, credentialDir } = await makeHome();
   try {
     const codex = resolveAgentProvider("codex");
-    const seed = JSON.stringify({ auth_mode: "chatgpt", tokens: {
-      access_token: "synthetic-5973-login-access", refresh_token: "synthetic-5973-login-refresh", id_token: "synthetic-5973-login-id", account_id: "synthetic-5973-login-account",
-    }});
+    const seed = JSON.stringify({
+      auth_mode: "chatgpt",
+      tokens: {
+        access_token: "synthetic-5973-login-access",
+        refresh_token: "synthetic-5973-login-refresh",
+        id_token: "synthetic-5973-login-id",
+        account_id: "synthetic-5973-login-account",
+      },
+    });
     await Deno.writeTextFile(`${credentialDir}/codex/auth.json`, seed);
-    await Deno.writeTextFile(`${credentialDir}/codex/auth.json.bak`, JSON.stringify({access_token: "synthetic-5973-backup-json"}));
-    await Deno.writeTextFile(`${credentialDir}/codex/alternate-account`, "synthetic-5973-backup-bare");
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/auth.json.bak`,
+      JSON.stringify({ access_token: "synthetic-5973-backup-json" }),
+    );
+    await Deno.writeTextFile(
+      `${credentialDir}/codex/alternate-account`,
+      "synthetic-5973-backup-bare",
+    );
     const sources = await stageSelectedProviderCredentials({
-      credentialDir, stageRoot: `${home}/stage`, containerName: "vibe-login", providers: [codex], selectToken: pick("provider"),
+      credentialDir,
+      stageRoot: `${home}/stage`,
+      containerName: "vibe-login",
+      providers: [codex],
+      selectToken: pick("provider"),
     });
     assertEquals(await names(sources.codex!), ["auth.json"]);
     assertEquals(await Deno.readTextFile(`${sources.codex}/auth.json`), seed);
-    assertEquals(await Deno.readTextFile(`${credentialDir}/codex/alternate-account`), "synthetic-5973-backup-bare");
+    assertEquals(
+      await Deno.readTextFile(`${credentialDir}/codex/alternate-account`),
+      "synthetic-5973-backup-bare",
+    );
   } finally {
     await Deno.remove(home, { recursive: true });
   }

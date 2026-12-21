@@ -504,7 +504,7 @@ export function computeQuotaPauseSleepSeconds(
   // figures, would idle a pooled host for up to an hour where it used to
   // rotate in-run. The base sleep is still the floor, so it is never a hot
   // loop, and the spent record keeps the label out of the next selection.
-  if (quotaPause?.spentCredential || quotaPause?.providerRelaunch) return config.baseSleepSeconds;
+  if (quotaPause?.spentCredential) return config.baseSleepSeconds;
   const reset = quotaPause?.resetEpochMs;
   if (typeof reset === "number" && Number.isFinite(reset)) {
     const remaining = Math.ceil((reset - nowMs) / 1000);
@@ -1452,7 +1452,7 @@ export async function recordContainerRestartOutcome(
     options.poolHasAnotherTokenWithBudget &&
     // A reselection pause (Issue #5973) already takes the base cadence, and
     // the next launch plan re-probes the pool live, so the probe is not paid.
-    !options.quotaPause?.spentCredential && !options.quotaPause?.providerRelaunch
+    !options.quotaPause?.spentCredential
   ) {
     try {
       anotherTokenHasBudget = await options.poolHasAnotherTokenWithBudget();

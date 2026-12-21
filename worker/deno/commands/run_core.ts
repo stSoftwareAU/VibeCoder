@@ -38,7 +38,6 @@ interface RunCoreCommandData {
   quotaResetEpochMs?: number;
   /** The spent pool credential the run ended to relaunch past (Issue #5973). */
   spentCredential?: { label: string; resetEpochMs: number };
-  providerRelaunch?: string;
   /** The root filesystem stopped being writable (Issue #3179). */
   rootFilesystemFault?: RootFilesystemFault;
 }
@@ -194,7 +193,6 @@ export const runCoreCommand: Command = {
           ...(result.quotaResetEpochMs !== undefined
             ? { quotaResetEpochMs: result.quotaResetEpochMs }
             : {}),
-          ...(result.providerRelaunch ? { providerRelaunch: result.providerRelaunch } : {}),
           ...(result.spentCredential
             ? { spentCredential: result.spentCredential }
             : {}),
