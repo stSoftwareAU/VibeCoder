@@ -62,7 +62,7 @@ core, `browsers.json`. SHA-256 values calculated from those downloaded bytes:
 FFmpeg archives were downloaded through
 `https://cdn.playwright.dev/builds/ffmpeg/1013/`. Both contain `ffmpeg-linux`
 and `COPYING.LGPLv2.1`. Their lengths were 2,302,701 bytes (AMD64) and
-2,037,513 bytes (ARM64). These values have not been installed as product pins.
+2,037,513 bytes (ARM64). The manifest and Containerfile pin these hashes.
 
 ## Official browser archives
 
@@ -105,6 +105,17 @@ Other paths and other errors are unchanged. No permission was added;
 `browserProbeExists` tests accepted, absent, denied and unrelated-error cases.
 The real scoped MCP CLI then reported `Version 0.0.88`.
 
+The failed native [run 50863474793](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50863474793)
+completed direct navigation and PNG capture with both Chromium and headless
+shell on both architectures. It stopped at the old-browser refusal assertion.
+Replaying the generated launcher arguments reproduced its earlier failure:
+Deno treats a `file://` value of `--config` as a filesystem path, reporting
+`Error reading config file` before reaching browser verification. The launcher
+configuration now uses `fileURLToPath`; the same local invocation reaches
+`MCP_BROWSER_REFUSED: MCP refused unverified Chromium version` for the old
+synthetic executable. The smoke assertion includes child stderr and its exit
+code so a future earlier failure retains its cause.
+
 The live synthetic probe against this worker's existing baked browser stopped
 with `Unexpected browser 149.0.7827.0` before navigation. This is an observed
 unsafe-version refusal, not patched-image acceptance. The new native CI probe
@@ -132,9 +143,12 @@ after merge and remains separate from those later operational observations.
 
 ## Fleet CI review
 
-GitHub indexed-code searches for Playwright and Chromium in organisation YAML
-workflows identified the paths below. This is an indexed-source review, not a
-runtime inventory or proof that every fleet repository was searched.
+GitHub indexed-code searches for Playwright, Chromium, Chrome, Puppeteer,
+pa11y, headless, Selenium and Cypress in organisation workflows identified the
+paths below on 21 December 2026. Each search returned
+`incomplete_results: false`; Selenium and Cypress returned no hits. Default-branch
+workflow contents were then read through the API. This is an indexed-source
+review, not a runtime inventory or proof of coverage outside GitHub's index.
 
 | Repository and workflow | Observed selection and remediation |
 | --- | --- |
@@ -142,11 +156,49 @@ runtime inventory or proof that every fleet repository was searched.
 | [AutoTrader cache warm](https://github.com/stSoftwareAU/GRQ-AutoTrader/blob/Develop/.github/workflows/cache-warm.yml) | Chromium search hit is cleanup of `/usr/local/share/chromium`, not a Playwright install |
 | [GRQ-validation a11y](https://github.com/stSoftwareAU/GRQ-validation/blob/main/.github/workflows/a11y.yml) | Selects runner Chrome/Chromium from PATH for pa11y without an effective version floor; no open issue matching this CVE was returned |
 | [GRQ-FX-validation accessibility](https://github.com/stSoftwareAU/GRQ-FX-validation/blob/Develop/.github/workflows/accessibility.yml) | Installs `pa11y-ci@3.1.0`; browser is transitive and no effective version is asserted; no open issue matching this CVE was returned |
+| [NEAT-AI-Explore a11y](https://github.com/stSoftwareAU/NEAT-AI-Explore/blob/Develop/.github/workflows/a11y.yml) | Installs system Chrome from Google's apt repository and selects `/usr/bin/google-chrome-stable`; no effective browser version is asserted; no applicable open browser issue was returned |
 
-The latter two workflows belong to their respective repositories, not this
-checkout. No cross-repository branch or issue was written. The browser work
+The three accessibility workflows need the repository-specific remediations
+below. Their current binary versions were not measured; a missing version guard
+alone does not establish that their current runner is vulnerable. No
+cross-repository branch or issue was written: these repositories are not declared
+dependencies of this checkout, and this run's writes are confined to VibeCoder.
+The browser work
 remains independent of the routine refresh [VibeCoder #6017](https://github.com/stSoftwareAU/VibeCoder/issues/6017),
 whose current scope explicitly assigns browser remediation to #6046.
+
+### GRQ-validation remediation target
+
+Owner: `stSoftwareAU/GRQ-validation`, `.github/workflows/a11y.yml`, currently
+`ce4170c73121ae62605d7ca6d910a9a094544aba`. Replace the unchecked PATH selection
+with an integrity-verified patched browser or verify the selected system
+browser against an ancestry-verified fixed release before exporting
+`PUPPETEER_EXECUTABLE_PATH`. Run the existing pa11y dashboard check against that
+executable; test an unsafe selected version and an accepted patched control.
+No matching open issue was returned by the current issue list or browser search.
+
+### GRQ-FX-validation remediation target
+
+Owner: `stSoftwareAU/GRQ-FX-validation`,
+`.github/workflows/accessibility.yml`, currently
+`8f3306efb9bd035192e37621120450256db17c66`. Resolve the browser pa11y actually
+launches, select an integrity-verified patched executable explicitly and assert
+its version before running the existing accessibility scan. Cover stale
+Puppeteer cache selection and an unsafe-version refusal with a patched control.
+The repository's current open issue list is empty.
+
+### NEAT-AI-Explore remediation target
+
+Owner: `stSoftwareAU/NEAT-AI-Explore`, `.github/workflows/a11y.yml`, currently
+`82f334086b2e1627f0cfab2e0173222393eb5f81`. Assert the installed system Chrome's
+effective version and verified fix ancestry before pa11y uses
+`PUPPETEER_EXECUTABLE_PATH`; an apt install alone does not record those facts.
+Keep its existing served-docs scan and add unsafe-version refusal with a patched
+control. No applicable open browser issue was returned.
+
+These targets are ready routing records under `docs/ISSUE-ROUTING.md`, not
+claims of changes in those repositories. AutoTrader's existing #9282 remains
+the single PWA remediation and needs no competing fix here.
 
 ## Delivery status
 

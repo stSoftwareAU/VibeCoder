@@ -225,12 +225,11 @@ if (import.meta.main) {
       stderr: "piped",
       signal: AbortSignal.timeout(20_000),
     }).output();
+    const refusal = new TextDecoder().decode(refused.stderr);
     check(
       refused.code === 1 &&
-        new TextDecoder().decode(refused.stderr).includes(
-          "unverified Chromium version",
-        ),
-      "The real launcher must refuse an old explicit browser",
+        refusal.includes("unverified Chromium version"),
+      `The real launcher must refuse an old explicit browser (exit ${refused.code}): ${refusal}`,
     );
     console.log("Old CHROMIUM_PATH refused by the runtime version guard");
     for (const executable of [explicit, ""]) {
