@@ -7,6 +7,7 @@ import {
   findBrowserInstallViolations,
   parseContainerManifest,
 } from "../lib/container_manifest.ts";
+import { browserProbeExists } from "../setup/playwright_fs_compat.ts";
 import { verifiedMcpArgs } from "../setup/playwright_mcp_launcher.ts";
 
 Deno.test("MCP security launch routes through the patched browser verifier", () => {
@@ -136,4 +137,14 @@ Deno.test("browser manifest refuses unsafe versions and incorrect revisions", as
     );
     tool[field!] = before;
   }
+});
+
+Deno.test("optional WSL probe keeps Deno denial without hiding other failures", () => {
+  const marker = "/proc/sys/fs/binfmt_misc/WSLInterop";
+  assertEquals(browserProbeExists(marker, () => true), true);
+  assertEquals(browserProbeExists(marker, () => false), false);
+  const denied = () => { throw new Deno.errors.NotCapable("special proc read denied"); };
+  assertEquals(browserProbeExists(marker, denied), false);
+  assertThrows(() => browserProbeExists("/protected/file", denied), Deno.errors.NotCapable, "special proc read denied");
+  assertThrows(() => browserProbeExists(marker, () => { throw new Error("disk failure"); }), Error, "disk failure");
 });

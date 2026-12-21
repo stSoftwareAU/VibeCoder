@@ -387,16 +387,13 @@ RUN set -eu; \
   cft=https://cdn.playwright.dev/builds/cft; ffmpeg_base=https://cdn.playwright.dev/builds/ffmpeg; \
   pw_zip() { curl -fsSL ${CURL_RETRY} -o /tmp/pw.zip "$1"; echo "$2  /tmp/pw.zip" | sha256sum -c -; mkdir -p "$3"; unzip -q /tmp/pw.zip -d "$3"; test -x "$3/$4"; : > "$3/INSTALLATION_COMPLETE"; rm -f /tmp/pw.zip; }; \
   case "$(uname -m)" in \
-    x86_64) \
-      chromium_url="$cft/${chromium_ver}/linux64/chrome-linux64.zip"; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_AMD64}"; chromium_exe="chrome-linux64/chrome"; \
-      shell_url="$cft/${shell_ver}/linux64/chrome-headless-shell-linux64.zip"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_AMD64}"; shell_exe="chrome-headless-shell-linux64/chrome-headless-shell"; \
-      ffmpeg_url="$ffmpeg_base/${ffmpeg_rev}/ffmpeg-linux.zip"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_AMD64}" ;; \
-    aarch64) \
-      chromium_url="$cft/${chromium_ver}/linux-arm64/chrome-linux-arm64.zip"; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_ARM64}"; chromium_exe="chrome-linux-arm64/chrome"; \
-      shell_url="$cft/${shell_ver}/linux-arm64/chrome-headless-shell-linux-arm64.zip"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_ARM64}"; shell_exe="chrome-headless-shell-linux-arm64/chrome-headless-shell"; \
-      ffmpeg_url="$ffmpeg_base/${ffmpeg_rev}/ffmpeg-linux-arm64.zip"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_ARM64}" ;; \
+    x86_64) platform=linux64; suffix=linux; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_AMD64}"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_AMD64}"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_AMD64}" ;; \
+    aarch64) platform=linux-arm64; suffix=linux-arm64; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_ARM64}"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_ARM64}"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_ARM64}" ;; \
     *) echo "Unsupported build architecture: $(uname -m)" >&2; exit 1 ;; \
   esac; \
+  chromium_url="$cft/${chromium_ver}/$platform/chrome-$platform.zip"; chromium_exe="chrome-$platform/chrome"; \
+  shell_url="$cft/${shell_ver}/$platform/chrome-headless-shell-$platform.zip"; shell_exe="chrome-headless-shell-$platform/chrome-headless-shell"; \
+  ffmpeg_url="$ffmpeg_base/${ffmpeg_rev}/ffmpeg-$suffix.zip"; \
   chromium_dest="${PLAYWRIGHT_BROWSERS_PATH}/chromium-${chromium_rev}"; \
   shell_dest="${PLAYWRIGHT_BROWSERS_PATH}/chromium_headless_shell-${shell_rev}"; \
   ffmpeg_dest="${PLAYWRIGHT_BROWSERS_PATH}/ffmpeg-${ffmpeg_rev}"; \

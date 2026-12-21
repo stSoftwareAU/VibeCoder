@@ -21,6 +21,7 @@ import {
   PLAYWRIGHT_FFMPEG_REVISION,
   PLAYWRIGHT_INSTALLER_VERSION,
 } from "../setup/playwright_bundle.ts";
+import { shellCommands } from "./shell_command_words.ts";
 import { parse as parseYaml } from "@std/yaml/parse";
 import {
   codeLines,
@@ -2355,4 +2356,55 @@ export function findContainerfileViolations(
   }
 
   return violations;
+}
+
+/** Require the shared offline browser probe on both native image builds. */
+export function checkBrowserSecurityWorkflow(workflow: unknown): string[] {
+  if (!isObject(workflow) || !isObject(workflow.jobs)) {
+    return ["browser-security: unreadable workflow jobs"];
+  }
+  const problems: string[] = [];
+  const expected = [
+    { words: ["set", "-euo", "pipefail"], sep: "" },
+    {
+      words: [".github/scripts/browser-security-smoke.sh", '"${IMAGE}"'],
+      sep: "\n",
+    },
+  ];
+  for (const id of ["container", "container-arm64"]) {
+    const job = workflow.jobs[id];
+    if (!isObject(job)) {
+      problems.push(`browser-security: missing ${id} job`);
+      continue;
+    }
+    problems.push(
+      ...imageGatedJobProblems(
+        workflow,
+        "browser-security",
+        id,
+        job,
+        "browser verification",
+      ),
+    );
+    const probes = stepsOf(job).filter((step) =>
+      isObject(step) && typeof step.run === "string" &&
+      JSON.stringify(shellCommands(step.run)) === JSON.stringify(expected)
+    );
+    if (probes.length !== 1) {
+      problems.push(
+        `browser-security: ${id} must run exactly one unmasked offline probe`,
+      );
+      continue;
+    }
+    problems.push(
+      ...imageGatedStepProblems(
+        workflow,
+        "browser-security",
+        job,
+        probes[0],
+        `${id} browser probe`,
+      ),
+    );
+  }
+  return problems;
 }

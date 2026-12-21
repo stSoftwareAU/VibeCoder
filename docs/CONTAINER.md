@@ -315,13 +315,16 @@ the build rather than the first screenshot. Apt packages stay unpinned —
 Debian's signed repos on the digest-pinned trixie base are the accepted
 trust root for those libraries.
 
-**The Playwright version is not a free choice.** Playwright resolves browsers
-as `chromium-<revision>` and every release pins its own revision, so the image
-must bake exactly the version `@playwright/mcp` depends on — a near-miss bakes
-a browser the MCP server ignores and then downloads the right one mid-run.
-`container/tools.json` and `PLAYWRIGHT_INSTALLER_VERSION` in
-`worker/deno/setup/screenshot.ts` therefore carry the same value, and
-`container_manifest_test.ts` fails the gate when they drift.
+**The browser bundle is verified as a unit.** The stable installer is
+Playwright 1.66.1, Chromium/headless shell 161.0.8219.4, revision 1260,
+and FFmpeg revision 1013 on AMD64 and ARM64. MCP 0.0.88 retains its exact
+alpha driver dependencies. Its generated config runs
+`playwright_mcp_launcher.ts`, which resolves `CHROMIUM_PATH` or the stable
+installer's default executable, refuses any unverified reported version,
+and passes `--executable-path` to MCP. The driver's vulnerable revision 1259
+is not installed. `container_manifest_test.ts` protects the bundle pins and
+both native image jobs run synthetic browser/MCP probes offline. See the
+[security evidence](security/chromium-6046-provenance.md).
 
 `generateMcpConfig()` points the server at the baked browser and sends the
 browser profile somewhere disposable:

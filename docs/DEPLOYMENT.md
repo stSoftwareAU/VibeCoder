@@ -1007,18 +1007,12 @@ Without an ImgBB API key, screenshots are saved to `docs/evidence/` and the PR i
 
 ### 🧪 Testing Screenshot Support
 
-```bash
-# Test the MCP server directly. The npm specifier is pinned to a known
-# version (do NOT use @latest — a hijacked publish would land
-# silently). Bumps go through Renovate's quarantine.
-deno run \
-    --no-config --no-lock \
-    --allow-read --allow-write --allow-net=127.0.0.1,localhost,[::1] --allow-env \
-    --deny-env=ANTHROPIC_API_KEY,GH_TOKEN,GITHUB_TOKEN,GITHUB_APP_PRIVATE_KEY,GITHUB_APP_PRIVATE_KEY_PATH,GIT_SSH_COMMAND,VIBE_IMGBB_API_KEY \
-    --allow-run --allow-sys \
-    npm:@playwright/mcp@0.0.75 --headless --output-dir ./docs/evidence
+Enable screenshot support through the setup workflow above, then use its
+generated `.mcp.json`. It invokes `playwright_mcp_launcher.ts` to verify the
+selected Chromium before starting the pinned MCP server. A direct npm command
+bypasses that verifier and is not the supported launch path.
 
-# Claude can now be asked to take screenshots
+```bash
 claude "Take a screenshot of http://localhost:3000"
 ```
 
@@ -1035,8 +1029,10 @@ claude "Take a screenshot of http://localhost:3000"
 > actually sees. `--deny-read` / `--deny-write` cover the credential stores
 > (`~/.ssh`, `~/.config/gh`, `$GH_CONFIG_DIR`, the GitHub App private key)
 > that the otherwise unscoped `--allow-read` would reach. The pin is the canonical knob
-> kept in `worker/deno/setup/screenshot.ts` (`PLAYWRIGHT_MCP_VERSION`);
-> Renovate's `minimumReleaseAge: 24 hours` quarantine gates upgrades. The
+> kept in `worker/deno/setup/playwright_bundle.ts` (`PLAYWRIGHT_MCP_VERSION`)
+> and re-exported by `screenshot.ts`; setup's explicit npm registry age
+> check gates these specifiers, while Deno applies its native minimum age
+> when resolving the committed dependency seed. The
 > generated config also passes `--no-config --no-lock`, because the server
 > runs with the product checkout as its working directory and would
 > otherwise write its own npm entries into that repo's `deno.lock` (Issue
