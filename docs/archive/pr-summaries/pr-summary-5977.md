@@ -15,7 +15,8 @@ Closes #5977.
 ### Essential Design Decisions
 
 - `hostsIn` retains host parsing, URL order and the `file://` exclusion.
-  `readableTarget` continues to judge a command target by its first URL.
+  Its callers remain `scanWorkflowHunk` and `readableTarget`; the latter
+  continues to judge a command target by its first URL.
 - The per-command target checks and visible `run`/`script` block ownership are
   retained. The repair changes the URL walk, rather than those protections.
 
@@ -61,6 +62,7 @@ workflow commands or contacting their URL hosts.
   exposes its empty authority, so the cause is now `a host could not be read`
   rather than a non-package `wss` host. No assertions or tests were removed.
 - `worker/deno/tests/secret_exposure_rules_5863_docs_test.ts`: **6 passed**.
+  The focused `deno task test:unit` run passed **190 tests** in total.
   Targeted `deno fmt --check`, `deno lint` and frozen `deno check` passed for
   the scanner and its test file.
 - Workflow corpus: scanned all **16 tracked workflow files** as complete
@@ -85,11 +87,18 @@ workflow commands or contacting their URL hosts.
   clarification to this diff's examples and summary; the quoted-print
   limitation is recorded above. Security and threat-model text does not
   separately describe this URL walk.
-- Full quality gate and summary gate: not yet revalidated in this run.
+- `deno task check:manifests`: **948 passed, 0 failed, 1 ignored**.
+- `timeout 1800 ./quality.sh < /dev/null`: **PASSED (with skipped checks)**,
+  including both Deno unit-test passes (557.0 seconds), type check, lint,
+  format, Markdown, Mermaid, semgrep and gitleaks checks.
+- Skipped by the gate: configuration integration (no local `.config.json`) and
+  Checkov (no installed binary or cached container image).
+- `deno task pr-summary-check --base main` with the issue body and current
+  labels passed: **0 blocked, 0 not checked**.
 
 ## Merge verification
 
 - CI and fleet review are pending.
 
-Not checked: live fleet PRs and the full quality and summary gates in this run. Remaining
+Not checked: live fleet PRs, configuration integration and Checkov. Remaining
 risk: quoted-print false positives tracked in #6061.
