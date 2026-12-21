@@ -285,7 +285,7 @@ export async function probeAgentCredentialMask(
     [
       "-c",
       (privateProc
-        ? 'test "$$" -eq 1 || { echo "private process namespace was not established" >&2; exit 5; }; '
+        ? 'if ! { test "$$" -eq 1 && read -r p rest < /proc/self/stat && test "$p" = "$$"; }; then echo "private process namespace and /proc were not established" >&2; exit 5; fi; '
         : "") + AGENT_CREDENTIAL_MASK_PROBE_SCRIPT,
       "probe",
       String(masks.length),

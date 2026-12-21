@@ -29,6 +29,48 @@ import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import { makeAgentCredentialDir } from "../lib/agent_run_credential.ts";
 import { userNamespacesAvailable } from "./support/user_namespaces.ts";
 
+Deno.test("Issue #5973: a private PID namespace with an inherited worker proc mount is refused", async () => {
+  if (!await userNamespacesAvailable()) return;
+  const dir = await Deno.makeTempDir({ prefix: "provider-proc-5973-" });
+  try {
+    const binary = `${dir}/unshare-without-private-proc`;
+    // Real unshare demonstrated PID 1 with /proc/self/stat still naming the
+    // worker's outer PID when --mount-proc is omitted.
+    await Deno.writeTextFile(
+      binary,
+      `#!/bin/bash
+set -e
+args=()
+for arg in "$@"; do
+  if [ "$arg" != "--mount-proc" ]; then args+=("$arg"); fi
+done
+exec /usr/bin/unshare "\${args[@]}"
+`,
+    );
+    await Deno.chmod(binary, 0o700);
+    const result = await probeAgentCredentialMask(
+      [],
+      resolveOwnUid(),
+      binary,
+      [],
+      true,
+    );
+    assertEquals(result.ok, false);
+    if (result.ok) throw new Error("the worker proc mount remained reachable");
+    assertStringIncludes(
+      result.reason,
+      "private process namespace and /proc were not established",
+    );
+    // The optional GitHub-only mask retains its earlier, non-PID-isolated contract.
+    assertEquals(
+      await probeAgentCredentialMask([], resolveOwnUid(), binary, [], false),
+      { ok: true },
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test({
   name:
     "agentCredentialMaskPaths drops relative, empty and duplicate paths and never masks the agent's cwd or token directory (Issue #5879)",
