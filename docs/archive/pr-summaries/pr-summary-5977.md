@@ -27,6 +27,8 @@ Closes #5977.
   protects script-block rows, and `40477ea4e9c0` widens URL schemes while
   restarting only after `file://`. None fixes this issue. `INTENT.md` is absent
   from the checkout and its `main` contents endpoint returns HTTP 404.
+  Rechecked on 21 December 2026: current GitHub main is still
+  `684ce0443fd4`, and #5977 has no newer owner instruction.
 
 ## Evidence
 
@@ -49,10 +51,11 @@ workflow commands or contacting their URL hosts.
   `single URLs keep port, package-host, loopback and file readings`, and
   `a network command still judges its target by the first URL` in that file.
   Existing `file://` adjacency and hostile-input cases also pass.
-- Reproduction: before changing production code at `684ce0443fd4`, the scanner
-  suite reported **178 passed, 6 failed**. The four generated adjacency tests
-  and the block-row test saw no finding; the first-URL test stopped at the old
-  row-wide refusal. After the fix, **184 passed, 0 failed**.
+- Reproduction revalidated with the final tests over the unfixed production
+  module from `origin/main@684ce0443fd4`: **177 passed, 7 failed**. The four
+  generated adjacency tests and the block-row test saw no finding; the
+  first-URL test stopped at the old row-wide refusal; the hostile `wss` case
+  returned the old cause. With the repaired module, **184 passed, 0 failed**.
 - Existing expectation changed: `URL_AUTHORITY wss scheme run` still refuses
   the same 50,000-scheme input. Reading the formerly skipped final `wss://`
   exposes its empty authority, so the cause is now `a host could not be read`
@@ -82,18 +85,11 @@ workflow commands or contacting their URL hosts.
   clarification to this diff's examples and summary; the quoted-print
   limitation is recorded above. Security and threat-model text does not
   separately describe this URL walk.
-- `timeout 900 ./quality.sh < /dev/null`: **PASSED (with skipped checks)**,
-  including the full Deno test stage (652.5 seconds), type check, lint, format,
-  Markdown, Mermaid, semgrep and gitleaks checks. The initial 180-second attempt
-  timed out during the test stage; the completed run used the longer bound.
-- Skipped by the gate: configuration integration (no local `.config.json`) and
-  Checkov (no installed binary or cached container image).
-- `deno task pr-summary-check --base main` with the issue body and current
-  labels passed: **0 blocked, 0 not checked**.
+- Full quality gate and summary gate: not yet revalidated in this run.
 
 ## Merge verification
 
 - CI and fleet review are pending.
 
-Not checked: live fleet PRs, configuration integration and Checkov. Remaining
+Not checked: live fleet PRs and the full quality and summary gates in this run. Remaining
 risk: quoted-print false positives tracked in #6061.
