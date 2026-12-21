@@ -762,8 +762,8 @@ const HOSTILE: { name: string; diff: string; expect: string | null }[] = [
   {
     name: "URL_AUTHORITY wss scheme run",
     diff: diffOf(WF, [`      - run: curl ${"wss://".repeat(N)}`]),
-    // The authority runs to the first `/`, so each `wss://` reads host `wss`.
-    expect: "the host `wss` is not a package host",
+    // The final `wss://` is now read too, and its empty authority fails closed.
+    expect: "a host could not be read",
   },
   {
     // Stays under the 253 cap so it reaches HOST_TLD: 60 characters after `xn--`
@@ -2459,6 +2459,106 @@ Deno.test("a URL written directly after a skipped file:// is still read (PR #594
     2,
     "the host `evil.example` is not a package host",
   );
+});
+
+for (const scheme of ["http", "https", "ftp", "rsync"]) {
+  Deno.test(`adjacent URLs after an allowed ${scheme} authority report the second host`, () => {
+    for (
+      const authority of [
+        "registry.npmjs.org:443",
+        "localhost:8080",
+        "127.0.0.1:8000",
+        "[::1]:8080",
+      ]
+    ) {
+      for (const separator of [";", "&&", "|"]) {
+        const prefix = `URL=${scheme}://${authority}${separator}NEXT=`;
+        expectFinding(
+          diffOf(WF, [`      - run: ${prefix}https://evil.example/x`]),
+          WF,
+          2,
+          "the host `evil.example` is not a package host",
+        );
+        expectSilent(diffOf(WF, [
+          `      - run: ${prefix}https://registry.npmjs.org/x`,
+        ]));
+      }
+    }
+  });
+}
+
+Deno.test("adjacent URLs are read inside run and key-shaped script block rows", () => {
+  const urls = "https://registry.npmjs.org:443;https://evil.example/x";
+  expectFinding(
+    diffOf(WF, ["      - run: |", `          URL=${urls}`]),
+    WF,
+    3,
+    "the host `evil.example` is not a package host",
+  );
+  expectFinding(
+    diffOf(WF, [
+      "      - uses: actions/github-script@v7",
+      "        with:",
+      "          script: |",
+      `            name: '${urls}',`,
+    ]),
+    WF,
+    5,
+    "the host `evil.example` is not a package host",
+  );
+});
+
+Deno.test("adjacent URLs in metadata, comments and print-only rows stay silent", () => {
+  const urls = "https://registry.npmjs.org:443:https://evil.example/x";
+  for (
+    const rows of [
+      [`      - name: ${urls}`],
+      ["        env:", `          URL: ${urls}`],
+      ["        with:", `          url: ${urls}`],
+      ["      - run: |", `          # ${urls}`],
+      [`      - run: echo '${urls}'`],
+      [`      - run: printf '%s' '${urls}'`],
+      ["        body: |", `          ${urls}`],
+    ]
+  ) {
+    expectSilent(diffOf(WF, rows));
+  }
+});
+
+Deno.test("single URLs keep port, package-host, loopback and file readings", () => {
+  for (const scheme of ["https", "ftp", "rsync"]) {
+    for (
+      const authority of [
+        "registry.npmjs.org:443",
+        "localhost:8080",
+        "127.0.0.1:8000",
+        "[::1]:8080",
+      ]
+    ) {
+      expectSilent(diffOf(WF, [`      - run: URL=${scheme}://${authority}/x`]));
+    }
+    expectFinding(
+      diffOf(WF, [`      - run: URL=${scheme}://evil.example:8443/x`]),
+      WF,
+      2,
+      "the host `evil.example` is not a package host",
+    );
+  }
+  expectSilent(diffOf(WF, ["      - run: URL=file://evil.example/x"]));
+});
+
+Deno.test("a network command still judges its target by the first URL", () => {
+  expectFinding(
+    diffOf(WF, [
+      "      - run: curl 'ftp://registry.npmjs.org:21;https://registry.npmjs.org:443'",
+    ]),
+    WF,
+    2,
+    "of `curl` is not an http(s) URL on a package or loopback host",
+  );
+  expectSilent(diffOf(WF, [
+    "      - run: curl 'https://registry.npmjs.org:443;ftp://registry.npmjs.org:21'",
+  ]));
 });
 
 Deno.test("a colon-separated literal is an IPv6 host only when it has an IPv6 shape (PR #5941 review)", () => {

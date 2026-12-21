@@ -745,7 +745,8 @@ interface UrlHost {
  * Hosts a logical line names in a URL (any scheme but `file://`). A bracketed
  * IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and shaped hosts
  * pass, so any other bracketed host stays unreadable. Reading resumes right
- * after a skipped `file://`, so a URL written directly after it is still read.
+ * after each scheme's `://`, so a URL starting inside the matched authority
+ * is still read, including after a skipped `file://`.
  * Quoted literals are read by `hostLiteralsIn`.
  */
 function hostsIn(text: string): UrlHost[] {
@@ -756,11 +757,9 @@ function hostsIn(text: string): UrlHost[] {
   for (;;) {
     const m = URL_AUTHORITY.exec(text);
     if (m === null) break;
+    URL_AUTHORITY.lastIndex = m.index + (m[1] as string).length + 3;
     const scheme = (m[1] as string).toLowerCase();
-    if (scheme === "file") {
-      URL_AUTHORITY.lastIndex = m.index + "file://".length;
-      continue;
-    }
+    if (scheme === "file") continue;
     let authority = m[2] as string;
     authority = authority.slice(authority.lastIndexOf("@") + 1);
     const close = authority.startsWith("[") ? authority.indexOf("]") : -1;

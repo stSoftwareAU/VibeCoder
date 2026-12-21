@@ -73,9 +73,11 @@ escalation.
    - an added network command (`curl`, `wget`, `nc`, `iwr` and the like) or
      interpreter network API to a host outside the package hosts of
      `egress_allowlist.ts` (loopback aside), or to an unreadable host. A host is
-     read from a URL under any scheme except `file://`, or from a quoted string
-     literal that is an argument of a function call (it sits inside the call's
-     parentheses, for example `FTP('evil.example')` or
+     read from a URL under any scheme except `file://`. The URL walk resumes
+     after each scheme's `://`, including `file://`, so a second URL starting
+     inside the matched authority is read too. Hosts are also read from a quoted
+     string literal that is an argument of a function call (it sits inside the
+     call's parentheses, for example `FTP('evil.example')` or
      `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
      argument such as `grep "foo.bar"` is not a call). A literal whose quotes are
      backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts
