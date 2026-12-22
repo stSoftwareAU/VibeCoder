@@ -175,18 +175,21 @@ flowchart LR
   removed, the new test failed with `NotFound` (8 passed, 1 failed).
 - `deno fmt`, `deno lint` and `deno check` on the test file passed;
   `npx --no-install markdownlint-cli2` reported 0 issues across 253 files.
-- `./quality.sh < /dev/null` (bounded at 900s): every stage up to and
-  including the release-tag ruleset passed. Those were completeness, workflow
-  hygiene, Mermaid, markdownlint, Semgrep and Gitleaks; config integration and
-  Checkov were skipped because their prerequisites are absent locally. The
-  uncached Deno unit-test stage then exceeded the 900s bound, so the gate gave
-  no verdict for that stage. A second run failed early because the semgrep
-  version probe hit its 10s timeout. A third run passed semgrep again (7.3s)
-  and every stage through the release-tag ruleset, but its unit-test stage was
-  still running after about 30 minutes. It was stopped before the run
-  deadline, so the unit-test stage has no local verdict.
+- After merging `main@376df8074cf2`, the targeted test file passed again
+  (9 passed, 0 failed) and `deno task pr-summary-check` reported 0 gates
+  blocked and 0 not checked.
+- `./quality.sh < /dev/null` on the merged head reported `Result: FAILED` on
+  one stage only. Every other stage passed: the chokepoint scans,
+  completeness, workflow hygiene, Mermaid, markdownlint, Semgrep, Gitleaks,
+  the release-tag ruleset, `deno lint`, `deno check` and `deno fmt`. Config
+  integration and Checkov were skipped because their prerequisites are absent
+  on this host. The Deno unit-test parallel pass hit the gate's own
+  30-minute subprocess timeout ("/usr/local/bin/deno timed out after
+  1800000ms"), and the serial pass did not run. No individual test reported
+  a failure, so the unit stage has no local verdict. Earlier runs on other
+  hosts stopped at the same stage. Required CI runs the full suite on the PR.
 
-<!-- vibe-quality-gate-skipped reason="the uncached deno unit-test stage did not finish within the run budget (900s, then about 30 minutes) after all earlier stages passed; the targeted test file passed" -->
+<!-- vibe-quality-gate-skipped reason="the full deno unit-test stage hit the gate's 30-minute subprocess timeout on this host with no test failure reported; every other stage passed and the targeted test file passed" -->
 
 ## Deno regression avoided
 
