@@ -1532,11 +1532,68 @@ export async function applyPrBody(
 }
 
 /**
+ * Restore the executable bit a repair's edit dropped (Issue #5715). An agent's
+ * edit tool can replace a script with a new file at the default mode, and the
+ * host stages with `core.filemode = true`, so `git add -A` would commit
+ * 100755 → 100644 and a CI step that runs the script fails with "Permission
+ * denied". Only a file whose content the repair also changed is restored, so a
+ * deliberate `chmod -x` with no edit stands. Returns the restored paths.
+ */
+async function restoreDroppedExecutableBits(
+  dir: string,
+  baseline: string,
+): Promise<string[]> {
+  const raw = await run("git", [
+    "diff",
+    "--cached",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "--no-abbrev",
+    baseline,
+  ], dir);
+  const tokens = raw.split("\0");
+  if (tokens[tokens.length - 1] === "") tokens.pop();
+  const paths: string[] = [];
+  for (let i = 0; i < tokens.length; i += 2) {
+    const meta = tokens[i] ?? "";
+    const fields = meta.split(" ");
+    if (!meta.startsWith(":") || fields.length !== 5) {
+      throw new Error(`Unexpected git diff --raw record: ${meta}`);
+    }
+    const path = tokens[i + 1];
+    if (!path) {
+      throw new Error(`git diff --raw record has no path: ${meta}`);
+    }
+    const [oldMode, newMode, oldSha, newSha, status] = fields;
+    if (
+      oldMode === ":100755" && newMode === "100644" && status === "M" &&
+      oldSha !== newSha
+    ) {
+      paths.push(path);
+    }
+  }
+  for (const path of paths) {
+    const info = await Deno.lstat(`${dir}/${path}`);
+    if (!info.isFile) {
+      throw new Error(`Cannot restore executable bit: ${path} is not a file`);
+    }
+    await Deno.chmod(
+      `${dir}/${path}`,
+      ((info.mode ?? 0o644) & 0o7777) | 0o111,
+    );
+  }
+  if (paths.length > 0) await run("git", ["add", "--", ...paths], dir);
+  return paths;
+}
+
+/**
  * Stage and check the isolated fix; the repository's CI runs after the push.
  * `checkBaseline` is what the whitespace and conflict-marker check compares
  * against: `HEAD` by default, or the cleanly merged tree when the base was
  * merged in first, so the base's own changes are not judged as the fix's.
- * `mergedBase` names that base in the commit message.
+ * `mergedBase` names that base in the commit message. A script whose edit
+ * dropped its executable bit has the bit restored first (Issue #5715).
  */
 export async function validateAndCommit(
   dir: string,
@@ -1545,6 +1602,17 @@ export async function validateAndCommit(
   options: { checkBaseline?: string; mergedBase?: string } = {},
 ): Promise<void> {
   await run("git", ["add", "-A", "--", "."], dir);
+  const restored = await restoreDroppedExecutableBits(
+    dir,
+    options.checkBaseline ?? "HEAD",
+  );
+  if (restored.length > 0) {
+    console.log(
+      `PR #${number}: restored the executable bit the repair's edit dropped on ${
+        restored.join(", ")
+      }`,
+    );
+  }
   await run("git", [
     "diff",
     "--cached",
