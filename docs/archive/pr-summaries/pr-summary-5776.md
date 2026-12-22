@@ -49,28 +49,27 @@ Documentation-only change; no UI files changed.
   (`lib/retired_paths_eval_cli.ts --live --model claude-haiku-5-5 --effort low --timeout-ms 60000 --seed 5776`)
   exited 2 with `No supported container runtime is available on linux.`. All 36
   cells were unknown and no model was invoked. Corpus SHA-256 was
-  `dcf350d0…2b5f`, and the implementation hashes matched the committed
-  artefact.
-- The README section `Observed results, 21–22 December 2026` records the
-  attempt and the owner step.
+  `dcf350d0…2b5f`, and the implementation hashes matched the committed artefact.
+- The README section `Observed results, 21–22 December 2026` records the attempt
+  and the owner step.
 
 ## Acceptance Criteria
 
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — Update VibeCoder's canonical agent instructions / skills / prompts
-  so this applies to every repository it works on, including GRQ-VibeCoder
-  where relevant. — evidence: `CODING-STANDARDS.md` and
+  so this applies to every repository it works on, including GRQ-VibeCoder where
+  relevant. — evidence: `CODING-STANDARDS.md` and
   `prompts/coding_guidelines/prompt.md` (#6050);
   `worker/deno/tests/retired_implementation_test.ts` — reviewer: met
 - **met** — Add a concise replacement/refactor checklist to PR execution and
   review, explicitly testing for dead code and old tests. — evidence:
   `prompts/issue/prompt.md`, `prompts/pr_review_brief/prompt.md` (#6050) —
   reviewer: met
-- **met** — Ensure instructions do not conflict with existing safety,
-  migration or backwards-compatibility rules; require an explicit documented
-  exception for genuinely necessary compatibility. — evidence:
-  `CODING-STANDARDS.md` (#6050); `required-adapter`/`required-safety` tasks in
+- **met** — Ensure instructions do not conflict with existing safety, migration
+  or backwards-compatibility rules; require an explicit documented exception for
+  genuinely necessary compatibility. — evidence: `CODING-STANDARDS.md` (#6050);
+  `required-adapter`/`required-safety` tasks in
   `evals/retired_paths/v1/corpus.json` — reviewer: met
 - **met** — Add tests or prompt evaluations showing that a request to replace a
   wrong calculation results in deletion, not a shadow calculation. — evidence:
@@ -92,17 +91,17 @@ Documentation-only change; no UI files changed.
   `evals/retired_paths/self-test-20261221.json` (#6059) — reviewer: met
 - **missing** — Run explicitly invoked, bounded baseline vs existing
   instruction/checklist improvement on identical cases with held-out controls
-  and subscription-first usage. — reviewer: missing — reason: external: an
-  owner must run the opt-in command in `evals/retired_paths/README.md` (Owner
-  step) on a machine with Docker or Podman, the worker image and a Claude
-  subscription login, then record the results there. Agent runs on
-  `vibe-coder-81635` and `vibe-coder-45830` had no container runtime, and this
-  run had no subscription login.
+  and subscription-first usage. — reviewer: missing — reason: external: an owner
+  must run the opt-in command in `evals/retired_paths/README.md` (Owner step) on
+  a machine with Docker or Podman, the worker image and a Claude subscription
+  login, then record the results there. Agent runs on `vibe-coder-81635` and
+  `vibe-coder-45830` had no container runtime, and this run had no subscription
+  login.
 - **met** — Keep actual delivery tests focused on the changed rule and affected
   paths; no recurring deletion/mutation scan, coverage quota, mandatory proof
-  artefact, deployment gate or weakening of #5692's meaningful test
-  protection. — evidence: explicit CLI entry point only; no workflow references
-  it — reviewer: met
+  artefact, deployment gate or weakening of #5692's meaningful test protection.
+  — evidence: explicit CLI entry point only; no workflow references it —
+  reviewer: met
 
 ## Standards Review
 
@@ -111,11 +110,11 @@ Documentation-only change; no UI files changed.
 - **clean** — Documentation claims checked against head code
   (`provesSubscription`, CLI exit 2, preflight message, `--out` path). The
   blocked run is recorded as unknown, not as a pass, and no secrets or hidden
-  files are added. Australian English. Review-enforced rules checked: named
-  test exists, no result placeholders, no doc/head contradiction, no new
-  provenance numbers, no other issue's behaviour described as present.
-  Optional notes taken: the README claim is scoped to that host and run. The
-  previous summary was replaced.
+  files are added. Australian English. Review-enforced rules checked: named test
+  exists, no result placeholders, no doc/head contradiction, no new provenance
+  numbers, no other issue's behaviour described as present. Optional notes
+  taken: the README claim is scoped to that host and run. The previous summary
+  was replaced.
 
 ## Test Plan
 
