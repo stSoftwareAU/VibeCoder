@@ -328,10 +328,6 @@ const REAL_IMAGE_OUTPUT: Record<
   // (Issue #2381); the version token follows the 1.4.0 pin (Issue #6017),
   // whose binary was not run here.
   rtk: { command: "rtk 1.4.0\n" },
-  // The native binary has no --version flag, so container/toolchains/
-  // floci.sh installs a /usr/local/bin/floci wrapper whose --version prints
-  // "floci <pinned version>" (Issue #3367).
-  floci: { command: "floci 2.3.0\n" },
   // The wrapper container/toolchains/tokeneconomizer.sh installs prints
   // "tokeneconomizer <version> (commit <commit>)" for --version. Captured by
   // running the real fragment against the real pinned archive (Issue #4955);

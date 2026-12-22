@@ -27,7 +27,7 @@
 #
 # The /usr/local/bin/tokeneconomizer wrapper answers --version with the pinned
 # version and commit baked in at install time, and otherwise execs the plugin's
-# te command line unchanged (the floci precedent).
+# te command line unchanged.
 #
 # Fails loud: a missing pin, a malformed commit, a failed download, a checksum
 # mismatch, an archive without the expected layout, a source version that

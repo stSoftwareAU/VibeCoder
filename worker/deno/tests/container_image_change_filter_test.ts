@@ -331,6 +331,7 @@ Deno.test("image filter - browser launcher and native probes each run image chec
       "worker/deno/setup/playwright_fs_preload.ts",
       ".github/scripts/browser-security-smoke.sh",
       ".github/scripts/browser-security-smoke.ts",
+      ".github/scripts/retired-tools-absent.sh",
     ]
   ) {
     await withTempDir(async (dir) => {

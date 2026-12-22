@@ -52,7 +52,7 @@ import { runGhOrThrow } from "./gh_spawn.ts";
  * pushes with zero added latency, which is what the WIP checkpoint, timeout
  * preservation and declared hand-off pushes rely on. Passing a spec turns on
  * Step 1b's changed-file checks (Issue #3689: deno/cargo fmt, markdownlint,
- * cspell, the Floci deploy test and the repository's ShellCheck policy), then
+ * cspell and the repository's ShellCheck policy), then
  * cargo deny when applicable (Issue #4626), even when `commands` is empty; an
  * empty list only means no repo pre-flight commands run.
  *
@@ -62,7 +62,7 @@ import { runGhOrThrow } from "./gh_spawn.ts";
  * runs the shared repair checks (the ShellCheck policy, cargo deny for changed
  * cargo inputs, and the pushed paths' unit tests and markdownlint), the
  * changed-file `deno fmt --check` (Issue #5169) and the repo CI's own cargo
- * clippy and test-target compile: no other fmt check, no lint, cspell or Floci
+ * clippy and test-target compile: no other fmt check, no lint or cspell
  * checks, and no pre-flight commands. See
  * {@link REPAIR_CHECKS_WITH_CI_CARGO_PRE_FLIGHT}.
  */
