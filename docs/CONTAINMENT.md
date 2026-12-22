@@ -269,13 +269,22 @@ access to checkouts elsewhere under `HOME`.
 
 The nested user/mount namespace hides the configured credential root, default
 and configured provider homes, and the agent-state volume except for the
-invocation's own directory. A private PID namespace and `/proc` prevent reaching
-worker environments, file descriptors or the original filesystem through
-`/proc/<pid>`. The agent runs in an inner user namespace which cannot unmount
-the outer masks. The outer unshare supervises the PID-namespace child; the
-runner's process-tree kill and tag reaper still apply. This does not create a
-new network namespace: the container's existing proxy and egress restrictions
-remain in force.
+invocation's own directory. The agent runs in an inner user namespace which
+cannot unmount the outer masks. It shares the worker's `/proc`, but the kernel
+refuses it the environment, root, working directory and open files of any
+process outside its own user namespace, so `/proc/<pid>` leads to neither the
+worker nor another invocation. The probe checks that refusal against the
+worker's own PID before every launch. Process names and arguments stay visible,
+and credentials are never passed as arguments. A private `/proc` is not used:
+runtimes that mask parts of `/proc` make the kernel refuse a nested mount of it.
+Every step `exec`s, so the runner's process-tree kill and tag reaper see the same
+PIDs as before. This does not create a new network namespace: the container's
+existing proxy and egress restrictions remain in force.
+
+A setuid program cannot change account inside the namespace, so a
+`sudo -u agent` command the coding agent types itself fails there. The agent runs
+such a command directly instead. The worker's own drop to the `agent` account for
+quality gates happens outside the namespace and is unchanged.
 
 Preparation or namespace-probe failure returns
 `[PROVIDER_ISOLATION_UNAVAILABLE]` with a redacted cause, before the provider
@@ -298,9 +307,11 @@ concurrent copy cannot overwrite a newer refresh. Codex account-ID changes are
 refused. Supported rollouts are copied back for trusted budget readers.
 Saved snapshots copy allowlisted session data, omitting the root `auth.json`,
 `.gemini/oauth_creds.json` and settings files. Temporary invocation material is
-removed by its owner, including on failed launch. Snapshots remain
-durable; SIGKILL can leave active material behind, hidden from other invocation
-namespaces. Cleanup faults emit `[PROVIDER_ISOLATION_CLEANUP_FAILED]`; they do
+removed by its owner, including on failed launch. Resuming a session replaces
+its snapshot. SIGKILL can leave active material behind, hidden from other
+invocation namespaces; at the next container start, before any agent runs,
+housekeeping removes every invocation or snapshot directory no session index
+names, and indexes unused for seven days with their snapshots. Cleanup faults emit `[PROVIDER_ISOLATION_CLEANUP_FAILED]`; they do
 not enable a broader launch. This is session persistence, not a credential broker.
 
 ```mermaid
@@ -318,17 +329,22 @@ are in `worker/deno/tests/provider_invocation_5973_test.ts`,
 `worker/deno/tests/provider_launch_mounts_5973_test.ts` and
 `worker/deno/tests/credential_isolation_5849_test.ts`; unattended refusal/retry
 coverage extends the existing #5972 harness. Launch plans cover Docker, Podman
-and Apple container; they do not prove kernel enforcement. The optional real
-namespace step reports **NOT CHECKED** when the runtime refuses namespaces.
-This run observed `unshare: mount /proc failed: Operation not permitted` and
-therefore did not verify live enforcement. The production response to that
-condition is refusal, not a broader launch.
+and Apple container; they do not prove kernel enforcement. The real namespace
+step reports **NOT CHECKED** when the runtime refuses namespaces. It passed once
+by hand on apple-container 1.2.2 (image `vibe-coder:9add756c021f`, Linux 6.18,
+Debian 13) with synthetic credentials.
+
+**Docker and Podman were not measured.** Docker's default seccomp profile is
+documented to refuse `unshare` to a container with no capabilities, and this
+worker drops them all. Where the runtime refuses it, every agent launch on that
+host is refused until user namespaces are allowed there: the launch plan does not
+widen the profile.
 
 For operational verification inside each approved runtime image, use synthetic
 fixtures, from `worker/deno`:
 
 ```sh
-deno task test tests/provider_invocation_5973_test.ts --filter 'private process and mount namespaces' < /dev/null
+deno task test tests/provider_invocation_5973_test.ts --filter 'private namespaces hide' < /dev/null
 ```
 
 Record a passed real-namespace step separately from an ignored step, and record
