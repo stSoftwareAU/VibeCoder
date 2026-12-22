@@ -440,9 +440,9 @@ export function buildMissingCriteriaPrNote(
     "while any unmet criterion is doable, nothing is recorded. An " +
     "`external:` step also records an " +
     "`Awaiting external action` hold naming this PR, so the worker does not " +
-    "claim the issue again until a person deletes that line; " +
-    "a criterion that is itself a post-release verification check is left " +
-    "for the next claim's verification intake to split.",
+    "claim the issue again until a trusted maintainer deletes that line; " +
+    "a post-release verification check the next claim's verification " +
+    "intake will split off is left for that intake.",
     "",
   ].join("\n");
 }

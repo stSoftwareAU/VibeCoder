@@ -521,26 +521,34 @@ bash `worker/run_core.sh` conductor. It sequences:
    instead of re-queuing it. When any unmet criterion is neither `blocked:`
    nor `external:`, nothing is recorded and the issue stays queued for the next
    run to finish. When at least one of those unmet criteria is an `external:`
-   step whose criterion text the verification intake does not split
-   (`classifyCriterion` in
-   [mixed_verification_intake.ts](../worker/deno/lib/mixed_verification_intake.ts),
-   applied to the entry's criterion text alone, not its evidence or reason),
-   the same call also holds the issue (Issue
+   step the verification intake will not split, the same call also holds the
+   issue (Issue
    #6094): it writes the strict line `Awaiting external action from #<PR>`
    (the merged PR, same repository) into the worker record block and posts
    one comment, first line `<!-- vibe-external-action-hold pr="<PR>" -->`,
    naming the external step(s) from the PR's `external:` reasons and telling
    a person to delete the line once the step is done. `isTimeDeferred`
    treats the line as a deferral, so discovery, the idle census and
-   diagnostics skip the issue and it is not claimed again. A person releases
-   it by deleting the line. The closer does not add the hold back for that PR
-   once its fleet-authored marker comment exists (checked with
-   `issueCommentsContainMarker`). An `external:` entry whose criterion text
-   `classifyCriterion` calls post-release evidence is neither recorded nor
-   held, so the next claim's verification intake splits it (Issue #5971). An
-   `external:` reason or evidence field that merely mentions production or a
-   live account does not exempt the step: the intake would not split it, so it
-   is held. A `blocked:` reason with no readable issue reference is named
+   diagnostics skip the issue and it is not claimed again. A trusted login
+   releases it by deleting the line: once the PR's fleet-authored marker
+   comment exists (checked with `issueCommentsContainMarker`) and the line is
+   gone, the closer reads the body edit history with
+   `resolveLastIssueEditor` and finds the newest edit whose body still held
+   the line. Every body edit after it must come from the fleet or the live
+   trusted-author snapshot (`readLiveTrustedAuthors`); then the hold is
+   released and not added back for that PR. Otherwise the line is written
+   back and no second comment is posted. An unresolvable history, no readable
+   edit carrying the line, or an edit with no attributable login also keeps
+   the hold. The intake owns an `external:` entry, which is then neither
+   recorded nor held (Issue #5971), only when it will split it:
+   `assessMixedVerification` (in
+   [mixed_verification_intake.ts](../worker/deno/lib/mixed_verification_intake.ts))
+   calls the issue body mixed and the entry matches one of its evidence
+   criteria (`matchClosureEntries`), or the body is already a valid split
+   (`restoreSplitBody`) whose moved criteria include the one the entry
+   matches. A pure-evidence body, an evidence successor, a body with no
+   acceptance list, or an entry matching an executable criterion is never
+   split, so it is held. A `blocked:` reason with no readable issue reference is named
    in their diagnostic output, and a failed write in `closeIssuesForMergedPrs`
    holds the PR back for a retry next cycle. Both
    closers record the missing criteria in their diagnostic output;

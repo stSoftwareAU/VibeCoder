@@ -169,8 +169,8 @@ export function parseTimeDeferralUntil(body: string): number | undefined {
  * an `Awaiting external action from #N` hold (Issue #6094).
  *
  * The record-block hold shares this gate so every collector, the idle census
- * and diagnostics honour it from one place; it lasts until a person deletes
- * the line.
+ * and diagnostics honour it from one place; it lasts until a trusted login
+ * deletes the line.
  */
 export function isTimeDeferred(body: string, nowMs: number): boolean {
   if (isExternalActionHeld(body)) return true;

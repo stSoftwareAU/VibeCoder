@@ -10,9 +10,10 @@
  * naming the exact external step(s).
  *
  * The line's sole effect is to make discovery skip the issue (it shares the
- * `isTimeDeferred` gate) until a person deletes it — a denial, never a path to
- * unapproved work. The comment carries a marker so that, once a person has
- * deleted the line, the worker does not add it back for the same PR.
+ * `isTimeDeferred` gate) until a trusted login deletes it — a denial, never a
+ * path to unapproved work. The comment carries a marker so that, once a
+ * trusted login has deleted the line, the worker does not add it back for the
+ * same PR; a deletion by anyone else is written back.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -86,7 +87,8 @@ export function buildExternalActionHoldComment(
     `step(s) PR #${prNumber} names:\n\n${bullets}\n\n` +
     `Once the step is done, delete the line ` +
     `\`Awaiting external action from #${prNumber}\` from the worker record ` +
-    `block at the end of this issue's description. The worker queues the ` +
-    `issue again on its next scan and does not add the hold back for ` +
-    `PR #${prNumber}.`;
+    `block at the end of this issue's description. When a trusted ` +
+    `maintainer deletes it, the worker queues the issue again on its next ` +
+    `scan and does not add the hold back for PR #${prNumber}; a deletion by ` +
+    `anyone else is written back.`;
 }

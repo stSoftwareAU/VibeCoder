@@ -20,12 +20,19 @@
  * least one `external:` entry is not owned by the mixed-verification intake,
  * the worker also records `Awaiting external action from #<pr>`
  * in the record block and posts one comment naming the step, so discovery
- * skips the issue until a person deletes the line. A person's deletion is
- * respected: the comment marker shows the hold was already announced, so it is
- * not added back for that PR. An `external:` entry whose criterion text
- * `classifyCriterion` calls post-release evidence is not held (Issue #5971):
- * the next claim's mixed-verification intake splits it off. Every other
- * `external:` entry is held, whatever its evidence or reason fields mention.
+ * skips the issue until a trusted login deletes the line. A trusted deletion
+ * is respected: the comment marker shows the hold was already announced, so
+ * it is not added back for that PR. A deletion by an untrusted or
+ * unattributable editor is not a release: the line is written back and no
+ * second comment is posted.
+ *
+ * The intake owns an `external:` entry only when it will actually split it
+ * (Issue #5971): the issue body is mixed and the entry matches one of its
+ * post-release evidence criteria, or the body is already a valid split that
+ * moved the criterion the entry matches. Every other `external:` entry is
+ * held: a pure-evidence body, a body with no acceptance list, or an entry
+ * matching an executable criterion is never split, so leaving it queued would
+ * re-claim it on every scan.
  */
 
 import {
@@ -42,10 +49,19 @@ import {
   externalActionHoldMarker,
   externalActionHoldPrs,
 } from "./external_action_hold.ts";
-import { classifyCriterion } from "./mixed_verification_intake.ts";
-import { subjectOf } from "./closure_criterion_match.ts";
+import {
+  assessMixedVerification,
+  restoreSplitBody,
+} from "./mixed_verification_intake.ts";
+import { matchClosureEntries } from "./closure_criterion_match.ts";
 import { issueCommentsContainMarker } from "./issue_comment_pages.ts";
-import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
+import {
+  type AlertDedupAuthorOptions,
+  resolveAlertDedupAuthors,
+} from "./alert_dedup_authors.ts";
+import { stripWorkerRecordBlocks } from "./worker_record_block.ts";
+import { resolveLastIssueEditor } from "./issue_edit_actor.ts";
+import { readLiveTrustedAuthors } from "./trust_snapshot.ts";
 
 /** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
 const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
@@ -171,12 +187,15 @@ export interface BlockedDependencyRecord {
    * The external-action hold for the merged PR (Issue #6094), present only
    * when an `external:` step the intake does not own was left unmet: `recorded` when this
    * run added the hold line, `kept` when it was already there, `released`
-   * when a person deleted it (so it is not added back).
+   * when a trusted login deleted it (so it is not added back), `restored`
+   * when an untrusted or unattributable edit deleted it and this run wrote it
+   * back (`refusal` says why the deletion was not trusted).
    */
   externalHold?: {
     prNumber: number;
     actions: string[];
-    state: "recorded" | "kept" | "released";
+    state: "recorded" | "kept" | "released" | "restored";
+    refusal?: string;
   };
   error?: string;
 }
@@ -187,6 +206,10 @@ export interface BlockedDependencyRecord {
  * #6094), in the issue body. Nothing is recorded, and no gh call is made,
  * while any unmet entry is doable work (Issue #5892). Never throws; a failure
  * is returned in `error`.
+ *
+ * @param trustedEditors - Logins whose deletion of the hold line releases it.
+ *   Omitted means the fleet identity plus the process's live trusted-author
+ *   snapshot (`readLiveTrustedAuthors`); tests state the set.
  */
 export async function recordBlockedCriteriaDependencies(
   repo: string,
@@ -195,11 +218,11 @@ export async function recordBlockedCriteriaDependencies(
   ghCommandFn: (args: string[]) => Promise<string>,
   prNumber: number,
   authorOptions: AlertDedupAuthorOptions = {},
+  trustedEditors?: readonly string[],
 ): Promise<BlockedDependencyRecord> {
   const { dependencies, unreadable, doable, external } =
     blockedCriteriaDependencies(unmetEntries);
-  const holdEntries = external.filter((entry) => !intakeOwnsEntry(entry));
-  if (dependencies.length === 0 && holdEntries.length === 0) {
+  if (dependencies.length === 0 && external.length === 0) {
     return { recorded: [], unreadable, heldForDoable: 0 };
   }
   // Issue #5892: a doable criterion keeps the issue queued, so its blocked
@@ -225,6 +248,15 @@ export async function recordBlockedCriteriaDependencies(
           "issue view returned no body field — not editing the issue description",
       };
     }
+    // Issue #6094: whether the intake owns an external entry depends on the
+    // body it will read, so the decision is made only once the body is known.
+    const issueBody = data.body;
+    const holdEntries = external.filter((entry) =>
+      !intakeOwnsEntry(entry, issueBody)
+    );
+    if (dependencies.length === 0 && holdEntries.length === 0) {
+      return { recorded: [], unreadable, heldForDoable: 0 };
+    }
     const next = withBlockedDependencies(data.body, dependencies, {
       repo,
       issueNumber,
@@ -242,10 +274,32 @@ export async function recordBlockedCriteriaDependencies(
         ghCommandFn,
         authorOptions,
       );
-      if (!present && commented) {
-        // A person deleted the line after the hold was announced: do not add
-        // it back.
+      const deletion = !present && commented
+        ? await judgeHoldDeletion(
+          repo,
+          issueNumber,
+          prNumber,
+          ghCommandFn,
+          trustedEditors ?? await defaultTrustedEditors(authorOptions),
+        )
+        : undefined;
+      if (deletion?.trusted === true) {
+        // A trusted login deleted the line after the hold was announced: do
+        // not add it back.
         externalHold = { prNumber, actions, state: "released" };
+      } else if (deletion?.trusted === false) {
+        // An untrusted or unattributable deletion is not a release: write
+        // the line back. The hold was already announced, so no second comment.
+        body = upsertWorkerRecordLine(
+          body,
+          buildExternalActionHoldLine(prNumber),
+        );
+        externalHold = {
+          prNumber,
+          actions,
+          state: "restored",
+          refusal: deletion.refusal,
+        };
       } else {
         if (!present) {
           body = upsertWorkerRecordLine(
@@ -309,15 +363,102 @@ export async function recordBlockedCriteriaDependencies(
 
 /**
  * Whether the mixed-verification intake (Issue #5971) owns this entry, so the
- * hold must leave it alone. The intake moves a criterion out of the code issue
- * only when `classifyCriterion` calls its text post-release evidence, so the
- * same rule is applied to the entry's criterion text (its subject). The
- * evidence and reason fields are not read: a reason that merely mentions
- * production names no criterion the intake would split, and that step is held.
+ * hold must leave it alone. `runMixedVerificationIntake` splits a body only
+ * when `assessMixedVerification` calls it mixed, and then moves exactly its
+ * evidence criteria. So the entry is owned when the body is mixed and the
+ * entry matches one of those evidence criteria, or when the body is already a
+ * valid split (`restoreSplitBody`) whose moved criteria include the one the
+ * entry matches. The entry is matched to a criterion with the closure
+ * matcher (`matchClosureEntries`), over every criterion of the body, so an
+ * entry closer to an executable criterion is not owned. A pure-evidence body,
+ * a body with no acceptance list, and an unmatched entry are never split, so
+ * they are held.
  */
-function intakeOwnsEntry(entry: string): boolean {
-  return classifyCriterion(subjectOf({ text: entry })) ===
-    "post_release_evidence";
+function intakeOwnsEntry(entry: string, issueBody: string): boolean {
+  const source = assessMixedVerification(issueBody).mixed
+    ? issueBody
+    : restoreSplitBody(stripWorkerRecordBlocks(issueBody));
+  if (source === null) return false;
+  const { executable, evidence } = assessMixedVerification(source);
+  if (evidence.length === 0) return false;
+  const { statuses } = matchClosureEntries([...executable, ...evidence], [{
+    status: "missing",
+    hasEvidence: false,
+    hasReason: true,
+    text: entry,
+  }]);
+  return statuses.slice(executable.length).some((s) => s !== undefined);
+}
+
+/** Why a deletion of the hold line was, or was not, a trusted release. */
+type HoldDeletion = { trusted: true } | { trusted: false; refusal: string };
+
+/**
+ * The logins whose deletion of the hold line releases it, when the caller
+ * states none: the fleet identity and the live trusted-author snapshot. Trust
+ * never widens: with no snapshot yet only the fleet counts, so a human's
+ * deletion is held until the per-cycle snapshot is published.
+ */
+async function defaultTrustedEditors(
+  authorOptions: AlertDedupAuthorOptions,
+): Promise<string[]> {
+  const fleet = await resolveAlertDedupAuthors(
+    authorOptions,
+    (message) => console.warn(message),
+  );
+  return [...fleet, ...(readLiveTrustedAuthors()?.allowedAuthors ?? [])];
+}
+
+/**
+ * Judge who deleted PR #`prNumber`'s hold line (Issue #6094). The edit history
+ * is read newest first with each body snapshot; the newest body edit whose
+ * snapshot still carries the line is the edit the hold stood in, and every
+ * body edit after it must come from a trusted login. Fails closed: an
+ * unresolvable history, no readable snapshot carrying the line, or an edit
+ * with no attributable login is not a trusted release, so the hold is kept.
+ */
+async function judgeHoldDeletion(
+  repo: string,
+  issueNumber: number,
+  prNumber: number,
+  ghCommandFn: (args: string[]) => Promise<string>,
+  trustedEditors: readonly string[],
+): Promise<HoldDeletion> {
+  const lookup = await resolveLastIssueEditor(repo, issueNumber, ghCommandFn, {
+    includeDiff: true,
+  });
+  if (!lookup.ok) {
+    return {
+      trusted: false,
+      refusal: `the editor could not be resolved (${lookup.error.message})`,
+    };
+  }
+  const edits = lookup.actors.filter((a) => a.source === "content-edit");
+  const heldAt = edits.findIndex((edit) =>
+    typeof edit.diff === "string" &&
+    externalActionHoldPrs(edit.diff).includes(prNumber)
+  );
+  if (heldAt <= 0) {
+    return {
+      trusted: false,
+      refusal: "no readable body edit removed the line after it was written",
+    };
+  }
+  const trusted = new Set(trustedEditors.map((l) => l.toLowerCase()));
+  const untrusted = edits.slice(0, heldAt).filter((edit) =>
+    edit.login === "" || !trusted.has(edit.login.toLowerCase())
+  );
+  if (untrusted.length > 0) {
+    const who = [
+      ...new Set(untrusted.map((e) => e.login || "an unknown account")),
+    ];
+    return {
+      trusted: false,
+      refusal: `the line was removed in an edit by ${who.join(", ")}, ` +
+        "which is not a trusted login",
+    };
+  }
+  return { trusted: true };
 }
 
 /** An external entry's reason with the `external:` prefix removed. */
@@ -348,8 +489,11 @@ export function describeDependencyRecord(
   const hold = result.externalHold;
   if (result.error === undefined && hold !== undefined) {
     note += hold.state === "released"
-      ? ` — a person removed PR #${hold.prNumber}'s external-action hold, so ` +
+      ? ` — a trusted login removed PR #${hold.prNumber}'s external-action hold, so ` +
         "the issue stays queued and the hold is not added back (Issue #6094)"
+      : hold.state === "restored"
+      ? ` — wrote PR #${hold.prNumber}'s external-action hold back, because ` +
+        `${hold.refusal ?? "the deletion was not trusted"} (Issue #6094)`
       : ` — holding the issue for PR #${hold.prNumber}'s external step(s) ` +
         `until a person deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
         `line (Issue #6094): ${hold.actions.join("; ")}`;

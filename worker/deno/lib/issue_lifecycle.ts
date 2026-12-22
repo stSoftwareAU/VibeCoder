@@ -439,7 +439,7 @@ export async function ensureIssueClosedIfPrMerged(
       );
       if (dependencyRecord.externalHold?.state === "recorded") {
         logger.info(
-          "Recorded an external-action hold for the merged PR's external criteria so discovery skips the issue until a person deletes the line (Issue #6094)",
+          "Recorded an external-action hold for the merged PR's external criteria so discovery skips the issue until a trusted login deletes the line (Issue #6094)",
           {
             repo,
             issueNumber,

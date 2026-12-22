@@ -3,13 +3,16 @@
  *
  * A merged `Part of #N` PR whose closure block leaves only `external:`
  * criteria unmet is held in the issue's worker record block, with one comment
- * naming the external step, until a person deletes the hold line.
+ * naming the external step, until a trusted login deletes the hold line.
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
-import { recordBlockedCriteriaDependencies } from "../lib/blocked_criteria_dependencies.ts";
+import {
+  describeDependencyRecord,
+  recordBlockedCriteriaDependencies,
+} from "../lib/blocked_criteria_dependencies.ts";
 import {
   buildExternalActionHoldComment,
   buildExternalActionHoldLine,
@@ -17,7 +20,12 @@ import {
   externalActionHoldPrs,
   isExternalActionHeld,
 } from "../lib/external_action_hold.ts";
-import { classifyCriterion } from "../lib/mixed_verification_intake.ts";
+import {
+  assessMixedVerification,
+  classifyCriterion,
+  isPureEvidence,
+  splitCriteriaFromBody,
+} from "../lib/mixed_verification_intake.ts";
 import { isTimeDeferred } from "../lib/time_deferral.ts";
 import {
   buildWorkerRecordBlock,
@@ -48,6 +56,37 @@ const IBKR_EVIDENCE =
 const PRODUCTION_REASON =
   "external: the operator checks the live account in production after the release";
 const COMMENTS_URL = "repos/org/repo/issues/42/comments?per_page=100&page=1";
+/** The external reason the post-release fixtures carry. */
+const IBKR_REASON =
+  "external: the owner reads the margin figure on the live IBKR account after the release";
+/** A mixed body: one executable criterion and the #5971 post-release check. */
+const MIXED_BODY = [
+  "Show the margin column.",
+  "",
+  "## Acceptance Criteria",
+  "",
+  `- [ ] ${CRITERION}`,
+  `- [ ] ${IBKR_EVIDENCE}`,
+  "",
+].join("\n");
+/** A pure-evidence body: its only criterion is the post-release check. */
+const PURE_EVIDENCE_BODY = [
+  "Verify the margin column.",
+  "",
+  "## Acceptance Criteria",
+  "",
+  `- [ ] ${IBKR_EVIDENCE}`,
+  "",
+].join("\n");
+/** An evidence successor the #5971 intake files: pure evidence, waiting on its parent. */
+const EVIDENCE_SUCCESSOR_BODY = [
+  "Requires deployment of #5800",
+  "",
+  "## Acceptance Criteria",
+  "",
+  `- [ ] ${IBKR_EVIDENCE}`,
+  "",
+].join("\n");
 
 /** A comment as the REST comments page returns it. */
 interface FakeComment {
@@ -170,6 +209,14 @@ function makeLogger(): Logger {
 Deno.test("the criteria used in these tests: executable ones the intake keeps, and the #5971 post-release check it splits", () => {
   assertEquals(classifyCriterion(CRITERION), "executable");
   assertEquals(classifyCriterion(IBKR_EVIDENCE), "post_release_evidence");
+  assertEquals(assessMixedVerification(MIXED_BODY), {
+    mixed: true,
+    executable: [CRITERION],
+    evidence: [IBKR_EVIDENCE],
+  });
+  assert(isPureEvidence(PURE_EVIDENCE_BODY));
+  assert(isPureEvidence(EVIDENCE_SUCCESSOR_BODY));
+  assertEquals(assessMixedVerification(ORIGINAL).mixed, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -193,10 +240,13 @@ function prBodyFor(
 type ClosureInput = Parameters<typeof prBodyFor>[0];
 
 /** `ensureIssueClosedIfPrMerged` on PR #100. */
-async function viaLifecycle(reasons: ClosureInput): Promise<Outcome> {
+async function viaLifecycle(
+  reasons: ClosureInput,
+  body = ORIGINAL,
+): Promise<Outcome> {
   resetDecisionWarnings();
   configureDecisionWarnStore(undefined);
-  const store = new FakeGithub(ORIGINAL, (args) => {
+  const store = new FakeGithub(body, (args) => {
     const joined = args.join(" ");
     if (args.includes("pr") && args.includes("view")) {
       return Promise.resolve(JSON.stringify({
@@ -227,8 +277,11 @@ async function viaLifecycle(reasons: ClosureInput): Promise<Outcome> {
 }
 
 /** `closeIssuesForMergedPrs` on PR #2459. */
-async function viaSweep(reasons: ClosureInput): Promise<Outcome> {
-  const store = new FakeGithub(ORIGINAL, (args) => {
+async function viaSweep(
+  reasons: ClosureInput,
+  body = ORIGINAL,
+): Promise<Outcome> {
+  const store = new FakeGithub(body, (args) => {
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
         number: SWEEP_PR,
@@ -272,7 +325,10 @@ async function viaSweep(reasons: ClosureInput): Promise<Outcome> {
   return { store, reason: logs.join("\n"), prNumber: SWEEP_PR };
 }
 
-const CLOSERS: [string, (reasons: ClosureInput) => Promise<Outcome>][] = [
+const CLOSERS: [
+  string,
+  (reasons: ClosureInput, body?: string) => Promise<Outcome>,
+][] = [
   ["ensureIssueClosedIfPrMerged", viaLifecycle],
   ["closeIssuesForMergedPrs", viaSweep],
 ];
@@ -353,19 +409,47 @@ for (const [name, closer] of CLOSERS) {
     store.assertDecoysUntouched();
   });
 
-  Deno.test(`${name} - an external post-release criterion the intake splits is not held (Issue #5971)`, async () => {
+  Deno.test(`${name} - an external post-release criterion of a mixed body, which the intake splits, is not held (Issue #5971)`, async () => {
     const { store } = await closer([
       {
         criterion: IBKR_EVIDENCE,
         fields: "reviewer: missing — reason: " + EXTERNAL_REASON,
       },
-    ]);
-    assertEquals(store.get(), { body: ORIGINAL, state: "OPEN" });
+    ], MIXED_BODY);
+    assertEquals(store.get(), { body: MIXED_BODY, state: "OPEN" });
     assertEquals(store.comments, []);
     assertEquals(store.writes(), []);
     assert(!isTimeDeferred(store.get().body, Date.now()));
     store.assertDecoysUntouched();
   });
+
+  for (
+    const [label, body] of [
+      ["a pure-evidence body", PURE_EVIDENCE_BODY],
+      ["an evidence-successor body", EVIDENCE_SUCCESSOR_BODY],
+      ["a body with no acceptance list", ORIGINAL],
+    ] as const
+  ) {
+    Deno.test(`${name} - an external post-release criterion of ${label}, which the intake never splits, is held (Issue #6094)`, async () => {
+      const { store, prNumber } = await closer([
+        {
+          criterion: IBKR_EVIDENCE,
+          fields: "reviewer: missing — reason: " + IBKR_REASON,
+        },
+      ], body);
+      const after = store.get();
+      assertEquals(after.state, "OPEN");
+      assert(after.body.startsWith(body), "the original body is kept");
+      assertEquals(externalActionHoldPrs(after.body), [prNumber]);
+      assert(isTimeDeferred(after.body, Date.now()), "discovery skips it");
+      assertEquals(store.comments.length, 1);
+      assertStringIncludes(
+        store.comments[0]!.body,
+        "the owner reads the margin figure on the live IBKR account after the release",
+      );
+      store.assertDecoysUntouched();
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -377,8 +461,56 @@ const markerComment = (login: string): FakeComment => ({
   user: { login },
 });
 
-Deno.test("recordBlockedCriteriaDependencies - a person's deleted hold line is not added back (Issue #6094)", async () => {
-  const store = new FakeGithub();
+/** The body as the worker left it, with PR #100's hold line in its record block. */
+const HELD_BODY = `${ORIGINAL}\n\n${
+  buildWorkerRecordBlock([buildExternalActionHoldLine(PR)])
+}`;
+/** Logins a test trusts to release the hold. */
+const TRUSTED = ["fleet-bot", "owner-alice"];
+
+/**
+ * The GraphQL edit-history answer: body edits newest first, each with the
+ * editor and the body snapshot after the edit, and no title renames.
+ */
+function editHistory(
+  edits: { login: string; editedAt: string; body: string }[],
+): (args: string[]) => Promise<string> {
+  return (args) => {
+    if (args[0] !== "api" || args[1] !== "graphql") {
+      return Promise.resolve("");
+    }
+    return Promise.resolve(JSON.stringify({
+      data: {
+        repository: {
+          issue: {
+            userContentEdits: {
+              totalCount: edits.length,
+              nodes: edits.map((e) => ({
+                editedAt: e.editedAt,
+                diff: e.body,
+                editor: { __typename: "User", login: e.login },
+              })),
+            },
+            timelineItems: { totalCount: 0, nodes: [] },
+          },
+        },
+      },
+    }));
+  };
+}
+
+/** The history of a hold the worker wrote and then `deleter` removed. */
+const deletedBy = (deleter: string) =>
+  editHistory([
+    { login: deleter, editedAt: "2026-12-22T12:00:00Z", body: ORIGINAL },
+    { login: "fleet-bot", editedAt: "2026-12-22T11:00:00Z", body: HELD_BODY },
+  ]);
+
+/** Record PR #100's external step over an announced hold whose line is gone. */
+async function overDeletedHold(
+  other: (args: string[]) => Promise<string>,
+) {
+  const store = new FakeGithub(ORIGINAL, other);
   store.comments.push(markerComment("fleet-bot"));
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
@@ -387,7 +519,13 @@ Deno.test("recordBlockedCriteriaDependencies - a person's deleted hold line is n
     store.gh,
     PR,
     FLEET,
+    TRUSTED,
   );
+  return { store, result };
+}
+
+Deno.test("recordBlockedCriteriaDependencies - a hold line a trusted login deleted is not added back (Issue #6094)", async () => {
+  const { store, result } = await overDeletedHold(deletedBy("owner-alice"));
   assertEquals(result.error, undefined);
   assertEquals(result.externalHold?.state, "released");
   assertEquals(result.externalHold?.prNumber, PR);
@@ -396,7 +534,73 @@ Deno.test("recordBlockedCriteriaDependencies - a person's deleted hold line is n
   assertEquals(store.comments.length, 1);
   assertEquals(store.get().body, ORIGINAL);
   assert(!isTimeDeferred(store.get().body, Date.now()));
+  assertStringIncludes(
+    describeDependencyRecord(result),
+    "a trusted login removed PR #100's external-action hold",
+  );
 });
+
+Deno.test("recordBlockedCriteriaDependencies - a hold line an untrusted login deleted is written back with no second comment (Issue #6094)", async () => {
+  const { store, result } = await overDeletedHold(deletedBy("mallory"));
+  assertEquals(result.error, undefined);
+  assertEquals(result.externalHold?.state, "restored");
+  assertStringIncludes(result.externalHold?.refusal ?? "", "mallory");
+  assertEquals(store.get().body, HELD_BODY);
+  assertEquals(externalActionHoldPrs(store.get().body), [PR]);
+  assert(isTimeDeferred(store.get().body, Date.now()), "discovery skips it");
+  assertEquals(store.comments.length, 1, "no second comment");
+  assertEquals(store.writes().map((c) => c[1]), ["edit"]);
+  assertStringIncludes(
+    describeDependencyRecord(result),
+    "wrote PR #100's external-action hold back",
+  );
+});
+
+Deno.test("recordBlockedCriteriaDependencies - an untrusted deletion followed by a trusted edit is still written back (Issue #6094)", async () => {
+  const { store, result } = await overDeletedHold(editHistory([
+    { login: "owner-alice", editedAt: "2026-12-22T13:00:00Z", body: ORIGINAL },
+    { login: "mallory", editedAt: "2026-12-22T12:00:00Z", body: ORIGINAL },
+    { login: "fleet-bot", editedAt: "2026-12-22T11:00:00Z", body: HELD_BODY },
+  ]));
+  assertEquals(result.externalHold?.state, "restored");
+  assertEquals(store.get().body, HELD_BODY);
+  assertEquals(store.comments.length, 1);
+});
+
+for (
+  const [label, other] of [
+    [
+      "the edit-history query fails",
+      (args: string[]) =>
+        args[1] === "graphql"
+          ? Promise.reject(new Error("HTTP 502"))
+          : Promise.resolve(""),
+    ],
+    [
+      "no body edit carries the hold line",
+      editHistory([
+        {
+          login: "owner-alice",
+          editedAt: "2026-12-22T12:00:00Z",
+          body: ORIGINAL,
+        },
+      ]),
+    ],
+    [
+      "the deleting edit has no attributable login",
+      deletedBy(""),
+    ],
+  ] as const
+) {
+  Deno.test(`recordBlockedCriteriaDependencies - when ${label}, the deletion is not trusted and the hold is kept (Issue #6094)`, async () => {
+    const { store, result } = await overDeletedHold(other);
+    assertEquals(result.error, undefined);
+    assertEquals(result.externalHold?.state, "restored");
+    assertEquals(externalActionHoldPrs(store.get().body), [PR]);
+    assert(isTimeDeferred(store.get().body, Date.now()));
+    assertEquals(store.comments.length, 1, "no second comment");
+  });
+}
 
 Deno.test("recordBlockedCriteriaDependencies - a marker comment from a non-fleet login does not release the hold (Issue #6094)", async () => {
   const store = new FakeGithub();
@@ -462,22 +666,53 @@ Deno.test("recordBlockedCriteriaDependencies - a refused edit sets error and pos
   assertEquals(store.get().body, ORIGINAL);
 });
 
-Deno.test("recordBlockedCriteriaDependencies - a post-release-only external entry is not held and makes no gh call (Issue #5971)", async () => {
-  const store = new FakeGithub();
-  const postRelease =
-    `${IBKR_EVIDENCE} — reason: external: the owner reads the margin figure on the live IBKR account after the release`;
+Deno.test("recordBlockedCriteriaDependencies - a post-release external entry of a mixed body only reads the body and is not held (Issue #5971)", async () => {
+  const store = new FakeGithub(MIXED_BODY);
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
-    [postRelease],
+    [`${IBKR_EVIDENCE} — reason: ${IBKR_REASON}`],
     store.gh,
     PR,
     FLEET,
   );
-  assertEquals(store.calls, []);
+  assertEquals(store.calls.map((c) => c.slice(0, 2)), [["issue", "view"]]);
   assertEquals(result.externalHold, undefined);
   assertEquals(result.recorded, []);
   assertEquals(result.error, undefined);
+  assertEquals(store.get().body, MIXED_BODY);
+});
+
+Deno.test("recordBlockedCriteriaDependencies - a post-release external entry of an already split body is not held (Issue #5971)", async () => {
+  const split = splitCriteriaFromBody(MIXED_BODY, [IBKR_EVIDENCE], 5801);
+  assert(split !== null);
+  assertEquals(assessMixedVerification(split).mixed, false);
+  const store = new FakeGithub(split);
+  const result = await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    [`${IBKR_EVIDENCE} — reason: ${IBKR_REASON}`],
+    store.gh,
+    PR,
+    FLEET,
+  );
+  assertEquals(result.externalHold, undefined);
+  assertEquals(store.writes(), []);
+  assertEquals(store.get().body, split);
+});
+
+Deno.test("recordBlockedCriteriaDependencies - an external entry matching the executable criterion of a mixed body is held (Issue #6094)", async () => {
+  const store = new FakeGithub(MIXED_BODY);
+  const result = await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    [entry(EXTERNAL_REASON)],
+    store.gh,
+    PR,
+    FLEET,
+  );
+  assertEquals(result.externalHold?.state, "recorded");
+  assertEquals(externalActionHoldPrs(store.get().body), [PR]);
 });
 
 // ---------------------------------------------------------------------------
@@ -547,8 +782,8 @@ Deno.test("recordBlockedCriteriaDependencies - an executable criterion whose ext
   assertEquals(externalActionHoldPrs(store.get().body), [PR]);
 });
 
-Deno.test("recordBlockedCriteriaDependencies - a status-prefixed post-release criterion is read by its subject, not held (Issue #5971)", async () => {
-  const store = new FakeGithub();
+Deno.test("recordBlockedCriteriaDependencies - a status-prefixed post-release criterion of a mixed body is read by its subject, not held (Issue #5971)", async () => {
+  const store = new FakeGithub(MIXED_BODY);
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
@@ -557,6 +792,6 @@ Deno.test("recordBlockedCriteriaDependencies - a status-prefixed post-release cr
     PR,
     FLEET,
   );
-  assertEquals(store.calls, []);
+  assertEquals(store.writes(), []);
   assertEquals(result.externalHold, undefined);
 });

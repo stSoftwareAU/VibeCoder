@@ -499,8 +499,9 @@ function mergedPrGh(
   editFails: boolean,
   reason = "blocked: #77 — plan",
   criterion?: string,
+  issueBody = ORIGINAL,
 ) {
-  const store = new FakeGithubIssues(ORIGINAL, (args) => {
+  const store = new FakeGithubIssues(issueBody, (args) => {
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
         number: 2459,
@@ -535,8 +536,9 @@ async function sweepMergedPr(
   watermarkPath?: string,
   reason?: string,
   criterion?: string,
+  issueBody?: string,
 ) {
-  const store = mergedPrGh(editFails, reason, criterion);
+  const store = mergedPrGh(editFails, reason, criterion, issueBody);
   const logs: string[] = [];
   await closeIssuesForMergedPrs(
     ["org/repo"],
@@ -613,16 +615,21 @@ Deno.test("closeIssuesForMergedPrs - a post-release check marked external is nei
   const tempDir = await Deno.makeTempDir();
   try {
     const watermarkPath = `${tempDir}/merged_reconcile_watermarks.json`;
+    // Issue #6094: the criterion is the post-release check, worded as the
+    // #5971 intake's own fixture, and the issue body is mixed, so the intake
+    // splits it and the external-action hold leaves it alone.
+    const evidence =
+      "Owner confirms the margin figure on the live IBKR account after deployment";
+    const mixedBody =
+      `## Acceptance Criteria\n\n- [ ] the thing\n- [ ] ${evidence}\n`;
     const { store, logs } = await sweepMergedPr(
       false,
       watermarkPath,
       "external: the owner reads the margin figure on the live IBKR account after the release",
-      // Issue #6094: the criterion itself is the post-release check, worded as
-      // the #5971 intake's own fixture, so the intake splits it and the
-      // external-action hold leaves it alone.
-      "Owner confirms the margin figure on the live IBKR account after deployment",
+      evidence,
+      mixedBody,
     );
-    assertUntouched(store);
+    assertUntouched(store, mixedBody);
     // No dependency is recorded and no error is raised, so nothing holds PR 2459 back and it is marked processed (closeIssuesForMergedPrs `finished`).
     assertEquals(await processedFor(watermarkPath), [2459]);
     assertStringIncludes(
