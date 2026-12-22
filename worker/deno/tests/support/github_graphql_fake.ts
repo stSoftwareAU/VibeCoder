@@ -228,6 +228,27 @@ function aliasBlocks(
   return out;
 }
 
+/**
+ * An actor as GraphQL returns it. State holds the REST spelling, so an App is
+ * `<slug>[bot]` there; GraphQL gives its bare slug, and only `__typename` tells
+ * it from a user of that name (Issue #5861).
+ */
+function graphqlActor(
+  login: string,
+  withTypename: boolean,
+): Record<string, string> {
+  const bot = login.endsWith("[bot]");
+  return {
+    ...(withTypename ? { __typename: bot ? "Bot" : "User" } : {}),
+    login: bot ? login.slice(0, -"[bot]".length) : login,
+  };
+}
+
+/** Whether `field` in `block` selects `__typename`. */
+function selectsTypename(block: string, field: string): boolean {
+  return /\b__typename\b/.test(selection(block, field)?.body ?? "");
+}
+
 function issueNode(issue: FakeIssue, block: string): Record<string, unknown> {
   const node: Record<string, unknown> = {};
 
@@ -237,7 +258,10 @@ function issueNode(issue: FakeIssue, block: string): Record<string, unknown> {
     node.comments = {
       nodes: applySlice(all, parseSlice(comments.args)).map((c) => ({
         databaseId: c.databaseId,
-        author: { login: c.author },
+        author: graphqlActor(
+          c.author,
+          selectsTypename(comments.body, "author"),
+        ),
         body: c.body,
         createdAt: c.createdAt,
       })),
@@ -254,7 +278,10 @@ function issueNode(issue: FakeIssue, block: string): Record<string, unknown> {
         __typename: "LabeledEvent",
         createdAt: e.createdAt,
         label: { name: e.label },
-        actor: { login: e.actor },
+        actor: graphqlActor(
+          e.actor,
+          selectsTypename(timeline.body, "actor"),
+        ),
       })),
     };
   }
@@ -514,6 +541,8 @@ export function fakeGithubPrSearch(prs: readonly FakeSearchPr[]): FakeGh {
     // requesting is absent from the answer - as it would be on the real API.
     const selected = new Set(query.match(/[A-Za-z_][A-Za-z0-9_]*/g) ?? []);
     const has = (field: string) => selected.has(field);
+    const selectsIn = (field: string) =>
+      selectsTypename(selection(query, field)?.body ?? "", "author");
     const nodes = page.map((pr) => {
       const node: Record<string, unknown> = {};
       if (has("number")) node.number = pr.number;
@@ -533,7 +562,12 @@ export function fakeGithubPrSearch(prs: readonly FakeSearchPr[]): FakeGh {
       }
       if (has("isDraft")) node.isDraft = pr.isDraft ?? false;
       if (has("mergeable")) node.mergeable = pr.mergeable ?? "MERGEABLE";
-      if (has("author")) node.author = { login: pr.author };
+      if (has("author")) {
+        node.author = graphqlActor(
+          pr.author,
+          selectsTypename(query, "author"),
+        );
+      }
       if (has("nameWithOwner")) node.repository = { nameWithOwner: pr.repo };
       if (has("labels")) {
         node.labels = connection(
@@ -551,7 +585,10 @@ export function fakeGithubPrSearch(prs: readonly FakeSearchPr[]): FakeGh {
           pr.comments ?? [],
           pr.extraComments ?? 0,
           conversationFirst,
-          (c) => ({ author: { login: c.author }, body: c.body }),
+          (c) => ({
+            author: graphqlActor(c.author, selectsIn("comments")),
+            body: c.body,
+          }),
         );
       }
       if (has("reviews")) {
@@ -559,7 +596,10 @@ export function fakeGithubPrSearch(prs: readonly FakeSearchPr[]): FakeGh {
           pr.reviews ?? [],
           pr.extraReviews ?? 0,
           conversationFirst,
-          (r) => ({ author: { login: r.author }, body: r.body }),
+          (r) => ({
+            author: graphqlActor(r.author, selectsIn("reviews")),
+            body: r.body,
+          }),
         );
       }
       return node;

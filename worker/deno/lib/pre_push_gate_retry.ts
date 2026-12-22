@@ -32,6 +32,8 @@ import {
   recordClaudeRunStats,
 } from "./issue_worker_types.ts";
 import type { WorkerDeps } from "./issue_worker_wiring.ts";
+import { HostDiskParkError } from "./heavy_build_gate.ts";
+import { protectiveStopOf } from "./protective_stop.ts";
 import { OPERATIONAL_DEFAULTS } from "./config_defaults.ts";
 import {
   buildBoundaryIntegrityInstruction,
@@ -49,11 +51,25 @@ const PRE_PUSH_GATE_OUTPUT_BLOCK = "the pre-push gate output";
  * on the intended branch. Reconciliation or commit failures stop recovery.
  * `ran: false` names the cause in `detail`; the caller then reports
  * the gate's latest output as the block. A typed `finishDeadline` release
- * instead preserves WIP and ends the phase without charging a gate failure.
+ * instead preserves WIP and ends the phase without charging a gate failure, and
+ * so does a typed `hostDiskPark` (Issue #6086).
  */
 export type PrePushRecoveryTurn =
   | { ran: true }
-  | { ran: false; detail: string; finishDeadline?: true };
+  | {
+    ran: false;
+    detail: string;
+    finishDeadline?: true;
+    hostDiskPark?: HostDiskParkError;
+  };
+
+/** The turn's result when the host-disk guard refused or stopped it. */
+function hostDiskParkOf(error: unknown): PrePushRecoveryTurn | undefined {
+  const stop = error instanceof Error ? protectiveStopOf(error) : undefined;
+  return stop instanceof HostDiskParkError
+    ? { ran: false, detail: stop.message, hostDiskPark: stop }
+    : undefined;
+}
 
 /**
  * Prompt for the pre-push gate's one extra agent turn (Issue #4128).
@@ -172,6 +188,8 @@ export async function runPrePushGateRecoveryTurn(
       { maxRetries: config.maxRateLimitRetries },
     );
   } catch (err) {
+    const parked = hostDiskParkOf(err);
+    if (parked) return parked;
     const detail = err instanceof Error ? err.message : String(err);
     logger.error(
       `Pre-push gate: the one extra agent turn was tried and did not help — ${detail}; ` +
@@ -182,6 +200,8 @@ export async function runPrePushGateRecoveryTurn(
   }
 
   if (!retryResult.ok) {
+    const parked = hostDiskParkOf(retryResult.error);
+    if (parked) return parked;
     const detail = retryResult.error.message;
     logger.error(
       `Pre-push gate: the one extra agent turn was tried and did not help — ${detail}; ` +

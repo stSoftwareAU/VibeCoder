@@ -33,6 +33,7 @@ import { recordFaultEvent } from "./fault_tolerance_counters.ts";
 import { withGraphQLSource } from "./gh_call_metrics.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import { fetchPRsForIssueByTitle } from "./issue_query.ts";
+import { graphqlActorLogin } from "./trust_exclusions.ts";
 
 /** Identifier for the signal that detected the linked open PR. */
 export type PRLinkageSignal =
@@ -88,7 +89,7 @@ interface GraphQLLinkageResponse {
         };
         comments?: {
           nodes?: Array<{
-            author?: { login?: string };
+            author?: { __typename?: string; login?: string } | null;
             body?: string;
           }>;
         };
@@ -99,7 +100,7 @@ interface GraphQLLinkageResponse {
 
 /** GraphQL query used to scan the three secondary linkage signals. */
 const LINKAGE_QUERY =
-  `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:10,includeClosedPrs:false){nodes{number state}} timelineItems(first:50,itemTypes:CROSS_REFERENCED_EVENT){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{number state}}}}} comments(last:50){nodes{author{login} body}}}}}`;
+  `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){closedByPullRequestsReferences(first:10,includeClosedPrs:false){nodes{number state}} timelineItems(first:50,itemTypes:CROSS_REFERENCED_EVENT){nodes{... on CrossReferencedEvent{source{__typename ... on PullRequest{number state}}}}} comments(last:50){nodes{author{__typename login} body}}}}}`;
 
 /**
  * Run the GraphQL linkage query for `repo#issueNumber`.
@@ -295,7 +296,7 @@ export async function findOpenLinkedPR(
   const commentNodes = issue?.comments?.nodes ?? [];
   for (const node of commentNodes) {
     if (!node) continue;
-    if (workerLogin && node.author?.login !== workerLogin) continue;
+    if (workerLogin && graphqlActorLogin(node.author) !== workerLogin) continue;
     const body = typeof node.body === "string" ? node.body : "";
     const prNumber = parseWorkerCommentPRNumber(body);
     if (prNumber === null) continue;

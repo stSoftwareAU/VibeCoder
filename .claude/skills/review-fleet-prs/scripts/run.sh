@@ -39,6 +39,9 @@ INTERVAL=${REVIEW_FLEET_PRS_INTERVAL:-300}
 # How often the loop wakes to collect finished rounds and fill a freed slot.
 TICK=${REVIEW_FLEET_PRS_TICK:-30}
 LEARN_INTERVAL=${REVIEW_FLEET_PRS_LEARN_INTERVAL:-3600}
+# The file whose change on disk makes the loop restart (see code_stamp).
+# Overridable only so the tests need not rewrite this script.
+SELF=${REVIEW_FLEET_PRS_SELF:-$SCRIPTS_DIR/run.sh}
 CONFIG=${REVIEW_FLEET_PRS_CONFIG:-$CHECKOUT/.config.json}
 DEFAULT_PARALLEL=3
 # The reviewer model and effort: `review_model` and `review_effort` in
@@ -972,6 +975,14 @@ report() {
   return 1
 }
 
+# This script's content as it is on disk now; empty when it cannot be read
+# (mid-rewrite). The loop runs the copy bash parsed at start, so once the
+# worker's hourly hard reset rewrites run.sh, its deno permission flags fall
+# behind the scripts and worker code they launch, and every round fails until
+# a restart (Issue #6045). Comparing against the stamp taken at start lets the
+# loop restart itself on the new code.
+code_stamp() { cksum <"$SELF" 2>/dev/null || true; }
+
 # Waits for every round in the pool, collecting their failures in ERRS.
 drain() {
   while [[ ${#POOL_PIDS[@]} -gt 0 ]]; do
@@ -983,7 +994,8 @@ drain() {
 
 main() {
   local once=false parallel free now last_gate=0 last_learn=0 regate=false
-  local did
+  local did stamp current updating=false
+  local args=("$@")
   repo_arg=()
   # The Vibe Coder's log directory, as the worker resolves it (review_log.ts).
   STATE_DIR=$(cd "$SCRIPTS_DIR" && deno run --allow-read \
@@ -1042,6 +1054,7 @@ main() {
     report ${ERRS[@]+"${ERRS[@]}"}
     return
   fi
+  stamp=$(code_stamp)
   log "runner started (up to $parallel rounds at once)"
   # Each tick collects finished rounds. The gate runs every INTERVAL, and
   # straight away when a round has just succeeded or PRs were left waiting
@@ -1058,6 +1071,25 @@ main() {
       ERRS+=(${REAPED_ERRORS[@]+"${REAPED_ERRORS[@]}"})
     fi
     [[ $REAPED_OK -gt 0 ]] && regate=true
+    # run.sh changed on disk: start nothing new, let the running rounds
+    # finish, then run the new script in this process (the service manager
+    # need not notice).
+    current=$(code_stamp)
+    if [[ $updating == false && -n $current && $current != "$stamp" ]]; then
+      updating=true
+      log "run.sh changed on disk; restarting on it after ${#POOL_PIDS[@]} running round(s) finish"
+    fi
+    if [[ $updating == true ]]; then
+      [[ $did == true ]] && report ${ERRS[@]+"${ERRS[@]}"}
+      if [[ ${#POOL_PIDS[@]} -eq 0 ]]; then
+        log "restarting on the updated run.sh"
+        trap - EXIT
+        rm -rf "$LOCK"
+        exec bash "$SCRIPTS_DIR/run.sh" ${args[@]+"${args[@]}"}
+      fi
+      sleep "$TICK"
+      continue
+    fi
     now=$(date +%s)
     free=$((parallel - ${#POOL_PIDS[@]}))
     if [[ $((now - last_gate)) -ge $INTERVAL ]] ||

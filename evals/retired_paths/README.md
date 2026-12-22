@@ -173,25 +173,38 @@ this evaluator rather than the retired function-identity inventory.
 Elapsed time and the UTC invocation timestamp are in the artefact. Timings are
 indicative measurements from a shared host, not a performance gate.
 
-`comparison-20261221.json` records an attempted live run on the single host
-`vibe-coder-81635` on 21 December 2026. Preflight returned: `No supported container
-runtime is available on linux.` Docker and Podman were both absent from PATH.
-The retry on the same host also exited 2 and records all 36 cells as unknown.
-No managed Docker/Podman socket was available. Passwordless sudo permits only
-the `agent` account, and the cgroup v2 subtree is root-owned without delegation
-to the task user; user namespaces alone do not provide the required runtime and
-CPU/memory enforcement. No container setup or containment bypass was attempted.
-No model invocation,
-served-model measurement, token/cost measurement, live repair rate or guidance
-winner exists. Subscription authentication was not attempted because execution
-preflight failed. Other hosts and production telemetry were not available to
-that run. A second explicit invocation on the single host `vibe-coder-45830`
-on 22 December 2026, with the same implementation hashes, again exited 2 at
-preflight with the same message and all 36 cells unknown. Its artefact matched
-`comparison-20261221.json` apart from timings, so it was not kept. In that
-agent run, `claude auth status --json` also reported `loggedIn: false`, so
-installing a container runtime on that host would not by itself have let that
-agent run complete the comparison.
+`comparison-20261221.json` records the first attempted live run, on host
+`vibe-coder-81635` on 21 December 2026. Preflight returned:
+`No supported container runtime is available on linux.` Docker and Podman were
+both absent from PATH. The retry on the same host also exited 2 and records all
+36 cells as unknown. No managed Docker/Podman socket was available. Passwordless
+sudo permits only the `agent` account, and the cgroup v2 subtree is root-owned
+without delegation to the task user; user namespaces alone do not provide the
+required runtime and CPU/memory enforcement. No container setup or containment
+bypass was attempted. No model invocation, served-model measurement,
+token/cost measurement, live repair rate or guidance winner exists. Subscription
+authentication was not attempted because execution preflight failed. Other hosts
+and production telemetry were not available to that run.
+
+Later explicit invocations on 22 December 2026 used the same implementation
+hashes:
+
+| Host | Invocations | Container runtime | `claude auth status --json` |
+| --- | --- | --- | --- |
+| `vibe-coder-45830` | a run and a retry | none on PATH | `loggedIn: false` |
+| `vibe-coder-21465` | one run | none on PATH | `loggedIn: false` |
+| `vibe-coder-92938` | two runs | none on PATH | `loggedIn: false` |
+| `vibe-coder-3380` | one run | none on PATH | `loggedIn: false` |
+| `vibe-coder-26598` | one run | none on PATH | `loggedIn: false` |
+
+Each exited 2 at preflight with the same message and all 36 cells unknown, and
+none of their artefacts was kept. The artefacts compared from the first
+`vibe-coder-45830` run, the `vibe-coder-21465` run, both `vibe-coder-92938`
+runs, the `vibe-coder-3380` run and the `vibe-coder-26598` run matched
+`comparison-20261221.json` apart from timings (`recordedAt` and the `elapsedMs`
+fields). With no subscription
+login, installing a container runtime on those hosts would not by itself have
+let those agent runs complete the comparison.
 
 Owner step: on a machine with Docker or Podman running, the worker image
 installed and a Claude subscription login (`claude auth status --json` reports

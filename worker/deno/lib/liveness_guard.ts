@@ -534,16 +534,17 @@ export async function readLivenessTickPressure(
 export const LIVENESS_TICK_MARKER = "[liveness] tick=";
 
 /**
- * Marker of the pressure line logged while an issue run is in flight
- * (Issue #4815). The hard-kill facts read it back.
+ * Marker of the pressure line logged while an issue run or an agent-backed
+ * priority handler is in flight (Issues #4815, #6090). The hard-kill facts
+ * read it back.
  */
 export const RUN_PRESSURE_MARKER = "[liveness] run-pressure";
 
 /**
- * How often an in-flight issue run logs its pressure line (Issue #4815).
- * The end-of-cycle tick runs about every forty minutes and never during a
- * run, so without this line a guest that freezes mid-run leaves no reading
- * taken after the claim.
+ * How often an in-flight issue run or agent-backed priority handler logs its
+ * pressure line (Issues #4815, #6090). The end-of-cycle tick runs about every
+ * forty minutes and never during a run or handler, so without this line a
+ * guest that freezes mid-run leaves no reading taken after the claim.
  */
 export const RUN_PRESSURE_INTERVAL_MS = 60_000;
 

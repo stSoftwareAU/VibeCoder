@@ -7392,12 +7392,16 @@ export async function createProductionRunCoreDeps(
   // guest that freezes mid-run left no reading taken after the claim. Each
   // run logs its own pressure line every minute until it settles, and the
   // hard-kill facts read the newest one back from the worker log tail.
+  // Issue #6090: agent-backed priority handlers (PR feedback, CI fix and the
+  // other agent passes) log the same line too.
+  const runPressure = <T>(work: () => Promise<T>) =>
+    withRunPressureTicks(work, { log: (message) => logger.info(message) });
   const processIssueUnticked = deps.processIssue;
   deps.processIssue = (issue, cycleDeadlineEpochMs, laneId) =>
-    withRunPressureTicks(
-      () => processIssueUnticked(issue, cycleDeadlineEpochMs, laneId),
-      { log: (message) => logger.info(message) },
+    runPressure(() =>
+      processIssueUnticked(issue, cycleDeadlineEpochMs, laneId)
     );
+  deps.withRunPressureTicks = runPressure;
 
   return { deps, config: coreConfig, cleanup };
 }

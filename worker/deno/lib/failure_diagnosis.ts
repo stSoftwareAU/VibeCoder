@@ -101,7 +101,8 @@ export type FailureCategory =
   /**
    * The host-disk guard parked the agent in the execute phase because the host
    * disk was below its floor (Issue #5077). Host infrastructure, not the issue:
-   * the work is preserved on the issue branch and the next claim resumes it.
+   * the work is preserved on the issue branch and the next claim resumes it,
+   * unless a secret scan or a failed push kept it local (Issue #6086).
    */
   | "host_disk"
   /**
@@ -1304,9 +1305,9 @@ export function getFailureDiagnosis(
 - An operator should check the host's shared clone (e.g. \`git fsck\`) and re-clone or repair it if refs or objects are missing or corrupt, then remove the \`needs-human\` label so the issue is claimable again`;
 
     case "host_disk":
-      return `- The host-disk guard parked the agent in the execute phase because the host disk was below its floor
+      return `- The host-disk guard parked the run because the host disk was below its floor
 - This is a **host infrastructure** fault, not a property of this issue: a retry in the same process would meet the same floor
-- The work is preserved on the issue branch and the next claim resumes it; no \`failed-once\` or \`failed\` label was applied
+- No \`failed-once\` or \`failed\` label was applied; the release comment says where the work is
 - An operator should check the worker host's free disk space; the issue stays claimable once the host recovers`;
 
     case "summary_incomplete":
@@ -1439,8 +1440,10 @@ export function getFailureDiagnosisOneliner(
       return "Host's shared clone of this repository is damaged (broken refs or corrupt object store) — the same fault meets every issue on this host; no failed-once/failed was applied, but this issue was escalated to needs-human (its repair attempt failed, or this run's one repair attempt was already spent) and stays parked until a human removes that label.";
     // Deliberately not "Likely cause": nothing was guessed. The host-disk guard
     // parked the agent because the host disk was below its floor (Issue #5077).
+    // Where the work is depends on the run, so the release comment's own
+    // work-in-progress and detail lines say it (Issue #6086).
     case "host_disk":
-      return "The host-disk guard parked the agent in the execute phase because the host disk was below its floor — host infrastructure, not this issue; the work is preserved on the issue branch.";
+      return "The host-disk guard parked the run because the host disk was below its floor — host infrastructure, not this issue.";
     // Deliberately not "Likely cause": nothing was guessed. The worker's own
     // completion gates refused the summary and named each gap (Issue #3431).
     case "summary_incomplete":
