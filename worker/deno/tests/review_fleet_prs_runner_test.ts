@@ -1165,8 +1165,8 @@ Deno.test("run.sh asks the round for stream-json, so its result carries per-mode
   assertEquals(code, 0, output);
   const args = (await claudeArgs(home))!;
   assertStringIncludes(args, '"--output-format","stream-json","--verbose"');
-  // Owner policy #5081: the reviewer bot runs on Fable 5.2 at high.
-  assertStringIncludes(args, '"--model","claude-fable-5-2","--effort","high"');
+  // The reviewer bot runs on Opus 5.6 at high.
+  assertStringIncludes(args, '"--model","claude-opus-5-6","--effort","high"');
 });
 
 Deno.test("run.sh prices the round's reviews once the round is over, as the reviewer App", async () => {
@@ -1330,18 +1330,21 @@ Deno.test("run.sh asks the gate for as many PRs as pr_reviewer_parallel allows, 
   );
 });
 
-Deno.test("run.sh runs the round on review_model and review_effort from .config.json, Fable 5.2 at high by default", async () => {
+Deno.test("run.sh runs the round on review_model and review_effort from .config.json, Opus 5.6 at high by default", async () => {
   const home = await fixture(READY);
   const config = `${home}/config.json`;
   await Deno.writeTextFile(
     config,
-    JSON.stringify({ review_model: "claude-opus-5-5", review_effort: "xhigh" }),
+    JSON.stringify({
+      review_model: "claude-fable-5-2",
+      review_effort: "xhigh",
+    }),
   );
   await runBash(home, [RUNNER, "--once"], { REVIEW_FLEET_PRS_CONFIG: config });
   const args = (await claudeArgs(home))!;
-  assertStringIncludes(args, '"--model","claude-opus-5-5","--effort","xhigh"');
+  assertStringIncludes(args, '"--model","claude-fable-5-2","--effort","xhigh"');
   assert(
-    !args.includes("claude-fable-5-2"),
+    !args.includes("claude-opus-5-6"),
     "the default model was still used",
   );
 });
@@ -1356,12 +1359,12 @@ Deno.test("run.sh refuses an unsafe review_model or review_effort, and falls bac
   await runBash(home, [RUNNER, "--once"], { REVIEW_FLEET_PRS_CONFIG: config });
   assertStringIncludes(
     (await claudeArgs(home))!,
-    '"--model","claude-fable-5-2","--effort","high"',
+    '"--model","claude-opus-5-6","--effort","high"',
   );
   const log = await runnerLog(home);
   assertStringIncludes(
     log,
-    "review_model must be a model id (letters, digits, '.', '_' or '-'), not 'x; rm -rf /'; using claude-fable-5-2",
+    "review_model must be a model id (letters, digits, '.', '_' or '-'), not 'x; rm -rf /'; using claude-opus-5-6",
   );
   assertStringIncludes(
     log,
