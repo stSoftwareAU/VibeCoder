@@ -5,10 +5,10 @@ Ran the opt-in retired-path live comparison twice more on host
 as on every earlier host, and neither had a Claude subscription login. In
 `evals/retired_paths/README.md`, the 22 December attempts now sit in one compact
 table (host, invocations, runtime, login) instead of a paragraph that grows with
-every run. The new host is in that table with two runs. Everything else the issue asks
-for was delivered on `main` by #6050, #6059, #6078 and #6083. The live
-comparison is still unmeasured and needs the owner step already documented in
-the README.
+every run. The new host is in that table with two runs. Everything else the
+issue asks for was delivered on `main` by #6050, #6059, #6078 and #6083. The
+live comparison is still unmeasured and needs the owner step already documented
+in the README.
 
 Part of #5776.
 
@@ -42,10 +42,9 @@ Part of #5776.
   records. The other listed commits (#6079, #6065, #6060, #6057 and earlier) do
   not contradict them.
 - Observed on `vibe-coder-92938` in both runs, the second on 22 December 2026
-  after the completion checks: `docker` and `podman` were absent
-  from PATH, `/var/run/docker.sock` did not exist, and
-  `claude auth status --json` reported `loggedIn: false` and
-  `authMethod: "none"`.
+  after the completion checks: `docker` and `podman` were absent from PATH,
+  `/var/run/docker.sock` did not exist, and `claude auth status --json` reported
+  `loggedIn: false` and `authMethod: "none"`.
 
 ## Evidence
 
@@ -109,9 +108,9 @@ Documentation-only change; no UI files changed.
   a machine with Docker or Podman, the worker image and a Claude subscription
   login, then record the results there. After the retry, the reviewer re-checked
   the diff and said `missing`: the criterion is the run itself, and no cell has
-  been measured. Agent runs on `vibe-coder-81635`,
-  `vibe-coder-45830`, `vibe-coder-21465` and `vibe-coder-92938` (two runs) had no
-  container runtime, and the last three also had no subscription login.
+  been measured. Agent runs on `vibe-coder-81635`, `vibe-coder-45830`,
+  `vibe-coder-21465` and `vibe-coder-92938` (two runs) had no container runtime,
+  and the last three also had no subscription login.
 - **met** — Keep actual delivery tests focused on the changed rule and affected
   paths; no recurring deletion/mutation scan, coverage quota, mandatory proof
   artefact, deployment gate or weakening of #5692's meaningful test protection.
