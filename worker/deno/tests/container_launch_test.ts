@@ -72,6 +72,17 @@ function inputs(
   overrides: Partial<ContainerLaunchInputs> = {},
 ): ContainerLaunchInputs {
   return {
+    providerCredentialSources: Object.fromEntries(
+      ["claude", "codex", "gemini", "deepseek"].map(
+        (id) => [
+          id,
+          `${
+            overrides.hostPaths?.credentialDir ??
+              "/home/operator/.vibe-coder/credentials"
+          }-staged/${id}`,
+        ],
+      ),
+    ),
     descriptor: descriptorFor("docker"),
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",
@@ -134,7 +145,7 @@ Deno.test("buildContainerLaunchPlan - mounts exactly the permitted host paths", 
         true,
       ],
       [
-        `/home/operator/.vibe-coder/credentials/${provider.credentials.subdir}`,
+        `/home/operator/.vibe-coder/credentials-staged/${provider.credentials.subdir}`,
         `${targets.credentials}/${provider.credentials.subdir}`,
         true,
       ],
@@ -149,7 +160,7 @@ Deno.test("buildContainerLaunchPlan - mounts exactly the permitted host paths", 
     `/home/operator/logs:${targets.logs}`,
     `/home/operator/.vibe-coder/run-config:${targets.config}:ro`,
     `/home/operator/.vibe-coder/credentials/gh:${targets.credentials}/gh:ro`,
-    `/home/operator/.vibe-coder/credentials/${provider.credentials.subdir}:` +
+    `/home/operator/.vibe-coder/credentials-staged/${provider.credentials.subdir}:` +
     `${targets.credentials}/${provider.credentials.subdir}:ro`,
   ]);
 });
@@ -1116,7 +1127,7 @@ Deno.test("buildContainerLaunchPlan - Windows hosts mount the same targets", () 
     `C:\\Users\\operator\\logs:${targets.logs}`,
     `C:\\Users\\operator\\.vibe-coder\\run-config:${targets.config}:ro`,
     `C:\\Users\\operator\\.vibe-coder\\credentials\\gh:${targets.credentials}/gh:ro`,
-    `C:\\Users\\operator\\.vibe-coder\\credentials\\${activeAgentProvider().credentials.subdir}:${targets.credentials}/${activeAgentProvider().credentials.subdir}:ro`,
+    `C:\\Users\\operator\\.vibe-coder\\credentials-staged/${activeAgentProvider().credentials.subdir}:${targets.credentials}/${activeAgentProvider().credentials.subdir}:ro`,
   ]);
 
   // The two launchers differ only in the host spelling: same count, same
@@ -1268,7 +1279,13 @@ Deno.test("buildContainerLaunchPlan - exposes only the active provider's credent
   };
 
   const plan = buildContainerLaunchPlan(
-    inputs({ agentProviders: [nextProvider] }),
+    inputs({
+      agentProviders: [nextProvider],
+      providerCredentialSources: {
+        "next-provider":
+          "/home/operator/.vibe-coder/credentials-staged/next-provider",
+      },
+    }),
   );
   const targets = containerTargetPaths(MANIFEST);
   const readOnly = plan.mounts.filter((mount) => mount.readOnly);
@@ -1280,7 +1297,7 @@ Deno.test("buildContainerLaunchPlan - exposes only the active provider's credent
       "/opt/VibeCoder",
       "/home/operator/.vibe-coder/run-config",
       "/home/operator/.vibe-coder/credentials/gh",
-      "/home/operator/.vibe-coder/credentials/next-provider",
+      "/home/operator/.vibe-coder/credentials-staged/next-provider",
     ],
   );
   assertEquals(
@@ -1557,13 +1574,12 @@ Deno.test("buildContainerLaunchPlan - extra token files change no mount and add 
     );
     const after = buildContainerLaunchPlan(inputs({ hostPaths }));
 
-    // The claude/ sub-directory is mounted whole and read-only, so the extra
-    // files ride the mount that already exists.
+    // Pool changes cannot widen the explicitly staged read-only mount.
     assertEquals(after.mounts, before.mounts);
     assertEquals(mountValues(after.runArgs), mountValues(before.runArgs));
     assertEquals(after.runArgs, before.runArgs);
     const claudeMount = after.mounts.find((mount) =>
-      mount.source.endsWith("/credentials/claude")
+      mount.source.endsWith("/credentials-staged/claude")
     );
     assert(claudeMount, "the claude credential sub-directory is mounted");
     assertEquals(claudeMount.readOnly, true);

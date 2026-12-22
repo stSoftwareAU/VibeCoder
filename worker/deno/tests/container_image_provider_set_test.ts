@@ -98,6 +98,9 @@ function inputs(
       credentialDir: "/home/operator/.vibe-coder/credentials",
     },
     agentProviders: providers.map(resolveAgentProvider),
+    providerCredentialSources: Object.fromEntries(
+      providers.map((id) => [id, `/staged/${id}`]),
+    ),
     ...overrides,
   };
 }

@@ -13,7 +13,8 @@
  *   - Filesystem reach: the R9 half drives the production launch-plan
  *     command (`buildLaunchPlanForCommand`), which stages only the selected
  *     token (#5973), and checks by content whether the unselected provider
- *     token is inside what the container, and so the coding agent, is given.
+ *     token is inside what the trusted worker container is given. The
+ *     independent invocation namespace is not inferred from this mount set.
  *     For `gh`, the mounted hosts file is checked from the plan builder's
  *     mount set the same way.
  *   - GitHub App signing key: a key kept under any host directory the plan
@@ -66,7 +67,8 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
-import { assert, assertEquals } from "@std/assert";
+import { fakeClock } from "./support/fake_clock.ts";
+import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { buildLaunchPlanForCommand } from "../commands/container_launch_plan.ts";
 import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
 import {
@@ -89,6 +91,8 @@ import {
 import { readRepoDoc, section } from "./support/markdown_docs.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
 import { WORKER_ONLY_SECRET_ENV_VARS } from "../lib/agent_env.ts";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { withAgentStub } from "./support/agent_stub.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import {
   mountedHostsPath,
@@ -123,6 +127,45 @@ import {
 } from "./support/agent_run_credential_fixtures.ts";
 
 const SELECTED = "synthetic-5849-selected-provider-token";
+
+Deno.test("Issue #5973: a container invocation without GitHub provisioning refuses an unverifiable provider boundary", async () => {
+  await withAgentStub("printf 'harmless-agent-operation\\n'", async (stub) => {
+    const home = `${stub.dir}/home`;
+    const work = `${stub.dir}/work`;
+    await Deno.mkdir(home);
+    await Deno.mkdir(work);
+    const parent = {
+      HOME: home,
+      WORK_DIR: work,
+      PATH: "/usr/bin:/bin",
+      VIBE_IMAGE_AGENT_PROVIDERS: "claude,codex",
+      CLAUDE_CODE_OAUTH_TOKEN: SELECTED,
+      OPENAI_API_KEY: "synthetic-other-provider",
+    };
+    const result = await runClaudeWithTimeout({
+      clock: fakeClock(),
+      prompt: "harmless credential boundary check",
+      agentProvider: "claude",
+      agentBinaryPath: stub.path,
+      parentEnv: parent,
+      env: (name) => parent[name as keyof typeof parent],
+      workDir: work,
+      unshareBinary: `${stub.dir}/missing-unshare`,
+      timeoutSeconds: 60,
+    });
+    assertEquals(result.ok, false, "an unrestricted child must never run");
+    if (result.ok) throw new Error("unexpected unrestricted launch");
+    assertStringIncludes(
+      result.error.message,
+      "[PROVIDER_ISOLATION_UNAVAILABLE]",
+    );
+    assertEquals(result.error.message.includes(SELECTED), false);
+    assertEquals(
+      await Array.fromAsync(Deno.readDir(`${work}-agent-state`)),
+      [],
+    );
+  });
+});
 const UNSELECTED = "synthetic-5849-unselected-provider-token";
 const BROAD_GH = "synthetic-5849-broad-gh-credential";
 const RUN_GH = "synthetic-5849-run-scoped-gh-token";
@@ -348,13 +391,9 @@ Deno.test("Issue #5849: the threat model records what the coding agent identity 
       const plan = buildContainerLaunchPlan(launchInputs(credentialsDir));
       const ghHostMounts = plan.mounts.filter((mount) => !mount.volume);
 
-      // The container runs everything, worker and coding agent, as the
-      // manifest user (the agent is spawned without a uid change; only
-      // repository commands use `asUntrustedUser`). Anything under a mount
-      // the plan gives the container is therefore within the coding agent's
-      // reach. Since #5973 the launch-plan command mounts only the selected
-      // token's file, so the unselected token is not under any mount; the
-      // selected token still is (R9 stays open).
+      // This measures the outer worker's mounts, independently of the nested
+      // provider invocation namespace. The selected token remains in the
+      // worker mount set and its own agent's environment (R9 stays open).
       // The worker checkout is mounted too (and holds this very file), so
       // only the credential mounts are read.
       const mountedContents = await readMountedFiles(
@@ -521,7 +560,10 @@ Deno.test("Issue #5879: on every supported runtime and provider the launch plan 
         const subdir of [GH_CREDENTIAL_SUBDIR, provider.credentials.subdir]
       ) {
         const mount = hostMounts.find((candidate) =>
-          candidate.source === `${credentialsDir}/${subdir}`
+          candidate.source ===
+            `${credentialsDir}${
+              subdir === GH_CREDENTIAL_SUBDIR ? "" : "-staged"
+            }/${subdir}`
         );
         assert(mount, `${label}: ${subdir} credentials must be mounted`);
         assertEquals(mount.readOnly, true, `${label}: ${subdir} read-only`);

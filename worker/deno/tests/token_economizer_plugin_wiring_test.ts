@@ -583,17 +583,14 @@ Deno.test({
       // Codex is the fallback a Claude run can switch to; its argv and env
       // builder are its own, so the launch must not reach it. The stub's
       // result line may not parse as Codex output, so only the dump is read.
-      // The image stamp must name codex, or the runner refuses the provider
-      // before spawn. The per-call lookup names it and reads everything else
-      // from the process, so no process-wide state is touched.
-      const codexImage = (key: string): string | undefined =>
-        key === IMAGE_AGENT_PROVIDERS_ENV
-          ? `${CLAUDE_PROVIDER_ID},${CODEX_PROVIDER_ID}`
-          : Deno.env.get(key);
+      // This host-native CLI fixture does not claim a container namespace.
+      // Container refusal: worker/deno/tests/credential_isolation_5849_test.ts.
+      const codexEnv = (key: string): string | undefined =>
+        key === IMAGE_AGENT_PROVIDERS_ENV ? "" : Deno.env.get(key);
       await spawnWithStub(layout, {
         agentProvider: CODEX_PROVIDER_ID,
         tokenEconomizer: options.tokenEconomizer,
-        env: codexImage,
+        env: codexEnv,
       }).then((dump) => {
         assert(!dump.argv.includes("--plugin-dir"), JSON.stringify(dump.argv));
         for (const key of LAUNCH_ONLY_KEYS) {

@@ -143,9 +143,11 @@ CODEX_HOME=~/logs/review-fleet-prs/codex codex login --device-auth
 
 with a `config.toml` in that directory holding
 `cli_auth_credentials_store = "file"` and `forced_login_method = "chatgpt"`
-(as above). When its `auth.json` is a login, the round runs Codex with
-`CODEX_HOME` set to it, and Codex refreshes the login there so it persists
-across rounds.
+(as above). When its `auth.json` is a login, the round runs Codex on a private
+copy of it, and the worker writes a refreshed login back there so it persists
+across rounds, even when the round's container was killed (Issue #5973). Only
+the login is copied: other settings in that `config.toml` do not reach the
+round. The copies sit in `codex-agent-state` beside the home.
 
 It must be its own login. Do not copy the worker's seed or the worker's
 agent-state `auth.json` there. ChatGPT login refresh tokens rotate, so a copy
