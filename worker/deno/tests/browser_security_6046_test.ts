@@ -241,7 +241,15 @@ Deno.test("fleet browser remediation drafts route to their owning repositories",
     ...drafts.map((draft) => draft.repo),
     "stSoftwareAU/GRQ-AutoTrader",
   ];
+  // The provenance record must link every routed draft.
+  const routing = flat(
+    section(
+      await readRepoDoc("docs/security/chromium-6046-provenance.md"),
+      "Routing the remediations",
+    ),
+  );
   for (const { repo, file } of drafts) {
+    assertStringIncludes(routing, `(routing-6046/${file})`);
     const markdown = await readRepoDoc(
       `docs/security/routing-6046/${file}`,
     );
