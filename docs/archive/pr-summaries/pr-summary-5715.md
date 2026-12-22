@@ -105,11 +105,12 @@ Issue numbers cited as provenance:
     restored to `100755` and the tree is clean. It was observed failing on the
     previous head (`tool.sh` committed as `100755`) and passes now.
 - `deno task test:unit tests/babysitter_exec_bit_5715_test.ts tests/fleet_pr_babysitter_single_push_test.ts tests/fleet_pr_babysitter_git_hardening_test.ts`:
-  31 passed, 0 failed. All 835 tests in `tests/*babysit*_test.ts` pass. `deno fmt --check`, `deno lint` and `deno check` on the
-  changed files are clean.
+  31 passed, 0 failed. All 835 tests in `tests/*babysit*_test.ts` pass.
+  `deno fmt --check`, `deno lint` and `deno check` on the changed files are
+  clean.
 - `./quality.sh` (run before the conflicted-merge fix; the worker re-runs it on
-  this head): every stage passed except `deno tests`, where 40229 tests
-  passed and 1 failed. The failure was
+  this head): every stage passed except `deno tests`, where 40229 tests passed
+  and 1 failed. The failure was
   `Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account`
   in `worker/deno/tests/credential_isolation_5849_test.ts`, with
   `PermissionDenied … lstat '/home/vibe/.vibe-coder/credentials/gh'`. That live
