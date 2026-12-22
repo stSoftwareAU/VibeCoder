@@ -109,8 +109,8 @@ Issues cited in the diff:
   run never released its claim — reason: this PR makes the next PR-feedback hard
   kill name its PR, get its worker log archived and keep its Memory guards fact.
   It does not find or stop what froze the guest: that evidence is only in
-  `~/logs/hard-kill-archive/` on GRQ-3, and the archived record for this run
-  has no worker log and no session log.
+  `~/logs/hard-kill-archive/` on GRQ-3, and the archived record for this run has
+  no worker log and no session log.
 
 ## Test Plan
 
@@ -118,26 +118,30 @@ Issues cited in the diff:
   real `createLogger`, so `attributeToSlot` runs, and the real
   `processPrFeedback`, reaching the agent turn through a stub agent:
   - `processPrFeedback tags the agent turn with the PR so a hard kill names it
-    (Issue #6090)`: after an async continuation the stub agent logs an
+    (Issue #6090)`:
+    after an async continuation the stub agent logs an
     `[agent-progress] pr_feedback:` line, the form production logs. The test
     asserts that line and the `Processing PR feedback` line start with
     `[pr stSoftwareAU/GRQ-AutoTrader#9314]`. Evidence built from the tail at
     that moment gives `hardKillTerminalRun` repo `stSoftwareAU/GRQ-AutoTrader`,
     issue `9314` and phase `pr-feedback`.
   - `a line logged after processPrFeedback returns carries no PR tag (Issue
-    #6090)`: a line logged after the pass ends in exactly `] INFO: next cycle`,
-    with no `[pr` tag. Its positive control asserts that at least one line
-    during the pass carried the tag.
+    #6090)`:
+    a line logged after the pass ends in exactly `] INFO: next cycle`, with no
+    `[pr` tag. Its positive control asserts that at least one line during the
+    pass carried the tag.
   - `a memory-guard line logged during processPrFeedback still counts in the
-    hard-kill report (Issue #6090)`: the stub agent logs a
-    `[GUEST_MEMORY_FLOOR]` warning (built by `guestMemoryFloorReason`) through
-    the real logger. The test asserts the line carries the `[pr …]` tag and
-    that `hardKillMemoryGuards` reports the guest memory floor stopping the
-    agent, not `none logged in the log tail`.
-- New case in `worker/deno/tests/hard_kill_guest_facts_test.ts`: `a guard line
+    hard-kill report (Issue #6090)`:
+    the stub agent logs a `[GUEST_MEMORY_FLOOR]` warning (built by
+    `guestMemoryFloorReason`) through the real logger. The test asserts the line
+    carries the `[pr …]` tag and that `hardKillMemoryGuards` reports the guest
+    memory floor stopping the agent, not `none logged in the log tail`.
+- New case in `worker/deno/tests/hard_kill_guest_facts_test.ts`:
+  `a guard line
   under a PR-feedback pass's [pr …] tag counts; a quoted one does not (Issue
-  #6090)`. A `[pr o/r#9] Memory guard could not kill …` line counts. A quoted
-  marker, an agent-progress line and a `[prx …]` tag do not.
+  #6090)`.
+  A `[pr o/r#9] Memory guard could not kill …` line counts. A quoted marker, an
+  agent-progress line and a `[prx …]` tag do not.
 - Red/green on the final head: with the base-branch `pr_feedback_processor.ts`
   and `hard_kill_guest_facts.ts` restored, the two test files gave 58 passed, 4
   failed (all four tests above). On the head: 62 passed, 0 failed.
@@ -146,12 +150,14 @@ Issues cited in the diff:
   plus the logger, callback-doc, hard-kill and slot-pool tests: 478 passed, 0
   failed.
 - Full `deno task test:unit` on the head: 40254 passed, 1 failed, 8 ignored
-  (15m18s). The one failure is the live probe `Issue #5849 (live, optional):
+  (15m18s). The one failure is the live probe
+  `Issue #5849 (live, optional):
   the credential files mounted in the running container belong to the coding
-  agent's account` (`PermissionDenied … lstat
-  '/home/vibe/.vibe-coder/credentials/gh'`). It only runs inside an agent
-  container, does not touch this diff, and is tracked by open issues #6082 and
-  #6099.
+  agent's account`
+  (`PermissionDenied … lstat
+  '/home/vibe/.vibe-coder/credentials/gh'`). It
+  only runs inside an agent container, does not touch this diff, and is tracked
+  by open issues #6082 and #6099.
 - `deno fmt --check`, `deno lint` and `deno check` were clean on the five
   changed source and test files.
 
