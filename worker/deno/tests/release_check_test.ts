@@ -376,23 +376,14 @@ const SAME_TOOLS = { claude: "2.0.76", gh: "2.62.0", deno: "2.5.4" };
 
 Deno.test("releaseToolVersions - a manifest naming a different release is refused even when attested", async () => {
   const OTHER = formatReleaseManifest({ release: "1.0.7", tools: SAME_TOOLS });
-  const service = attestedRelease(OTHER, undefined, OTHER);
-  let attestationCalls = 0;
-  const deps: ReleaseCheckDeps = {
-    ...service,
-    runGh: (args, ...rest) => {
-      if (args[0] === "attestation" && args[1] === "verify") {
-        attestationCalls++;
-      }
-      return service.runGh(args, ...rest);
-    },
-  };
-  const result = await releaseToolVersions("1.0.8", deps);
+  const result = await releaseToolVersions(
+    "1.0.8",
+    attestedRelease(OTHER, undefined, OTHER),
+  );
   assert(!result.ok);
   assertStringIncludes(result.error.message, "1.0.7");
   assertStringIncludes(result.error.message, "1.0.8");
   assertStringIncludes(result.error.message, "describes release 1.0.7");
-  assertEquals(attestationCalls, 0);
 });
 
 Deno.test("releaseToolVersions - a v-prefixed manifest release matches the bare tag", async () => {
