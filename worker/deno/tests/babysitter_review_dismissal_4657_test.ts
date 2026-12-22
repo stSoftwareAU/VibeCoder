@@ -85,9 +85,12 @@ function fakeGitHub(options: {
   headRefOid: string;
   body: string;
   failEdit?: boolean;
+  failComment?: boolean;
   /** The head GitHub reports from the nth `pr view` on, counting from 1. */
   moveHeadAtView?: { view: number; head: string };
 }) {
+  let baseRefOid = "b".repeat(40);
+  const comments: string[] = [];
   let body = options.body;
   let headRefOid = options.headRefOid;
   let views = 0;
@@ -101,6 +104,7 @@ function fakeGitHub(options: {
         headRefOid,
         body,
         closingIssuesReferences: [],
+        baseRefOid,
       });
     }
     // Issue #5843: a pushed CI or conflict repair reads the PR head.
@@ -116,10 +120,21 @@ function fakeGitHub(options: {
       body = await Deno.readTextFile(bodyFile);
       return "";
     }
+    if (args[0] === "pr" && args[1] === "comment") {
+      if (options.failComment) {
+        throw new Error("rebuttal comment transport failed");
+      }
+      comments.push(args[args.indexOf("--body") + 1]!);
+      return "";
+    }
     throw new Error(`unexpected gh command: ${args.join(" ")}`);
   };
   return {
     gh,
+    comments,
+    setBase: (sha: string) => {
+      baseRefOid = sha;
+    },
     body: () => body,
     setBody: (next: string) => {
       body = next;
@@ -540,3 +555,59 @@ Deno.test("a head that moved before verification rejects without calling the ver
   );
   assertEquals(verifierCalls, 0);
 });
+
+for (const changed of [false, true]) {
+  Deno.test(`babysitter settlement - ${changed ? "mixed fix/rebuttal" : "no-change rebuttal"} posts independent evidence before dismissal`, async () => {
+    const head = changed ? PUSHED_HEAD : OLD_HEAD;
+    const github = fakeGitHub({
+      headRefOid: head,
+      body: "Correct current description",
+    });
+    const record = await runFinish({
+      changed,
+      reviews: [review(1)],
+      github,
+      verifyReviews: async () => [{
+        id: 1,
+        verified: true,
+        reason: "Independent contract inspection",
+        rebuttal:
+          "Finding 1: clamping would change the signed ledger from -3 to 0.",
+        revisions: { headSha: head, baseSha: "b".repeat(40) },
+      }],
+    });
+    assertEquals(record.dismissed, [[1]]);
+    assertEquals(github.comments.length, 1);
+    assertStringIncludes(github.comments[0]!, "signed ledger from -3 to 0");
+    assertStringIncludes(github.comments[0]!, `Reviewed head ${head}`);
+    assertStringIncludes(github.comments[0]!, "<!-- vibe-agent-authored -->");
+  });
+}
+
+for (const failure of ["base moved", "head moved", "reply failed"] as const) {
+  Deno.test(`babysitter settlement - ${failure} leaves an independently disproved review outstanding`, async () => {
+    const github = fakeGitHub({
+      headRefOid: OLD_HEAD,
+      body: "Current body",
+      failComment: failure === "reply failed",
+    });
+    const record = await runFinish({
+      changed: false,
+      reviews: [review(1)],
+      github,
+      verifyReviews: async () => {
+        if (failure === "base moved") github.setBase("c".repeat(40));
+        if (failure === "head moved") github.setHead(OTHER_HEAD);
+        return [{
+          id: 1,
+          verified: true,
+          reason: "Proved",
+          rebuttal: "Finding 1 is inapplicable at the reviewed head.",
+          revisions: { headSha: OLD_HEAD, baseSha: "b".repeat(40) },
+        }];
+      },
+    });
+    assertEquals(record.dismissed, []);
+    assertEquals(github.comments, []);
+  });
+}

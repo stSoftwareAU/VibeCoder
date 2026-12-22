@@ -5,8 +5,62 @@ export interface EarlierVerdict {
    * `blocked`: what is left waits on another open issue or an action no agent
    * can take. Recorded, never a gap, so it cannot hold the PR in a loop.
    */
-  verdict: "fixed" | "partly" | "not fixed" | "blocked";
+  verdict: "fixed" | "partly" | "not fixed" | "blocked" | "disproved";
   note: string;
+  /** Required for new disproofs; older persisted fixed/blocked records remain readable. */
+  evidence?: EarlierDisproofEvidence;
+}
+
+interface SourceEvidence {
+  file: string;
+  quote: string;
+}
+
+export interface EarlierDisproofEvidence {
+  finding: string;
+  headSha: string;
+  baseSha: string;
+  /** Current contract in the trusted base tree. */
+  contract: SourceEvidence;
+  /** Relevant implementation/caller evidence in the reviewed head tree. */
+  sources: SourceEvidence[];
+}
+
+function sourceEvidence(raw: unknown): SourceEvidence {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("invalid disproof source");
+  }
+  const s = raw as Record<string, unknown>;
+  if (
+    typeof s.file !== "string" || s.file.length > 512 ||
+    s.file.includes("\\") ||
+    Array.from(s.file).some((c) =>
+      c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127
+    ) ||
+    s.file.split("/").some((part) => !part || part === "." || part === "..") ||
+    typeof s.quote !== "string" || !s.quote.trim() || s.quote.length > 8000
+  ) throw new Error("invalid disproof source");
+  return { file: s.file, quote: s.quote };
+}
+
+function disproofEvidence(raw: unknown): EarlierDisproofEvidence {
+  if (typeof raw !== "object" || raw === null) {
+    throw new Error("missing disproof evidence");
+  }
+  const e = raw as Record<string, unknown>;
+  if (
+    typeof e.finding !== "string" || !e.finding.trim() ||
+    typeof e.headSha !== "string" || !/^[a-f0-9]{40}$/.test(e.headSha) ||
+    typeof e.baseSha !== "string" || !/^[a-f0-9]{40}$/.test(e.baseSha) ||
+    !Array.isArray(e.sources) || e.sources.length === 0 || e.sources.length > 16
+  ) throw new Error("invalid disproof evidence");
+  return {
+    finding: e.finding,
+    headSha: e.headSha,
+    baseSha: e.baseSha,
+    contract: sourceEvidence(e.contract),
+    sources: e.sources.map(sourceEvidence),
+  };
 }
 
 /** Preserve complete problem/Fix pairs; unfamiliar review formats stay whole. */
@@ -33,10 +87,19 @@ export function parseEarlierVerdicts(raw: unknown): EarlierVerdict[] {
   return raw.map((v) => {
     if (
       !v || !Number.isInteger(v.index) || v.index < 1 ||
-      !["fixed", "partly", "not fixed", "blocked"].includes(v.verdict) ||
+      !["fixed", "partly", "not fixed", "blocked", "disproved"].includes(
+        v.verdict,
+      ) ||
       typeof v.note !== "string" || v.note.trim() === ""
     ) throw new Error("invalid earlierFindings verdict");
-    return { index: v.index, verdict: v.verdict, note: v.note };
+    return {
+      index: v.index,
+      verdict: v.verdict,
+      note: v.note,
+      ...(v.verdict === "disproved"
+        ? { evidence: disproofEvidence(v.evidence) }
+        : {}),
+    };
   });
 }
 
@@ -120,6 +183,78 @@ function repairFindingText(finding: string): string {
     .replace(/\s+/g, " ").trim();
 }
 
+/** Same finding identity for posted text, fleet records and carried-forward gaps. */
+function earlierFindingIdentity(
+  finding: string | EarlierFinding,
+): string {
+  const original = originalOf(finding);
+  if (typeof original === "string") return repairFindingText(original);
+  const at = original.line > 0
+    ? `${original.file}:${original.line}`
+    : original.file;
+  return repairFindingText(
+    `**\`${at}\`**: ${original.problem}${
+      original.fix ? `\n\n**Fix:** ${original.fix}` : ""
+    }`,
+  );
+}
+
+/**
+ * Validate the independent reviewer's citations against immutable git objects.
+ * This checks provenance, not the semantics of a rebuttal: the existing
+ * independent reviewer must judge those. Never accept the implementer's note
+ * as a verdict. Returned indices are local to this pass, never persisted proof.
+ */
+export async function verifiedEarlierDisproofs(
+  expected: readonly (string | EarlierFinding)[],
+  verdicts: readonly EarlierVerdict[],
+  context: {
+    headSha: string;
+    baseSha: string;
+    readSource: (sha: string, file: string) => Promise<string | null>;
+  },
+): Promise<ReadonlySet<number>> {
+  const checked = new Set<number>();
+  if (!verdicts.some((v) => v.verdict === "disproved")) return checked;
+  const counts = new Map<number, number>();
+  for (const v of verdicts) counts.set(v.index, (counts.get(v.index) ?? 0) + 1);
+  const { headSha, baseSha } = context;
+  const contains = async (sha: string, source: SourceEvidence) => {
+    const text = await context.readSource(sha, source.file);
+    return text !== null &&
+      text.replace(/\r\n/g, "\n").includes(source.quote.replace(/\r\n/g, "\n"));
+  };
+  for (const v of verdicts) {
+    if (
+      v.verdict !== "disproved" ||
+      counts.get(v.index) !== 1
+    ) continue;
+    const finding = expected[v.index - 1];
+    // Reparse injected/old records too: malformed evidence is unresolved.
+    let e: EarlierDisproofEvidence;
+    try {
+      e = disproofEvidence(v.evidence);
+    } catch {
+      continue;
+    }
+    if (
+      !finding || !v.note.trim() || e.headSha !== headSha ||
+      e.baseSha !== baseSha ||
+      earlierFindingIdentity(e.finding) !== earlierFindingIdentity(finding) ||
+      !await contains(baseSha, e.contract)
+    ) continue;
+    let valid = true;
+    for (const source of e.sources) {
+      if (!await contains(headSha, source)) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid) checked.add(v.index);
+  }
+  return checked;
+}
+
 /** Stable problem/Fix text for retry identity; review verdicts are not new work. */
 export function reviewRepairFindings(body: string): string[] {
   return extractEarlierFindings(body).map(repairFindingText).sort();
@@ -187,6 +322,7 @@ export function persistentEarlierFindings(
 export function earlierFindingGaps(
   expected: readonly (string | EarlierFinding)[],
   verdicts: readonly EarlierVerdict[],
+  independentlyDisproved: ReadonlySet<number> = new Set(),
 ): {
   file: string;
   line: number;
@@ -199,7 +335,9 @@ export function earlierFindingGaps(
     const matches = verdicts.filter((v) => v.index === index);
     if (
       matches.length === 1 &&
-      (matches[0]!.verdict === "fixed" || matches[0]!.verdict === "blocked")
+      (matches[0]!.verdict === "fixed" || matches[0]!.verdict === "blocked" ||
+        (matches[0]!.verdict === "disproved" &&
+          independentlyDisproved.has(index)))
     ) return [];
     const original = originalOf(wrapped);
     const head =

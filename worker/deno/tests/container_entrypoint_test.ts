@@ -2372,3 +2372,50 @@ Deno.test("entrypoint - with no extension configured the launch is unchanged (Is
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("entrypoint - upgrade refreshes stale npm metadata while preserving package payloads (Issue #6046)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "vibe-entrypoint-" });
+  try {
+    await stubDenoWithEnv(dir);
+    await fakeRepo(dir);
+    const seed = await fakeSeed(dir);
+    const cache = `${dir}/home/auto-issue-work/.deno-cache`;
+    const registry = "npm/registry.npmjs.org/@playwright/mcp/registry.json";
+    const current = JSON.stringify({
+      name: "@playwright/mcp",
+      versions: { "0.0.75": {}, "0.0.88": {} },
+    });
+    const previous = JSON.stringify({
+      name: "@playwright/mcp",
+      versions: { "0.0.75": {} },
+    });
+    await Deno.writeTextFile(`${seed}/${registry}`, current);
+    await Deno.mkdir(`${cache}/npm/registry.npmjs.org/@playwright/mcp/0.0.88`, {
+      recursive: true,
+    });
+    await Deno.writeTextFile(`${cache}/${registry}`, previous);
+    const packageFile =
+      `${cache}/npm/registry.npmjs.org/@playwright/mcp/0.0.88/package.json`;
+    await Deno.writeTextFile(packageFile, '{"name":"volume-copy"}');
+    // Metadata for packages absent from the image seed must survive too.
+    await Deno.mkdir(`${cache}/npm/registry.npmjs.org/custom`, {
+      recursive: true,
+    });
+    const custom = `${cache}/npm/registry.npmjs.org/custom/registry.json`;
+    await Deno.writeTextFile(custom, '{"name":"custom"}');
+    const result = await runEntrypoint({
+      dir,
+      path: `${dir}/bin:/usr/bin:/bin`,
+      env: { VIBE_BASE_DIR: `${dir}/repo`, VIBE_DENO_SEED_DIR: seed },
+    });
+    assertEquals(result.code, 0, result.stderr);
+    assertEquals(await Deno.readTextFile(`${cache}/${registry}`), current);
+    assertEquals(
+      await Deno.readTextFile(packageFile),
+      '{"name":"volume-copy"}',
+    );
+    assertEquals(await Deno.readTextFile(custom), '{"name":"custom"}');
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

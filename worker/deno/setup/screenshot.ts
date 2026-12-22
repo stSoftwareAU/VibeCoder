@@ -19,11 +19,16 @@
  *   never to the mounted host checkout.
  */
 
+import { fileURLToPath } from "node:url";
 import {
   isSharedTmpPath,
   sharedTmpStateDir,
 } from "../lib/private_cache_dir.ts";
 import { runGitArgv } from "../lib/git_timeout.ts";
+import {
+  PLAYWRIGHT_INSTALLER_VERSION,
+  PLAYWRIGHT_MCP_VERSION,
+} from "./playwright_bundle.ts";
 import {
   DEFAULT_NPM_QUARANTINE_HOURS,
   defaultNpmAgeDeps,
@@ -36,7 +41,7 @@ import {
 /**
  * Pinned version of @playwright/mcp.
  *
- * Issue #2308: do NOT use `@latest`. Bumping this string is the deliberate,
+ * Issue #6046: do NOT use `@latest`. Bumping the shared bundle pin is the deliberate,
  * reviewable knob — matching the SHA-pinning discipline already applied to
  * GitHub Actions.
  *
@@ -44,7 +49,7 @@ import {
  * in {@link verifyScreenshotNpmQuarantine}, NOT by Renovate — Renovate never
  * sees a version embedded in a `.ts` string literal.
  */
-export const PLAYWRIGHT_MCP_VERSION = "0.0.75";
+export { PLAYWRIGHT_MCP_VERSION } from "./playwright_bundle.ts";
 
 /**
  * Environment variables the Playwright MCP process must NOT be able to read.
@@ -679,6 +684,9 @@ export function generateMcpConfig(config: ScreenshotConfig): string {
     // flags for the same reason.
     "--no-config",
     "--no-lock",
+    ...(browser.baked ? ["--cached-only"] : []),
+    "--preload",
+    new URL("./playwright_fs_preload.ts", import.meta.url).href,
     "--allow-read",
     "--allow-write",
     ...(deniedPaths.length > 0
@@ -726,7 +734,22 @@ export function generateMcpConfig(config: ScreenshotConfig): string {
   // stripping the environment the browser needs to launch.
   const playwright: Record<string, unknown> = {
     command: "deno",
-    args,
+    args: [
+      // Only the verifier reads the trusted worker config for its pinned import.
+      // The MCP child still uses --no-config and neither process writes a lock.
+      ...args.slice(
+        0,
+        args.indexOf(`npm:@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`),
+      ).map((arg) =>
+        arg === "--no-config"
+          ? `--config=${
+            fileURLToPath(new URL("../deno.json", import.meta.url))
+          }`
+          : arg
+      ),
+      new URL("./playwright_mcp_launcher.ts", import.meta.url).href,
+      ...args,
+    ],
     env: {
       ...Object.fromEntries(PLAYWRIGHT_MCP_DENIED_ENV.map((n) => [n, ""])),
       ...(browser.browsersPath
@@ -821,15 +844,11 @@ function assertDisposableProfileDir(
  * does NOT cover this specifier — it is gated by the explicit registry age
  * check in {@link verifyScreenshotNpmQuarantine}, run before the install.
  *
- * Issue #4069: this must be the exact version `@playwright/mcp@`{@link
- * PLAYWRIGHT_MCP_VERSION} depends on. Playwright stores browsers as
- * `chromium-<revision>` and each release pins its own revision, so a
- * near-miss version installs a browser the MCP server will not use and then
- * downloads the right one mid-run. `container/tools.json` pins
- * `playwright-core` at this same version and the image bakes that browser;
- * `container_manifest_test.ts` fails the gate when the two drift.
+ * The stable installer supplies verified revision 1260. MCP keeps its exact
+ * alpha driver dependency, but the launcher verifies the binary and passes
+ * --executable-path explicitly; its vulnerable default revision is not used.
  */
-export const PLAYWRIGHT_INSTALLER_VERSION = "1.61.0-alpha-1778188671000";
+export { PLAYWRIGHT_INSTALLER_VERSION } from "./playwright_bundle.ts";
 
 /** The pinned third-party npm specifiers screenshot setup shells out to. */
 export function playwrightQuarantinedPackages(): QuarantinedPackage[] {

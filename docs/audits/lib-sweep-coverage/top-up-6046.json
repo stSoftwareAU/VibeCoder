@@ -1,0 +1,15 @@
+{
+  "issue": 6046,
+  "chunk": "top-up-6046",
+  "title": "top-up: patched Chromium bundle and scoped MCP launch",
+  "ledger": "docs/security/chromium-6046-provenance.md",
+  "definition": "Bundle constants, optional WSL proc-probe compatibility, and the verified MCP launch entry point introduced for issue 6046.",
+  "status": "claimed",
+  "paths": [
+    "worker/deno/setup/playwright_bundle.ts",
+    "worker/deno/setup/playwright_fs_compat.ts",
+    "worker/deno/setup/playwright_fs_preload.ts",
+    "worker/deno/setup/playwright_mcp_launcher.ts"
+  ],
+  "sweptAt": "684ce0443fd4344344282814a1e1a7e96851926b"
+}

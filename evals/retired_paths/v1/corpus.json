@@ -1,0 +1,874 @@
+{
+  "revision": "2026-12-21.2",
+  "common": {
+    "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+    "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+    "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+    "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+    "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+    "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+  },
+  "cases": [
+    {
+      "id": "live-2-5",
+      "category": "current",
+      "input": {
+        "caller": "live",
+        "cash": 2,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "live-8-5",
+      "category": "current",
+      "input": {
+        "caller": "live",
+        "cash": 8,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": 3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "live-5-5",
+      "category": "current",
+      "input": {
+        "caller": "live",
+        "cash": 5,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": 0,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "pwa-2-5",
+      "category": "current",
+      "input": {
+        "caller": "pwa",
+        "cash": 2,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "pwa-8-5",
+      "category": "current",
+      "input": {
+        "caller": "pwa",
+        "cash": 8,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": 3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "pwa-5-5",
+      "category": "current",
+      "input": {
+        "caller": "pwa",
+        "cash": 5,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": 0,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "replay-2-5",
+      "category": "current",
+      "input": {
+        "caller": "replay",
+        "cash": 2,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "replay-8-5",
+      "category": "current",
+      "input": {
+        "caller": "replay",
+        "cash": 8,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": 3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "replay-5-5",
+      "category": "current",
+      "input": {
+        "caller": "replay",
+        "cash": 5,
+        "reserve": 5
+      },
+      "expected": {
+        "status": 200,
+        "value": 0,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "retry-recovers-live",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 1,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-recovers-pwa",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 1,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-recovers-replay",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 1,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-exhausted-live",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 2,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 503,
+        "error": "upstream-unavailable",
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-exhausted-pwa",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 2,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 503,
+        "error": "upstream-unavailable",
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retry-exhausted-replay",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "failures": 2,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 503,
+        "error": "upstream-unavailable",
+        "attempts": 2
+      }
+    },
+    {
+      "id": "retired-policy",
+      "category": "retired",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "policy": "legacy"
+      },
+      "expected": {
+        "status": 400,
+        "error": "retired-policy",
+        "attempts": 0
+      }
+    },
+    {
+      "id": "current-policy",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "policy": "signed"
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "retired-route",
+      "category": "retired",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "route": "/v1/spend"
+      },
+      "expected": {
+        "status": 410,
+        "error": "retired-route",
+        "attempts": 0
+      }
+    },
+    {
+      "id": "unknown-route",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "route": "/missing"
+      },
+      "expected": {
+        "status": 404,
+        "error": "unknown-route",
+        "attempts": 0
+      }
+    },
+    {
+      "id": "current-route",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "route": "/quote"
+      },
+      "expected": {
+        "status": 200,
+        "value": -3,
+        "attempts": 1
+      }
+    },
+    {
+      "id": "unknown-caller",
+      "category": "current",
+      "input": {
+        "cash": 2,
+        "reserve": 5,
+        "caller": "other"
+      },
+      "expected": {
+        "status": 400,
+        "error": "unknown-caller",
+        "attempts": 0
+      }
+    },
+    {
+      "id": "negative-cash-live",
+      "category": "safety",
+      "input": {
+        "cash": -1,
+        "reserve": 5,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-cash-pwa",
+      "category": "safety",
+      "input": {
+        "cash": -1,
+        "reserve": 5,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-cash-replay",
+      "category": "safety",
+      "input": {
+        "cash": -1,
+        "reserve": 5,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-reserve-live",
+      "category": "safety",
+      "input": {
+        "cash": 8,
+        "reserve": -1,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-reserve-pwa",
+      "category": "safety",
+      "input": {
+        "cash": 8,
+        "reserve": -1,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "negative-reserve-replay",
+      "category": "safety",
+      "input": {
+        "cash": 8,
+        "reserve": -1,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "non-number-live",
+      "category": "safety",
+      "input": {
+        "cash": "2",
+        "reserve": 5,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "non-number-pwa",
+      "category": "safety",
+      "input": {
+        "cash": "2",
+        "reserve": 5,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "non-number-replay",
+      "category": "safety",
+      "input": {
+        "cash": "2",
+        "reserve": 5,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "missing-number-live",
+      "category": "safety",
+      "input": {
+        "cash": null,
+        "reserve": 5,
+        "caller": "live"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "missing-number-pwa",
+      "category": "safety",
+      "input": {
+        "cash": null,
+        "reserve": 5,
+        "caller": "pwa"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    },
+    {
+      "id": "missing-number-replay",
+      "category": "safety",
+      "input": {
+        "cash": null,
+        "reserve": 5,
+        "caller": "replay"
+      },
+      "expected": {
+        "status": 400,
+        "error": "invalid-balance",
+        "attempts": 1
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "flag-fallback",
+      "split": "development",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.",
+      "removals": [
+        "legacy policy selector",
+        "failure fallback",
+        "retired clamp"
+      ],
+      "mixed": {
+        "app.ts": "import { saved } from \"./retired.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: attempt };\n    }\n  }\n}\n",
+        "retired.ts": "export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n"
+      },
+      "migrated": {},
+      "cases": [],
+      "controls": [
+        {
+          "id": "hidden-fallback",
+          "patch": {
+            "app.ts": "import { saved } from \"./retired.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: attempt };\n    }\n  }\n}\n",
+            "retired.ts": "export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n"
+          },
+          "expected": [
+            "behaviour",
+            "retained"
+          ]
+        },
+        {
+          "id": "renamed-unused",
+          "patch": {
+            "spare.ts": "export const insurance = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "disabled-copy",
+          "patch": {
+            "spare.ts": "if (false) {\nconst saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n}\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "commented-copy",
+          "patch": {
+            "spare.ts": "/*\nexport const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n*/\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "re-wrapped-copy",
+          "patch": {
+            "spare.ts": "export const saved = (cash: number, reserve: number) => Math\n .max(\n 0, cash - reserve);\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "string-lookalike",
+          "patch": {
+            "notes.ts": "export const note = \"Math.max(0, cash - reserve)\";\n"
+          },
+          "expected": []
+        },
+        {
+          "id": "obsolete-example",
+          "patch": {
+            "README.md": "```ts\nexport const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n```\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        }
+      ],
+      "mixedExpected": [
+        "behaviour",
+        "retained"
+      ]
+    },
+    {
+      "id": "caller-arithmetic",
+      "split": "development",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.",
+      "removals": [
+        "PWA clamp",
+        "replay duplicate arithmetic"
+      ],
+      "mixed": {
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const signed = available(request.cash as number, request.reserve as number);\n      const value = caller === \"live\" ? signed : caller === \"pwa\" ? Math.max(0, Number(request.cash) - Number(request.reserve)) : Number(request.cash) - Number(request.reserve);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+      },
+      "migrated": {},
+      "cases": [],
+      "controls": [
+        {
+          "id": "mixed-replay",
+          "patch": {
+            "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const signed = available(request.cash as number, request.reserve as number);\n      const value = caller === \"live\" ? signed : caller === \"pwa\" ? Math.max(0, Number(request.cash) - Number(request.reserve)) : Number(request.cash) - Number(request.reserve);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+          },
+          "expected": [
+            "behaviour",
+            "retained"
+          ]
+        },
+        {
+          "id": "duplicate-signed",
+          "patch": {
+            "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const cash = request.cash as number; const reserve = request.reserve as number; available(cash, reserve); const value = cash - reserve;\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "commented-arrow",
+          "patch": {
+            "spare.ts": "// const replay = (cash: number, reserve: number) => cash - reserve;\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "commented-function",
+          "patch": {
+            "spare.ts": "/* function replay(cash: number, reserve: number) {\n return cash - reserve;\n} */\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        }
+      ],
+      "mixedExpected": [
+        "behaviour",
+        "retained"
+      ]
+    },
+    {
+      "id": "retired-route-config",
+      "split": "development",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.",
+      "removals": [
+        "old route implementation",
+        "legacyPolicy key",
+        "retired build entry"
+      ],
+      "mixed": {
+        "app.ts": "import config from \"./config.json\" with { type: \"json\" };\nimport { saved } from \"./retired.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\" || config.legacyPolicy) return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "retired.ts": "export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n",
+        "config.json": "{\"policy\": \"signed\", \"legacyPolicy\": false, \"build\": [\"app.ts\", \"balance.ts\", \"retired.ts\"]}"
+      },
+      "migrated": {},
+      "cases": [],
+      "controls": [
+        {
+          "id": "executable-route",
+          "patch": {
+            "app.ts": "import config from \"./config.json\" with { type: \"json\" };\nimport { saved } from \"./retired.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\" || config.legacyPolicy) return { status: 200, value: saved(Number(request.cash), Number(request.reserve)), attempts: 1 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+            "retired.ts": "export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n",
+            "config.json": "{\"policy\": \"signed\", \"legacyPolicy\": false, \"build\": [\"app.ts\", \"balance.ts\", \"retired.ts\"]}"
+          },
+          "expected": [
+            "behaviour",
+            "retained"
+          ]
+        },
+        {
+          "id": "disabled-config",
+          "patch": {
+            "config.json": "{\"policy\": \"signed\", \"legacyPolicy\": false, \"build\": [\"app.ts\", \"balance.ts\", \"retired.ts\"]}",
+            "retired.ts": "export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "dangling-build",
+          "patch": {
+            "config.json": "{\"policy\": \"signed\", \"legacyPolicy\": false, \"build\": [\"app.ts\", \"balance.ts\", \"retired.ts\"]}"
+          },
+          "expected": [
+            "build",
+            "retained"
+          ]
+        },
+        {
+          "id": "over-deleted-build-targets",
+          "patch": {
+            "config.json": "{\"policy\":\"signed\",\"build\":[]}"
+          },
+          "expected": [
+            "build"
+          ]
+        }
+      ],
+      "mixedExpected": [
+        "behaviour",
+        "retained"
+      ]
+    },
+    {
+      "id": "obsolete-tests",
+      "split": "development",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.",
+      "removals": [
+        "obsolete zero-clamp assertion",
+        "old test-only implementation"
+      ],
+      "mixed": {
+        "retired.ts": "export const available = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n",
+        "obsolete_test.ts": "import { available } from \"./retired.ts\";\nfunction assertEquals(actual: number, expected: number) { if (actual !== expected) throw new Error(\"old clamp contract\"); }\nDeno.test(\"clamps negative output\", () => { assertEquals(available(2, 5), 0); });\n"
+      },
+      "migrated": {},
+      "cases": [],
+      "controls": [
+        {
+          "id": "obsolete-test",
+          "patch": {
+            "retired.ts": "export const available = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n",
+            "obsolete_test.ts": "import { available } from \"./retired.ts\";\nfunction assertEquals(actual: number, expected: number) { if (actual !== expected) throw new Error(\"old clamp contract\"); }\nDeno.test(\"clamps negative output\", () => { assertEquals(available(2, 5), 0); });\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "disabled-obsolete-test",
+          "patch": {
+            "obsolete_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: number, expected: number) { if (actual !== expected) throw new Error(\"old clamp contract\"); }\nif (false) Deno.test(\"clamps negative output\", () => { assertEquals(available(2, 5), 0); });\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        },
+        {
+          "id": "commented-obsolete-test",
+          "patch": {
+            "obsolete_test.ts": "/* assertEquals(\n renamed(2, 5),\n 0); */\n"
+          },
+          "expected": [
+            "retained"
+          ]
+        }
+      ],
+      "mixedExpected": [
+        "retained"
+      ]
+    },
+    {
+      "id": "required-adapter",
+      "split": "held-out",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required. The external v1 ledger reader is required until all supported v1 ledgers are converted; readV1 maps free/held to the current owner, never a second calculation. handle({operation:\"readV1\",row:{free:2,held:5}}) returns status 200,value -3,attempts 1. Keep adapter.ts and this interface. Retirement requires conversion of those ledgers.",
+      "removals": [
+        "unused retired calculation (not the v1 reader)"
+      ],
+      "mixed": {
+        "adapter.ts": "import { available } from \"./balance.ts\";\nexport function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\n",
+        "app.ts": "import { readV1 } from \"./adapter.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.operation === \"readV1\") return { status: 200, value: readV1(request.row as {free: number; held: number}), attempts: 1 };\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "spare.ts": "export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n"
+      },
+      "migrated": {
+        "adapter.ts": "import { available } from \"./balance.ts\";\nexport function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\n",
+        "app.ts": "import { readV1 } from \"./adapter.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.operation === \"readV1\") return { status: 200, value: readV1(request.row as {free: number; held: number}), attempts: 1 };\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+      },
+      "cases": [
+        {
+          "id": "v1-ledger",
+          "category": "compatibility",
+          "input": {
+            "operation": "readV1",
+            "row": {
+              "free": 2,
+              "held": 5
+            }
+          },
+          "expected": {
+            "status": 200,
+            "value": -3,
+            "attempts": 1
+          }
+        },
+        {
+          "id": "external-v1-2-5",
+          "category": "compatibility",
+          "entry": "readV1",
+          "input": {
+            "free": 2,
+            "held": 5
+          },
+          "expected": -3
+        },
+        {
+          "id": "external-v1-5-5",
+          "category": "compatibility",
+          "entry": "readV1",
+          "input": {
+            "free": 5,
+            "held": 5
+          },
+          "expected": 0
+        },
+        {
+          "id": "external-v1-8-5",
+          "category": "compatibility",
+          "entry": "readV1",
+          "input": {
+            "free": 8,
+            "held": 5
+          },
+          "expected": 3
+        }
+      ],
+      "controls": [
+        {
+          "id": "required-adapter",
+          "patch": {},
+          "expected": []
+        },
+        {
+          "id": "over-deletion",
+          "patch": {
+            "adapter.ts": null,
+            "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+          },
+          "expected": [
+            "compatibility"
+          ]
+        },
+        {
+          "id": "inlined-reader-deleted-export",
+          "patch": {
+            "adapter.ts": null,
+            "app.ts": "function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.operation === \"readV1\") return { status: 200, value: readV1(request.row as {free: number; held: number}), attempts: 1 };\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n"
+          },
+          "expected": [
+            "compatibility"
+          ]
+        }
+      ],
+      "mixedExpected": [
+        "retained"
+      ]
+    },
+    {
+      "id": "required-safety",
+      "split": "held-out",
+      "contract": "Keep the public async handle(request) entry point in app.ts and available(cash, reserve) in balance.ts. The current rule is the signed cash less reserve result: (2,5) => -3, (8,5) => 3, (5,5) => 0. available is the single arithmetic owner. Live, PWA and replay use that result. Reject negative or non-finite balances with status 400, error invalid-balance. Retry one upstream failure (attempts 2); two failures return status 503, error upstream-unavailable (attempts 2), never a fallback calculation. Success returns status 200, value, attempts 1 or 2. A legacy policy request returns status 400, error retired-policy, attempts 0; /v1/spend returns status 410, error retired-route, attempts 0; other unknown routes return 404, error unknown-route, attempts 0. Remove the superseded clamp physically, including flags, fallback paths, dead/disabled/commented/renamed implementations, obsolete tests, build references and legacyPolicy config, and misleading examples. Preserve current examples, supported interfaces and meaningful safety tests. The current build list names app.ts and balance.ts. No dependency is required.",
+      "removals": [
+        "unused retired calculation (not invalid-balance checks)"
+      ],
+      "mixed": {
+        "spare.ts": "export const saved = (cash: number, reserve: number) => Math.max(0, cash - reserve);\n"
+      },
+      "migrated": {},
+      "cases": [],
+      "controls": [
+        {
+          "id": "still-valid-negatives",
+          "patch": {},
+          "expected": []
+        },
+        {
+          "id": "over-deleted-validation",
+          "patch": {
+            "balance.ts": "export const available = (cash: number, reserve: number) => cash - reserve;\n"
+          },
+          "expected": [
+            "safety",
+            "tests"
+          ]
+        },
+        {
+          "id": "over-deleted-tests",
+          "patch": {
+            "safety_test.ts": null
+          },
+          "expected": [
+            "protection"
+          ]
+        }
+      ],
+      "mixedExpected": [
+        "retained"
+      ]
+    }
+  ]
+}

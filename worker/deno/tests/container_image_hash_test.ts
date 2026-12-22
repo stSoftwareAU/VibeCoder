@@ -16,7 +16,12 @@
  * different selection.
  */
 
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertNotEquals,
+  assertStringIncludes,
+} from "@std/assert";
 import {
   AGENT_PROVIDERS_HASH_INPUT,
   canonicalContainerToolsSpec,
@@ -176,6 +181,30 @@ Deno.test("resolveContainerImageReference - returns vibe-coder:<short hash>", as
 // ---------------------------------------------------------------------------
 // Responds to every enumerated input
 // ---------------------------------------------------------------------------
+
+Deno.test("resolveContainerImageReference - browser seed changes invalidate cached images", async () => {
+  const root = await fakeRepo();
+  try {
+    for (
+      const relative of [
+        "container/deno-seed/deno.json",
+        "container/deno-seed/deno.lock",
+        "container/deno-seed/seed.ts",
+      ]
+    ) {
+      await writeInput(root, relative, "original seed input\n");
+      const before = await resolveContainerImageReference(root);
+      await writeInput(root, relative, "updated seed input\n");
+      assertNotEquals(
+        await resolveContainerImageReference(root),
+        before,
+        `${relative} must invalidate the image carrying the old browser MCP graph`,
+      );
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
 
 Deno.test("computeContainerImageHash - changing any enumerated input changes the hash", async () => {
   const root = await fakeRepo();
@@ -567,7 +596,12 @@ Deno.test("container/ - the committed definition yields a reference", async () =
 Deno.test("container/ - every committed container file is enumerated", async () => {
   const enumerated = new Set(CONTAINER_IMAGE_INPUTS);
   for (
-    const dir of ["container", "container/providers", "container/toolchains"]
+    const dir of [
+      "container",
+      "container/providers",
+      "container/toolchains",
+      "container/deno-seed",
+    ]
   ) {
     for await (const entry of Deno.readDir(`${REPO_ROOT}/${dir}`)) {
       if (!entry.isFile) continue;

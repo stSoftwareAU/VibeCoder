@@ -1,6 +1,8 @@
 // Issue #4392 — the module `deno cache` resolves to pre-warm the image cache.
 // It only names the dependencies; nothing here runs.
 import "@playwright/mcp";
+import "playwright";
+import "playwright-core";
 import "commonmark";
 import "json5";
 import "@std/assert";

@@ -1846,8 +1846,15 @@ async function _processFeedbackWithHeartbeat(
   const formatRound = () =>
     formatBeforeGate(deps, processorDeps.workDir, undefined);
   let verifierFailure: Error | undefined;
+  let verificationPasses = 0;
+  let settlementVerified = false;
+  let evidenceReply: string | undefined;
+  let evidenceRevisions: { headSha: string; baseSha: string } | undefined;
+  let settlementOnly = false;
+  let settlementReply: string | undefined;
   const verifyBeforePush = commentType === "pr_review"
     ? async () => {
+      verificationPasses++;
       const checked =
         await (processorDeps.feedbackVerifierFn ?? verifyFeedbackFix)({
           repo,
@@ -1861,6 +1868,8 @@ async function _processFeedbackWithHeartbeat(
           runId: getRunId(),
           timeoutSeconds: claudeTimeout,
           logger,
+          settlementOnly,
+          agentReply: settlementReply,
         }, {
           runGh: (args) => deps.github.runGhCommand(args),
           runGitCommand: deps.git.runGitCommand,
@@ -1873,6 +1882,9 @@ async function _processFeedbackWithHeartbeat(
         };
       }
       verifierFailure = checked.ok ? undefined : checked.error;
+      settlementVerified = checked.ok && checked.settlementVerified === true;
+      evidenceReply = checked.ok ? checked.evidenceReply : undefined;
+      evidenceRevisions = checked.ok ? checked.revisions : undefined;
       return checked;
     }
     : undefined;
@@ -1937,11 +1949,23 @@ async function _processFeedbackWithHeartbeat(
     }, { maxRetries: maxRateLimitRetries });
     if (turnLimit.failure) return await failTurnLimit(turnLimit.failure);
     if (recovery.ok && !recovery.value.timedOut) {
+      const beforeRecoveryVerification = verificationPasses;
       finaliseResult = await finalise();
       if (turnLimit.failure) return await failTurnLimit(turnLimit.failure);
+      // A recovery may answer with evidence and no commit, so finalisation
+      // has no push callback. Rejudge that existing failed round once.
+      if (
+        verifierFailure && verificationPasses === beforeRecoveryVerification
+      ) {
+        await verifyBeforePush!();
+        if (turnLimit.failure) return await failTurnLimit(turnLimit.failure);
+      }
     }
   }
-  const holdUnverifiedReview = async (failure: Error) => {
+  const holdUnverifiedReview = async (
+    failure: Error,
+    changesPushed = false,
+  ) => {
     // An agent may already have pushed the corrected summary. Refresh that
     // visible head even when another finding still blocks this review (#3982).
     // Never publish a description of commits that remain local or unmeasured.
@@ -1954,7 +1978,7 @@ async function _processFeedbackWithHeartbeat(
     // until they have a review approval and CI is green.
     return {
       ok: true as const,
-      value: { processed: false, changesPushed: false, summary: message },
+      value: { processed: false, changesPushed, summary: message },
     };
   };
   if (verifierFailure) return await holdUnverifiedReview(verifierFailure);
@@ -2308,10 +2332,86 @@ async function _processFeedbackWithHeartbeat(
   // Read .pr_response_message if Claude created one (Issue #1458).
   // Used as the PR comment body when push succeeds, replacing the hardcoded
   // default with Claude's own summary of what it fixed.
-  const customMessage = await readPrResponseMessage(
+  let customMessage = await readPrResponseMessage(
     processorDeps.workDir,
     logger,
   );
+
+  // Finalisation has no callback for no-change or already-pushed repairs.
+  // Adjudicate those here, after ordinary branch, gate and publication guards.
+  if (
+    commentType === "pr_review" &&
+    ((hasChanges && pushSucceeded) ||
+      (!hasChanges && customMessage !== undefined)) &&
+    verificationPasses === 0
+  ) {
+    settlementOnly = true;
+    settlementReply = customMessage;
+    const checked = await verifyBeforePush!();
+    if (turnLimit.failure) return await failTurnLimit(turnLimit.failure);
+    if (!checked.ok) {
+      return await holdUnverifiedReview(
+        checked.error,
+        hasChanges && pushSucceeded && fixBranch === undefined,
+      );
+    }
+  }
+  if (
+    commentType === "pr_review" && !hasChanges && customMessage !== undefined &&
+    !settlementVerified
+  ) {
+    return await holdUnverifiedReview(
+      new Error("The rebuttal lacks conclusive independent verification"),
+    );
+  }
+  if (
+    commentType === "pr_review" && verificationPasses > 0 && !settlementVerified
+  ) {
+    const message = `${
+      hasChanges && pushSucceeded ? "The fix was pushed; " : ""
+    }independent verification was unavailable, so the review remains outstanding for retry or independent review.`;
+    await chargeReviewFailure(message);
+    return {
+      ok: true,
+      value: {
+        processed: false,
+        changesPushed: hasChanges && pushSucceeded,
+        summary: message,
+      },
+    };
+  }
+  if (evidenceRevisions !== undefined) {
+    try {
+      const live = JSON.parse(
+        await deps.github.runGhCommand([
+          "pr",
+          "view",
+          String(prNumber),
+          "--repo",
+          repo,
+          "--json",
+          "headRefOid,baseRefOid",
+        ]),
+      );
+      if (
+        live.headRefOid !== evidenceRevisions.headSha ||
+        live.baseRefOid !== evidenceRevisions.baseSha
+      ) {
+        return await holdUnverifiedReview(
+          new Error("Rebuttal evidence is stale: the PR head or base changed"),
+          hasChanges && pushSucceeded && fixBranch === undefined,
+        );
+      }
+    } catch (error) {
+      return await holdUnverifiedReview(
+        error instanceof Error ? error : new Error(String(error)),
+        hasChanges && pushSucceeded && fixBranch === undefined,
+      );
+    }
+    customMessage = `${
+      customMessage ?? "Review feedback addressed."
+    }\n\n${evidenceReply}`;
+  }
 
   // Detect escape-hatch invocation (Issue #1826). When Claude raises a
   // follow-up issue and posts a hand-off message instead of looping on a
@@ -2494,11 +2594,10 @@ async function _processFeedbackWithHeartbeat(
     // review once the reply announcing it actually landed on the PR.
     if (commentType === "pr_review") {
       if (posted) {
-        await retireReview("addressed");
+        await retireReview(evidenceRevisions ? "rebuttal" : "addressed");
       } else {
         await chargeReviewFailure(
-          "The fix was pushed, but the PR comment reporting it could not " +
-            "be posted.",
+          "The fix was pushed, but the PR comment reporting it could not be posted.",
         );
       }
     }

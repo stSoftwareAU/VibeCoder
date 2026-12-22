@@ -92,15 +92,21 @@ export interface PrePushHook {
 
 /** Write the hook and spec to a temp dir and build the activating env. */
 export async function installPrePushHook(opts: {
+  /** Root of the checkout owning the saved checks. */
+  cwd: string;
+  /** Claim repository, used by the existing manifest authorisation for dependency checkouts. */
+  repository?: string;
+  /** Validated worker pre-flight configuration, commands only, keyed by repository. */
+  preFlightByRepo?: Record<string, readonly string[]>;
   baseEnv: Record<string, string>;
   preFlightCommands: readonly string[];
   timeoutSeconds?: number;
   /**
-   * The repo's CI cargo checks, precomputed by the worker before the agent
+   * The owning checkout's CI cargo checks, precomputed before the agent
    * runs (Issue #4630 review). Written into the hook spec so the hook can run
    * them without importing the workflow scanner (`ci_cargo_checks.ts`)
-   * itself. Omit to keep the hook
-   * scanning no CI cargo check.
+   * itself. Omit for no CI cargo scan on that checkout; dependency checkouts
+   * resolve their own scanner after authorisation.
    */
   ciCargo?: CiCargoScan;
   /**
@@ -138,6 +144,11 @@ export async function installPrePushHook(opts: {
     await Deno.writeTextFile(
       specPath,
       JSON.stringify({
+        cwd: await Deno.realPath(opts.cwd),
+        ...(opts.repository === undefined
+          ? {}
+          : { repository: opts.repository }),
+        preFlightByRepo: opts.preFlightByRepo ?? {},
         preFlightCommands: [...opts.preFlightCommands],
         ...(opts.timeoutSeconds === undefined
           ? {}

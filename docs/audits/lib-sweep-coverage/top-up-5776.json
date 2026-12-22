@@ -1,0 +1,14 @@
+{
+  "issue": 5776,
+  "chunk": "top-up-5776",
+  "title": "Bounded retired-path evaluation",
+  "ledger": "evals/retired_paths/README.md",
+  "definition": "Explicit sanitised replacement evaluation and CLI",
+  "status": "swept",
+  "sweptAt": "684ce0443fd4344344282814a1e1a7e96851926b",
+  "paths": [
+    "worker/deno/lib/retired_paths_fixture.ts",
+    "worker/deno/lib/retired_paths_eval.ts",
+    "worker/deno/lib/retired_paths_eval_cli.ts"
+  ]
+}
