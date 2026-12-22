@@ -36,7 +36,7 @@ read. Part of #6090.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@bfd5be2f34c9 — since
+- Intent revalidation: clear — reviewed main@110048435c69 — since
   2026-12-22T09:11:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classified **actionable**.
 - The wedged run (`vibe-mxyfrw49-fd1553`, container `vibe-coder-21496`) was
@@ -102,10 +102,12 @@ Issues cited in the diff:
   `hard_kill_guest_facts_test.ts` and `handler_watchdog_scope_test.ts`: 76
   passed, 0 failed. `deno fmt`, `deno lint` and `deno check` were clean on the
   changed files.
-- `./quality.sh` on the head failed on one stage, `deno tests`: 40244 passed,
-  1 failed. The failure is
-  `worker/deno/tests/credential_isolation_5849_test.ts` (live, optional), with
-  `PermissionDenied ... lstat '/home/vibe/.vibe-coder/credentials/gh'`. It
-  fails on its own inside agent runs whatever the branch, and it is already
-  tracked as open issue #6082. Every other stage passed or was skipped as
-  usual (config integration, checkov).
+- `./quality.sh` on the head failed on one stage, `deno tests`: the parallel
+  pass had 40244 passed and 1 failed. The failure is
+  `worker/deno/tests/credential_isolation_5849_test.ts:763` (live, optional),
+  with `PermissionDenied ... lstat '/home/vibe/.vibe-coder/credentials/gh'`.
+  It fails inside agent runs whatever the branch, and open issue #6082 already
+  tracks it. That failure stopped the serial pass, so I ran it separately:
+  `deno task test:unit --serial-only` had 1020 passed and 0 failed. Every other
+  stage passed, except config integration and checkov, which were skipped as
+  they usually are.
