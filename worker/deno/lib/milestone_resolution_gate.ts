@@ -372,9 +372,11 @@ function stepFailureCause(timedOut: boolean | undefined): MergeGateCause {
  *   task that times out is still a failure. A tree with no Deno or Cargo
  *   project is verified by its `quality.sh` alone (Issue #5731). A `quality.sh`
  *   that fails on the tree is accepted only when the default branch tip fails
- *   it with the same exit code, every `❌` line and failure diagnostic of the
- *   tree is the tip's, and the tree passed at least one `✅` step and every
- *   `✅` step the tip passes (Issue #5957). Those `✅` steps verified the tree;
+ *   it with the same exit code, every `❌` line, failure diagnostic and
+ *   failing-step output line of the tree is the tip's, compared exactly (tree
+ *   paths masked and `⏱` timing lines dropped; no duration or secret masked),
+ *   and the tree passed at least one `✅` step and every `✅` step the tip
+ *   passes (Issue #5957). Those `✅` steps verified the tree;
  *   the failing step and the rest are left to CI, named in `suiteLeftToCi` and
  *   the detail, which never says quality.sh passed. A failure the tip does not
  *   share is refused. `skipped` when

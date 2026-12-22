@@ -6,7 +6,8 @@
  * every resolution forever. The gate now runs the script on the tip, in a
  * detached worktree, and accepts the resolution only when the tip fails the
  * same way. These tests build a real merge commit, so the worktree is real;
- * the task runner is a fake that answers by directory.
+ * the task runner is a fake that answers by what it is asked to run and what
+ * is checked out there.
  *
  * Uses Australian English throughout (behaviour, colour, organisation).
  */
@@ -22,6 +23,7 @@ import {
 import { runRepositoryCommand } from "../lib/untrusted_gate_spawn.ts";
 import type { runWithTimeout } from "../lib/subprocess_timeout.ts";
 import { makeAgentReachableTempDir } from "./support/gate_child_env.ts";
+import { REDACTION_PLACEHOLDER } from "../lib/secret_redaction.ts";
 
 type FakeRun = {
   code: number;
@@ -30,14 +32,6 @@ type FakeRun = {
   accountUnavailable?: string;
   unrunnable?: true;
 };
-
-/** What the fake runner saw when it ran the default branch tip. */
-interface TipRun {
-  dir: string;
-  sideTxt: string;
-  kind: string;
-  args: string[];
-}
 
 /** Runs git in a repository as the test identity. */
 async function git(dir: string, ...args: string[]): Promise<string> {
@@ -91,27 +85,60 @@ async function fixture(merged: boolean): Promise<string> {
   return dir;
 }
 
+/** The file's text, or `undefined` when the directory has no such file. */
+async function readSide(dir: string): Promise<string | undefined> {
+  try {
+    return await Deno.readTextFile(`${dir}/side.txt`);
+  } catch (err) {
+    if (err instanceof Deno.errors.NotFound) return undefined;
+    throw err;
+  }
+}
+
+/** Whether a path exists. */
+async function exists(path: string): Promise<boolean> {
+  try {
+    await Deno.stat(path);
+    return true;
+  } catch (err) {
+    if (err instanceof Deno.errors.NotFound) return false;
+    throw err;
+  }
+}
+
 /**
- * Answers by directory: the resolved tree gets `merged`; any other directory
- * is the default branch tip, which gets `tip(dir)` and is recorded.
+ * An emulator of quality.sh whose answer depends on the command and on what is
+ * checked out (Issue #5957). Only `quality.sh` run as a script is quality.sh;
+ * anything else fails as an unknown command. The resolved tree gets `merged`.
+ * The default branch tip is the `HEAD^2` side: a directory whose side.txt reads
+ * `default` and which holds no mine.txt. Only that gets `tip(dir)`. Any other
+ * checkout passes, so the gate refuses it, and an acceptance test fails if the
+ * wrong commit or command was used. `seenTipDirs` records the tip directories,
+ * for the worktree-cleanup assertions only.
  */
 function fakeRunner(
   repoDir: string,
   merged: FakeRun,
   tip: (dir: string) => FakeRun,
-  calls: ResolutionTask[],
-  tipRuns: TipRun[],
+  seenTipDirs: string[] = [],
 ) {
   return async (task: ResolutionTask): Promise<FakeRun> => {
-    calls.push(task);
+    if (
+      task.kind !== "script" ||
+      task.args.length !== 1 ||
+      task.args[0] !== "quality.sh"
+    ) {
+      return {
+        code: 127,
+        output: `fake: unexpected command ${task.kind} ${task.args.join(" ")}`,
+      };
+    }
     if (task.dir === repoDir) return merged;
-    tipRuns.push({
-      dir: task.dir,
-      sideTxt: await Deno.readTextFile(`${task.dir}/side.txt`),
-      kind: task.kind,
-      args: task.args,
-    });
-    return tip(task.dir);
+    seenTipDirs.push(task.dir);
+    const side = await readSide(task.dir);
+    const mine = await exists(`${task.dir}/mine.txt`);
+    if (side === "default" && !mine) return tip(task.dir);
+    return { code: 0, output: "✅ wrong commit checked out" };
   };
 }
 
@@ -141,7 +168,7 @@ async function verifyShared(
   tip: (dir: string) => string,
 ) {
   const repoDir = await fixture(true);
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -149,15 +176,14 @@ async function verifyShared(
         repoDir,
         { code: 1, output: merged(repoDir) },
         (dir) => ({ code: 1, output: tip(dir) }),
-        [],
-        tipRuns,
+        seenTipDirs,
       ),
     );
     const tipSha = (await git(repoDir, "rev-parse", "main")).slice(0, 12);
-    if (tipRuns[0] !== undefined) {
-      await assertTipWorktreeRemoved(repoDir, tipRuns[0].dir);
+    if (seenTipDirs[0] !== undefined) {
+      await assertTipWorktreeRemoved(repoDir, seenTipDirs[0]);
     }
-    return { outcome, tipSha, tipRuns };
+    return { outcome, tipSha, seenTipDirs };
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -170,7 +196,7 @@ Deno.test("verifyResolvedTree - a quality.sh failure the default branch tip also
       cypressDiagnostic(dir),
       "❌ Cypress install failed",
     );
-  const { outcome, tipSha, tipRuns } = await verifyShared(both, both);
+  const { outcome, tipSha } = await verifyShared(both, both);
   assertEquals(outcome.status, "passed");
   const left = outcome.suiteLeftToCi ?? "";
   assertStringIncludes(left, "❌ Cypress install failed");
@@ -180,10 +206,6 @@ Deno.test("verifyResolvedTree - a quality.sh failure the default branch tip also
   assertStringIncludes(outcome.detail, "✅ ESLint passed");
   assertStringIncludes(outcome.detail, "did not complete here");
   assertEquals(/quality\.sh in \S+ passed/.test(outcome.detail), false);
-  assertEquals(tipRuns.length, 1);
-  assertEquals(tipRuns[0]?.sideTxt, "default");
-  assertEquals(tipRuns[0]?.kind, "script");
-  assertEquals(tipRuns[0]?.args, ["quality.sh"]);
 });
 
 Deno.test("verifyResolvedTree - the same ❌ label with a failure line the tip lacks is refused, and accepted without it (Issue #5957)", async () => {
@@ -279,8 +301,7 @@ Deno.test("verifyResolvedTree - a ✅ step differing only in digits is still acc
 
 Deno.test("verifyResolvedTree - a quality.sh failure the default branch tip passes is refused (Issue #5957)", async () => {
   const repoDir = await fixture(true);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -288,8 +309,7 @@ Deno.test("verifyResolvedTree - a quality.sh failure the default branch tip pass
         repoDir,
         { code: 1, output: "❌ ESLint failed" },
         () => ({ code: 0, output: "" }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
     );
     assertEquals(outcome.status, "failed");
@@ -297,7 +317,7 @@ Deno.test("verifyResolvedTree - a quality.sh failure the default branch tip pass
     assertStringIncludes(outcome.detail, "the default branch tip passes");
     assertEquals(outcome.cause, "tree-check-failed");
     assertStringIncludes(outcome.output, "❌ ESLint failed");
-    await assertTipWorktreeRemoved(repoDir, tipRuns[0]!.dir);
+    await assertTipWorktreeRemoved(repoDir, seenTipDirs[0]!);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -305,8 +325,7 @@ Deno.test("verifyResolvedTree - a quality.sh failure the default branch tip pass
 
 Deno.test("verifyResolvedTree - a failing step the default branch tip lacks is refused (Issue #5957)", async () => {
   const repoDir = await fixture(true);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -321,14 +340,13 @@ Deno.test("verifyResolvedTree - a failing step the default branch tip lacks is r
           code: 1,
           output: `❌ Cypress failed: no binary in ${dir}/.cypress-cache`,
         }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
     );
     assertEquals(outcome.status, "failed");
     assertStringIncludes(outcome.detail, "❌ ESLint failed: 3 errors");
     assertEquals(outcome.cause, "tree-check-failed");
-    await assertTipWorktreeRemoved(repoDir, tipRuns[0]!.dir);
+    await assertTipWorktreeRemoved(repoDir, seenTipDirs[0]!);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -336,8 +354,7 @@ Deno.test("verifyResolvedTree - a failing step the default branch tip lacks is r
 
 Deno.test("verifyResolvedTree - a failure with no failing-step line is refused (Issue #5957)", async () => {
   const repoDir = await fixture(true);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -345,13 +362,12 @@ Deno.test("verifyResolvedTree - a failure with no failing-step line is refused (
         repoDir,
         { code: 1, output: "FAIL src/app.test.tsx" },
         () => ({ code: 1, output: "FAIL src/app.test.tsx" }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
     );
     assertEquals(outcome.status, "failed");
     assertStringIncludes(outcome.detail, "no ❌ failing-step line to compare");
-    await assertTipWorktreeRemoved(repoDir, tipRuns[0]!.dir);
+    await assertTipWorktreeRemoved(repoDir, seenTipDirs[0]!);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -359,8 +375,7 @@ Deno.test("verifyResolvedTree - a failure with no failing-step line is refused (
 
 Deno.test("verifyResolvedTree - exit codes that differ are refused (Issue #5957)", async () => {
   const repoDir = await fixture(true);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -368,8 +383,7 @@ Deno.test("verifyResolvedTree - exit codes that differ are refused (Issue #5957)
         repoDir,
         { code: 1, output: "❌ Cypress failed" },
         () => ({ code: 2, output: "❌ Cypress failed" }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
     );
     assertEquals(outcome.status, "failed");
@@ -377,7 +391,7 @@ Deno.test("verifyResolvedTree - exit codes that differ are refused (Issue #5957)
       outcome.detail,
       "the default branch tip exits 2 where the resolved tree exits 1",
     );
-    await assertTipWorktreeRemoved(repoDir, tipRuns[0]!.dir);
+    await assertTipWorktreeRemoved(repoDir, seenTipDirs[0]!);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -385,8 +399,7 @@ Deno.test("verifyResolvedTree - exit codes that differ are refused (Issue #5957)
 
 Deno.test("verifyResolvedTree - HEAD that is not a merge commit is refused without a tip run (Issue #5957)", async () => {
   const repoDir = await fixture(false);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -394,8 +407,7 @@ Deno.test("verifyResolvedTree - HEAD that is not a merge commit is refused witho
         repoDir,
         { code: 1, output: "❌ Cypress failed" },
         () => ({ code: 0, output: "" }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
     );
     assertEquals(outcome.status, "failed");
@@ -403,8 +415,6 @@ Deno.test("verifyResolvedTree - HEAD that is not a merge commit is refused witho
       outcome.detail,
       "HEAD is not a merge commit, so the default branch tip could not be found",
     );
-    assertEquals(calls.length, 1);
-    assertEquals(tipRuns.length, 0);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -412,8 +422,7 @@ Deno.test("verifyResolvedTree - HEAD that is not a merge commit is refused witho
 
 Deno.test("verifyResolvedTree - a timed-out quality.sh on the tree keeps its timeout cause (Issue #5957)", async () => {
   const repoDir = await fixture(true);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -421,14 +430,12 @@ Deno.test("verifyResolvedTree - a timed-out quality.sh on the tree keeps its tim
         repoDir,
         { code: 124, output: "x", timedOut: true },
         () => ({ code: 0, output: "" }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
     );
     assertEquals(outcome.status, "failed");
     assertEquals(outcome.cause, "check-timed-out");
-    assertEquals(calls.length, 1);
-    assertEquals(tipRuns.length, 0);
+    assertEquals(outcome.detail.includes("default branch tip"), false);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -436,8 +443,7 @@ Deno.test("verifyResolvedTree - a timed-out quality.sh on the tree keeps its tim
 
 Deno.test("verifyResolvedTree - a quality.sh that times out on the default branch tip is refused (Issue #5957)", async () => {
   const repoDir = await fixture(true);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   try {
     const outcome = await verifyResolvedTree(
       repoDir,
@@ -445,8 +451,7 @@ Deno.test("verifyResolvedTree - a quality.sh that times out on the default branc
         repoDir,
         { code: 1, output: "❌ Cypress failed" },
         () => ({ code: 124, output: "", timedOut: true }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
     );
     assertEquals(outcome.status, "failed");
@@ -455,7 +460,7 @@ Deno.test("verifyResolvedTree - a quality.sh that times out on the default branc
       "quality.sh timed out on the default branch tip",
     );
     assertEquals(outcome.cause, "tree-check-failed");
-    await assertTipWorktreeRemoved(repoDir, tipRuns[0]!.dir);
+    await assertTipWorktreeRemoved(repoDir, seenTipDirs[0]!);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -463,8 +468,7 @@ Deno.test("verifyResolvedTree - a quality.sh that times out on the default branc
 
 Deno.test("verifyResolvedTree - a budget spent before the tip run is refused (Issue #5957)", async () => {
   const repoDir = await fixture(true);
-  const calls: ResolutionTask[] = [];
-  const tipRuns: TipRun[] = [];
+  const seenTipDirs: string[] = [];
   // The deadline and the quality.sh step read 0; the clock is past the budget
   // from the read taken after the resolved tree's run.
   let reads = 0;
@@ -479,8 +483,7 @@ Deno.test("verifyResolvedTree - a budget spent before the tip run is refused (Is
         repoDir,
         { code: 1, output: "❌ Cypress failed" },
         () => ({ code: 1, output: "❌ Cypress failed" }),
-        calls,
-        tipRuns,
+        seenTipDirs,
       ),
       undefined,
       now,
@@ -491,8 +494,6 @@ Deno.test("verifyResolvedTree - a budget spent before the tip run is refused (Is
       "no budget left to run quality.sh on the default branch tip",
     );
     assertEquals(outcome.cause, "tree-check-failed");
-    assertEquals(calls.length, 1);
-    assertEquals(tipRuns.length, 0);
   } finally {
     await Deno.remove(repoDir, { recursive: true });
   }
@@ -773,4 +774,74 @@ Deno.test("decideSharedQualityFailure - numeric step identifiers are not interch
     ).accepted,
     false,
   );
+});
+
+Deno.test("verifyResolvedTree - a changed quoted duration in a shared failing step is refused, and the same value accepted (Issue #5957)", async () => {
+  const run = (received: string) => (_dir: string) =>
+    lines(
+      "✅ Build passed",
+      "FAIL duration.test.js",
+      'Expected: "1s"',
+      `Received: "${received}"`,
+      "❌ Tests failed",
+    );
+  const refused = await verifyShared(run("3s"), run("2s"));
+  assertEquals(refused.outcome.status, "failed");
+  assertEquals(refused.outcome.cause, "tree-check-failed");
+  assertStringIncludes(refused.outcome.detail, 'Received: "3s"');
+  const control = await verifyShared(run("2s"), run("2s"));
+  assertEquals(control.outcome.status, "passed");
+});
+
+Deno.test("verifyResolvedTree - only ⏱ timing lines are dropped from the failing-step comparison (Issue #5957)", async () => {
+  const withLine = (line: string) => (dir: string) =>
+    lines(
+      "✅ ESLint passed",
+      cypressDiagnostic(dir),
+      line,
+      "❌ Cypress install failed",
+    );
+  const timing = await verifyShared(
+    withLine("⏱ Cypress took 31s"),
+    withLine("⏱ Cypress took 12s"),
+  );
+  assertEquals(timing.outcome.status, "passed");
+  const retry = await verifyShared(
+    withLine("Retrying download (31s)"),
+    withLine("Retrying download (12s)"),
+  );
+  assertEquals(retry.outcome.status, "failed");
+  assertStringIncludes(retry.outcome.detail, "Retrying download (31s)");
+});
+
+Deno.test("decideSharedQualityFailure - a secret that differs is refused without printing it (Issue #5957)", async () => {
+  const run = (token: string) =>
+    lines(
+      "✅ ESLint passed",
+      "Error: request rejected",
+      `Received: "ghp_${token}"`,
+      "❌ Tests failed",
+    );
+  const tipToken = "A".repeat(36);
+  const mergedToken = "B".repeat(36);
+  const mergedDir = await makeAgentReachableTempDir("issue-5957-merged-");
+  const tipDir = await makeAgentReachableTempDir("issue-5957-tip-");
+  try {
+    const refused = decideSharedQualityFailure(
+      { code: 1, output: run(mergedToken), dir: mergedDir },
+      { code: 1, output: run(tipToken), dir: tipDir },
+    );
+    assertEquals(refused.accepted, false);
+    if (refused.accepted) return;
+    assertEquals(refused.reason.includes(mergedToken), false);
+    assertStringIncludes(refused.reason, REDACTION_PLACEHOLDER);
+    const control = decideSharedQualityFailure(
+      { code: 1, output: run(tipToken), dir: mergedDir },
+      { code: 1, output: run(tipToken), dir: tipDir },
+    );
+    assertEquals(control.accepted, true);
+  } finally {
+    await Deno.remove(mergedDir, { recursive: true });
+    await Deno.remove(tipDir, { recursive: true });
+  }
 });

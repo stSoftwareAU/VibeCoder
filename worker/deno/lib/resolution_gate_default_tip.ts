@@ -13,12 +13,19 @@
  * The acceptance is fail closed. It needs a non-zero tip exit equal to the
  * resolved tree's; every `❌` failing-step line of the tree on the tip; every
  * failure diagnostic (an unmarked line with a failure word, at least one) of
- * the tree on the tip; every normalised line of a failing step on the tip;
- * and at least one `✅` step passed on the tree, with
- * every step the tip passes also passed on the tree (test-count digits masked). Matching
- * `❌` labels alone is no proof, and a step that never ran verified nothing,
- * so the accepted tree is verified only by its `✅` steps and the rest is
- * left to CI.
+ * the tree on the tip; every line of a failing step on the tip; and at least
+ * one `✅` step passed on the tree, with every step the tip passes also passed
+ * on the tree (test-count digits masked). Matching `❌` labels alone is no
+ * proof, and a step that never ran verified nothing, so the accepted tree is
+ * verified only by its `✅` steps and the rest is left to CI.
+ *
+ * The `❌` failing-step lines, the failure diagnostics and the failing-step
+ * output are compared exactly: only tree paths are masked, ANSI sequences are
+ * stripped, whitespace is collapsed and `⏱` timing lines are dropped. No
+ * duration is masked and no secret is redacted, so a changed value is a
+ * different line. Secrets are redacted only in what is printed. A `✅` step's
+ * identity masks durations and test counts, because that decides whether it is
+ * the same step, not whether a failure is the same.
  *
  * The resolution is already committed as a merge commit when the gate runs,
  * so `HEAD^2` is the default branch side. The tip is checked out in a detached
@@ -37,7 +44,11 @@
 
 import { dirname } from "node:path";
 import { runGitCommand } from "./git_timeout.ts";
-import { normaliseGateOutputLines } from "./baseline_gate.ts";
+import {
+  exactGateOutputLines,
+  normaliseGateOutputLines,
+} from "./baseline_gate.ts";
+import { redactSecrets } from "./secret_redaction.ts";
 import type {
   ResolutionTask,
   ResolutionTaskRunner,
@@ -225,16 +236,18 @@ const FAILURE_WORD =
 /** Marks a passed-step line in a gate's output. */
 const PASSED_STEP_MARK = "✅";
 
-/** One gate run's output, normalised and sorted into the three kinds of line. */
+/** One gate run's output, sorted into the kinds of line that are compared. */
 interface ClassifiedRun {
-  /** Lines carrying the failing-step mark, in order, without repeats. */
+  /** Failing-step lines (exact), in order, without repeats. */
   failing: string[];
-  /** Lines carrying the passed-step mark, in order, without repeats. */
+  /** Passed-step identities (durations and test counts masked), in order, without repeats. */
   passed: string[];
-  /** Unmarked lines naming a failure, in order, without repeats. */
+  /** Unmarked lines naming a failure (exact), in order, without repeats. */
   diagnostics: string[];
-  /** Unmarked output associated with failing steps, even without failure words. */
+  /** Unmarked output associated with failing steps (exact), even without failure words. */
   failureOutput: string[];
+  /** Each comparison key's redacted form, the only form printed. */
+  display: ReadonlyMap<string, string>;
 }
 
 /**
@@ -242,10 +255,12 @@ interface ClassifiedRun {
  *
  * Every occurrence of the tree's directory, and of its real path when that
  * differs, becomes `<tree>`. The output then goes through
- * {@link normaliseGateOutputLines}, which masks secrets, ANSI sequences and
- * durations. Lines with `❌` are failing steps, lines with `✅` are passed
- * steps, and the remaining lines that match {@link FAILURE_WORD} are failure
- * diagnostics.
+ * {@link exactGateOutputLines}, which masks no duration and redacts no secret,
+ * so the comparison keys are exact. Lines with `❌` are failing steps, and
+ * they are compared exactly. Lines with `✅` are passed steps, keyed by their
+ * step identity, which masks durations and test counts. The remaining lines
+ * that match {@link FAILURE_WORD} are failure diagnostics. Each key's redacted
+ * form is kept for display only.
  *
  * @param output - The gate's combined output
  * @param treeDir - The directory the task ran in
@@ -269,34 +284,50 @@ function classifyRun(output: string, treeDir: string): ClassifiedRun {
   const passed = new Set<string>();
   const diagnostics = new Set<string>();
   const failureOutput = new Set<string>();
+  const display = new Map<string, string>();
+  // Adds a comparison key, and remembers its redacted form for display.
+  const keep = (set: Set<string>, key: string, line: string) => {
+    set.add(key);
+    if (!display.has(key)) display.set(key, redactSecrets(line));
+  };
   let pending: string[] = [];
   let lastStepFailed = false;
-  for (const line of normaliseGateOutputLines(masked)) {
+  for (const line of exactGateOutputLines(masked)) {
     if (line.includes(FAILING_STEP_MARK)) {
-      failing.add(line);
-      for (const output of pending) failureOutput.add(output);
+      keep(failing, line, line);
+      for (const output of pending) keep(failureOutput, output, output);
       pending = [];
       lastStepFailed = true;
     } else if (line.includes(PASSED_STEP_MARK)) {
-      passed.add(line);
+      const identity = stepIdentity(normaliseGateOutputLines(line).join(" "));
+      keep(passed, identity, line);
       // Output from a successful step may genuinely differ on the new tree.
       pending = [];
       lastStepFailed = false;
     } else {
       pending.push(line);
-      if (FAILURE_WORD.test(line)) diagnostics.add(line);
+      if (FAILURE_WORD.test(line)) keep(diagnostics, line, line);
     }
   }
   // A failing stage can print its diagnostic details after the stage marker.
   if (lastStepFailed) {
-    for (const output of pending) failureOutput.add(output);
+    for (const output of pending) keep(failureOutput, output, output);
   }
   return {
     failing: [...failing],
     passed: [...passed],
     diagnostics: [...diagnostics],
     failureOutput: [...failureOutput],
+    display,
   };
+}
+
+/**
+ * The redacted form of a comparison key, the only form a reason or a returned
+ * line may print. Never the raw exact line.
+ */
+function shown(run: ClassifiedRun, key: string): string {
+  return run.display.get(key) ?? redactSecrets(key);
 }
 
 /** Mask reported test counts, not digits that identify the step itself. */
@@ -315,18 +346,26 @@ function stepIdentity(line: string): string {
  * - The resolved tree has at least one failure diagnostic (an unmarked line
  *   with a failure word), and the tip has every one of them. A dropped test
  *   that prints its own `FAIL` line behind a shared `❌` label is refused here.
- * - Every normalised line of the failing step's output must appear in the
+ * - Every line of the failing step's output must appear, exactly, in the
  *   tip's failing-step output too. Diagnostic details such as expected and
  *   received values need not contain a failure word. Successful-step logs
  *   are not compared.
  * - The resolved tree has at least one `✅` passed-step line, and has every
- *   passed step the tip has (compared with digits masked, so a changed test
- *   count is the same step). A step that was not reached verified nothing.
+ *   passed step the tip has (compared by step identity, with durations and
+ *   test counts masked, so a changed test count is the same step). A step
+ *   that was not reached verified nothing.
+ *
+ * The `❌` failing-step lines, the failure diagnostics and the failing-step
+ * output are compared exactly: only tree paths are masked, ANSI sequences are
+ * stripped, whitespace is collapsed and `⏱` timing lines are dropped. No
+ * duration is masked and no secret is redacted, so a changed value is a
+ * different line. Secrets are redacted only in what is printed.
  *
  * @param merged - The resolved tree's run: its exit code, output and directory
  * @param tip - The default branch tip's run, in the same shape
  * @returns `accepted` with the resolved tree's failing-step and passed-step
- *   lines, or the reason the failure is refused
+ *   lines in redacted display form, or the redacted reason the failure is
+ *   refused
  */
 export function decideSharedQualityFailure(
   merged: { code: number; output: string; dir: string },
@@ -358,8 +397,9 @@ export function decideSharedQualityFailure(
     if (!tipFailing.has(line)) {
       return {
         accepted: false,
-        reason:
-          `the resolved tree fails at '${line}', which the default branch tip does not`,
+        reason: `the resolved tree fails at '${
+          shown(m, line)
+        }', which the default branch tip does not`,
       };
     }
   }
@@ -375,8 +415,9 @@ export function decideSharedQualityFailure(
     if (!tipDiagnostics.has(line)) {
       return {
         accepted: false,
-        reason:
-          `the resolved tree reports '${line}', which the default branch tip does not`,
+        reason: `the resolved tree reports '${
+          shown(m, line)
+        }', which the default branch tip does not`,
       };
     }
   }
@@ -385,8 +426,9 @@ export function decideSharedQualityFailure(
     if (!tipFailureOutput.has(line)) {
       return {
         accepted: false,
-        reason:
-          `the resolved tree's failing-step output includes '${line}', which the default branch tip does not`,
+        reason: `the resolved tree's failing-step output includes '${
+          shown(m, line)
+        }', which the default branch tip does not`,
       };
     }
   }
@@ -397,15 +439,21 @@ export function decideSharedQualityFailure(
         "no ✅ step passed on the resolved tree before the shared failure, so nothing verified the resolution",
     };
   }
-  const mergedIdentities = new Set(m.passed.map(stepIdentity));
-  for (const line of t.passed) {
-    if (!mergedIdentities.has(stepIdentity(line))) {
+  // The passed keys are already step identities (durations and test counts masked).
+  const mergedIdentities = new Set(m.passed);
+  for (const identity of t.passed) {
+    if (!mergedIdentities.has(identity)) {
       return {
         accepted: false,
-        reason:
-          `the default branch tip passes '${line}', which the resolved tree did not reach or pass`,
+        reason: `the default branch tip passes '${
+          shown(t, identity)
+        }', which the resolved tree did not reach or pass`,
       };
     }
   }
-  return { accepted: true, failing: m.failing, passed: m.passed };
+  return {
+    accepted: true,
+    failing: m.failing.map((line) => shown(m, line)),
+    passed: m.passed.map((identity) => shown(m, identity)),
+  };
 }

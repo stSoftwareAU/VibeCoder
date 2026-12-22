@@ -5282,18 +5282,25 @@ disabled, runs `quality.sh` there within the budget that is left, and removes
 the worktree afterwards. The gate credential source names a repository by the
 clone's directory, which the worktree beside it is not, so the tip run is
 handed the clone as its `credentialDir` and gets the same declared
-`quality_credentials` as the merged run. With the tree paths masked, the
-resolution is accepted only when all of these hold: both runs exit with the
-same non-zero code; every `❌` failing-step line of the merged run appears on
-the tip; the merged run prints at least one failure diagnostic (a line with a
-failure word such as `error`, `failed` or `not installed`, other than the `❌`
-and `✅` lines) and every one of them appears on the tip, so a matching step
-label alone, or an extra failing test inside the same step, is refused; and the
-merged run reports at least one `✅` step passed and passes every `✅` step the
-tip passes (digits masked), so it got at least as far as the tip. The `✅` steps
-are what verified the resolution. The failing step and every step after it did
-not complete on either tree, so the outcome carries them in `suiteLeftToCi`,
-left to the milestone PR's CI, and its detail never says `quality.sh` passed.
+`quality_credentials` as the merged run. The failing-step comparisons are
+exact: the tree paths are masked, ANSI sequences are stripped, whitespace is
+collapsed and `⏱` timing lines are dropped, but no duration or secret is
+masked (secrets are redacted only in the printed reason). The resolution is
+accepted only when all of these hold: both runs exit with the same non-zero
+code; every `❌` failing-step line of the merged run appears on the tip; the
+merged run prints at least one failure diagnostic (a line with a failure word
+such as `error`, `failed` or `not installed`, other than the `❌` and `✅`
+lines) and every one of them appears on the tip, so a matching step label
+alone, or an extra failing test inside the same step, is refused; every line of
+the failing step's own output (the lines since the last `✅` step, around and
+after its `❌` line) appears on the tip too, so a changed `Expected`/`Received`
+value inside the same step (`Received: "3s"` against the tip's `Received: "2s"`)
+is refused; and the merged run reports at least one `✅` step passed and passes
+every `✅` step the tip passes (durations and test counts masked), so it got at
+least as far as the tip. The `✅` steps are what verified the resolution. The
+failing step and every step after it did not complete on either tree, so the
+outcome carries them in `suiteLeftToCi`, left to the milestone PR's CI, and its
+detail never says `quality.sh` passed.
 Otherwise the resolution is refused with the merged run's output: when the
 default tip passes, the exit codes differ, any of those rules fails, the merge
 commit has no second parent, the worktree cannot be made, no budget is left, or
