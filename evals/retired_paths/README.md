@@ -185,13 +185,14 @@ No model invocation,
 served-model measurement, token/cost measurement, live repair rate or guidance
 winner exists. Subscription authentication was not attempted because execution
 preflight failed. Other hosts and production telemetry were not available to
-that run. A second explicit invocation on the single host `vibe-coder-45830`
-on 22 December 2026, with the same implementation hashes, again exited 2 at
-preflight with the same message and all 36 cells unknown. Its artefact matched
-`comparison-20261221.json` apart from timings, so it was not kept. In that
-agent run, `claude auth status --json` also reported `loggedIn: false`, so
-installing a container runtime on that host would not by itself have let that
-agent run complete the comparison.
+that run. On 22 December 2026, further explicit invocations with the same
+implementation hashes ran on `vibe-coder-45830` (a run and a retry) and on
+`vibe-coder-21465`. Each exited 2 at preflight with the same message and all 36
+cells unknown. The artefacts compared from the first `vibe-coder-45830` run and
+the `vibe-coder-21465` run matched `comparison-20261221.json` apart from
+timings, and none was kept. In both agent runs, `claude auth status --json`
+also reported `loggedIn: false`, so installing a container runtime on those
+hosts would not by itself have let those agent runs complete the comparison.
 
 Owner step: on a machine with Docker or Podman running, the worker image
 installed and a Claude subscription login (`claude auth status --json` reports
