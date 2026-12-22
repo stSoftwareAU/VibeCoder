@@ -7,9 +7,10 @@
  * therefore runs its claim inside a slot context (AsyncLocalStorage — the
  * same mechanism the per-slot write-repo allowlist uses, Issue #4175), and
  * the logger prefixes every line written under that context with
- * `[sN owner/repo#issue]`. Nothing outside a slot (the serial loop, the
- * priority ladder, housekeeping) is prefixed, so at limit 1 the log reads
- * exactly as it does today.
+ * `[sN owner/repo#issue]`. A PR-feedback pass also runs under a context,
+ * tagged `[pr owner/repo#N]` with its PR (Issue #6090), so a hard kill during
+ * it names the PR. Everything else outside a slot (the serial loop, the
+ * priority ladder, housekeeping) stays unprefixed.
  *
  * The status line is the same idea for the live slot table: rendered from
  * every active hold, so one slot finishing never blanks a sibling's status.
@@ -22,7 +23,7 @@ import type { RunDeadlineReporter, RunDeadlineState } from "./run_deadline.ts";
 
 /** One slot's claim, for attribution. */
 export interface SlotContext {
-  /** Stable short id for the life of the claim, e.g. `s2`. */
+  /** Stable short id for the life of the claim, e.g. `s2`; `pr` for a PR-feedback pass. */
   slotId: string;
   repo: string;
   issueNumber: number;

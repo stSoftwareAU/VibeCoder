@@ -357,15 +357,20 @@ export function hardKillLastLivenessTick(evidence: HardKillEvidence): string {
  */
 const GUARD_LINE_RE =
   /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})Z\] (?:WARNING|ERROR): /;
-/** The optional slot tag the logger puts before the message. */
-const SLOT_TAG_RE = /^\[[a-z]\d{1,3}(?: [^\]\n]{1,200})?\] /;
+/**
+ * The optional slot tag the logger puts before the message: an issue slot's
+ * `[sN owner/repo#N]`, or a PR-feedback pass's `[pr owner/repo#N]` (Issue
+ * #6090).
+ */
+const SLOT_TAG_RE = /^\[(?:[a-z]\d{1,3}|pr)(?: [^\]\n]{1,200})?\] /;
 
 /**
  * Whether the in-run memory guards (the per-run guard, Issue #5529, and the
  * worker-wide guard, Issue #5634) logged an action, read from the worker log
  * tail (Issue #5638). The worker-wide guard's no-victim line counts as "could
  * not act": it saw low memory and killed nothing. A marker counts only where the logger writes the
- * message: straight after the level, or after one slot tag. A marker quoted
+ * message: straight after the level, or after one slot tag (an issue slot's
+ * `[sN …]` or a PR-feedback pass's `[pr …]`). A marker quoted
  * mid-message or inside an agent-progress line does not count.
  *
  * @param evidence - The evidence record
