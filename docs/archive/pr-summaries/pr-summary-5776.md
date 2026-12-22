@@ -1,11 +1,11 @@
 ## Summary
 
-Ran the opt-in retired-path live comparison on host `vibe-coder-3380`. It
-exited 2 at containment preflight, the same result as on every earlier host,
-and the host had no Claude subscription login. `evals/retired_paths/README.md`
-now lists this host in the 22 December attempt table and in the sentence about
-which artefacts were compared. Everything else the issue asks for was delivered
-on `main` by #6050, #6059, #6078, #6083 and #6084. The live comparison is still
+Ran the opt-in retired-path live comparison on host `vibe-coder-3380`. It exited
+2 at containment preflight, the same result as on every earlier host, and the
+host had no Claude subscription login. `evals/retired_paths/README.md` now lists
+this host in the 22 December attempt table and in the sentence about which
+artefacts were compared. Everything else the issue asks for was delivered on
+`main` by #6050, #6059, #6078, #6083 and #6084. The live comparison is still
 unmeasured and needs the owner step already documented in the README.
 
 Part of #5776.
@@ -94,13 +94,13 @@ Documentation-only change; no UI files changed.
   `evals/retired_paths/self-test-20261221.json` (#6059) — reviewer: met
 - **missing** — Run explicitly invoked, bounded baseline vs existing
   instruction/checklist improvement on identical cases with held-out controls
-  and subscription-first usage. — reviewer: partial — reason: external: an
-  owner must run the opt-in command in `evals/retired_paths/README.md` (Owner
-  step) on a machine with Docker or Podman, the worker image and a Claude
-  subscription login, then record the results there. The reviewer said
-  `partial` because the runner, matrix and honest inconclusive record exist;
-  this entry stays `missing` because the criterion is the run itself and no
-  cell has been measured. Agent runs on `vibe-coder-81635`, `vibe-coder-45830`,
+  and subscription-first usage. — reviewer: partial — reason: external: an owner
+  must run the opt-in command in `evals/retired_paths/README.md` (Owner step) on
+  a machine with Docker or Podman, the worker image and a Claude subscription
+  login, then record the results there. The reviewer said `partial` because the
+  runner, matrix and honest inconclusive record exist; this entry stays
+  `missing` because the criterion is the run itself and no cell has been
+  measured. Agent runs on `vibe-coder-81635`, `vibe-coder-45830`,
   `vibe-coder-21465`, `vibe-coder-92938` and `vibe-coder-3380` had no container
   runtime, and the last four also had no subscription login.
 - **met** — Keep actual delivery tests focused on the changed rule and affected
@@ -119,8 +119,8 @@ Documentation-only change; no UI files changed.
   `worker/deno/lib/retired_paths_eval_cli.ts`), the table and paragraph agree on
   hosts and run counts, "those hosts" and the Owner step paragraph after the
   insertion still read correctly, blocked runs are recorded as unknown and not
-  as passes, no issue numbers or test references are added, no secrets or
-  hidden files, and Australian English.
+  as passes, no issue numbers or test references are added, no secrets or hidden
+  files, and Australian English.
 
 ## Test Plan
 
@@ -131,8 +131,8 @@ Documentation-only change; no UI files changed.
   `worker/deno`): 13 passed.
 - `npx --no-install markdownlint-cli2 evals/retired_paths/README.md`: 0 issues.
 - `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
-- `./quality.sh` on this head: every stage passed except Deno tests, where
-  40225 passed and 1 failed. The failure is the live, optional probe
+- `./quality.sh` on this head: every stage passed except Deno tests, where 40225
+  passed and 1 failed. The failure is the live, optional probe
   `worker/deno/tests/credential_isolation_5849_test.ts:763`, which raised
   `PermissionDenied ... lstat '/home/vibe/.vibe-coder/credentials/gh'` inside
   the agent sandbox. It does not depend on this Markdown-only diff and is
