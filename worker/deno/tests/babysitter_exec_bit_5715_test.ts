@@ -161,6 +161,49 @@ Deno.test("after a base merge, a mode the base itself dropped is kept", async ()
   }
 });
 
+Deno.test("after a clean base merge, a script the base added executable keeps its bit when the repair rewrites it", async () => {
+  const { dir, git } = await emptyRepo();
+  try {
+    await put(dir, "shared.txt", "shared\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "initial");
+    await git("checkout", "-q", "-b", "feature");
+    await put(dir, "feature.txt", "feature\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "feature");
+
+    // The base adds an executable script the PR branch does not have.
+    await git("checkout", "-q", "main");
+    await put(dir, "scripts/added.sh", "#!/bin/sh\necho base\n", 0o755);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "base adds a script");
+    await git("update-ref", "refs/remotes/origin/main", "HEAD");
+    await git("checkout", "-q", "feature");
+
+    const sync = await mergeBaseForRepair(dir, "main");
+    assert(sync.kind === "merged");
+    // Against HEAD this path is an add (no earlier mode to restore); against
+    // the merged tree it is a 100755 to 100644 edit.
+    await replaceAtDefaultMode(
+      dir,
+      "scripts/added.sh",
+      "#!/bin/sh\necho base, fixed\n",
+    );
+    await validateAndCommit(dir, 7, bot, {
+      checkBaseline: sync.tree,
+      mergedBase: "main",
+    });
+
+    assertEquals(await headMode(git, "scripts/added.sh"), "100755");
+    assertEquals(
+      await git("show", "HEAD:scripts/added.sh"),
+      "#!/bin/sh\necho base, fixed",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
 Deno.test("after a conflicted base merge, a mode the base itself dropped is kept", async () => {
   const { dir, git } = await emptyRepo();
   try {

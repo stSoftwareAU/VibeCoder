@@ -95,8 +95,15 @@ Issue numbers cited as provenance:
   - `a mode change with no content change is committed as the repair made it`,
     `an added script is not guessed executable` and
     `after a base merge, a mode the base itself dropped is kept` pin the limits
-    of the guard. They are green on base by design. The merge case would fail if
-    the comparison used `HEAD` instead of the merged tree.
+    of the guard. They are green on base by design. The merge case holds through
+    either the merged-tree baseline or the `MERGE_HEAD` exclusion, so it does
+    not distinguish the two baselines.
+  - `after a clean base merge, a script the base added executable keeps its bit when the repair rewrites it`
+    pins the merged-tree baseline: the base adds a `100755` script, the merge is
+    clean, and the repair rewrites it at the default mode. It asserts HEAD
+    records `100755`. It was observed failing when `checkBaseline` was changed
+    to `"HEAD"` (the path is then an add, so nothing is restored) and passes
+    with `sync.tree`.
   - `after a conflicted base merge, a mode the base itself dropped is kept`
     passes the arguments the production caller passes after a conflicted merge
     (`checkBaseline: "HEAD"`). It conflicts in `shared.txt` while the base also
@@ -105,7 +112,7 @@ Issue numbers cited as provenance:
     restored to `100755` and the tree is clean. It was observed failing on the
     previous head (`tool.sh` committed as `100755`) and passes now.
 - `deno task test:unit tests/babysitter_exec_bit_5715_test.ts tests/fleet_pr_babysitter_single_push_test.ts tests/fleet_pr_babysitter_git_hardening_test.ts`:
-  31 passed, 0 failed. All 835 tests in `tests/*babysit*_test.ts` pass.
+  32 passed, 0 failed. All 843 tests in `tests/*babysit*_test.ts` pass.
   `deno fmt --check`, `deno lint` and `deno check` on the changed files are
   clean.
 - `./quality.sh` (run before the conflicted-merge fix; the worker re-runs it on
