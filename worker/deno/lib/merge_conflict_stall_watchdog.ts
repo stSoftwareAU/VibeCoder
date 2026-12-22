@@ -29,6 +29,13 @@
  * `{ kind: "merge-conflict" }` reason — never `stalled`, which is exempt from
  * the budget guard and belongs to a different caller.
  *
+ * A PR whose live read is `CHANGES_REQUESTED` and that the review hold
+ * (`merge_conflict_review_hold.ts`) answers `held` is left to its review
+ * repair, exactly as the drain leaves it (Issue #5720): a merge-only takeover
+ * push over an unanswered change request is what Issue #5697 prevents. The
+ * hold is honoured for at most {@link CONFLICT_REVIEW_HOLD_MAX_HOURS} of
+ * stall; past that the stall is repaired as usual.
+ *
  * A PR parked on an unmoved base tip (Issue #2312) is not escalated — but
  * only while the budget remains. A parked PR whose budget is spent still
  * trips: parking defers a decision the fleet can still act on, not one it has
@@ -91,6 +98,7 @@ import {
   runConflictTakeover,
 } from "./conflict_takeover.ts";
 import type { TimelineCache } from "./timeline_cache.ts";
+import type { ConflictReviewHold } from "./merge_conflict_drain.ts";
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -104,6 +112,15 @@ const CONFLICTING_STATE = "CONFLICTING";
 
 /** The 2-hour owner-check window, in milliseconds. */
 const OWNER_CHECK_WINDOW_MS = CONFLICT_OWNER_CHECK_HOURS * 3600_000;
+
+/**
+ * How long the watchdog honours a review hold before it repairs anyway
+ * (Issue #5720), so a held PR is never left conflicting indefinitely.
+ */
+export const CONFLICT_REVIEW_HOLD_MAX_HOURS = 24;
+
+/** {@link CONFLICT_REVIEW_HOLD_MAX_HOURS} in milliseconds. */
+const CONFLICT_REVIEW_HOLD_MAX_MS = CONFLICT_REVIEW_HOLD_MAX_HOURS * 3600_000;
 
 // ---------------------------------------------------------------------------
 // Types
@@ -877,6 +894,15 @@ export interface ConflictStallScanOptions extends ConflictStallRepairDeps {
   needsHumanLabel?: string;
   /** This cycle's per-PR decisions, so the comment can name them (#1109). */
   decisions?: readonly ConflictPrDecision[];
+  /**
+   * Whether a conflicting PR carrying an unanswered change request is held for
+   * its review repair (Issue #5720). Consulted only when the listing reports
+   * `CHANGES_REQUESTED` and the stall is younger than
+   * {@link CONFLICT_REVIEW_HOLD_MAX_HOURS}. Required, not optional, for the
+   * same reason as the drain's `reviewHold`: a guard that can be switched off
+   * by omission is off in production.
+   */
+  reviewHold: (repo: string, prNumber: number) => Promise<ConflictReviewHold>;
   /** Allowlist check for a repo. */
   isRepoAllowed?: (repo: string) => boolean;
   /** Shared timeline cache, when the caller keeps one. */
@@ -978,16 +1004,23 @@ interface LabelledPr {
   baseRefOid?: string;
   /** The PR's live head sha, for the clock-start computation. */
   headRefOid?: string;
+  /** GitHub's review decision, upper-cased (Issue #5720). */
+  reviewDecision?: string;
 }
 
 /**
  * Fields the label listing asks for — the live state rides along with it,
  * and so do the base tip a park marker is compared against (Issue #2312) and
- * the head sha the clock-start computation reads a commit date for.
+ * the head sha the clock-start computation reads a commit date for, and the
+ * review decision the review hold is gated on (Issue #5720).
  */
-const STALL_PR_FIELDS = "number,labels,mergeable,baseRefOid,headRefOid";
+const STALL_PR_FIELDS =
+  "number,labels,mergeable,baseRefOid,headRefOid,reviewDecision";
 
-/** Parse `gh pr list --json number,labels,mergeable,baseRefOid,headRefOid` output. */
+/**
+ * Parse `gh pr list --json number,labels,mergeable,baseRefOid,headRefOid,reviewDecision`
+ * output.
+ */
 function parseLabelledPrs(raw: string): LabelledPr[] {
   const trimmed = raw.trim();
   if (!trimmed) return [];
@@ -1002,6 +1035,7 @@ function parseLabelledPrs(raw: string): LabelledPr[] {
       mergeable?: unknown;
       baseRefOid?: unknown;
       headRefOid?: unknown;
+      reviewDecision?: unknown;
     };
     if (typeof record.number !== "number") continue;
     const labels: string[] = [];
@@ -1024,6 +1058,10 @@ function parseLabelledPrs(raw: string): LabelledPr[] {
         : {}),
       ...(typeof record.headRefOid === "string" && record.headRefOid.length > 0
         ? { headRefOid: record.headRefOid }
+        : {}),
+      ...(typeof record.reviewDecision === "string" &&
+          record.reviewDecision.length > 0
+        ? { reviewDecision: record.reviewDecision.toUpperCase() }
         : {}),
     });
   }
@@ -1155,6 +1193,12 @@ async function commitCommittedAtMs(
  * One pass: every open PR carrying `merge-conflict`, checked against the
  * 2-hour owner-check window and fixed forward if it has stalled.
  *
+ * A stall on a PR whose listing reports `CHANGES_REQUESTED` is first put to
+ * the review hold (Issue #5720). Held means the review repair will answer the
+ * change request, so nothing is reported or repaired. The hold is not consulted
+ * once the stall is {@link CONFLICT_REVIEW_HOLD_MAX_HOURS} old, and a hold that
+ * throws keeps the PR held for this pass, with a warning.
+ *
  * Best-effort per repository and per PR — a listing or a lookup that fails is
  * logged loudly and the pass continues, because a watchdog must never be the
  * reason the cycle stops. It reads only PRs that already carry the label, so
@@ -1175,6 +1219,7 @@ export async function scanConflictQueueStalls(
     decisions,
     isRepoAllowed,
     timelineCache,
+    reviewHold,
   } = options;
 
   const now = nowMs();
@@ -1318,6 +1363,47 @@ export async function scanConflictQueueStalls(
         ...(needsHumanLabel !== undefined ? { needsHumanLabel } : {}),
       });
       if (stall === null) continue;
+
+      // Issue #5720: the drain leaves a conflicting PR with an unanswered
+      // change request to its review repair, so a takeover push over it here
+      // would undo that. Bounded, so a held PR is never left conflicting for
+      // more than a day.
+      if (
+        pr.reviewDecision === "CHANGES_REQUESTED" &&
+        stall.stalledMs < CONFLICT_REVIEW_HOLD_MAX_MS
+      ) {
+        try {
+          const hold = await reviewHold(repo, pr.number);
+          if (hold.held) {
+            logger.info(
+              "Merge-conflict stall watchdog: leaving the PR to its review " +
+                "repair, which answers the change request (Issue #5720)",
+              {
+                repo,
+                prNumber: pr.number,
+                headSha: hold.headSha,
+                reviewIds: hold.reviewIds.join(","),
+                stalledMs: stall.stalledMs,
+                maxHoldMs: CONFLICT_REVIEW_HOLD_MAX_MS,
+              },
+            );
+            continue;
+          }
+        } catch (error) {
+          logger.warn(
+            "Merge-conflict stall watchdog: the review hold could not be " +
+              "read — the PR stays held for this pass, the next pass " +
+              "re-reads it, and the hold bound still applies (Issue #5720)",
+            {
+              repo,
+              prNumber: pr.number,
+              error: errorMessage(error),
+              maxHoldMs: CONFLICT_REVIEW_HOLD_MAX_MS,
+            },
+          );
+          continue;
+        }
+      }
       stalls.push(stall);
 
       // Never throws — it logs its own outcome, and the next pass retries.
