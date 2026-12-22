@@ -85,6 +85,10 @@
  *     `severity:high` issue via `deploy_secret_environment_scanner.ts`
  *     (the HashiCorp `probe-*` branch attack, December 2026). An Environment
  *     whose policy cannot be read is named as a skipped check, never judged.
+ *   - **Native cloud-credential pre-filer (Issue #5862).** Each workflow that
+ *     hands a job a stored AWS, Google Cloud or Azure key, which GitHub OIDC
+ *     could replace, becomes one `severity:medium` issue via
+ *     `cloud_credential_scanner.ts` (check 11).
  *   - **Native milestone-branch-filter pre-filer (Issue #3360).** Each CI
  *     quality workflow (test/lint/scan) whose `pull_request` branch filter
  *     misses milestone feature branches (`milestone/<slug>`, Issue #1300)
@@ -230,6 +234,7 @@ import {
   type DeploySecretEnvironmentFinding,
   scanDeploySecretEnvironments,
 } from "../deploy_secret_environment_scanner.ts";
+import { scanCloudCredentials } from "../cloud_credential_scanner.ts";
 import {
   type MilestoneBranchFilterFinding,
   scanMilestoneBranchFilters,
@@ -1494,6 +1499,37 @@ export function createGitHubActionsAuditTemplate(
             environmentStatuses,
           });
         for (const finding of deploySecretFindings) {
+          if (seenIds.has(finding.findingId)) continue;
+          const filed = await fileWorkflowFinding({
+            repo: opts.repo,
+            findingId: finding.findingId,
+            severity: finding.severity,
+            title: finding.title,
+            file: finding.file,
+            lines: finding.lines,
+            whyItMatters: finding.whyItMatters,
+            suggestedFix: finding.suggestedFix,
+            evidence: finding.evidence,
+            template: NAME,
+            runId,
+            ghCommandFn,
+          });
+          if (filed !== null) {
+            preFiled.push(filed.findingId);
+            seenIds.add(filed.findingId);
+          }
+        }
+
+        // 5g4. Native cloud-credential pre-filer (Issue #5862). Flag every
+        //      workflow that hands a job a stored AWS, Google Cloud or Azure
+        //      key that GitHub OIDC could replace — the decidable core of
+        //      prompt check 11 for cloud providers. One `severity:medium`
+        //      issue per workflow file; its id is added to the known-open
+        //      list so the LLM does not double-file.
+        const cloudCredentialFindings = scanCloudCredentials(files, {
+          knownOpenFindingIds: seenIds,
+        });
+        for (const finding of cloudCredentialFindings) {
           if (seenIds.has(finding.findingId)) continue;
           const filed = await fileWorkflowFinding({
             repo: opts.repo,
