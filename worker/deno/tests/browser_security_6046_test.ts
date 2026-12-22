@@ -21,7 +21,7 @@ import {
   PLAYWRIGHT_BROWSER_VERSION,
 } from "../setup/playwright_bundle.ts";
 import { ROUTE_ISSUE_VIBECODER_REPO } from "../commands/route_issue.ts";
-import { flat, section } from "./support/markdown_docs.ts";
+import { flat, readRepoDoc, section } from "./support/markdown_docs.ts";
 
 Deno.test("MCP security launch routes through the patched browser verifier", () => {
   const server = JSON.parse(generateMcpConfig({
@@ -226,7 +226,7 @@ Deno.test("baked MCP launch refuses dependency downloads with a host control", (
   }
 });
 
-Deno.test("fleet browser remediation drafts route to their owning repositories", () => {
+Deno.test("fleet browser remediation drafts route to their owning repositories", async () => {
   // The advisory's minimum patched stable version; no module holds it.
   const CVE_2026_155242_FIXED_CHROME = "159.0.8154.112";
   const drafts = [
@@ -242,8 +242,8 @@ Deno.test("fleet browser remediation drafts route to their owning repositories",
     "stSoftwareAU/GRQ-AutoTrader",
   ];
   for (const { repo, file } of drafts) {
-    const markdown = Deno.readTextFileSync(
-      new URL(`../../../docs/security/routing-6046/${file}`, import.meta.url),
+    const markdown = await readRepoDoc(
+      `docs/security/routing-6046/${file}`,
     );
     // The runbook files each draft with its first line as the title and the
     // file from the third line onward as the body.
