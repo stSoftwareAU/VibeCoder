@@ -318,6 +318,11 @@ housekeeping removes every invocation or snapshot directory no session index
 names, and indexes unused for seven days with their snapshots. Cleanup faults emit `[PROVIDER_ISOLATION_CLEANUP_FAILED]`; they do
 not enable a broader launch. This is session persistence, not a credential broker.
 
+A fleet babysitter repair container has no work volume and no `WORK_DIR`, so
+`babysitter-repair` gives its agent a state root in a new owner-only temporary
+directory and removes it when the agent ends. A killed repair's state goes with
+its container (Issue #6085).
+
 A review round keeps its fallback chain: a refused boundary ends the round, and
 only a usage limit or a missing Codex CLI moves it on. Its Codex attempt gets a
 projection of the login in the round's own Codex home, with the private state in
