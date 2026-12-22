@@ -35,6 +35,8 @@ import {
 } from "./gh_credential_stage.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
+import { mintRunScopedGhToken } from "./gh_spawn.ts";
+import { setRequiredGitToken } from "./git_timeout.ts";
 import { GITHUB_APP_REQUIRED_ENV } from "./github_app_auth.ts";
 
 /** Resolved env entries; absent when the operator did not configure them. */
@@ -259,6 +261,8 @@ export function applyServiceAccountEnv(
   ) {
     Deno.env.set(name, value);
   }
+  // Issue #5861: git reaches GitHub through its own chokepoint.
+  if (config.requiredGithubApp) setRequiredGitToken(mintRunScopedGhToken);
 }
 
 /**

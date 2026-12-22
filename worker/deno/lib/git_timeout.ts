@@ -17,12 +17,6 @@ import {
   isGitAuthMissingFailure,
   mountedGitLogin,
 } from "./gh_credential_stage.ts";
-import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
-import { type GhTokenMinter, mintRunScopedGhToken } from "./gh_spawn.ts";
-import {
-  GitHubAppAuthRequiredError,
-  isGitHubAppRequired,
-} from "./github_app_auth.ts";
 import { incrementCounter } from "./fault_tolerance_counters.ts";
 import { auditGitMutation, isAuditJournalEnabled } from "./audit_hook.ts";
 import {
@@ -315,32 +309,44 @@ const NETWORK_SUBCOMMANDS: ReadonlySet<string> = new Set([
   "submodule",
 ]);
 
+/** Mints the token a git call to a remote authenticates with. */
+export type GitTokenMinter = () => Promise<string | undefined>;
+
+let requiredGitToken: GitTokenMinter | undefined;
+
+/**
+ * Require every git call to a remote to use the token this mints
+ * (Issue #5861). The worker registers it at start-up when the operator set
+ * `github_app_required`. It is passed in rather than read here so a process
+ * that never requires an App needs no extra permission to run git.
+ */
+export function setRequiredGitToken(mint: GitTokenMinter | undefined): void {
+  requiredGitToken = mint;
+}
+
 /**
  * The environment a git call runs with (Issue #5861).
  *
  * Git over HTTPS asks `gh auth git-credential` for its login, and that helper
- * answers from `hosts.yml` unless `GH_TOKEN` is set. With
- * `github_app_required` a call that may contact a remote is therefore given the
- * run's App token, so the shared login cannot answer for it. A caller that
- * brings its own `GH_TOKEN` keeps it. Otherwise nothing changes.
+ * answers from `hosts.yml` unless `GH_TOKEN` is set. A call that may contact a
+ * remote is therefore given the required token, so the shared login cannot
+ * answer for it. A caller that brings its own `GH_TOKEN` keeps it.
  *
- * @throws GitHubAppAuthRequiredError when no App token can be minted.
+ * @throws Error when the required token cannot be minted.
  */
 export async function gitCredentialEnv(
   subcommand: string,
   callerEnv: Record<string, string> | undefined,
-  env: EnvLookup = processEnvLookup,
-  mint: GhTokenMinter = mintRunScopedGhToken,
+  mint: GitTokenMinter | undefined = requiredGitToken,
 ): Promise<Record<string, string> | undefined> {
   if (
-    !NETWORK_SUBCOMMANDS.has(subcommand) || callerEnv?.["GH_TOKEN"] ||
-    !isGitHubAppRequired(env)
+    !mint || !NETWORK_SUBCOMMANDS.has(subcommand) || callerEnv?.["GH_TOKEN"]
   ) {
     return callerEnv;
   }
   const token = await mint();
   if (!token) {
-    throw new GitHubAppAuthRequiredError("the mint returned no token");
+    throw new Error("The required GitHub App token was not minted");
   }
   return { ...callerEnv, GH_TOKEN: token };
 }
@@ -395,8 +401,10 @@ export async function runGitCommand(
   try {
     childEnv = await gitCredentialEnv(subcommandName, options.env);
   } catch (error: unknown) {
-    if (!(error instanceof GitHubAppAuthRequiredError)) throw error;
-    return { ok: false, error };
+    return {
+      ok: false,
+      error: error instanceof Error ? error : new Error(String(error)),
+    };
   }
 
   // Audit the same effective environment as the child (env overrides inherit

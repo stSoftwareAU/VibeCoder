@@ -105,34 +105,23 @@ Deno.test("github_app_required - the auth check fails rather than asking gh for 
 });
 
 Deno.test("github_app_required - git calls that may reach a remote carry the App token (Issue #5861)", async () => {
-  const required = envFrom({ GITHUB_APP_REQUIRED: "true" });
   const mint = () => Promise.resolve<string | undefined>("ghs_synthetic");
-  assertEquals(await gitCredentialEnv("push", { A: "1" }, required, mint), {
+  assertEquals(await gitCredentialEnv("push", { A: "1" }, mint), {
     A: "1",
     GH_TOKEN: "ghs_synthetic",
   });
+  assertEquals(await gitCredentialEnv("commit", undefined, mint), undefined);
+  assertEquals(await gitCredentialEnv("fetch", { GH_TOKEN: "own" }, mint), {
+    GH_TOKEN: "own",
+  });
   assertEquals(
-    await gitCredentialEnv("commit", undefined, required, mint),
-    undefined,
-  );
-  assertEquals(
-    await gitCredentialEnv("fetch", { GH_TOKEN: "own" }, required, mint),
-    { GH_TOKEN: "own" },
-  );
-  assertEquals(
-    await gitCredentialEnv("push", undefined, emptyEnv, mint),
+    await gitCredentialEnv("push", undefined),
     undefined,
     "without the setting git keeps its existing login",
   );
-  const refused = await captureError(
-    gitCredentialEnv(
-      "push",
-      undefined,
-      required,
-      () => Promise.resolve(undefined),
-    ),
+  await captureError(
+    gitCredentialEnv("push", undefined, () => Promise.resolve(undefined)),
   );
-  assert(refused instanceof GitHubAppAuthRequiredError);
 });
 
 Deno.test("github_app_required - the login is the App's own bot account (Issue #5861)", async () => {
@@ -174,11 +163,13 @@ Deno.test(
         script,
         `import { spawnGh } from "${lib}gh_spawn.ts";
 import { runGitCommand } from "${lib}git_timeout.ts";
+import { applyServiceAccountEnv } from "${lib}service_account_env.ts";
+applyServiceAccountEnv(JSON.parse(Deno.args[0]));
 const gh = await spawnGh(["api", "rate_limit"]);
 const git = await runGitCommand(["fetch", "origin"]);
 console.log("RESULT" + JSON.stringify({ gh, gitOk: git.ok }));`,
       );
-      const run = async (extra: Record<string, string>) => {
+      const run = async (config: Record<string, unknown>) => {
         const output = await new Deno.Command(Deno.execPath(), {
           args: [
             "run",
@@ -187,6 +178,7 @@ console.log("RESULT" + JSON.stringify({ gh, gitOk: git.ok }));`,
             "--config",
             new URL("../deno.json", import.meta.url).pathname,
             script,
+            JSON.stringify({ ghConfigDir: "", sshKeyPath: "", ...config }),
           ],
           env: {
             PATH: `${dir}:/usr/bin:/bin`,
@@ -194,7 +186,6 @@ console.log("RESULT" + JSON.stringify({ gh, gitOk: git.ok }));`,
             GITHUB_APP_INSTALLATION_ID: "",
             GITHUB_APP_PRIVATE_KEY_PATH: "",
             GITHUB_APP_REQUIRED: "",
-            ...extra,
           },
           cwd: dir,
         }).output();
@@ -206,7 +197,13 @@ console.log("RESULT" + JSON.stringify({ gh, gitOk: git.ok }));`,
       const ran = (tool: string) =>
         Deno.stat(`${dir}/${tool}.ran`).then(() => true, () => false);
 
-      const refused = await run({ GITHUB_APP_REQUIRED: "true" });
+      const refused = await run({
+        requiredGithubApp: {
+          appId: "",
+          installationId: "",
+          privateKeyPath: "",
+        },
+      });
       assertEquals(refused.gh.success, false);
       assertStringIncludes(refused.gh.stderr, "github_app_required");
       assertEquals(
