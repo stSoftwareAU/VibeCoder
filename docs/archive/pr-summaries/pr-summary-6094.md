@@ -58,6 +58,7 @@ Issue numbers this diff cites as provenance:
 - #6094: Issue whose only unmet criteria are `external:` is re-queued with no hold, so each run raises another attempt-log PR.
 - #5971: Reject mixed coding/post-release human verification tasks at intake; split before implementation.
 - #5892: Merge partial increments: split dependency-blocked criteria into a gated issue instead of holding the PR.
+- #5879: Isolate each LLM run with a single-repository GitHub App token and automatic renewal (cited in the Test Plan for the credential mask).
 
 ## Test Plan
 
@@ -84,12 +85,15 @@ Issue numbers this diff cites as provenance:
   - No assertion was removed or weakened. The #5971 post-release fixture is unchanged and still passes, now as the carve-out's regression guard.
 - **New ledger slice:** `docs/audits/lib-sweep-coverage/top-up-6094.json` claims `external_action_hold.ts` for `worker/deno/tests/lib_sweep_coverage_test.ts`.
 - **Regression run on the final head.** I ran `deno test -A` (from `worker/deno`) over these files: the new and edited tests above, plus `lib_sweep_coverage`, `missing_criterion_close_guard_3177`, `mixed_verification_intake_5971`, `part_of_only_close_5135`, `issue_lifecycle`, `issue_lifecycle_cache`, `worker_record_block`, `time_deferral`, `diagnose_issue`, `handle_no_changes_time_deferral`, `pickup_content_integrity`, and the idle-decision-census, content-approval, pr-issue-linking and idle-detect-diagnostics tests. Result: 746 passed, 0 failed.
-- **First `./quality.sh` run:** it failed on three tests, and all other stages passed.
-  - `comments_no_vibecoder_numbers_4641` failed. Fixed by removing the issue numbers from the posted texts.
-  - `lib_sweep_coverage` failed (it also caused the completeness failure). Fixed with the new top-up slice.
-  - `credential_isolation_5849` is a live, optional test. It failed with `PermissionDenied … lstat '/home/vibe/.vibe-coder/credentials/gh'`, a host permission problem that this diff does not touch.
-- **Second `./quality.sh` run:** completeness checks, lint-type stages, mermaid, markdownlint, semgrep and gitleaks all passed. The Deno test stage was cut off by my 1500 s timeout on this loaded host and did not finish. <!-- vibe-quality-gate-skipped reason="the second full gate's deno test stage was cut off by the run's timeout on a loaded host; every other stage passed and the affected test files pass (746/0)" -->
+- **Full `./quality.sh` on the final head:** every stage passed except one Deno test. Passing stages: Deno type check, fmt, lint, the chokepoint and hygiene checks, completeness checks, mermaid, markdownlint, semgrep, gitleaks and the release-tag ruleset. In the Deno test stage, 40,271 tests passed, 1 failed and 8 were ignored.
+  - The failure is `credential_isolation_5849_test.ts`, a live, optional test: `PermissionDenied: Permission denied (os error 13): lstat '/home/vibe/.vibe-coder/credentials/gh'`. The coding agent runs in a namespace where that directory is masked with a mode-000 tmpfs (Issue #5879, `worker/deno/lib/agent_credential_mask.ts`), so the test cannot read it from this session.
+  - The same test, run alone on a clean `origin/main` worktree in this session, fails with the same error. This diff touches neither the test nor anything it imports.
+- Earlier runs on this branch fixed two gate failures: `comments_no_vibecoder_numbers_4641` (issue numbers removed from posted texts) and `lib_sweep_coverage` (new top-up slice).
 
-Not done or not checked: the full Deno test suite was not re-run to completion after the two fixes. Release by a trusted comment or re-label was not implemented, only release by edit.
+Not done or not checked:
+
+- The credential live test could not pass inside the agent's masked namespace. The worker's own gate runs outside that namespace.
+- The earlier run's pre-push block quoted only `deno task test:unit … failed with exit code 1`, with the failing test cut off. In this run the full unit suite showed no failure other than the masked live test.
+- Release by a trusted comment or re-label was not implemented. Only release by edit was.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
