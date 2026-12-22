@@ -98,6 +98,9 @@ export interface GoverningIssue {
 
 export interface GoverningIssues {
   issues: GoverningIssue[];
+  // Same-repo links refused only because no trusted login has approved them
+  // (Issue #6101); each is listed here and not in `problems`.
+  awaitingApproval: { repo: string; number: number }[];
   problems: string[];
 }
 
@@ -335,15 +338,17 @@ interface Candidate {
  * until ...`) is routine bookkeeping that the worker's content gate ignores, so
  * it does not count; and, as in the worker's `findTrustedReapproval`, a
  * `needs-human` removal by a trusted non-fleet login after the newest counted
- * edit re-approves it. Returns null when the claim holds, otherwise the
- * problem string. Any gh failure is a `fetch failed:` problem, so the caller retries rather than raising a finding.
+ * edit re-approves it. Returns null when the claim holds,
+ * `{ awaitingApproval: true }` when no trusted login has added an approving
+ * label, otherwise `{ problem }`. Any gh failure is a `fetch failed:` problem,
+ * so the caller retries rather than raising a finding.
  */
 async function workerClaimProblem(
   repo: string,
   number: number,
   policy: Pick<EffectiveTestPolicy, "trustedLogins" | "fleetWorkerLogins">,
   runGh: RunGh,
-): Promise<string | null> {
+): Promise<{ awaitingApproval: true } | { problem: string } | null> {
   const ref = `${repo}#${number}`;
   const trusted = new Set(policy.trustedLogins.map(normaliseLogin));
   const fleet = new Set(policy.fleetWorkerLogins.map(normaliseLogin));
@@ -366,22 +371,31 @@ async function workerClaimProblem(
       }
     }
     if (label === undefined) {
-      return `${ref} is not by a trusted author; it is ignored`;
+      return { awaitingApproval: true };
     }
     const added = await getLabelLastAddInfoComplete(repo, number, label, runGh);
     if (added === null) {
-      return `${ref} is not by a trusted author: its approving label time cannot be read; it is ignored`;
+      return {
+        problem:
+          `${ref} is not by a trusted author: its approving label time cannot be read; it is ignored`,
+      };
     }
     const lookup = await resolveLastIssueEditor(repo, number, runGh, {
       includeDiff: true,
     });
     if (!lookup.ok) {
-      return `${FETCH_FAILED} linked issue ${ref} edit history could not be read: ${
-        firstLine(lookup.error)
-      }`;
+      return {
+        problem:
+          `${FETCH_FAILED} linked issue ${ref} edit history could not be read: ${
+            firstLine(lookup.error)
+          }`,
+      };
     }
     if (unsettledHistoryWindows(lookup, added.addedAt).length > 0) {
-      return `${ref} has incomplete edit history since its ${label} label was added; it is ignored`;
+      return {
+        problem:
+          `${ref} has incomplete edit history since its ${label} label was added; it is ignored`,
+      };
     }
     const untrustedEdits = lookup.actors.filter((a) => {
       if (a.editedAt < added.addedAt) return false;
@@ -401,7 +415,10 @@ async function workerClaimProblem(
       const newestEdit = Math.max(...untrustedEdits.map((a) => a.editedAt));
       const timeline = await fetchTimelineWithCache(repo, number, runGh);
       if (timeline === null) {
-        return `${FETCH_FAILED} linked issue ${ref} timeline could not be read`;
+        return {
+          problem:
+            `${FETCH_FAILED} linked issue ${ref} timeline could not be read`,
+        };
       }
       const removal = lastRemoveInfoFromTimeline(
         timeline,
@@ -411,14 +428,20 @@ async function workerClaimProblem(
         trusted.has(normaliseLogin(removal.removedBy)) &&
         !fleet.has(normaliseLogin(removal.removedBy));
       if (!reapproved) {
-        return `${ref} was edited by an untrusted account after its ${label} label was added; it is ignored`;
+        return {
+          problem:
+            `${ref} was edited by an untrusted account after its ${label} label was added; it is ignored`,
+        };
       }
     }
     return null;
   } catch (e) {
-    return `${FETCH_FAILED} linked issue ${ref} approval could not be read: ${
-      firstLine(e)
-    }`;
+    return {
+      problem:
+        `${FETCH_FAILED} linked issue ${ref} approval could not be read: ${
+          firstLine(e)
+        }`,
+    };
   }
 }
 
@@ -426,10 +449,11 @@ async function workerClaimProblem(
  * The issues that govern a PR: closing references, the worker's own issue
  * (fleet branches only) and anchored `Part of #N` lines. Each candidate must be
  * an issue (not a PR) by a trusted author, or (Issue #4763) a same-repo issue
- * that passes the worker's claim rule (`workerClaimProblem`); anything else is
- * a problem string. A trusted author excludes fleet service accounts (Issue
- * #5686): their issues need the claim rule. A `fetch failed:` problem means the
- * links could not be read: retry, not a finding.
+ * that passes the worker's claim rule (`workerClaimProblem`). A same-repo issue
+ * no trusted login approved is listed in `awaitingApproval`; anything else
+ * unusable is a problem string. A trusted author excludes fleet service
+ * accounts (Issue #5686): their issues need the claim rule. A `fetch failed:`
+ * problem means the links could not be read: retry, not a finding.
  */
 export async function resolveGoverningIssues(
   pr: { repo: string; number: number; kind: "fleet" | "dependabot" },
@@ -439,6 +463,7 @@ export async function resolveGoverningIssues(
   if (!isRepo(pr.repo) || !isPositiveInt(pr.number)) {
     return {
       issues: [],
+      awaitingApproval: [],
       problems: ["pull request reference is not a valid owner/repo and number"],
     };
   }
@@ -460,6 +485,7 @@ export async function resolveGoverningIssues(
   } catch (e) {
     return {
       issues: [],
+      awaitingApproval: [],
       problems: [
         `${FETCH_FAILED} pull request view could not be read: ${firstLine(e)}`,
       ],
@@ -468,6 +494,7 @@ export async function resolveGoverningIssues(
   if (view === undefined) {
     return {
       issues: [],
+      awaitingApproval: [],
       problems: [
         `${FETCH_FAILED} pull request view could not be read: response is not an object`,
       ],
@@ -531,6 +558,7 @@ export async function resolveGoverningIssues(
   const trusted = new Set(policy.trustedLogins.map(normaliseLogin));
   const fleet = new Set(policy.fleetWorkerLogins.map(normaliseLogin));
   const issues: GoverningIssue[] = [];
+  const awaitingApproval: GoverningIssues["awaitingApproval"] = [];
   for (const c of candidates) {
     const ref = `${c.repo}#${c.number}`;
     let x: Record<string, unknown> | undefined;
@@ -574,11 +602,13 @@ export async function resolveGoverningIssues(
       trusted.has(normaliseLogin(login));
     if (!byAssociation && !byLogin) {
       const sameRepo = c.repo.toLowerCase() === pr.repo.toLowerCase();
-      const claimProblem = sameRepo
+      // A label cannot make a cross-repo issue usable.
+      const refusal = sameRepo
         ? await workerClaimProblem(c.repo, c.number, policy, runGh)
-        : `${ref} is not by a trusted author; it is ignored`;
-      if (claimProblem !== null) {
-        problems.push(claimProblem);
+        : { problem: `${ref} is not by a trusted author; it is ignored` };
+      if (refusal !== null) {
+        if ("problem" in refusal) problems.push(refusal.problem);
+        else awaitingApproval.push({ repo: c.repo, number: c.number });
         continue;
       }
     }
@@ -591,7 +621,7 @@ export async function resolveGoverningIssues(
       source: c.source,
     });
   }
-  return { issues, problems };
+  return { issues, awaitingApproval, problems };
 }
 
 // A repo-relative path a coverage entry may name; null when it is allowed.
@@ -829,6 +859,27 @@ async function checkCoverage(
   return { passed };
 }
 
+// The PR links these issues but no trusted login approved them (Issue #6101):
+// ask for the label, not a relink. `why` says why any other link was not used.
+function awaitingApprovalProblem(
+  awaiting: GoverningIssues["awaitingApproval"],
+  why: string,
+): Problem {
+  const names = awaiting.map((i) => `#${i.number}`).join(", ");
+  const labels =
+    `${LABEL_DEFAULTS.workOnLabel} or ${LABEL_DEFAULTS.topPriorityLabel}`;
+  const one = awaiting.length === 1;
+  const problem = one
+    ? `the linked issue ${names} was filed by an account that is not a trusted author, and no trusted person has approved it`
+    : `the linked issues ${names} were filed by accounts that are not trusted authors, and no trusted person has approved any of them`;
+  return {
+    problem: why === "" ? problem : `${problem}. Other links not used: ${why}`,
+    fix: one
+      ? `A trusted person must add ${labels} to ${names}. The link is correct: do not relink it or file another issue, and no push clears this`
+      : `A trusted person must add ${labels} to whichever of ${names} requires this test change. The links are correct: do not relink them or file another issue, and no push clears this`,
+  };
+}
+
 // Every check for one note, collecting all its problems.
 async function checkNote(
   note: TestChangeNote,
@@ -920,16 +971,20 @@ async function checkNote(
   const issues = ctx.governing.issues;
   if (issues.length === 0) {
     const why = ctx.governing.problems.map(plain).join("; ");
-    problems.push({
-      problem:
-        `no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line${
-          why === "" ? "" : `. Why none was usable: ${why}`
-        }`,
-      fix: "Link the issue that requires this test change",
-    });
+    const awaiting = ctx.governing.awaitingApproval;
+    problems.push(
+      awaiting.length > 0 ? awaitingApprovalProblem(awaiting, why) : {
+        problem:
+          `no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line${
+            why === "" ? "" : `. Why none was usable: ${why}`
+          }`,
+        fix: "Link the issue that requires this test change",
+      },
+    );
   }
   if (quote !== "") {
-    if (!quoteFound(quote, issues)) {
+    // With no usable issue there is no text to search; the finding above blocks.
+    if (issues.length > 0 && !quoteFound(quote, issues)) {
       problems.push({
         problem:
           `requirement quote is not found in a linked issue (comments never count): ${
@@ -1332,7 +1387,7 @@ export async function assessTestChanges(
     );
   const governing: GoverningIssues = needsIssues
     ? await resolveGoverningIssues(pr, policy, runGh)
-    : { issues: [], problems: [] };
+    : { issues: [], awaitingApproval: [], problems: [] };
   const fetchProblem = governing.problems.find((p) =>
     p.startsWith(FETCH_FAILED)
   );
