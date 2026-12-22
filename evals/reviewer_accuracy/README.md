@@ -104,6 +104,16 @@ corpus and prompts. Missing usage or price stays missing.
 
 To compare two briefs, run each checkout with the same corpus hash and settings.
 
+## Security review of the modules
+
+- `worker/deno/lib/reviewer_accuracy_eval.ts` reads only the brief and the
+  corpus under the repository root. Case ids are checked against `case-NN`
+  before they form a path, and each input must match its pinned hash. Replies
+  are parsed as data, scored and stored; nothing from a reply is executed.
+- `worker/deno/lib/reviewer_accuracy_eval_cli.ts` starts a model only with
+  `--live`. It writes one file, at the operator's `--out` path, and makes no
+  GitHub call. Credential filtering stays in the shared provider.
+
 ## Limits
 
 - Thirteen hand-picked cases from one repository cannot support a general claim
