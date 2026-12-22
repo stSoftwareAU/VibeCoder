@@ -36,12 +36,16 @@ owning repositories remain. Part of #6046.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@e09f11563abd — since
-  2026-12-20T19:34:05Z (issue opened) — 1 overlapping, 0 cited by an owner,
+- Intent revalidation: review — reviewed main@376df8074cf2 — since
+  2026-12-20T19:34:05Z (issue opened) — 3 overlapping, 0 cited by an owner,
   1 delivered by this issue — INCOMPLETE. Classification: **partially
   superseded**. #6066 (`c0c8f03e4aaa`) delivered the pins, the checksums, CI
   verification and native smoke. #6068 (`15afa394bccf`) refreshed other tool
-  pins, and `container/tools.json` at 2.22.0 still pins 161.0.8219.4/1260.
+  pins, and `container/tools.json` at 2.22.0 and at `main@376df8074cf2` still
+  pins 161.0.8219.4/1260. #6055 (`376df8074cf2`) and #6075 (`d4ecf5108be1`)
+  change `SECURITY.md` for provider credentials and GitHub App tokens; neither
+  touches the browser or the CVE quarantine exemption. The branch merges
+  `main@376df8074cf2` without conflict.
   `browsers.json` is inside the npm package. `dependency-audit.yml` is
   `.github/workflows/dependency-audit.yml`, which #6066 changed.
 - Fleet browsers were read from real CI logs on 21–22 December 2026:
