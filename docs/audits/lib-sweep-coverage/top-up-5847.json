@@ -1,0 +1,13 @@
+{
+  "issue": 5847,
+  "chunk": "top-up-5847",
+  "title": "Offline reviewer accuracy benchmark",
+  "ledger": "evals/reviewer_accuracy/README.md",
+  "definition": "Frozen review corpus loader, prompt, scorer and opt-in subscription CLI; no GitHub access and no production caller",
+  "status": "claimed",
+  "sweptAt": "15afa394bccfb1c11a9cbc3ab090cf09d17e942a",
+  "paths": [
+    "worker/deno/lib/reviewer_accuracy_eval.ts",
+    "worker/deno/lib/reviewer_accuracy_eval_cli.ts"
+  ]
+}

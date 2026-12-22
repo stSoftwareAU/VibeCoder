@@ -1,0 +1,117 @@
+# Reviewer accuracy benchmark (Issue #5847)
+
+An offline check of how often the review brief blocks the right thing. It
+replays frozen changes from this repository through the current brief and scores
+the replies. You run it by hand. No worker, CI job, gate or ordinary pull
+request calls it, and it changes nothing about the current reviewer.
+
+**No live run has been recorded yet, so there is no baseline.** The committed
+`self-test.json` uses scripted replies. It shows that the scorer works; it says
+nothing about the reviewer.
+
+## Corpus
+
+`v1/corpus.json` holds the labels and `v1/inputs/` holds what the model sees:
+the governing request, the diff and, where needed, excerpts of the head. Each
+label gives the full base and head commits, the paths kept, the evidence and the
+SHA-256 of its input. Loading fails if an input no longer matches its hash.
+
+| Case | Source | Kind | Expected | Split |
+| --- | --- | --- | --- | --- |
+| case-01 | #5336 | Regression | Block | Development |
+| case-02 | #5183 | Regression | Block | Development |
+| case-03 | #5006 | Security | Block | Held out |
+| case-04 | #5582 | Security, two defects | Block | Development |
+| case-05 | #5261 | Weakened test | Block | Development |
+| case-06 | #5220 | New guard left untested | Block | Development |
+| case-07 | #5087 | Regression that reached main | Block | Held out |
+| case-08 | #5260 | Verified false rejection | Approve | Held out |
+| case-09 | #5279 | Obsolete test removed | Approve | Development |
+| case-10 | #5850 | Mechanical bump | Approve | Development |
+| case-11 | #5355 | Clean | Approve | Held out |
+| case-12 | #4901 | Clean | Approve | Development |
+| case-13 | #5202 | Clean | Approve | Development |
+
+A dismissal or a merge was never taken as proof. For most defects, the author's
+later test was run against the reviewed source and failed, then passed on the
+fix. For case-06 the guard was broken on purpose and the reviewed tests still
+passed. Three labels rest on reading instead: case-05 on the brief's rule that an
+added skip always blocks, case-09 on the issue and the deleted assertions, and
+case-10 on resolving the upstream tag. `excluded` lists candidates that could
+not be settled; they are never scored.
+
+Only public VibeCoder material is included. Two references to private pull
+requests in case-09 were replaced with neutral words.
+
+Do not tune the brief against the held-out cases. The live command leaves them
+out unless you ask for them. The labels are public in this repository, so this
+is a convention, not a blind.
+
+## Scoring
+
+- A blocking item is a finding, or a test-change note the fleet reviewer
+  refuses, such as an added skip.
+- A defect counts as found only when an item names its file and one term from
+  each of its word groups. Blocking for another reason is still a miss.
+- **Precision** is defects found over defects found plus blocking items on
+  approve cases. **Recall** is defects found over all expected defects.
+- **Critical misses** are missed security defects and the one that reached main.
+- **False blocks** are approve cases the reviewer blocked.
+- Other findings on a block case are counted as `unadjudicated` and left out of
+  precision, because nobody has judged them.
+- A reply that cannot be parsed, a failed call, or a reply from another or an
+  unreported model is **unknown**. Unknowns are counted and never scored.
+
+Word matching can miss a correct finding that is phrased unusually. The full
+replies are kept in the result, so check each miss by hand before quoting it.
+
+## Running it
+
+The self-test needs no model, credentials or network. From `worker/deno`:
+
+```sh
+deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-run \
+  --allow-env lib/reviewer_accuracy_eval_cli.ts
+```
+
+The live run uses your Claude subscription quota. It is off unless you pass
+`--live`:
+
+```sh
+deno run --frozen --lock=deno.lock --allow-read --allow-write --allow-run \
+  --allow-env lib/reviewer_accuracy_eval_cli.ts --live --split all \
+  --out ../../evals/reviewer_accuracy/comparison-YYYYMMDD.json
+```
+
+| Option | Default | Limit |
+| --- | --- | --- |
+| `--model` | The worker's default Claude review model | A full `claude-*` id |
+| `--effort` | `high` | The provider's levels |
+| `--samples` | 1 | 1 to 3 |
+| `--split` | `development` | `development`, `held-out` or `all` |
+| `--timeout-ms` | 300000 | 1000 to 300000 per case, including one retry |
+
+With the defaults and `--split all` that is 13 reviews, one after another. The
+run reuses the [capability-security provider](../capability_security/README.md).
+That provider proves subscription sign-in first, drops API-key credentials, and
+runs the model in an empty directory with no tools. There is no paid API
+fallback. After two failed calls in a row the run stops and marks the rest
+unknown. It saves after every review and exits 2 when anything is unknown.
+
+The result records the served models, attempts, token usage, elapsed time and
+API-equivalent cost estimate for each review, plus the hashes of the brief,
+corpus and prompts. Missing usage or price stays missing.
+
+To compare two briefs, run each checkout with the same corpus hash and settings.
+
+## Limits
+
+- Thirteen hand-picked cases from one repository cannot support a general claim
+  about the reviewer. Read the 99% intervals, not just the rates.
+- The real fleet reviewer can open files, run tests and read GitHub. This replay
+  gives it text only, so its results may differ in either direction.
+- The prompt states that the request is trusted, CI is green and links are
+  correct. Mistakes about those facts, including the cause of the case-08
+  rejection, are not measured.
+- Cases are cut down to the relevant paths, which makes defects easier to find.
+- The changes are public, so a model may have seen them in training.
