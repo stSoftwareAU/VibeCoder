@@ -344,6 +344,16 @@ TLS-verified write-read-delete does not exist.
   tmpfs, so a fresh launch starts clean; otherwise remove it by hand.
 - A failed readiness prints the emulator's own cause line.
 
+## Upgrading a pinned tool from an older image
+
+A worker never replaces a binary in its running image. When a branch raises the
+ShellCheck pin in `container/tools.json` together with the CI requirement, the
+pre-push gate lints with the installed version and logs a `[PRE_PUSH_WARNING]`
+that CI checks the new one in the candidate image. This applies only when the
+installed version is the one the running image was built with and the branch's
+manifest pins exactly the version CI requires. Any other difference is still a
+`ShellCheck version mismatch` and stops the push (Issue #6017).
+
 ## Coding-agent providers
 
 The providers are a separable layer selected as a comma-separated *set*

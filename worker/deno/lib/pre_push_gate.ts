@@ -109,6 +109,8 @@ import {
   SHELLCHECK_TEMPLATE_SEVERITY,
 } from "./shellcheck_template.ts";
 import type { Result } from "../types.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import type { EnvLookup } from "./env_lookup.ts";
 import { canRunBinary } from "./markdownlint_check.ts";
 import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { runGitCommand, TIMEOUT_EXIT_CODE } from "./git_timeout.ts";
@@ -2483,6 +2485,65 @@ const defaultShellcheckVersionProbe: ShellcheckVersionProbe = async (
   return { code: out.code, stdout: new TextDecoder().decode(out.stdout) };
 };
 
+/** The ShellCheck version a container manifest pins, or null when it pins none. */
+function shellcheckPinOf(manifest: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(manifest);
+  } catch {
+    return null;
+  }
+  const toolchains = (parsed as { toolchains?: unknown } | null)?.toolchains;
+  if (!Array.isArray(toolchains)) return null;
+  const version = toolchains.find((tool) => tool?.id === "shellcheck")?.version;
+  return typeof version === "string" ? version : null;
+}
+
+/**
+ * The ShellCheck version the running image was built with, or null on a host.
+ * The start-up self-check (`toolchain_selfcheck.ts`) refuses an image that
+ * does not match the worker checkout's manifest, so that manifest names it.
+ */
+export async function runningImageShellcheckPin(
+  env?: EnvLookup,
+): Promise<string | null> {
+  if (!runningInContainerImage(env)) return null;
+  return shellcheckPinOf(
+    await Deno.readTextFile(
+      new URL("../../../container/tools.json", import.meta.url),
+    ),
+  );
+}
+
+/**
+ * Whether a ShellCheck mismatch is only the toolchain upgrade the checkout
+ * itself delivers (Issue #6017): the running image still has exactly the
+ * ShellCheck it was built with, and the checkout's own container manifest pins
+ * the version its CI requires. CI builds that candidate image and lints with
+ * that version, both behind the required gate, so the running worker neither
+ * replaces its binary nor fails the claim. Anything else stays a mismatch.
+ */
+async function deliversRequiredShellcheck(
+  cwd: string,
+  tracked: readonly string[],
+  required: string,
+  installed: string | null,
+  imagePin: () => Promise<string | null>,
+): Promise<boolean> {
+  const path = "container/tools.json";
+  if (installed === null || !tracked.includes(path)) return false;
+  try {
+    const info = await shellcheckFileInfo(cwd, path);
+    return info !== null &&
+      shellcheckPinOf(await readBoundedPolicyFile(cwd, path, info)) ===
+        required &&
+      await imagePin() === installed;
+  } catch {
+    // Unproven, so the caller reports the mismatch.
+    return false;
+  }
+}
+
 /** Whether a changed path can alter what the repository's ShellCheck CI checks. */
 async function touchesShellcheckSurface(
   root: string,
@@ -2617,6 +2678,7 @@ export async function runAffectedShellcheckChecks(opts: {
   timeoutSeconds?: number;
   findShellcheck?: (repoRoot: string) => Promise<string | null>;
   readShellcheckVersion?: ShellcheckVersionProbe;
+  imageShellcheckPin?: () => Promise<string | null>;
 }): Promise<Result<{ checksRun: string[] }, Error>> {
   const infrastructureFail = (message: string): Result<never, Error> => ({
     ok: false,
@@ -2748,6 +2810,7 @@ export async function runAffectedShellcheckChecks(opts: {
       }
     }
   }
+  const checksRun: string[] = [];
   let shellcheckBinary: string | null = null;
   if (shellcheckPolicy.value && existingShellcheckFiles.length > 0) {
     const find = opts.findShellcheck ??
@@ -2771,15 +2834,31 @@ export async function runAffectedShellcheckChecks(opts: {
     }
     const actualVersion = shellcheckVersionOutput(versionResult.stdout);
     // A null policy version is an action-managed ShellCheck: nothing to pin.
+    const required = shellcheckPolicy.value.version;
     if (
-      shellcheckPolicy.value.version !== null &&
-      (versionResult.code !== 0 ||
-        actualVersion !== shellcheckPolicy.value.version)
+      required !== null &&
+      (versionResult.code !== 0 || actualVersion !== required)
     ) {
-      return infrastructureFail(
-        `ShellCheck version mismatch: CI requires ${shellcheckPolicy.value.version}, ` +
-          `worker has ${actualVersion ?? "an unreadable version"}`,
-      );
+      if (
+        versionResult.code === 0 &&
+        await deliversRequiredShellcheck(
+          opts.cwd,
+          opts.tracked,
+          required,
+          actualVersion,
+          opts.imageShellcheckPin ?? runningImageShellcheckPin,
+        )
+      ) {
+        const pending =
+          `ShellCheck ${required} is left to CI, which builds the candidate image this checkout pins it in; linted here with the running image's ${actualVersion}`;
+        console.warn(`[PRE_PUSH_WARNING] ${pending}`);
+        checksRun.push(pending);
+      } else {
+        return infrastructureFail(
+          `ShellCheck version mismatch: CI requires ${required}, ` +
+            `worker has ${actualVersion ?? "an unreadable version"}`,
+        );
+      }
     }
   }
 
@@ -2791,7 +2870,6 @@ export async function runAffectedShellcheckChecks(opts: {
     shellcheckFiles: existingShellcheckFiles,
   });
   if (!plan.ok) return infrastructureFail(plan.error);
-  const checksRun: string[] = [];
   for (const check of plan.value) {
     const result = await runPreFlightGate([check.command], {
       cwd: check.cwd,
@@ -3300,6 +3378,8 @@ export async function runPrePushGate(opts: {
   ) => Promise<CiCargoScan>;
   findShellcheck?: (repoRoot: string) => Promise<string | null>;
   readShellcheckVersion?: ShellcheckVersionProbe;
+  /** ShellCheck's pin in the running image; {@link runningImageShellcheckPin}. */
+  imageShellcheckPin?: () => Promise<string | null>;
   /**
    * Check every commit ahead of this ref instead of only commits on
    * no remote-tracking ref (Issue #3689: the completion phase's pre-PR check).

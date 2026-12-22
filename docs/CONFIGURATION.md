@@ -2272,8 +2272,8 @@ before it can use it, and it greps instead (Issue #2435). The exemption is per
 server, so nothing else the run carries is loaded up front, and Codex — which
 reads only `command`, `args` and `env` — never sees it. The server is rooted at the checkout the graph was built in,
 named in its arguments rather than a `cwd`, for the same reason CodeGraph's is
-(Issue #2200). Gemini takes MCP servers too (Issue #5343): its per-run settings
-file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`) carries the `graft` entry, restricted
+(Issue #2200). Gemini takes MCP servers too (Issue #5343): its per-run
+user settings (`GEMINI_CLI_HOME`) carry the `graft` entry, restricted
 by `--allowed-mcp-server-names`, so a Gemini run gets the same `command`,
 `args` and `env` Codex does (it does not read `alwaysLoad` either). A run whose
 tools were not handed over reports no query figure at all, so "could not ask" is

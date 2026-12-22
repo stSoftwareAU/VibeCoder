@@ -49,6 +49,12 @@ readonly IMAGE_PATHS=(
   'worker/deno/setup/playwright_fs_preload.ts'
   '.github/scripts/browser-security-smoke.sh'
   '.github/scripts/browser-security-smoke.ts'
+  # Issue #6017: the Gemini adapter is proved against the image's real CLI.
+  '.github/scripts/gemini-containment-smoke.sh'
+  '.github/scripts/gemini-containment-smoke.ts'
+  'worker/deno/lib/gemini_env.ts'
+  'worker/deno/lib/gemini_executor.ts'
+  'worker/deno/lib/gemini_settings.ts'
   # Issues #2070–#2073: the worker's start-up self-check judges the image, so
   # a change to its rule, its manifest parser or its CI entry point must be
   # proved against a built image before it merges — the fleet went down on a

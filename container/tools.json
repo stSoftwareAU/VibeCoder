@@ -88,12 +88,12 @@
       "id": "gemini",
       "binary": "gemini",
       "fragment": "providers/gemini.sh",
-      "version": "0.68.0",
+      "version": "0.74.1",
       "source": "https://registry.npmjs.org/@google/gemini-cli",
       "sha256": {
-        "noarch": "325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006"
+        "noarch": "12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412"
       },
-      "notes": "The third registered coding-agent provider (Issue #4107) — Quorum's judge rather than a planner. The checksum is of the published package @google/gemini-cli-<version>.tgz, which declares no dependencies and ships the whole CLI as a JavaScript bundle: one artefact for every architecture, hence a single noarch checksum. That bundle runs on Node, which is why the Node toolchain layer is built before the provider layer. Pinned but not in installedProviders: a default image stays Claude-only, and `--build-arg AGENT_PROVIDERS=\"claude,codex,gemini\"` is what puts all three CLIs in one image. Raised from 0.55.1 to 0.65.0 on 2026-10-22 (owner: newest version of each provider): npm's `latest` tag, published 2026-10-20. The tarball's sha512 matches the registry's integrity field, and it still declares no dependencies. Raised to 0.68.0 on 2026-11-12; checksum is the registry tarball sha256. Issue #6017 retains 0.68.0 pending protocol qualification: both baseline 0.68.0 and candidate 0.74.1 reject the worker's empty MCP allow-list (Invalid policy rule: mcpName is required if specified) and skip the worker-owned per-run system settings file. This is a pre-existing adapter fault, not an upgrade regression. Removing the allow-list started an unselected user MCP server in the candidate probe; do not bypass containment to complete the upgrade."
+      "notes": "The third registered coding-agent provider (Issue #4107) — Quorum's judge rather than a planner. The checksum is of the published package @google/gemini-cli-<version>.tgz, which declares no dependencies and ships the whole CLI as a JavaScript bundle: one artefact for every architecture, hence a single noarch checksum. That bundle runs on Node, which is why the Node toolchain layer is built before the provider layer. Pinned but not in installedProviders: a default image stays Claude-only, and `--build-arg AGENT_PROVIDERS=\"claude,codex,gemini\"` is what puts all three CLIs in one image. Raised from 0.55.1 to 0.65.0 on 2026-10-22 (owner: newest version of each provider): npm's `latest` tag, published 2026-10-20. The tarball's sha512 matches the registry's integrity field, and it still declares no dependencies. Raised to 0.68.0 on 2026-11-12; checksum is the registry tarball sha256. Raised to 0.74.1 by Issue #6017: npm's `latest`, published 2026-12-17T20:56Z; the tarball's sha512 matches the registry's integrity field. Both 0.68.0 and 0.74.1 reject an empty MCP allow-list and skip a system settings file the worker owns, so the adapter now sends denials as an admin policy and MCP servers through a per-run home. `.github/scripts/gemini-containment-smoke.sh` runs the real CLI against a loopback server to prove it."
     },
     {
       "id": "deepseek",
@@ -353,8 +353,8 @@
       "versionCommand": "semgrep",
       "source": "https://pypi.org/project/semgrep",
       "sha256": {
-        "arm64": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08",
-        "amd64": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
+        "amd64": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb",
+        "arm64": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
       "notes": "Backs the semgrep quality-gate stage (worker/deno/lib/semgrep_check.ts, Issue #559): without the binary that stage reported SKIPPED on every fleet run and agents met SAST findings only in CI (Issue #650). The version is not a free choice — it must equal SEMGREP_IMAGE_TAG in worker/deno/lib/pinned_actions.ts, the semgrep/semgrep image .github/workflows/semgrep.yml runs, so a local pass predicts a CI pass; container_manifest_test.ts fails the gate on drift. Semgrep's CLI is a Python application with no standalone binary release, so the pins are the manylinux wheels, one per architecture — each bundles its own ~260 MB semgrep-core. Both are fetched by pinned files.pythonhosted.org URL with curl and the shared CURL_RETRY policy, like every other artefact in the build (Issue #1016); the URL embeds the wheel's compatibility-tag string, so bump that string in the Containerfile with this version or the fetch 404s. The `pip` entry under `tools` is the installer that puts them there; Debian's python3 ships no ensurepip, so the installer is an artefact in its own right and is pinned like everything else. The wheel is installed into a /opt/semgrep virtualenv rather than the system interpreter, which PEP 668 marks externally managed. Only semgrep's own dependency wheels come from the index unverified, the same residual risk `playwright-core install --with-deps` carries for its apt set."

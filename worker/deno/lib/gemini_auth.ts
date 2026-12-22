@@ -11,9 +11,9 @@
  *
  * It also records how a Google-account login is recognised (Issue #5339), so
  * a fixed-price Gemini subscription can be told apart from a metered API key.
- * Verified against the pinned Gemini CLI 0.68.0 bundle (npm
- * `@google/gemini-cli-0.68.0.tgz`, sha256
- * `325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006`, the pin
+ * Verified against the pinned Gemini CLI 0.74.1 bundle (npm
+ * `@google/gemini-cli-0.74.1.tgz`, sha256
+ * `12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412`, the pin
  * in `container/tools.json`):
  *   - `homedir()` returns `process.env["GEMINI_CLI_HOME"]` when set, else
  *     `os.homedir()`; the global directory is `<home>/.gemini`

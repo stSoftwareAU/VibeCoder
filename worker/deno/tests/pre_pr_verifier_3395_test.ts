@@ -1024,7 +1024,7 @@ Deno.test("verifierDisallowedTools denies Bash outright on Gemini and leaves oth
 
 Deno.test({
   name:
-    "runPrePrVerifier on Gemini spawns with a settings file that denies the shell, and is checked rather than refused (Issue #5341)",
+    "runPrePrVerifier on Gemini spawns with a policy file that denies the shell, and is checked rather than refused (Issue #5341)",
   permissions: { run: true, read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
   async fn() {
@@ -1034,8 +1034,8 @@ Deno.test({
     try {
       const seen: Array<{ tools: readonly string[]; settings: string }> = [];
       const runnerErrors: string[] = [];
-      const body =
-        `cat "$GEMINI_CLI_SYSTEM_SETTINGS_PATH" > "$(dirname "$0")/settings"
+      const body = `for policy in "$@"; do :; done
+cat "$policy" > "$(dirname "$0")/settings"
 exit 0
 `;
       const deps = makeDeps(async (options) => {
@@ -1081,20 +1081,9 @@ exit 0
         "WebSearch",
         "Bash",
       ]);
-      assertEquals(
-        JSON.parse(seen[0]!.settings),
-        {
-          tools: {
-            exclude: [
-              "enter_plan_mode",
-              "exit_plan_mode",
-              "web_fetch",
-              "google_web_search",
-              "run_shell_command",
-            ],
-          },
-          experimental: { enableAgents: false },
-        },
+      assertStringIncludes(
+        seen[0]!.settings,
+        'toolName = ["enter_plan_mode", "exit_plan_mode", "invoke_agent", "web_fetch", "google_web_search", "run_shell_command"]',
       );
     } finally {
       await Deno.remove(root, { recursive: true });

@@ -190,6 +190,64 @@ Deno.test("provider variant CI keeps the fresh build and complete provider verif
   }
 });
 
+/** The step that runs the worker's Gemini adapter against the built image. */
+function adapterProblems(job: Job): string[] {
+  const steps = job.steps as Record<string, unknown>[];
+  const at = (name: string) => steps.findIndex((item) => item.name === name);
+  const index = at("Verify the Gemini adapter against the real CLI offline");
+  const step = steps[index];
+  return step && index > at("Build and verify every provider together") &&
+      step.if === "env.IMAGE_CHANGED == 'true'" &&
+      Object.keys(step).sort().join() === "if,name,run" &&
+      String(step.run).trim() ===
+        'set -euo pipefail\n.github/scripts/gemini-containment-smoke.sh "vibe-coder:all-providers-${ARCH}"'
+    ? []
+    : ["the built Gemini CLI must be exercised through the worker's adapter"];
+}
+
+Deno.test("provider variant CI exercises the real Gemini CLI on both architectures", () => {
+  const job = workflow.jobs["provider-variants"]!;
+  assertEquals(adapterProblems(job), []);
+  const name = "Verify the Gemini adapter against the real CLI offline";
+  for (
+    const change of [
+      undefined,
+      { "continue-on-error": true },
+      { run: "true" },
+      { if: "false" },
+    ]
+  ) {
+    const altered = structuredClone(job);
+    const steps = altered.steps as Record<string, unknown>[];
+    altered.steps = steps.flatMap((step) =>
+      step.name !== name ? [step] : change ? [{ ...step, ...change }] : []
+    );
+    assertEquals(adapterProblems(altered), [
+      "the built Gemini CLI must be exercised through the worker's adapter",
+    ]);
+  }
+});
+
+Deno.test("provider variant CI self-checks every tool and records OS packages on both architectures", () => {
+  const steps = workflow.jobs["provider-variants"]!.steps as Record<
+    string,
+    unknown
+  >[];
+  const step = steps.find((item) =>
+    item.name === "Check every pinned tool and record the OS packages"
+  )!;
+  assertEquals(Object.keys(step).sort(), ["if", "name", "run"]);
+  assertEquals(step.if, "env.IMAGE_CHANGED == 'true'");
+  const run = String(step.run);
+  assertEquals(run.startsWith("set -euo pipefail\n"), true);
+  assertEquals(
+    run.includes("mod.ts toolchain-selfcheck --base-dir /workspace"),
+    true,
+  );
+  assertEquals(run.includes("--entrypoint dpkg-query"), true);
+  assertEquals(run.includes("|| true"), false);
+});
+
 function evidenceProblems(job: Job): string[] {
   const step = (job.steps as Record<string, unknown>[]).find((item) =>
     item.name === "Upload provider build evidence"
@@ -203,12 +261,12 @@ function evidenceProblems(job: Job): string[] {
       step?.if === "env.IMAGE_CHANGED == 'true'" &&
       inputs?.name === "provider-variants-${{ matrix.arch }}" &&
       inputs?.path ===
-        "${{ runner.temp }}/provider-versions-${{ matrix.arch }}.txt\n${{ runner.temp }}/image-id-${{ matrix.arch }}.txt\n" &&
+        "${{ runner.temp }}/provider-versions-${{ matrix.arch }}.txt\n${{ runner.temp }}/image-id-${{ matrix.arch }}.txt\n${{ runner.temp }}/os-packages-${{ matrix.arch }}.txt\n" &&
       inputs?.["if-no-files-found"] === "error" &&
       inputs?.["retention-days"] === 14
     ? []
     : [
-      "provider build evidence must include versions and image IDs for its architecture",
+      "provider build evidence must include versions, image IDs and OS packages for its architecture",
     ];
 }
 
@@ -226,7 +284,7 @@ Deno.test("provider build evidence refuses missing or mismatched artefacts", () 
     )!;
     Object.assign(step.with as Record<string, unknown>, change);
     assertEquals(evidenceProblems(altered), [
-      "provider build evidence must include versions and image IDs for its architecture",
+      "provider build evidence must include versions, image IDs and OS packages for its architecture",
     ]);
   }
 });

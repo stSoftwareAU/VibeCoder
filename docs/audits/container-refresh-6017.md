@@ -2,7 +2,9 @@
 
 This record compares the refreshed branch with `main@684ce0443fd4`.
 Authoritative release metadata was re-queried on 21 December 2026. Routine
-external releases clear the 24-hour floor; no new advisory exemption is used.
+external releases clear the 24-hour floor. One advisory exemption is used: `sudo`
+(DSA-6727-1). Gemini, `sudo`, AWS Emulator and the browser rows were re-checked
+on 22 December.
 Publication times and download integrity are separate evidence. Unknowns remain
 unknown, and selected pins are not a deployment report.
 
@@ -32,9 +34,12 @@ Classification: **partially superseded**.
   0.31.0 package uses WASM grammars. The inline npm source assertions are replaced
   by execution tests of its shared installer. The contributing-guide change
   updates the PowerShell version; it removes no unrelated guidance.
-- #6046 remains open and exclusively owns Playwright, MCP, Chromium, FFmpeg,
-  browser dependency/seed files and matching CI changes. Browser pins are
-  untouched here; final browser parity remains blocked on that delivery.
+- #6066 delivered the browser remediation for #6046 (CVE-2026-155242). Main's
+  Playwright, MCP, Chromium, headless-shell and FFmpeg pins, seed and lock files
+  and CI changes are merged here unchanged.
+- #6068 delivered the same Claude 2.1.353 and Codex 0.179.0 pins; they are
+  merged without duplication. The Floci upgrade is owned by #6067, so this
+  branch keeps main's Floci pin.
 
 ## Complete selection inventory
 
@@ -48,7 +53,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | --- | --- | --- | --- | --- |
 | claude | 2.1.322 | 2.1.353 | 2026-12-18T17:39:47.684Z (latest platform) | updated |
 | codex | 0.167.2 | 0.179.0 | 2026-12-17T22:51:58Z | updated |
-| gemini | 0.68.0 | 0.68.0 | 2026-11-10T21:22:49.277Z | held |
+| gemini | 0.68.0 | 0.74.1 | 2026-12-17T20:56:09.845Z | updated |
 | deepseek | 2.1.322 | 2.1.353 | 2026-12-18T17:39:47.684Z (latest platform) | updated |
 | shellcheck | 0.11.0 | 0.12.0 | 2026-12-03T04:47:02Z | updated |
 | actionlint | 1.7.12 | 1.7.12 | 2026-03-30T17:49:21Z | current-release |
@@ -68,19 +73,19 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | pyyaml | 6.0.5 | 6.0.5 | 2026-12-15T00:31:17.357270Z | current-release |
 | codegraph | 1.6.7 | 1.6.7 | 2026-11-30T15:13:17Z | current-release |
 | rtk | 1.4.0 | 1.4.0 | 2026-12-16T08:26:32Z | current-release |
-| floci | 2.3.0 | 2.7.0 | 2026-12-15T07:09:24.454006Z | updated |
+| floci | 2.3.0 | 2.3.0 | unknown | excluded, owned by #6067 |
 | tokeneconomizer | 0.1.0 | 0.1.0 | 2026-10-26T17:03:30Z | current-release |
 | aws-cli | 2.40.3 | 2.44.5 | 2026-12-18T22:50:24Z | updated |
 | aws-emulator | 1.0.385 | 1.0.385 | unknown | unknown |
 | gh | 2.108.0 | 2.108.0 | 2026-12-16T21:45:37Z | current-release |
 | pip | 26.3.1 | 26.3.1 | 2026-12-10T06:47:33.919026Z | current-release |
 | jq | 1.8.2 | 1.8.2 | 2026-06-20T14:11:27Z | current-release |
-| playwright-core | 1.61.0-alpha-1778188671000 | 1.61.0-alpha-1778188671000 | unknown | blocked |
+| playwright-core | 1.61.0-alpha-1778188671000 | 1.66.1 | 2026-12-17T23:46:01.714Z | delivered by #6066 |
 | docker.io/library/ruby | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | 3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | present by 2026-12-20T01:55:50Z | updated |
 | docker.io/denoland/deno | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | 2026-12-09T10:48:18.471870Z | current-release |
-| docker.io/floci/floci | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | 2.7.0@sha256:a1e100040c3930a17ac3cf475a26688bd9c11b87ddfed37a3064259312338687 | 2026-12-15T07:09:24.454006Z | updated |
-| sudo | 1.9.16p2-3+deb13u5 | 1.9.16p2-3+deb13u5 | unknown | unknown |
-| playwright-mcp | 0.0.75 | 0.0.75 | unknown | blocked |
+| docker.io/floci/floci | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | unknown | excluded, owned by #6067 |
+| sudo | 1.9.16p2-3+deb13u5 | 1.9.16p2-3+deb13u8 | 2026-12-21T13:55:17Z | security-updated |
+| playwright-mcp | 0.0.75 | 0.0.88 | 2026-12-17T23:32:35.159Z | delivered by #6066 |
 | zizmor | 1.29.0 | 1.33.1 | 2026-11-22T22:36:57Z | updated |
 | TruffleHog | 3.97.0 | 3.100.2 | 2026-12-17T15:52:12Z | updated |
 | Trivy | 0.70.0 (Action default) | 0.77.0 | 2026-12-01T10:54:41Z | updated |
@@ -101,8 +106,12 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   on both architectures. The native manifest host remains inaccessible
   locally; byte identity was established independently rather than selecting
   a version from an npm alias alone.
-- Gemini: retain 0.68.0 pending upgrade qualification. Both the baseline and
-  candidate fail the worker no-MCP protocol; see the real observations below.
+- Gemini: raised to 0.74.1 after fixing the adapter defect that blocked it; see
+  the observations below.
+- sudo: Debian DSA-6727-1 lists the earlier `deb13u5` pin as vulnerable and
+  `deb13u8` as the fix for trixie, so the 24-hour window does not apply. The
+  package was about 12 hours old when selected. Its changelog calls it the first
+  version to reach the archive with the fixes.
 - Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
   warnings or overwrite other repositories' toolchain policies.
 - Semgrep and Checkov: host-side verification resolved the earlier worker-egress
@@ -110,15 +119,14 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   to their PyPI hashes. Its OCI index and both platform manifests were verified,
   then all CI/local references moved together. Checkov 3.4.15's OCI index and
   both platform manifests were likewise verified. Exact receipts are in JSON.
-- Floci: the 2.7.0 OCI index, AMD64/ARM64 manifests and every downloaded layer
-  matched their content digests. The native `/app/application` was independently
-  extracted and hashed for each platform; those hashes and the image move together.
+- Floci: excluded. #6067 owns the upgrade and its verification.
 - AWS CLI: both 2.44.5 versioned Linux archives are now independently downloaded
   and hashed from the official distribution host. The last-modified timestamp
   clears the release-age floor. No signature-verification claim is made. The
   shared CI/container installer still verifies the exact archive and runs the
-  installed version check. AWS Emulator's official LTS endpoint still returns
-  HTTP 403; its existing version, revision and hashes remain held as unknown.
+  installed version check. AWS Emulator's official LTS endpoint returns HTTP 403
+  from two networks, so its newest version is unknown; the version, revision and
+  hashes are unchanged.
 - Ruby 3.4-trixie: the immutable Docker Official Images metadata snapshot
   `03f0eced2dd8952d662ed464edbaf3be06614a28` records the selected OCI index
   and separate AMD64/ARM64 manifest digests, both with Ruby 3.4.13. The snapshot
@@ -127,12 +135,12 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   The upstream local package list names a different image ID and is excluded.
 - Deno bin-2.9.9: the host verified the existing OCI index and both platform
   manifests; Docker Hub records publication on 9 December, 10:48:18 UTC. No
-  change is needed. Debian's security index is now reachable but does not list
-  the pinned sudo package; distro-package currency remains unverified.
+  change is needed.
 - Ruby 3.4.13 is recorded in both platform metadata sections. The base's
   bash, coreutils, git, curl, ca-certificates and Python package versions, and
-  the browser apt dependency inventory, remain unknown without a built/pulled
-  image. Host packages are not substituted for image evidence.
+  the browser apt dependency inventory, remain unknown here. The
+  `provider-variants` jobs now upload the built image's full `dpkg` inventory for
+  each architecture; no run has produced one yet.
 
 ## CI and worker parity
 
@@ -140,7 +148,7 @@ There are 16 committed `.yml` workflows, enumerated in the JSON record. The
 inventory includes their scripts, fallback Action catalogue and generated
 workflow templates. The table records selections and regression coverage. The build section
 separately records observed checkpoint CI results and provider versions; it
-does not qualify the later Ruby digest or the unmerged browser remediation.
+does not qualify the later Gemini, sudo or browser changes.
 
 | Tool | Worker selection | CI / generated selection | Evidence / deliberate difference |
 | --- | --- | --- | --- |
@@ -153,11 +161,11 @@ does not qualify the later Ruby digest or the unmerged browser remediation.
 | markdownlint-cli2 | 0.25.0 | Local exact npm install; generated manifest pin | Existing parity test and manifest-derived template |
 | cspell | 10.7.0 | No committed VibeCoder workflow installs it | Conditional local spelling tool for monitored repositories; no CI match claimed |
 | Gitleaks | 8.30.1 | Local and generated verified AMD64 CLI | Generated licensed-action path retired; full-range and merged-result scans tested with real Gitleaks |
-| Semgrep | 1.182.1 wheel | 1.182.1 digest-pinned image | Different artefacts, same version; joint hold pending OCI evidence |
+| Semgrep | 1.190.0 wheel | 1.190.0 digest-pinned image | Different artefacts, same version |
 | Rust | 1.99.1 with Clippy/rustfmt | Local manifest reader and runtime assertions; generated explicit default | Existing repository MSRV/toolchain matrices are not overwritten |
 | cargo-deny | 0.22.3 | No VibeCoder CI invocation | Retained as a fleet quality tool; no local workflow match claimed |
-| Checkov | No wheel installed; local gate uses the pinned image if available | Same 3.3.29 tag and OCI index | Complete reference unchanged in both consumers |
-| AWS CLI / Emulator | 2.40.3 / 1.0.385 LTS | Shared manifest installers in aws-emulator.yml | Version, revision and checksums stay single-source |
+| Checkov | No wheel installed; local gate uses the pinned image if available | Same 3.4.15 tag and OCI index | Complete reference moves together in both consumers |
+| AWS CLI / Emulator | 2.44.5 / 1.0.385 LTS | Shared manifest installers in aws-emulator.yml | Version, revision and checksums stay single-source |
 | cargo-audit / cargo-edit | Not installed | 0.23.0 / 0.13.14 | CI-only, `cargo install --locked`; local/template parity tests |
 | cargo-llvm-cov | Not installed | Generated exact 0.9.4 instead of floating | MSRV 1.87, compatible with retained Rust; fresh CI execution pending |
 | zizmor / TruffleHog / Trivy | Not installed | 1.33.1 / 3.100.2 / 0.77.0 | First two archives match GitHub asset digests; Trivy input and runtime assertion are explicit |
@@ -196,17 +204,17 @@ same YAML; both read no licence or provider credential.
   completed successfully using the worker's argument builder, including hooks. The recorded stream covers tool output versus final
   answer and aggregated token usage. `codex-code-mode-host --help` exits 0;
   the complete standalone gRPC protocol is not verified.
-- Gemini: both 0.68.0 and 0.74.1 tarballs pass npm integrity and SHA-256
-  checks. The candidate completes a reduced-argv loopback exchange, but both
-  versions reject the actual no-MCP worker argv before the first request:
-  `Invalid policy rule: mcpName is required if specified (cannot be empty)`.
-  Both also skip worker-owned system settings because the parent is not
-  root-owned. This is pre-existing adapter behaviour, not a demonstrated
-  upgrade regression. Omitting the allow-list in the candidate probe started
-  an unselected user MCP server, so that workaround is rejected. The baseline
-  pin and adapter remain; their protocol qualification is unresolved. The
-  candidate recording protects parsing only. Completing the adapter's no-MCP
-  and per-run containment qualification remains part of #6017.
+- Gemini: both 0.68.0 and 0.74.1 reject the empty MCP allow-list the worker sent
+  (`mcpName is required if specified`) and skip a system settings file that root
+  does not own, so tool denials were never applied. The adapter now passes
+  denials as an `--admin-policy` file, MCP servers through a private
+  `GEMINI_CLI_HOME`, and one random server name when a run has no MCP servers.
+  `.github/scripts/gemini-containment-smoke.ts` drives the real CLI through that
+  adapter against a loopback server. Both versions passed on macOS ARM64: an
+  allowed control call ran, denied tools and command prefixes did not, no
+  unselected user or repository MCP server started, the selected one did, and
+  sessions resumed with and without MCP. CI runs it inside the image on both
+  architectures; that run is still to come.
 - Credential containment and provider selection retain their existing
   regression suites; no live credential or authentication service is used for
   those tests.
@@ -229,13 +237,25 @@ cross-repository write authority to fix their new compiler warnings.
 
 ## Build and delivery boundary
 
-The resumed workspace had 494 GiB free. Docker and Podman are absent, including
-both managed Docker sockets. No local build was possible.
+No local build was made. The newest complete build evidence is
+[run 50741386251](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251)
+at `1e954c547`: the default image and the all-provider image built fresh and
+passed on AMD64 and ARM64. It predates the Gemini, `sudo`, Floci and #6066
+changes, so it is **not** evidence for them. Inside the AMD64 image the worker's
+self-check verified 22 toolchains against the manifest, including ShellCheck
+0.12.0, Semgrep 1.190.0, Node 24.24.0 and Rust 1.99.1.
+
+| Architecture | All-provider image configuration ID | Reported provider versions |
+| --- | --- | --- |
+| AMD64 | `sha256:6a1d281f153e7d6ec82a07faddcc138656c1ae2d185a74ebc30d9cea13488915` | Claude/DeepSeek 2.1.353; Codex 0.179.0; Gemini 0.68.0 |
+| ARM64 | `sha256:f9a4940e1b950b678da5e1488193fd9a9d479ec26f598941acfdff5f7010eb2a` | Claude/DeepSeek 2.1.353; Codex 0.179.0; Gemini 0.68.0 |
+
+The variants jobs now also run that self-check on both architectures.
 
 [Container CI run 50737723570](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50737723570)
-uses checkpoint `047068871068c4b1993bc2c1430dc81eff9adb86`, with the current
+is the earlier run. It used checkpoint `047068871068c4b1993bc2c1430dc81eff9adb86`, with the current
 selected runtime versions/checksums and refreshed Ruby base. Both native
-provider jobs and the default ARM64 job passed; default AMD64 is still running.
+provider jobs and the default ARM64 job passed; default AMD64 had not finished when it was read.
 Manifest notes and fixture assertions were corrected subsequently, so this is
 checkpoint build evidence, not final-head release qualification. The uploaded
 provider reports were retrieved. The GitHub results-receiver log host returned
@@ -257,9 +277,23 @@ and run the Codex host help. Existing default-image jobs verify common tools
 and isolation. This covers the default set and four-provider coexistence,
 rather than a separate build for every non-empty subset. Cache invalidation
 also retains the existing image-identity regression tests; a deliberately
-seeded stale Docker layer was not exercised. Final-head required CI and browser
-parity after #6046 remain unverified. No image was published and no live fleet
+seeded stale Docker layer was not exercised. Final-head CI remains
+unverified. No image was published and no live fleet
 rollout was observed.
+
+## Upgrading ShellCheck from an older image
+
+A branch that raises the ShellCheck pin is worked on inside the previous image.
+The publication gate used to refuse its push, because CI's version differed from
+the installed one. The gate now accepts the push only when all three hold:
+
+- the installed version is exactly what the running image was built with;
+- the branch's own `container/tools.json` pins the version its CI requires;
+- the changed scripts pass the installed version.
+
+It then warns that the new version is left to CI, which builds the candidate
+image and lints with it before the required check passes. Every other mismatch
+is still refused, and nothing is installed into a running worker.
 
 ## New-module security review
 
@@ -299,5 +333,4 @@ skipped because no worker config is present; Checkov was skipped because its
 pinned executable/image and a container runtime are absent. The manifest gate
 passed 945 tests with one ignored test. A focused 370-test pass verified the
 workflow-context, hardening, audit and inventory integrations after repair.
-These results do not replace fresh CI/image execution or the Gemini protocol
-qualification gap above.
+These results do not replace fresh CI and image execution.

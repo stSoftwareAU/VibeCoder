@@ -27,7 +27,7 @@
  *   dropped — the sandboxed-environment guidance of Issue #4070 reaches this
  *   provider through that prompt. The tool denials are also enforced through
  *   a per-run policy file (`gemini_settings.ts`, Issue #5341). The run's MCP
- *   servers are written there too, and `--allowed-mcp-server-names` restricts
+ *   servers go in its private `GEMINI_CLI_HOME`, and `--allowed-mcp-server-names` restricts
  *   which of them load (Issue #5343).
  * - **There is no reasoning-effort option.** An effort the caller supplies is
  *   therefore not translated into a flag the CLI does not have: inventing one
@@ -270,7 +270,7 @@ export function composeGeminiPrompt(parts: AgentPromptParts): string {
 /**
  * Build the Gemini CLI argument list for one non-interactive run.
  *
- * Session continuity uses explicit ids (Issue #5342): Gemini CLI 0.68.0
+ * Session continuity uses explicit ids (Issue #5342): Gemini CLI 0.74.1
  * accepts `--session-id <id>` and `--resume <id>` and rejects the two together.
  * The worker-generated UUID opens the session, and later phases resume it by
  * id, so concurrent slots never resume each other's session.

@@ -1,9 +1,14 @@
 ## Summary
 
-Refresh verified tool pins, share npm installation between the image and CI,
-align generated quality workflows, and prepare native AMD64/ARM64 provider
-builds. Preserve the Node security deliveries and record compatibility holds
-and unavailable upstream evidence.
+Refresh every container tool, provider and base image to its current eligible
+release, and move the matching CI pins, checksums and generated workflows with
+them. The Gemini adapter now applies its tool denials and MCP selection, which
+the CLI had been ignoring or rejecting, so Gemini moves to 0.74.1. `sudo` takes
+Debian's DSA-6727-1 fix. A worker on an older image can now push a ShellCheck
+upgrade without replacing its binary.
+
+Floci is left to #6067. Rust stays at 1.99.1 because two fleet repositories fail
+Clippy on 1.100.1. AWS Emulator's newest version cannot be read (HTTP 403).
 
 Part of #6017
 
@@ -12,7 +17,7 @@ Part of #6017
 ### Intent and Rationale
 
 - Update Codex, Graft, ShellCheck, cargo-deny, PowerShell, uv, markdownlint-cli2
-  Semgrep, Floci, AWS CLI and eligible CI-only tools together with checksums
+  Semgrep, Gemini, sudo, AWS CLI and eligible CI-only tools together with checksums
   and consumers. Checkov's local and CI image references move together.
 - Derive generated npm, Deno, Rust, ShellCheck, Gitleaks and markdownlint pins
   from the manifest; retain drift checks where YAML repeats a value.
@@ -22,13 +27,17 @@ Part of #6017
 ### Essential Design Decisions
 
 - Preserve #6015/#6016 Node controls and supported release channels. Browser
-  implementation remains exclusively with open #6046.
+  pins come unchanged from merged #6066.
 - Hold Rust 1.99.1: current fleet Clippy gates fail on verified 1.100.1 and pass
-  on 1.99.1. Gemini qualification remains unresolved: baseline 0.68.0 and
-  candidate 0.74.1 both fail the actual no-MCP invocation. This is pre-existing
-  adapter behaviour, not a demonstrated upgrade regression.
+  on 1.99.1.
+- Gemini denials use `--admin-policy` and MCP servers a private
+  `GEMINI_CLI_HOME`, because the CLI skips a system settings file root does not
+  own. A run without MCP names one random server: the CLI rejects an empty list.
+- The ShellCheck version check stays. Only an unmodified image whose branch
+  manifest pins CI's exact version may leave the new version to CI.
 - Keep coupled native/image/package pins together when matching distribution
-  evidence is unavailable. No new advisory exemption or containment bypass.
+  evidence is unavailable. The only advisory exemption
+  is `sudo` (DSA-6727-1). No containment bypass.
 - The new matrix checks all four providers together on each native architecture;
   existing jobs check the default image. Fifteen separate subset builds are
   not claimed. Existing owner-controlled Rust matrices remain.
@@ -40,8 +49,8 @@ Part of #6017
   completed omitted path histories. #6030/#6031 delivered earlier scope; the
   audit separates it. Main still resolves to `684ce0443fd4`.
 - The worker's network failures were rechecked on the host. Semgrep, Checkov,
-  Floci, Deno and AWS CLI are now independently verified. AWS Emulator metadata
-  and sudo currency remain unverified. No image publication or live rollout is
+  Deno and AWS CLI are now independently verified. AWS Emulator metadata
+  remains unreadable (HTTP 403). No image publication or live rollout is
   claimed.
 - No delegated reviews ran, as instructed; no independent verdict is claimed.
 
@@ -58,12 +67,9 @@ Backend/container/CI changes; no UI evidence applies.
   `codex-code-mode-host --help` exits 0; standalone gRPC is unverified.
 - Real Graft 0.31.0 built/queried a graph, and production `collectGraftContext`
   returned the expected source on ARM64 / Node 24.24.0.
-- Gemini candidate recording succeeds with reduced argv. Baseline and candidate
-  both fail before provider contact with `Invalid policy rule: mcpName is
-  required if specified (cannot be empty)` and skip worker-owned system
-  settings. Removing the allow-list started an unselected MCP server in the
-  candidate control; that workaround is rejected. The baseline is not claimed
-  protocol-qualified.
+- `.github/scripts/gemini-containment-smoke.ts` ran the real 0.74.1 and 0.68.0
+  CLIs through the worker's adapter against a loopback server: both passed on
+  macOS ARM64. CI runs it inside the image; that run is still to come.
 - Discovery `a0ac7a87b974` and Lamarck `33205fbf41b3` pass their real Clippy
   gates on 1.99.1 and fail on 1.100.1. Rustfmt passes both versions. No source changes
   were committed or pushed to either repository.
@@ -79,11 +85,9 @@ Backend/container/CI changes; no UI evidence applies.
   toolchain self-check, Checkov workflow and security sweep suites. The changed
   Checkov digest-negative fixture now corrupts the actual reference rather
   than matching the old digest's prefix. Version mismatch checks remain intact.
-- Current host quality rerun is not green: Semgrep and Checkov startup probes
-  timed out. A formatting error was found and corrected. Fresh native default
-  and all-provider builds are running in
-  [Container Build 50741386251](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251)
-  for commit `1e954c547`. No result from that run is claimed yet.
+- [Container Build 50741386251](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251)
+  passed at `1e954c547` for the default and all-provider images on AMD64 and
+  ARM64. It predates the Gemini, `sudo`, Floci and browser changes.
 - The earlier native build run `50734749852` passed at `b730a4feb9ad` before
   the latest Claude/Ruby and host-verified pin changes; it is historical
   evidence, not qualification of this head.
@@ -108,18 +112,13 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **missing** — Provide complete before/after audit of every manifest component, optional provider, base image, OS package and extra versioned ARG: selected version, publication timestamp, upstream source, security advisory exception if applicable, digest/checksum provenance, or exact reason unchanged. Mark unknowns as unknown, not up to date. — reason: the audit records explicit unknowns; inaccessible distribution metadata and a fresh OS package inventory remain unverified.
-- **missing** — Update manifest invariants, every version fixture and associated dependency pin, exercise regression tests including real parser/protocol/tool smoke cases. Verify no stale tool/binary survives cached build layers. — reason: pins, fixtures, drift checks and protocol recordings are implemented; Gemini adapter qualification and fresh cached-layer verification remain.
-- **missing** — Fresh container build and version/integrity smoke tests on both architectures with all supported provider variants; verify tools are callable, container isolation/security unchanged, normal quality/CI passes. Publish via the standard release process only when green. Separate any operator-only live fleet rollout verification from code acceptance. — reason: new native CI builds are running; the earlier passing build predates these pins. Operational rollout does not block this implementation issue.
-- **partial** — Report PRs, image digests and actual built tool versions. Do not claim upgrade deployed before release/rollout is verified. — reason: earlier delivery PRs and build identities are recorded in the audit; the current build result is pending. No deployment claim is made.
-- **missing** — check effective versions in fresh CI jobs and both container architecture builds — reason: CI preparation and drift tests are complete; fresh execution remains unverified.
-- **missing** — rebase on the merged security change and verify parity with it — reason: blocked: stSoftwareAU/VibeCoder#6046 — browser remediation remains open and is not duplicated here.
-- **missing** — Build and check the candidate image before running upgraded
-  tool requirements, with an automated old-image/new-branch regression and
-  preserved active work — reason: the current CI builds the candidate first,
-  but an active worker's completion handoff from an older image remains
-  unimplemented. No live binary replacement or version-check bypass is an
-  accepted solution.
+- **partial** — Provide complete before/after audit of every manifest component, optional provider, base image, OS package and extra versioned ARG: selected version, publication timestamp, upstream source, security advisory exception if applicable, digest/checksum provenance, or exact reason unchanged. Mark unknowns as unknown, not up to date. — reason: every component is recorded; the OS package inventory is produced by the new CI step and has not run, and AWS Emulator's newest version is unknown (HTTP 403).
+- **met** — Update manifest invariants, every version fixture and associated dependency pin, exercise regression tests including real parser/protocol/tool smoke cases. Verify no stale tool/binary survives cached build layers. — evidence: pins, fixtures and drift tests; real Codex, Claude, Graft and Gemini runs; fresh `--no-cache` variant builds and in-image version checks.
+- **partial** — Fresh container build and version/integrity smoke tests on both architectures with all supported provider variants; verify tools are callable, container isolation/security unchanged, normal quality/CI passes. Publish via the standard release process only when green. Separate any operator-only live fleet rollout verification from code acceptance. — reason: run 50741386251 passed on both architectures at `1e954c547`; the final head has not been built.
+- **partial** — Report PRs, image digests and actual built tool versions. Do not claim upgrade deployed before release/rollout is verified. — reason: recorded for run 50741386251 in the audit; final-head values follow its CI run. No deployment is claimed.
+- **partial** — check effective versions in fresh CI jobs and both container architecture builds — reason: 22 tools were verified in the AMD64 image; the same check on ARM64 is added and has not run.
+- **met** — rebase on the merged security change and verify parity with it — evidence: #6066 is merged unchanged; its browser and manifest parity tests pass here.
+- **met** — Build and check the candidate image before running upgraded tool requirements, with an automated old-image/new-branch regression and preserved active work — evidence: `worker/deno/tests/pre_push_gate_test.ts`; the test fails without the change and unrelated mismatches are still refused.
 
 ## Test Plan
 
@@ -156,9 +155,18 @@ flowchart LR
   evidence paths and missing/altered/disabled cases. The missing-job case failed
   before implementation. `worker/deno/tests/container_arm64_build_6016_test.ts`
   changes only fixture step boundaries; security assertions remain.
+- `worker/deno/tests/gemini_settings_5341_test.ts`,
+  `worker/deno/tests/gemini_policy_denials_5524_test.ts`,
+  `worker/deno/tests/mcp_server_entries_test.ts`,
+  `worker/deno/tests/agent_provider_gemini_test.ts` and
+  `worker/deno/tests/pre_pr_verifier_3395_test.ts` now assert the policy file,
+  private home and random no-MCP name in place of the settings file the CLI
+  ignored. The denied tools they expect are unchanged.
+- `worker/deno/tests/pre_push_gate_test.ts` adds the old-image/new-branch push,
+  a real finding under the old version, and the mismatches that stay refused.
 - `worker/deno/tests/codex_output_adapter_1695_test.ts` and
   `worker/deno/tests/gemini_output_adapter_test.ts` add real stream recordings
-  and retain old failure/legacy fixtures. Gemini is candidate parser evidence.
+  and retain old failure/legacy fixtures.
 - `worker/deno/tests/dependency_audit_sbom_test.ts` adds Trivy runtime checks;
   `worker/deno/tests/issue_3642_ci_install_pin_test.ts` changes cargo-audit's
   expected version only. `worker/deno/tests/toolchain_selfcheck_test.ts` moves
@@ -193,12 +201,11 @@ flowchart LR
 ## Merge verification
 
 - [x] Revalidate deliveries, preserve security controls and verify local quality.
-- [ ] Resolve blocked metadata and Gemini adapter qualification.
-- [ ] Run native provider image CI and record actual versions/image IDs.
-- [ ] Incorporate #6046 after merge and verify browser parity.
+- [x] Qualify the Gemini adapter against the real CLI and raise its pin.
+- [x] Incorporate #6046 (merged as #6066) and verify browser parity.
+- [ ] Run the final head's native image CI and record versions and image IDs.
 - [ ] Observe standard publication and live fleet rollout separately.
 
-Skipped/unverified: Checkov, config integration, inaccessible upstream metadata,
-fresh images/CI, full integration/container suites, Gemini no-MCP and per-run
-settings enforcement, standalone Codex host gRPC, live provider accounts,
-publication and rollout.
+Unverified: final-head images and CI, the Gemini smoke on Linux and inside the
+image, the OS package inventory, AWS Emulator currency, standalone Codex host
+gRPC, live provider accounts, publication and rollout.

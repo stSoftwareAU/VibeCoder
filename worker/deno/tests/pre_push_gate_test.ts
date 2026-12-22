@@ -35,6 +35,7 @@ import {
   repoCiRunsCspell,
   repoShellcheckPolicy,
   runAffectedShellcheckChecks,
+  runningImageShellcheckPin,
   runPrePushGate,
   unfollowableImportRoots,
   workflowRunsCspell,
@@ -883,6 +884,8 @@ async function commitShellcheckFiles(
     SHELLCHECK_WORKFLOW(flags, version),
   );
   for (const [path, contents] of Object.entries(files)) {
+    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    await Deno.mkdir(`${clone}/${dir}`, { recursive: true });
     await Deno.writeTextFile(`${clone}/${path}`, contents);
   }
   await git(clone, "add", "-A");
@@ -1680,6 +1683,121 @@ Deno.test("runPrePushGate: a CI and worker ShellCheck version mismatch is incomp
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+/** A container manifest pinning only ShellCheck. */
+const shellcheckManifest = (version: string) =>
+  JSON.stringify({ toolchains: [{ id: "shellcheck", version }] });
+
+Deno.test("runPrePushGate: a branch that raises the image's ShellCheck pin is pushed from the old image, for CI's candidate image to check (Issue #6017)", async () => {
+  const { root, clone } = await makeRepoWithDocCommit();
+  try {
+    const tip = await commitShellcheckFiles(clone, {
+      "changed.sh": "#!/bin/sh\ntrue\n",
+      "container/tools.json": shellcheckManifest(STUB_SHELLCHECK_VERSION),
+    });
+    const push = (
+      opts: {
+        fails?: boolean;
+        image?: string | null;
+        installed?: string;
+        seen?: string[];
+      },
+    ) =>
+      runPrePushGate({
+        cwd: clone,
+        stdin: prePushInput(tip),
+        preFlightCommands: [],
+        ...stubShellcheck(opts.installed ?? "0.11.0"),
+        imageShellcheckPin: () =>
+          Promise.resolve(opts.image === undefined ? "0.11.0" : opts.image),
+        runner: recordingRunner(
+          (command) =>
+            opts.fails === true && command.includes("/stub/shellcheck"),
+          opts.seen ?? [],
+        ),
+      });
+
+    const seen: string[] = [];
+    const moved = await push({ seen });
+    assert(moved.ok, moved.ok ? "" : moved.error.message);
+    // The old image still lints, and the outstanding version is reported.
+    assert(seen.some((command) => command.includes("/stub/shellcheck")));
+    assert(
+      moved.value.checksRun.some((check) =>
+        check.includes(`ShellCheck ${STUB_SHELLCHECK_VERSION}`) &&
+        check.includes("candidate image") && check.includes("0.11.0")
+      ),
+      moved.value.checksRun.join("\n"),
+    );
+
+    // A finding under the old version is a real lint failure, not a pass.
+    const finding = await push({ fails: true });
+    assert(!finding.ok);
+    assertInstanceOf(finding.error, PreFlightGateError);
+
+    // Anything that is not the unmodified image keeps the version check: a
+    // host run (no image pin), a binary replaced inside the image, or an
+    // unreadable version.
+    for (
+      const opts of [
+        { image: null },
+        { installed: "0.10.0" },
+        { installed: "unknown" },
+      ]
+    ) {
+      const refused = await push(opts);
+      assert(!refused.ok, JSON.stringify(opts));
+      assertInstanceOf(refused.error, PrePushGateInfrastructureError);
+      assertStringIncludes(refused.error.message, "version mismatch");
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: a CI pin the branch's own container manifest does not deliver is still a version mismatch (Issue #6017)", async () => {
+  for (
+    const manifest of [shellcheckManifest("0.11.0"), "not json", undefined]
+  ) {
+    const { root, clone } = await makeRepoWithDocCommit();
+    try {
+      const tip = await commitShellcheckFiles(clone, {
+        "changed.sh": "#!/bin/sh\ntrue\n",
+        ...(manifest === undefined ? {} : { "container/tools.json": manifest }),
+      });
+      const seen: string[] = [];
+      const result = await runPrePushGate({
+        cwd: clone,
+        stdin: prePushInput(tip),
+        preFlightCommands: [],
+        ...stubShellcheck("0.11.0"),
+        imageShellcheckPin: () => Promise.resolve("0.11.0"),
+        runner: recordingRunner(() => false, seen),
+      });
+      assert(!result.ok, String(manifest));
+      assertStringIncludes(result.error.message, "version mismatch");
+      assertEquals(seen, []);
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  }
+});
+
+Deno.test("runningImageShellcheckPin: the pin is the worker checkout's inside the image and absent on a host (Issue #6017)", async () => {
+  const manifest = JSON.parse(
+    await Deno.readTextFile(
+      new URL("../../../container/tools.json", import.meta.url),
+    ),
+  ) as { toolchains: { id: string; version: string }[] };
+  const pinned = manifest.toolchains.find((t) => t.id === "shellcheck")!;
+  assertEquals(
+    await runningImageShellcheckPin((name) =>
+      name === "VIBE_IMAGE_AGENT_PROVIDERS" ? "claude" : undefined
+    ),
+    pinned.version,
+  );
+  assertEquals(await runningImageShellcheckPin(() => undefined), null);
 });
 
 Deno.test("runPrePushGate: a doc outside the repo's deno fmt include is not deno-checked", async () => {

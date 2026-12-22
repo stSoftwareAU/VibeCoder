@@ -41,7 +41,6 @@ import { DEEPSEEK_ENV_DENYLIST } from "../lib/deepseek_env.ts";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import { CONTAINER_IMAGE_INPUTS } from "../lib/container_image_hash.ts";
 import { buildCodexMcpConfigArgs } from "../lib/codex_executor.ts";
-import { GEMINI_SYSTEM_SETTINGS_ENV_VAR } from "../lib/gemini_settings.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
 const repoRoot = new URL("../../../", import.meta.url).pathname;
@@ -109,7 +108,7 @@ Deno.test("gemini provider - the invocation is a non-interactive single-prompt r
     "--model",
     "gemini-3-pro",
     "--allowed-mcp-server-names",
-    "",
+    allowedNamesOf(args),
     "--prompt",
     "PROMPT",
   ]);
@@ -139,7 +138,7 @@ Deno.test("gemini provider - with no model the CLI keeps its configured default"
     "yolo",
     "--skip-trust",
     "--allowed-mcp-server-names",
-    "",
+    allowedNamesOf(args),
     "--prompt",
     "hello",
   ]);
@@ -154,7 +153,10 @@ Deno.test("gemini provider - a reasoning effort is not mapped to a flag the CLI 
 
   // The Gemini CLI exposes no reasoning-effort option; inventing one would
   // fail the run outright, so the argument list is unchanged.
-  assertEquals(withEffort, withoutEffort);
+  // Only the no-MCP name differs: it is random for every run.
+  const fixedName = (args: string[]) =>
+    args.map((arg) => arg === allowedNamesOf(args) ? "no-mcp" : arg);
+  assertEquals(fixedName(withEffort), fixedName(withoutEffort));
 });
 
 Deno.test("gemini provider - the system prompt reaches Gemini, which has no --system-prompt flag", () => {
@@ -359,8 +361,11 @@ async function settingsFileFor(
   });
   assert(prepared.ok, prepared.ok ? "" : prepared.error.message);
   try {
-    const path = prepared.value.env[GEMINI_SYSTEM_SETTINGS_ENV_VAR]!;
-    return JSON.parse(await Deno.readTextFile(path));
+    const home = prepared.value.env.GEMINI_CLI_HOME;
+    if (home === undefined) return {};
+    return JSON.parse(
+      await Deno.readTextFile(`${home}/.gemini/settings.json`),
+    );
   } finally {
     await prepared.value.cleanup();
   }
@@ -433,7 +438,11 @@ Deno.test("gemini MCP servers (Issue #5343) - a run with no servers allows none 
   const root = await Deno.makeTempDir({ prefix: "gemini_mcp_5343_none_" });
   try {
     const args = gemini.buildInvocation({ prompt: "P" });
-    assertEquals(allowedNamesOf(args), "");
+    // The CLI refuses an empty name, and any fixed name could be configured by
+    // the repository, so the one allowed name is unguessable (Issue #6017).
+    const allowed = allowedNamesOf(args);
+    assertMatch(allowed, /^no-mcp-[0-9a-f-]{36}$/);
+    assert(allowed !== allowedNamesOf(gemini.buildInvocation({ prompt: "P" })));
     assertEquals(await settingsFileFor(root), {});
   } finally {
     await Deno.remove(root, { recursive: true });

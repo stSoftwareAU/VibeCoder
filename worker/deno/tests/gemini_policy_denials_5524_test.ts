@@ -17,12 +17,12 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
-  buildGeminiToolSettings,
+  buildGeminiToolDenials,
   writeGeminiRunSettings,
 } from "../lib/gemini_settings.ts";
 import {
   IMAGE_AGENT_PROVIDERS_ENV,
-  type ToolDenialSettings,
+  type ToolDenials,
 } from "../lib/agent_provider.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import {
@@ -72,15 +72,14 @@ priority = 999
 denyMessage = "Denied by the worker for this run."
 `;
 
-/** The settings object the builder admits; fails the test on a refusal. */
-function admitted(built: ToolDenialSettings) {
+/** The policy the builder admits; fails the test on a refusal. */
+function admitted(built: ToolDenials) {
   if (!built.ok) throw new Error(built.refusal.message);
   return built;
 }
 
-/** What the stub CLI saw: the settings it was pointed at and the policy tree. */
+/** What the stub CLI saw: the policy it was pointed at. */
 interface SeenByCli {
-  settings: Record<string, unknown>;
   settingsDir: string;
   policy: string;
   /** What the CLI read from stdin, and the argv it was started with. */
@@ -97,12 +96,12 @@ async function withGeminiStub<T>(
   ) => Promise<T>,
 ): Promise<{ value: T; ran: boolean; seen?: SeenByCli }> {
   // Each spawn copies its settings tree to `runs/<n>`; `runs/0` is the first.
-  const body = `settings="$GEMINI_CLI_SYSTEM_SETTINGS_PATH"
+  const body = `for policy in "$@"; do :; done
 dir="$(dirname "$0")"
 n="$(ls "$dir/runs" 2>/dev/null | wc -l | tr -d ' ')"
 mkdir -p "$dir/runs/$n"
-cp -R "$(dirname "$settings")/." "$dir/runs/$n/"
-printf '%s\\n' "$(dirname "$settings")" > "$dir/runs/$n/settings-dir"
+cp -R "$(dirname "$policy")/." "$dir/runs/$n/"
+printf '%s\\n' "$(dirname "$policy")" > "$dir/runs/$n/settings-dir"
 : > "$dir/ran"
 # The prompt arrives on stdin; record it and the argv the CLI was started with.
 cat > "$dir/runs/$n/stdin"
@@ -120,12 +119,9 @@ exit 0
     const ran = await exists(`${stub.dir}/ran`);
     if (!ran) return { value, ran };
     const seen: SeenByCli = {
-      settings: JSON.parse(
-        await Deno.readTextFile(`${stub.dir}/runs/0/settings.json`),
-      ),
       settingsDir: (await Deno.readTextFile(`${stub.dir}/runs/0/settings-dir`))
         .trim(),
-      policy: await Deno.readTextFile(`${stub.dir}/runs/0/policy/deny.toml`),
+      policy: await Deno.readTextFile(`${stub.dir}/runs/0/deny.toml`),
       stdin: await Deno.readTextFile(`${stub.dir}/runs/0/stdin`),
       argv: await Deno.readTextFile(`${stub.dir}/runs/0/argv`),
     };
@@ -181,36 +177,35 @@ function silentLogger(): Logger {
 // The builder
 // ---------------------------------------------------------------------------
 
-Deno.test("buildGeminiToolSettings - command-prefix denials become one deny rule and need no tools.exclude (PR #5524 review)", () => {
-  const built = admitted(buildGeminiToolSettings([
+Deno.test("buildGeminiToolDenials - command-prefix denials become one deny rule (PR #5524 review)", () => {
+  const built = admitted(buildGeminiToolDenials([
     "Bash(git push:*)",
     "Bash(gh pr merge:*)",
     "Bash(gh api:*)",
   ]));
-  assertEquals(built.settings, {});
   assertEquals(built.policy, PR_REVIEW_POLICY);
 });
 
-Deno.test("buildGeminiToolSettings - prefixes keep first-appearance order, once, beside a mapped tool (PR #5524 review)", () => {
-  const built = admitted(buildGeminiToolSettings([
+Deno.test("buildGeminiToolDenials - prefixes keep first-appearance order, once, beside a mapped tool (PR #5524 review)", () => {
+  const built = admitted(buildGeminiToolDenials([
     "Edit",
     "Bash(cargo:*)",
     "Bash(cargo-clippy:*)",
     "Bash(cargo:*)",
   ]));
-  assertEquals(built.settings, { tools: { exclude: ["replace"] } });
+  assertStringIncludes(built.policy ?? "", 'toolName = ["replace"]');
   assertStringIncludes(
     built.policy ?? "",
     'commandPrefix = ["cargo", "cargo-clippy"]',
   );
 });
 
-Deno.test("buildGeminiToolSettings - a list with no prefix denial carries no policy (PR #5524 review)", () => {
-  const built = admitted(buildGeminiToolSettings(["Edit", "Bash"]));
-  assertEquals(built.policy, undefined);
+Deno.test("buildGeminiToolDenials - a list with no prefix denial carries no prefix rule (PR #5524 review)", () => {
+  const built = admitted(buildGeminiToolDenials(["Edit", "Bash"]));
+  assertEquals(built.policy?.includes("commandPrefix"), false);
 });
 
-Deno.test("buildGeminiToolSettings - a Bash form that is not a plain prefix is still refused naming it (PR #5524 review)", () => {
+Deno.test("buildGeminiToolDenials - a Bash form that is not a plain prefix is still refused naming it (PR #5524 review)", () => {
   // Each probe is a Bash(...) the prefix rule must not admit; the control
   // below shows the same shape with a legal prefix is admitted.
   for (
@@ -222,17 +217,17 @@ Deno.test("buildGeminiToolSettings - a Bash form that is not a plain prefix is s
       "Bash(:*)", // empty prefix
     ]
   ) {
-    const refused = buildGeminiToolSettings(["Edit", tool]);
+    const refused = buildGeminiToolDenials(["Edit", tool]);
     assert(!refused.ok, `${tool} must be refused`);
     assertEquals(refused.refusal.kind, "missing_tool_support");
     assertStringIncludes(refused.refusal.message, tool);
   }
-  assert(buildGeminiToolSettings(["Edit", "Bash(git push:*)"]).ok);
+  assert(buildGeminiToolDenials(["Edit", "Bash(git push:*)"]).ok);
 });
 
 Deno.test({
   name:
-    "writeGeminiRunSettings - the policy file is written beside the settings, named by policyPaths, and removed on cleanup (PR #5524 review)",
+    "writeGeminiRunSettings - the policy file is named by --admin-policy and removed on cleanup (PR #5524 review)",
   permissions: { read: true, write: true, env: true },
   ignore: Deno.build.os === "windows",
   async fn() {
@@ -247,16 +242,10 @@ Deno.test({
         env: envFrom({ TMPDIR: root }),
       });
       assert(written.ok, written.ok ? "" : written.error.message);
-      const settingsPath = written.value.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH!;
-      const dir = settingsPath.slice(0, settingsPath.lastIndexOf("/"));
-      assertEquals(
-        JSON.parse(await Deno.readTextFile(settingsPath)),
-        { policyPaths: [`${dir}/policy`] },
-      );
-      assertEquals(
-        await Deno.readTextFile(`${dir}/policy/deny.toml`),
-        PR_REVIEW_POLICY,
-      );
+      const [flag, policyPath] = written.value.args;
+      assertEquals(flag, "--admin-policy");
+      const dir = policyPath!.slice(0, policyPath!.lastIndexOf("/"));
+      assertEquals(await Deno.readTextFile(policyPath!), PR_REVIEW_POLICY);
       await written.value.cleanup();
       assertEquals(await exists(dir), false);
       assertEquals([...Deno.readDirSync(root)].length, 0);
@@ -363,9 +352,6 @@ Deno.test({
       );
       assert(outcome.seen);
       assertEquals(outcome.seen.policy, PR_REVIEW_RUN_POLICY);
-      assertEquals(outcome.seen.settings, {
-        policyPaths: [`${outcome.seen.settingsDir}/policy`],
-      });
       assertEquals(await exists(outcome.seen.settingsDir), false);
       // The real PR-feedback prompt is past Linux's 128 KiB single-argument
       // cap, so the run only starts because it travels on stdin (PR #5524
@@ -432,20 +418,15 @@ Deno.test({
       );
       assert(outcome.seen);
       assertEquals(outcome.value.ok, true);
-      assertEquals(outcome.seen.settings, {
-        tools: {
-          exclude: [
-            "write_file",
-            "replace",
-            "enter_plan_mode",
-            "exit_plan_mode",
-          ],
-        },
-        policyPaths: [`${outcome.seen.settingsDir}/policy`],
-      });
       assertEquals(
         outcome.seen.policy,
         `[[rule]]
+toolName = ["write_file", "replace", "enter_plan_mode", "exit_plan_mode"]
+decision = "deny"
+priority = 999
+denyMessage = "Denied by the worker for this run."
+
+[[rule]]
 toolName = "run_shell_command"
 commandPrefix = ["cargo", "rustc", "rustup", "rustdoc", "clippy-driver", "cargo-clippy"]
 decision = "deny"

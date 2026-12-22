@@ -331,6 +331,11 @@ Deno.test("image filter - browser launcher and native probes each run image chec
       "worker/deno/setup/playwright_fs_preload.ts",
       ".github/scripts/browser-security-smoke.sh",
       ".github/scripts/browser-security-smoke.ts",
+      ".github/scripts/gemini-containment-smoke.sh",
+      ".github/scripts/gemini-containment-smoke.ts",
+      "worker/deno/lib/gemini_env.ts",
+      "worker/deno/lib/gemini_executor.ts",
+      "worker/deno/lib/gemini_settings.ts",
     ]
   ) {
     await withTempDir(async (dir) => {

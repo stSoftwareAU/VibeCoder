@@ -811,6 +811,30 @@ jobs:
           done <<< "$inventory"
           docker run --rm --network none --entrypoint codex-code-mode-host "$image" --help < /dev/null > /dev/null
           cat "$report"
+      - name: Verify the Gemini adapter against the real CLI offline
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/gemini-containment-smoke.sh "vibe-coder:all-providers-${ARCH}"
+      - name: Check every pinned tool and record the OS packages
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          # The default arm64 job checks only a few tools; this covers them all.
+          docker run --rm --entrypoint bash \
+            -v "${PWD}:/workspace:ro" -w /workspace \
+            -e DENO_DIR=/tmp/deno-cache \
+            "vibe-coder:all-providers-${ARCH}" -c '
+              set -euo pipefail
+              deno run --frozen --lock=worker/deno/deno.lock \
+                --allow-env --allow-read --allow-run \
+                worker/deno/mod.ts toolchain-selfcheck --base-dir /workspace
+            ' < /dev/null
+          docker run --rm --network none --entrypoint dpkg-query \
+            "vibe-coder:all-providers-${ARCH}" -W < /dev/null \
+            > "$RUNNER_TEMP/os-packages-${ARCH}.txt"
+          grep -E '^(bash|ca-certificates|coreutils|curl|git|python3|sudo)[[:space:]]' \
+            "$RUNNER_TEMP/os-packages-${ARCH}.txt"
       - name: Upload provider build evidence
         if: env.IMAGE_CHANGED == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -819,5 +843,6 @@ jobs:
           path: |
             ${{ runner.temp }}/provider-versions-${{ matrix.arch }}.txt
             ${{ runner.temp }}/image-id-${{ matrix.arch }}.txt
+            ${{ runner.temp }}/os-packages-${{ matrix.arch }}.txt
           if-no-files-found: error
           retention-days: 14
