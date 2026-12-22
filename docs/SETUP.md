@@ -459,8 +459,8 @@ For each monitored repository, in order:
      job that reads no stored secret has none in the Environment to protect, so
      there the policy only restricts a job that declares
      `environment: production`: the Environment is there so the job can name
-     it, and #5862 tracks pinning a cloud trust policy to the OIDC token's
-     `environment` claim (not yet done). No required reviewers and no wait
+     it, and a cloud trust policy can pin the OIDC token's `environment` and
+     `ref` claims (see [Cloud deployments with GitHub OIDC](CLOUD-OIDC.md)). No required reviewers and no wait
      timer are ever added; an existing Environment's reviewers, wait timer and
      admin-bypass setting are re-sent unchanged, so the write cannot reset
      them. Any other

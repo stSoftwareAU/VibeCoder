@@ -186,7 +186,7 @@ flowchart LR
   but pushes none. For fleet repositories, the Actions audit already flags
   `id-token: write` on jobs that do not publish (rule 9,
   `prompts/github_actions_audit/prompt.md:363`) and long-lived publish
-  tokens where OIDC trusted publishing is available (rule 11, `:382`).
+  tokens and stored cloud keys where OIDC is available (rule 11).
 - **Verdict:** SKIP. Nothing to adopt here, and the fleet side is already
   covered by the audit.
 
