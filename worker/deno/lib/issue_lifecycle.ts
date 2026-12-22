@@ -435,7 +435,20 @@ export async function ensureIssueClosedIfPrMerged(
         issueNumber,
         missing,
         ghCommandFn,
+        prNumber,
       );
+      if (dependencyRecord.externalHold?.state === "recorded") {
+        logger.info(
+          "Recorded an external-action hold for the merged PR's external criteria so discovery skips the issue until a person deletes the line (Issue #6094)",
+          {
+            repo,
+            issueNumber,
+            prNumber,
+            actions: [...dependencyRecord.externalHold.actions],
+          },
+        );
+        await invalidatePostMutation(deps.cache, repo, issueNumber);
+      }
       if (dependencyRecord.recorded.length > 0) {
         logger.info(
           "Recorded the merged PR's blocked criteria as dependencies so the gate holds the issue (Issue #5892)",

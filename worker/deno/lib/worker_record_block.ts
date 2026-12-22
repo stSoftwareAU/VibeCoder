@@ -23,8 +23,10 @@
  *   `Requires deployment of #N` line, whose sole effect is to make the
  *   dependency gate hold the issue until #N's code reaches the default branch
  *   (and lets the milestone deadlock scan raise a partial rollup of
- *   already-merged milestone work through the normal review and CI gates). All
- *   three are denials, never a path to processing unapproved content — the
+ *   already-merged milestone work through the normal review and CI gates), or
+ *   (Issue #6094) an `Awaiting external action from #N` line, whose sole effect
+ *   is to make discovery skip the issue until a person deletes the line. All
+ *   four are denials, never a path to processing unapproved content — the
  *   direction the gate already fails in.
  *
  * Separately, `content_approval_tracker.ts` also accepts the exact undone
@@ -59,7 +61,8 @@ const BLOCK_SEPARATOR = "\n\n";
  * The only line shapes permitted inside the block: the dependency line
  * `buildDependencyLine` writes, with or without an `owner/repo` prefix,
  * (Issue #2873) the time-deferral line `buildTimeDeferralLine` writes, and
- * (Issue #5725) the {@link REQUIRES_DEPLOYMENT_LINE} deployment prerequisite.
+ * (Issue #5725) the {@link REQUIRES_DEPLOYMENT_LINE} deployment prerequisite,
+ * and (Issue #6094) the {@link EXTERNAL_ACTION_HOLD_LINE} external-action hold.
  */
 const PERMITTED_LINE =
   /^Depends on (?:[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+)?#\d+$/;
@@ -74,6 +77,15 @@ const DEFERRED_UNTIL_LINE =
  * code reaches the default branch — a denial, never a path to unapproved work.
  */
 const REQUIRES_DEPLOYMENT_LINE = /^Requires deployment of #\d+$/;
+
+/**
+ * Strict `Awaiting external action from #N` line (Issue #6094), N being the
+ * same-repo merged PR whose closure block left only `external:` criteria unmet.
+ * Its sole effect is to make discovery skip the issue until a person deletes
+ * the line — a denial, never a path to unapproved work.
+ */
+export const EXTERNAL_ACTION_HOLD_LINE =
+  /^Awaiting external action from #(\d{1,9})$/;
 
 /** Matches a delimited block, capturing its content; tolerates CRLF. */
 function blockPattern(): RegExp {
@@ -109,7 +121,8 @@ export function isMachineOwnedContent(content: string): boolean {
   if (meaningful.length === 0) return false;
   return meaningful.every((line) =>
     PERMITTED_LINE.test(line) || DEFERRED_UNTIL_LINE.test(line) ||
-    REQUIRES_DEPLOYMENT_LINE.test(line)
+    REQUIRES_DEPLOYMENT_LINE.test(line) ||
+    EXTERNAL_ACTION_HOLD_LINE.test(line)
   );
 }
 

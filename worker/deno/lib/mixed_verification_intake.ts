@@ -109,6 +109,15 @@ const AUTOMATED_CHECK_RE =
   /\b(?:automated[ \t]+tests?|unit[ \t]+tests?|regression[ \t]+tests?|hermetic|fixtures?|synthetic|in[ \t]+ci)\b/i;
 
 /**
+ * True when `text` names a post-release or real-world context (after the
+ * release, on the live account, in production, and so on). Issue #6094 reuses
+ * it to leave such an `external:` step for the verification intake.
+ */
+export function namesPostReleaseContext(text: string): boolean {
+  return POST_RELEASE_CONTEXT_RE.test(text);
+}
+
+/**
  * Classify one acceptance criterion.
  *
  * A criterion is post-release evidence only when it names a verification term
@@ -122,7 +131,7 @@ const AUTOMATED_CHECK_RE =
  */
 export function classifyCriterion(text: string): CriterionClass {
   const evidence = VERIFICATION_TERM_RE.test(text) &&
-    POST_RELEASE_CONTEXT_RE.test(text) &&
+    namesPostReleaseContext(text) &&
     !ACTIVATION_GATE_RE.test(text) &&
     !CONSEQUENTIAL_GATE_RE.test(text) &&
     !AUTOMATED_CHECK_RE.test(text);

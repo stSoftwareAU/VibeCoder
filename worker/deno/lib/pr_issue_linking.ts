@@ -1162,6 +1162,7 @@ export async function closeIssuesForMergedPrs(
               issueNumber,
               missing,
               ghCommandFn,
+              pr.number,
             );
             options?.logFn?.(
               `[close-merged-pr] ${repo}#${issueNumber}: PR #${pr.number} ` +
@@ -1171,11 +1172,15 @@ export async function closeIssuesForMergedPrs(
             );
             // Issue #5892: a failed record is retried next cycle, so the PR is
             // not marked processed. A recorded dependency changed the issue
-            // body, so the cached open-issue list is stale.
+            // body, so the cached open-issue list is stale; so does a newly
+            // recorded external-action hold (Issue #6094).
             if (dependencyRecord.error !== undefined) {
               heldBack = true;
             }
-            if (dependencyRecord.recorded.length > 0) {
+            if (
+              dependencyRecord.recorded.length > 0 ||
+              dependencyRecord.externalHold?.state === "recorded"
+            ) {
               mutated = true;
             }
             continue;

@@ -15,6 +15,14 @@
  * `external:`. An entry with any other reason, or no `reason:` field, is
  * doable work. While one remains nothing is recorded and no gh call is made,
  * so the issue stays queued for the next run to finish the doable part.
+ *
+ * The hold (Issue #6094): when every unmet entry is blocked or external and at
+ * least one `external:` entry names no post-release or real-world context, the worker also records `Awaiting external action from #<pr>`
+ * in the record block and posts one comment naming the step, so discovery
+ * skips the issue until a person deletes the line. A person's deletion is
+ * respected: the comment marker shows the hold was already announced, so it is
+ * not added back for that PR. A post-release `external:` step is not held
+ * (Issue #5971): the next claim's mixed-verification intake splits it.
  */
 
 import {
@@ -25,6 +33,15 @@ import {
 import { bodyDeclaresDependency } from "./blocked_deferral.ts";
 import { fieldValue } from "./closure_entry_grammar.ts";
 import { upsertWorkerRecordLine } from "./worker_record_block.ts";
+import {
+  buildExternalActionHoldComment,
+  buildExternalActionHoldLine,
+  externalActionHoldMarker,
+  externalActionHoldPrs,
+} from "./external_action_hold.ts";
+import { namesPostReleaseContext } from "./mixed_verification_intake.ts";
+import { issueCommentsContainMarker } from "./issue_comment_pages.ts";
+import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 
 /** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
 const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
@@ -47,8 +64,9 @@ const UNREADABLE_CAP = 200;
  *
  * @param unmetEntries - Closure-entry texts that are partial or missing.
  * @returns De-duplicated (case-insensitive) references in entry order, the
- *   `blocked:` reasons that name no readable issue reference, and the number
- *   of doable entries.
+ *   `blocked:` reasons that name no readable issue reference, the number of
+ *   doable entries, and the full text of each `external:` entry in order
+ *   (Issue #6094).
  */
 export function blockedCriteriaDependencies(
   unmetEntries: readonly string[],
@@ -56,10 +74,12 @@ export function blockedCriteriaDependencies(
   dependencies: BlockedDependency[];
   unreadable: string[];
   doable: number;
+  external: string[];
 } {
   const dependencies: BlockedDependency[] = [];
   const unreadable: string[] = [];
   const seen = new Set<string>();
+  const external: string[] = [];
   let doable = 0;
   for (const text of unmetEntries) {
     const reason = fieldValue(text, "reason");
@@ -67,7 +87,10 @@ export function blockedCriteriaDependencies(
       doable++;
       continue;
     }
-    if (EXTERNAL_PREFIX_RE.test(reason)) continue;
+    if (EXTERNAL_PREFIX_RE.test(reason)) {
+      external.push(text);
+      continue;
+    }
     const prefix = reason.match(BLOCKED_PREFIX_RE);
     if (!prefix) {
       doable++;
@@ -90,7 +113,7 @@ export function blockedCriteriaDependencies(
     seen.add(key);
     dependencies.push(dep);
   }
-  return { dependencies, unreadable, doable };
+  return { dependencies, unreadable, doable, external };
 }
 
 /**
@@ -140,25 +163,44 @@ export interface BlockedDependencyRecord {
    * 0 when not applicable.
    */
   heldForDoable: number;
+  /**
+   * The external-action hold for the merged PR (Issue #6094), present only
+   * when an `external:` step naming no post-release context was left unmet: `recorded` when this
+   * run added the hold line, `kept` when it was already there, `released`
+   * when a person deleted it (so it is not added back).
+   */
+  externalHold?: {
+    prNumber: number;
+    actions: string[];
+    state: "recorded" | "kept" | "released";
+  };
   error?: string;
 }
 
 /**
- * Record the unmet entries' blocked references as `Depends on` lines in the
- * issue body. Nothing is recorded, and no gh call is made, while any unmet
- * entry is doable work (Issue #5892). Never throws; a failure is returned in
- * `error`.
+ * Record the unmet entries' blocked references as `Depends on` lines, and any
+ * `external:` step naming no post-release context as an `Awaiting external action` hold (Issue
+ * #6094), in the issue body. Nothing is recorded, and no gh call is made,
+ * while any unmet entry is doable work (Issue #5892). Never throws; a failure
+ * is returned in `error`.
  */
 export async function recordBlockedCriteriaDependencies(
   repo: string,
   issueNumber: number,
   unmetEntries: readonly string[],
   ghCommandFn: (args: string[]) => Promise<string>,
+  prNumber: number,
+  authorOptions: AlertDedupAuthorOptions = {},
 ): Promise<BlockedDependencyRecord> {
-  const { dependencies, unreadable, doable } = blockedCriteriaDependencies(
-    unmetEntries,
+  const { dependencies, unreadable, doable, external } =
+    blockedCriteriaDependencies(unmetEntries);
+  // Issue #5971: an `external:` step naming a post-release or real-world
+  // context is not held; the next claim's mixed-verification intake splits it
+  // off. The fail direction is queued, the pre-#6094 behaviour.
+  const holdEntries = external.filter((entry) =>
+    !namesPostReleaseContext(entry)
   );
-  if (dependencies.length === 0) {
+  if (dependencies.length === 0 && holdEntries.length === 0) {
     return { recorded: [], unreadable, heldForDoable: 0 };
   }
   // Issue #5892: a doable criterion keeps the issue queued, so its blocked
@@ -188,22 +230,73 @@ export async function recordBlockedCriteriaDependencies(
       repo,
       issueNumber,
     });
-    if (next.added.length === 0) {
-      return { recorded: [], unreadable, heldForDoable: 0 };
+    let body = next.body;
+    let externalHold: BlockedDependencyRecord["externalHold"];
+    let commentToPost: string | undefined;
+    if (holdEntries.length > 0) {
+      const actions = holdEntries.map(externalActionOf);
+      const present = externalActionHoldPrs(body).includes(prNumber);
+      const commented = await issueCommentsContainMarker(
+        repo,
+        issueNumber,
+        externalActionHoldMarker(prNumber),
+        ghCommandFn,
+        authorOptions,
+      );
+      if (!present && commented) {
+        // A person deleted the line after the hold was announced: do not add
+        // it back.
+        externalHold = { prNumber, actions, state: "released" };
+      } else {
+        if (!present) {
+          body = upsertWorkerRecordLine(
+            body,
+            buildExternalActionHoldLine(prNumber),
+          );
+        }
+        externalHold = {
+          prNumber,
+          actions,
+          state: present ? "kept" : "recorded",
+        };
+        if (!commented) {
+          commentToPost = buildExternalActionHoldComment(
+            prNumber,
+            actions,
+            dependencies.length > 0,
+          );
+        }
+      }
     }
-    await ghCommandFn([
-      "issue",
-      "edit",
-      String(issueNumber),
-      "--repo",
-      repo,
-      "--body",
-      next.body,
-    ]);
+    // Edit first, then comment, so a failed edit never leaves a marker that
+    // suppresses the hold.
+    if (body !== data.body) {
+      await ghCommandFn([
+        "issue",
+        "edit",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        body,
+      ]);
+    }
+    if (commentToPost !== undefined) {
+      await ghCommandFn([
+        "issue",
+        "comment",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--body",
+        commentToPost,
+      ]);
+    }
     return {
       recorded: next.added.map(formatDependencyRef),
       unreadable,
       heldForDoable: 0,
+      ...(externalHold ? { externalHold } : {}),
     };
   } catch (error) {
     return {
@@ -213,6 +306,12 @@ export async function recordBlockedCriteriaDependencies(
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/** An external entry's reason with the `external:` prefix removed. */
+function externalActionOf(entry: string): string {
+  const reason = fieldValue(entry, "reason") ?? entry;
+  return reason.replace(EXTERNAL_PREFIX_RE, "").trim();
 }
 
 /** The reason suffix describing a record attempt; empty when nothing applies. */
@@ -233,6 +332,15 @@ export function describeDependencyRecord(
     } not blocked on another issue, so the issue stays queued to finish ${
       one ? "it" : "them"
     }`;
+  }
+  const hold = result.externalHold;
+  if (result.error === undefined && hold !== undefined) {
+    note += hold.state === "released"
+      ? ` — a person removed PR #${hold.prNumber}'s external-action hold, so ` +
+        "the issue stays queued and the hold is not added back (Issue #6094)"
+      : ` — holding the issue for PR #${hold.prNumber}'s external step(s) ` +
+        `until a person deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
+        `line (Issue #6094): ${hold.actions.join("; ")}`;
   }
   if (result.unreadable.length > 0) {
     note += ` — blocked reason(s) name no readable issue reference: ${

@@ -40,6 +40,7 @@ Deno.test("blockedCriteriaDependencies - parses blocked reasons in order, de-dup
       unreadable: [],
       // `not blocked: #9` names no blocked or external reason, so it is doable.
       doable: 1,
+      external: [entry("external: operator run")],
     },
   );
 });
@@ -190,6 +191,7 @@ Deno.test("recordBlockedCriteriaDependencies - a mixed blocked and doable set le
     42,
     [entry("blocked: #77 — plan"), entry("tests still to write")],
     store.gh,
+    100,
   );
   assertEquals(result.recorded, []);
   assertEquals(result.heldForDoable, 1);
@@ -205,6 +207,7 @@ Deno.test("recordBlockedCriteriaDependencies - a blocked criterion beside an ext
     42,
     [entry("blocked: #77 — plan"), entry("external: operator must run X")],
     store.gh,
+    100,
   );
   assertEquals(result.recorded, ["#77"]);
   assertEquals(result.heldForDoable, 0);
@@ -218,19 +221,29 @@ Deno.test("recordBlockedCriteriaDependencies - a blocked criterion beside an ext
     ),
     "the stored body declares Depends on #77",
   );
+  // Issue #6094: `operator must run X` is an executable external step, so the
+  // body also carries the hold for the merged PR.
+  assertStringIncludes(after.body, "Awaiting external action from #100");
   store.assertDecoysUntouched();
 });
 
 Deno.test("recordBlockedCriteriaDependencies - recording twice leaves one dependency line (Issue #5892)", async () => {
   const store = new FakeGithubIssues();
   const entries = [entry("blocked: #77 — plan")];
-  await recordBlockedCriteriaDependencies("org/repo", 42, entries, store.gh);
+  await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    entries,
+    store.gh,
+    100,
+  );
   const once = store.get().body;
   const again = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
     entries,
     store.gh,
+    100,
   );
   assertEquals(again.recorded, []);
   assertEquals(store.get().body, once);
@@ -410,6 +423,7 @@ Deno.test("recordBlockedCriteriaDependencies - an issue view with no body field 
     42,
     [entry("blocked: #77")],
     store.gh,
+    100,
   );
   assertEquals(result.recorded, []);
   assertStringIncludes(result.error ?? "", "no body field");
@@ -423,6 +437,7 @@ Deno.test("recordBlockedCriteriaDependencies - an unreadable reason leaves the i
     42,
     [entry("blocked: GRQ-AutoTrader#8311 — plan")],
     store.gh,
+    100,
   );
   assertEquals(result.unreadable, ["blocked: GRQ-AutoTrader#8311 — plan"]);
   assertEquals(result.recorded, []);
