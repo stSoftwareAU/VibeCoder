@@ -35,6 +35,7 @@ Deno.test("Issue #5776: shared review covers retained code and protects current 
   assertPins(brief, [
     "even if unreachable",
     "current compatibility requirements",
+    "tests or fixtures that still assert the superseded behaviour",
   ]);
 });
 

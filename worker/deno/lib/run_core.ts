@@ -1533,6 +1533,15 @@ export interface RunCoreDeps {
   ) => { lastToolCallAtMs?: number; lastChunkAtMs?: number } | undefined;
 
   /**
+   * Run an agent-backed Priority 1.x handler under the per-minute run
+   * pressure line (Issue #6090), the same line an issue run logs (Issue
+   * #4815), so a guest that freezes in PR feedback or a CI fix leaves a
+   * reading taken after the handler started. Optional — absent, the handler
+   * runs unwrapped.
+   */
+  withRunPressureTicks?: <T>(work: () => Promise<T>) => Promise<T>;
+
+  /**
    * Reset iteration-scoped in-memory caches at the start of each
    * main-loop iteration (Issue #1783). Optional so test deps can omit
    * it. Called alongside `resetGhCallMetrics` so the registry mirrors
@@ -3582,12 +3591,17 @@ async function executePriorityHandler(
         );
         return grantMs;
       };
+      const run = () =>
+        runAsAgentRunOwner(
+          owner,
+          () => handler.execute({ deadlineEpochMs: handlerDeadlineEpochMs }),
+        );
       const watch = await runWithWatchdog(
+        // Issue #6090: agent-backed handlers log the run pressure line too.
         () =>
-          runAsAgentRunOwner(
-            owner,
-            () => handler.execute({ deadlineEpochMs: handlerDeadlineEpochMs }),
-          ),
+          handler.agentBacked === true && deps.withRunPressureTicks
+            ? deps.withRunPressureTicks(run)
+            : run(),
         {
           hardTimeoutMs,
           softTimeoutMs: config.handlerSoftTimeoutSeconds * 1000,
