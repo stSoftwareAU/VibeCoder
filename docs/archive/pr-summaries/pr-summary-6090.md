@@ -14,6 +14,7 @@ worker log.
 
 This PR still does not find or fix what froze the guest. That evidence is only
 in GRQ-3's `~/logs/hard-kill-archive/`, and this container cannot read it.
+
 Part of #6090.
 
 ## Spec
@@ -47,14 +48,14 @@ Part of #6090.
 - Intent revalidation: clear — reviewed main@1c47f05773ad — since
   2026-12-22T09:11:50Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classified **actionable**. PR #6098 merged earlier as
-  `Part of #6090`. It added per-minute liveness ticks to agent-backed
-  priority handlers.
+  `Part of #6090`. It added per-minute liveness ticks to agent-backed priority
+  handlers.
 - The `stSoftwareAU/GRQ-VibeCoder-logs` record
   `runs/GRQ-3/2026-12-22/unknown-0-vibe-mxyfrw49-fd1553.metadata.json` has
-  `"repository": "unknown"`, `"issueNumber": 0`, and this `workerLog.absentReason`:
-  "no worker log lines tagged unknown#0, and no serial 'Processing issue
-  unknown#0' line, were found". Older hard kills on GRQ-25 and GRQ-23 have the
-  same `unknown-0` records.
+  `"repository": "unknown"`, `"issueNumber": 0`, and this
+  `workerLog.absentReason`: "no worker log lines tagged unknown#0, and no serial
+  'Processing issue unknown#0' line, were found". Older hard kills on GRQ-25 and
+  GRQ-23 have the same `unknown-0` records.
 - The archiver is `callbacks/always.sh` and `grq_worker_log_excerpt` in
   `callbacks/lib/common.sh` in `stSoftwareAU/GRQ-VibeCoder`. It keeps lines that
   match `^\[<date> …\] <LEVEL>: \[[A-Za-z0-9_-]+ <repository>#<issue>\]`. I read
@@ -108,10 +109,10 @@ Issues cited in the diff:
     `[agent-progress] pr_feedback:` line (the form production logs). The test
     asserts that line and the `Processing PR feedback` line start with
     `[pr stSoftwareAU/GRQ-AutoTrader#9314]`. Evidence built from the tail at
-    that moment gives `hardKillTerminalRun` repo
-    `stSoftwareAU/GRQ-AutoTrader`, issue `9314` and phase `pr-feedback`.
+    that moment gives `hardKillTerminalRun` repo `stSoftwareAU/GRQ-AutoTrader`,
+    issue `9314` and phase `pr-feedback`.
   - **No leak:** a line logged after the pass returns ends in exactly
-    `] INFO: next cycle`, with no `[pr ` tag. The positive control asserts that
+    `] INFO: next cycle`, with no `[pr` tag. The positive control asserts that
     at least one line during the pass carried the tag.
   - On the base-branch processor, both tests failed (0 passed, 2 failed). After
     the fix, both pass.
