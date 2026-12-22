@@ -547,7 +547,10 @@ asks for the review explicitly:
   dismissed. An approval, fresh or carried over a clean base sync, does not
   outrank it. An unreadable review list refuses the merge with the cause (fail
   closed). The owner's emergency merge is the owner merging by hand or
-  dismissing the review; the worker adds no override.
+  dismissing the review; the worker adds no override. This hold covers
+  default-branch targets only. A worker direct merge onto any other base
+  (`milestone/**` included) reads no reviews, so a change request does not hold
+  it there.
 - **Then the freshness recheck**
   ([Issue #5693](#merge-result-freshness-issue-5693)). Just before the merge
   call the base comparison is read again. A moved base defers the PR as
