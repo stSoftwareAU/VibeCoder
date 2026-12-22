@@ -90,7 +90,7 @@ import { resolveOwnUid } from "./private_cache_dir.ts";
 import { PROVIDER_ISOLATION_FAILED_MARKER } from "./failure_diagnosis.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
 import {
-  prepareProviderInvocation,
+  prepareVerifiedProviderInvocation,
   type ProviderInvocation,
 } from "./provider_invocation.ts";
 import { posix } from "node:path";
@@ -1856,10 +1856,7 @@ async function runClaudeWithTimeoutBody(
     // Container providers are isolated even when no GitHub App is configured.
     if (runningInContainerImage(appEnv)) {
       try {
-        if (Deno.build.os !== "linux") {
-          throw new Error("Linux namespaces are required");
-        }
-        providerInvocation = await prepareProviderInvocation({
+        providerInvocation = await prepareVerifiedProviderInvocation({
           provider,
           childEnv: sanitisedEnv,
           env: appEnv,
@@ -1869,15 +1866,8 @@ async function runClaudeWithTimeoutBody(
             invocationRequest.sessionResumeState,
             provider.id,
           )?.sessionId,
-        });
-        const probe = await probeAgentCredentialMask(
-          providerInvocation.masks,
-          resolveOwnUid(),
           unshareBinary,
-          [providerInvocation.rootMask],
-          Deno.pid,
-        );
-        if (!probe.ok) throw new Error(probe.reason);
+        });
         agentCredentialMasks = [...providerInvocation.masks];
         agentCredentialRootMasks = [providerInvocation.rootMask];
       } catch (error) {

@@ -435,6 +435,171 @@ Deno.test("Issue #5973: restart recovers only its selected session and refreshed
   }
 });
 
+/** A durable Codex login, and a rewrite of a run's copy as its CLI would. */
+async function codexLoginFixture() {
+  const fixture = await providerInvocationFixture();
+  const seed = `${fixture.dir}/seed`;
+  const login = (refresh: string, account = "selected-account") => ({
+    auth_mode: "chatgpt",
+    tokens: {
+      access_token: `access-for-${refresh}`,
+      refresh_token: refresh,
+      account_id: account,
+    },
+  });
+  await Deno.mkdir(seed);
+  await Deno.writeTextFile(
+    `${seed}/auth.json`,
+    JSON.stringify(login("synthetic-first")),
+    { mode: 0o600 },
+  );
+  fixture.parent.CODEX_HOME = `${fixture.dir}/codex-login`;
+  await initialiseCodexHome(seed, fixture.env);
+  const read = async (home: string) =>
+    JSON.parse(await Deno.readTextFile(`${home}/auth.json`));
+  return {
+    fixture,
+    login,
+    read,
+    durable: () => read(fixture.parent.CODEX_HOME!),
+    refresh: (home: string, refresh: string, account?: string) =>
+      Deno.writeTextFile(
+        `${home}/auth.json`,
+        JSON.stringify(login(refresh, account)),
+      ),
+    sweep: () => sweepProviderInvocationState(fixture.parent.WORK_DIR!),
+  };
+}
+
+Deno.test("Issue #5973: the start-up sweep recovers a login refreshed by a killed run that no session names", async () => {
+  const { fixture, login, read, durable, refresh, sweep } =
+    await codexLoginFixture();
+  try {
+    const killed = await fixture.prepare("codex");
+    await killed.invocation.started();
+    await refresh(killed.config, "synthetic-second");
+    await sweep();
+    assertEquals(await durable(), login("synthetic-second"));
+    await assertRejects(() => Deno.stat(killed.config), Deno.errors.NotFound);
+    const next = await fixture.prepare("codex");
+    assertEquals(await read(next.config), login("synthetic-second"));
+    await next.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: a killed run's refresh reaches a run for a different session, before and after the sweep", async () => {
+  for (const swept of [false, true]) {
+    const { fixture, login, read, durable, refresh, sweep } =
+      await codexLoginFixture();
+    try {
+      const killed = await fixture.prepare("codex", SESSION);
+      await killed.invocation.started();
+      await refresh(killed.config, "synthetic-second");
+      await Deno.mkdir(`${killed.config}/sessions`);
+      await Deno.writeTextFile(
+        `${killed.config}/sessions/rollout.jsonl`,
+        "retained-conversation",
+      );
+      if (swept) {
+        await sweep();
+        await assertRejects(
+          () => Deno.stat(`${killed.config}/auth.json`),
+          Deno.errors.NotFound,
+          undefined,
+          "a recovered login must not stay beside the resumable session",
+        );
+      }
+      const other = await fixture.prepare(
+        "codex",
+        "87654321-4321-4321-8321-cba987654321",
+      );
+      assertEquals(await read(other.config), login("synthetic-second"));
+      assertEquals(await durable(), login("synthetic-second"));
+      await other.invocation.started();
+      await refresh(other.config, "synthetic-third");
+      await other.invocation.finish();
+      // The older copy must not replace the newer login when it is resumed.
+      const resumed = await fixture.prepare("codex", SESSION);
+      assertEquals(await read(resumed.config), login("synthetic-third"));
+      assertEquals(await durable(), login("synthetic-third"));
+      assertEquals(
+        await Deno.readTextFile(`${resumed.config}/sessions/rollout.jsonl`),
+        "retained-conversation",
+      );
+      await resumed.invocation.finish();
+    } finally {
+      await fixture.cleanup();
+    }
+  }
+});
+
+Deno.test("Issue #5973: recovery publishes a live run's refresh without losing its later one", async () => {
+  const { fixture, login, durable, refresh } = await codexLoginFixture();
+  try {
+    const live = await fixture.prepare("codex");
+    await live.invocation.started();
+    await refresh(live.config, "synthetic-second");
+    const other = await fixture.prepare("codex");
+    assertEquals(await durable(), login("synthetic-second"));
+    await refresh(live.config, "synthetic-third");
+    await live.invocation.finish();
+    assertEquals(await durable(), login("synthetic-third"));
+    await other.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: recovery refuses another account or an aliased login, and keeps a refresh it could not write", async () => {
+  const { fixture, login, durable, refresh, sweep } = await codexLoginFixture();
+  try {
+    const changed = await fixture.prepare("codex");
+    await changed.invocation.started();
+    await refresh(changed.config, "synthetic-other", "unselected-account");
+    await sweep();
+    assertEquals(await durable(), login("synthetic-first"));
+    await assertRejects(() => Deno.stat(changed.config), Deno.errors.NotFound);
+
+    if (Deno.build.os !== "windows") {
+      const aliased = await fixture.prepare("codex");
+      await aliased.invocation.started();
+      const outside = `${fixture.dir}/outside.json`;
+      await Deno.writeTextFile(outside, JSON.stringify(login("synthetic-out")));
+      await Deno.remove(`${aliased.config}/auth.json`);
+      await Deno.symlink(outside, `${aliased.config}/auth.json`);
+      await sweep();
+      assertEquals(await durable(), login("synthetic-first"));
+      assertEquals(
+        JSON.parse(await Deno.readTextFile(outside)),
+        login("synthetic-out"),
+      );
+      await assertRejects(
+        () => Deno.stat(aliased.config),
+        Deno.errors.NotFound,
+      );
+    }
+
+    const killed = await fixture.prepare("codex");
+    await killed.invocation.started();
+    await refresh(killed.config, "synthetic-second");
+    if (Deno.build.os !== "windows") {
+      // The durable home cannot be written on this start.
+      await Deno.chmod(fixture.parent.CODEX_HOME!, 0o500);
+      await sweep();
+      assertEquals(await durable(), login("synthetic-first"));
+      await Deno.stat(killed.config);
+      await Deno.chmod(fixture.parent.CODEX_HOME!, 0o700);
+    }
+    await sweep();
+    assertEquals(await durable(), login("synthetic-second"));
+    await assertRejects(() => Deno.stat(killed.config), Deno.errors.NotFound);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 Deno.test("Issue #5973: a failed recovery-index write removes only its temporary invocation and incomplete snapshot", async () => {
   const fixture = await providerInvocationFixture();
   try {

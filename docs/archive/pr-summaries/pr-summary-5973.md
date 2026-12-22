@@ -36,6 +36,15 @@ branch's provisioning and canonical mount safeguards. Closes #5973.
   and session ID. Legacy shared histories are retained, not imported wholesale.
   Cleanup deletes only the invocation's temporary directory or its own
   incomplete snapshot; durable session snapshots remain.
+- A killed run's login refresh is recovered from a worker-only record
+  (`logins-v1/`) by the next invocation on that login and by the start-up sweep,
+  under the same lock, comparison and account check. The directory is kept when
+  the write could not be made.
+- The fleet review round's Claude, Codex and DeepSeek spawns use the same
+  verified boundary through `prepareVerifiedProviderInvocation`. Its fallback
+  chain is unchanged: a refusal ends the round, a missing Codex CLI still skips
+  Astra. Codex state sits beside the round's own Codex home so that a refresh
+  outlives a killed container.
 - An isolation refusal follows the existing GitHub-mint infrastructure-refusal
   path, with an anchored worker marker ahead of quoted causes, rather than the
   agent-outcome `WORKER_GATE_MARKERS` categories. It gets bounded infrastructure
@@ -87,7 +96,20 @@ branch's provisioning and canonical mount safeguards. Closes #5973.
   production runner launched a stub agent which kept its selected access and
   could not read the pool, another invocation's state or the worker's `/proc`
   entry.
-- By hand in the same container, inside and outside the boundary: `claude`,
+- Killed-run recovery: the four new tests in
+  `worker/deno/tests/provider_invocation_5973_test.ts` failed before the fix (the
+  durable login kept the spent token, or the only copy was deleted) and pass
+  after it.
+- `worker/deno/tests/review_round_boundary_5973_test.ts`: with the boundary
+  switched off, the refusal test fails because the CLI is spawned. Its
+  real-namespace steps ran, not skipped, on apple-container 1.2.2 inside image
+  `vibe-coder:740e94057109` with 89 tests passing across the boundary suites.
+- By hand on the same runtime, with the log directory mounted from the host and
+  synthetic logins: a round fell from a usage-limited stub Claude to a stub Codex
+  that refreshed its login, and the container was killed. The next container's
+  round wrote the refresh back and its Codex received it. The real `claude` and
+  `codex` CLIs also started inside the boundary there.
+- By hand in the earlier image, inside and outside the boundary: `claude`,
   `codex`, `gh`, `cargo` and `deno` started, a git commit succeeded, a
   group-shared file was written, and headless Chromium rendered a page with and
   without its own sandbox. No live credential was used.

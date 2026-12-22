@@ -16,7 +16,11 @@ import { canonicalLaunchPath } from "./provider_launch_mounts.ts";
 import {
   type AgentCredentialRootMask,
   agentCredentialRootMask,
+  probeAgentCredentialMask,
 } from "./agent_credential_mask.ts";
+import { resolveOwnUid } from "./private_cache_dir.ts";
+import { redactSecrets } from "./secret_redaction.ts";
+import { defaultLogger } from "./logger.ts";
 import { copyDirectory } from "./session_manager.ts";
 import { withFileLock } from "./file_lock.ts";
 import { atomicWrite } from "./file_utils.ts";
@@ -47,6 +51,8 @@ function providerHomes(
 }
 
 const SESSION_INDEX_DIR = "sessions-v1";
+/** Beside the invocation directories, so no agent can read or change it. */
+const LOGIN_RECORD_DIR = "logins-v1";
 const PRIVATE_STATE_NAME = /^(?:invocation|session)-[A-Za-z0-9_-]+$/;
 
 /** How long an unused session snapshot stays resumable. */
@@ -75,23 +81,158 @@ async function namesIn(dir: string): Promise<string[]> {
   }
 }
 
+/** Where an invocation's copy of a subscription login came from. */
+interface LoginRecord {
+  provider: string;
+  /** The durable login file. */
+  source: string;
+  /** Digest of the durable text this copy descends from; never the text. */
+  original: string;
+}
+
+/** A login that must not be published, however often it is retried. */
+class LoginRefusedError extends Error {}
+
+const loginRecordPath = (root: string, name: string) =>
+  `${root}/${LOGIN_RECORD_DIR}/${name}.json`;
+
+const loginPath = (provider: string, home: string) =>
+  `${providerStateHome(provider, home)}/${providerLoginFile(provider)}`;
+
+async function removeIfPresent(path: string): Promise<void> {
+  try {
+    // Recursive removal does not follow symlinks.
+    await Deno.remove(path, { recursive: true });
+  } catch (error) {
+    if (!(error instanceof Deno.errors.NotFound)) throw error;
+  }
+}
+
+async function readLoginRecord(path: string): Promise<LoginRecord | null> {
+  const text = await readCredentialInput(path);
+  return text === null ? null : JSON.parse(text) as LoginRecord;
+}
+
+async function writeLoginRecord(
+  path: string,
+  record: LoginRecord,
+): Promise<void> {
+  await Deno.mkdir(posix.dirname(path), { recursive: true, mode: 0o700 });
+  const written = await atomicWrite({
+    targetFile: path,
+    content: JSON.stringify(record),
+  });
+  if (!written.ok) throw written.error;
+}
+
+/**
+ * Write one invocation's refreshed login back to the durable file, whether the
+ * invocation is finishing, still running or was killed. Under the login's lock,
+ * nothing is written unless the durable file is still the one this copy
+ * descends from, so an older copy never replaces a newer login. The record then
+ * names the text just written, so a live run's next refresh is published too.
+ *
+ * Throws {@link LoginRefusedError} for a login that may never be published
+ * (aliased, malformed or another account). Any other error may be temporary, so
+ * the caller must keep the copy.
+ */
+async function publishRefresh(root: string, name: string): Promise<void> {
+  const recordPath = loginRecordPath(root, name);
+  const found = await readLoginRecord(recordPath);
+  if (!found) return;
+  const { provider } = found;
+  const own = loginPath(provider, `${root}/${name}/config`);
+  let projected: string;
+  try {
+    if (await canonicalLaunchPath(own) !== own) {
+      throw new Error("subscription state aliases another path");
+    }
+    const text = await readCredentialInput(own);
+    if (text === null) return;
+    projected = provisionSubscriptionLogin(provider, text);
+  } catch (error) {
+    throw new LoginRefusedError(
+      error instanceof Error ? error.message : String(error),
+    );
+  }
+  const before = await readCredentialInput(found.source);
+  if (
+    before === null ||
+    projected === provisionSubscriptionLogin(provider, before)
+  ) return;
+  await withFileLock(`${found.source}.refresh.lock`, async () => {
+    const record = await readLoginRecord(recordPath);
+    const durable = await readCredentialInput(found.source);
+    if (
+      !record || durable === null || await digest(durable) !== record.original
+    ) return;
+    if (provider === "codex") {
+      const account = (text: string) =>
+        JSON.parse(provisionSubscriptionLogin(provider, text)).tokens
+          .account_id;
+      if (account(projected) !== account(durable)) {
+        throw new LoginRefusedError(
+          "subscription refresh changed the selected account",
+        );
+      }
+    }
+    const written = await atomicWrite({
+      targetFile: found.source,
+      content: projected,
+    });
+    if (!written.ok) throw written.error;
+    await writeLoginRecord(recordPath, {
+      ...record,
+      original: await digest(projected),
+    });
+  });
+}
+
+/**
+ * Publish every refresh that a killed or still running invocation holds for
+ * this login, so a new invocation never starts from a spent refresh token.
+ */
+async function recoverRefreshes(root: string, source: string): Promise<void> {
+  for (const file of await namesIn(`${root}/${LOGIN_RECORD_DIR}`)) {
+    const name = file.replace(/\.json$/, "");
+    if (!PRIVATE_STATE_NAME.test(name)) continue;
+    try {
+      const record = await readLoginRecord(loginRecordPath(root, name));
+      if (record?.source === source) await publishRefresh(root, name);
+    } catch (error) {
+      // The copy stays where it is for the next invocation or start-up sweep.
+      defaultLogger.warn(
+        `provider login of ${name} not recovered (Issue #5973): ${
+          redactSecrets(error instanceof Error ? error.message : String(error))
+        }`,
+      );
+    }
+  }
+}
+
 /**
  * Remove private state no later run can use: session indexes unused for
  * {@link PROVIDER_SESSION_MAX_AGE_DAYS}, then every invocation or snapshot
- * directory no remaining index names, such as the login material of an
- * invocation that was killed before its own cleanup.
+ * directory no remaining index names. A login refreshed by an invocation that
+ * was killed before its own cleanup is written back first, and its directory
+ * is kept when that write could not be made (Issue #5973).
  *
- * Only for container start, before any agent is spawned: one worker owns the
- * state volume, so every invocation directory then belongs to a dead run.
+ * With no `minAgeMs`, only for container start, before any agent is spawned:
+ * one worker owns the state volume, so every invocation directory then belongs
+ * to a dead run. State that several containers share passes an age no live
+ * invocation reaches.
  */
 export async function sweepProviderInvocationState(
   workDir: string,
   nowMs: number = Date.now(),
+  minAgeMs = 0,
 ): Promise<string> {
-  const root = resolveAgentStateDir(workDir);
-  if (!root) return "no provider state directory";
+  const stateRoot = resolveAgentStateDir(workDir);
+  if (!stateRoot) return "no provider state directory";
+  const root = await canonicalLaunchPath(stateRoot);
   const kept = new Set<string>();
   let removed = 0;
+  let unrecovered = 0;
   for (const name of await namesIn(`${root}/${SESSION_INDEX_DIR}`)) {
     const path = `${root}/${SESSION_INDEX_DIR}/${name}`;
     const info = await Deno.lstat(path);
@@ -104,16 +245,49 @@ export async function sweepProviderInvocationState(
       kept.add(saved);
       continue;
     }
-    // Recursive removal does not follow symlinks.
-    await Deno.remove(path, { recursive: true });
+    await removeIfPresent(path);
     removed++;
   }
   for (const name of await namesIn(root)) {
-    if (!PRIVATE_STATE_NAME.test(name) || kept.has(name)) continue;
-    await Deno.remove(`${root}/${name}`, { recursive: true });
-    removed++;
+    if (!PRIVATE_STATE_NAME.test(name)) continue;
+    if (minAgeMs > 0) {
+      const created = (await Deno.lstat(`${root}/${name}`)).mtime?.getTime();
+      if (nowMs - (created ?? nowMs) < minAgeMs) continue;
+    }
+    try {
+      await publishRefresh(root, name);
+    } catch (error) {
+      defaultLogger.warn(
+        `provider login of ${name} not recovered (Issue #5973): ${
+          redactSecrets(error instanceof Error ? error.message : String(error))
+        }`,
+      );
+      if (!(error instanceof LoginRefusedError)) {
+        unrecovered++;
+        continue;
+      }
+    }
+    if (kept.has(name)) {
+      // The session stays resumable; its login copy has served its purpose.
+      const record = await readLoginRecord(loginRecordPath(root, name));
+      if (record) {
+        const own = loginPath(record.provider, `${root}/${name}/config`);
+        if (
+          await canonicalLaunchPath(posix.dirname(own)) === posix.dirname(own)
+        ) {
+          await removeIfPresent(own);
+        }
+      }
+    } else {
+      await removeIfPresent(`${root}/${name}`);
+      removed++;
+    }
+    await removeIfPresent(loginRecordPath(root, name));
   }
-  return `removed ${removed} unused provider state entries, kept ${kept.size} resumable session(s)`;
+  return `removed ${removed} unused provider state entries, kept ${kept.size} resumable session(s)` +
+    (unrecovered > 0
+      ? `, kept ${unrecovered} with a login refresh still to recover`
+      : "");
 }
 
 /**
@@ -161,9 +335,11 @@ export async function prepareProviderInvocation(input: {
   workDir: string;
   cwd: string;
   sessionId?: string;
+  /** Overrides the state root derived from `workDir`. */
+  stateRoot?: string;
 }): Promise<ProviderInvocation> {
   const { provider, childEnv, env } = input;
-  const stateRoot = resolveAgentStateDir(input.workDir);
+  const stateRoot = input.stateRoot ?? resolveAgentStateDir(input.workDir);
   if (!posix.isAbsolute(stateRoot) || !env("HOME")) {
     throw new Error(
       "provider isolation requires an absolute state root and HOME",
@@ -172,8 +348,9 @@ export async function prepareProviderInvocation(input: {
   await Deno.mkdir(stateRoot, { recursive: true, mode: 0o700 });
   const root = await canonicalLaunchPath(stateRoot);
   const own = await Deno.makeTempDir({ dir: root, prefix: "invocation-" });
+  const name = posix.basename(own);
   const config = `${own}/config`;
-  let login: { source: string; own: string; original: string } | undefined;
+  let login: { source: string; original: string } | undefined;
   let finished = false;
   let started = false;
   try {
@@ -197,17 +374,14 @@ export async function prepareProviderInvocation(input: {
       (provider.id === "codex" || provider.id === "gemini") && selectedHome;
     if (subscription) {
       const source = await canonicalLaunchPath(
-        `${providerStateHome(provider.id, selectedHome)}/${
-          providerLoginFile(provider.id)
-        }`,
+        loginPath(provider.id, selectedHome),
       );
+      await recoverRefreshes(root, source);
       const original = await readCredentialInput(source);
       if (original === null) {
         throw new Error("selected subscription login is missing");
       }
-      const ownLogin = `${providerStateHome(provider.id, config)}/${
-        providerLoginFile(provider.id)
-      }`;
+      const ownLogin = loginPath(provider.id, config);
       await Deno.mkdir(posix.dirname(ownLogin), {
         recursive: true,
         mode: 0o700,
@@ -217,7 +391,12 @@ export async function prepareProviderInvocation(input: {
         provisionSubscriptionLogin(provider.id, original),
         { mode: 0o600, createNew: true },
       );
-      login = { source, own: ownLogin, original };
+      login = { source, original };
+      await writeLoginRecord(loginRecordPath(root, name), {
+        provider: provider.id,
+        source,
+        original: await digest(original),
+      });
     }
     // The account identity is never written into the index's filename or logs.
     const subscriptionAuthority = (text: string): string => {
@@ -226,42 +405,15 @@ export async function prepareProviderInvocation(input: {
         ? record.tokens.account_id ?? record.tokens.refresh_token
         : record.refresh_token;
     };
+    const loginAuthority = async (text: string) =>
+      `${await canonicalLaunchPath(selectedHome!)}:${
+        subscriptionAuthority(text)
+      }`;
     let authority = subscription
-      ? `${await canonicalLaunchPath(selectedHome!)}:${
-        subscriptionAuthority(login!.original)
-      }`
+      ? await loginAuthority(login!.original)
       : provider.credentials.envVars.map((name) => childEnv[name] ?? "").join(
         "\0",
       );
-    const persistRefresh = async (text: string) => {
-      if (!login) return;
-      const projected = provisionSubscriptionLogin(provider.id, text);
-      if (
-        projected === provisionSubscriptionLogin(provider.id, login.original)
-      ) return;
-      if (provider.id === "codex") {
-        const originalAccount =
-          JSON.parse(provisionSubscriptionLogin(provider.id, login.original))
-            .tokens.account_id;
-        if (JSON.parse(projected).tokens.account_id !== originalAccount) {
-          throw new Error("subscription refresh changed the selected account");
-        }
-      }
-      await withFileLock(`${login.source}.refresh.lock`, async () => {
-        if (await readCredentialInput(login!.source) !== login!.original) {
-          return;
-        }
-        const written = await atomicWrite({
-          targetFile: login!.source,
-          content: projected,
-        });
-        if (!written.ok) throw written.error;
-        login!.original = projected;
-        authority = `${await canonicalLaunchPath(selectedHome!)}:${
-          subscriptionAuthority(projected)
-        }`;
-      });
-    };
     const sessionKey = async (id: string) =>
       `${root}/${SESSION_INDEX_DIR}/${await digest(
         `${provider.id}\0${await canonicalLaunchPath(
@@ -311,23 +463,6 @@ export async function prepareProviderInvocation(input: {
         if (actual !== previous) {
           throw new Error("isolated session state aliases another path");
         }
-        if (login && saved.startsWith("invocation-")) {
-          const previousLogin = `${providerStateHome(provider.id, previous)}/${
-            providerLoginFile(provider.id)
-          }`;
-          if (await canonicalLaunchPath(previousLogin) !== previousLogin) {
-            throw new Error("subscription state aliases another path");
-          }
-          const recovered = await readCredentialInput(previousLogin);
-          if (recovered !== null) {
-            await persistRefresh(recovered);
-            await Deno.writeTextFile(
-              login.own,
-              provisionSubscriptionLogin(provider.id, login.original),
-              { mode: 0o600 },
-            );
-          }
-        }
         try {
           await copyState(previous, config);
         } catch (error) {
@@ -362,9 +497,16 @@ export async function prepareProviderInvocation(input: {
         )
       ),
     ];
+    // The review rounds' own Codex login and state (Issue #5127), on the log
+    // directory that every container mounts.
+    const reviewHomes = [
+      env("VIBE_REVIEW_CODEX_HOME")?.trim(),
+      `${env("HOME")}/logs/review-fleet-prs/codex`,
+    ].filter((home): home is string => Boolean(home));
     const candidates = [
       resolveCredentialDir(env),
       `${env("HOME")}/.claude.json`,
+      ...reviewHomes.flatMap((home) => [home, resolveAgentStateDir(home)]),
     ];
     for (const [id, home] of homes) {
       if (!home) continue;
@@ -393,6 +535,7 @@ export async function prepareProviderInvocation(input: {
         throw new Error("provider state path is not absolute");
       }
       const path = await canonicalLaunchPath(candidate);
+      if (path === root) continue; // The root mask hides it.
       if (contains(path, cwd) || contains(path, own)) {
         throw new Error(
           "provider isolation would hide the checkout or invocation state",
@@ -458,17 +601,21 @@ export async function prepareProviderInvocation(input: {
         if (finished) return;
         finished = true;
         const failures: unknown[] = [];
+        let keepLogin = false;
         try {
           if (started) {
             if (await canonicalLaunchPath(config) !== config) {
               throw new Error("invocation state aliases another path");
             }
             if (login) {
-              if (await canonicalLaunchPath(login.own) !== login.own) {
-                throw new Error("subscription state aliases another path");
+              try {
+                await publishRefresh(root, name);
+              } catch (error) {
+                keepLogin = !(error instanceof LoginRefusedError);
+                throw error;
               }
-              const refreshed = await readCredentialInput(login.own);
-              if (refreshed !== null) await persistRefresh(refreshed);
+              const durable = await readCredentialInput(login.source);
+              if (durable !== null) authority = await loginAuthority(durable);
             }
             // Trusted budget readers still consume the selected account's rollouts.
             if (selectedHome && subscription) {
@@ -489,8 +636,12 @@ export async function prepareProviderInvocation(input: {
           failures.push(error);
         }
         try {
-          // Recursive removal does not follow child-written symlinks.
-          await Deno.remove(own, { recursive: true });
+          // A refresh that could not be written back stays for recovery.
+          if (!keepLogin) {
+            await removeIfPresent(loginRecordPath(root, name));
+            // Recursive removal does not follow child-written symlinks.
+            await Deno.remove(own, { recursive: true });
+          }
         } catch (error) {
           failures.push(error);
         }
@@ -506,7 +657,36 @@ export async function prepareProviderInvocation(input: {
       },
     };
   } catch (error) {
+    await removeIfPresent(loginRecordPath(root, name));
     await Deno.remove(own, { recursive: true });
     throw error;
   }
+}
+
+/**
+ * Prepare the private boundary and prove it in a real namespace, for every
+ * agent spawn in the container. Throws, leaving nothing behind, when either
+ * fails: the caller must then refuse the launch.
+ */
+export async function prepareVerifiedProviderInvocation(
+  input: Parameters<typeof prepareProviderInvocation>[0] & {
+    unshareBinary?: string;
+  },
+): Promise<ProviderInvocation> {
+  if (Deno.build.os !== "linux") {
+    throw new Error("Linux namespaces are required");
+  }
+  const invocation = await prepareProviderInvocation(input);
+  const probe = await probeAgentCredentialMask(
+    invocation.masks,
+    resolveOwnUid(),
+    input.unshareBinary,
+    [invocation.rootMask],
+    Deno.pid,
+  );
+  if (!probe.ok) {
+    await invocation.finish();
+    throw new Error(probe.reason);
+  }
+  return invocation;
 }

@@ -251,8 +251,9 @@ unreadable: it must not exist inside the container at all. CI sets
 
 ## Per-invocation provider boundary (Issue #5973)
 
-`runClaudeWithTimeout` prepares private material for each container invocation,
-independently of GitHub App provisioning. `prepareProviderInvocation` reuses the
+`runClaudeWithTimeout` and the fleet review round's Claude, Codex and DeepSeek
+spawns (`review_round.ts`) prepare private material for each container
+invocation, independently of GitHub App provisioning. `prepareProviderInvocation` reuses the
 subscription projection from `provider_credential_stage.ts` and the namespace
 wrapper from `agent_credential_mask.ts`. The child gets its selected provider's
 filtered environment and a fresh CLI home. A subscription home receives only
@@ -300,11 +301,14 @@ only that session's supported data into another invocation directory, using
 `session_manager.ts`'s allowlist (Gemini chat data under `.gemini/tmp`). Legacy
 shared histories stay on disk but are not imported wholesale. Before a known
 session starts, its index points at its durable active directory so an
-interruption retains its transcript. A matching restart can recover its
-projected subscription refresh. On normal exit/cancellation, the worker
+interruption retains its transcript. On normal exit/cancellation, the worker
 persists a projected refresh under a lock and compare-before-write, so an older
 concurrent copy cannot overwrite a newer refresh. Codex account-ID changes are
-refused. Supported rollouts are copied back for trusted budget readers.
+refused. A run that is killed never reaches that step, so a worker-only record
+in `logins-v1/` names the durable login each private copy came from. Every new
+invocation on that login, and the start-up sweep, writes a leftover refresh back
+under the same rules first, whether or not a session index names the run. A
+refresh that could not be written keeps its directory for the next attempt. Supported rollouts are copied back for trusted budget readers.
 Saved snapshots copy allowlisted session data, omitting the root `auth.json`,
 `.gemini/oauth_creds.json` and settings files. Temporary invocation material is
 removed by its owner, including on failed launch. Resuming a session replaces
@@ -313,6 +317,15 @@ invocation namespaces; at the next container start, before any agent runs,
 housekeeping removes every invocation or snapshot directory no session index
 names, and indexes unused for seven days with their snapshots. Cleanup faults emit `[PROVIDER_ISOLATION_CLEANUP_FAILED]`; they do
 not enable a broader launch. This is session persistence, not a credential broker.
+
+A review round keeps its fallback chain: a refused boundary ends the round, and
+only a usage limit or a missing Codex CLI moves it on. Its Codex attempt gets a
+projection of the login in the round's own Codex home, with the private state in
+`codex-agent-state` beside it on the log directory, so a refresh outlives a
+killed round's container. Rounds run side by side, so only state older than a
+day is removed there. Other attempts keep their state on the container's own
+`/tmp`. Worker agents also have both review directories hidden, because every
+container mounts the log directory.
 
 ```mermaid
 flowchart LR
