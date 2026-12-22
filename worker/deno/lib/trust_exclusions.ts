@@ -151,6 +151,23 @@ export function normaliseGhAppLogin(login: string): string {
 }
 
 /**
+ * The login of an author, editor or actor read from a raw GraphQL query, in the
+ * REST `<slug>[bot]` form for an App (Issue #5861).
+ *
+ * GraphQL gives an App its bare slug, which a user may also be called, so only
+ * `__typename` tells them apart: every such query must select it.
+ *
+ * @returns The login, or `""` when GitHub names nobody.
+ */
+export function graphqlActorLogin(actor: unknown): string {
+  const { __typename, login } = (actor ?? {}) as Record<string, unknown>;
+  if (typeof login !== "string" || login === "") return "";
+  return __typename === "Bot" && !BOT_SUFFIX.test(login)
+    ? `${login}[bot]`
+    : login;
+}
+
+/**
  * The configuration keys that name the fleet's own GitHub logins.
  *
  * Deliberately not named `VIBE_*`: `vibe_env_registry_test.ts` treats every

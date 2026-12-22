@@ -32,6 +32,7 @@
  */
 
 import { withGraphQLSource } from "./gh_call_metrics.ts";
+import { graphqlActorLogin } from "./trust_exclusions.ts";
 
 /** The actor behind the most recent title or body edit. */
 export interface IssueEditActor {
@@ -146,12 +147,12 @@ export function unsettledHistoryWindows(
  * order.
  */
 const EDIT_ACTOR_QUERY =
-  `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){totalCount nodes{editedAt editor{login}}} timelineItems(last:100,itemTypes:[RENAMED_TITLE_EVENT]){totalCount nodes{... on RenamedTitleEvent{createdAt actor{login}}}}}}}`;
+  `query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){userContentEdits(first:100){totalCount nodes{editedAt editor{__typename login}}} timelineItems(last:100,itemTypes:[RENAMED_TITLE_EVENT]){totalCount nodes{... on RenamedTitleEvent{createdAt actor{__typename login}}}}}}}`;
 
 /** The claim check needs the newest body snapshots, in GitHub's newest-first connection. */
 const EDIT_ACTOR_DIFF_QUERY = EDIT_ACTOR_QUERY.replace(
-  "userContentEdits(first:100){totalCount nodes{editedAt editor{login}}}",
-  "userContentEdits(first:100){totalCount nodes{editedAt diff editor{login}}}",
+  "userContentEdits(first:100){totalCount nodes{editedAt editor{__typename login}}}",
+  "userContentEdits(first:100){totalCount nodes{editedAt diff editor{__typename login}}}",
 );
 
 /** Shape of the GraphQL response consumed here. */
@@ -166,14 +167,17 @@ interface EditActorResponse {
             {
               editedAt?: string | null;
               diff?: string | null;
-              editor?: { login?: string } | null;
+              editor?: { __typename?: string; login?: string } | null;
             }
           >;
         };
         timelineItems?: {
           totalCount?: number;
           nodes?: Array<
-            { createdAt?: string | null; actor?: { login?: string } | null }
+            {
+              createdAt?: string | null;
+              actor?: { __typename?: string; login?: string } | null;
+            }
           >;
         };
       } | null;
@@ -348,7 +352,7 @@ export async function resolveLastIssueEditor(
       : NaN;
     const currentTime = node?.editedAt ? Date.parse(node.editedAt) : NaN;
     candidates.push({
-      login: node?.editor?.login ?? "",
+      login: graphqlActorLogin(node?.editor),
       editedAt,
       source: "content-edit",
       ...(options?.includeDiff && typeof node?.diff === "string"
@@ -395,7 +399,7 @@ export async function resolveLastIssueEditor(
     const editedAt = toUnixSeconds(node?.createdAt);
     if (editedAt === null) continue;
     candidates.push({
-      login: node?.actor?.login ?? "",
+      login: graphqlActorLogin(node?.actor),
       editedAt,
       source: "rename",
     });

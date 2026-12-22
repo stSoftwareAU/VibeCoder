@@ -25,6 +25,8 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
+import { claimAssigneeFor } from "./github_app_identity.ts";
+
 /**
  * The stream an issue with no milestone belongs to — the default branch.
  *
@@ -124,10 +126,11 @@ export function applyInFlightClaims<T extends ClaimableIssueShape>(
     claims.filter((c) => c.repo === repo).map((c) => c.issueNumber),
   );
   if (held.size === 0) return issues;
-  const login = workerUser.toLowerCase();
+  const holder = claimAssigneeFor(workerUser);
+  const login = holder.toLowerCase();
   return issues.map((issue) => {
     if (!held.has(issue.number)) return issue;
     if (issue.assignees.some((a) => a.toLowerCase() === login)) return issue;
-    return { ...issue, assignees: [...issue.assignees, workerUser] };
+    return { ...issue, assignees: [...issue.assignees, holder] };
   });
 }
