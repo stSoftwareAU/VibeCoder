@@ -326,22 +326,25 @@ Deno.test("assessDegradation - an operator who pinned Fable 5 gets what they ask
   assertEquals(verdict.degraded, false);
 });
 
-Deno.test("assessDegradation - a tier with no current-model reference is never flagged stale (Issue #1362)", () => {
-  // The worker tracks no current Sonnet model (only Fable and, since #2560,
-  // Opus), so an older Sonnet served id stays healthy.
-  const verdict = assessDegradation(
-    [{
-      phase: "issue",
-      runStats: {
-        servedModels: ["claude-sonnet-4-5"],
-        requestedModel: "sonnet",
-        wallClockMs: 1000,
-      },
-    }],
-    "sonnet",
-    "issue",
+Deno.test("assessDegradation - an old Sonnet on an issue run is stale unless pinned", () => {
+  const id = "claude-sonnet-4-5";
+  const runs = (requestedModel: string) => [{
+    phase: "issue",
+    runStats: { servedModels: [id], requestedModel, wallClockMs: 1000 },
+  }];
+  const verdict = assessDegradation(runs("sonnet"), "sonnet", "issue");
+  assertEquals(verdict.degraded, true);
+  assertEquals(verdict.previousGeneration, true);
+  assertStringIncludes(verdict.reason ?? "", "claude-sonnet-5-6");
+  assertEquals(assessDegradation(runs(id), id, "issue").degraded, false);
+});
+
+Deno.test("assessDegradation - a model outside the Claude catalogue stays healthy when served", () => {
+  const id = "gpt-6-astra";
+  assertEquals(
+    assessDegradation([planningInvocation([id])], id).degraded,
+    false,
   );
-  assertEquals(verdict.degraded, false);
 });
 
 Deno.test("assessDegradation - degraded on explicit fallbackModel", () => {
@@ -648,23 +651,23 @@ Deno.test("assessDegradation - pinned bestPlanningModel drives the verdict (Issu
   }
 });
 
-// Issue #3564: an operator (or the `fable → opus` degrade) that expects `opus`
-// must treat a current Opus 5-family served id as a match, not as a tier
-// mismatch. Since Issue #2560 the current Opus is tracked (`claude-opus-5-5`),
-// so it is the 5.5 ids that match cleanly.
-Deno.test("assessDegradation - expected opus accepts an Opus 5.5 served id (Issues #3564, #2560)", () => {
-  const ok = assessDegradation(
-    [planningInvocation(["claude-opus-5-5"])],
-    "opus",
-  );
-  assertEquals(ok.degraded, false);
-
-  const dated = assessDegradation(
-    [planningInvocation(["claude-opus-5-5-20260920"])],
-    "opus",
-  );
-  assertEquals(dated.degraded, false);
-});
+for (const tier of ["opus", "sonnet"]) {
+  Deno.test(`assessDegradation - report a 5.5 ${tier} substitution without penalising explicit pins or mixed runs`, () => {
+    const previous = `claude-${tier}-5-5`;
+    const current = `claude-${tier}-5-6`;
+    const old = [planningInvocation([previous])];
+    const stale = assessDegradation(old, tier);
+    assertEquals(stale.previousGeneration, true);
+    assertStringIncludes(stale.reason ?? "", previous);
+    assertStringIncludes(stale.reason ?? "", current);
+    assertEquals(assessDegradation(old, previous).degraded, false);
+    for (const model of [current, `${current}-20261221`]) {
+      const fresh = planningInvocation([model]);
+      assertEquals(assessDegradation([fresh], tier).degraded, false);
+      assertEquals(assessDegradation([...old, fresh], tier).degraded, false);
+    }
+  });
+}
 
 // Issue #2560: a container whose CLI still resolves `opus` to Opus 5 is on a
 // stale generation of the tier every substantive phase now runs on, so the run
