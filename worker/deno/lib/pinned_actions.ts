@@ -76,6 +76,18 @@ export const PINNED_ACTIONS: Readonly<Record<string, ActionPin>> = {
     sha: "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     version: "v7.0.2",
   },
+  // Paired with `actions/upload-artifact` in the App-token templates
+  // (Issue #5861).
+  "actions/download-artifact": {
+    sha: "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    version: "v8.0.2",
+  },
+  // v3.5.0 is the first release that mints from a workflow's own OIDC token
+  // when no private key is given (Issue #5861).
+  "actions/create-github-app-token": {
+    sha: "acaece7d8da19e4b5d04e168913c70a76932682e",
+    version: "v3.5.0",
+  },
   "denoland/setup-deno": {
     sha: "22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
     version: "v2.0.5",

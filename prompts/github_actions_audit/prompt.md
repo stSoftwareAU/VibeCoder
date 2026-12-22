@@ -364,8 +364,9 @@ Cite the workflow path and line range for each.
    publish should never request `id-token: write` (tj-actions
    exfiltrated OIDC tokens from over-broad grants). Flag jobs with
    `id-token: write` that do not invoke an OIDC-aware publish step
-   (`npm publish --provenance`, `aws-actions/configure-aws-credentials@…`,
-   `sigstore/...`).
+   (`npm publish --provenance`, `sigstore/...`) or a cloud login
+   (`aws-actions/configure-aws-credentials@…`,
+   `google-github-actions/auth@…`, `azure/login@…`).
 10. **No third-party Actions or untrusted-ref checkout/execute under a
     privileged trigger.** Under any trigger in the *privileged-trigger
     set*, flag: any Action outside GitHub-owned `actions/*` and internal
@@ -379,12 +380,31 @@ Cite the workflow path and line range for each.
     author/association guard; or any `run:` step that executes the
     contents of such a ref without the same guard. **`severity:high`** —
     active privilege escalation. The same workflow may also trigger 22.
-11. **OIDC trusted publishing over long-lived secrets.** Flag publish
+11. **OIDC over long-lived secrets.** Flag publish
     workflows (npm, PyPI, crates.io, container registry) that read a
     long-lived `NPM_TOKEN`/`PYPI_TOKEN` when an OIDC trusted-publishing
     path (`id-token: write` plus `npm publish --provenance`,
     `pypa/gh-action-pypi-publish` trusted publisher, cargo OIDC, etc.)
-    exists.
+    exists. Flag a job that uses a stored AWS, Google Cloud or Azure key
+    in the same way: all three accept GitHub OIDC. Do not flag a platform
+    that offers no OIDC login from GitHub Actions (Cloudflare API tokens,
+    the `deno deploy` token).
+
+    **The cloud half is pre-filed natively.** The
+    `cloud_credential_scanner.ts` pre-filer already files stored cloud keys
+    it can recognise by name, as `BP-CLOUD-OIDC-<workflow-basename>` (one
+    per file), with their ids in the known-open list, so do not re-file
+    them. Use the same id for a cloud key it missed, for example one behind
+    an unusual secret name.
+
+    **Suggested fix for a cloud key.** The provider's official login
+    action, with `id-token: write` on the deploying job only, and a trust
+    policy that pins the repository **and** the default-branch `ref`. A
+    job with `environment:` has no branch in its `sub` claim, so `sub`
+    alone does not pin it. Link
+    <https://github.com/stSoftwareAU/VibeCoder/blob/main/docs/CLOUD-OIDC.md>,
+    and say the live login must stay until an operator has verified the new
+    trust.
 12. **No org-wide secrets in PR workflows.** Flag `env:` blocks at
     workflow or job level that expose org-wide secrets (`AWS_PROD_KEY`,
     `NPM_PUBLISH_TOKEN`, etc.) to a `pull_request`/`pull_request_target`
@@ -1469,6 +1489,8 @@ bucket:
 - `BP-DEPRECATED-RUNTIME-<owner>-<action>` (check 34)
 - `BP-CONTAINER-PIN-<image-slug>` (check 35)
 - `BP-CONTAINER-STALE-<image-slug>` (check 36)
+- `BP-CLOUD-OIDC-<workflow-basename>` (check 11, cloud keys — one per
+  file, matches the `cloud_credential_scanner.ts` pre-filer)
 - `BP-DEPLOY-SECRET-ENV-<workflow-basename>` (check 42 — one per file,
   matches the `deploy_secret_environment_scanner.ts` pre-filer)
 - `BP-CI-COST-<check>-<12 hex>` (checks 37–41) — the hex from

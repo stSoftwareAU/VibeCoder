@@ -164,7 +164,7 @@ cell's starting project in A, B and C. Unchanged mixed-project debt is retained,
 not newly introduced; additional obsolete code inside an already offending pair
 is not distinguished by this metric and remains covered by retained-path results.
 
-## Observed results, 21 December 2026
+## Observed results, 21–22 December 2026
 
 `self-test-20261221.json` records 36/36 expected control outcomes, zero false
 positives, zero false negatives and zero unknowns. These are evaluator controls,
@@ -184,9 +184,24 @@ CPU/memory enforcement. No container setup or containment bypass was attempted.
 No model invocation,
 served-model measurement, token/cost measurement, live repair rate or guidance
 winner exists. Subscription authentication was not attempted because execution
-preflight failed. Other hosts and production telemetry were not available.
-The command above reruns the comparison when the existing supported runtime,
-image and subscription are available.
+preflight failed. Other hosts and production telemetry were not available to
+that run. A second explicit invocation on the single host `vibe-coder-45830`
+on 22 December 2026, with the same implementation hashes, again exited 2 at
+preflight with the same message and all 36 cells unknown. Its artefact matched
+`comparison-20261221.json` apart from timings, so it was not kept. In that
+agent run, `claude auth status --json` also reported `loggedIn: false`, so
+installing a container runtime on that host would not by itself have let that
+agent run complete the comparison.
+
+Owner step: on a machine with Docker or Podman running, the worker image
+installed and a Claude subscription login (`claude auth status --json` reports
+`loggedIn: true`, `authMethod: "claude.ai"`, `apiProvider: "firstParty"` and a
+`pro`, `max`, `team` or `enterprise` plan), run the opt-in command above from
+`worker/deno` with `--out` set to a new dated file such as
+`../../evals/retired_paths/comparison-YYYYMMDD.json`. Record its first/final
+correctness, retained paths, unwanted introductions, over-deletion, repairs,
+served model and token/cost results in this section, including a negative or
+inconclusive result.
 
 ## Bounded incident review and ownership
 

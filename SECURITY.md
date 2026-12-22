@@ -1451,6 +1451,11 @@ Treat this event as actionable: fix the App credentials rather than leaving the
 worker running under an ambient identity. Not configuring the App at all is a
 deliberate choice and is not reported.
 
+Set `github_app_required` to remove the fallback (Issue #5861). A missing or
+refused App token then refuses the call and logs
+`[SECURITY] [GITHUB_APP_AUTH_REQUIRED]`. See
+[GitHub App Identity](docs/GITHUB-APP-IDENTITY.md) before turning it on.
+
 ## 📦 Deployment Security
 
 ### 🖥️ Machine Security

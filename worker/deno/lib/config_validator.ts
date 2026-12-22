@@ -413,6 +413,7 @@ export function pinValueErrors(field: string, value: string): string[] {
  * - If any GitHub App field is set, all three must be set (partial = warning)
  * - App ID and Installation ID must be numeric strings
  * - Private key path existence is checked (warning, not error)
+ * - `github_app_required` with any field missing is an error (Issue #5861)
  *
  * @param rawFile - Raw config file contents
  * @returns Object with errors and warnings arrays
@@ -429,6 +430,14 @@ export function validateGitHubAppConfig(
 
   const fields = [appId, installationId, privateKeyPath];
   const setCount = fields.filter((f) => f !== undefined && f !== "").length;
+
+  if (rawFile.github_app_required && setCount < fields.length) {
+    errors.push(
+      "github_app_required is true, so github_app_id, github_app_installation_id and " +
+        "github_app_private_key_path must all be set; every GitHub call is refused until they are",
+    );
+    return { errors, warnings };
+  }
 
   // No fields set — nothing to validate
   if (setCount === 0) {

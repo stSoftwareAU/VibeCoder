@@ -10,6 +10,8 @@ import {
   UnfinishedIssueExecutorError,
 } from "../lib/issue_executor_enforcement.ts";
 import { billedResultOfError } from "../lib/failed_invocation_result.ts";
+import { GuestMemoryFloorError } from "../lib/guest_memory_floor.ts";
+import { HostDiskParkError } from "../lib/heavy_build_gate.ts";
 import { readLifecycleLedger } from "../lib/lifecycle_ledger.ts";
 import {
   activateLifecycleAssignment,
@@ -204,6 +206,20 @@ Deno.test("Issue #5029: billedResultOfError returns only a carried result", () =
   assertStrictEquals(
     billedResultOfError(new UnfinishedIssueExecutorError("x", splitResult)),
     splitResult,
+  );
+  // Issue #6070: so does a protective stop of an agent that was running.
+  const stopResult = { marker: "stop" } as unknown as ClaudeRunResult;
+  assertStrictEquals(
+    billedResultOfError(new GuestMemoryFloorError("floor", stopResult)),
+    stopResult,
+  );
+  assertStrictEquals(
+    billedResultOfError(new HostDiskParkError("disk", true, stopResult)),
+    stopResult,
+  );
+  assertEquals(
+    billedResultOfError(new HostDiskParkError("disk", false)),
+    undefined,
   );
   assertEquals(billedResultOfError(new Error("plain")), undefined);
   assertEquals(billedResultOfError(new AgentTurnLimitError("cap")), undefined);

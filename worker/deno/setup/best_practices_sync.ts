@@ -37,8 +37,16 @@
  */
 
 import {
+  appTokenPrerequisites,
+  type AppTokenWorkflow,
+  readDefaultBranch,
+  selectedAppPath,
+} from "../lib/app_token_workflows.ts";
+import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
+import {
   auditWorkflowBestPractices,
   type BestPracticeFinding,
+  type SelectedAppCredential,
 } from "../lib/workflow_best_practices.ts";
 import { addLabelToIssue, ensureLabelExists } from "../lib/label_operations.ts";
 import type { LabelManagerDeps } from "../lib/label_types.ts";
@@ -83,10 +91,14 @@ export interface SyncAllOptions {
   labelCacheDir?: string;
   /** When true, report findings but do not file or update issues. */
   dryRun?: boolean;
+  /** Workflows selected for a GitHub App token (Issue #5861). */
+  appTokenWorkflows?: readonly AppTokenWorkflow[];
 }
 
 /** Options for `syncBestPracticesForRepo`. */
 export interface SyncRepoOptions {
+  /** Workflows selected for a GitHub App token (Issue #5861). */
+  appTokenWorkflows?: readonly AppTokenWorkflow[];
   /** Path to local clone of the repo (overrides `workDir` derivation). */
   localRepoPath?: string;
   /** Command runner override (testing). */
@@ -485,6 +497,27 @@ async function commentOnIssue(
   return result.success;
 }
 
+/** The selected workflows of one repository, with what each should become. */
+async function selectedAppCredentials(
+  repo: string,
+  selected: readonly AppTokenWorkflow[],
+  runner: GhCommandFn,
+): Promise<Map<string, SelectedAppCredential>> {
+  const credentials = new Map<string, SelectedAppCredential>();
+  let defaultBranch: string | undefined;
+  for (const spec of WORKFLOW_SPECS) {
+    const path = selectedAppPath(repo, spec.suggestedFilename, selected);
+    if (!path || !spec.appTokenTemplates) continue;
+    defaultBranch ??= await readDefaultBranch(repo, runner);
+    credentials.set(spec.suggestedFilename, {
+      path,
+      template: spec.appTokenTemplates[path],
+      prerequisites: appTokenPrerequisites(repo, spec, path, defaultBranch),
+    });
+  }
+  return credentials;
+}
+
 // ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
@@ -508,9 +541,28 @@ export async function syncBestPracticesForRepo(
   const runner = options.ghCommandFn ??
     createSetupRunCommand(options.ghConfigDir);
 
+  let appCredentials: Map<string, SelectedAppCredential>;
+  try {
+    appCredentials = await selectedAppCredentials(
+      repo,
+      options.appTokenWorkflows ?? [],
+      runner,
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      repo,
+      findings: 0,
+      issueCreated: false,
+      issueUpdated: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+
   const auditResult = await auditWorkflowBestPractices({
     repo,
     localRepoPath: options.localRepoPath,
+    appCredentials,
   });
 
   if (!auditResult.ok) {
@@ -633,6 +685,7 @@ export async function syncBestPracticesForAllRepos(
       localRepoPath,
       labelCacheDir: options.labelCacheDir,
       dryRun: options.dryRun,
+      appTokenWorkflows: options.appTokenWorkflows,
     });
     results.push(result);
   }
