@@ -8,11 +8,56 @@ machine, **derived** means it was written to the CLI's documented event shape
 because that CLI could not be run here. Nothing is presented as a recording that
 is not one.
 
-No fixture carries a credential: the recordings were made with no provider
-credential present, which is exactly why several of them are authentication
-failures.
+No fixture carries a credential. Authentication-failure recordings used no
+provider credential; the Codex success recording below used only a synthetic key
+against a loopback server.
 
-## Recorded — Claude Code 2.1.261 (the `container/tools.json` pin)
+## Recorded — Codex CLI 0.179.0
+
+`codex-0.179.0-recorded.jsonl` is unedited stdout from the real ARM64 CLI, run
+on a Linux ARM64 host with an empty private HOME/CODEX_HOME and a fixture-only
+Responses API server on `127.0.0.1`. No provider service was contacted. The
+published `@openai/codex@0.179.0-linux-arm64` tarball's SHA-512 matched npm's
+integrity field; its SHA-256 is
+`8a712f8d26f108851f47c6c0ae84d6992b2e885bf5ef7754327824226307c233`.
+
+The server sent `response.created`, an assistant message with `fixture success`,
+and `response.completed` with 12 input tokens (4 cached), 3 output tokens and 15
+total tokens. The CLI exited 0 after one `/v1/responses` request. The recording
+includes its fallback-model metadata warning; the adapter must still return the
+final message, session and usage. The same distribution's
+`codex-code-mode-host --help` exited 0. This checks the CLI protocol and host
+executable, not a live model's tool execution or either container architecture.
+
+`codex-0.179.0-tool-recorded.jsonl` was recorded on 21 December 2026 from that
+same integrity-verified distribution. A loopback Responses server returned an
+`exec_command` function call for `printf fixture-tool-ok`; the CLI emitted its
+successful command-execution event and sent the tool output in its second
+request before completing with `fixture success`. The run exited 0, used only a
+synthetic key and private HOME/CODEX_HOME, and contacted no model service.
+Totals across both requests are 24 input tokens (8 cached) and 6 output tokens.
+The separate code-mode host's `--help` also exited 0; this does not establish
+its complete gRPC protocol or a container build.
+
+## Recorded — Claude / DeepSeek native CLI 2.1.353
+
+`claude-2.1.353-recorded.jsonl` and `deepseek-2.1.353-recorded.jsonl` came from
+the integrity-verified official native package on Linux ARM64. The registered
+providers' `buildInvocation` and `buildChildEnv` methods supplied the actual
+worker argv and environment; the CLI contacted a loopback Anthropic-protocol SSE
+fixture with synthetic credentials, isolated HOME/config and no ambient MCP
+settings. The fixture asserted Claude's API-key header and DeepSeek's selected
+bearer credential, with no Anthropic API-key header for DeepSeek.
+
+Each run returned `fixture-native-ok`, 10 input tokens and 4 output tokens and
+exited 0. Separate real runs verified aliases fable/opus/sonnet/haiku against
+claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5;
+DeepSeek's requested `deepseek-v4` reached its fixture unchanged. These are
+protocol observations, not live account or container qualification. The saved
+streams normalise working directories, session IDs and message UUIDs; other CLI
+fields remain as captured. Historical error fixtures below remain intact.
+
+## Recorded — Claude Code 2.1.261 (historical capture)
 
 Captured with the installed CLI, which reports `2.1.261 (Claude Code)`:
 
@@ -63,9 +108,21 @@ accepts **both** envelope generations, which is why one fixture is the legacy
 | `codex-0.147.0-malformed.jsonl`         | A non-JSON log line and a truncated final line: the agent message is still recovered and the malformed lines are counted, never thrown on.                  |
 | `codex-0.147.0-legacy-envelope.jsonl`   | The `{"id":…,"msg":{…}}` protocol shape with `agent_message`, `token_count` and `task_complete`.                                                            |
 
-When a Codex CLI becomes runnable here, replace the derived files with
-recordings and move their rows into a "Recorded" table above — the tests read
-the files, so nothing else changes.
+These older derived cases retain coverage for errors and the legacy envelope;
+the 0.179.0 success recording above adds current CLI compatibility evidence.
+
+## Recorded — rejected Gemini CLI 0.74.1 candidate
+
+`gemini-0.74.1-recorded.jsonl` is unedited stdout from the integrity-verified
+noarch npm bundle, run on Node 24.24.0 / Linux ARM64 with a private HOME and
+synthetic API key. `GOOGLE_GEMINI_BASE_URL` pointed to a loopback server, which
+answered one `streamGenerateContent` request with `gemini fixture success` and
+usage of 12 input / 3 output tokens. The CLI exited 0. This checks the stream
+protocol and parser without a live model or container build. The reduced
+arguments used for this recording omit the worker's empty MCP allow-list. The
+actual worker invocation is incompatible, and the candidate skips worker-owned
+system settings; the shipping pin remains 0.68.0. This recording is parser
+evidence, not provider containment or upgrade qualification.
 
 ## Derived — Gemini CLI 0.68.0 (`--output-format stream-json`)
 

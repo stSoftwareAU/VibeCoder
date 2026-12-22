@@ -1,11 +1,9 @@
 /**
  * The Codex output adapter (Issue #1695, parent #1694).
  *
- * Fixtures are written to the pinned Codex CLI 0.147.0 `codex exec --json`
- * event shapes — that CLI is not installed here, and
- * `tests/fixtures/agent_output/README.md` says so rather than presenting them
- * as recordings. Both envelope generations are covered, because the adapter
- * accepts both.
+ * Historical derived fixtures and recorded 0.179.0 CLI streams cover both
+ * event envelope generations. Provenance is recorded in
+ * worker/deno/tests/fixtures/agent_output/README.md.
  *
  * Australian English spelling throughout (behaviour, organisation).
  */
@@ -31,6 +29,32 @@ const LEGACY = fixture("codex-0.147.0-legacy-envelope.jsonl");
 
 /** Fixed clock so a `resets_in_seconds` window is asserted exactly. */
 const NOW_MS = Date.UTC(2026, 8, 9, 4, 0, 0);
+
+Deno.test("codex adapter - real 0.179.0 JSON stream preserves the completed result and usage", () => {
+  const decoded = CODEX_OUTPUT_ADAPTER.decode(
+    fixture("codex-0.179.0-recorded.jsonl"),
+  );
+  assertEquals(decoded.status, "completed");
+  assertEquals(decoded.textSource, "final");
+  assertEquals(decoded.text, "fixture success");
+  assertEquals(decoded.sessionId, "01a29653-0200-7ff1-bc70-a81e81d48b5d");
+  assertEquals(decoded.usage?.inputTokens, 8);
+  assertEquals(decoded.usage?.cacheReadTokens, 4);
+  assertEquals(decoded.usage?.outputTokens, 3);
+});
+
+Deno.test("codex adapter - real 0.179.0 tool output cannot replace the final answer", () => {
+  const decoded = CODEX_OUTPUT_ADAPTER.decode(
+    fixture("codex-0.179.0-tool-recorded.jsonl"),
+  );
+  assertEquals(decoded.status, "completed");
+  assertEquals(decoded.textSource, "final");
+  assertEquals(decoded.text, "fixture success");
+  assertEquals(decoded.sessionId, "01a296b3-5608-7143-9f2f-b2ac710fd070");
+  assertEquals(decoded.usage?.inputTokens, 16);
+  assertEquals(decoded.usage?.cacheReadTokens, 8);
+  assertEquals(decoded.usage?.outputTokens, 6);
+});
 
 Deno.test("codex adapter - a completed turn yields the final agent message, session, usage and progress", () => {
   const decoded = CODEX_OUTPUT_ADAPTER.decode(SUCCESS);

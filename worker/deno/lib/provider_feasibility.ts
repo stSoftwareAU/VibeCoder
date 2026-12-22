@@ -89,9 +89,8 @@ export function modelKey(provider: string, model: string): string {
 /**
  * The default candidate models, per provider, in a stable order.
  *
- * Claude's are the production tiers the fleet already routes to — since Issue
- * #5081 that is four: Fable reviews and plans, Opus manages, Sonnet executes,
- * Haiku takes the trivial phases. Each is named by its role constant, so a
+ * Include the explicit Opus 5.6 reviewer alongside the four Claude aliases.
+ * The installed CLI can resolve `opus` to an older model. Each is named by its role constant, so a
  * role moving tier cannot silently drop a model out of the report. Codex's are
  * the three tiers it maps them to (Astra, 6.1 Sol, Luna).
  */
@@ -104,6 +103,8 @@ const DEFAULT_CANDIDATES: ReadonlyMap<string, readonly string[]> = new Map([
       DEFAULT_CLAUDE_MODEL_ISSUE,
       ISSUE_EXECUTOR_MODEL,
       HAIKU_ISSUE_EXECUTOR_MODEL,
+      SPEC_REVIEWER_MODEL,
+      STANDARDS_REVIEWER_MODEL,
     ],
   ],
   [

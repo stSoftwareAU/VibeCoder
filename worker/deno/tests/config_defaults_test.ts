@@ -581,7 +581,7 @@ Deno.test("config_defaults - PHASE_MODEL_DEFAULTS routes planning-shaped phases 
       );
     } else if (phase === "issue") {
       // Owner policy #5081: the `issue` manager is Opus, over Sonnet
-      // executors, with the PR reviewer on Fable.
+      // executors, with the PR reviewer on Opus 5.6.
       assertEquals(
         model,
         "opus",
@@ -1038,7 +1038,7 @@ Deno.test("config_defaults - fifteen-phase model + effort defaults table (Issues
     question: { model: "fable", effort: "high" },
     clarification: { model: "fable", effort: "high" },
     // Implementation phase → Opus manager at high; Sonnet executors
-    // (issueSubAgentTier) and a Fable PR reviewer around it (owner, #5081).
+    // (issueSubAgentTier) and an Opus 5.6 PR reviewer around it (owner, #5081).
     issue: { model: "opus", effort: "high" },
     // Reactive phases → Sonnet 5.5 at high (Issue #2812).
     ci_fix: { model: "sonnet", effort: "high" },
