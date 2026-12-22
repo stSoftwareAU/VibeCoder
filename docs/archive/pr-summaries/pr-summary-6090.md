@@ -110,9 +110,9 @@ Issues cited in the diff:
 - **partial** — a container wedged and the launcher watchdog reaped it, so the
   run never released its claim — evidence:
   `worker/deno/tests/pr_feedback_log_attribution_6090_test.ts::processPrFeedback tags the agent turn with the PR so a hard kill names it (Issue #6090)`
-  — reviewer: partial — reason: the next PR-feedback hard kill now names its
-  PR, gets its worker log archived and keeps its Memory guards fact. What froze
-  the guest is not found or fixed, and the unreleased claim is not handled. The
+  — reviewer: partial — reason: the next PR-feedback hard kill now names its PR,
+  gets its worker log archived and keeps its Memory guards fact. What froze the
+  guest is not found or fixed, and the unreleased claim is not handled. The
   evidence for the freeze is only in `~/logs/hard-kill-archive/` on GRQ-3, and
   this container cannot read it.
 
