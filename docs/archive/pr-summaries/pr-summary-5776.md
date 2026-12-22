@@ -140,8 +140,9 @@ Prompt and documentation change; no UI files changed.
   lines. It failed before the prompt edit
   (`section is missing pin "tests or fixtures that still assert the superseded behaviour"`)
   and passes after it (3 passed).
-- Every other test file under `worker/deno/tests` that reads
-  `prompts/pr_review_brief/prompt.md` was run: 16 passed, 0 failed.
+- The other 23 test files under `worker/deno/tests` that read
+  `prompts/pr_review_brief/prompt.md` were run together at this head: 237
+  passed, 0 failed.
 - Explicit live run on `vibe-coder-26598`: exit 2 at preflight, no model call,
   and artefact equal to `comparison-20261221.json` without timings.
 - `npx --no-install markdownlint-cli2` on both edited Markdown files: 0 issues.
