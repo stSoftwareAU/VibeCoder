@@ -18,17 +18,19 @@
  *     runner and is allowed), or whose host cannot be read (fail closed). A
  *     host is the authority of a URL under any scheme except `file://`, or a
  *     quoted host-name, bare or bracketed IPv6 (`[2001:db8::1]:443`) or IPv4
- *     literal that is an argument of a
- *     function call or the value of an assignment (`hostLiteralsIn`: a quoted
- *     literal counts inside a call's parentheses, so `FTP('evil.example')` is
- *     read but `dotnet test "MyApp.Tests"` is not; a call opened on an earlier
+ *     literal that is an argument of a function call or the value of an
+ *     assignment, plus a quoted or unquoted shell assignment or positional
+ *     argument (`shellLiteralProblem`), independent of the program name.
+ *     `hostLiteralsIn` reads quoted literals inside call parentheses, so
+ *     `FTP('evil.example')` counts; a call opened on an earlier
  *     code row of the same hunk counts too, and so does a `)` with no opener in
  *     the hunk, which is taken to close a call opened above it
  *     (`openCallsAtRowStarts`); a literal after `=` in an assignment
  *     (`h = 'evil.example'`, `h := ...`) counts when the name before the `=`
  *     ends in a word character or `]`, so a single `=` whose left side is
  *     quoted (`[ "$X" = "a.example" ]`) is a comparison, not an assignment, and
- *     `==`, `!=`, `<=` and `>=` are never assignments; a literal whose last
+ *     `==`, `!=`, `<=` and `>=` are never assignments. Shell comparisons
+ *     (`[`, `[[`, `test`) are not positional destinations. A literal whose last
  *     label is one of a fixed list of file extensions (`FILE_EXTENSIONS`:
  *     `.json`, `.yaml`, `.html` and others, each three or more letters), such as
  *     `"deno.json"`, is a file name; a last label of two or more letters, or a
@@ -39,8 +41,16 @@
  *     literal of `require(`, `import(`, `__import__(` or
  *     `importlib.import_module(` is a module specifier and is not read; a
  *     host-shaped dotted argument such as `getInput('node.version')` fires,
- *     since the scan cannot tell a config key from a host: fail closed). A
- *     quoted literal only adds a finding and never clears one: a network command whose URL cannot be
+ *     since the scan cannot tell a config key from a host: fail closed.
+ *     Shell arguments such as `dotnet test "MyApp.Tests"` or `grep "foo.bar"`
+ *     carry the same ambiguity and fire. Known non-target option values,
+ *     redirections and trailing comments are not positional arguments;
+ *     unknown options leave the following word positional. Host assignments
+ *     (`HOST=evil.example`, including declaration built-ins) count before
+ *     command prefixes are discarded. The shell literal reader treats closed
+ *     GitHub expressions as opaque runtime values, and an unclosed span fails
+ *     closed. Quoted call-argument reads above still apply. A literal only adds
+ *     a finding and never clears one: a network command whose URL cannot be
  *     read still fails closed. A network
  *     command word (below) or an interpreter network API
  *     (`INTERPRETER_NETWORK`) is judged; so is any shell or script row (a row
@@ -61,8 +71,8 @@
  *     `curl`, `wget`, `Invoke-WebRequest`, `iwr`, `Invoke-RestMethod`, `irm`,
  *     `nc`, `ncat`, `netcat`, `ssh`, `scp`, `sftp`, `ftp`, `telnet`, `socat`,
  *     `dig` and `nslookup`. The last eight are host-only tools
- *     (`HOST_ONLY_COMMANDS`): they take a bare host, which is not read, so a
- *     row that runs one fails closed, whatever URLs it also names. Each is
+ *     (`HOST_ONLY_COMMANDS`): a row that runs one still fails closed,
+ *     whatever host literals or URLs it also names. Each is
  *     recognised only as the command word of a
  *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
  *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
@@ -236,7 +246,7 @@ const HTTP_SCHEME_END = /https?$/;
 /** One IPv6 group: one to four hex digits. */
 const IPV6_GROUP = /^[0-9a-f]{1,4}$/;
 /**
- * File extensions (each three or more letters) that mark a quoted literal as a
+ * File extensions (each three or more letters) that mark a literal as a
  * file name. A literal whose last label is in this fixed set is not read as a
  * host; any other last label that `HOST_TLD` accepts (two or more letters, or a
  * punycode `xn--` label), such as an unlisted `.zip`, `.sh` or `.md`, is read
@@ -333,8 +343,8 @@ const LIST_ITEM = /^\s*-(?:\s|$)/;
 const NO_VARS: ReadonlySet<string> = new Set();
 const QUOTED_PATH_RISK = /\.github\/|test|spec|conftest|setup/i;
 /**
- * Network tools that take a bare host, which the scan does not read: a row
- * that runs one fails closed, whatever URLs it also names.
+ * Host-only network tools retain their fail-closed verdict, whatever host
+ * literals or URLs the row also names.
  */
 const HOST_ONLY_COMMANDS: ReadonlySet<string> = new Set([
   "ssh",
@@ -685,8 +695,11 @@ function environmentRemovedFromKeptJob(hunks: OldRow[][]): boolean {
   );
 }
 
-/** The inner text of every `${{ … }}` span on a line, to the next `}}`. */
-function expressionsIn(text: string): string[] {
+/** The inner text of every `${{ … }}` span, optionally reporting its whole span. */
+function expressionsIn(
+  text: string,
+  onSpan?: (start: number, end: number) => void,
+): string[] {
   const out: string[] = [];
   let from = 0;
   while (from < text.length) {
@@ -696,6 +709,7 @@ function expressionsIn(text: string): string[] {
     const end = close < 0 ? text.length : close;
     out.push(text.slice(open + 3, end));
     from = close < 0 ? text.length : close + 2;
+    onSpan?.(open, from);
   }
   return out;
 }
@@ -797,7 +811,7 @@ function isIpv6(text: string): boolean {
 }
 
 /**
- * The host a quoted literal (already lowercased) names, without its port, or
+ * The host a literal (already lowercased) names, without its port, or
  * null when it is not a host: an IPv4 address, a bare IPv6 address (hex digits
  * and colons with the shape `isIpv6` reads, returned in brackets as a URL
  * writes it, so `::1` is `[::1]`, loopback), a bracketed IPv6 address of the
@@ -925,7 +939,7 @@ function assignedAt(text: string, quote: number): boolean {
   return ASSIGNMENT_TARGET_END.test(text.charAt(end));
 }
 
-/** A host a quoted literal names, and whether the literal is a call argument or an assigned value. */
+/** A literal host and whether it is an assigned value. */
 interface HostLiteral {
   host: string;
   assigned: boolean;
@@ -937,7 +951,8 @@ interface HostLiteral {
  * A call argument's opening quote lies inside a call's parentheses, where
  * `openCalls` of them were already open at the row's start, so
  * `FTP('evil.example')` and a tuple inside a call count, while `$(…)`, a bare
- * `( … )` group and `dotnet test "MyApp.Tests"` do not. The first literal of
+ * `( … )` group and `dotnet test "MyApp.Tests"` do not (the shell argument
+ * is read separately by `shellLiteralProblem`). The first literal of
  * `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
  * module specifier, not read (the exception applies to calls only). Each quote
  * opens a literal that runs to the next quote of the same kind, so a host quoted
@@ -970,6 +985,19 @@ function hostLiteralsIn(text: string, openCalls = 0): HostLiteral[] {
 const allowedHost = (host: string) =>
   PACKAGE_HOSTS.has(host) || LOOPBACK_HOST.test(host);
 
+function hostLiteralProblem(
+  literal: HostLiteral,
+  shellArgument = false,
+): string {
+  const host = inlineSafe(literal.host, 80);
+  const source = literal.assigned
+    ? `value \`${host}\` assigned to a variable`
+    : `${
+      shellArgument ? "shell argument" : "quoted call argument"
+    } \`${host}\``;
+  return `the ${source} reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`;
+}
+
 /** A shell command: its lowercased command word and the words after it. */
 interface ShellCommand {
   name: string;
@@ -979,20 +1007,122 @@ interface ShellCommand {
 }
 
 /**
+ * A segment boundary. `resumes` marks the end of a substitution: the text after
+ * it continues the enclosing word, so it is not a new command.
+ */
+interface SegmentBreak {
+  start: number;
+  end: number;
+  resumes?: boolean;
+}
+
+/**
+ * Segment boundaries for literal reads. Ordinary quotes and escapes keep
+ * delimiters literal; command substitutions still expose the commands inside
+ * them, including substitutions inside double quotes, and end at their own
+ * closing delimiter. The `&` and `|` of a redirection (`&>`, `>&`, `>|`) are not
+ * separators. The older network and secret-command checks keep their existing
+ * segment walk.
+ */
+function* literalSegmentBreaks(body: string): Generator<SegmentBreak> {
+  let quote = "";
+  let backtickQuote: string | null = null;
+  const groups: { quote: string; substitution: boolean }[] = [];
+  for (let i = 0; i < body.length; i++) {
+    const c = body.charAt(i);
+    const before = body.charAt(i - 1);
+    if (quote === "'") {
+      if (c === "'") quote = "";
+    } else if (c === "\\") {
+      const next = body.charAt(i + 1);
+      if (quote === "" || DOUBLE_QUOTE_ESCAPES.includes(next)) i++;
+    } else if (body.startsWith("$(", i)) {
+      groups.push({ quote, substitution: true });
+      quote = "";
+      yield { start: i, end: i + 2 };
+      i++;
+    } else if (c === "`") {
+      const closes = backtickQuote !== null;
+      if (backtickQuote === null) {
+        backtickQuote = quote;
+        quote = "";
+      } else {
+        quote = backtickQuote;
+        backtickQuote = null;
+      }
+      yield { start: i, end: i + 1, resumes: closes };
+    } else if (c === quote) {
+      quote = "";
+    } else if (quote === "") {
+      if (c === "'" || c === '"') quote = c;
+      else if (c === ")") {
+        const group = groups.pop();
+        quote = group?.quote ?? "";
+        if (group?.substitution) yield { start: i, end: i + 1, resumes: true };
+      } else if (c === "(") {
+        // `<( … )` and `>( … )` are process substitutions inside a word.
+        groups.push({ quote, substitution: before === "<" || before === ">" });
+        yield { start: i, end: i + 1 };
+      } else if (
+        c === ";" ||
+        (c === "&" && before !== ">" && before !== "<" &&
+          (body.charAt(i + 1) !== ">" || before === "&")) ||
+        (c === "|" && before !== ">")
+      ) {
+        yield { start: i, end: i + 1 };
+      }
+    }
+  }
+}
+
+/** The first boundary at or after `from`; `breaks` are in text order. */
+function firstBreakFrom(
+  breaks: SegmentBreak[],
+  from: number,
+): SegmentBreak | undefined {
+  let low = 0;
+  let high = breaks.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (breaks[mid]!.start < from) low = mid + 1;
+    else high = mid;
+  }
+  return breaks[low];
+}
+
+/**
  * The command of each shell segment of a shell text: the first word that is
  * not a prefix, a shell, a shell's `-c` flag or an inline variable assignment
  * (`NAME=value`, before the command or after `env`), quotes stripped. The network
- * and `gh secret` checks both read commands through this one walk.
+ * and `gh secret` checks both read commands through this one walk. When
+ * `assignments` is supplied, collect each prefix assignment's decoded whole
+ * word before discarding it and preserve quoted or escaped segment boundaries.
+ * Spaces inside quotes stay part of the value, and so does a substitution: the
+ * command after such an assignment is read from the assignment's own end. The
+ * reads share one budget; an assignment beyond it is collected as null.
  */
-function shellCommandsIn(body: string): ShellCommand[] {
+function shellCommandsIn(
+  body: string,
+  assignments?: (string | null)[],
+): ShellCommand[] {
   const out: ShellCommand[] = [];
   const segments: { start: number; text: string }[] = [];
   let start = 0;
-  for (const m of body.matchAll(new RegExp(SEGMENT_SPLIT.source, "g"))) {
-    segments.push({ start, text: body.slice(start, m.index) });
-    start = m.index + m[0].length;
+  let resumes = false;
+  let budget = TARGET_READ_BUDGET * body.length + 1;
+  const breaks: SegmentBreak[] = assignments === undefined
+    ? Array.from(
+      body.matchAll(new RegExp(SEGMENT_SPLIT.source, "g")),
+      (m) => ({ start: m.index, end: m.index + m[0].length }),
+    )
+    : [...literalSegmentBreaks(body)];
+  for (const at of breaks) {
+    if (!resumes) segments.push({ start, text: body.slice(start, at.start) });
+    start = at.end;
+    resumes = at.resumes ?? false;
   }
-  segments.push({ start, text: body.slice(start) });
+  if (!resumes) segments.push({ start, text: body.slice(start) });
+  // Segments added below (the text after an assignment) are walked too.
   for (const segment of segments) {
     const raws = segment.text.split(WORD_SPLIT).filter((w) => w !== "");
     const words = raws.map(trimQuotes);
@@ -1010,9 +1140,38 @@ function shellCommandsIn(body: string): ShellCommand[] {
       }
       afterShell = SHELLS.has(lower);
       if (afterShell) shellName = lower;
-      if (
-        afterShell || COMMAND_PREFIXES.has(lower) || SHELL_ASSIGNMENT.test(word)
-      ) continue;
+      if (SHELL_ASSIGNMENT.test(word)) {
+        if (assignments !== undefined) {
+          const raw = raws[i]!;
+          const from = cursor - raw.length + (isQuote(raw[0]!) ? 1 : 0);
+          const at = segment.start + from;
+          const read = commandWords(body, at, at + budget, false, 1);
+          if (read === null) {
+            assignments.push(null);
+            return out;
+          }
+          budget -= read.end - at;
+          assignments.push(read.words[0] ?? "");
+          const end = read.end - segment.start;
+          if (end > segment.text.length) {
+            // The value holds a substitution, which ended this segment early.
+            const next = firstBreakFrom(breaks, read.end);
+            segments.push({
+              start: read.end,
+              text: body.slice(read.end, next?.start),
+            });
+            break;
+          }
+          // The raw splitter also saw blanks inside the value's quotes.
+          while (i + 1 < raws.length && cursor < end) {
+            const next = segment.text.indexOf(raws[i + 1]!, cursor);
+            if (next >= end) break;
+            cursor = next + raws[++i]!.length;
+          }
+        }
+        continue;
+      }
+      if (afterShell || COMMAND_PREFIXES.has(lower)) continue;
       out.push({
         name: lower,
         args: words.slice(i + 1),
@@ -1065,8 +1224,8 @@ function onlyPrintCommands(body: string, commands: ShellCommand[]): boolean {
   });
 }
 
-/** A redirection operator alone (`>`, `2>>`, `<`, `&>`): its target is the next word. */
-const REDIRECT_OPERATOR = /^(?:\d*|&)(?:>>?|<<?|>\|)$/;
+/** A redirection operator alone (`>`, `2>>`, `<`, `&>`, `>&`): its target is the next word. */
+const REDIRECT_OPERATOR = /^(?:\d*|&)(?:>>?|<<?|>\||>&)$/;
 /** A redirection with its path attached (`2>/dev/null`, `2>&1`, `&>f`): dropped. */
 const REDIRECT_ATTACHED = /^(?:\d*|&)[<>]/;
 /** A URL's scheme and `://`: bounded, so each start position costs a bounded walk. */
@@ -1142,12 +1301,14 @@ const DOUBLE_QUOTE_ESCAPES = '\\"$`';
  * single quotes, so escaped quotes and delimiters remain literal there too.
  * `nested` records executable openers outside literal quotes and escapes:
  * `$(`, backticks and unquoted parentheses (including process substitutions).
+ * Read up to `maxWords` whole words; prefix assignments need only the first.
  */
 function commandWords(
   text: string,
   from: number,
   limit: number,
   powershell: boolean,
+  maxWords = Infinity,
 ): CommandWords {
   const out: string[] = [];
   const delimiters: string[] = [];
@@ -1233,10 +1394,11 @@ function commandWords(
       i++;
     } else if (
       c === "&" &&
-      ((unquoted < 0 && (word.endsWith(">") || word.endsWith("<"))) ||
-        (word === "" && text.charAt(i + 1) === ">"))
+        ((unquoted < 0 && (word.endsWith(">") || word.endsWith("<"))) ||
+          (word === "" && text.charAt(i + 1) === ">")) ||
+      (c === "|" && unquoted < 0 && word.endsWith(">"))
     ) {
-      // A `&` in a redirection (`2>&1`, `>&2`, `&>f`) is part of the word.
+      // A `&` or `|` in a redirection (`2>&1`, `&>f`, `>|f`) is part of the word.
       word += c;
       started = true;
       i++;
@@ -1248,6 +1410,9 @@ function commandWords(
       return { words: (finish(), out), delimiters, end: i, nested };
     } else if (/\s/.test(c)) {
       finish();
+      if (out.length >= maxWords) {
+        return { words: out, delimiters, end: i, nested };
+      }
       i++;
     } else if (c === "#" && !started) {
       return { words: (finish(), out), delimiters, end: i, nested };
@@ -1457,6 +1622,89 @@ function networkTargetsProblem(
     budget -= read.end - c.end;
     const problem = networkTargetProblem(c.name, read.words, read.delimiters);
     if (problem !== null) return problem;
+  }
+  return null;
+}
+
+/** Commands whose arguments compare values rather than name a destination. */
+const COMPARISON_COMMANDS: ReadonlySet<string> = new Set(["[", "[[", "test"]);
+/** Shell built-ins whose arguments declare variables. */
+const ASSIGNMENT_COMMANDS: ReadonlySet<string> = new Set([
+  "export",
+  "readonly",
+  "local",
+  "declare",
+  "typeset",
+]);
+
+/**
+ * Literal shell assignments and positional arguments fail closed independently
+ * of the program name. Reuse the target word parser, option tables and shared
+ * read budget; comparison commands, redirections and trailing comments are not
+ * destinations. Unknown options have no known value, so a following word is
+ * positional. A budget exhaustion is a finding, never a clean unread row.
+ */
+function shellLiteralProblem(body: string): string | null {
+  // Every host shape contains a dot or colon; avoid rereading call-only code.
+  if (!body.includes(".") && !body.includes(":")) return null;
+  const uncommented = shellCommands(body)
+    .map((c) => c.words.join(" ")).join(";");
+  // Expressions are runtime values, including dotted names inside shell groups.
+  const parts: string[] = [];
+  let from = 0;
+  let unclosed = false;
+  expressionsIn(uncommented, (start, end) => {
+    parts.push(uncommented.slice(from, start), "$EXPRESSION");
+    unclosed ||= !uncommented.endsWith("}}", end);
+    from = end;
+  });
+  if (unclosed) {
+    return "a GitHub expression never closes, so shell host literals after it are not checked";
+  }
+  parts.push(uncommented.slice(from));
+  const shell = parts.join("");
+  const assignments: (string | null)[] = [];
+  const commands = shellCommandsIn(shell, assignments);
+  const assignedProblem = (word: string): string | null => {
+    const value = word.slice(word.indexOf("=") + 1);
+    const host = hostOfLiteral(value.toLowerCase());
+    return host !== null && !allowedHost(host)
+      ? hostLiteralProblem({ host, assigned: true })
+      : null;
+  };
+  for (const word of assignments) {
+    if (word === null) {
+      return "this row nests more assignments than the scan reads";
+    }
+    const problem = assignedProblem(word);
+    if (problem !== null) return problem;
+  }
+  let budget = TARGET_READ_BUDGET * shell.length + 1;
+  for (const c of commands) {
+    if (COMPARISON_COMMANDS.has(c.name) || ECHO_COMMANDS.has(c.name)) continue;
+    const opts = TARGET_OPTIONS.get(c.name) ?? NO_TARGET_OPTIONS;
+    const read = commandWords(
+      shell,
+      c.end,
+      c.end + budget,
+      opts.powershell ?? false,
+    );
+    if (read === null) {
+      return `\`${c.name}\` starts more nested commands on this row than the scan reads`;
+    }
+    budget -= read.end - c.end;
+    for (const arg of targetsOf(read.words, read.delimiters, opts)) {
+      if (arg.option !== null) continue;
+      if (ASSIGNMENT_COMMANDS.has(c.name) && SHELL_ASSIGNMENT.test(arg.text)) {
+        const problem = assignedProblem(arg.text);
+        if (problem !== null) return problem;
+        continue;
+      }
+      const host = hostOfLiteral(arg.text.toLowerCase());
+      if (host !== null && !allowedHost(host)) {
+        return hostLiteralProblem({ host, assigned: false }, true);
+      }
+    }
   }
   return null;
 }
@@ -2402,7 +2650,12 @@ function scanWorkflowHunk(
       const networkCall = (!printOnly && networkCommandOn(row.text, owner)) ||
         interpreterNetworkOn(row.text, owner);
       const judged = named || networkCall;
-      if (!judged && !(literalBad !== undefined && codeShell)) continue;
+      const shellBad = codeShell && literalBad === undefined
+        ? shellLiteralProblem(shell!)
+        : null;
+      if (
+        !judged && !(literalBad !== undefined && codeShell) && shellBad === null
+      ) continue;
       const hosts = urlHosts.map((u) => u.host);
       const disallowed = hosts.find((h): h is string =>
         h !== null && !allowedHost(h)
@@ -2427,16 +2680,10 @@ function scanWorkflowHunk(
       const bad = hostOnly !== undefined
         ? `\`${hostOnly.name}\` names a host the scan cannot read`
         : literalBad !== undefined
-        ? literalBad.assigned
-          ? `the quoted value \`${
-            inlineSafe(literalBad.host, 80)
-          }\` assigned to a variable reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
-          : `the quoted call argument \`${
-            inlineSafe(literalBad.host, 80)
-          }\` reads as a host that is not a package host (a file name or config key of that shape is held too, because the scan cannot tell it from a host)`
+        ? hostLiteralProblem(literalBad)
         : judged
-        ? urlBad ?? targetBad
-        : null;
+        ? urlBad ?? targetBad ?? shellBad
+        : shellBad;
       if (bad !== null) {
         add(
           row.line,

@@ -1,6 +1,6 @@
 ---
 name: review-fleet-prs
-description: Review open PRs by Dependabot and the VibeCoder fleet accounts across the monitored repos. Once CI is green, a Claude Fable 5.2 reviewer checks each PR at high effort by default; clean PRs are approved, PRs with blocking problems get a request for changes, and PRs that change an existing test in a meaningful way are judged for lost regression protection, and held for the owner only where the intended product contract is unclear or the repo overrides that. Watches for new PRs every 5 minutes without spending tokens while there is nothing to review. Use when asked to review the open PRs raised by the fleet or by Dependabot, or to run, start or install the unattended review loop.
+description: Review open PRs by Dependabot and the VibeCoder fleet accounts across the monitored repos. Once CI is green, a Claude Opus 5.6 reviewer checks each PR at high effort by default; clean PRs are approved, PRs with blocking problems get a request for changes, and PRs that change an existing test in a meaningful way are judged for lost regression protection, and held for the owner only where the intended product contract is unclear or the repo overrides that. Watches for new PRs every 5 minutes without spending tokens while there is nothing to review. Use when asked to review the open PRs raised by the fleet or by Dependabot, or to run, start or install the unattended review loop.
 ---
 
 # Review fleet PRs
@@ -79,8 +79,8 @@ escalation.
      string literal that is an argument of a function call (it sits inside the
      call's parentheses, for example `FTP('evil.example')` or
      `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
-     argument such as `grep "foo.bar"` is not a call). A literal whose quotes are
-     backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts
+     argument such as `grep "foo.bar"` is not a function call). A literal whose
+     quotes are backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts
      when it is an argument of a call opened on its own row or on an earlier code row
      of the same hunk: a comment or blank row carries the open call, and a
      non-code row such as a metadata key (`name:`) ends it. A literal also
@@ -93,7 +93,7 @@ escalation.
      whatever URLs it also names. A `)` with no opener in the hunk is taken to
      close a call opened above it, so the literals before it count. Not read: a
      host built at run time (concatenated, read from a file, or an `env:`
-     value) and passed to a program the scan does not list. The quoted literal's
+     value) and passed to a program the scan does not list. The literal's
      whole content must be a host name, a bare or bracketed IPv6 address
      (`[2001:db8::1]:443`; eight groups of one to four hex digits, or fewer
      around one `::`, so a clock time such as `08:00:00` is not one) or an IPv4
@@ -111,8 +111,27 @@ escalation.
      `importlib.import_module(` is a module specifier and is not read. A
      host-shaped dotted call argument that is not a host, such as a config key
      (`core.getInput('node.version')`), fires too, because the scan cannot tell
-     the two apart (fail closed). A quoted literal, or a host read from a URL
-     under a scheme other than http(s), can add a finding but never clears one:
+     the two apart (fail closed).
+     Shell assignments (`HOST=evil.example`, with or without
+     quotes, including `export`, `readonly`, `local`, `declare` and `typeset`)
+     and literal positional shell arguments count too, independent of the program
+     name. Shell quoting and backslash escapes are decoded before the same
+     `hostOfLiteral` classifier reads the whole value. Thus
+     `./send-report evil.example` and `./send-report "evil.example"` both fire.
+     Ambiguous dotted names (`dotnet test "MyApp.Tests"`, `grep "foo.bar"`,
+     `--query Invalidation.Id`) fire too: the scan cannot distinguish a file
+     name, config key or query from a host and deliberately fails closed.
+     Shell comparison commands (`[`, `[[`, `test`), known non-target option
+     values, redirections and trailing comments are not positional destinations.
+     For an unknown option, a following separate word is positional; an attached
+     option value is outside this positional-literal rule. `1.2.3`-style versions,
+     recognised file extensions, package hosts and loopback keep their exclusions.
+     For shell assignment and positional-argument reads, closed GitHub `${{ }}`
+     expressions are opaque runtime values; an unclosed span fails closed. The
+     quoted call-argument rule above still applies. Nested command reads share a
+     linear budget; exhaustion is a finding.
+     A literal, or a host read from a URL under a scheme other than http(s),
+     can add a finding but never clears one:
      a network command or interpreter network API whose target cannot be read
      still fails closed, even when a package host or loopback literal or
      non-http URL also appears on the row. Since Issue #5964, each network
@@ -141,8 +160,9 @@ escalation.
      block scalar owned by `run`/`script` (key-shaped or not, such as an
      object-literal property), or a key-less line of a block scalar whose owner
      is not visible in the hunk) that names a URL under any scheme except
-     `file://`, or a call-argument host literal, to a host outside the package
-     hosts (loopback aside, as above), unless every
+     `file://`, or a call-argument host literal, shell assignment or
+     positional host argument, to a host outside the package hosts (loopback
+     aside, as above), unless every
      command on the row is `echo` or `printf` (`echo https://evil.example | sh`
      is blocked; a row naming no command, such as a bare `HOST="x"` assignment,
      is still judged). Separators (`;`, `&&`, `|`) inside quoted print arguments
@@ -486,12 +506,11 @@ run in parallel, each with
 `subagent_type: "fleet-pr-reviewer"`. The agent definition in
 `.claude/agents/fleet-pr-reviewer.md` sets no model or effort of its own, so
 the reviewer runs on the round's model and effort: `review_model` and
-`review_effort` in `.config.json` (default `claude-fable-5-2` at `high`, per
-Issue #5081; Opus 5.5 at `xhigh` before it, Issue #2976). An unattended round
+`review_effort` in `.config.json` (default `claude-opus-5-6` at `high`). An unattended round
 that hits a usage limit moves down a fallback chain, each link taken only after
 the previous attempt ended with one: try every available Claude subscription
 once on the configured model; then Codex `gpt-6-astra` at `high`; then, for a
-configured Fable round, `claude-opus-5-5` at `xhigh` across the available Claude
+configured Fable round, `claude-opus-5-6` at `xhigh` across the available Claude
 subscriptions; then DeepSeek `deepseek-v4-pro`. A Fable model cap also triggers
 this chain. Codex is skipped when its executable is absent or no credential reaches the round; its own
 persistent home can hold a separate login (Issue #5127).
