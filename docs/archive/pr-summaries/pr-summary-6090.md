@@ -10,7 +10,9 @@ GRQ-3.
 
 With the tag, the next kill during a PR-feedback pass sends its callbacks with
 the PR's repository and number. The archiver's tag match then keeps that run's
-worker log.
+worker log. The hard-kill report's **Memory guards** fact now accepts the
+`[pr …]` tag as well as `[sN …]`. Without that change, a guard action logged
+during the pass would be reported as "none logged in the log tail".
 
 This PR still does not find or fix what froze the guest. That evidence is only
 in GRQ-3's `~/logs/hard-kill-archive/`, and this container cannot read it.
@@ -38,6 +40,13 @@ Part of #6090.
   and is otherwise unchanged.
 - The tag id is `pr`. The archiver's tag pattern accepts any id made of
   `[A-Za-z0-9_-]+`.
+- `hardKillMemoryGuards` (`worker/deno/lib/hard_kill_guest_facts.ts`) only reads
+  a guard marker directly after the level or after one slot tag. Its
+  `SLOT_TAG_RE` accepted only `[a-z]\d{1,3}`, so `[pr …]` hid every per-run
+  guard line logged during the pass. The agent runner logs through the pass's
+  logger. The pattern is now `^\[(?:[a-z]\d{1,3}|pr)(?: [^\]\n]{1,200})?\]`,
+  with the same bounds. A marker quoted mid-message, or inside an agent-progress
+  line, still does not count.
 - `hardKillSource` and the evidence format are unchanged, so no persisted shape
   changes.
 - CI-fix and merge-conflict passes are not tagged here. #6103 tracks the
@@ -71,6 +80,7 @@ flowchart TD
     C --> L["every log line: [pr owner/repo#N] …, agent-progress included"]
     L -. guest freezes; launcher captures the log tail .-> E[hard-kill evidence]
     E --> S["hardKillSource: owner/repo#N (was unknown#0)"]
+    E --> G["hardKillMemoryGuards: guard lines under [pr …] still count"]
     S --> CB["failure + always callbacks with the PR"]
     CB --> A["always.sh keeps the [pr owner/repo#N] lines"]
 ```
@@ -94,11 +104,17 @@ Issues cited in the diff:
 
 ## Acceptance Criteria
 
-- **missing** — a container wedged and the launcher watchdog reaped it, so the
-  run never released its claim — reason: this diff makes the next PR-feedback
-  hard kill carry its PR and get its worker log archived. It does not find or
-  fix the freeze, because the cause is in `~/logs/hard-kill-archive/` on GRQ-3,
-  which this container cannot read.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — a container wedged and the launcher watchdog reaped it, so the
+  run never released its claim — evidence:
+  `worker/deno/tests/pr_feedback_log_attribution_6090_test.ts::processPrFeedback tags the agent turn with the PR so a hard kill names it (Issue #6090)`,
+  `worker/deno/tests/pr_feedback_log_attribution_6090_test.ts::a memory-guard line logged during processPrFeedback still counts in the hard-kill report (Issue #6090)`
+  — reviewer: partial — reason: the next PR-feedback hard kill names its PR and
+  gets its worker log archived, with its Memory guards fact intact. Nothing here
+  stops a guest from wedging or finds why it froze: the cause is only in
+  `~/logs/hard-kill-archive/` on GRQ-3, and the archived record for this run has
+  no session log and no worker log.
 
 ## Test Plan
 
@@ -114,13 +130,31 @@ Issues cited in the diff:
   - **No leak:** a line logged after the pass returns ends in exactly
     `] INFO: next cycle`, with no `[pr` tag. The positive control asserts that
     at least one line during the pass carried the tag.
-  - On the base-branch processor, both tests failed (0 passed, 2 failed). After
-    the fix, both pass.
+  - On the base-branch processor, these first two tests failed (0 passed, 2
+    failed). After the fix, both pass.
+  - **Memory guard under the tag:** the stub agent logs a `[GUEST_MEMORY_FLOOR]`
+    warning (built by `guestMemoryFloorReason`) through the real logger. The
+    test asserts the line carries the `[pr …]` tag, and that
+    `hardKillMemoryGuards` on the tail reports
+    `guest memory floor stopped
+    the agent`. With the old `SLOT_TAG_RE` this
+    test failed, reporting `none logged in the log tail`.
+- New case in
+  `worker/deno/tests/hard_kill_guest_facts_test.ts::a guard line
+  under a PR-feedback pass's [pr …] tag counts; a quoted one does not (Issue
+  #6090)`.
+  A `[pr o/r#9] Memory guard could not kill …` line counts. A quoted marker, an
+  agent-progress line and a `[prx …]` tag do not. It failed with the old pattern
+  and passes now.
 - No existing test was edited.
 - `deno task test:unit` on 69 test files: every `pr_feedback*`, `slot_context*`
   and `hard_kill*` test, plus every test importing `pr_feedback_processor.ts` or
   `slot_context.ts`. Result: 958 passed, 0 failed. `deno fmt --check`,
   `deno lint` and `deno check` were clean on the changed files.
+- After the `SLOT_TAG_RE` change: every `hard_kill*` and `pr_feedback*` test (47
+  files), 542 passed, 0 failed. Every test importing `hard_kill_guest_facts.ts`
+  or `slot_context.ts`, 136 passed, 0 failed. `deno fmt`, `deno lint` and
+  `deno check` were clean on the three changed files.
 - `./quality.sh` was stopped at my 900 s `timeout`, part-way through the
   `deno tests` stage. Every stage before it passed: completeness checks, source
   targets, mermaid, markdownlint, semgrep, gitleaks, the chokepoint and hygiene
@@ -131,6 +165,8 @@ Issues cited in the diff:
 <!-- vibe-quality-gate-skipped reason="./quality.sh exceeded the 900s bound in the deno tests stage; earlier stages passed and the targeted 69-file test run passed" -->
 
 Not checked: the guest freeze's cause; whether CI-fix and merge-conflict passes
-need the same tag (#6103); the full `deno tests` stage. While cleaning up
-scratch files, a `rm -f /tmp/grq-*` also matched plain files in `/tmp` with that
-prefix that may belong to other runs. Directories were left alone.
+need the same tag (#6103); the full `deno tests` stage. The branch checkout,
+fetch and pull lines are logged in `run_core_production_deps.ts` before
+`processPrFeedback` is called, so they carry no tag. While cleaning up scratch
+files, a `rm -f /tmp/grq-*` also matched plain files in `/tmp` with that prefix
+that may belong to other runs. Directories were left alone.

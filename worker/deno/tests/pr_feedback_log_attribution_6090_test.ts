@@ -5,7 +5,9 @@
  *
  * Protects: every line of a PR-feedback pass, the agent turn included, carries
  * `[pr owner/repo#N]`, so the evidence's log tail names the PR; and the tag
- * does not leak onto lines logged after the pass.
+ * does not leak onto lines logged after the pass; and a memory-guard line
+ * logged under that tag still counts as a guard action in the hard-kill
+ * report's **Memory guards** fact.
  */
 
 import { assert, assertEquals } from "@std/assert";
@@ -28,6 +30,8 @@ import {
   hardKillSignature,
   hardKillTerminalRun,
 } from "../lib/hard_kill_report.ts";
+import { hardKillMemoryGuards } from "../lib/hard_kill_guest_facts.ts";
+import { guestMemoryFloorReason } from "../lib/guest_memory_floor.ts";
 import { isPrLiveStateRead } from "./support/pr_live_state_stub.ts";
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
@@ -165,4 +169,22 @@ Deno.test("a line logged after processPrFeedback returns carries no PR tag (Issu
   const last = lines.at(-1) ?? "";
   assert(last.endsWith("] INFO: next cycle"), last);
   assertEquals(last.includes("[pr "), false);
+});
+
+Deno.test("a memory-guard line logged during processPrFeedback still counts in the hard-kill report (Issue #6090)", async () => {
+  const MIB = 1024 * 1024;
+  let tailAtAgent: string[] = [];
+  await runPass(async (logger, captured) => {
+    await Promise.resolve();
+    logger.warn(guestMemoryFloorReason(100 * MIB, 300 * MIB, 3));
+    tailAtAgent = [...captured];
+  });
+  const guard = tailAtAgent.at(-1) ?? "";
+  assert(guard.includes(`] WARNING: ${TAG} [GUEST_MEMORY_FLOOR]`), guard);
+  assert(
+    hardKillMemoryGuards(makeEvidence(tailAtAgent)).startsWith(
+      "guest memory floor stopped the agent (logged ",
+    ),
+    hardKillMemoryGuards(makeEvidence(tailAtAgent)),
+  );
 });
