@@ -35,8 +35,12 @@ baseline. Closes #5715.
   the mode only when it rewrites a file, so a deliberate `chmod -x` with no edit
   is committed as the repair made it. A new file is never guessed executable.
 - The comparison uses the commit's own baseline (`checkBaseline`). That is the
-  merged tree when the base was merged in, so a mode the base itself dropped is
-  kept.
+  merged tree when the base was merged in cleanly, so a mode the base itself
+  dropped is kept. After a conflicted base merge the baseline is `HEAD`, while
+  the index already holds the base's changes. So while `MERGE_HEAD` exists, a
+  path that is `100755` at the merge base and `100644` at `MERGE_HEAD` is not
+  restored (`pathsTheMergingBaseMadeNonExecutable`): the base dropped that bit,
+  not the repair.
 - The working-tree file is `chmod`ed and re-staged instead of only being changed
   in the index, so the tree stays clean after the commit. A path that is not a
   regular file, or a malformed `git diff --raw` record, throws rather than being
@@ -67,7 +71,7 @@ Purely backend/CLI change: no UI files touched.
 ```mermaid
 flowchart LR
     A[Agent edits scripts/test-x.sh<br/>new file, mode 0644] --> B[git add -A<br/>core.filemode = true]
-    B --> C{content changed and<br/>100755 to 100644<br/>vs checkBaseline?}
+    B --> C{content changed,<br/>100755 to 100644<br/>vs checkBaseline, and not<br/>dropped by MERGE_HEAD?}
     C -- yes --> D[chmod +x, git add]
     C -- no --> E[left as staged]
     D --> F[git diff --cached --check, commit]
@@ -93,10 +97,18 @@ Issue numbers cited as provenance:
     `after a base merge, a mode the base itself dropped is kept` pin the limits
     of the guard. They are green on base by design. The merge case would fail if
     the comparison used `HEAD` instead of the merged tree.
+  - `after a conflicted base merge, a mode the base itself dropped is kept`
+    passes the arguments the production caller passes after a conflicted merge
+    (`checkBaseline: "HEAD"`). It conflicts in `shared.txt` while the base also
+    edits `tool.sh` and drops its bit, and the repair's edit drops the bit on
+    the PR's own `own.sh`. It asserts `tool.sh` stays `100644`, `own.sh` is
+    restored to `100755` and the tree is clean. It was observed failing on the
+    previous head (`tool.sh` committed as `100755`) and passes now.
 - `deno task test:unit tests/babysitter_exec_bit_5715_test.ts tests/fleet_pr_babysitter_single_push_test.ts tests/fleet_pr_babysitter_git_hardening_test.ts`:
-  30 passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check` on the
+  31 passed, 0 failed. All 835 tests in `tests/*babysit*_test.ts` pass. `deno fmt --check`, `deno lint` and `deno check` on the
   changed files are clean.
-- `./quality.sh`: every stage passed except `deno tests`, where 40229 tests
+- `./quality.sh` (run before the conflicted-merge fix; the worker re-runs it on
+  this head): every stage passed except `deno tests`, where 40229 tests
   passed and 1 failed. The failure was
   `Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account`
   in `worker/deno/tests/credential_isolation_5849_test.ts`, with

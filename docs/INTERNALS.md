@@ -257,8 +257,11 @@ whose mode went from `100755` to `100644` against the commit's baseline: `HEAD`,
 or the merged tree when the base was merged in (Issue #5715). An agent's edit
 tool can replace a script with a new file at the default mode, and the host
 stages with `core.filemode = true`, so without this step a CI step that runs the
-script directly fails with `Permission denied`. A mode change with no content
-change, and a new file, are committed as the repair left them.
+script directly fails with `Permission denied`. After a conflicted base merge
+the baseline is `HEAD`, so a path the base itself took from `100755` at the
+merge base to `100644` at `MERGE_HEAD` is left as the base made it. A mode
+change with no content change, and a new file, are committed as the repair left
+them.
 
 Progress is **streamed**: every check emits one `✓ / ✗ / - name: STATUS (1.2s)`
 line to stdout the moment it settles (Issue #399), ahead of the detailed output

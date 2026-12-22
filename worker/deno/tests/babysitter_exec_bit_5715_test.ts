@@ -160,3 +160,46 @@ Deno.test("after a base merge, a mode the base itself dropped is kept", async ()
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("after a conflicted base merge, a mode the base itself dropped is kept", async () => {
+  const { dir, git } = await emptyRepo();
+  try {
+    await put(dir, "tool.sh", "#!/bin/sh\necho one\n", 0o755);
+    await put(dir, "own.sh", "#!/bin/sh\necho own\n", 0o755);
+    await put(dir, "shared.txt", "shared\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "initial");
+    await git("checkout", "-q", "-b", "feature");
+    await put(dir, "shared.txt", "feature\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "feature");
+
+    // The base conflicts in shared.txt, and also edits tool.sh and drops its
+    // executable bit.
+    await git("checkout", "-q", "main");
+    await put(dir, "shared.txt", "base\n", 0o644);
+    await put(dir, "tool.sh", "#!/bin/sh\necho two\n", 0o644);
+    await git("add", ".");
+    await git("commit", "-q", "-m", "base drops the bit");
+    await git("update-ref", "refs/remotes/origin/main", "HEAD");
+    await git("checkout", "-q", "feature");
+
+    const sync = await mergeBaseForRepair(dir, "main");
+    assert(sync.kind === "conflicted");
+    // The repair resolves the conflict, and its edit tool also drops the bit
+    // on a script of the PR's own.
+    await Deno.writeTextFile(`${dir}/shared.txt`, "feature and base\n");
+    await replaceAtDefaultMode(dir, "own.sh", "#!/bin/sh\necho own, fixed\n");
+    // The arguments the production caller passes after a conflicted merge.
+    await validateAndCommit(dir, 7, bot, {
+      checkBaseline: "HEAD",
+      mergedBase: "main",
+    });
+
+    assertEquals(await headMode(git, "tool.sh"), "100644");
+    assertEquals(await headMode(git, "own.sh"), "100755");
+    assertEquals(await git("status", "--porcelain"), "");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

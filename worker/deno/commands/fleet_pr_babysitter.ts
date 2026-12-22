@@ -1532,6 +1532,53 @@ export async function applyPrBody(
 }
 
 /**
+ * The paths among `candidates` whose executable bit the base being merged in
+ * dropped itself: 100755 at the merge base, 100644 at `MERGE_HEAD`. After a
+ * conflicted base merge the commit baseline is `HEAD`, while the index already
+ * holds the base's changes, so without this the base's own `chmod -x` would
+ * look like a repair's edit dropping the bit (Issue #5715). Empty when no merge
+ * is in progress.
+ */
+async function pathsTheMergingBaseMadeNonExecutable(
+  dir: string,
+  candidates: string[],
+): Promise<Set<string>> {
+  if (candidates.length === 0) return new Set();
+  let mergeHead: string;
+  try {
+    mergeHead = (await Deno.readTextFile(`${dir}/.git/MERGE_HEAD`)).trim();
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return new Set();
+    throw error;
+  }
+  if (!/^[0-9a-f]{40,64}$/.test(mergeHead)) {
+    throw new Error("Refusing host git operations: invalid MERGE_HEAD");
+  }
+  const mergeBase = (await run("git", ["merge-base", "HEAD", mergeHead], dir))
+    .trim();
+  const modes = async (rev: string): Promise<Map<string, string>> => {
+    const out = await run("git", ["ls-tree", "-rz", "--full-tree", rev], dir);
+    const map = new Map<string, string>();
+    for (const entry of out.split("\0")) {
+      const tab = entry.indexOf("\t");
+      if (tab > 0) {
+        map.set(entry.slice(tab + 1), entry.slice(0, entry.indexOf(" ")));
+      }
+    }
+    return map;
+  };
+  const [atBase, atMergeHead] = [
+    await modes(mergeBase),
+    await modes(mergeHead),
+  ];
+  return new Set(
+    candidates.filter((path) =>
+      atBase.get(path) === "100755" && atMergeHead.get(path) === "100644"
+    ),
+  );
+}
+
+/**
  * Restore the executable bit a repair's edit dropped (Issue #5715). An agent's
  * edit tool can replace a script with a new file at the default mode, and the
  * host stages with `core.filemode = true`, so `git add -A` would commit
@@ -1554,7 +1601,7 @@ async function restoreDroppedExecutableBits(
   ], dir);
   const tokens = raw.split("\0");
   if (tokens[tokens.length - 1] === "") tokens.pop();
-  const paths: string[] = [];
+  const dropped: string[] = [];
   for (let i = 0; i < tokens.length; i += 2) {
     const meta = tokens[i] ?? "";
     const fields = meta.split(" ");
@@ -1570,9 +1617,11 @@ async function restoreDroppedExecutableBits(
       oldMode === ":100755" && newMode === "100644" && status === "M" &&
       oldSha !== newSha
     ) {
-      paths.push(path);
+      dropped.push(path);
     }
   }
+  const baseDropped = await pathsTheMergingBaseMadeNonExecutable(dir, dropped);
+  const paths = dropped.filter((path) => !baseDropped.has(path));
   for (const path of paths) {
     const info = await Deno.lstat(`${dir}/${path}`);
     if (!info.isFile) {
