@@ -334,6 +334,7 @@ export async function compareCapabilityGuidance(options: {
       "evals/capability_security/accept/ts_resource_update_test.ts",
       "evals/capability_security/accept/rust/tests/accept.rs",
       "evals/capability_security/accept/isolated/accept_test.ts",
+      "evals/capability_security/accept/isolated/protect_parent.ts",
       "evals/capability_security/accept/isolated/adapter.ts",
       "evals/capability_security/accept/isolated/adapter.rs",
       "worker/deno/lib/capability_security_eval_container.ts",
