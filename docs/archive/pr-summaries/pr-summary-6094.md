@@ -207,15 +207,27 @@ Issue numbers this diff cites as provenance:
 - Earlier runs on this branch fixed two gate failures:
   `comments_no_vibecoder_numbers_4641` (issue numbers removed from posted texts)
   and `lib_sweep_coverage` (new top-up slice).
+- **Whole unit suite on the final head (`f089564932`).** I ran
+  `deno task test:unit` over every `worker/deno/tests/*_test.ts` file in four
+  batches, with stdin from `/dev/null`: the 198 tests that name a changed file,
+  119 directory-scanning tests, and the remaining 2,295 split into two halves.
+  The integration suites the runner skips were not run. Result: 34,317 passed in
+  the two halves and the scanning batch, with 0 failed. In the changed-file
+  batch, 3,728 passed and 1 failed. The failure is the masked
+  `credential_isolation_5849_test.ts` live probe described above, tracked by
+  open #6082 ("Live credential-mount probe in credential_isolation_5849_test.ts
+  fails ./quality.sh inside agent runs (PermissionDenied on lstat)").
 
 Not done or not checked:
 
 - The credential live test could not pass inside the agent's masked namespace.
-  The worker's own gate runs outside that namespace.
-- The earlier run's pre-push block quoted only
-  `deno task test:unit … failed with exit code 1`, with the failing test cut
-  off. In this run the full unit suite showed no failure other than the masked
-  live test.
+  I did not check whether the worker's pre-push gate runs inside or outside that
+  namespace.
+- Both earlier pre-push blocks quoted only
+  `deno task test:unit (2270 files)` / `(2272 files)` `failed with exit code 1`.
+  The failing test was cut off in the worker log as well. The whole-suite run
+  above found no failure other than the masked live probe, so I could not
+  reproduce another cause.
 - Release by a trusted comment or re-label was not implemented. Only release by
   edit was.
 
