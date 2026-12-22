@@ -3598,15 +3598,6 @@ async function runClaudeWithTimeoutBody(
       logger,
       deps: options.leftoverReaperDeps,
     });
-    if (hostDiskPark) {
-      return {
-        ok: false,
-        error: new HostDiskParkError(hostDiskPark, true),
-      };
-    }
-    if (guestMemoryPark) {
-      return { ok: false, error: new GuestMemoryFloorError(guestMemoryPark) };
-    }
     const runResult: ClaudeExecutionResult = {
       exitCode: timedOut ? TIMEOUT_EXIT_CODE : status.code,
       // The unclassified truth (Issue #4202): what the process really
@@ -3642,6 +3633,20 @@ async function runClaudeWithTimeoutBody(
       runStats,
       provider: provider.id,
     };
+    // A protective stop ended an agent that ran and was billed, so its error
+    // carries the result (Issue #6070).
+    if (hostDiskPark) {
+      return {
+        ok: false,
+        error: new HostDiskParkError(hostDiskPark, true, runResult),
+      };
+    }
+    if (guestMemoryPark) {
+      return {
+        ok: false,
+        error: new GuestMemoryFloorError(guestMemoryPark, runResult),
+      };
+    }
     if (
       options.issueExecutorSplit && !timedOut && status.code === 0 &&
       hasUnfinishedIssueExecutor(rawOutput)
