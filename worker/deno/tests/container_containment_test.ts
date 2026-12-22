@@ -70,6 +70,7 @@ import {
   buildBabysitterRunArgs,
   createRepairWorkspaceSnapshot,
 } from "../lib/fleet_babysitter_container.ts";
+import { PROVIDER_CREDENTIAL_STAGE_SUFFIX } from "../lib/provider_credential_stage.ts";
 import {
   BABYSITTER_GATE_PROBE_CASES,
   prepareBabysitterGateProbe,
@@ -544,8 +545,10 @@ async function buildHostFixture(
   await Deno.writeTextFile(customPromptFile, `custom prompt ${token}\n`);
   await Deno.chmod(customPromptFile, 0o666);
 
+  // The launcher's own stage layout: the babysitter repair transport accepts a
+  // provider mount only from there.
   const stagedProvider =
-    `${root}/provider-staged/${provider.credentials.subdir}`;
+    `${root}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${token}/${provider.credentials.subdir}`;
   await makeSharedDir(stagedProvider, 0o777);
   await Deno.copyFile(
     `${hostPaths.credentialDir}/${provider.credentials.subdir}/${token}.credential`,
