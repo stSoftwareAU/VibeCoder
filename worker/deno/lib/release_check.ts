@@ -216,6 +216,15 @@ function releaseVersion(tag: string): [number, number, number] | null {
 }
 
 /**
+ * A release tag without its optional `v` prefix — the normalisation
+ * `.github/scripts/next-release-tag.sh` applies — so `v1.0.8` and `1.0.8`
+ * name the same release (Issue #5699).
+ */
+function bareRelease(tag: string): string {
+  return tag.replace(/^v/, "");
+}
+
+/**
  * The newest release of the repository this checkout was cloned from.
  *
  * Drafts and releases GitHub marks as pre-releases are skipped, as is any tag
@@ -382,6 +391,12 @@ async function verifyManifest(
  * naming the offending field: a half-read version set would let a host drift
  * on whichever tool it left out.
  *
+ * A manifest whose `release` names a different release than `tag` (after
+ * stripping an optional `v` prefix) is a failed `Result` naming both, checked
+ * before provenance: build provenance binds the file to the release workflow,
+ * not to a tag, so an attested manifest from another release would otherwise
+ * verify (Issue #5699).
+ *
  * A manifest that parses is then verified with `gh attestation verify`
  * (Issue #5677). A manifest that cannot be verified is still returned, with
  * `provenance.verified === false` and a warning — never a failed `Result`.
@@ -457,6 +472,13 @@ export async function releaseToolVersions(
   if (!manifest.ok) {
     return refuse(
       `Release ${release}: ${manifest.error.message}`,
+    );
+  }
+  if (bareRelease(manifest.value.release) !== bareRelease(release)) {
+    return refuse(
+      `Release ${release}: ${RELEASE_MANIFEST_ASSET} describes release ` +
+        `${manifest.value.release}, not ${release} — the asset belongs to ` +
+        `another release, so its tool versions were not used.`,
     );
   }
   const provenance = await verifyManifest(
