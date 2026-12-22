@@ -513,7 +513,8 @@ flowchart TD
   `fleetSummary.failures`, and under `hard_kill` in the fleet summary's failure
   classes. The `always` callback then fires, exactly as it does for any failed
   run: `invokeRunCallbacks` in `worker/deno/lib/run_callbacks.ts` runs `failure`
-  and then `always`.
+  and then `always`. A PR-feedback pass tags each log line `[pr owner/repo#N]`
+  with its PR, so a kill during one names that PR (Issue #6090).
 
 | Field                       | Value for a hard kill                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------ |
