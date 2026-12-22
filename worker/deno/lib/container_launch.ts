@@ -179,10 +179,9 @@ export interface ContainerLaunchHostPaths {
 /** Everything the plan is built from. */
 export interface ContainerLaunchInputs {
   /**
-   * Host directory to mount for a provider credential sub-directory instead
-   * of `${credentialDir}/${subdir}`, keyed by `credentials.subdir`. The
-   * launch-plan command passes the staged single-token copy so unselected
-   * pool credentials never reach the container (Issue #5973).
+   * Required staged source for every enabled provider, keyed by credential
+   * sub-directory. An absent source refuses the launch; the original provider
+   * directory is never a fallback (Issue #5973).
    */
   providerCredentialSources?: Readonly<Record<string, string>>;
   /** The resolved container runtime (Issue #4063). */
@@ -222,8 +221,9 @@ export interface ContainerLaunchInputs {
    */
   containerfile?: string;
   /**
-   * The coding-agent providers whose credentials are exposed (Issues #4067,
-   * #4108). Defaults to the enabled set, which is the active provider alone
+   * Providers available to the trusted worker (Issues #4067, #4108). Agent
+   * children require the independent provider_invocation.ts namespace.
+   * Defaults to the enabled set, which is the active provider alone
    * unless a deployment enables more.
    */
   agentProviders?: readonly AgentProviderDescriptor[];
@@ -954,9 +954,8 @@ export function containerTargetPaths(
     // Derived through the worker's own resolver so the volume mount and the
     // store the worker reads can never drift apart (Issues #3717, #4186).
     approvalState: resolveContentApprovalStateDir(work),
-    // Issue #1407: a sibling of the work dir, on its own volume, so the
-    // agent keeps unrestricted access to its own state while the work
-    // volume is free to be tightened.
+    // The worker's durable state volume (Issue #1407). Agent invocations
+    // expose only a private child through provider_invocation.ts (Issue #5973).
     agentState: resolveAgentStateDir(work),
     logs: `${home}/logs`,
     // A directory outside the checkout mount: overlaying the config file at
@@ -1303,6 +1302,11 @@ export function buildContainerLaunchPlan(
     APPROVAL_STATE_VOLUME_NAME;
   const agentStateVolume = inputs.volumes?.agentState ??
     AGENT_STATE_VOLUME_NAME;
+  if (new Set([workVolume, approvalStateVolume, agentStateVolume]).size !== 3) {
+    throw new Error(
+      "Refusing to launch: work, approval and agent-state volumes must be distinct (Issue #5973).",
+    );
+  }
   const mounts: ContainerMount[] = [
     // The worker's own checkout: the driver it executes, and nothing else.
     // Read-only (Issue #514) — there is no reason the Vibe Coder should ever
@@ -1334,28 +1338,28 @@ export function buildContainerLaunchPlan(
       target: targets.config,
       readOnly: true,
     },
-    // Credentials are exposed per sub-directory, not wholesale: the worker's
-    // own `gh` material and each enabled provider's, and nothing else that may
-    // sit beside them in the credential directory (Issues #4067, #4108). A
-    // provider that is not enabled has no mount, so no vendor can read
-    // another's secret from inside the container. Every provider's source is a
-    // staged copy (Issue #5973), pooled or not, holding its selected token file
-    // and the non-token files with no `KEY=value` credential entry or token
-    // value, so an unselected pool file or a `KEY=value` second credential kept
-    // beside it is not readable; a credential in another form still is. The
-    // directory itself is the fallback only for a caller that stages nothing.
-    ...[
-      GH_CREDENTIAL_SUBDIR,
-      ...providers.map((provider) => provider.credentials.subdir),
-    ].map((subdir) => {
-      const staged = subdir === GH_CREDENTIAL_SUBDIR
-        ? undefined
-        : inputs.providerCredentialSources?.[subdir];
+    // The worker keeps each enabled provider available for trusted fallback.
+    // A provider mount must use staged inputs; missing isolation fails closed.
+    {
+      source: joinPath(
+        normalise(hostPaths.credentialDir, style),
+        GH_CREDENTIAL_SUBDIR,
+        style,
+      ),
+      target: `${targets.credentials}/${GH_CREDENTIAL_SUBDIR}`,
+      readOnly: true,
+    },
+    ...providers.map((provider) => {
+      const staged = inputs.providerCredentialSources
+        ?.[provider.credentials.subdir];
+      if (!staged) {
+        throw new Error(
+          `Refusing to launch: ${provider.id} requires staged credentials (Issue #5973).`,
+        );
+      }
       return {
-        source: staged !== undefined
-          ? normalise(staged, style)
-          : joinPath(normalise(hostPaths.credentialDir, style), subdir, style),
-        target: `${targets.credentials}/${subdir}`,
+        source: normalise(staged, style),
+        target: `${targets.credentials}/${provider.credentials.subdir}`,
         readOnly: true,
       };
     }),

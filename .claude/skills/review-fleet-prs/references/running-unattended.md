@@ -163,6 +163,10 @@ on the subscription the worker's Claude credential pool ranks first
 previous attempt ended with a usage-limit refusal, and a failure that is not a
 usage limit stops the chain. Each switch is logged once with an `INFO: ` prefix
 naming what it switched to. Running out of quota is never logged as an error.
+Each attempt runs in the worker's private provider boundary (Issue #5973), so it
+can read only its own provider's credential. When the boundary cannot be proved,
+the attempt is refused with `[PROVIDER_ISOLATION_UNAVAILABLE]` and the round
+ends.
 
 1. **The configured model.** Opus 5.6 at `high` by default.
 2. **Pool rotation.** Try every other available Claude subscription once
@@ -200,10 +204,10 @@ naming what it switched to. Running out of quota is never logged as an error.
    directory's mount and passes to the round as `VIBE_REVIEW_CODEX_HOME`. It is
    shared by every round's container, outlives each round, and `run.sh`
    neither writes a login into it nor prunes it. When its `auth.json` is a
-   login, Codex runs with `CODEX_HOME` set to it (so, under the billing
-   fail-closed rule, no `OPENAI_API_KEY` or `CODEX_API_KEY` reaches that
-   Codex child), and Codex refreshes the login there, so it persists across
-   rounds. The round never seeds or copies a login into that home. With no
+   login, Codex runs with `CODEX_HOME` set to a private copy of it (so, under
+   the billing fail-closed rule, no `OPENAI_API_KEY` or `CODEX_API_KEY`
+   reaches that Codex child), and the worker writes a refreshed login back
+   there, so it persists across rounds (Issue #5973). The round never seeds or copies a login into that home. With no
    login there it logs
    `no Codex login in the round's Codex home <home> (no auth.json); trying the worker's Codex credential`
    and the worker's credential applies: an API key in `codex/provider.env`

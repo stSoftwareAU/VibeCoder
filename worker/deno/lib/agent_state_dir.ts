@@ -31,7 +31,10 @@
  *
  * Session stores were already keyed per owner, per repository and per work
  * stream (`session_manager.ts`), so runs on different repositories could not
- * confuse each other before this change and cannot now. Only the root moves.
+ * confuse each other before this change and cannot now. This resolver names
+ * the worker's durable root. Container invocations now expose only a private
+ * child through provider_invocation.ts; shared histories stay outside that
+ * namespace (Issue #5973).
  *
  * Australian English spelling throughout (behaviour, colour, organisation).
  */

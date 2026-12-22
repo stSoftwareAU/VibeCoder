@@ -70,6 +70,7 @@ import {
   buildBabysitterRunArgs,
   createRepairWorkspaceSnapshot,
 } from "../lib/fleet_babysitter_container.ts";
+import { PROVIDER_CREDENTIAL_STAGE_SUFFIX } from "../lib/provider_credential_stage.ts";
 import {
   BABYSITTER_GATE_PROBE_CASES,
   prepareBabysitterGateProbe,
@@ -544,7 +545,19 @@ async function buildHostFixture(
   await Deno.writeTextFile(customPromptFile, `custom prompt ${token}\n`);
   await Deno.chmod(customPromptFile, 0o666);
 
+  // The launcher's own stage layout: the babysitter repair transport accepts a
+  // provider mount only from there.
+  const stagedProvider =
+    `${root}/${PROVIDER_CREDENTIAL_STAGE_SUFFIX}/${token}/${provider.credentials.subdir}`;
+  await makeSharedDir(stagedProvider, 0o777);
+  await Deno.copyFile(
+    `${hostPaths.credentialDir}/${provider.credentials.subdir}/${token}.credential`,
+    `${stagedProvider}/${token}.credential`,
+  );
   const plan = buildContainerLaunchPlan({
+    providerCredentialSources: {
+      [provider.credentials.subdir]: stagedProvider,
+    },
     descriptor: context.descriptor,
     manifest: MANIFEST,
     image: context.image,
@@ -1473,6 +1486,9 @@ Deno.test({
 function samplePlan(): ContainerLaunchPlan {
   const candidate = CONTAINER_RUNTIMES.docker;
   return buildContainerLaunchPlan({
+    providerCredentialSources: {
+      claude: "/home/operator/.vibe-coder/credentials-staged/claude",
+    },
     descriptor: {
       platform: "linux",
       kind: "docker",
@@ -1784,6 +1800,9 @@ Deno.test("containment harness - the read-only root and its writable exceptions 
 function sampleExtensionPlan(): ContainerLaunchPlan {
   const candidate = CONTAINER_RUNTIMES.docker;
   return buildContainerLaunchPlan({
+    providerCredentialSources: {
+      claude: "/home/operator/.vibe-coder/credentials-staged/claude",
+    },
     descriptor: {
       platform: "linux",
       kind: "docker",
