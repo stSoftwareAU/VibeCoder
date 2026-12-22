@@ -37,7 +37,7 @@ pinned the other release's tool versions without saying so. Closes #5699.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@76c4706c4046 — since
+- Intent revalidation: review — reviewed main@110048435c69 — since
   2026-12-01T05:54:01Z (issue opened) — 6 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE. Classification: **actionable**. Five of
   the listed commits touch `run.sh` for unrelated launch behaviour. The sixth,
@@ -82,29 +82,37 @@ Tests added in `worker/deno/tests/release_check_test.ts`:
   `1.0.8`), so existing callers behave exactly as before. No assertion was
   removed or changed.
 
-Runs on the final head:
+Runs on the final head (after merging `main@110048435c69`):
 
 - `deno task test:unit tests/release_check_test.ts
   tests/release_integrity_docs_test.ts tests/release_manifest_test.ts
-  tests/setup_update_mode_test.ts tests/upgrade_command_test.ts`: 119 passed,
-  0 failed.
-- `deno task test:unit tests/update_mode_docs_test.ts`: 19 passed, 0 failed.
-- `deno fmt --check`, `deno lint` and `deno check` on the changed files and
-  both callers: clean.
-- `./quality.sh`: did not finish in this run. In the container's sequential
-  mode, two runs, bounded at 600s and then 1500s, both stalled after the
-  release-tag ruleset stage and printed nothing more before the bound stopped
-  them. Every stage they reached passed both times: the chokepoint audits,
-  completeness checks, mermaid, markdownlint, semgrep, gitleaks and the
-  release-tag ruleset. The fmt, lint, type-check and test runs listed above
-  stand in for the later stages on the changed files.
+  tests/setup_update_mode_test.ts tests/upgrade_command_test.ts
+  tests/update_mode_docs_test.ts`: 138 passed, 0 failed.
+- `deno lint` and `deno check` on `worker/deno/lib/release_check.ts`,
+  `worker/deno/tests/release_check_test.ts` and both callers: clean.
+  `markdownlint-cli2` on `docs/RELEASE-TAGGING.md` and this summary: 0 issues.
+- Full unit suite: not green in this container, and none of the failures
+  involves a file this PR changes. A `--fail-fast` parallel pass stopped at
+  `worker/deno/tests/clean_back_sync_test.ts`: its fixture push goes through
+  the worker pre-push hook that the agent environment injects through
+  `GIT_CONFIG_COUNT`, and the hook refuses it with `[PRE_PUSH_BLOCKED]
+  dependency origin must identify an internal GitHub repository`. That is the
+  likely cause of the earlier attempt's `pre-push-gate` release. A TAP pass
+  also failed `ensure_pr_mergeable_test.ts` (same hook refusal), an
+  image-dependent gemini provider test, a live credential test and two
+  `dead_session_resume_4147_test.ts` tests, and it did not finish within
+  900s. These failures are tracked separately in #6099 (`idle-task`).
+- `./quality.sh`: not run in this attempt. The previous attempt's two bounded
+  runs (600s, 1500s) stalled after the release-tag ruleset stage. Every stage
+  they reached passed, including semgrep, gitleaks, markdownlint and mermaid.
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh stalled after the release-tag ruleset stage in two bounded runs (600s, 1500s); every stage it reached passed, and targeted fmt/lint/check/tests on the changed files passed" -->
+<!-- vibe-quality-gate-skipped reason="the full unit suite does not finish in this container (see #6099) and ./quality.sh stalled in two earlier bounded runs; targeted tests, lint, type check and markdownlint on the changed files passed" -->
 
 Pre-PR security self-check: no new input surface (the tag was already
 validated). No new subprocess, path or dependency, and no secrets staged.
 
 Not done or not checked: there is no `## Acceptance Criteria` heading in the
 issue, so no Spec or Standards reviewers were dispatched. The full
-`./quality.sh` did not complete (see above); the worker re-runs it before the
-PR is raised.
+`./quality.sh` and the full unit suite did not complete here (see above). The
+worker re-runs the gate before the PR is raised. Remaining risk: the in-hook
+unit pre-flight can still fail on the #6099 tests until that issue is fixed.
