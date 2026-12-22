@@ -77,7 +77,7 @@ owning repositories remain. Part of #6046.
     refusal, the old `CHROMIUM_PATH` refusal, and "Browser security smoke
     passed: 161.0.8219.4, revision 1260".
 - Security regression:
-  `worker/deno/tests/browser_security_6046_test.ts::fleet browser remediation drafts route to their owning repositories`
+  `worker/deno/tests/browser_security_6046_test.ts::"fleet browser remediation drafts route to their owning repositories"`
   - It fails on the base branch (`NotFound … GRQ-validation.md`: no draft
     exists) and passes at the head.
   - It runs `classifyIssueRouting` with the route-issue repository constant.
@@ -134,7 +134,7 @@ flowchart LR
   repo-specific remediation (not merely a checklist). Coordinate with
   AutoTrader's PWA browser fix. Do not delay the security release behind the
   routine tool refresh. — evidence: `docs/security/routing-6046/`,
-  `worker/deno/tests/browser_security_6046_test.ts::fleet browser remediation drafts route to their owning repositories`
+  `worker/deno/tests/browser_security_6046_test.ts::"fleet browser remediation drafts route to their owning repositories"`
   — reviewer: partial — reason: external: an operator with write access must run
   the documented `route-issue` loop (provenance doc, "Routing the remediations")
   without `--dry-run`. That files the three drafts in GRQ-validation,
@@ -172,7 +172,7 @@ flowchart LR
 ## Test Plan
 
 - Added
-  `worker/deno/tests/browser_security_6046_test.ts::fleet browser remediation drafts route to their owning repositories`.
+  `worker/deno/tests/browser_security_6046_test.ts::"fleet browser remediation drafts route to their owning repositories"`.
   No existing test expectation changed; the diff adds four imported names
   (`classifyIssueRouting`, the browser version and revision constants,
   `ROUTE_ISSUE_VIBECODER_REPO`, and `flat`/`readRepoDoc`/`section`) and widens
