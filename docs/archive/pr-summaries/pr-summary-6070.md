@@ -55,6 +55,11 @@ callback schema and its version are unchanged.
 - Extended `worker/deno/tests/lifecycle_billed_failure_5029_test.ts` and
   `worker/deno/tests/claude_runner_host_disk_4390_test.ts` for the errors'
   carried result.
+- Fixed an unrelated flake that failed this PR's first CI run:
+  `worker/deno/tests/provider_credential_stage_5973_test.ts` searched the log
+  for `bbbb`, which the random temp directory name in the logged path can
+  contain. The check now removes that path first. Running the old test under a
+  temp root named `xbbbbx` failed the same way; the new one passes there.
 - `./quality.sh` was not run locally; CI does the wide run.
 
 ## Remaining risk
