@@ -107,10 +107,6 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   // the second fragment here that exists for the worker rather than for a
   // monitored repository's gate.
   "container/toolchains/rtk.sh",
-  // Floci, the LocalStack drop-in the worker's own runs use (Issue #3367,
-  // parent #3346): another fragment that exists for the worker rather than
-  // for a monitored repository's gate.
-  "container/toolchains/floci.sh",
   // AWS CLI and AWS Emulator, plus the helper that runs the emulator (Issue
   // #5109): the emulator's pinned install and its agent-account runner.
   "container/toolchains/aws-cli.sh",

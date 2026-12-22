@@ -1182,9 +1182,9 @@ export interface RepoConfig {
    * and the issue completion phase's gate (Issue #3689). Optional — omit or
    * use an empty array to configure no repo commands. That does NOT switch the
    * changed-file checks off: Step 1b (for callers that pass a pre-flight spec)
-   * and the completion phase's gate still run deno/cargo fmt, markdownlint,
-   * cspell and the Floci deploy test over the files the branch changes, and can
-   * fail the run, for a repo with no entry too.
+   * and the completion phase's gate still run deno/cargo fmt, markdownlint and
+   * cspell over the files the branch changes, and can fail the run, for a repo
+   * with no entry too.
    *
    * When set, every command runs in listed order at the same chokepoint as
    * `assertSafeToCommit()`; the **first non-zero exit blocks BOTH the commit
