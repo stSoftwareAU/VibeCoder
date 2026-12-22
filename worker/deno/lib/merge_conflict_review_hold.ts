@@ -1,12 +1,14 @@
 /**
- * Review hold for the merge-conflict drain (Issue #5697).
+ * Review hold for the merge-conflict drain and stall watchdog (Issue #5697,
+ * #5720).
  *
  * A merge-only push moves the PR head under an open CHANGES_REQUESTED review.
  * That reruns CI and gets the reviewer to look again at findings nobody has
  * fixed. The review repair merges the base itself, so it answers the change
- * request in one push. This module tells the drain when a conflicting PR still
- * carries an unanswered change request at its live head, so the drain leaves
- * it for the review repair.
+ * request in one push. This module tells the drain, and the stall watchdog
+ * (Issue #5720), when a conflicting PR still carries an unanswered change
+ * request at its live head, so each leaves it for the review repair. Each
+ * consults it only when GitHub reports CHANGES_REQUESTED.
  *
  * The babysitter's pause is read only at its anchored position: the hand-off
  * dedup marker must be the first line and `BABYSITTER_HANDOFF_MARKER` the
@@ -164,10 +166,12 @@ async function babysitterPausedAtHead(
 }
 
 /**
- * Should the merge-conflict drain leave this conflicting PR alone because an
- * unanswered change request sits on its live head (Issue #5697)?
+ * Should the merge-conflict drain or the stall watchdog leave this conflicting
+ * PR alone because an unanswered change request sits on its live head (Issue
+ * #5697, #5720)?
  *
- * Called only when GitHub's reviewDecision is CHANGES_REQUESTED. Held when a
+ * Both callers consult it only when GitHub's reviewDecision is
+ * CHANGES_REQUESTED. Held when a
  * reviewer's CHANGES_REQUESTED review that the feedback scan would action is
  * still on the live head. A review left on an older commit has been answered
  * and is waiting for a re-review, so it does not hold. Not held when the
