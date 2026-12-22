@@ -150,6 +150,12 @@ App's key. Commands such as `merge-if-checks-passed` and adding a repository
 therefore work, and the App's own pull requests and comments are recognised as
 the worker's. If the login cannot be read, the command fails.
 
+A host that still uses a PAT recognises the App's pull requests, claims, labels
+and edits from `service_accounts`. The exception is a comment read through
+`gh ... --json comments`, which gives only the App's bare name. Such a host
+ignores it, because a user could have that name. Its check for a run already in
+the same milestone then relies on the assigned account alone.
+
 `./setup.sh` is not changed. It runs with the operator's own `gh` login, which
 holds the administration rights the App should not have.
 

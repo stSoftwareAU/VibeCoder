@@ -26,6 +26,7 @@
 
 import { runGhCommand } from "./github.ts";
 import { withGraphQLSource } from "./gh_call_metrics.ts";
+import { graphqlActorLogin } from "./trust_exclusions.ts";
 
 /** A comment or review body with its author login. */
 export interface FleetSearchComment {
@@ -174,17 +175,17 @@ query($q: String!, $first: Int!, $after: String) {
         updatedAt
         isDraft
         mergeable
-        author { login }
+        author { __typename login }
         repository { nameWithOwner }
         labels(first: 50) { totalCount nodes { name } }
         autoMergeRequest { enabledAt mergeMethod }
         comments(first: ${conversationSize}) {
           totalCount
-          nodes { author { login } body }
+          nodes { author { __typename login } body }
         }
         reviews(first: ${conversationSize}) {
           totalCount
-          nodes { author { login } body }
+          nodes { author { __typename login } body }
         }
       }
     }
@@ -210,9 +211,7 @@ function toComments(value: unknown): FleetSearchComment[] {
   const out: FleetSearchComment[] = [];
   for (const node of nodes) {
     if (node === null || typeof node !== "object") continue;
-    const login = str(
-      ((node as { author?: { login?: unknown } }).author ?? {}).login,
-    );
+    const login = graphqlActorLogin((node as { author?: unknown }).author);
     out.push({
       author: login === "" ? null : { login },
       body: str((node as { body?: unknown }).body),
@@ -257,7 +256,7 @@ function toSearchPr(node: unknown): FleetSearchPr | null {
     updatedAt: str(rec.updatedAt),
     isDraft: rec.isDraft === true,
     mergeable: str(rec.mergeable),
-    author: str(((rec.author ?? {}) as { login?: unknown }).login),
+    author: graphqlActorLogin(rec.author),
     labels,
     autoMergeRequest: autoMerge === null || autoMerge === undefined ? null : {
       enabledAt: str(autoMerge.enabledAt) || null,
