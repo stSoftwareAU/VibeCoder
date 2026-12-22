@@ -312,7 +312,13 @@ at the unchanged head, the description steps run in order:
 4. It decides closing or non-closing for the governing issue: the worker marker
    in the live body, else the issue the worker branch (`issue-N-...`) names, so
    a body that lost its marker is still governed. A PR with neither is unrelated
-   and only gets its dropped closing references restored. Closing (`Closes #N`)
+   (for example a dependency PR the worker opens for a run) and gets its
+   dropped closing references restored, except for an issue the proposal
+   explicitly declines: one it names with `Part of`, `Ref`, `Refs`,
+   `References`, `Related to` or `Relates to` outside code, or in a negated
+   closing phrase such as "does not close #N", whose keyword the guard
+   rewrites to `complete`. A reference the proposal drops without naming the
+   issue is still restored. Closing (`Closes #N`)
    is kept only when the summary committed at the pushed head has no `partial`
    or `missing` criterion and the proposal, if any, has no `partial` or
    `missing` criterion of its own. The summary's own wording does not decide it:
