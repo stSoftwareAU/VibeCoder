@@ -470,6 +470,11 @@ function configured(
     planEpochSeconds: 1_700_000_000,
     hostPaths: hostPathsFor(root),
     agentProviders: POOL,
+    providerCredentialSources: Object.fromEntries(
+      POOL.map(
+        (p) => [p.credentials.subdir, `${root}/staged/${p.credentials.subdir}`],
+      ),
+    ),
     egressAllowHosts: HOSTS,
     ...overrides,
   };

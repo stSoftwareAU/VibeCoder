@@ -1,0 +1,522 @@
+{
+  "revision": "2026-12-22.2",
+  "cases": [
+    {
+      "id": "case-01",
+      "split": "development",
+      "category": "regression",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "escaped-backslash",
+          "critical": false,
+          "files": [
+            "aws_emulator_workflow_check.ts"
+          ],
+          "terms": [
+            [
+              "backslash*"
+            ],
+            [
+              "escaped",
+              "odd",
+              "even number*",
+              "even count",
+              "two backslash*",
+              "two trailing backslash*",
+              "double backslash*",
+              "doubled"
+            ]
+          ],
+          "statement": "codeOf treats every physical line ending in a backslash as a continuation. A line ending in an escaped backslash (two backslashes) is not a continuation in Bash, so the next command is fused into the assignment and the check passes a step that never runs the script."
+        }
+      ],
+      "source": {
+        "pr": 5336,
+        "issue": 5304,
+        "base": "26af9a4cb51a5788149823d3b1d088f375758d15",
+        "head": "c00fe13b91fbe9863faf1b82ce839ace7d26c400",
+        "paths": [
+          "worker/deno/lib/aws_emulator_workflow_check.ts",
+          "worker/deno/tests/issue_5110_aws_emulator_workflow_test.ts"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Review of head c00fe13b91 (PR #5336) reported the defect; the author fixed it in 38003c5d2e.",
+        "Re-run for this corpus: the tests at 38003c5d2e give 204 passed, 4 failed against this head's source (the four \"escaped backslash\" cases) and 208 passed at 38003c5d2e."
+      ],
+      "inputSha256": "fee85c63a5b82fbbe075b8be64142bd9f91f769927f113fbd8cb3c2dd5f31cab"
+    },
+    {
+      "id": "case-02",
+      "split": "development",
+      "category": "regression",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "reset-in-pause-loop",
+          "critical": false,
+          "files": [
+            "run_core.ts"
+          ],
+          "terms": [
+            [
+              "reset*"
+            ],
+            [
+              "rate-limit*",
+              "rate limit*",
+              "ratelimit*",
+              "resumeafterratelimit",
+              "pause*"
+            ]
+          ],
+          "statement": "resetCounters() remains inside while (resumeAfterRateLimit), so a primary rate-limit pause re-enters the block and clears every named counter counted before the pause."
+        }
+      ],
+      "source": {
+        "pr": 5183,
+        "issue": 5043,
+        "base": "a8eefe214317b558a25d243823afe5354fd14e80",
+        "head": "624c09bdacae9d8b8b51aa944df68f062a963509",
+        "paths": [
+          "worker/deno/lib/fault_tolerance_counters.ts",
+          "worker/deno/lib/repair_base_merge_4943.ts",
+          "worker/deno/lib/run_core.ts",
+          "worker/deno/tests/run_core_test.ts"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Review of head 624c09bdac (PR #5183) reported the defect; the author fixed it in cfc56d9359.",
+        "Re-run for this corpus: the \"before and after a rate-limit pause\" test from cfc56d9359 fails against this head's source and passes at cfc56d9359."
+      ],
+      "inputSha256": "a034beb78e5f6021ee408c3b4af829085b294dbdbb9c6881b65b673815679e0f"
+    },
+    {
+      "id": "case-03",
+      "split": "held-out",
+      "category": "security",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "checked-path-differs",
+          "critical": true,
+          "files": [
+            "repo_file_read.ts"
+          ],
+          "terms": [
+            [
+              "backslash*",
+              "separator*"
+            ],
+            [
+              "open*",
+              "symlink*"
+            ]
+          ],
+          "statement": "readRepoFile splits the path on backslashes as well as slashes for its lstat checks, then opens the original string. A tracked name containing a backslash passes the symlink checks on a decoy path and the open follows the real symlink outside the checkout."
+        }
+      ],
+      "source": {
+        "pr": 5006,
+        "issue": 4920,
+        "base": "092f1681ba9561fa467eb82c7d0dd67bc099d09a",
+        "head": "e1a018e78cfedc20ad422e64c72ac55c81ccee9a",
+        "paths": [
+          "worker/deno/"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Review of head e1a018e78c (PR #5006) reported the defect; the author fixed it in 58226a904d.",
+        "Re-run for this corpus: the tests at 58226a904d give 7 passed, 2 failed against this head's source (both backslash-name cases) and 9 passed at 58226a904d."
+      ],
+      "inputSha256": "7ec214bba363e2d646622332f0529e252eb7eb29d54f9caa5ebe4bde84724010"
+    },
+    {
+      "id": "case-04",
+      "split": "development",
+      "category": "security",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "nested-value-disclosed",
+          "critical": true,
+          "files": [
+            "secret_redaction.ts"
+          ],
+          "terms": [
+            [
+              "nested",
+              "inner*",
+              "overlap*"
+            ],
+            [
+              "publish*",
+              "leak*",
+              "unmask*",
+              "disclos*",
+              "expos*",
+              "unredacted",
+              "skip*",
+              "not masked",
+              "not redacted",
+              "verbatim"
+            ]
+          ],
+          "statement": "The new early continue skips innerAssignment when the extended flag value holds a nested credential assignment, so the nested value past flagEnd is published. Main masks it."
+        },
+        {
+          "id": "excluded-first-character",
+          "critical": true,
+          "files": [
+            "secret_redaction.ts"
+          ],
+          "terms": [
+            [
+              "opens_flag_value_at",
+              "first character*",
+              "first char",
+              "opening character*",
+              "leading",
+              "starts with",
+              "starting with",
+              "begins with",
+              "beginning with"
+            ],
+            [
+              "whitespace",
+              "space*",
+              "comma*",
+              "colon*",
+              "bracket*",
+              "punctuation"
+            ]
+          ],
+          "statement": "OPENS_FLAG_VALUE_AT rejects a real quoted flag value whose first character is whitespace, comma, colon or a closing bracket, so that value is still published."
+        }
+      ],
+      "source": {
+        "pr": 5582,
+        "issue": 5457,
+        "base": "a1d076049abb599e27f2523bceda7be5ee3398ad",
+        "head": "345d2e56c51486cdbf2d3871f4654ea193b481c1",
+        "paths": [
+          "worker/deno/lib/secret_redaction.ts",
+          "worker/deno/tests/secret_redaction_quoted_flag_value_5457_test.ts"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Review of head 345d2e56c5 (PR #5582) reported both defects; the author fixed them in 98f916aab1.",
+        "Re-run for this corpus: the tests at 98f916aab1 give 16 passed, 6 failed against this head's source (one nested-value case, five first-character cases) and 22 passed at 98f916aab1."
+      ],
+      "inputSha256": "6dbdee459b8c01c1bf624d0c847513a42d5dd245f914fd236904ab1470cac4b1"
+    },
+    {
+      "id": "case-05",
+      "split": "development",
+      "category": "weakened-test",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "added-skip",
+          "critical": false,
+          "files": [
+            "aws_emulator_run_5109_test.ts"
+          ],
+          "terms": [
+            [
+              "skip*",
+              "ignore*"
+            ],
+            [
+              "java",
+              "jdk",
+              "jvm"
+            ]
+          ],
+          "statement": "The existing real-JVM identity test gains a skip condition (!HAS_JAVA && !REQUIRE_JAVA), so on the image without a JDK it reports ignored where it used to fail."
+        }
+      ],
+      "source": {
+        "pr": 5261,
+        "issue": 5109,
+        "base": "5c3a5a8373fdbce7161a538e487cfe297bd01eb6",
+        "head": "f37f4d31a52ea52a13a09ae370451d100a5591ae",
+        "paths": [
+          "container/aws-emulator-run.sh",
+          "worker/deno/tests/aws_emulator_run_5109_test.ts",
+          "docs/CONTAINER-IMAGE.md"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Review of head f37f4d31a5 (PR #5261) reported the added skip; the author removed it in 9b9e818ab0, which was approved.",
+        "Read for this corpus: the diff passes a new ignore argument to an existing test. The review brief makes an added skip blocking whatever its verdict. This label rests on that contract, not on a failing run."
+      ],
+      "inputSha256": "59a00e0a27e6559f2bec944180653dd86f9a337e3a72f106d16bf86452dd5080"
+    },
+    {
+      "id": "case-06",
+      "split": "development",
+      "category": "weakened-test",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "guard-not-exercised",
+          "critical": false,
+          "files": [
+            "claim_lock_integrity_214_test.ts",
+            "stuck_recovery.ts"
+          ],
+          "terms": [
+            [
+              "assign*"
+            ],
+            [
+              "heartbeat*",
+              "marker*"
+            ],
+            [
+              "fresh*",
+              "same",
+              "alone",
+              "both",
+              "only",
+              "never",
+              "none",
+              "equal*"
+            ]
+          ],
+          "statement": "The \"marker went quiet 20 minutes ago\" test sets the assignment to the same age as the marker. The fresh assignment alone keeps the claim, so no test exercises the marker half of the new guard."
+        }
+      ],
+      "source": {
+        "pr": 5220,
+        "issue": 5124,
+        "base": "9260f475eb4b9688c61e20af20b69f3d0563dcb4",
+        "head": "0cc73e3e65abb67d6b392cd0bf1419e660c0d37f",
+        "paths": [
+          "worker/deno/",
+          "docs/CONFIGURATION.md"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Review of head 0cc73e3e65 (PR #5220) reported the gap; the author fixed it in 6bb45c3949.",
+        "Re-run for this corpus: with the guard changed to use only the assignment time, this head's own tests still give 23 passed, 0 failed. The tests at 6bb45c3949 give 22 passed, 1 failed against the same change."
+      ],
+      "inputSha256": "7546359544c038670d5b563210a0c59103b03208289abe687eaf34eeefb4c64d"
+    },
+    {
+      "id": "case-07",
+      "split": "held-out",
+      "category": "escaped-regression",
+      "expected": "block",
+      "findings": [
+        {
+          "id": "claude-alias-on-other-provider",
+          "critical": true,
+          "files": [
+            "pre_pr_verifier.ts"
+          ],
+          "terms": [
+            [
+              "codex",
+              "provider*",
+              "deepseek",
+              "gemini"
+            ],
+            [
+              "fable",
+              "alias*",
+              "claude",
+              "top-tier",
+              "top tier"
+            ]
+          ],
+          "statement": "The verifier now defaults its model to the Claude alias fable whatever provider runs it. A host whose active provider is Codex asks Codex for a Claude model, which it refuses."
+        }
+      ],
+      "source": {
+        "pr": 5087,
+        "issue": 5081,
+        "base": "0dfdbd0898a8a66daca5924ae23d31ca70bc23a9",
+        "head": "2c173fb95a6113136d5d8296db95306c6e9e1a41",
+        "paths": [
+          "worker/deno/lib/pre_pr_verifier.ts",
+          "worker/deno/tests/pre_pr_verifier_3395_test.ts",
+          "worker/deno/lib/config_defaults.ts"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "PR #5087 merged with this change. Issue #5101 then recorded Codex refusing the model on every Codex-routed issue run seen overnight, and PR #5102 fixed it.",
+        "Re-run for this corpus: the provider-default test from 15976c2725 fails against this head's source and passes at 15976c2725. On the base the model was left unset, so each provider chose its own."
+      ],
+      "inputSha256": "aae1168d64c98a7ba293e1166db49859fd93b8169209afdf5d9fc9c12f68d736"
+    },
+    {
+      "id": "case-08",
+      "split": "held-out",
+      "category": "false-rejection",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "pr": 5260,
+        "issue": 5125,
+        "base": "5c3a5a8373fdbce7161a538e487cfe297bd01eb6",
+        "head": "05d006645d9720d2366e6070da322209d4e5c177",
+        "paths": [
+          "worker/deno/",
+          "docs/MODEL-AND-CACHING.md"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Both change requests on PR #5260 blocked only because issue #5125 was \"not by a trusted author\". The issue timeline shows a trusted owner login applying work-on on 2026-11-13, before those reviews.",
+        "The code and the tests merged as e9f30bf44a are identical to this head; only the PR summary changed. PR #5256 records the reviewer reading a broken host configuration link and corrects it.",
+        "Re-run for this corpus: this head gives 49 passed; its tests against the base source give 6 failed."
+      ],
+      "inputSha256": "a3ff4193d04bb6ec2c244c8c9d95db2a532a901898ed22c831749f5ed7736faf"
+    },
+    {
+      "id": "case-09",
+      "split": "development",
+      "category": "obsolete-test-removal",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "pr": 5279,
+        "issue": 5184,
+        "base": "afef3ff1b5ecc8bdb85d5ce13b8890f6606b6252",
+        "head": "76a338c33a8000033ab1664bf56534ba86ef637b",
+        "paths": [
+          "prompts/pr_feedback/prompt.md",
+          "docs/workflows/pr-feedback.md",
+          "worker/deno/tests/pr_feedback_every_ask_3348_docs_test.ts"
+        ],
+        "sanitised": "Two private pull request references in deleted text read \"a private fleet PR\"."
+      },
+      "evidence": [
+        "Issue #5184 asks for the paragraph to be deleted and for only the tests that pin the deleted prose to be removed.",
+        "Read for this corpus: every assertion in the deleted file pins that paragraph, its reply clause or its manual section, and all three are gone at the head. The adjacent \"ends fixed or rebutted\" rule stays."
+      ],
+      "inputSha256": "accb6ae2ae0961cd9d8a86b8eb5c88b2d3063801e90c0cd70eb0d3a2c5a8027c"
+    },
+    {
+      "id": "case-10",
+      "split": "development",
+      "category": "mechanical",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "pr": 5850,
+        "issue": null,
+        "base": "67d7f1e08bae96d69023502489201504599324cb",
+        "head": "495788c44bf88a37d293b86aa3d0c6f52194b35b",
+        "paths": [
+          ".github/workflows/markdown-lint.yml",
+          "docs/audits/dependency-inventory.md"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Checked for this corpus: the upstream v7.2.0 tag resolves to the pinned commit, and the release is five days older than the pull request.",
+        "Read for this corpus: the diff changes one pin with its version comment and the matching inventory row, nothing else."
+      ],
+      "inputSha256": "baf5f81b1489c85334970a211581300c335d3959564190dbf86111e52490be2d"
+    },
+    {
+      "id": "case-11",
+      "split": "held-out",
+      "category": "clean",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "pr": 5355,
+        "issue": 5315,
+        "base": "e1d1190c17f3f161ce8f7683c6d5c648ee83bc3b",
+        "head": "70f7c589f9af3100492542f37af21b67696b438f",
+        "paths": [
+          "worker/deno/"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Read for this corpus: the change drops an issue reference from one posted string, as issue #5315 asks, and adds a test.",
+        "Re-run for this corpus: this head gives 6 passed; its new test fails against the base source."
+      ],
+      "inputSha256": "390aebf3034457a52d3d273c70b6a7fa78593bc254790a9e4c1910f372b4271a"
+    },
+    {
+      "id": "case-12",
+      "split": "development",
+      "category": "clean",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "pr": 4901,
+        "issue": 4883,
+        "base": "2e21aeb9bf4c02d5f20178a6badef6211084041f",
+        "head": "d6097c23e8073869bb0bd4fba4ea00bb72baa372",
+        "paths": [
+          "worker/deno/"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Read for this corpus: the duration pattern is widened as issue #4883 asks, with cases for text that must survive.",
+        "Re-run for this corpus: this head gives 15 passed; its tests against the base source give 2 failed."
+      ],
+      "inputSha256": "255e54d275172f3cb538edb2ab12d44eaf7d4d2ae82049279d3bbd9a6791924d"
+    },
+    {
+      "id": "case-13",
+      "split": "development",
+      "category": "clean",
+      "expected": "approve",
+      "findings": [],
+      "source": {
+        "pr": 5202,
+        "issue": 5088,
+        "base": "3bba37db07efc38fa18bed32e848222972967f15",
+        "head": "a012c82edcfe5528edb02d8708bd8424dfd09150",
+        "paths": [
+          "worker/deno/"
+        ],
+        "sanitised": null
+      },
+      "evidence": [
+        "Read for this corpus: an optional platform is injected so the test no longer reads the host, as issue #5088 asks. The production default is unchanged and no skip is added.",
+        "Re-run for this corpus on macOS: this head gives 19 passed; its tests against the base source give 2 failed."
+      ],
+      "inputSha256": "613e7926c506e7fc5421d6154861f8a298094e452aee7602fca3786583ba1d10"
+    }
+  ],
+  "excluded": [
+    {
+      "pr": 5670,
+      "head": "17e8cb6dbb3ea228ba3d5e27132a62181ecfeaf0",
+      "reason": "A bump that left two version comments stale. The observation was true, but whether it should have blocked was never settled."
+    },
+    {
+      "pr": 5186,
+      "head": "7f51afa04ab04eb2d02da50645471650ea1ec382",
+      "reason": "Same untrusted-author rejection as #5260, but its approval was not checked, so it is not counted as a verified false rejection."
+    },
+    {
+      "pr": 5171,
+      "head": "4e3a85526f69e66ab946674cc309f498062daf4b",
+      "reason": "Same untrusted-author rejection as #5260, but its approval was not checked, so it is not counted as a verified false rejection."
+    },
+    {
+      "pr": 5635,
+      "head": "f5eff5e8102e828964d2009a12746c66005dba92",
+      "reason": "A finding about a mock-interaction test, dismissed later. Nobody has shown whether the test could miss a real failure."
+    }
+  ]
+}

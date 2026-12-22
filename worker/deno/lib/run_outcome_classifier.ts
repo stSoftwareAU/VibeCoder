@@ -35,9 +35,10 @@ import { CODEX_SAFETY_REFUSAL_HEADLINE } from "./codex_output_adapter.ts";
 import { isHostDiskProtectiveStopText } from "./host_disk_protective_stop.ts";
 import { escapeRegExp } from "./regexp_escape.ts";
 import {
-  AGENT_GH_TOKEN_MINT_FAILED_RE,
   type FailureCategory,
+  isAgentGhTokenMintFailure,
   isOutOfCreditMessage,
+  isProviderIsolationFailure,
   isWorkerGateCategory,
   MIXED_VERIFICATION_REJECTED_MARKER,
 } from "./failure_diagnosis.ts";
@@ -507,6 +508,18 @@ export function classifyRunFailure(
   //    so it answers first (Issues #3431, #3454; PR #3716).
   if (isWorkerGateCategory(category)) return AGENT_OUTCOME;
 
+  if (
+    category === "internal_error" &&
+    isProviderIsolationFailure(failureMessage ?? "")
+  ) {
+    return {
+      fixability: "code_fixable",
+      failureClass: "worker-crash",
+      rationale:
+        "The worker refused an unverifiable provider boundary before launching the agent (Issue #5973).",
+    };
+  }
+
   // The worker refused to launch the agent because its per-run GitHub tokens
   // could not be minted (Issue #5879). The refusal quotes GitHub's text (a
   // secondary rate limit, a 5xx, a timeout), so no message rule below may
@@ -516,7 +529,7 @@ export function classifyRunFailure(
   // the marker is matched with them, not with a bare startsWith.
   if (
     category === "internal_error" &&
-    AGENT_GH_TOKEN_MINT_FAILED_RE.test(failureMessage ?? "")
+    isAgentGhTokenMintFailure(failureMessage ?? "")
   ) {
     return {
       fixability: "code_fixable",

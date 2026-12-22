@@ -461,15 +461,20 @@ RUN set -eu; \
 # The command is deliberately not pinned to a path — the thing being run is
 # the repository's own `quality.sh`, repository-controlled by definition,
 # which is precisely why it must not run as the worker.
+#
+# The rule and its one env_keep grant (the guest's cargo job cap, Issue
+# #6069) live in `vibe-agent-sudoers.sh`, which also chmods and
+# visudo-validates what it writes: its comments stay out of the stripped
+# Containerfile the image builds from (Issue #4393).
 ARG SUDO_VERSION="1.9.16p2-3+deb13u5"
+COPY vibe-agent-sudoers.sh /tmp/vibe-agent-sudoers.sh
 RUN set -eu; \
     apt-get update; \
     DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         "sudo=${SUDO_VERSION}"; \
     rm -rf /var/lib/apt/lists/*; \
-    printf 'vibe ALL=(agent) NOPASSWD: ALL\n' > /etc/sudoers.d/vibe-agent; \
-    chmod 0440 /etc/sudoers.d/vibe-agent; \
-    visudo -cf /etc/sudoers.d/vibe-agent
+    bash /tmp/vibe-agent-sudoers.sh; \
+    rm -f /tmp/vibe-agent-sudoers.sh
 
 # Issue #5109: the helper repository tests run the emulator through. The smoke
 # proves, on each built architecture, that the agent account can run a

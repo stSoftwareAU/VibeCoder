@@ -87,6 +87,12 @@ import {
   probeAgentCredentialMask,
 } from "./agent_credential_mask.ts";
 import { resolveOwnUid } from "./private_cache_dir.ts";
+import { PROVIDER_ISOLATION_FAILED_MARKER } from "./failure_diagnosis.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import {
+  prepareVerifiedProviderInvocation,
+  type ProviderInvocation,
+} from "./provider_invocation.ts";
 import { posix } from "node:path";
 import { AgentTurnLimitError } from "./claude_turn_limit.ts";
 import {
@@ -241,7 +247,10 @@ import {
   warnNoModelLadder,
 } from "./model_fallback.ts";
 import { selectModelForLargeInput } from "./phase_model_escalation.ts";
-import type { SessionResumeState } from "./session_resume.ts";
+import {
+  sessionResumeForProvider,
+  type SessionResumeState,
+} from "./session_resume.ts";
 import { scopeModelUsageToInvocation } from "./model_usage_scope.ts";
 import {
   activeAgentProvider,
@@ -282,6 +291,11 @@ import {
 } from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
+import {
+  getGitHubAppBotLogin,
+  GitHubAppAuthRequiredError,
+  isGitHubAppRequired,
+} from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
 /** A run shorter than this with no output reads as a start-up failure (#35). */
@@ -1747,6 +1761,8 @@ async function runClaudeWithTimeoutBody(
   // Roots hidden from the agent except its own token directory, so it cannot
   // read other concurrent runs' tokens (Issue #5879).
   let agentCredentialRootMasks: AgentCredentialRootMask[] = [];
+  let providerInvocation: ProviderInvocation | undefined;
+  let providerSessionId: string | undefined;
   let prePushHook: PrePushHook | undefined;
   // The provider's per-run settings file (Issue #5341), removed in `finally`.
   let runSettings: AgentRunSettings | undefined;
@@ -1842,6 +1858,36 @@ async function runClaudeWithTimeoutBody(
     const warnSink = (m: string) => (logger?.warn(m) ?? console.error(m));
     const credentialRoot = options.agentCredentialRoot ?? agentCredentialRoot();
     const unshareBinary = options.unshareBinary ?? "unshare";
+    // Container providers are isolated even when no GitHub App is configured.
+    if (runningInContainerImage(appEnv)) {
+      try {
+        providerInvocation = await prepareVerifiedProviderInvocation({
+          provider,
+          childEnv: sanitisedEnv,
+          env: appEnv,
+          workDir: options.workDir ?? appEnv("WORK_DIR") ?? "",
+          cwd: cwd ?? Deno.cwd(),
+          sessionId: sessionResumeForProvider(
+            invocationRequest.sessionResumeState,
+            provider.id,
+          )?.sessionId,
+          unshareBinary,
+        });
+        agentCredentialMasks = [...providerInvocation.masks];
+        agentCredentialRootMasks = [providerInvocation.rootMask];
+      } catch (error) {
+        return {
+          ok: false,
+          error: new Error(
+            `${PROVIDER_ISOLATION_FAILED_MARKER} ${
+              redactSecrets(
+                error instanceof Error ? error.message : String(error),
+              )
+            }`,
+          ),
+        };
+      }
+    }
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
       repository: agentRunTargetRepository(),
@@ -1903,8 +1949,8 @@ async function runClaudeWithTimeoutBody(
             rootMasks,
           );
           if (probe.ok) {
-            agentCredentialMasks = masks;
-            agentCredentialRootMasks = rootMasks;
+            agentCredentialMasks.push(...masks);
+            agentCredentialRootMasks.push(...rootMasks);
             logger?.info(
               `Agent credential mask: ${masks.length} path(s) and ${rootMasks.length} root(s) hidden from the agent (Issue #5879)`,
             );
@@ -1914,9 +1960,18 @@ async function runClaudeWithTimeoutBody(
         }
       }
     }
-    const baseEnv = credentialOutcome.kind === "provisioned"
-      ? credentialOutcome.env
-      : await withRunScopedGhToken(sanitisedEnv);
+    let baseEnv: Record<string, string>;
+    try {
+      baseEnv = credentialOutcome.kind === "provisioned"
+        ? credentialOutcome.env
+        : await withRunScopedGhToken(sanitisedEnv);
+    } catch (error) {
+      if (!(error instanceof GitHubAppAuthRequiredError)) throw error;
+      return {
+        ok: false,
+        error: new Error(`Refused to start the agent: ${error.message}`),
+      };
+    }
     // Keep the agent's build artefacts off the persistent work volume
     // (Issue #2247). Where the runtime refuses to trim that volume, every
     // block a `cargo build` writes inside it is allocated on the host for
@@ -2158,6 +2213,7 @@ async function runClaudeWithTimeoutBody(
       },
       clock.now(),
     );
+    await providerInvocation?.started();
     const child = spawnCommandWithTimeout(launch.binary, {
       args: launch.args,
       cwd,
@@ -3338,6 +3394,7 @@ async function runClaudeWithTimeoutBody(
     // adapter yet keeps that shared extraction rather than being decoded with
     // another vendor's parser.
     const agentOutput = provider.output?.decode(rawOutput);
+    providerSessionId = agentOutput?.sessionId;
     const output = agentOutput?.text ?? extractStreamJsonText(rawOutput);
 
     // Resolve the requested model and effort once (Issue #2392, #2647) so both
@@ -3598,15 +3655,6 @@ async function runClaudeWithTimeoutBody(
       logger,
       deps: options.leftoverReaperDeps,
     });
-    if (hostDiskPark) {
-      return {
-        ok: false,
-        error: new HostDiskParkError(hostDiskPark, true),
-      };
-    }
-    if (guestMemoryPark) {
-      return { ok: false, error: new GuestMemoryFloorError(guestMemoryPark) };
-    }
     const runResult: ClaudeExecutionResult = {
       exitCode: timedOut ? TIMEOUT_EXIT_CODE : status.code,
       // The unclassified truth (Issue #4202): what the process really
@@ -3642,6 +3690,20 @@ async function runClaudeWithTimeoutBody(
       runStats,
       provider: provider.id,
     };
+    // A protective stop ended an agent that ran and was billed, so its error
+    // carries the result (Issue #6070).
+    if (hostDiskPark) {
+      return {
+        ok: false,
+        error: new HostDiskParkError(hostDiskPark, true, runResult),
+      };
+    }
+    if (guestMemoryPark) {
+      return {
+        ok: false,
+        error: new GuestMemoryFloorError(guestMemoryPark, runResult),
+      };
+    }
     if (
       options.issueExecutorSplit && !timedOut && status.code === 0 &&
       hasUnfinishedIssueExecutor(rawOutput)
@@ -3734,6 +3796,19 @@ async function runClaudeWithTimeoutBody(
     // Flush the transcript's trailing partial line, whatever path exits.
     transcript?.close();
     // The shim directory is per-spawn — remove it once the child has exited.
+    if (providerInvocation) {
+      try {
+        await providerInvocation.finish(providerSessionId);
+      } catch (error) {
+        console.error(
+          `[PROVIDER_ISOLATION_CLEANUP_FAILED] ${
+            redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
+          }`,
+        );
+      }
+    }
     if (ghGuard) await ghGuard.cleanup();
     // Revoke the run's own GitHub token once the agent has exited (Issue #5879).
     // A failed stop is logged, never a reason to fail the run.
@@ -5699,6 +5774,17 @@ export async function checkDependencies(
  */
 export async function getGithubUser(): Promise<Result<string>> {
   try {
+    // `GET /user` refuses an installation token (Issue #5861).
+    if (isGitHubAppRequired()) {
+      return {
+        ok: true,
+        value: await getGitHubAppBotLogin({
+          appId: Deno.env.get("GITHUB_APP_ID"),
+          installationId: Deno.env.get("GITHUB_APP_INSTALLATION_ID"),
+          privateKeyPath: Deno.env.get("GITHUB_APP_PRIVATE_KEY_PATH"),
+        }),
+      };
+    }
     const output = await spawnGh(["api", "user", "--jq", ".login"]);
     if (!output.success) {
       return {

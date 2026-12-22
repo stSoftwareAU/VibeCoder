@@ -21,7 +21,7 @@ import {
   type RunStats,
 } from "../claude_runner.ts";
 import type { ExternalIssueRunInput } from "../execute_claude_phase.ts";
-import { protectiveStopOf } from "../protective_stop.ts";
+import { type ProtectiveStop, protectiveStopOf } from "../protective_stop.ts";
 import { idempotencyKey } from "./checkpoint.ts";
 import { preflightRole } from "./preflight.ts";
 import { restoreCheckout, snapshotCheckout } from "./read_only_guard.ts";
@@ -297,7 +297,7 @@ export async function runOrchestratedIssueRun(
 
   let lastManagerResult: ClaudeRunResult | undefined;
   let lastTimedOut: ClaudeRunResult | undefined;
-  let protectiveStop: Error | undefined;
+  let protectiveStop: ProtectiveStop | undefined;
   // Every provider call's result and its stats entries, in call order (Issue #4595).
   const calls: { result: ClaudeRunResult; stats: OrchestratedCallStats[] }[] =
     [];
@@ -414,7 +414,15 @@ export async function runOrchestratedIssueRun(
     return { ok: true, value: withOtherCalls(lastManagerResult) };
   }
   // The phase releases these as interrupted or host_disk by their type.
-  if (protectiveStop) return { ok: false, error: protectiveStop };
+  // The stopped call's result carries what the run's earlier calls billed (Issue #6070).
+  if (protectiveStop) {
+    if (protectiveStop.executionResult) {
+      protectiveStop.executionResult = withOtherCalls(
+        protectiveStop.executionResult,
+      );
+    }
+    return { ok: false, error: protectiveStop };
+  }
   return {
     ok: false,
     error: new Error(

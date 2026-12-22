@@ -49,6 +49,7 @@ import {
 } from "./work_volume_tiers.ts";
 import { workerLogCleanupCommand } from "../commands/worker_log_cleanup.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
+import { sweepProviderInvocationState } from "./provider_invocation.ts";
 import {
   DEFAULT_DISK_CLEANUP_GENTLE_THRESHOLD,
   DEFAULT_DISK_CLEANUP_THRESHOLD,
@@ -521,6 +522,20 @@ export async function runStartupHousekeeping(
           err instanceof Error ? err.message : String(err)
         }`,
       );
+    }
+    // Private provider state left by dead runs (Issue #5973): same timing
+    // rule, because a live invocation's directory looks the same.
+    if (runningInContainerImage(envFn)) {
+      try {
+        const summary = await sweepProviderInvocationState(options.workDir);
+        deps.log(`[housekeeping] provider-state-sweep: ${summary}`);
+      } catch (err) {
+        deps.logError(
+          `[housekeeping] provider-state-sweep failed (continuing): ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        );
+      }
     }
   }
 

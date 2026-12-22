@@ -1521,7 +1521,10 @@ Every hard kill on Issue #4815 had a guest that stopped answering its exec
 probe. The last in-run reading before the 2026-11-25 kill was MemAvailable
 2344 MiB. The guest has no swap, and running out of memory without an OOM kill
 stops it scheduling (the reason the entrypoint caps `CARGO_BUILD_JOBS`,
-Issue #4225). Stopping the agent runs keeps the guest answering.
+Issue #4225). Stopping the agent runs keeps the guest answering. The stop
+saves the guest, but the run is already lost: the cap's reach — including
+through the agent's own `sudo -u agent` drops (see *The placement travels in
+argv* below, Issue #6069) — is what keeps builds from getting there.
 
 The reading is guest-wide and each agent run watches it on its own, so a low
 guest stops every agent run active in the worker within the same poll, not one
@@ -1533,7 +1536,10 @@ the execute phase the run is released as `interrupted`, logged at WARNING, and
 not retried in-process. This holds for an externally orchestrated run too: the
 orchestrator does not retry the stopped role call, and the stop reaches the
 execute phase with its own reason, not wrapped as an `internal_error`
-(Issue #5618). Its work stays on the issue branch in a `wip:` commit
+(Issue #5618). The stop also carries the stopped agent's provider and any usage
+it and the run's earlier calls reported, so the post-run callbacks never say
+`agent_not_invoked` for it (Issue #6070). Its work stays on the issue branch in
+a `wip:` commit
 ("execute was stopped at the guest memory floor …") with a handover note. In
 the quality-fix loop the run is released as `interrupted` with the same reason,
 and no further quality pass, infrastructure retry or bump audit starts. In the
@@ -1930,6 +1936,14 @@ build artefacts.
   way (Issue #5626). Before that, `env_reset` stripped it, so every cargo a
   gate dropped to `agent` (the quality gate, the milestone merge and
   resolution gates, the merge fast checks) ran with one job per vCPU.
+  A command the **agent itself** types has no argv wrapper: the image's sudo
+  rule keeps the cap across that drop through one `Defaults>agent env_keep`
+  grant, for `CARGO_BUILD_JOBS` only (Issue #6069). Without the grant a
+  reviewer's `sudo -u agent cargo test` runs one job per vCPU and a
+  full-workspace build exhausts the guest until the memory floor stops every
+  active run. The grant preserves nothing the `vibe` caller does not already
+  hold — the agent runs as `vibe` and controls its own environment — and it
+  carries no `SETENV` tag, so the de-escalation is unchanged.
   A repository's declared `quality_credentials` are the exception: they do not
   travel in argv. They travel on the stdin of the same dropped command, where a
   fixed `sh -c` wrapper inside `sudo` reads them, exports them and `exec`s the
@@ -1937,8 +1951,8 @@ build artefacts.
   (`worker/deno/lib/credential_channel.ts`, Issue #4705). Argv is visible to
   `ps` and to the sudo logs, and a file would need a path the `agent` account
   can read, so the values are kept out of both and out of the wrapper text and
-  the logs. The channel needs no `SETENV` or `env_keep` grant, so the sudo rule
-  is unchanged.
+  the logs. The credential channel needs no `SETENV` or `env_keep` grant of its
+  own; the one `env_keep` grant the rule carries is the cargo job cap's.
 - **Repository commands dropped to `agent` trust the checkout they run in
   for git (Issues #4927, #5011).** The `agent` account has no `~/.gitconfig`, so
   git refuses a clone the worker owns with `detected dubious ownership`, and
@@ -2305,8 +2319,12 @@ flowchart TD
 | `…/credentials/<provider>`   | `/home/vibe/.vibe-coder/credentials/<provider>` | ro |
 | each `custom_label_prompts` directory | `/home/vibe/.vibe-coder/custom-prompts/<n>` | ro |
 
-One credential mount per **enabled** provider, so a
-multi-provider run carries three of them and a default run exactly one.
+The trusted worker container has one credential mount per **enabled** provider.
+Each agent invocation has a separate verified namespace which hides those
+mounts and shared CLI state, exposing its selected access and private state.
+See [the boundary, persistence and operational verification](CONTAINMENT.md#per-invocation-provider-boundary-issue-5973).
+A namespace refusal blocks the agent launch without changing container or egress
+restrictions.
 
 The custom-prompt mounts exist **only** when an operator configures
 `custom_label_prompts` (Issue #850): the containing directory of each
@@ -2340,8 +2358,8 @@ and nothing else that happens to sit beside them. The sub-directory names come
 from the provider descriptors, so which credential directories are mounted
 follows the enabled set without touching the mount construction. A provider
 that is not enabled has no mount at all — its secret cannot be read from
-inside the container, which is what lets one run authenticate several vendors
-without either seeing the other's key.
+inside the worker container. Enabled-provider material remains available to
+trusted orchestration; the per-invocation boundary isolates the agent child.
 
 Building a plan **fails loud** rather than emitting a broadened one when a
 mount source is the host home directory (or an ancestor of it), a
@@ -2655,16 +2673,18 @@ as spent first unless the host's own probe measured that label, so a failed
 probe does not re-select one; each label is accepted only as a credential file
 stem with its reset capped at seven days from when the host accepted it, a
 fixed expiry no later read extends), and mounts only that token file (a staged
-copy, Issue #5973) beside the sub-directory's other files that have no `KEY=value` entry for
-the provider's credential variables and contain no pool token's value, so
-exactly that one pool token is readable inside the container and exported into
-the run's environment. A `KEY=value` second credential under another name
-stays on the host. The other providers' single credentials are staged the same
-way (their own token file plus non-token files with no `KEY=value` entry or
-token value). A credential in another form is still staged and readable: the
-Codex and Gemini JSON login seeds (`auth.json`, `oauth_creds.json`), which
-subscription login needs, and a second credential written as JSON or a bare
-key.
+copy, Issue #5973). Staging provisions recognised entries from the selected
+file. Without an API credential, Codex `auth.json` and Gemini
+`oauth_creds.json` are projected onto the supported single-account login
+fields. A subscription seed is not mounted beside an API credential. JSON
+backups, bare-key backups, alternate-account collections and unrelated state
+stay on the host; the launch plan refuses missing staged provider sources.
+The production command also rejects enclosing bind mounts that expose the
+host pool or another launch's stage. Each enabled provider still has its
+selected access mounted for trusted fallback, so a process sharing the
+worker's filesystem can read those credentials. The writable agent-state
+volume remains shared. See [R9](THREAT-MODEL.md#%EF%B8%8F-residual-risks) for
+these remaining limits and the distinction between plan tests and live checks.
 
 Codex was the first addition made purely through the seam. Two
 Codex facts shape its descriptor, and both are handled in the Codex-owned
