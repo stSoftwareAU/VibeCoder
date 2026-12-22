@@ -55,6 +55,9 @@ Documentation-only change; no UI files changed.
 - A field-by-field comparison with the committed `comparison-20261221.json`,
   ignoring `recordedAt` and the `elapsedMs` fields, found the two artefacts
   equal.
+- Issue numbers this summary adds: #6082: Live credential-mount probe in
+  credential_isolation_5849_test.ts fails ./quality.sh inside agent runs
+  (PermissionDenied on lstat). I filed it in this run.
 
 ## Acceptance Criteria
 
@@ -123,7 +126,7 @@ Documentation-only change; no UI files changed.
   the earlier PR — evidence: `docs/archive/pr-summaries/pr-summary-5776.md:1` — reason:
   fixed in this diff; this summary replaces it
 - **clean** — Review-enforced rules checked: named tests exist, no result
-  placeholders, no new provenance numbers, no other issue's behaviour described
+  placeholders, the only new issue number (#6082) is listed under Evidence, no other issue's behaviour described
   as present, insertion context still reads correctly, and blocked runs are
   recorded as unknown, not as passes. No secrets or hidden files are added.
   Australian English throughout.
@@ -134,6 +137,16 @@ Documentation-only change; no UI files changed.
 - `deno task test ../../evals/retired_paths/retired_paths_test.ts` (from
   `worker/deno`): 13 passed.
 - `npx --no-install markdownlint-cli2 evals/retired_paths/README.md`: 0 issues.
+- `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
+- `./quality.sh` on the head, inside this agent run: every stage passed except
+  `deno tests`. The parallel pass reported 40203 passed and 1 failed. The
+  failure was the live probe in
+  `worker/deno/tests/credential_isolation_5849_test.ts:763`, which threw
+  `PermissionDenied` on `lstat '/home/vibe/.vibe-coder/credentials/gh'`. That
+  test runs only when the process can see a credential mount, and this diff
+  changes no code. The failure is therefore pre-existing and depends on the
+  agent context, so I filed it as #6082. The serial pass of 47 tests was not
+  run because the parallel pass failed.
 
 Not checked: live model outcomes, token and cost figures, and any effect of the
 guidance. All of these wait on the owner step. Hosts other than
