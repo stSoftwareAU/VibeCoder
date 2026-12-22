@@ -245,7 +245,7 @@ flowchart LR
   - `worker/deno/tests/pre_push_gate_test.ts::planChangedFileChecks: a repo that tracks test-floci.sh no longer plans a Floci deploy test (Issue #6067)`
     has a markdownlint positive control.
 - **Removed, because the behaviour is genuinely gone**
-  - The eight `container/toolchains/floci.sh - …` tests in
+  - The seven `container/toolchains/floci.sh - …` tests in
     `worker/deno/tests/install_toolchains_test.ts` (the fragment is deleted).
   - The `floci` fixture in `worker/deno/tests/toolchain_selfcheck_test.ts` (the
     pin is deleted).
