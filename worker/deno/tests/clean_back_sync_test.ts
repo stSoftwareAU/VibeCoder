@@ -4,11 +4,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import { cleanBackSync } from "../lib/milestone_sync_pr.ts";
+import { NO_HOST_GIT_CONFIG } from "./support/no_host_git_config.ts";
 
 Deno.test("only reproducible merges of published milestone and Develop tips qualify", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "back-sync-"));
+  // The shield keeps the host's injected hooks (e.g. the worker pre-push hook) out of the fixture's pushes; Node's `env` replaces, so overlay it on a full copy.
+  const env = { ...Deno.env.toObject(), ...NO_HOST_GIT_CONFIG };
   const git = (...args: string[]) =>
-    execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+    execFileSync("git", args, { cwd, encoding: "utf8", env }).trim();
   const milestone = "milestone/feature";
   const verify = () =>
     cleanBackSync(
@@ -16,7 +19,7 @@ Deno.test("only reproducible merges of published milestone and Develop tips qual
       milestone,
       "Develop",
       (args) => {
-        const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+        const result = spawnSync("git", args, { cwd, encoding: "utf8", env });
         return Promise.resolve({
           code: result.status ?? 1,
           stdout: result.stdout,
