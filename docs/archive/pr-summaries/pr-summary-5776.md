@@ -137,6 +137,13 @@ Documentation-only change; no UI files changed.
 - `deno task test ../../evals/retired_paths/retired_paths_test.ts` (from
   `worker/deno`): 13 passed.
 - `npx --no-install markdownlint-cli2 evals/retired_paths/README.md`: 0 issues.
+- `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
+- `./quality.sh` was cut off by its 600-second bound while running the Deno
+  test stage. Every stage before that passed, including markdownlint, mermaid,
+  semgrep and gitleaks. The rest of the run was not long enough to restart the
+  full suite for a change that is documentation only.
+
+<!-- vibe-quality-gate-skipped reason="full Deno test stage exceeded the 600s bound in this run; earlier stages passed; documentation-only diff" -->
 
 Not checked: live model outcomes, token and cost figures, and any effect of the
 guidance. All of these wait on the owner step. Hosts other than
