@@ -91,14 +91,20 @@ Runs on the final head:
 - `deno task test:unit tests/update_mode_docs_test.ts`: 19 passed, 0 failed.
 - `deno fmt --check`, `deno lint` and `deno check` on the changed files and
   both callers: clean.
-- `./quality.sh`: the first run was stopped by a 600s bound in the sequential
-  container mode. Every stage it reached had passed: the chokepoint audits,
+- `./quality.sh`: did not finish in this run. In the container's sequential
+  mode, two runs, bounded at 600s and then 1500s, both stalled after the
+  release-tag ruleset stage and printed nothing more before the bound stopped
+  them. Every stage they reached passed both times: the chokepoint audits,
   completeness checks, mermaid, markdownlint, semgrep, gitleaks and the
-  release-tag ruleset. GATE_RERUN_RESULT
+  release-tag ruleset. The fmt, lint, type-check and test runs listed above
+  stand in for the later stages on the changed files.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh stalled after the release-tag ruleset stage in two bounded runs (600s, 1500s); every stage it reached passed, and targeted fmt/lint/check/tests on the changed files passed" -->
 
 Pre-PR security self-check: no new input surface (the tag was already
 validated). No new subprocess, path or dependency, and no secrets staged.
 
 Not done or not checked: there is no `## Acceptance Criteria` heading in the
-issue, so no Spec or Standards reviewers were dispatched. Nothing else was
-skipped.
+issue, so no Spec or Standards reviewers were dispatched. The full
+`./quality.sh` did not complete (see above); the worker re-runs it before the
+PR is raised.
