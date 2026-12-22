@@ -23,6 +23,7 @@ import {
   runGh,
   scanHeartbeatMarkers,
 } from "./heartbeat_storage.ts";
+import { claimAssigneeFor } from "./github_app_identity.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import {
   isHeldByLiveSlot,
@@ -188,7 +189,7 @@ async function checkGithubBeforeRecovery(
   const assignees = Array.isArray(view.assignees)
     ? view.assignees.map((a) => a?.login ?? "").filter((l) => l.length > 0)
     : [];
-  if (!assignees.includes(githubUser)) {
+  if (!assignees.includes(claimAssigneeFor(githubUser))) {
     return {
       decision: "skipped:not_assigned",
       reason: assignees.length === 0
@@ -674,17 +675,18 @@ async function buildRecoveryCandidates(
   ghFn: (args: string[]) => Promise<string>,
 ): Promise<RecoveryCandidate[]> {
   const candidates: RecoveryCandidate[] = [];
+  const ownAssignee = claimAssigneeFor(githubUser);
   for (const i of allIssues) {
     const updatedAt = i.updatedAt ?? "";
     const assignees = i.assignees ?? [];
 
     // Own-account assignment — always a candidate (unchanged behaviour).
-    if (assignees.includes(githubUser)) {
+    if (assignees.includes(ownAssignee)) {
       candidates.push({
         number: i.number,
         updatedAt,
         title: i.title,
-        assignee: githubUser,
+        assignee: ownAssignee,
         crossAccount: false,
       });
     }
@@ -693,7 +695,7 @@ async function buildRecoveryCandidates(
     // issues with no other assignee, and skip those still within the
     // staleness threshold, so comments are only fetched when recovery is
     // actually plausible.
-    const others = assignees.filter((a) => a !== githubUser);
+    const others = assignees.filter((a) => a !== ownAssignee);
     if (others.length === 0) continue;
     const updatedEpoch = parseISODate(updatedAt);
     const elapsed = isNaN(updatedEpoch) ? null : now - updatedEpoch;
@@ -1055,7 +1057,7 @@ export async function detectAssignedWithClosedPr(
     }
 
     const issues = allIssues
-      .filter((i) => i.assignees.includes(githubUser))
+      .filter((i) => i.assignees.includes(claimAssigneeFor(githubUser)))
       .map((i) => ({
         number: i.number,
         title: i.title,
@@ -1191,7 +1193,10 @@ export async function detectAssignedWithClosedPr(
           );
           continue;
         }
-        const assignedAt = latestAssignedAtFromTimeline(timeline, githubUser);
+        const assignedAt = latestAssignedAtFromTimeline(
+          timeline,
+          claimAssigneeFor(githubUser),
+        );
         const reopenedAt = latestReopenedAtFromTimeline(timeline);
 
         let mergedAt = "";

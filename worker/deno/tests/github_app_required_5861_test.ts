@@ -202,6 +202,7 @@ console.log("RESULT" + JSON.stringify({ gh, gitOk: git.ok }));`,
           appId: "",
           installationId: "",
           privateKeyPath: "",
+          claimAssignee: "",
         },
       });
       assertEquals(refused.gh.success, false);

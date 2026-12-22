@@ -20,6 +20,7 @@
 
 import { withGraphQLSource } from "./gh_call_metrics.ts";
 import { runGhCommand } from "./github.ts";
+import { graphqlActorLogin } from "./trust_exclusions.ts";
 import type { GitHubComment } from "../types.ts";
 
 /**
@@ -87,7 +88,7 @@ export function buildCommentBatchQuery(
           comments(last: ${commentsPerIssue}) {
             nodes {
               databaseId
-              author { login }
+              author { __typename login }
               body
               createdAt
             }
@@ -113,7 +114,7 @@ interface BatchIssueNode {
 
 interface BatchCommentNode {
   databaseId?: number | null;
-  author?: { login?: string | null } | null;
+  author?: { __typename?: string; login?: string | null } | null;
   body?: string | null;
   createdAt?: string | null;
 }
@@ -146,9 +147,7 @@ function convertBatch(
     for (const cm of nodes) {
       if (!cm) continue;
       const body = typeof cm.body === "string" ? cm.body : "";
-      const author = typeof cm.author?.login === "string"
-        ? cm.author.login
-        : "";
+      const author = graphqlActorLogin(cm.author);
       const createdAt = typeof cm.createdAt === "string" ? cm.createdAt : "";
       const id = typeof cm.databaseId === "number" ? cm.databaseId : 0;
       comments.push({
