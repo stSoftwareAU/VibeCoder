@@ -1004,30 +1004,42 @@ interface ShellCommand {
 }
 
 /**
+ * A segment boundary. `resumes` marks the end of a substitution: the text after
+ * it continues the enclosing word, so it is not a new command.
+ */
+interface SegmentBreak {
+  start: number;
+  end: number;
+  resumes?: boolean;
+}
+
+/**
  * Segment boundaries for literal reads. Ordinary quotes and escapes keep
  * delimiters literal; command substitutions still expose the commands inside
- * them, including substitutions inside double quotes. The older network and
- * secret-command checks keep their existing segment walk.
+ * them, including substitutions inside double quotes, and end at their own
+ * closing delimiter. The `&` and `|` of a redirection (`&>`, `>&`, `>|`) are not
+ * separators. The older network and secret-command checks keep their existing
+ * segment walk.
  */
-function* literalSegmentBreaks(
-  body: string,
-): Generator<{ start: number; end: number }> {
+function* literalSegmentBreaks(body: string): Generator<SegmentBreak> {
   let quote = "";
   let backtickQuote: string | null = null;
-  const groups: string[] = [];
+  const groups: { quote: string; substitution: boolean }[] = [];
   for (let i = 0; i < body.length; i++) {
     const c = body.charAt(i);
+    const before = body.charAt(i - 1);
     if (quote === "'") {
       if (c === "'") quote = "";
     } else if (c === "\\") {
       const next = body.charAt(i + 1);
       if (quote === "" || DOUBLE_QUOTE_ESCAPES.includes(next)) i++;
     } else if (body.startsWith("$(", i)) {
-      groups.push(quote);
+      groups.push({ quote, substitution: true });
       quote = "";
       yield { start: i, end: i + 2 };
       i++;
     } else if (c === "`") {
+      const closes = backtickQuote !== null;
       if (backtickQuote === null) {
         backtickQuote = quote;
         quote = "";
@@ -1035,20 +1047,44 @@ function* literalSegmentBreaks(
         quote = backtickQuote;
         backtickQuote = null;
       }
-      yield { start: i, end: i + 1 };
+      yield { start: i, end: i + 1, resumes: closes };
     } else if (c === quote) {
       quote = "";
     } else if (quote === "") {
       if (c === "'" || c === '"') quote = c;
-      else if (c === ")") quote = groups.pop() ?? "";
-      else if (c === "(") {
-        groups.push(quote);
+      else if (c === ")") {
+        const group = groups.pop();
+        quote = group?.quote ?? "";
+        if (group?.substitution) yield { start: i, end: i + 1, resumes: true };
+      } else if (c === "(") {
+        // `<( … )` and `>( … )` are process substitutions inside a word.
+        groups.push({ quote, substitution: before === "<" || before === ">" });
         yield { start: i, end: i + 1 };
-      } else if (c === ";" || c === "&" || c === "|") {
+      } else if (
+        c === ";" ||
+        (c === "&" && before !== ">" && before !== "<" &&
+          (body.charAt(i + 1) !== ">" || before === "&")) ||
+        (c === "|" && before !== ">")
+      ) {
         yield { start: i, end: i + 1 };
       }
     }
   }
+}
+
+/** The first boundary at or after `from`; `breaks` are in text order. */
+function firstBreakFrom(
+  breaks: SegmentBreak[],
+  from: number,
+): SegmentBreak | undefined {
+  let low = 0;
+  let high = breaks.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (breaks[mid]!.start < from) low = mid + 1;
+    else high = mid;
+  }
+  return breaks[low];
 }
 
 /**
@@ -1058,26 +1094,32 @@ function* literalSegmentBreaks(
  * and `gh secret` checks both read commands through this one walk. When
  * `assignments` is supplied, collect each prefix assignment's decoded whole
  * word before discarding it and preserve quoted or escaped segment boundaries.
- * Spaces inside quotes stay part of the value.
+ * Spaces inside quotes stay part of the value, and so does a substitution: the
+ * command after such an assignment is read from the assignment's own end. The
+ * reads share one budget; an assignment beyond it is collected as null.
  */
 function shellCommandsIn(
   body: string,
-  assignments?: string[],
+  assignments?: (string | null)[],
 ): ShellCommand[] {
   const out: ShellCommand[] = [];
   const segments: { start: number; text: string }[] = [];
   let start = 0;
-  const breaks = assignments === undefined
+  let resumes = false;
+  let budget = TARGET_READ_BUDGET * body.length + 1;
+  const breaks: SegmentBreak[] = assignments === undefined
     ? Array.from(
       body.matchAll(new RegExp(SEGMENT_SPLIT.source, "g")),
       (m) => ({ start: m.index, end: m.index + m[0].length }),
     )
-    : literalSegmentBreaks(body);
+    : [...literalSegmentBreaks(body)];
   for (const at of breaks) {
-    segments.push({ start, text: body.slice(start, at.start) });
+    if (!resumes) segments.push({ start, text: body.slice(start, at.start) });
     start = at.end;
+    resumes = at.resumes ?? false;
   }
-  segments.push({ start, text: body.slice(start) });
+  if (!resumes) segments.push({ start, text: body.slice(start) });
+  // Segments added below (the text after an assignment) are walked too.
   for (const segment of segments) {
     const raws = segment.text.split(WORD_SPLIT).filter((w) => w !== "");
     const words = raws.map(trimQuotes);
@@ -1099,18 +1141,28 @@ function shellCommandsIn(
         if (assignments !== undefined) {
           const raw = raws[i]!;
           const from = cursor - raw.length + (isQuote(raw[0]!) ? 1 : 0);
-          const read = commandWords(
-            segment.text,
-            from,
-            segment.text.length,
-            false,
-            1,
-          )!;
+          const at = segment.start + from;
+          const read = commandWords(body, at, at + budget, false, 1);
+          if (read === null) {
+            assignments.push(null);
+            return out;
+          }
+          budget -= read.end - at;
           assignments.push(read.words[0] ?? "");
+          const end = read.end - segment.start;
+          if (end > segment.text.length) {
+            // The value holds a substitution, which ended this segment early.
+            const next = firstBreakFrom(breaks, read.end);
+            segments.push({
+              start: read.end,
+              text: body.slice(read.end, next?.start),
+            });
+            break;
+          }
           // The raw splitter also saw blanks inside the value's quotes.
-          while (i + 1 < raws.length && cursor < read.end) {
+          while (i + 1 < raws.length && cursor < end) {
             const next = segment.text.indexOf(raws[i + 1]!, cursor);
-            if (next >= read.end) break;
+            if (next >= end) break;
             cursor = next + raws[++i]!.length;
           }
         }
@@ -1132,8 +1184,8 @@ function shellCommandsIn(
   return out;
 }
 
-/** A redirection operator alone (`>`, `2>>`, `<`, `&>`): its target is the next word. */
-const REDIRECT_OPERATOR = /^(?:\d*|&)(?:>>?|<<?|>\|)$/;
+/** A redirection operator alone (`>`, `2>>`, `<`, `&>`, `>&`): its target is the next word. */
+const REDIRECT_OPERATOR = /^(?:\d*|&)(?:>>?|<<?|>\||>&)$/;
 /** A redirection with its path attached (`2>/dev/null`, `2>&1`, `&>f`): dropped. */
 const REDIRECT_ATTACHED = /^(?:\d*|&)[<>]/;
 /** A URL's scheme and `://`: bounded, so each start position costs a bounded walk. */
@@ -1295,10 +1347,11 @@ function commandWords(
       i++;
     } else if (
       c === "&" &&
-      ((unquoted < 0 && (word.endsWith(">") || word.endsWith("<"))) ||
-        (word === "" && text.charAt(i + 1) === ">"))
+        ((unquoted < 0 && (word.endsWith(">") || word.endsWith("<"))) ||
+          (word === "" && text.charAt(i + 1) === ">")) ||
+      (c === "|" && unquoted < 0 && word.endsWith(">"))
     ) {
-      // A `&` in a redirection (`2>&1`, `>&2`, `&>f`) is part of the word.
+      // A `&` or `|` in a redirection (`2>&1`, `&>f`, `>|f`) is part of the word.
       word += c;
       started = true;
       i++;
@@ -1559,7 +1612,7 @@ function shellLiteralProblem(body: string): string | null {
   }
   parts.push(uncommented.slice(from));
   const shell = parts.join("");
-  const assignments: string[] = [];
+  const assignments: (string | null)[] = [];
   const commands = shellCommandsIn(shell, assignments);
   const assignedProblem = (word: string): string | null => {
     const value = word.slice(word.indexOf("=") + 1);
@@ -1569,6 +1622,9 @@ function shellLiteralProblem(body: string): string | null {
       : null;
   };
   for (const word of assignments) {
+    if (word === null) {
+      return "this row nests more assignments than the scan reads";
+    }
     const problem = assignedProblem(word);
     if (problem !== null) return problem;
   }

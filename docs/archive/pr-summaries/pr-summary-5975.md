@@ -184,3 +184,19 @@ Not performed: live fleet PR review or pushing; no push was assigned. Gate
 skips: configuration integration and Checkov. Remaining risk: deliberate
 ambiguity holds, bounded lexical inspection rather than full shell/interpreter
 evaluation, and the earlier pre-push failure's unrecoverable test identity.
+
+## Review repair
+
+- Redirections (`&>`, `>&`, `>|`) no longer split a command, so their file
+  targets are not read as hosts. Test:
+  `shell redirections are not command separators (Issue #5975)`.
+- An assignment is read from the original text to its own end, substitutions
+  included, and the command after it is still judged. Test:
+  `an assignment is judged on its whole value, substitutions included (Issue #5975)`.
+- Text after a substitution stays part of the enclosing argument. Test:
+  `text after a substitution belongs to the enclosing argument (Issue #5975)`.
+- Assignment reads share a bounded budget and fail closed when it runs out.
+- The three new tests failed before the repair. The scanner and
+  rule-documentation suites pass: 232 passed, 0 failed.
+- Not covered, and no worse than on main: a host argument inside backticks
+  followed by more text, and one inside a shell function body.
