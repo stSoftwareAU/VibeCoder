@@ -16,13 +16,10 @@
  * bind-mounted back into it. The agent keeps its own token and cannot read
  * another concurrent run's.
  *
- * Without a private PID namespace every step `exec`s: the worker's `sh` execs
- * `unshare`, which execs the inner
+ * Every step `exec`s, so the child PID stays the agent's and the existing kill
+ * paths are unchanged: the worker's `sh` execs `unshare`, which execs the inner
  * `sh`, which mounts the masks and then execs `unshare` again, which execs
  * `env`, which restores the caller's PATH and execs the agent.
- * With `privateProc`, unshare supervises a PID-namespace child and kills it
- * on supervisor termination. The runner tracks that tree with its existing
- * kill paths.
  *
  * Tool resolution is the same for the probe and the launch. The outer script
  * saves the caller's PATH and switches to a fixed system PATH before it
@@ -34,6 +31,14 @@
  * `--allow-sys=uid` the worker does not grant. The outer shell reads it with
  * `id -u` and the probe compares against {@link resolveOwnUid}, which stats
  * `$HOME`.
+ *
+ * The agent shares the worker's `/proc`. Runtimes that mask parts of `/proc`
+ * (Docker, Podman and Apple container all do) make the kernel refuse a fresh
+ * `/proc` mount in a nested user namespace, so a private one is not available.
+ * What separates the processes is the user namespace itself: the kernel refuses
+ * ptrace-class access (`environ`, `root`, `cwd`, opening a `fd`) from a child
+ * user namespace to a process outside it, whatever the uid. The probe checks
+ * that refusal against the worker's own PID when it is given one (Issue #5973).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -83,6 +88,15 @@ export const AGENT_CREDENTIAL_MASK_SCRIPT =
  */
 const AGENT_CREDENTIAL_MASK_PROBE_SCRIPT =
   'n=$1; shift; i=0; while [ "$i" -lt "$n" ]; do p=$1; shift; if [ -d "$p" ]; then if ls "$p" >/dev/null 2>&1; then echo "masked path still readable inside the namespace: $p" >&2; exit 3; fi; elif [ -e "$p" ]; then if [ -s "$p" ]; then echo "masked path still readable inside the namespace: $p" >&2; exit 3; fi; fi; i=$((i+1)); done; m=$1; shift; j=0; while [ "$j" -lt "$m" ]; do r=$1; c=$2; shift 2; if [ "$(ls -A "$r")" != "${c##*/}" ]; then echo "credential root $r shows more than the run\'s own directory" >&2; exit 4; fi; if ! ls "$c" >/dev/null 2>/dev/null; then echo "the run\'s own token directory $c is unreadable inside the namespace" >&2; exit 4; fi; j=$((j+1)); done; id -u';
+
+/**
+ * Run before the mask checks when the caller names the worker's PID. Exits 5
+ * if the worker's environment, root, working directory or open files can be
+ * reached through `/proc`: any of them would lead round the masks. Listing
+ * `fd` is allowed by file mode alone, so the check follows a descriptor link.
+ */
+const WORKER_PROCESS_PROBE_SCRIPT =
+  'w=$1; shift; if [ ! -d /proc/self ]; then echo "/proc is not mounted, so the worker process boundary cannot be checked" >&2; exit 5; fi; if head -c 1 "/proc/$w/environ" >/dev/null 2>&1 || ls "/proc/$w/root/" >/dev/null 2>&1 || ls "/proc/$w/cwd/" >/dev/null 2>&1 || readlink "/proc/$w/fd/0" >/dev/null 2>&1; then echo "the worker process $w is still reachable through /proc" >&2; exit 5; fi; ';
 
 const PROBE_TIMEOUT_MS = 10_000;
 const PROBE_REASON_MAX_CHARS = 300;
@@ -212,9 +226,8 @@ export function agentCredentialRootMask(input: {
  * the command as the worker's own uid and gid, on the caller's PATH. The caller
  * supplies the PATH through its own environment, not in `args`. Arguments after
  * the script are the mask count and paths, then the root-mask count and each
- * `root keep` pair, then the command. With `privateProc`, the outer unshare
- * supervises the agent as PID 1 with its own /proc, preventing access through
- * /proc/<worker>/root, fd or environ. Otherwise every step `exec`s.
+ * `root keep` pair, then the command. Every step `exec`s, so the child PID
+ * stays the agent's.
  */
 export function maskedAgentSpawn(
   binary: string,
@@ -222,18 +235,12 @@ export function maskedAgentSpawn(
   masks: string[],
   unshareBinary = "unshare",
   rootMasks: AgentCredentialRootMask[] = [],
-  privateProc = false,
 ): { binary: string; args: string[] } {
   return {
     binary: "/bin/sh",
     args: [
       "-c",
-      privateProc
-        ? AGENT_CREDENTIAL_MASK_OUTER_SCRIPT.replace(
-          "--mount --",
-          "--mount --pid --fork --kill-child=KILL --mount-proc --",
-        )
-        : AGENT_CREDENTIAL_MASK_OUTER_SCRIPT,
+      AGENT_CREDENTIAL_MASK_OUTER_SCRIPT,
       "vibe-agent-mask-outer",
       unshareBinary,
       AGENT_CREDENTIAL_MASK_SCRIPT,
@@ -265,13 +272,17 @@ function firstStderrLine(stderr: Uint8Array): string | undefined {
  * `expectedUid` is the worker's own uid, normally {@link resolveOwnUid}. When it
  * is null the uid cannot be read, so the probe refuses without spawning
  * anything. Never throws: a spawn error is returned as the reason.
+ *
+ * With `workerPid`, it also refuses when that process's environment, root,
+ * working directory or open files can be reached through `/proc` from inside
+ * the namespace (Issue #5973).
  */
 export async function probeAgentCredentialMask(
   masks: string[],
   expectedUid: number | null,
   unshareBinary = "unshare",
   rootMasks: AgentCredentialRootMask[] = [],
-  privateProc = false,
+  workerPid?: number,
 ): Promise<{ ok: true } | { ok: false; reason: string }> {
   if (expectedUid === null) {
     return {
@@ -284,10 +295,10 @@ export async function probeAgentCredentialMask(
     "/bin/sh",
     [
       "-c",
-      (privateProc
-        ? 'if ! { test "$$" -eq 1 && read -r p rest < /proc/self/stat && test "$p" = "$$"; }; then echo "private process namespace and /proc were not established" >&2; exit 5; fi; '
-        : "") + AGENT_CREDENTIAL_MASK_PROBE_SCRIPT,
+      (workerPid === undefined ? "" : WORKER_PROCESS_PROBE_SCRIPT) +
+      AGENT_CREDENTIAL_MASK_PROBE_SCRIPT,
       "probe",
+      ...(workerPid === undefined ? [] : [String(workerPid)]),
       String(masks.length),
       ...masks,
       String(rootMasks.length),
@@ -296,7 +307,6 @@ export async function probeAgentCredentialMask(
     masks,
     unshareBinary,
     rootMasks,
-    privateProc,
   );
   try {
     const output = await commandOutputWithTimeout(spawn.binary, {

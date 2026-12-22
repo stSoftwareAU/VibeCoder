@@ -29,48 +29,6 @@ import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import { makeAgentCredentialDir } from "../lib/agent_run_credential.ts";
 import { userNamespacesAvailable } from "./support/user_namespaces.ts";
 
-Deno.test("Issue #5973: a private PID namespace with an inherited worker proc mount is refused", async () => {
-  if (!await userNamespacesAvailable()) return;
-  const dir = await Deno.makeTempDir({ prefix: "provider-proc-5973-" });
-  try {
-    const binary = `${dir}/unshare-without-private-proc`;
-    // Real unshare demonstrated PID 1 with /proc/self/stat still naming the
-    // worker's outer PID when --mount-proc is omitted.
-    await Deno.writeTextFile(
-      binary,
-      `#!/bin/bash
-set -e
-args=()
-for arg in "$@"; do
-  if [ "$arg" != "--mount-proc" ]; then args+=("$arg"); fi
-done
-exec /usr/bin/unshare "\${args[@]}"
-`,
-    );
-    await Deno.chmod(binary, 0o700);
-    const result = await probeAgentCredentialMask(
-      [],
-      resolveOwnUid(),
-      binary,
-      [],
-      true,
-    );
-    assertEquals(result.ok, false);
-    if (result.ok) throw new Error("the worker proc mount remained reachable");
-    assertStringIncludes(
-      result.reason,
-      "private process namespace and /proc were not established",
-    );
-    // The optional GitHub-only mask retains its earlier, non-PID-isolated contract.
-    assertEquals(
-      await probeAgentCredentialMask([], resolveOwnUid(), binary, [], false),
-      { ok: true },
-    );
-  } finally {
-    await Deno.remove(dir, { recursive: true });
-  }
-});
-
 Deno.test({
   name:
     "agentCredentialMaskPaths drops relative, empty and duplicate paths and never masks the agent's cwd or token directory (Issue #5879)",
@@ -576,6 +534,63 @@ exec unshare --user --map-root-user --mount -- /bin/sh -c "$inner" "$@"
   await Deno.chmod(stub, 0o755);
   return stub;
 }
+
+Deno.test({
+  name:
+    "Issue #5973: the probe refuses when the worker process is reachable through /proc, and the real namespace denies it",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    const dir = await Deno.makeTempDir({ prefix: "agent_proc_probe_5973_" });
+    // Owned by this test and inheriting its uid, as the worker process is.
+    const worker = new Deno.Command("sleep", {
+      args: ["60"],
+      stdin: "null",
+      stdout: "null",
+      stderr: "null",
+    }).spawn();
+    try {
+      // Runs the command with no namespace at all: the masks are empty, so only
+      // the process check can notice.
+      const stub = `${dir}/unshare-without-namespaces`;
+      await Deno.writeTextFile(
+        stub,
+        String.raw`#!/bin/sh
+while [ "$1" != "--" ]; do shift; done
+shift 3
+inner=$(printf '%s' "$1" | sed -e 's/exec unshare .* -- env/exec env/')
+shift
+exec /bin/sh -c "$inner" "$@"
+`,
+      );
+      await Deno.chmod(stub, 0o755);
+      const exposed = await probeAgentCredentialMask(
+        [],
+        ownUid,
+        stub,
+        [],
+        worker.pid,
+      );
+      assertEquals(exposed.ok, false);
+      if (exposed.ok) throw new Error("a reachable worker process passed");
+      assertStringIncludes(exposed.reason, "still reachable through /proc");
+      // Control: without a worker PID the same stub passes, so the refusal above
+      // came from the process check.
+      assertEquals(await probeAgentCredentialMask([], ownUid, stub), {
+        ok: true,
+      });
+      assertEquals(
+        await probeAgentCredentialMask([], ownUid, "unshare", [], worker.pid),
+        { ok: true },
+      );
+    } finally {
+      worker.kill("SIGKILL");
+      await worker.status;
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
 
 Deno.test({
   name:

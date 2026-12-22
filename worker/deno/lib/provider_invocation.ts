@@ -46,6 +46,88 @@ function providerHomes(
   ]];
 }
 
+const SESSION_INDEX_DIR = "sessions-v1";
+const PRIVATE_STATE_NAME = /^(?:invocation|session)-[A-Za-z0-9_-]+$/;
+
+/** How long an unused session snapshot stays resumable. */
+export const PROVIDER_SESSION_MAX_AGE_DAYS = 7;
+
+/** The private state directory a session index names, or null when invalid. */
+function parseSessionIndex(text: string): string | null {
+  try {
+    const saved: unknown = JSON.parse(text);
+    return typeof saved === "string" && PRIVATE_STATE_NAME.test(saved)
+      ? saved
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+async function namesIn(dir: string): Promise<string[]> {
+  try {
+    return (await Array.fromAsync(Deno.readDir(dir))).map((entry) =>
+      entry.name
+    );
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return [];
+    throw error;
+  }
+}
+
+/**
+ * Remove private state no later run can use: session indexes unused for
+ * {@link PROVIDER_SESSION_MAX_AGE_DAYS}, then every invocation or snapshot
+ * directory no remaining index names, such as the login material of an
+ * invocation that was killed before its own cleanup.
+ *
+ * Only for container start, before any agent is spawned: one worker owns the
+ * state volume, so every invocation directory then belongs to a dead run.
+ */
+export async function sweepProviderInvocationState(
+  workDir: string,
+  nowMs: number = Date.now(),
+): Promise<string> {
+  const root = resolveAgentStateDir(workDir);
+  if (!root) return "no provider state directory";
+  const kept = new Set<string>();
+  let removed = 0;
+  for (const name of await namesIn(`${root}/${SESSION_INDEX_DIR}`)) {
+    const path = `${root}/${SESSION_INDEX_DIR}/${name}`;
+    const info = await Deno.lstat(path);
+    const text = info.isFile ? await readCredentialInput(path) : null;
+    const saved = text === null ? null : parseSessionIndex(text);
+    const ageMs = nowMs - (info.mtime?.getTime() ?? nowMs);
+    if (
+      saved !== null && ageMs <= PROVIDER_SESSION_MAX_AGE_DAYS * 86_400_000
+    ) {
+      kept.add(saved);
+      continue;
+    }
+    // Recursive removal does not follow symlinks.
+    await Deno.remove(path, { recursive: true });
+    removed++;
+  }
+  for (const name of await namesIn(root)) {
+    if (!PRIVATE_STATE_NAME.test(name) || kept.has(name)) continue;
+    await Deno.remove(`${root}/${name}`, { recursive: true });
+    removed++;
+  }
+  return `removed ${removed} unused provider state entries, kept ${kept.size} resumable session(s)`;
+}
+
+/**
+ * The saved session snapshots' CLI homes, for the trusted worker's own
+ * transcript reads. An agent never receives this list.
+ */
+export async function savedSessionHomes(workDir: string): Promise<string[]> {
+  const root = resolveAgentStateDir(workDir);
+  if (!root) return [];
+  return (await namesIn(root)).filter((name) =>
+    name.startsWith("session-") && PRIVATE_STATE_NAME.test(name)
+  ).map((name) => `${root}/${name}/config`);
+}
+
 async function digest(text: string): Promise<string> {
   const bytes = await crypto.subtle.digest(
     "SHA-256",
@@ -181,7 +263,7 @@ export async function prepareProviderInvocation(input: {
       });
     };
     const sessionKey = async (id: string) =>
-      `${root}/sessions-v1/${await digest(
+      `${root}/${SESSION_INDEX_DIR}/${await digest(
         `${provider.id}\0${await canonicalLaunchPath(
           input.cwd,
         )}\0${authority}\0${id}`,
@@ -192,7 +274,19 @@ export async function prepareProviderInvocation(input: {
         : undefined;
     const copyState = async (from: string, to: string) => {
       await Deno.mkdir(to, { recursive: true, mode: 0o700 });
-      if (provider.id !== "gemini") return await copyDirectory(from, to);
+      if (provider.id !== "gemini") {
+        await copyDirectory(from, to);
+        // Codex keeps rollouts here. Claude's CLI keeps records keyed by PID,
+        // which name unrelated processes in a later run (Issue #4245).
+        if (provider.id !== "codex") {
+          try {
+            await Deno.remove(`${to}/sessions`, { recursive: true });
+          } catch (error) {
+            if (!(error instanceof Deno.errors.NotFound)) throw error;
+          }
+        }
+        return;
+      }
       const chats = `${from}/.gemini/tmp`;
       if (await canonicalLaunchPath(chats) !== chats) {
         throw new Error("session state aliases another path");
@@ -203,18 +297,15 @@ export async function prepareProviderInvocation(input: {
         if (!(error instanceof Deno.errors.NotFound)) throw error;
       }
     };
+    let previousSnapshot: string | undefined;
     if (selectedSession) {
       const index = await readCredentialInput(
         await sessionKey(selectedSession),
       );
       if (index !== null) {
-        const saved: unknown = JSON.parse(index);
-        if (
-          typeof saved !== "string" ||
-          !/^(?:invocation|session)-[A-Za-z0-9_-]+$/.test(saved)
-        ) {
-          throw new Error("invalid isolated session index");
-        }
+        const saved = parseSessionIndex(index);
+        if (saved === null) throw new Error("invalid isolated session index");
+        if (saved.startsWith("session-")) previousSnapshot = saved;
         const previous = `${root}/${saved}/config`;
         const actual = await canonicalLaunchPath(previous);
         if (actual !== previous) {
@@ -343,6 +434,17 @@ export async function prepareProviderInvocation(input: {
       } catch (error) {
         await Deno.remove(saved, { recursive: true });
         throw error;
+      }
+      // The new snapshot holds everything the resumed one did.
+      if (previousSnapshot && id === selectedSession) {
+        try {
+          await Deno.remove(`${root}/${previousSnapshot}`, {
+            recursive: true,
+          });
+        } catch (error) {
+          // A concurrent resume of the same session already replaced it.
+          if (!(error instanceof Deno.errors.NotFound)) throw error;
+        }
       }
     };
     return {

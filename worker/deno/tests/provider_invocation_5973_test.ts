@@ -26,6 +26,10 @@ import {
   maskedAgentSpawn,
   probeAgentCredentialMask,
 } from "../lib/agent_credential_mask.ts";
+import {
+  PROVIDER_SESSION_MAX_AGE_DAYS,
+  sweepProviderInvocationState,
+} from "../lib/provider_invocation.ts";
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
@@ -539,7 +543,74 @@ Deno.test("Issue #5973: Gemini can keep its subscription under HOME while only i
   }
 });
 
-Deno.test("Issue #5973: private process and mount namespaces hide unselected providers and concurrent state", async (t) => {
+Deno.test("Issue #5973: a resumed session keeps one snapshot, and the start-up sweep removes only state no index names", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const root = `${fixture.parent.WORK_DIR}-agent-state`;
+    const names = async () =>
+      (await Array.fromAsync(Deno.readDir(root))).map((entry) => entry.name);
+    const snapshots = async () =>
+      (await names()).filter((name) => name.startsWith("session-"));
+    const saveTurn = async (turn: string) => {
+      const run = await fixture.prepare("claude", SESSION);
+      await run.invocation.started();
+      await Deno.mkdir(`${run.config}/projects`, { recursive: true });
+      await Deno.writeTextFile(
+        `${run.config}/projects/${SESSION}.jsonl`,
+        turn,
+        { append: true },
+      );
+      await Deno.mkdir(`${run.config}/sessions`);
+      await Deno.writeTextFile(`${run.config}/sessions/4242.json`, "{}");
+      await run.invocation.finish(SESSION);
+    };
+    await saveTurn("one\n");
+    const firstSnapshot = await snapshots();
+    assertEquals(firstSnapshot.length, 1);
+    await saveTurn("two\n");
+    const kept = await snapshots();
+    assertEquals(kept.length, 1, "the superseded snapshot must be removed");
+    assertNotEquals(kept, firstSnapshot);
+
+    // A run killed before its own cleanup leaves its login material behind.
+    const killed = await fixture.prepare("codex");
+    await killed.invocation.started();
+    await Deno.mkdir(`${root}/claude-config`);
+    const now = Date.now();
+    await sweepProviderInvocationState(fixture.parent.WORK_DIR!, now);
+    assertEquals(
+      (await names()).sort(),
+      ["claude-config", "sessions-v1", ...kept].sort(),
+    );
+    const resumed = await fixture.prepare("claude", SESSION);
+    assertEquals(
+      await Deno.readTextFile(`${resumed.config}/projects/${SESSION}.jsonl`),
+      "one\ntwo\n",
+    );
+    await assertRejects(
+      () => Deno.stat(`${resumed.config}/sessions`),
+      Deno.errors.NotFound,
+      undefined,
+      "records keyed by PID must not reach a later run",
+    );
+    await resumed.invocation.finish();
+
+    const day = 86_400_000;
+    await sweepProviderInvocationState(
+      fixture.parent.WORK_DIR!,
+      now + (PROVIDER_SESSION_MAX_AGE_DAYS + 1) * day,
+    );
+    assertEquals((await names()).sort(), ["claude-config", "sessions-v1"]);
+    assertEquals(
+      await Array.fromAsync(Deno.readDir(`${root}/sessions-v1`)),
+      [],
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #5973: private namespaces hide unselected providers, concurrent state and the worker process", async (t) => {
   const fixture = await providerInvocationFixture();
   try {
     const first = await fixture.prepare("claude");
@@ -556,7 +627,7 @@ Deno.test("Issue #5973: private process and mount namespaces hide unselected pro
       resolveOwnUid(),
       "unshare",
       [first.invocation.rootMask],
-      true,
+      Deno.pid,
     );
     if (!probe.ok) {
       console.warn(
@@ -571,15 +642,15 @@ Deno.test("Issue #5973: private process and mount namespaces hide unselected pro
           "/bin/sh",
           [
             "-c",
-            'test "$CLAUDE_CODE_OAUTH_TOKEN" = synthetic-selected-claude && test ! -r "$1/unselected" && test ! -r "$2/other-run" && test "$$" -eq 1 && printf harmless-selected-operation',
+            'test "$CLAUDE_CODE_OAUTH_TOKEN" = synthetic-selected-claude && test ! -r "$1/unselected" && test ! -r "$2/other-run" && ! head -c 1 "/proc/$3/environ" && ! ls "/proc/$3/root/" && printf harmless-selected-operation',
             "check",
             pool,
             second.config,
+            String(Deno.pid),
           ],
           first.invocation.masks,
           "unshare",
           [first.invocation.rootMask],
-          true,
         );
         const output = await new Deno.Command(spawn.binary, {
           args: spawn.args,

@@ -1875,10 +1875,10 @@ async function runClaudeWithTimeoutBody(
           resolveOwnUid(),
           unshareBinary,
           [providerInvocation.rootMask],
-          true,
+          Deno.pid,
         );
         if (!probe.ok) throw new Error(probe.reason);
-        agentCredentialMasks = providerInvocation.masks;
+        agentCredentialMasks = [...providerInvocation.masks];
         agentCredentialRootMasks = [providerInvocation.rootMask];
       } catch (error) {
         return {
@@ -2118,8 +2118,9 @@ async function runClaudeWithTimeoutBody(
     const spawnArgs = wrapped
       ? ["-n", String(agentNice), agentBinary, ...args]
       : args;
-    // The provider boundary supervises a private PID namespace; the existing
-    // tree kill and tag reaper track its descendants (Issue #5973).
+    // With the credential mask on, every step of the wrapper `exec`s, so the
+    // child PID is still the agent's and the existing kill and reaper paths are
+    // unchanged (Issue #5879).
     const launch = agentCredentialMasks.length > 0 ||
         agentCredentialRootMasks.length > 0
       ? maskedAgentSpawn(
@@ -2128,7 +2129,6 @@ async function runClaudeWithTimeoutBody(
         agentCredentialMasks,
         unshareBinary,
         agentCredentialRootMasks,
-        providerInvocation !== undefined,
       )
       : { binary: spawnBinary, args: spawnArgs };
 
