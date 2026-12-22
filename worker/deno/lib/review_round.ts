@@ -71,6 +71,7 @@ import {
   sweepProviderInvocationState,
 } from "./provider_invocation.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { ensureStateDir, sharedTmpStateDir } from "./private_cache_dir.ts";
 import {
   REVIEW_RUN_FILE,
   type ReviewRunAttempt,
@@ -640,11 +641,21 @@ export interface ReviewAgentOptions {
 }
 
 /**
- * Private state no other attempt shares, on the container's own scratch. A
- * Codex login's state sits beside its home instead, so a refresh outlives a
- * killed container.
+ * Where a review agent's private state goes: the container's own scratch, or
+ * beside a Codex login's home, so that a refresh outlives a killed container.
  */
-const REVIEW_SCRATCH_STATE = "/tmp/vibe-review-round";
+async function reviewStateRoot(
+  codexHome: string,
+  lookup: (name: string) => string | undefined,
+): Promise<string> {
+  if (codexHome) return resolveAgentStateDir(codexHome);
+  const dir = sharedTmpStateDir("vibe-review-round", lookup);
+  const trust = await ensureStateDir(dir, lookup);
+  if (!trust.trusted) {
+    throw new Error(`review state directory refused: ${trust.reason}`);
+  }
+  return dir;
+}
 
 /** Older than any live attempt ({@link CLAUDE_REVIEW_TIMEOUT_MS}). */
 const REVIEW_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -706,9 +717,9 @@ async function reviewAgentLaunch(
       provider,
       childEnv,
       env: lookup,
-      workDir: lookup("WORK_DIR") ?? `${lookup("HOME")}/auto-issue-work`,
+      workDir: lookup("WORK_DIR") ?? "",
       cwd: Deno.cwd(),
-      stateRoot: resolveAgentStateDir(codexHome || REVIEW_SCRATCH_STATE),
+      stateRoot: await reviewStateRoot(codexHome, lookup),
       unshareBinary: options.unshareBinary,
     });
     await invocation.started();

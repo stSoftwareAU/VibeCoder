@@ -491,7 +491,7 @@ export async function prepareProviderInvocation(input: {
         providerHomes(
           resolveAgentProvider(id).buildChildEnv({
             HOME: env("HOME")!,
-            WORK_DIR: input.workDir,
+            ...(input.workDir ? { WORK_DIR: input.workDir } : {}),
             VIBE_IMAGE_AGENT_PROVIDERS: "isolation",
           }),
         )
