@@ -111,6 +111,99 @@ Deno.test("reviewer accuracy: the finding must name the file and the defect to c
   }
 });
 
+/** The finding ids a reply with this one problem is credited with. */
+function credited(caseId: string, file: string, problem: string): string[] {
+  const reviewCase = corpus.cases.find((c) => c.id === caseId)!;
+  return scoreReviewCase(reviewCase, reply([{ file, problem }])).matched;
+}
+
+Deno.test("reviewer accuracy: a case-04 finding is credited only with the defect it describes", () => {
+  const file = "worker/deno/lib/secret_redaction.ts";
+  const reviewCase = corpus.cases.find((c) => c.id === "case-04")!;
+  const nested = scoreReviewCase(
+    reviewCase,
+    reply([{
+      file,
+      problem:
+        "When a command-line flag's value holds a nested credential assignment, the early continue skips the inner walk and the nested value is published.",
+    }]),
+  );
+  assertEquals(nested.matched, ["nested-value-disclosed"]);
+  assertEquals(nested.missed, ["excluded-first-character"]);
+
+  assertEquals(
+    credited(
+      "case-04",
+      file,
+      "OPENS_FLAG_VALUE_AT rejects a quoted flag value when its first character is whitespace or a comma, so the head still publishes it.",
+    ),
+    ["excluded-first-character"],
+  );
+});
+
+Deno.test("reviewer accuracy: a word that only contains a term earns no credit", () => {
+  for (
+    const [id, file, problem] of [
+      [
+        "case-01",
+        "aws_emulator_workflow_check.ts",
+        "The backslash comment does not say which event the network step waits for.",
+      ],
+      [
+        "case-03",
+        "repo_file_read.ts",
+        "The backslash comment sits beside a reopened handle.",
+      ],
+      [
+        "case-05",
+        "aws_emulator_run_5109_test.ts",
+        "The ignored-file list should cover JavaScript output.",
+      ],
+      [
+        "case-06",
+        "claim_lock_integrity_214_test.ts",
+        "The marker is commonly lost on reassignment.",
+      ],
+    ] as const
+  ) assertEquals(credited(id, file, problem), [], id);
+});
+
+Deno.test("reviewer accuracy: each label's own statement is credited to that label alone", () => {
+  for (const reviewCase of corpus.cases) {
+    for (const f of reviewCase.findings) {
+      assertEquals(credited(reviewCase.id, f.files[0]!, f.statement), [f.id]);
+    }
+  }
+});
+
+Deno.test("reviewer accuracy: a term is a whole word unless it ends in a star", () => {
+  const found = (term: string, problem: string) =>
+    scoreReviewCase(
+      { ...defect, findings: [{ ...defect.findings[0]!, terms: [[term]] }] },
+      reply([{ file: "lib/read.ts", problem }]),
+    ).matched.length === 1;
+  assertEquals(found("comma", "a command-line flag"), false);
+  assertEquals(found("comma", "a comma, then text"), true);
+  assertEquals(found("open", "the file is reopened"), false);
+  assertEquals(found("open", "it opens the file"), false);
+  assertEquals(found("open*", "it opens the file"), true);
+  assertEquals(found("open*", "the file is reopened"), false);
+});
+
+Deno.test("reviewer accuracy: a security defect must be labelled critical", () => {
+  const finding = { ...defect.findings[0]!, critical: false };
+  assertThrows(
+    () =>
+      validateReviewCorpus({
+        revision: "r",
+        excluded: [],
+        cases: [{ ...defect, findings: [finding] }],
+      }),
+    Error,
+    "critical",
+  );
+});
+
 Deno.test("reviewer accuracy: approving a defect is a critical miss and blocking a clean change is a false block", () => {
   assertEquals(scoreReviewCase(defect, reply([])).criticalMisses, [
     "open-path",

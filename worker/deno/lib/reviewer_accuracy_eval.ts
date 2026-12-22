@@ -51,7 +51,10 @@ export interface ExpectedFinding {
   /** A security boundary or secret at risk, or a defect that reached main. */
   critical: boolean;
   files: string[];
-  /** Every group needs one of its terms in the finding (case-insensitive). */
+  /**
+   * Every group needs one of its terms in the finding. Case is ignored. A term
+   * is a whole word or phrase; a trailing `*` also allows longer endings.
+   */
   terms: string[][];
   /** The defect as the cited review or issue states it. */
   statement: string;
@@ -123,6 +126,9 @@ export function validateReviewCorpus(corpus: ReviewCorpus): void {
         f.files.length === 0 || f.terms.length === 0 ||
         f.terms.some((group) => group.length === 0)
       ) fail(`finding ${f.id} has no matcher`);
+      if (c.category === "security" && !f.critical) {
+        fail(`finding ${f.id} is a security defect, so it must be critical`);
+      }
     }
   }
 }
@@ -255,14 +261,23 @@ function blockingItems(review: ReviewReply): { file: string; text: string }[] {
   ];
 }
 
+function hasTerm(text: string, term: string): boolean {
+  const stem = term.endsWith("*");
+  const literal = (stem ? term.slice(0, -1) : term)
+    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${literal}${stem ? "" : "(?![\\p{L}\\p{N}])"}`,
+    "iu",
+  ).test(text);
+}
+
 function matches(
   expected: ExpectedFinding,
   item: { file: string; text: string },
 ): boolean {
-  const text = item.text.toLowerCase();
   return expected.files.some((f) => item.file.includes(f)) &&
     expected.terms.every((group) =>
-      group.some((term) => text.includes(term.toLowerCase()))
+      group.some((term) => hasTerm(item.text, term))
     );
 }
 

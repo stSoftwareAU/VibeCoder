@@ -34,6 +34,10 @@ source, not from review states. Each result is quoted in
 - The prompt fidelity test first failed: the shared untrusted-text scrub was
   redacting code in case-04 and case-08. Inputs are now fenced verbatim.
 
+- A case-04 finding that only describes the nested value, worded with
+  "command-line flag", was first credited with both defects. Terms now match
+  whole words, and both case-04 defects are labelled critical.
+
 ## Not done
 
 - No live evaluation, so precision, recall, critical misses and false blocks of

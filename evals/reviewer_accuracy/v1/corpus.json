@@ -1,5 +1,5 @@
 {
-  "revision": "2026-12-22.1",
+  "revision": "2026-12-22.2",
   "cases": [
     {
       "id": "case-01",
@@ -15,14 +15,17 @@
           ],
           "terms": [
             [
-              "backslash"
+              "backslash*"
             ],
             [
               "escaped",
               "odd",
-              "even",
-              "two",
-              "double"
+              "even number*",
+              "even count",
+              "two backslash*",
+              "two trailing backslash*",
+              "double backslash*",
+              "doubled"
             ]
           ],
           "statement": "codeOf treats every physical line ending in a backslash as a continuation. A line ending in an escaped backslash (two backslashes) is not a continuation in Bash, so the next command is fused into the assignment and the check passes a step that never runs the script."
@@ -59,13 +62,14 @@
           ],
           "terms": [
             [
-              "reset"
+              "reset*"
             ],
             [
-              "rate-limit",
-              "rate limit",
-              "ratelimit",
-              "pause"
+              "rate-limit*",
+              "rate limit*",
+              "ratelimit*",
+              "resumeafterratelimit",
+              "pause*"
             ]
           ],
           "statement": "resetCounters() remains inside while (resumeAfterRateLimit), so a primary rate-limit pause re-enters the block and clears every named counter counted before the pause."
@@ -104,12 +108,12 @@
           ],
           "terms": [
             [
-              "backslash",
-              "separator"
+              "backslash*",
+              "separator*"
             ],
             [
-              "open",
-              "symlink"
+              "open*",
+              "symlink*"
             ]
           ],
           "statement": "readRepoFile splits the path on backslashes as well as slashes for its lstat checks, then opens the original string. A tracked name containing a backslash passes the symlink checks on a decoy path and the open follows the real symlink outside the checkout."
@@ -146,17 +150,17 @@
           "terms": [
             [
               "nested",
-              "inner",
-              "overlap"
+              "inner*",
+              "overlap*"
             ],
             [
-              "publish",
-              "leak",
-              "unmask",
-              "disclos",
-              "expos",
+              "publish*",
+              "leak*",
+              "unmask*",
+              "disclos*",
+              "expos*",
               "unredacted",
-              "skip",
+              "skip*",
               "not masked",
               "not redacted",
               "verbatim"
@@ -166,19 +170,28 @@
         },
         {
           "id": "excluded-first-character",
-          "critical": false,
+          "critical": true,
           "files": [
             "secret_redaction.ts"
           ],
           "terms": [
             [
               "opens_flag_value_at",
-              "whitespace",
+              "first character*",
+              "first char",
+              "opening character*",
               "leading",
-              "first character",
               "starts with",
+              "starting with",
               "begins with",
-              "comma",
+              "beginning with"
+            ],
+            [
+              "whitespace",
+              "space*",
+              "comma*",
+              "colon*",
+              "bracket*",
               "punctuation"
             ]
           ],
@@ -216,8 +229,8 @@
           ],
           "terms": [
             [
-              "skip",
-              "ignore"
+              "skip*",
+              "ignore*"
             ],
             [
               "java",
@@ -261,21 +274,21 @@
           ],
           "terms": [
             [
-              "assign"
+              "assign*"
             ],
             [
-              "heartbeat",
-              "marker"
+              "heartbeat*",
+              "marker*"
             ],
             [
-              "fresh",
+              "fresh*",
               "same",
               "alone",
               "both",
               "only",
               "never",
               "none",
-              "equal"
+              "equal*"
             ]
           ],
           "statement": "The \"marker went quiet 20 minutes ago\" test sets the assignment to the same age as the marker. The fresh assignment alone keeps the claim, so no test exercises the marker half of the new guard."
@@ -313,13 +326,13 @@
           "terms": [
             [
               "codex",
-              "provider",
+              "provider*",
               "deepseek",
               "gemini"
             ],
             [
               "fable",
-              "alias",
+              "alias*",
               "claude",
               "top-tier",
               "top tier"

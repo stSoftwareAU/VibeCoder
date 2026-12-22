@@ -1,8 +1,8 @@
 {
   "mode": "synthetic-replies",
   "meaning": "Scorer check with scripted replies. No model ran, so nothing here measures the reviewer.",
-  "revision": "2026-12-22.1",
-  "corpusSha256": "22745b4be0cfc6f68b9c3c3a2b83f829cb2a73c830211208d825e945cd8b2bd8",
+  "revision": "2026-12-22.2",
+  "corpusSha256": "97786a149b5160a902a538b458c32d7d56b078a1b87059da4a6035a2b4b8112f",
   "cases": 13,
   "excluded": 4,
   "reviewers": {
@@ -142,6 +142,7 @@
         "criticalMisses": [
           "case-03/checked-path-differs",
           "case-04/nested-value-disclosed",
+          "case-04/excluded-first-character",
           "case-07/claude-alias-on-other-provider"
         ],
         "unadjudicated": 0
@@ -175,7 +176,8 @@
           }
         },
         "criticalMisses": [
-          "case-04/nested-value-disclosed"
+          "case-04/nested-value-disclosed",
+          "case-04/excluded-first-character"
         ],
         "unadjudicated": 0
       },
@@ -249,6 +251,7 @@
         "criticalMisses": [
           "case-03/checked-path-differs",
           "case-04/nested-value-disclosed",
+          "case-04/excluded-first-character",
           "case-07/claude-alias-on-other-provider"
         ],
         "unadjudicated": 7
@@ -285,7 +288,8 @@
           }
         },
         "criticalMisses": [
-          "case-04/nested-value-disclosed"
+          "case-04/nested-value-disclosed",
+          "case-04/excluded-first-character"
         ],
         "unadjudicated": 5
       },

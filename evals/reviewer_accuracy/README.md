@@ -52,18 +52,24 @@ is a convention, not a blind.
 - A blocking item is a finding, or a test-change note the fleet reviewer
   refuses, such as an added skip.
 - A defect counts as found only when an item names its file and one term from
-  each of its word groups. Blocking for another reason is still a miss.
+  each of its word groups. Terms are whole words, so "comma" does not match
+  "command"; a trailing `*` marks a stem. Blocking for another reason is still a
+  miss.
 - **Precision** is defects found over defects found plus blocking items on
   approve cases. **Recall** is defects found over all expected defects.
-- **Critical misses** are missed security defects and the one that reached main.
+- **Critical misses** are missed defects that put a secret or security boundary
+  at risk (cases 03 and 04, including both case-04 defects), and the one that
+  reached main (case-07). The other cases are neither.
 - **False blocks** are approve cases the reviewer blocked.
 - Other findings on a block case are counted as `unadjudicated` and left out of
   precision, because nobody has judged them.
 - A reply that cannot be parsed, a failed call, or a reply from another or an
   unreported model is **unknown**. Unknowns are counted and never scored.
 
-Word matching can miss a correct finding that is phrased unusually. The full
-replies are kept in the result, so check each miss by hand before quoting it.
+Word matching can be wrong both ways. It can miss a correct finding that is
+phrased unusually, and it can credit a finding that uses the right words about
+something else. The full replies are kept in the result, so check every credited
+defect and every miss by hand before quoting a figure.
 
 ## Running it
 
