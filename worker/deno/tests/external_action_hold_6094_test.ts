@@ -17,7 +17,7 @@ import {
   externalActionHoldPrs,
   isExternalActionHeld,
 } from "../lib/external_action_hold.ts";
-import { namesPostReleaseContext } from "../lib/mixed_verification_intake.ts";
+import { classifyCriterion } from "../lib/mixed_verification_intake.ts";
 import { isTimeDeferred } from "../lib/time_deferral.ts";
 import {
   buildWorkerRecordBlock,
@@ -39,7 +39,14 @@ const FLEET = { fleetAuthors: ["fleet-bot"] };
 const ACTION =
   "the operator installs a container runtime and signs in to the Claude subscription on vibe-coder-24800";
 const EXTERNAL_REASON = `external: ${ACTION}`;
-const entry = (reason: string) => `the thing — reason: ${reason}`;
+const CRITERION = "the thing";
+const entry = (reason: string) => `${CRITERION} — reason: ${reason}`;
+/** A post-release check the #5971 intake splits off (its own fixture wording). */
+const IBKR_EVIDENCE =
+  "Owner confirms the margin figure on the live IBKR account after deployment";
+/** An external reason that names production and the live account. */
+const PRODUCTION_REASON =
+  "external: the operator checks the live account in production after the release";
 const COMMENTS_URL = "repos/org/repo/issues/42/comments?per_page=100&page=1";
 
 /** A comment as the REST comments page returns it. */
@@ -160,8 +167,9 @@ function makeLogger(): Logger {
 // The external reason used throughout is executable, not post-release evidence
 // ---------------------------------------------------------------------------
 
-Deno.test("the external action used in these tests names no post-release context", () => {
-  assertEquals(namesPostReleaseContext(entry(EXTERNAL_REASON)), false);
+Deno.test("the criteria used in these tests: executable ones the intake keeps, and the #5971 post-release check it splits", () => {
+  assertEquals(classifyCriterion(CRITERION), "executable");
+  assertEquals(classifyCriterion(IBKR_EVIDENCE), "post_release_evidence");
 });
 
 // ---------------------------------------------------------------------------
@@ -170,13 +178,22 @@ Deno.test("the external action used in these tests names no post-release context
 
 type Outcome = { store: FakeGithub; reason: string; prNumber: number };
 
-function prBodyFor(reasons: string[]): string {
+/** A closure block of `missing` entries; an entry is a reason, or a criterion and its fields. */
+function prBodyFor(
+  reasons: (string | { criterion: string; fields: string })[],
+): string {
   return "## Acceptance Criteria\n\n" +
-    reasons.map((r) => `- **missing** — the thing — reason: ${r}\n`).join("");
+    reasons.map((r) =>
+      typeof r === "string"
+        ? `- **missing** — ${CRITERION} — reason: ${r}\n`
+        : `- **missing** — ${r.criterion} — ${r.fields}\n`
+    ).join("");
 }
 
+type ClosureInput = Parameters<typeof prBodyFor>[0];
+
 /** `ensureIssueClosedIfPrMerged` on PR #100. */
-async function viaLifecycle(reasons: string[]): Promise<Outcome> {
+async function viaLifecycle(reasons: ClosureInput): Promise<Outcome> {
   resetDecisionWarnings();
   configureDecisionWarnStore(undefined);
   const store = new FakeGithub(ORIGINAL, (args) => {
@@ -210,7 +227,7 @@ async function viaLifecycle(reasons: string[]): Promise<Outcome> {
 }
 
 /** `closeIssuesForMergedPrs` on PR #2459. */
-async function viaSweep(reasons: string[]): Promise<Outcome> {
+async function viaSweep(reasons: ClosureInput): Promise<Outcome> {
   const store = new FakeGithub(ORIGINAL, (args) => {
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
@@ -255,7 +272,7 @@ async function viaSweep(reasons: string[]): Promise<Outcome> {
   return { store, reason: logs.join("\n"), prNumber: SWEEP_PR };
 }
 
-const CLOSERS: [string, (reasons: string[]) => Promise<Outcome>][] = [
+const CLOSERS: [string, (reasons: ClosureInput) => Promise<Outcome>][] = [
   ["ensureIssueClosedIfPrMerged", viaLifecycle],
   ["closeIssuesForMergedPrs", viaSweep],
 ];
@@ -312,6 +329,41 @@ for (const [name, closer] of CLOSERS) {
     assertEquals(store.writes(), []);
     assert(!isTimeDeferred(store.get().body, Date.now()));
     assertStringIncludes(reason, "stays queued");
+    store.assertDecoysUntouched();
+  });
+
+  Deno.test(`${name} - an executable criterion whose external reason and evidence name production is still held (Issue #6094)`, async () => {
+    const { store, prNumber } = await closer([
+      {
+        criterion: CRITERION,
+        fields:
+          "evidence: checked on the live account in production — reviewer: missing — reason: " +
+          PRODUCTION_REASON,
+      },
+    ]);
+    const after = store.get();
+    assertEquals(after.state, "OPEN");
+    assertEquals(externalActionHoldPrs(after.body), [prNumber]);
+    assert(isTimeDeferred(after.body, Date.now()), "discovery skips it");
+    assertEquals(store.comments.length, 1);
+    assertStringIncludes(
+      store.comments[0]!.body,
+      "the operator checks the live account in production after the release",
+    );
+    store.assertDecoysUntouched();
+  });
+
+  Deno.test(`${name} - an external post-release criterion the intake splits is not held (Issue #5971)`, async () => {
+    const { store } = await closer([
+      {
+        criterion: IBKR_EVIDENCE,
+        fields: "reviewer: missing — reason: " + EXTERNAL_REASON,
+      },
+    ]);
+    assertEquals(store.get(), { body: ORIGINAL, state: "OPEN" });
+    assertEquals(store.comments, []);
+    assertEquals(store.writes(), []);
+    assert(!isTimeDeferred(store.get().body, Date.now()));
     store.assertDecoysUntouched();
   });
 }
@@ -413,8 +465,7 @@ Deno.test("recordBlockedCriteriaDependencies - a refused edit sets error and pos
 Deno.test("recordBlockedCriteriaDependencies - a post-release-only external entry is not held and makes no gh call (Issue #5971)", async () => {
   const store = new FakeGithub();
   const postRelease =
-    "Owner confirms the margin figure on the live IBKR account after deployment — reason: external: the owner reads the margin figure on the live IBKR account after the release";
-  assertEquals(namesPostReleaseContext(postRelease), true);
+    `${IBKR_EVIDENCE} — reason: external: the owner reads the margin figure on the live IBKR account after the release`;
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
@@ -478,21 +529,34 @@ Deno.test("buildExternalActionHoldComment - neutralises comment delimiters, keep
   assert(!capped.includes("a".repeat(501)));
 });
 
-Deno.test("recordBlockedCriteriaDependencies - an external step naming a live account after the release is not held (Issue #5971)", async () => {
+Deno.test("recordBlockedCriteriaDependencies - an executable criterion whose external reason names a live account after the release is held (Issue #6094)", async () => {
+  const store = new FakeGithub();
+  const action =
+    "the owner reads the margin figure on the live IBKR account after the release";
+  const result = await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    [entry(`external: ${action}`)],
+    store.gh,
+    PR,
+    FLEET,
+  );
+  assertEquals(result.error, undefined);
+  assertEquals(result.externalHold?.state, "recorded");
+  assertEquals(result.externalHold?.actions, [action]);
+  assertEquals(externalActionHoldPrs(store.get().body), [PR]);
+});
+
+Deno.test("recordBlockedCriteriaDependencies - a status-prefixed post-release criterion is read by its subject, not held (Issue #5971)", async () => {
   const store = new FakeGithub();
   const result = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
-    [
-      entry(
-        "external: the owner reads the margin figure on the live IBKR account after the release",
-      ),
-    ],
+    [`**missing** — ${IBKR_EVIDENCE} — reviewer: missing — reason: ${EXTERNAL_REASON}`],
     store.gh,
     PR,
     FLEET,
   );
   assertEquals(store.calls, []);
   assertEquals(result.externalHold, undefined);
-  assertEquals(result.recorded, []);
 });

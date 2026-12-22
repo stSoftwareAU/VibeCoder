@@ -17,12 +17,15 @@
  * so the issue stays queued for the next run to finish the doable part.
  *
  * The hold (Issue #6094): when every unmet entry is blocked or external and at
- * least one `external:` entry names no post-release or real-world context, the worker also records `Awaiting external action from #<pr>`
+ * least one `external:` entry is not owned by the mixed-verification intake,
+ * the worker also records `Awaiting external action from #<pr>`
  * in the record block and posts one comment naming the step, so discovery
  * skips the issue until a person deletes the line. A person's deletion is
  * respected: the comment marker shows the hold was already announced, so it is
- * not added back for that PR. A post-release `external:` step is not held
- * (Issue #5971): the next claim's mixed-verification intake splits it.
+ * not added back for that PR. An `external:` entry whose criterion text
+ * `classifyCriterion` calls post-release evidence is not held (Issue #5971):
+ * the next claim's mixed-verification intake splits it off. Every other
+ * `external:` entry is held, whatever its evidence or reason fields mention.
  */
 
 import {
@@ -39,7 +42,8 @@ import {
   externalActionHoldMarker,
   externalActionHoldPrs,
 } from "./external_action_hold.ts";
-import { namesPostReleaseContext } from "./mixed_verification_intake.ts";
+import { classifyCriterion } from "./mixed_verification_intake.ts";
+import { subjectOf } from "./closure_criterion_match.ts";
 import { issueCommentsContainMarker } from "./issue_comment_pages.ts";
 import type { AlertDedupAuthorOptions } from "./alert_dedup_authors.ts";
 
@@ -165,7 +169,7 @@ export interface BlockedDependencyRecord {
   heldForDoable: number;
   /**
    * The external-action hold for the merged PR (Issue #6094), present only
-   * when an `external:` step naming no post-release context was left unmet: `recorded` when this
+   * when an `external:` step the intake does not own was left unmet: `recorded` when this
    * run added the hold line, `kept` when it was already there, `released`
    * when a person deleted it (so it is not added back).
    */
@@ -179,7 +183,7 @@ export interface BlockedDependencyRecord {
 
 /**
  * Record the unmet entries' blocked references as `Depends on` lines, and any
- * `external:` step naming no post-release context as an `Awaiting external action` hold (Issue
+ * `external:` step the intake does not own as an `Awaiting external action` hold (Issue
  * #6094), in the issue body. Nothing is recorded, and no gh call is made,
  * while any unmet entry is doable work (Issue #5892). Never throws; a failure
  * is returned in `error`.
@@ -194,12 +198,7 @@ export async function recordBlockedCriteriaDependencies(
 ): Promise<BlockedDependencyRecord> {
   const { dependencies, unreadable, doable, external } =
     blockedCriteriaDependencies(unmetEntries);
-  // Issue #5971: an `external:` step naming a post-release or real-world
-  // context is not held; the next claim's mixed-verification intake splits it
-  // off. The fail direction is queued, the pre-#6094 behaviour.
-  const holdEntries = external.filter((entry) =>
-    !namesPostReleaseContext(entry)
-  );
+  const holdEntries = external.filter((entry) => !intakeOwnsEntry(entry));
   if (dependencies.length === 0 && holdEntries.length === 0) {
     return { recorded: [], unreadable, heldForDoable: 0 };
   }
@@ -306,6 +305,19 @@ export async function recordBlockedCriteriaDependencies(
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+/**
+ * Whether the mixed-verification intake (Issue #5971) owns this entry, so the
+ * hold must leave it alone. The intake moves a criterion out of the code issue
+ * only when `classifyCriterion` calls its text post-release evidence, so the
+ * same rule is applied to the entry's criterion text (its subject). The
+ * evidence and reason fields are not read: a reason that merely mentions
+ * production names no criterion the intake would split, and that step is held.
+ */
+function intakeOwnsEntry(entry: string): boolean {
+  return classifyCriterion(subjectOf({ text: entry })) ===
+    "post_release_evidence";
 }
 
 /** An external entry's reason with the `external:` prefix removed. */

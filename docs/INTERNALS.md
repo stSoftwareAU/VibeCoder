@@ -521,9 +521,10 @@ bash `worker/run_core.sh` conductor. It sequences:
    instead of re-queuing it. When any unmet criterion is neither `blocked:`
    nor `external:`, nothing is recorded and the issue stays queued for the next
    run to finish. When at least one of those unmet criteria is an `external:`
-   step that names no post-release or real-world context
-   (`namesPostReleaseContext` in
-   [mixed_verification_intake.ts](../worker/deno/lib/mixed_verification_intake.ts)),
+   step whose criterion text the verification intake does not split
+   (`classifyCriterion` in
+   [mixed_verification_intake.ts](../worker/deno/lib/mixed_verification_intake.ts),
+   applied to the entry's criterion text alone, not its evidence or reason),
    the same call also holds the issue (Issue
    #6094): it writes the strict line `Awaiting external action from #<PR>`
    (the merged PR, same repository) into the worker record block and posts
@@ -534,9 +535,12 @@ bash `worker/run_core.sh` conductor. It sequences:
    diagnostics skip the issue and it is not claimed again. A person releases
    it by deleting the line. The closer does not add the hold back for that PR
    once its fleet-authored marker comment exists (checked with
-   `issueCommentsContainMarker`). A post-release `external:` check is neither
-   recorded nor held, so the next claim's verification intake splits it
-   (Issue #5971). A `blocked:` reason with no readable issue reference is named
+   `issueCommentsContainMarker`). An `external:` entry whose criterion text
+   `classifyCriterion` calls post-release evidence is neither recorded nor
+   held, so the next claim's verification intake splits it (Issue #5971). An
+   `external:` reason or evidence field that merely mentions production or a
+   live account does not exempt the step: the intake would not split it, so it
+   is held. A `blocked:` reason with no readable issue reference is named
    in their diagnostic output, and a failed write in `closeIssuesForMergedPrs`
    holds the PR back for a retry next cycle. Both
    closers record the missing criteria in their diagnostic output;
@@ -591,7 +595,7 @@ flowchart TD
     F -->|No| Z
     F -->|Yes| M{"PR's closure block marks<br/>a criterion partial or missing? (#3177)"}
     M -->|Yes| U{"Every unmet criterion starts<br/>blocked: or external:? (#5892)"}
-    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it; a non-post-release<br/>external: step is held too (#6094)"]
+    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it; an external: step<br/>the intake does not split is held too (#6094)"]
     U -->|No| Q["Left open and queued; nothing<br/>recorded, the next run finishes it"]
     M -->|No| G["Closed, naming the PR<br/>and the merge commit"]
     style G fill:#2d6a4f,stroke:#1b4332,color:#fff

@@ -438,11 +438,11 @@ export function buildMissingCriteriaPrNote(
     "`blocked: owner/repo#N` is also recorded as `Depends on owner/repo#N` " +
     "on the issue, so the dependency gate holds it until that issue closes; " +
     "while any unmet criterion is doable, nothing is recorded. An " +
-    "`external:` step that names no post-release or real-world context also records an " +
+    "`external:` step also records an " +
     "`Awaiting external action` hold naming this PR, so the worker does not " +
     "claim the issue again until a person deletes that line; " +
-    "a post-release check is left for the next claim's verification intake " +
-    "to split.",
+    "a criterion that is itself a post-release verification check is left " +
+    "for the next claim's verification intake to split.",
     "",
   ].join("\n");
 }

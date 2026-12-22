@@ -311,8 +311,8 @@ function makeLogger(): Logger {
   };
 }
 
-function prBodyWith(reason: string): string {
-  return `## Acceptance Criteria\n\n- **missing** — the thing — reason: ${reason}\n`;
+function prBodyWith(reason: string, criterion = "the thing"): string {
+  return `## Acceptance Criteria\n\n- **missing** — ${criterion} — reason: ${reason}\n`;
 }
 
 async function run(
@@ -495,7 +495,11 @@ Deno.test("ensureIssueClosedIfPrMerged - an unchanged unreadable blocked reason 
  * plan`) in both the `pr list` and `pr view` bodies. `editFails` makes
  * `issue edit` refuse.
  */
-function mergedPrGh(editFails: boolean, reason = "blocked: #77 — plan") {
+function mergedPrGh(
+  editFails: boolean,
+  reason = "blocked: #77 — plan",
+  criterion?: string,
+) {
   const store = new FakeGithubIssues(ORIGINAL, (args) => {
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
@@ -503,14 +507,14 @@ function mergedPrGh(editFails: boolean, reason = "blocked: #77 — plan") {
         title: "Work (Issue #42)",
         headRefName: "issue-42-work",
         mergedAt: "2026-10-03T21:00:00Z",
-        body: prBodyWith(reason) + "\nCloses #42\n",
+        body: prBodyWith(reason, criterion) + "\nCloses #42\n",
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {
       return Promise.resolve(JSON.stringify({
         state: "MERGED",
         headRefName: "issue-42-work",
-        body: prBodyWith(reason),
+        body: prBodyWith(reason, criterion),
       }));
     }
     if (args[0] === "api" && (args[1] ?? "").includes("/comments")) {
@@ -530,8 +534,9 @@ async function sweepMergedPr(
   editFails: boolean,
   watermarkPath?: string,
   reason?: string,
+  criterion?: string,
 ) {
-  const store = mergedPrGh(editFails, reason);
+  const store = mergedPrGh(editFails, reason, criterion);
   const logs: string[] = [];
   await closeIssuesForMergedPrs(
     ["org/repo"],
@@ -612,6 +617,10 @@ Deno.test("closeIssuesForMergedPrs - a post-release check marked external is nei
       false,
       watermarkPath,
       "external: the owner reads the margin figure on the live IBKR account after the release",
+      // Issue #6094: the criterion itself is the post-release check, worded as
+      // the #5971 intake's own fixture, so the intake splits it and the
+      // external-action hold leaves it alone.
+      "Owner confirms the margin figure on the live IBKR account after deployment",
     );
     assertUntouched(store);
     // No dependency is recorded and no error is raised, so nothing holds PR 2459 back and it is marked processed (closeIssuesForMergedPrs `finished`).

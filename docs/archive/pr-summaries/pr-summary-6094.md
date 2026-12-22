@@ -11,8 +11,8 @@ again until a person releases it. Closes #6094.
 - `recordBlockedCriteriaDependencies`
   (`worker/deno/lib/blocked_criteria_dependencies.ts`) still records nothing
   while any unmet criterion is doable. When every unmet criterion is `blocked:`
-  or `external:`, and at least one `external:` step names no post-release or
-  real-world context, it does three things:
+  or `external:`, and at least one `external:` entry is one the
+  mixed-verification intake will not split, it does three things:
   - writes `Awaiting external action from #<merged PR>` into the issue body's
     worker record block, beside any `Depends on` lines;
   - posts one comment, opening with `<!-- vibe-external-action-hold pr="N" -->`,
@@ -50,11 +50,17 @@ again until a person releases it. Closes #6094.
   otherwise: `mixed_verification_intake_5971_test.ts` asserts "a merged
   increment whose only unmet criterion is external is not held or edited, and
   the intake then splits it once". A held issue would never reach that intake.
-  The hold therefore covers only an `external:` entry that names no post-release
-  or real-world context (`namesPostReleaseContext`, newly exported from
-  `mixed_verification_intake.ts` and used by `classifyCriterion`, so one regex
-  owns the rule). An entry that names such a context stays queued, as before
-  this change.
+  The hold therefore skips an `external:` entry only when the intake will split
+  it. That decision uses the intake's own rule: `classifyCriterion`
+  (`mixed_verification_intake.ts`, unchanged by this diff), applied to the
+  entry's criterion text, which `subjectOf` (`closure_criterion_match.ts`)
+  reads, not to its evidence or reason fields. Only an entry whose criterion
+  text classifies as `post_release_evidence` stays queued for the intake. Every
+  other `external:` entry is held, including one whose reason or evidence merely
+  mentions production or a live account. The intake would never split such an
+  entry, so leaving it queued would continue the re-claim loop. `subjectOf`'s
+  parameter type is widened to `Pick<ClosureEntry, "text">` so the closers'
+  plain entry strings can be passed; its behaviour is unchanged.
 - **Release is a trusted edit.** The issue's suggested signals were a trusted
   comment, an edit or a re-label. Only an edit was implemented, because it needs
   no new GitHub read inside the discovery gate.
@@ -93,8 +99,8 @@ Backend-only change; no UI files are touched.
 flowchart TD
     M["Merged Part-of PR leaves criteria unmet"] --> D{"Any unmet criterion doable?"}
     D -->|Yes| Q["Nothing recorded; issue stays queued"]
-    D -->|No| E{"An external: step naming no<br/>post-release context?"}
-    E -->|No| B["Depends on lines only (#5892);<br/>post-release check left for the #5971 intake"]
+    D -->|No| E{"An external: step whose criterion text<br/>classifyCriterion keeps executable?"}
+    E -->|No| B["Depends on lines only (#5892);<br/>post-release criterion left for the #5971 intake"]
     E -->|Yes| C{"Fleet marker comment for this PR<br/>exists and the line is gone?"}
     C -->|Yes| R["Released by a person: not added back"]
     C -->|No| H["Write Awaiting external action from #PR<br/>(+ Depends on), post one comment"]
@@ -122,15 +128,27 @@ Issue numbers this diff cites as provenance:
     - external plus `blocked: #77`: `Depends on #77` and the hold are both
       recorded;
     - external plus doable: no edit, no comment, not deferred, and the issue
-      "stays queued".
+      "stays queued";
+    - an executable criterion whose `external:` reason and `evidence:` name
+      production and the live account: still held, with one comment naming the
+      step;
+    - an `external:` entry whose criterion is the #5971 post-release check
+      (`Owner confirms the margin figure on the live IBKR account after
+      deployment`):
+      no edit, no comment, not deferred.
   - Direct calls to `recordBlockedCriteriaDependencies`:
     - a deleted line with a fleet marker is not added back;
     - a marker from a non-fleet login does not release the hold;
     - a second run is idempotent;
     - a refused edit sets `error` and posts no comment;
     - a post-release `external:` entry (the #5971 live IBKR account wording)
-      makes no gh call.
+      makes no gh call, with or without its `**missing** —` status prefix;
+    - an executable criterion whose `external:` reason names the live IBKR
+      account after the release is held. Before this fix the test asserted the
+      opposite, which was the defect the pre-PR verifier found.
   - Unit tests:
+    - the fixtures' criteria classify as intended: `the thing` is `executable`
+      and the IBKR check is `post_release_evidence`;
     - record-block stripping accepts the exact line and refuses one with
       trailing text;
     - a line outside the block does not hold;
@@ -143,24 +161,41 @@ Issue numbers this diff cites as provenance:
   - Passed the new required `prNumber` to each direct call.
   - Added an assertion that the blocked-plus-external case also carries the hold
     line.
-  - No assertion was removed or weakened. The #5971 post-release fixture is
-    unchanged and still passes, now as the carve-out's regression guard.
+  - Fixture change in the base-branch test
+    `closeIssuesForMergedPrs - a
+    post-release check marked external is neither recorded nor closed (Issue
+    #5971)`.
+    Its criterion was the placeholder `the thing`, and the post-release wording
+    sat only in the `external:` reason. The intake would never split that entry,
+    so under the corrected rule it is held. The helpers `prBodyWith`,
+    `mergedPrGh` and `sweepMergedPr` gained an optional `criterion` argument,
+    and this test now passes the #5971 intake's own post-release criterion, so
+    the fixture matches the test's title. Every assertion is unchanged, and no
+    assertion was removed or weakened. `mixed_verification_intake_5971_test.ts`
+    is not edited and passes.
 - **New ledger slice:** `docs/audits/lib-sweep-coverage/top-up-6094.json` claims
   `external_action_hold.ts` for `worker/deno/tests/lib_sweep_coverage_test.ts`.
+- **Red check of the carve-out fix.** I put the old context-regex filter back
+  temporarily. Three of the new tests failed: the production-reason hold through
+  both closers, and the direct live-account hold. All three pass with
+  `classifyCriterion` on the criterion text.
 - **Regression run on the final head.** I ran `deno test -A` (from
-  `worker/deno`) over these files: the new and edited tests above, plus
+  `worker/deno`) over 32 files: the new and edited tests above, plus
   `lib_sweep_coverage`, `missing_criterion_close_guard_3177`,
   `mixed_verification_intake_5971`, `part_of_only_close_5135`,
   `issue_lifecycle`, `issue_lifecycle_cache`, `worker_record_block`,
   `time_deferral`, `diagnose_issue`, `handle_no_changes_time_deferral`,
-  `pickup_content_integrity`, and the idle-decision-census, content-approval,
-  pr-issue-linking and idle-detect-diagnostics tests. Result: 746 passed, 0
-  failed.
-- **Full `./quality.sh` on the final head:** every stage passed except one Deno
-  test. Passing stages: Deno type check, fmt, lint, the chokepoint and hygiene
-  checks, completeness checks, mermaid, markdownlint, semgrep, gitleaks and the
-  release-tag ruleset. In the Deno test stage, 40,271 tests passed, 1 failed and
-  8 were ignored.
+  `pickup_content_integrity`, `closure_criterion_match`,
+  `closure_met_check_3766`, `degraded_delivery`, and the idle-decision-census,
+  content-approval, pr-issue-linking and idle-detect-diagnostics tests. Result:
+  815 passed, 0 failed. `deno check` and `deno lint` on the changed files and
+  `deno fmt --check` over the tree are clean.
+- **Full `./quality.sh` on the previous head**, before the carve-out fix. It was
+  not re-run in this pass; the worker re-runs the gate. Every stage passed
+  except one Deno test. Passing stages: Deno type check, fmt, lint, the
+  chokepoint and hygiene checks, completeness checks, mermaid, markdownlint,
+  semgrep, gitleaks and the release-tag ruleset. In the Deno test stage, 40,271
+  tests passed, 1 failed and 8 were ignored.
   - The failure is `credential_isolation_5849_test.ts`, a live, optional test:
     `PermissionDenied: Permission denied (os error 13): lstat '/home/vibe/.vibe-coder/credentials/gh'`.
     The coding agent runs in a namespace where that directory is masked with a

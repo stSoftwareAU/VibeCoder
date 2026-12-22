@@ -50,7 +50,7 @@ const LEADING_STATUS_RE =
  * whitespace before the label, so a dash that stood before it stays in the
  * subject; the matcher ignores it as punctuation. Also used by
  * closure_met_check.ts. */
-export function subjectOf(entry: ClosureEntry): string {
+export function subjectOf(entry: Pick<ClosureEntry, "text">): string {
   const afterStatus = entry.text.replace(LEADING_STATUS_RE, "");
   const boundary = afterStatus.search(ENTRY_FIELD_LABEL_RE);
   const subject = boundary === -1
