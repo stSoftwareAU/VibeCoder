@@ -14,7 +14,14 @@
 
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
 import { exactGateOutputLines } from "../lib/baseline_gate.ts";
-import { decideSharedQualityFailure } from "../lib/resolution_gate_default_tip.ts";
+import {
+  decideSharedQualityFailure,
+  removeTipWorktree,
+} from "../lib/resolution_gate_default_tip.ts";
+import {
+  canRunAsUntrustedUser,
+  UNTRUSTED_USER,
+} from "../lib/untrusted_command_env.ts";
 import {
   RESOLUTION_GATE_BUDGET_MS,
   type ResolutionTask,
@@ -65,10 +72,19 @@ async function git(dir: string, ...args: string[]): Promise<string> {
  * `main` changed side.txt, so the merge's second parent is main's tip. With
  * `merged: false` no merge is made and HEAD is an ordinary commit.
  */
-async function fixture(merged: boolean): Promise<string> {
-  const dir = await makeAgentReachableTempDir("issue-5957-gate-");
+async function fixture(
+  merged: boolean,
+  qualityScript = "#!/bin/bash\nexit 0\n",
+  dir?: string,
+): Promise<string> {
+  if (dir === undefined) {
+    dir = await makeAgentReachableTempDir("issue-5957-gate-");
+  } else {
+    await Deno.mkdir(dir);
+    await Deno.chmod(dir, 0o777);
+  }
   await git(dir, "init", "-q", "-b", "milestone");
-  await Deno.writeTextFile(`${dir}/quality.sh`, "#!/bin/bash\nexit 0\n");
+  await Deno.writeTextFile(`${dir}/quality.sh`, qualityScript);
   await Deno.writeTextFile(`${dir}/package.json`, "{}\n");
   await git(dir, "add", "-A");
   await git(dir, "commit", "-q", "-m", "base");
@@ -980,5 +996,168 @@ Deno.test("decideSharedQualityFailure - a secret that differs is refused without
   } finally {
     await Deno.remove(mergedDir, { recursive: true });
     await Deno.remove(tipDir, { recursive: true });
+  }
+});
+
+/**
+ * A quality.sh shaped like a Node repository's: its install writes a directory
+ * into the checkout, one step passes, and the Cypress step fails on this host,
+ * the same on the resolved tree and on the default branch tip.
+ */
+const INSTALLING_QUALITY_SCRIPT = [
+  "#!/bin/bash",
+  "mkdir -p node_modules/pkg/lib",
+  "echo 'module.exports = 1;' > node_modules/pkg/lib/index.js",
+  "echo '✅ ESLint passed'",
+  "echo 'Error: No version of Cypress is installed'",
+  "echo '❌ Cypress install failed'",
+  "exit 1",
+  "",
+].join("\n");
+
+Deno.test("verifyResolvedTree - the tip worktree is removed after quality.sh wrote a directory as the agent account (Issue #5957)", async () => {
+  // Skipped where this host cannot drop to the agent account.
+  if (!await canRunAsUntrustedUser()) return;
+  // A work root marked setgid and sticky, as container/entrypoint.sh marks
+  // VIBE_WORK_ROOT, with the clone and so the tip worktree inside it.
+  const root = await makeAgentReachableTempDir("issue-5957-root-");
+  await Deno.chmod(root, 0o3777);
+  const repoDir = await fixture(
+    true,
+    INSTALLING_QUALITY_SCRIPT,
+    `${root}/clone`,
+  );
+  try {
+    const outcome = await verifyResolvedTree(
+      repoDir,
+      (task) => spawnTask(task),
+    );
+    assertEquals(outcome.status, "passed", outcome.detail);
+    assertStringIncludes(
+      outcome.suiteLeftToCi ?? "",
+      "❌ Cypress install failed",
+    );
+    // The install ran as the agent account on both sides.
+    assertEquals(
+      (await Deno.stat(`${repoDir}/node_modules/pkg`)).uid,
+      Number(await idOf(UNTRUSTED_USER)),
+    );
+    assertEquals(outcome.detail.includes("could not remove"), false);
+    const left: string[] = [];
+    for await (const entry of Deno.readDir(root)) left.push(entry.name);
+    assertEquals(left, ["clone"]);
+    const list = await git(repoDir, "worktree", "list", "--porcelain");
+    assertEquals(
+      list.split("\n").filter((line) => line.startsWith("worktree ")).length,
+      1,
+    );
+  } finally {
+    // What the agent account wrote (the clone's node_modules, and any tip
+    // worktree left behind) is removed as that account first.
+    await new Deno.Command("sudo", {
+      args: ["-n", "-u", UNTRUSTED_USER, "--", "rm", "-rf", "--", root],
+      stdout: "null",
+      stderr: "null",
+    }).output();
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+/** The numeric uid of an account. */
+async function idOf(account: string): Promise<string> {
+  const out = await new Deno.Command("id", {
+    args: ["-u", account],
+    stdout: "piped",
+    stderr: "null",
+  }).output();
+  return new TextDecoder().decode(out.stdout).trim();
+}
+
+Deno.test("verifyResolvedTree - a refusal with a tip cleanup failure has the same detail every run (Issue #5957, Issue #2388)", async () => {
+  const repoDir = await fixture(true);
+  const seenTipDirs: string[] = [];
+  // The tip run leaves a directory nobody but its owner may empty, so the
+  // worktree cannot be removed, and the tip passes, so the gate refuses.
+  const runner = fakeRunner(
+    repoDir,
+    {
+      code: 1,
+      output: lines("✅ ESLint passed", "Error: x", "❌ Tests failed"),
+    },
+    (dir) => {
+      Deno.mkdirSync(`${dir}/locked`);
+      Deno.writeTextFileSync(`${dir}/locked/file`, "x");
+      Deno.chmodSync(`${dir}/locked`, 0o555);
+      return { code: 0, output: "✅ ESLint passed" };
+    },
+    seenTipDirs,
+  );
+  try {
+    const first = await verifyResolvedTree(repoDir, runner);
+    const second = await verifyResolvedTree(repoDir, runner);
+    assertEquals(first.status, "failed");
+    assertStringIncludes(
+      first.detail,
+      "the default branch tip passes quality.sh",
+    );
+    // The cleanup failure is reported, with the directory named by a fixed
+    // token rather than its random name.
+    assertStringIncludes(first.detail, ".vibe-default-tip-*");
+    assertEquals(seenTipDirs.length, 2);
+    for (const dir of seenTipDirs) {
+      assertEquals(first.detail.includes(dir), false);
+      assertEquals(second.detail.includes(dir), false);
+    }
+    // The repeated-refusal record compares this detail exactly.
+    assertEquals(second.detail, first.detail);
+  } finally {
+    for (const dir of seenTipDirs) {
+      if (!await exists(dir)) continue;
+      await Deno.chmod(`${dir}/locked`, 0o755);
+      await Deno.remove(dir, { recursive: true });
+    }
+    await git(repoDir, "worktree", "prune");
+    await Deno.remove(repoDir, { recursive: true });
+  }
+});
+
+Deno.test("removeTipWorktree - what the worker is refused is removed as the agent account, then the rest as the worker (Issue #5957)", async () => {
+  const repoDir = await fixture(false);
+  const tmp = `${repoDir}-tip`;
+  await Deno.mkdir(`${tmp}/node_modules`, { recursive: true });
+  // Stands in for the host: the worker may remove the directory only once
+  // the agent account has removed what it wrote.
+  let agentWrote = true;
+  const removal = (accountWorks: boolean) => ({
+    remove: async (path: string) => {
+      if (agentWrote) {
+        throw new Deno.errors.PermissionDenied(`remove '${path}/node_modules'`);
+      }
+      await Deno.remove(path, { recursive: true });
+    },
+    removeAsAccount: (account: string, _path: string) => {
+      if (!accountWorks || account !== UNTRUSTED_USER) {
+        return Promise.reject(new Error("sudo: a password is required"));
+      }
+      agentWrote = false;
+      return Promise.resolve();
+    },
+  });
+  try {
+    const failed = await removeTipWorktree(repoDir, tmp, false, removal(false));
+    assertStringIncludes(failed ?? "", `could not remove ${tmp}`);
+    assertStringIncludes(
+      failed ?? "",
+      `removing it as ${UNTRUSTED_USER} also failed: sudo: a password is required`,
+    );
+    assertEquals(await exists(tmp), true);
+    assertEquals(
+      await removeTipWorktree(repoDir, tmp, false, removal(true)),
+      undefined,
+    );
+    assertEquals(await exists(tmp), false);
+  } finally {
+    if (await exists(tmp)) await Deno.remove(tmp, { recursive: true });
+    await Deno.remove(repoDir, { recursive: true });
   }
 });

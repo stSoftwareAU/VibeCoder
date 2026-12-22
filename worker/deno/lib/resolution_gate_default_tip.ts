@@ -30,7 +30,11 @@
  * The resolution is already committed as a merge commit when the gate runs,
  * so `HEAD^2` is the default branch side. The tip is checked out in a detached
  * worktree beside the clone, with hooks disabled, so no hook the checked-out
- * code could have planted runs as the worker.
+ * code could have planted runs as the worker. What `quality.sh` writes there
+ * as the untrusted account the worker cannot always remove, so the worktree is
+ * removed as that account first where the worker is refused. Its random name
+ * is masked to a fixed token in every reason and cleanup failure, because a
+ * refusal's detail is the identity the repeated-refusal record compares.
  *
  * The worktree is beside the clone rather than inside it, so the tip's tools
  * cannot resolve modules or configuration from the resolved tree above them.
@@ -42,8 +46,10 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { runGitCommand } from "./git_timeout.ts";
+import { targetDirRemovalAsAccount } from "./heavy_build_gate.ts";
+import { UNTRUSTED_USER } from "./untrusted_command_env.ts";
 import {
   exactGateOutputLines,
   normaliseGateOutputLines,
@@ -73,6 +79,9 @@ export type DefaultTipRun =
 
 /** Marks a failing-step line in a gate's output. */
 const FAILING_STEP_MARK = "❌";
+
+/** The tip worktree's directory name, before its random suffix. */
+const TIP_DIR_PREFIX = ".vibe-default-tip-";
 
 /**
  * Run a task on the default branch tip, in a detached worktree that is removed
@@ -114,7 +123,7 @@ export async function runQualityScriptAtDefaultTip(
   try {
     tmp = await Deno.makeTempDir({
       dir: dirname(repoDir),
-      prefix: ".vibe-default-tip-",
+      prefix: TIP_DIR_PREFIX,
     });
     // The untrusted gate account reaches the worktree as it reaches the clone.
     // A host without a mode reads as 0, which leaves the worktree unreachable
@@ -172,47 +181,119 @@ export async function runQualityScriptAtDefaultTip(
   } finally {
     cleanupError = await removeTipWorktree(repoDir, tmp, registered);
   }
-  return cleanupError === undefined ? outcome : { ...outcome, cleanupError };
+  if (tmp === undefined) return outcome;
+  // The worktree's random name changes every run. A refusal's detail is the
+  // identity the repeated-refusal record compares exactly (Issue #2388), so
+  // the name is replaced by a fixed token in everything that can reach it:
+  // git's stderr in the reason, and the cleanup failures.
+  const masked = maskTipDir(tmp);
+  const shownOutcome: DefaultTipRun = outcome.ok
+    ? outcome
+    : { ...outcome, reason: masked(outcome.reason) };
+  return cleanupError === undefined
+    ? shownOutcome
+    : { ...shownOutcome, cleanupError: masked(cleanupError) };
+}
+
+/** What the tip worktree's random directory name is shown as (Issue #5957). */
+export const TIP_DIR_TOKEN = `${TIP_DIR_PREFIX}*`;
+
+/**
+ * Replace the tip worktree's random directory name with {@link TIP_DIR_TOKEN}
+ * wherever it appears, whatever form of the path holds it.
+ */
+function maskTipDir(tmp: string): (text: string) => string {
+  const name = basename(tmp);
+  return (text) => text.split(name).join(TIP_DIR_TOKEN);
+}
+
+/** How the tip worktree's directory is removed (Issue #5957). */
+export interface TipDirRemoval {
+  /** Removes the directory as the worker. */
+  remove: (path: string) => Promise<void>;
+  /** Removes what the untrusted account wrote, as that account. */
+  removeAsAccount: (account: string, path: string) => Promise<void>;
 }
 
 /**
+ * The real removal. The as-account half is the Issue #5105 remover, rooted at
+ * the directory the worktree was made in, so it refuses anything but a plain
+ * entry directly inside it.
+ */
+const productionTipDirRemoval = (root: string): TipDirRemoval => ({
+  remove: (path) => Deno.remove(path, { recursive: true }),
+  removeAsAccount: (account, path) =>
+    targetDirRemovalAsAccount({ root })(account, path),
+});
+
+/**
  * Remove the tip worktree and its directory, then prune git's record of it.
+ *
+ * `quality.sh` runs as the untrusted account where the host has one, and what
+ * it writes (a Node install's `node_modules`, say) is that account's, in
+ * directories the worker cannot empty. So when the worker is refused, what
+ * that account wrote is removed as that account, and the worker then removes
+ * the rest (Issue #5957). `git worktree remove` failing is not reported once
+ * the directory is gone, because the prune then drops git's record of it.
  * Only `NotFound` is tolerated when removing the directory; any other failure
  * is returned, so the caller reports it rather than leaving it silent.
  *
  * @returns The cleanup failures joined into one line, or `undefined` when
  *   everything was removed
  */
-async function removeTipWorktree(
+export async function removeTipWorktree(
   repoDir: string,
   tmp: string | undefined,
   registered: boolean,
+  removal: TipDirRemoval = productionTipDirRemoval(dirname(repoDir)),
 ): Promise<string | undefined> {
   if (tmp === undefined) return undefined;
   const problems: string[] = [];
+  let gitRemoveProblem: string | undefined;
   if (registered) {
     const removed = await runGitCommand(
       ["worktree", "remove", "--force", tmp],
       { cwd: repoDir },
     );
     if (!removed.ok) {
-      problems.push(`git worktree remove failed: ${removed.error.message}`);
+      gitRemoveProblem = `git worktree remove failed: ${removed.error.message}`;
     } else if (removed.value.code !== 0) {
-      problems.push(
-        `git worktree remove failed (exit ${removed.value.code}): ${removed.value.stderr.trim()}`,
-      );
+      gitRemoveProblem =
+        `git worktree remove failed (exit ${removed.value.code}): ${removed.value.stderr.trim()}`;
     }
   }
-  try {
-    await Deno.remove(tmp, { recursive: true });
-  } catch (err) {
-    if (!(err instanceof Deno.errors.NotFound)) {
-      problems.push(
-        `could not remove ${tmp}: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
-      );
+  const message = (err: unknown) =>
+    err instanceof Error ? err.message : String(err);
+  // Removes the directory as the worker: undefined once it is gone.
+  const removeAsWorker = async (): Promise<unknown> => {
+    try {
+      await removal.remove(tmp);
+      return undefined;
+    } catch (err) {
+      return err instanceof Deno.errors.NotFound ? undefined : err;
     }
+  };
+  let failure = await removeAsWorker();
+  let accountProblem: string | undefined;
+  if (failure instanceof Deno.errors.PermissionDenied) {
+    try {
+      await removal.removeAsAccount(UNTRUSTED_USER, tmp);
+    } catch (err) {
+      // The account cannot remove what the worker wrote where it may not
+      // write, so a partial removal is expected; only a directory still
+      // there after the worker's second pass is a failure.
+      accountProblem = message(err);
+    }
+    failure = await removeAsWorker();
+  }
+  if (failure !== undefined) {
+    if (gitRemoveProblem !== undefined) problems.push(gitRemoveProblem);
+    problems.push(
+      `could not remove ${tmp}: ${message(failure)}` +
+        (accountProblem === undefined
+          ? ""
+          : `; removing it as ${UNTRUSTED_USER} also failed: ${accountProblem}`),
+    );
   }
   const pruned = await runGitCommand(["worktree", "prune"], { cwd: repoDir });
   if (!pruned.ok) {

@@ -5279,7 +5279,14 @@ resolution commit message and the conflict comment do not say it. A
 tip (Issue #5957). The gate checks out the merge's second parent (the default
 side, `HEAD^2`) in a temporary detached worktree beside the clone, with hooks
 disabled, runs `quality.sh` there within the budget that is left, and removes
-the worktree afterwards. The gate credential source names a repository by the
+the worktree afterwards. What `quality.sh` wrote there as the untrusted `agent`
+account (a Node install's `node_modules`, say) the worker cannot empty, so when
+the worker is refused, the gate removes it as `agent` (the Issue #5105
+remover, which refuses anything but a plain entry directly beside the clone)
+and then removes the rest itself. The worktree's random directory name is
+shown as `.vibe-default-tip-*` in any refusal reason or cleanup failure, so the
+same refusal has the same detail every cycle and the repeated-refusal record
+(Issue #2388) can latch. The gate credential source names a repository by the
 clone's directory, which the worktree beside it is not, so the tip run is
 handed the clone as its `credentialDir` and gets the same declared
 `quality_credentials` as the merged run. The failing-step comparisons are
