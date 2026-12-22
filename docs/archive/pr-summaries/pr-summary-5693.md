@@ -62,10 +62,12 @@ repository owner. Part of #5693.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@f91221e0b187 — since
+- Intent revalidation: clear — reviewed main@c1d35b968624 — since
   2026-12-01T00:55:54Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: actionable (PR #5934 delivered the
-  first part; this PR builds on it).
+  first part; this PR builds on it). The branch merges main@c1d35b968624
+  cleanly; since the last merge main changed none of the merge modules this PR
+  edits (only `docs/CONFIGURATION.md` elsewhere in the file).
 - `gh pr view 621 --repo stSoftwareAU/GRQ-AutoTraderBackTesting --json reviews`
   was read in this run. It showed `nleck` `APPROVED` at 02:29:20Z on
   `9ebd82e3d6…` and `stsoftware-pr-reviewer` `CHANGES_REQUESTED` at 03:24:09Z on
@@ -244,19 +246,22 @@ Issue numbers cited:
   `milestone_completion_test.ts`, `milestone_summary_pr_auto_merge_test.ts`,
   `security_sweep_1218_test.ts`, `draft_promotion_resume_5996_test.ts` and
   `claude_credential_pool_test.ts` (all under `worker/deno/tests/`).
-- On the final head: `deno task check` (whole repo), `deno task lint`,
-  `deno fmt --check` and `deno task check:manifests` passed.
-  `deno task
-  test:unit` over the 144 test files that import the changed
-  modules: 2446 passed, 0 failed.
-- `./quality.sh` attempt 1 failed on a type error (`MergeAttemptOutcome` lacked
-  `changes_requested`), which also failed the completeness stage, and on the
-  host-state credential-pool test. Both are fixed. Attempt 2 passed every stage
-  up to the deno test suite, then hit its 28-minute `timeout` inside that suite,
-  so the full gate has no result on the final head.
-  <!-- vibe-quality-gate-skipped reason="budget: the second full gate run timed out inside the deno test stage after every earlier stage passed; the whole-repo type check, lint, fmt, manifests and the 144 affected test files passed on the final head" -->
+- On the head after merging main@c1d35b968624: `deno task test:unit` over the
+  78 test files that reference the changed merge modules: 1757 passed,
+  0 failed.
+- `./quality.sh` on that head: Result FAILED, on the deno tests stage only.
+  Every other stage passed (type check, lint, fmt, completeness, chokepoints,
+  markdownlint, mermaid, semgrep, gitleaks, release-tag ruleset). The parallel
+  pass ran 40260 passed, 1 failed, 8 ignored. The one failure is
+  `worker/deno/tests/credential_isolation_5849_test.ts` "Issue #5849 (live,
+  optional)…" with `PermissionDenied … lstat
+  '/home/vibe/.vibe-coder/credentials/gh'`. That live probe runs only inside an
+  agent container, this diff does not touch it, and it is tracked in open
+  #6082. Because of it the gate skipped its serial pass, so the 47
+  `PARALLEL_UNSAFE_TEST_FILES` were run directly with `deno task test:unit`:
+  1020 passed, 0 failed, 2 ignored.
 
 Not done: the residual GitHub limitations need the repository owner. No live
-GitHub merge was performed. The full deno test suite did not finish on the final
-head. On native `--auto` bases a change request blocks the merge only where the
+GitHub merge was performed. The full gate is red on the #6082 live probe alone
+(above). Required CI on the pull request has not run yet. On native `--auto` bases a change request blocks the merge only where the
 base requires an approving review; that is documented, not changed.
