@@ -184,6 +184,16 @@ export interface WorkerConfig {
    */
   sshKeyPath: string;
   /**
+   * The GitHub App this worker must authenticate as (Issue #5861). Present only
+   * with `github_app_required: true`; a field the operator left out is blank, so
+   * every GitHub call is refused rather than made with another login.
+   */
+  requiredGithubApp?: {
+    appId: string;
+    installationId: string;
+    privateKeyPath: string;
+  };
+  /**
    * GitHub bot accounts whose PR review comments are auto-trusted (Issue #1856).
    *
    * Listed bots have their **PR review comments** (line-level, on
@@ -1595,6 +1605,10 @@ export interface ConfigFile {
   github_app_installation_id?: string;
   /** Path to GitHub App private key file (Issue #957) */
   github_app_private_key_path?: string;
+  /** Authenticate only as the GitHub App, with no fallback (Issue #5861) */
+  github_app_required?: boolean;
+  /** Exact workflow path to its App credential path (Issue #5861) */
+  app_token_workflows?: Record<string, unknown>;
   /** Whether to attempt cheaper model fallback on rate limit (Issue #1113) */
   enable_model_fallback?: boolean;
   /** Minimum free disk space in MB before large git operations (Issue #1174) */

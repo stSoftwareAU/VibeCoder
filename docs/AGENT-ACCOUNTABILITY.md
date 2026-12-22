@@ -668,7 +668,7 @@ collateral damage.
 - The worker authenticates to GitHub via a single Personal Access Token
   (PAT) bound to a dedicated service account. The login is determined
   dynamically by `gh api user` against the configured `gh_config_dir`
-  (see `docs/SWITCHING-IDENTITY.md`).
+  (see [Switching the Worker GitHub Identity](CONFIGURATION.md#-switching-the-worker-github-identity)).
 - The coding agent's own GitHub credential is separate from that PAT on a
   run with a single target repository (a claimed issue, or an idle-task
   scan whose write allowlist holds exactly one repository) on a host with
@@ -685,14 +685,15 @@ collateral damage.
     (R11); the worker's own `gh` calls and a run with
     no single target repository, which use GitHub App installation tokens
     but fall back to the ambient credential when minting fails
-    (`SECURITY.md`, "GitHub App Auth Fallback"); and a host with no
+    (`SECURITY.md`, "GitHub App Auth Fallback") unless the operator sets
+    `github_app_required`; and a host with no
     configured GitHub App, which uses the ambient credential throughout.
   - CI credentials are separate from agent credentials. Actions secrets
     such as the organisation-level `ACTIONS_PUSH` PAT are used by
     workflows and never handed to the agent by this path. Not yet
-    migrated: #5861 (open) will replace them with GitHub App tokens, and
-    #5860 (open) will keep the App's key in a default-branch-only GitHub
-    Environment. Issue #5879 does not wait on either.
+    migrated: #5861 (open) lets an operator move a workflow to a GitHub App
+    token (see [GitHub App Identity](GITHUB-APP-IDENTITY.md)), and the PAT
+    stays until #5987 retires it.
 - Within a single deployment, *all* workers share the one GitHub login.
   The hostname is appended to a worker unique id used for atomic-claim
   tie-breaking

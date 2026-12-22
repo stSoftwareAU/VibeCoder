@@ -11,6 +11,10 @@ import {
   RUN_MODE_CONFIG_KEY,
   RUN_MODES,
 } from "./run_mode.ts";
+import {
+  APP_TOKEN_WORKFLOWS_KEY,
+  parseAppTokenWorkflows,
+} from "./app_token_workflows.ts";
 import { isAbsolutePath, pathStyleFor } from "./host_path_style.ts";
 import { LOG_DIR_CONFIG_KEY } from "./log_dir.ts";
 import { isValidRepoSlug, renderInertRepoSlug } from "./repo_slug.ts";
@@ -201,6 +205,8 @@ export interface ConfigFileJson {
   github_app_id?: string;
   github_app_installation_id?: string;
   github_app_private_key_path?: string;
+  github_app_required?: boolean;
+  app_token_workflows?: Record<string, unknown>;
   min_disk_space_mb?: number;
   host_disk_low_floor_gb?: number;
   host_disk_low_floor_percent?: number;
@@ -817,11 +823,23 @@ export function validateConfigFileJson(
     "issue_reviewer_agents",
     // Drain the held Claude token to zero (Issue #2474).
     "claude_week_pace_drain",
+    // Authenticate only as the GitHub App (Issue #5861).
+    "github_app_required",
   ] as const;
 
   for (const field of booleanFields) {
     const result = validateOptionalBoolean(data[field], field);
     if (!result.ok) return result as ValidationResult<never>;
+  }
+
+  // Workflows selected for App tokens (Issue #5861).
+  try {
+    parseAppTokenWorkflows(data[APP_TOKEN_WORKFLOWS_KEY]);
+  } catch (error) {
+    return fail(
+      APP_TOKEN_WORKFLOWS_KEY,
+      error instanceof Error ? error.message : String(error),
+    );
   }
 
   // pinned_tool_versions is an object of tool → exact version string
