@@ -377,11 +377,10 @@ export function buildConflictEscalationComment(
         `to revisit.` +
         (e.conflict.cargoSkipped ? ` ${CARGO_NOT_COMPLETE_PROSE}` : "")
       : e.conflict.suiteLeftToCi
-      ? `The repository's type check passed, but ${e.conflict.suiteLeftToCi}: ` +
-        `the host could not reach the module host, so that task did NOT run ` +
-        `and this report does not claim it passed (Issue #4422). The ` +
-        `milestone PR's CI runs it, and a red run there is a resolution to ` +
-        `revisit.` +
+      ? `The checks that ran passed, but ${e.conflict.suiteLeftToCi}: ` +
+        `that check did NOT complete on this host, so this report does not ` +
+        `claim it passed (Issues #4422, #5957). The milestone PR's CI runs ` +
+        `it, and a red run there is a resolution to revisit.` +
         (e.conflict.cargoSkipped ? ` ${CARGO_NOT_COMPLETE_PROSE}` : "")
       : e.conflict.cargoSkipped
       ? `The checks that ran passed before the merge landed. Cargo did not complete, ` +

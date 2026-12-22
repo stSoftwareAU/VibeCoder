@@ -110,16 +110,19 @@ Deno.test("buildConflictEscalationComment - a Deno task left to CI says it did n
 
   const passed = buildConflictEscalationComment({ ...base, conflict });
   assertStringIncludes(passed, "passed the repository's own check");
-  assertEquals(passed.includes("did NOT run"), false);
+  assertEquals(passed.includes("did NOT complete"), false);
 
   const leftToCi = buildConflictEscalationComment({
     ...base,
     conflict: { ...conflict, suiteLeftToCi: left },
   });
-  assertStringIncludes(leftToCi, "The repository's type check passed, but");
+  assertStringIncludes(leftToCi, "The checks that ran passed, but");
   assertStringIncludes(leftToCi, left);
-  assertStringIncludes(leftToCi, "did NOT run");
-  assertStringIncludes(leftToCi, "does not claim it passed (Issue #4422)");
+  assertStringIncludes(leftToCi, "did NOT complete");
+  assertStringIncludes(
+    leftToCi,
+    "does not claim it passed (Issues #4422, #5957)",
+  );
   assertStringIncludes(leftToCi, "milestone PR's CI runs it");
   assertEquals(leftToCi.includes("passed the repository's own check"), false);
   assertEquals(leftToCi.includes("Cargo did not complete either"), false);
@@ -128,12 +131,24 @@ Deno.test("buildConflictEscalationComment - a Deno task left to CI says it did n
     ...base,
     conflict: { ...conflict, suiteLeftToCi: left, cargoSkipped: true },
   });
-  assertStringIncludes(withCargo, "did NOT run");
+  assertStringIncludes(withCargo, "did NOT complete");
   assertStringIncludes(
     withCargo,
     "Cargo did not complete either (Issues #4326, #4786)",
   );
   assertEquals(withCargo.includes("passed the repository's own check"), false);
+
+  const sharedFailure = buildConflictEscalationComment({
+    ...base,
+    conflict: {
+      ...conflict,
+      suiteLeftToCi:
+        "quality.sh failed at 'lint' exactly as the default branch tip does (Issue #5957)",
+    },
+  });
+  assertStringIncludes(sharedFailure, "quality.sh failed at 'lint'");
+  assertStringIncludes(sharedFailure, "did NOT complete on this host");
+  assertEquals(sharedFailure.includes("module host"), false);
 });
 
 Deno.test("buildConflictEscalationComment - a type check left to CI says it did not run and does not claim it passed (Issue #4441)", () => {

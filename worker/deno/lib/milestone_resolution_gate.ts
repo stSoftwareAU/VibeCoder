@@ -86,6 +86,10 @@ import {
   CARGO_BUILD_SKIPPED_FOR_MERGE,
   shouldSkipEphemeralCargoBuild,
 } from "./heavy_build_gate.ts";
+import {
+  decideSharedQualityFailure,
+  runQualityScriptAtDefaultTip,
+} from "./resolution_gate_default_tip.ts";
 
 /**
  * How long the whole verification may run before it is given up on.
@@ -159,6 +163,12 @@ export interface ResolutionTask {
   timeoutMs: number;
   /** Set on a CI warm-up step run before the unit suite (Issue #5785). */
   warmup?: true;
+  /**
+   * The checkout whose repository's declared credentials the task gets, when
+   * `dir` is not inside it: the default branch tip's scratch worktree takes
+   * the resolved clone's (Issue #5957). Omitted, they are `dir`'s own.
+   */
+  credentialDir?: string;
 }
 
 /** How a task is spelled in a log line or an escalation. */
@@ -298,6 +308,9 @@ export const spawnTask = async (
       cwd: task.dir,
       timeoutMs: task.timeoutMs,
       manifests: await manifestsFor(task.kind, task.dir),
+      ...(task.credentialDir === undefined
+        ? {}
+        : { credentialDir: task.credentialDir }),
     },
   );
   if (!result.ok) {
@@ -357,7 +370,14 @@ function stepFailureCause(timedOut: boolean | undefined): MergeGateCause {
  *   step that could not reach its crate registry even on an offline retry
  *   (Issue #4786) is left to CI likewise and named in the passed detail; a Deno
  *   task that times out is still a failure. A tree with no Deno or Cargo
- *   project is verified by its `quality.sh` alone (Issue #5731). `skipped` when
+ *   project is verified by its `quality.sh` alone (Issue #5731). A `quality.sh`
+ *   that fails on the tree is accepted only when the default branch tip fails
+ *   it with the same exit code, every `❌` line and failure diagnostic of the
+ *   tree is the tip's, and the tree passed at least one `✅` step and every
+ *   `✅` step the tip passes (Issue #5957). Those `✅` steps verified the tree;
+ *   the failing step and the rest are left to CI, named in `suiteLeftToCi` and
+ *   the detail, which never says quality.sh passed. A failure the tip does not
+ *   share is refused. `skipped` when
  *   the tree defines nothing to run, which the caller must treat as a refusal. That
  *   refusal is fail closed: an all-left-to-CI tree where no unit suite or
  *   quality script ran is still `skipped`, and the early `skipped` return (the
@@ -432,6 +452,10 @@ export async function verifyResolvedTree(
   const leftToCi: string[] = [];
   let unitSuiteRan = false;
   let unitSuiteLeftToCi = false;
+  // Set when quality.sh failed on the tree at a step the default branch tip
+  // fails identically (Issue #5957). It is left to CI and named in the passed
+  // detail, which never claims quality.sh passed.
+  let sharedFailureNote: string | undefined;
   // Re-read the budget. A mixed tree's type check returns `passed` after it
   // skips cargo, and parsing that detail would miss a budget that flipped
   // between the two gates (Issue #4326). The type check's own `cargoSkipped`
@@ -689,14 +713,78 @@ export async function verifyResolvedTree(
       leftToCi.push(`${where}: ${result.accountUnavailable}`);
       unitSuiteLeftToCi = true;
     } else if (result.code !== 0) {
-      return {
+      // A refusal keeps the shape it has always had; only its reason is new.
+      const refuse = (
+        reason: string,
+        cleanupError?: string,
+      ): MergeGateOutcome => ({
         status: "failed",
-        detail: `${where} failed (exit ${result.code})`,
+        detail: `${where} failed (exit ${result.code}) — ${reason}` +
+          (cleanupError ? `; ${cleanupError}` : ""),
         output: keepOutputTail(result.output),
-        cause: stepFailureCause(result.timedOut),
-      };
-    }
-    if (!result.accountUnavailable) {
+        cause: "tree-check-failed",
+      });
+      if (result.timedOut) {
+        return {
+          status: "failed",
+          detail: `${where} failed (exit ${result.code})`,
+          output: keepOutputTail(result.output),
+          cause: stepFailureCause(result.timedOut),
+        };
+      }
+      // Issue #5957: a failure the default branch tip already has is not the
+      // resolution's, so it is compared with the tip's own run.
+      const left = deadline - now();
+      if (left <= 0) {
+        return refuse(
+          "no budget left to run quality.sh on the default branch tip",
+        );
+      }
+      const tip = await runQualityScriptAtDefaultTip(
+        repoDir,
+        step,
+        left,
+        runner,
+      );
+      if (!tip.ok) return refuse(tip.reason, tip.cleanupError);
+      if (tip.result.unrunnable) {
+        return refuse(
+          "quality.sh could not be run on the default branch tip",
+          tip.cleanupError,
+        );
+      }
+      if (tip.result.accountUnavailable) {
+        return refuse(
+          `quality.sh could not run on the default branch tip: ${tip.result.accountUnavailable}`,
+          tip.cleanupError,
+        );
+      }
+      if (tip.result.timedOut) {
+        return refuse(
+          "quality.sh timed out on the default branch tip",
+          tip.cleanupError,
+        );
+      }
+      const decision = decideSharedQualityFailure(
+        { code: result.code, output: result.output, dir: repoDir },
+        { code: tip.result.code, output: tip.result.output, dir: tip.dir },
+      );
+      if (!decision.accepted) {
+        return refuse(decision.reason, tip.cleanupError);
+      }
+      // The ✅ steps verified the tree; the failing step and those after it
+      // did not complete here, so they are left to CI.
+      unitSuiteRan = true;
+      sharedFailureNote = `${where} verified the steps it reported passing ` +
+        `('${
+          decision.passed.join("', '")
+        }'); it failed (exit ${result.code}) ` +
+        `at '${decision.failing.join("', '")}', which the default branch tip ` +
+        `${tip.sha.slice(0, 12)} fails identically, so that step and every ` +
+        `step after it did not complete here — left to the milestone PR's CI ` +
+        `(Issue #5957)` +
+        (tip.cleanupError ? `; ${tip.cleanupError}` : "");
+    } else {
       ran.push(where);
       unitSuiteRan = true;
     }
@@ -746,13 +834,23 @@ export async function verifyResolvedTree(
     ? `; no deno.json(c) or Cargo.toml, so no Issue #974 type check ran — ` +
       `./${QUALITY_SCRIPT} is the whole verification (Issue #5731)`
     : "";
+  const ranDetail = sharedFailureNote === undefined
+    ? `${ran.join("; ")} passed`
+    : ran.length > 0
+    ? `${ran.join("; ")} passed; ${sharedFailureNote}`
+    : sharedFailureNote;
+  const suiteLeftToCi = sharedFailureNote === undefined
+    ? leftToCi
+    : [...leftToCi, sharedFailureNote];
   return {
     status: "passed",
-    detail: `${ran.join("; ")} passed${cargoNote}${cargoLeftNote}${suiteNote}` +
+    detail: `${ranDetail}${cargoNote}${cargoLeftNote}${suiteNote}` +
       noTypeCheckNote,
     output: "",
     ...(cargoLeftToCi ? { cargoSkipped: true } : {}),
-    ...(leftToCi.length > 0 ? { suiteLeftToCi: leftToCi.join("; ") } : {}),
+    ...(suiteLeftToCi.length > 0
+      ? { suiteLeftToCi: suiteLeftToCi.join("; ") }
+      : {}),
     ...(typed.checkLeftToCi ? { checkLeftToCi: typed.checkLeftToCi } : {}),
   };
 }

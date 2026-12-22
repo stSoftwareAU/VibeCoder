@@ -5274,14 +5274,36 @@ and a pass lets the resolution be pushed. The gate's `passed` detail notes that
 no Issue #974 type check ran, but `gateThenPushMilestoneBranch` builds a sync
 note only for `skipped`, `checkLeftToCi`, `suiteLeftToCi` and `cargoSkipped`,
 and the conflict record has no field for this case, so the sync note, the
-resolution commit message and the conflict comment do not say it. A failure
-refuses it with the script's output. A script left to CI because the gate
+resolution commit message and the conflict comment do not say it. A
+`quality.sh` failure that is not a timeout is compared with the default branch
+tip (Issue #5957). The gate checks out the merge's second parent (the default
+side, `HEAD^2`) in a temporary detached worktree beside the clone, with hooks
+disabled, runs `quality.sh` there within the budget that is left, and removes
+the worktree afterwards. The gate credential source names a repository by the
+clone's directory, which the worktree beside it is not, so the tip run is
+handed the clone as its `credentialDir` and gets the same declared
+`quality_credentials` as the merged run. With the tree paths masked, the
+resolution is accepted only when all of these hold: both runs exit with the
+same non-zero code; every `❌` failing-step line of the merged run appears on
+the tip; the merged run prints at least one failure diagnostic (a line with a
+failure word such as `error`, `failed` or `not installed`, other than the `❌`
+and `✅` lines) and every one of them appears on the tip, so a matching step
+label alone, or an extra failing test inside the same step, is refused; and the
+merged run reports at least one `✅` step passed and passes every `✅` step the
+tip passes (digits masked), so it got at least as far as the tip. The `✅` steps
+are what verified the resolution. The failing step and every step after it did
+not complete on either tree, so the outcome carries them in `suiteLeftToCi`,
+left to the milestone PR's CI, and its detail never says `quality.sh` passed.
+Otherwise the resolution is refused with the merged run's output: when the
+default tip passes, the exit codes differ, any of those rules fails, the merge
+commit has no second parent, the worktree cannot be made, no budget is left, or
+the tip's run times out, cannot run or is left to CI. A timed-out `quality.sh`
+is still refused without the comparison. A script left to CI because the gate
 account was unavailable leaves the tree `skipped`; a script that could not be
 run, or was not reached or did not finish within the budget, is `failed`
 (`check-could-not-run` or `check-timed-out`). All of them are refused. A tree
-that has a
-Deno or Cargo project whose type check was skipped is unchanged, and a tree
-with no Deno or Cargo project and no `quality.sh` is still refused as
+that has a Deno or Cargo project whose type check was skipped is unchanged, and
+a tree with no Deno or Cargo project and no `quality.sh` is still refused as
 unverifiable, as the next paragraph says.
 
 **A red tree goes back to the agent rung before it goes to a human**
