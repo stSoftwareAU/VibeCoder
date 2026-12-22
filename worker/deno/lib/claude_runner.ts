@@ -1807,6 +1807,7 @@ async function runClaudeWithTimeoutBody(
     if (provider.prepareRunSettings) {
       const prepared = await provider.prepareRunSettings({
         disallowedTools: invocationRequest.disallowedTools ?? [],
+        childEnv: sanitisedEnv,
         ...(options.env ? { env: options.env } : {}),
         ...(invocationRequest.mcpConfigPath
           ? { mcpConfigPath: invocationRequest.mcpConfigPath }
@@ -2028,7 +2029,10 @@ async function runClaudeWithTimeoutBody(
       ? appendFinishDeadlinePrompt(prompt, finishClamp)
       : prompt;
     invocationRequest.prompt = userPrompt;
-    args = provider.buildInvocation({ ...invocationRequest, promptViaStdin });
+    args = [
+      ...provider.buildInvocation({ ...invocationRequest, promptViaStdin }),
+      ...(runSettings?.args ?? []),
+    ];
     stdinPayload = promptViaStdin
       ? (provider.stdinBody?.(invocationRequest) ?? userPrompt)
       : userPrompt;
