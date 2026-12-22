@@ -21,14 +21,20 @@ stable version is **159.0.8154.112**:
 ## Required change
 
 Resolve the browser pa11y actually launches, select an integrity-verified
-patched executable explicitly and assert its version before the existing
-accessibility scan. Upgrading pa11y-ci alone is not enough without the
-version assertion. The known patched reference is Chrome for Testing 161.0.8219.4, revision 1260, which stSoftwareAU/VibeCoder bakes for the same CVE.
+patched executable explicitly and assert its version against a release verified
+to contain the fix (verified by fix ancestry, not by version number alone)
+before the existing accessibility scan. Upgrading pa11y-ci alone is not enough
+without the version assertion. The known patched reference is Chrome for Testing
+161.0.8219.4, revision 1260, which stSoftwareAU/VibeCoder bakes for the same
+CVE.
 
 ## Acceptance
 
-- A stale Puppeteer cache browser or a version below 159.0.8154.112 is
-  refused, and a patched control is accepted.
+- A stale Puppeteer cache browser is refused.
+- A browser below 159.0.8154.112, or one whose build is not verified to
+  contain the fix (by Chromium fix ancestry or maintainer confirmation), is
+  refused: 160.0.8195.19, for example, is numerically higher but lacks the
+  fix. A verified patched control is accepted.
 - The log records the effective browser version.
 - The existing accessibility scan still runs.
 

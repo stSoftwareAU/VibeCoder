@@ -127,7 +127,7 @@ checks the rendered heading, then requests and verifies the PNG. It also records
 the MCP server's reported driver version and explicitly signals shutdown after
 closing stdin; EOF alone left the Deno server alive until the probe's deadline.
 
-The latest observed [native run 50875458430](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430)
+The earlier [native run 50875458430](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430)
 passed on implementation commit `167695ba639c9ef3fda0a0fc196612511afe9f66`.
 Both generated Deno commands require cached dependencies for a baked browser.
 Each probe starts with a fresh Deno cache copied from the image seed and runs
@@ -236,8 +236,8 @@ limitation of that run, rather than evidence that its PWA suite passed.
 
 ### Measured runner browsers
 
-Read-only readback of real CI logs measured the browsers below. The fixed
-version is `159.0.8154.112`.
+Read-only readback of real CI logs measured the browsers below or, where
+marked, inferred them. The fixed version is `159.0.8154.112`.
 
 | Repository | Run | Observed browser | Status |
 | --- | --- | --- | --- |
@@ -263,15 +263,24 @@ operator step through the worker's `route-issue` command, because this run's
 GitHub writes are confined to VibeCoder. The test
 `worker/deno/tests/browser_security_6046_test.ts::fleet browser remediation drafts route to their owning repositories`
 runs the production classifier over each draft and proves it routes to its
-owning repository. To preview the routing:
+owning repository, with those three repositories and GRQ-AutoTrader configured
+as product repositories; the live outcome also depends on the operator's
+`.config.json` `repos`. Each draft's first line is its title and its body starts
+at line 3. The drafts' acceptance refuses builds not verified to contain the
+fix, not just versions below `159.0.8154.112`, because `160.0.8195.19` is above
+that floor yet lacks the fix (its ancestry `diverged`, above). To preview the
+routing:
 
 ```bash
 cd worker/deno
 for name in GRQ-validation GRQ-FX-validation NEAT-AI-Explore; do
   draft="../../docs/security/routing-6046/${name}.md"
+  body="$(mktemp)"
+  tail -n +3 "${draft}" > "${body}"
   deno run --allow-all mod.ts route-issue --repo stSoftwareAU/VibeCoder \
-    --title "$(sed -n '1s/^# //p' "${draft}")" --body-file "${draft}" \
+    --title "$(sed -n '1s/^# //p' "${draft}")" --body-file "${body}" \
     --dry-run --json
+  rm -f "${body}"
 done
 ```
 
@@ -284,8 +293,9 @@ receipt closes the coordination-evidence gap only.
 ### GRQ-validation remediation target
 
 Owner: `stSoftwareAU/GRQ-validation`, `.github/workflows/a11y.yml`, currently
-`ab0ab28d3af916df31fd5a1b5d07ccd054b93ced`. Measured exposed (inferred
-`159.0.8154.58`, below the fix). Replace the unchecked PATH selection
+`ab0ab28d3af916df31fd5a1b5d07ccd054b93ced`. Inferred exposed: the job
+log does not print the version, but its runner image version ships
+`159.0.8154.58`, below the fix. Replace the unchecked PATH selection
 with an integrity-verified patched browser or verify the selected system
 browser against an ancestry-verified fixed release before exporting
 `PUPPETEER_EXECUTABLE_PATH`. Run the existing pa11y dashboard check against that
@@ -331,7 +341,10 @@ the single PWA remediation and needs no competing fix here.
 - [x] Update exact pins, installer, independent driver graph and seed locks.
 - [x] Add version/revision/checksum and workflow regressions; preserve cache fixes.
 - [x] Observe patched native AMD64 and ARM64 browser/MCP probe results.
-- [x] Record the standard release's publication status and image digests.
+- [x] Record the standard release's publication status and the image
+      identifiers it yields.
+- [ ] Registry image digests — the standard pipeline publishes no OCI image; a
+      registry destination and credentials need owner approval.
 - [ ] Link additional owning-repository browser remediations beyond AutoTrader
       — route-ready drafts committed; filing is an operator step.
 
@@ -358,8 +371,8 @@ deployment-selected container tools, agent providers or extension, is
 container-image-hash --base-dir ../.. --config <empty {} config>`). Hosts
 selecting tools, providers or an extension get a different reference. The
 tested run 50891244495 identifiers are listed under "Compatibility and
-execution". No registry manifest digest exists, because the standard pipeline
-publishes none.
+execution". No published image digest exists, because the standard pipeline
+publishes no image and no registry manifest digest.
 
 Rollout: dynamic-mode hosts follow the default branch and rebuild because the
 definition changed. Frozen hosts stay on their `pinned_ref` until

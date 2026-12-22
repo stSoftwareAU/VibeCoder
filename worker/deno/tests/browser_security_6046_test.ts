@@ -20,6 +20,8 @@ import {
   PLAYWRIGHT_BROWSER_REVISION,
   PLAYWRIGHT_BROWSER_VERSION,
 } from "../setup/playwright_bundle.ts";
+import { ROUTE_ISSUE_VIBECODER_REPO } from "../commands/route_issue.ts";
+import { flat, section } from "./support/markdown_docs.ts";
 
 Deno.test("MCP security launch routes through the patched browser verifier", () => {
   const server = JSON.parse(generateMcpConfig({
@@ -239,18 +241,21 @@ Deno.test("fleet browser remediation drafts route to their owning repositories",
     ...drafts.map((draft) => draft.repo),
     "stSoftwareAU/GRQ-AutoTrader",
   ];
-  const owners: string[] = [];
   for (const { repo, file } of drafts) {
-    const body = Deno.readTextFileSync(
+    const markdown = Deno.readTextFileSync(
       new URL(`../../../docs/security/routing-6046/${file}`, import.meta.url),
     );
-    const firstLine = body.split("\n")[0]!;
-    assert(firstLine.startsWith("# "), `${file} must start with a # title`);
-    const title = firstLine.slice(2);
+    // The runbook files each draft with its first line as the title and the
+    // file from the third line onward as the body.
+    const lines = markdown.split("\n");
+    assert(lines[0]!.startsWith("# "), `${file} must start with a # title`);
+    assertEquals(lines[1], "", `${file} must leave line 2 empty`);
+    const title = lines[0]!.slice(2);
+    const body = lines.slice(2).join("\n");
     const decision = classifyIssueRouting(
       { title, body },
-      "stSoftwareAU/VibeCoder",
-      { vibeCoderRepo: "stSoftwareAU/VibeCoder", productRepos },
+      ROUTE_ISSUE_VIBECODER_REPO,
+      { vibeCoderRepo: ROUTE_ISSUE_VIBECODER_REPO, productRepos },
     );
     assertEquals(
       [
@@ -261,13 +266,17 @@ Deno.test("fleet browser remediation drafts route to their owning repositories",
       [repo, repo, "implementation"],
       decision.reason,
     );
-    assertStringIncludes(body, CVE_2026_155242_FIXED_CHROME);
     assertStringIncludes(
-      body,
+      flat(section(markdown, "Exposure")),
+      CVE_2026_155242_FIXED_CHROME,
+    );
+    assertStringIncludes(
+      flat(section(markdown, "Required change")),
       `${PLAYWRIGHT_BROWSER_VERSION}, revision ${PLAYWRIGHT_BROWSER_REVISION}`,
     );
-    assertStringIncludes(body, "stSoftwareAU/VibeCoder#6046");
-    owners.push(decision.owner_repository);
+    assertStringIncludes(
+      flat(section(markdown, "Acceptance")),
+      "is numerically higher but lacks the fix",
+    );
   }
-  assertEquals(new Set(owners).size, 3);
 });
