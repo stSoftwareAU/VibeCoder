@@ -113,19 +113,18 @@ calls it. Its row says so, and it is deliberately absent from
 | `pyyaml` 6.0.5 (wheel in the system interpreter's `purelib`) | *module* `yaml` — no command | NEAT-AI-core's workflow-assertion BATS suites, which parse workflow YAML with `python3 -c "import yaml"` |
 | `codegraph` 1.6.7 (bundle in `/opt/codegraph`, symlinked onto the PATH) | `codegraph` | The CodeGraph repo-context trial (Issue #2145) — the worker's own runs, not a monitored repository's gate |
 | `rtk` 1.4.0 (bare binary  in `/usr/local/bin`)      | `rtk`                                     | The RTK trial (Issue #2328) — the worker's own runs, not a monitored repository's gate           |
-| `floci` 2.3.0 (native binary from the digest-pinned `floci/floci` image) | `floci`                | This repo's worker **runtime** for the worker's own runs (Issue #3367): the LocalStack drop-in on port 4566, not started by the entrypoint. The pre-push gate's Floci check (Issue #3727) still runs `infra/cloudformation/test-floci.sh`, which starts it on demand, in a repository that tracks that script. VibeCoder's own CloudFormation test moved to the AWS Emulator (Issue #5110) and its `floci.yml` CI job (Issue #3369) was removed |
 | `tokeneconomizer` 0.1.0 (Apache-2.0, commit `264e7a7f32f0112a06aa83a97b9c2c4681563968`, `plugin/` and `tokeneconomizer/` under `/opt/tokeneconomizer`) | `tokeneconomizer` | The TokenEconomizer trial (Issue #4955, parent #4953) — the worker's own runs, not a monitored repository's gate; off by default: a host that sets `token_economizer.enabled` makes the worker load the plugin into its implementation, PR-feedback and CI-fix Claude runs; the image itself does not run it |
-| `aws-cli` 2.40.3 (official AWS CLI v2 zip, installed under `/usr/local/aws-cli`) | `aws` | The pinned client the AWS Emulator smoke test and the `aws-emulator-run` helper use (Issue #5109); not a monitored repository's gate. Its checksums were computed on GitHub-hosted runners because the worker container's egress proxy refuses `awscli.amazonaws.com` |
-| `aws-emulator` 1.0.385-1 (official prebuilt Debian package, extracted to `/opt/aws-emulator`) | `aws-emulator` | The AWS Emulator for isolated test runs (Issue #5109), run through the `aws-emulator-run` helper rather than started by hand or by the entrypoint; this repo's user of it is `infra/cloudformation/test-aws-emulator.sh` (Issue #5110); Floci stays installed alongside it during migration. See [AWS Emulator and `aws-emulator-run`](CONTAINER-IMAGE.md#aws-emulator-and-aws-emulator-run) |
+| `aws-cli` 2.44.5 (official AWS CLI v2 zip, installed under `/usr/local/aws-cli`) | `aws` | The pinned client the AWS Emulator smoke test and the `aws-emulator-run` helper use (Issue #5109); not a monitored repository's gate. Its checksums were computed on GitHub-hosted runners because the worker container's egress proxy refuses `awscli.amazonaws.com` |
+| `aws-emulator` 1.0.385-1 (official prebuilt Debian package, extracted to `/opt/aws-emulator`) | `aws-emulator` | The AWS Emulator for isolated test runs (Issue #5109), run through the `aws-emulator-run` helper rather than started by hand or by the entrypoint; this repo's user of it is `infra/cloudformation/test-aws-emulator.sh` (Issue #5110). See [AWS Emulator and `aws-emulator-run`](CONTAINER-IMAGE.md#aws-emulator-and-aws-emulator-run) |
 | `node` (LTS) + `markdownlint-cli2`                  | `node`, `npm`, `markdownlint-cli2`        | This repo's `check-markdownlint` stage, configured by `.markdownlint-cli2.jsonc`                |
 | `cspell` 10.7.0 (npm tarball, checksum-verified)    | `cspell`                                  | The pre-push gate's spelling stage for a repository that tracks a cspell config and whose CI runs cspell, e.g. GRQ's `docs/cspell.json` (Issue #3689) |
-| `semgrep` 1.182.1 (wheel in a `/opt/semgrep` venv)  | `semgrep`                                 | This repo's `semgrep` gate stage — without it that stage `SKIP`ped on every fleet run           |
+| `semgrep` 1.190.0 (wheel in a `/opt/semgrep` venv)  | `semgrep`                                 | This repo's `semgrep` gate stage — without it that stage `SKIP`ped on every fleet run           |
 | `graft` 0.31.0 (npm tarball and WASM grammars) | `graft`                 | This repo's worker **runtime**, not a gate: Graft builds the tree-sitter code graph the repo-context injection reads |
 
 `cargo-mutants` is no longer installed: the automatic mutation check it backed was retired from the completion and review-fix workflows (Issue #5095).
 
 `rust`, `cargo-deny`, `shellcheck`, `actionlint`, `gitleaks`, `pwsh`,
-`npm`, `bats-core`, `codespell`, `uv`, `pyyaml`, `codegraph`, `rtk`, `floci`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
+`npm`, `bats-core`, `codespell`, `uv`, `pyyaml`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
 `container/install-toolchains.sh` with the ids the Containerfile names
 (Issue #1594). Each fragment reads its own version and per-architecture
 SHA-256 out of `container/tools.json` with `jq`, so the Containerfile carries
@@ -243,27 +242,16 @@ Ten consequences worth knowing:
   which resolves symlinks itself to find its bundle directory. That bundle is
   about 62 MB downloaded and 280 MB unpacked, so it is the third-largest
   toolchain in the image after `rust` and `semgrep`.
-- **`floci` is the one fragment whose binary comes from a container image,
-  not a download** (Issue #3367, parent #3346). The Containerfile adds a
-  digest-pinned `FROM ${FLOCI_IMAGE} AS floci` stage and `COPY --from=floci
-  /app/application /tmp/floci-application` — floci publishes no standalone
-  release binary, and the image's `/app/application` is a native Quarkus
-  binary linking only libc — so the fragment's sha256 in `container/tools.json`
-  is per-architecture against the binary inside that digest-pinned image, not
-  against a fetched tarball. It installs to `/usr/local/lib/floci/application`
-  and writes a `/usr/local/bin/floci` wrapper: the native binary has no
-  `--version` flag (passing one starts the server), so the wrapper answers
-  `--version` with `floci 2.3.0` itself and otherwise execs straight through.
-  The build then smoke-checks it — starts floci in the background bound to
-  `127.0.0.1`, runs a bounded `curl --retry … --retry-connrefused` against
-  `http://127.0.0.1:4566/`, logs the HTTP status, fails the build on no
-  response, then stops the process and removes the copied binary — so a
-  broken image fails on the pull request rather than the worker's first run.
-  Like `codegraph`, it exists for the worker's own runs, not a monitored
-  repository's gate, except that the pre-push gate's Floci check (Issue #3727)
-  runs `test-floci.sh` in a repository that tracks it; `container/entrypoint.sh`
-  does not start it, and whatever needs the LocalStack drop-in on port 4566
-  (the script included) starts it itself.
+- **Floci is retired (Issue #6067).** Floci 2.3.0 was removed from the image
+  because it sits inside the vulnerable range of two critical advisories
+  (CVE-2026-156316 and CVE-2026-156317, fixed in 2.7.0). The retired-tool list
+  in `worker/deno/lib/container_manifest.ts` makes the manifest refuse a Floci
+  image, tool, toolchain id or command, and the Containerfile check refuse a
+  `FROM`, `COPY --from` or `--mount from=` naming a Floci image. Both CI image
+  builds (amd64 and arm64) run `.github/scripts/retired-tools-absent.sh`, which
+  fails when any file or directory named `floci` or `floci-*` is in the built
+  image. The AWS Emulator, run through `aws-emulator-run`, is the local AWS
+  endpoint.
 - **`aws-cli` and `aws-emulator` are the Issue #5109 pair.** `aws-emulator` is
   the official prebuilt Debian package, extracted to `/opt/aws-emulator` with
   `/usr/local/bin/aws-emulator`; `aws-cli` is the pinned AWS CLI v2. Both pins
@@ -444,7 +432,7 @@ restate the pin as `ARG`s; `fragment` means `container/toolchains/<id>.sh`
 installs it and reads the pin from `container/tools.json` with `jq`, so the
 Containerfile states no version at all. `shellcheck`, `actionlint`,
 `cargo-deny`, `gitleaks`, `pwsh`, `bats-core`, `codespell`, `pyyaml`,
-`npm`, `codegraph`, `rtk`, `floci`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `rust` are fragments (Issues #1594, #1595, #1596, #1628, #2153, #2381, #3367, #4955 and #5109) —
+`npm`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `rust` are fragments (Issues #1594, #1595, #1596, #1628, #2153, #2381, #4955 and #5109) —
 they are the fetch-verify-extract toolchains, whose `ARG` blocks
 and `RUN` bodies were the bulk of the Containerfile's size. `node`,
 `markdownlint-cli2`, `graft` and `semgrep` keep `versionArg`: Node's layer must precede the provider layer, and
@@ -460,8 +448,7 @@ shared `${CURL_RETRY}` policy, pipes nothing into a shell, and restates no
 version the manifest already pins. A `curl`/`wget` command is exempt from the
 `${CURL_RETRY}` check only when every URL it names is loopback (`127.0.0.1` or
 `localhost`) — a build-time smoke probe of a server the fragment itself just
-started, as `floci.sh` runs against `http://127.0.0.1:4566/` (Issue #3367), is
-not a download.
+started is not a download.
 
 ## The image proves itself at start-up (Issue #1956)
 
@@ -1530,7 +1517,10 @@ Every hard kill on Issue #4815 had a guest that stopped answering its exec
 probe. The last in-run reading before the 2026-11-25 kill was MemAvailable
 2344 MiB. The guest has no swap, and running out of memory without an OOM kill
 stops it scheduling (the reason the entrypoint caps `CARGO_BUILD_JOBS`,
-Issue #4225). Stopping the agent runs keeps the guest answering.
+Issue #4225). Stopping the agent runs keeps the guest answering. The stop
+saves the guest, but the run is already lost: the cap's reach — including
+through the agent's own `sudo -u agent` drops (see *The placement travels in
+argv* below, Issue #6069) — is what keeps builds from getting there.
 
 The reading is guest-wide and each agent run watches it on its own, so a low
 guest stops every agent run active in the worker within the same poll, not one
@@ -1542,7 +1532,10 @@ the execute phase the run is released as `interrupted`, logged at WARNING, and
 not retried in-process. This holds for an externally orchestrated run too: the
 orchestrator does not retry the stopped role call, and the stop reaches the
 execute phase with its own reason, not wrapped as an `internal_error`
-(Issue #5618). Its work stays on the issue branch in a `wip:` commit
+(Issue #5618). The stop also carries the stopped agent's provider and any usage
+it and the run's earlier calls reported, so the post-run callbacks never say
+`agent_not_invoked` for it (Issue #6070). Its work stays on the issue branch in
+a `wip:` commit
 ("execute was stopped at the guest memory floor …") with a handover note. In
 the quality-fix loop the run is released as `interrupted` with the same reason,
 and no further quality pass, infrastructure retry or bump audit starts. In the
@@ -1939,6 +1932,14 @@ build artefacts.
   way (Issue #5626). Before that, `env_reset` stripped it, so every cargo a
   gate dropped to `agent` (the quality gate, the milestone merge and
   resolution gates, the merge fast checks) ran with one job per vCPU.
+  A command the **agent itself** types has no argv wrapper: the image's sudo
+  rule keeps the cap across that drop through one `Defaults>agent env_keep`
+  grant, for `CARGO_BUILD_JOBS` only (Issue #6069). Without the grant a
+  reviewer's `sudo -u agent cargo test` runs one job per vCPU and a
+  full-workspace build exhausts the guest until the memory floor stops every
+  active run. The grant preserves nothing the `vibe` caller does not already
+  hold — the agent runs as `vibe` and controls its own environment — and it
+  carries no `SETENV` tag, so the de-escalation is unchanged.
   A repository's declared `quality_credentials` are the exception: they do not
   travel in argv. They travel on the stdin of the same dropped command, where a
   fixed `sh -c` wrapper inside `sudo` reads them, exports them and `exec`s the
@@ -1946,8 +1947,8 @@ build artefacts.
   (`worker/deno/lib/credential_channel.ts`, Issue #4705). Argv is visible to
   `ps` and to the sudo logs, and a file would need a path the `agent` account
   can read, so the values are kept out of both and out of the wrapper text and
-  the logs. The channel needs no `SETENV` or `env_keep` grant, so the sudo rule
-  is unchanged.
+  the logs. The credential channel needs no `SETENV` or `env_keep` grant of its
+  own; the one `env_keep` grant the rule carries is the cargo job cap's.
 - **Repository commands dropped to `agent` trust the checkout they run in
   for git (Issues #4927, #5011).** The `agent` account has no `~/.gitconfig`, so
   git refuses a clone the worker owns with `detected dubious ownership`, and
@@ -2314,8 +2315,12 @@ flowchart TD
 | `…/credentials/<provider>`   | `/home/vibe/.vibe-coder/credentials/<provider>` | ro |
 | each `custom_label_prompts` directory | `/home/vibe/.vibe-coder/custom-prompts/<n>` | ro |
 
-One credential mount per **enabled** provider, so a
-multi-provider run carries three of them and a default run exactly one.
+The trusted worker container has one credential mount per **enabled** provider.
+Each agent invocation has a separate verified namespace which hides those
+mounts and shared CLI state, exposing its selected access and private state.
+See [the boundary, persistence and operational verification](CONTAINMENT.md#per-invocation-provider-boundary-issue-5973).
+A namespace refusal blocks the agent launch without changing container or egress
+restrictions.
 
 The custom-prompt mounts exist **only** when an operator configures
 `custom_label_prompts` (Issue #850): the containing directory of each
@@ -2349,8 +2354,8 @@ and nothing else that happens to sit beside them. The sub-directory names come
 from the provider descriptors, so which credential directories are mounted
 follows the enabled set without touching the mount construction. A provider
 that is not enabled has no mount at all — its secret cannot be read from
-inside the container, which is what lets one run authenticate several vendors
-without either seeing the other's key.
+inside the worker container. Enabled-provider material remains available to
+trusted orchestration; the per-invocation boundary isolates the agent child.
 
 Building a plan **fails loud** rather than emitting a broadened one when a
 mount source is the host home directory (or an ancestor of it), a
@@ -2664,16 +2669,18 @@ as spent first unless the host's own probe measured that label, so a failed
 probe does not re-select one; each label is accepted only as a credential file
 stem with its reset capped at seven days from when the host accepted it, a
 fixed expiry no later read extends), and mounts only that token file (a staged
-copy, Issue #5973) beside the sub-directory's other files that have no `KEY=value` entry for
-the provider's credential variables and contain no pool token's value, so
-exactly that one pool token is readable inside the container and exported into
-the run's environment. A `KEY=value` second credential under another name
-stays on the host. The other providers' single credentials are staged the same
-way (their own token file plus non-token files with no `KEY=value` entry or
-token value). A credential in another form is still staged and readable: the
-Codex and Gemini JSON login seeds (`auth.json`, `oauth_creds.json`), which
-subscription login needs, and a second credential written as JSON or a bare
-key.
+copy, Issue #5973). Staging provisions recognised entries from the selected
+file. Without an API credential, Codex `auth.json` and Gemini
+`oauth_creds.json` are projected onto the supported single-account login
+fields. A subscription seed is not mounted beside an API credential. JSON
+backups, bare-key backups, alternate-account collections and unrelated state
+stay on the host; the launch plan refuses missing staged provider sources.
+The production command also rejects enclosing bind mounts that expose the
+host pool or another launch's stage. Each enabled provider still has its
+selected access mounted for trusted fallback, so a process sharing the
+worker's filesystem can read those credentials. The writable agent-state
+volume remains shared. See [R9](THREAT-MODEL.md#%EF%B8%8F-residual-risks) for
+these remaining limits and the distinction between plan tests and live checks.
 
 Codex was the first addition made purely through the seam. Two
 Codex facts shape its descriptor, and both are handled in the Codex-owned

@@ -3,11 +3,13 @@
 Refresh every container tool, provider and base image to its current eligible
 release, and move the matching CI pins, checksums and generated workflows with
 them. The Gemini adapter now applies its tool denials and MCP selection, which
-the CLI had been ignoring or rejecting, so Gemini moves to 0.74.1. `sudo` takes
+the CLI had been ignoring or rejecting, so Gemini moves to 0.74.1. The runner
+now writes them after #6072's provider isolation, which would otherwise refuse or
+drop a Gemini run's MCP servers. `sudo` takes
 Debian's DSA-6727-1 fix. A worker on an older image can now push a ShellCheck
 upgrade without replacing its binary.
 
-Floci is left to #6067. Rust stays at 1.99.1 because two fleet repositories fail
+Floci is gone: #6081 removed it and nothing here restores it. Rust stays at 1.99.1 because two fleet repositories fail
 Clippy on 1.100.1. AWS Emulator's newest version cannot be read (HTTP 403).
 
 Part of #6017
@@ -69,7 +71,7 @@ Backend/container/CI changes; no UI evidence applies.
   returned the expected source on ARM64 / Node 24.24.0.
 - `.github/scripts/gemini-containment-smoke.ts` ran the real 0.74.1 and 0.68.0
   CLIs through the worker's adapter against a loopback server: both passed on
-  macOS ARM64. CI runs it inside the image; that run is still to come.
+  macOS ARM64, and 0.74.1 on Linux ARM64. CI runs it inside the image; that run is still to come.
 - Discovery `a0ac7a87b974` and Lamarck `33205fbf41b3` pass their real Clippy
   gates on 1.99.1 and fail on 1.100.1. Rustfmt passes both versions. No source changes
   were committed or pushed to either repository.
@@ -162,6 +164,9 @@ flowchart LR
   `worker/deno/tests/pre_pr_verifier_3395_test.ts` now assert the policy file,
   private home and random no-MCP name in place of the settings file the CLI
   ignored. The denied tools they expect are unchanged.
+- `worker/deno/tests/provider_invocation_5973_test.ts` adds Gemini's MCP home on
+  top of the private invocation, and a namespaced runner case. On Linux the
+  runner case fails with the earlier order and passes with this one.
 - `worker/deno/tests/pre_push_gate_test.ts` adds the old-image/new-branch push,
   a real finding under the old version, and the mismatches that stay refused.
 - `worker/deno/tests/codex_output_adapter_1695_test.ts` and
@@ -206,6 +211,5 @@ flowchart LR
 - [ ] Run the final head's native image CI and record versions and image IDs.
 - [ ] Observe standard publication and live fleet rollout separately.
 
-Unverified: final-head images and CI, the Gemini smoke on Linux and inside the
-image, the OS package inventory, AWS Emulator currency, standalone Codex host
+Unverified: final-head images and CI, the Gemini smoke inside the new image, the OS package inventory, AWS Emulator currency, standalone Codex host
 gRPC, live provider accounts, publication and rollout.

@@ -117,10 +117,10 @@ flowchart LR
     keys cannot be read: `gh api repos/stSoftwareAU/VibeCoder/keys` returns
     404 to the worker's token.
 - **Verdict:** OWNER STEP. Every gap here is an org policy or a credential
-  only the owner holds. Replacing `ACTIONS_PUSH` also needs a worker change:
-  the templates and the best-practice check above keep recommending it until
-  the owner supplies an App credential, and the worker is then changed to
-  match. See the checklist.
+  only the owner holds. The worker side of replacing `ACTIONS_PUSH` is ready
+  (Issue #5861): once the App exists, selecting a workflow in
+  `app_token_workflows` switches its template and audit to a GitHub App token.
+  See [GitHub App Identity](../GITHUB-APP-IDENTITY.md) and the checklist.
 
 ### Chapter 12 — Workflow file protection — **ADOPT** → #5676
 
@@ -186,7 +186,7 @@ flowchart LR
   but pushes none. For fleet repositories, the Actions audit already flags
   `id-token: write` on jobs that do not publish (rule 9,
   `prompts/github_actions_audit/prompt.md:363`) and long-lived publish
-  tokens where OIDC trusted publishing is available (rule 11, `:382`).
+  tokens and stored cloud keys where OIDC is available (rule 11).
 - **Verdict:** SKIP. Nothing to adopt here, and the fleet side is already
   covered by the audit.
 
@@ -290,8 +290,10 @@ One line per OWNER STEP item. Apply these after this document merges.
       `workflow_definitions.ts`) and the
       `pr-creator-token` check (`workflow_best_practices.ts:131`) depend on
       it, and without it their PRs fall back to `GITHUB_TOKEN` and get no CI.
-      Once the App credential exists, the worker templates and check are
-      changed to use it, and only then is the PAT deleted.
+      Once the App credential exists, select each workflow in
+      `app_token_workflows`
+      ([GitHub App Identity](../GITHUB-APP-IDENTITY.md)), and delete the PAT
+      only when none of them uses it.
 - [ ] **Ch. 11 — worker tokens:** confirm the VibeCoderST and stservice
       tokens on each host are fine-grained with an expiry, and rotate any
       classic token.

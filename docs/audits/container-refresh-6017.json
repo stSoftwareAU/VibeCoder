@@ -145,7 +145,7 @@
           "node": ">=20"
         }
       },
-      "smoke": "The worker's adapter ran the real 0.74.1 and 0.68.0 CLIs against a loopback server on macOS ARM64 / Node 25.6.1: allowed control, whole-tool and command-prefix denials, no unselected user or repository MCP server started, selected MCP server offered, session resume with and without MCP. CI repeats it inside the image on both architectures; that run is still to come.",
+      "smoke": "The worker's adapter ran the real 0.74.1 and 0.68.0 CLIs against a loopback server on macOS ARM64 / Node 25.6.1: allowed control, whole-tool and command-prefix denials, no unselected user or repository MCP server started, selected MCP server offered, session resume with and without MCP. 0.74.1 also passed on Linux ARM64 / Node 24.24.0 in an existing worker image. CI repeats it inside the image on both architectures; that run is still to come.",
       "withdrawal": "No npm deprecation marker; npm latest at the recheck."
     },
     {
@@ -912,42 +912,17 @@
       "section": "toolchains",
       "component": "floci",
       "before": "2.3.0",
-      "after": "2.3.0",
-      "latestObserved": "2.7.0",
-      "publishedAt": null,
+      "after": null,
       "source": "https://hub.docker.com/r/floci/floci",
-      "status": "excluded",
-      "reason": "The Floci upgrade is owned by #6067. This refresh keeps the pin on main.",
+      "status": "removed",
+      "reason": "Removed from the image by #6081 (#6067: CVE-2026-156316, CVE-2026-156317).",
       "withdrawal": "unknown",
-      "integrity": "Pin not changed here.",
-      "beforeSha256": {
-        "amd64": "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
-        "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
-      },
-      "afterSha256": {
-        "amd64": "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
-        "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
-      },
+      "integrity": "Not applicable: no artefact is installed.",
       "hostSha256": null,
       "codeModeHost": null,
       "advisories": [],
       "ageException": null,
-      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
-      "recheck": {
-        "source": "https://github.com/floci-io/floci/releases/tag/2.7.0",
-        "latestObserved": "2.7.0",
-        "publishedAt": "2026-12-15T06:48:25Z",
-        "standaloneAssetSha256": {
-          "amd64": "ce417f693d03c28efb4f12048c3e60d48c14816d413e36a245c6e44624d8ecc1",
-          "arm64": "379c7f9f40c31bb267af87478d85caff659ae1fa77fd1523e83763bbbe5a97fa",
-          "arm64-baseline": "058442d0d09f82e406fe44aee6c7a903e817932b2a37ed00f099b261a86f51be"
-        },
-        "imagePayloadIdentity": "unknown"
-      },
-      "assetDigestMatches": {
-        "amd64": [],
-        "arm64": []
-      }
+      "recheckedAt": "2026-12-22T05:35:00Z"
     },
     {
       "section": "toolchains",
@@ -1274,21 +1249,15 @@
     {
       "section": "images",
       "component": "docker.io/floci/floci",
-      "before": "2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9",
-      "after": "2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9",
-      "latestObserved": "unknown",
-      "publishedAt": null,
+      "before": "2.3.0",
+      "after": null,
       "source": "https://hub.docker.com/v2/repositories/floci/floci/tags/2.3.0",
-      "status": "excluded",
-      "reason": "The Floci upgrade is owned by #6067. This refresh keeps the image on main.",
+      "status": "removed",
+      "reason": "Removed from the image by #6081 (#6067: CVE-2026-156316, CVE-2026-156317).",
       "withdrawal": "unknown",
-      "integrity": "Existing multi-architecture index digest retained; not independently re-resolved here.",
+      "integrity": "Not applicable: no artefact is installed.",
       "ageException": null,
-      "recheckedAt": "2026-12-21T05:21:33.751528+00:00",
-      "recheck": {
-        "source": "https://hub.docker.com/v2/repositories/floci/floci/tags/2.3.0",
-        "error": "curl: (22) The requested URL returned error: 403"
-      }
+      "recheckedAt": "2026-12-22T05:35:00Z"
     },
     {
       "section": "extra-arg",
@@ -1714,10 +1683,6 @@
     {
       "name": "BASE_IMAGE",
       "value": "docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0"
-    },
-    {
-      "name": "FLOCI_IMAGE",
-      "value": "docker.io/floci/floci:2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9"
     },
     {
       "name": "CURL_RETRY",

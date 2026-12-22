@@ -40,7 +40,11 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { getGhTokenForSubprocess } from "./github_app_auth.ts";
+import {
+  getGhTokenForSubprocess,
+  GitHubAppAuthRequiredError,
+  isGitHubAppRequired,
+} from "./github_app_auth.ts";
 import {
   type EnsureGhConfigDirOptions,
   ensureUsableGhConfigDir,
@@ -233,14 +237,20 @@ export type GhTokenMinter = () => Promise<string | undefined>;
  * {@link withRunScopedGhToken} (the coding agent's). Two copies of this would
  * be two scopes to keep in step, and the one that drifted would be the one
  * handed to the agent.
+ *
+ * @throws GitHubAppAuthRequiredError when the operator requires App
+ *   authentication and no token can be minted (Issue #5861).
  */
-export function mintRunScopedGhToken(): Promise<string | undefined> {
+export function mintRunScopedGhToken(
+  env: EnvLookup = processEnvLookup,
+): Promise<string | undefined> {
   return getGhTokenForSubprocess(
-    Deno.env.get("GITHUB_APP_ID"),
-    Deno.env.get("GITHUB_APP_INSTALLATION_ID"),
-    Deno.env.get("GITHUB_APP_PRIVATE_KEY_PATH"),
+    env("GITHUB_APP_ID"),
+    env("GITHUB_APP_INSTALLATION_ID"),
+    env("GITHUB_APP_PRIVATE_KEY_PATH"),
     undefined,
     installationTokenRepoScope(),
+    isGitHubAppRequired(env),
   );
 }
 
@@ -272,7 +282,8 @@ export function mintRunScopedGhToken(): Promise<string | undefined> {
  * accepts it as an alternative name: leaving the ambient value in place would
  * park an unscoped credential beside the scoped one.
  *
- * Degrades rather than breaks. A host with no GitHub App configured mints
+ * Degrades rather than breaks, unless `github_app_required` is set, when a
+ * missing token throws (Issue #5861). A host with no GitHub App configured mints
  * nothing, and the environment is returned untouched so the agent keeps the
  * ambient auth it has always used — the same fallback `buildGhEnv`'s callers
  * make.
@@ -370,9 +381,25 @@ function ghTimedOut(command: string, timeoutMs: number): GhSpawnResult {
   };
 }
 
+/** `gh`'s own "authentication required" exit code. */
+const GH_AUTH_REQUIRED_EXIT_CODE = 4;
+
 /** Production runner — the only `gh` spawn in the worker process. */
 const productionRunner: GhSpawnRunner = async (args, options) => {
-  const baseEnv = await buildGhEnv();
+  let baseEnv: Record<string, string> | undefined;
+  try {
+    // A caller that brings its own credential does not need the run's.
+    baseEnv = options.env?.["GH_TOKEN"] ? undefined : await buildGhEnv();
+  } catch (error) {
+    if (!(error instanceof GitHubAppAuthRequiredError)) throw error;
+    // Issue #5861: no process starts, so no other login can answer the call.
+    return {
+      code: GH_AUTH_REQUIRED_EXIT_CODE,
+      success: false,
+      stdout: "",
+      stderr: error.message,
+    };
+  }
   const env = options.env
     ? { ...(baseEnv ?? Deno.env.toObject()), ...options.env }
     : baseEnv;

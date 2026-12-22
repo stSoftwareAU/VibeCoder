@@ -336,6 +336,7 @@ Deno.test("image filter - browser launcher and native probes each run image chec
       "worker/deno/lib/gemini_env.ts",
       "worker/deno/lib/gemini_executor.ts",
       "worker/deno/lib/gemini_settings.ts",
+      ".github/scripts/retired-tools-absent.sh",
     ]
   ) {
     await withTempDir(async (dir) => {

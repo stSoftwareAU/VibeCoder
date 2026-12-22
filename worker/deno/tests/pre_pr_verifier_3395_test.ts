@@ -1049,7 +1049,7 @@ exit 0
             agentProvider: "gemini",
             agentBinaryPath: stub.path,
             env: envFrom({
-              [IMAGE_AGENT_PROVIDERS_ENV]: "claude,gemini",
+              [IMAGE_AGENT_PROVIDERS_ENV]: "",
               TMPDIR: root,
             }),
             parentEnv: { PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin" },

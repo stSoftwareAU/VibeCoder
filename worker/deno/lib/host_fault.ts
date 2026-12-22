@@ -18,6 +18,7 @@
 
 import {
   type FailureCategory,
+  isProviderIsolationFailure,
   workerGateCategoryOf,
 } from "./failure_diagnosis.ts";
 import { brokenRefsIn } from "./broken_ref_repair.ts";
@@ -142,6 +143,7 @@ export function detectHostFault(
   // review). A quoted `ENOSPC` or `Failed to clone` there is not host output,
   // so it is never a host fault.
   if (workerGateCategoryOf(message) !== null) return null;
+  if (isProviderIsolationFailure(message)) return null;
   if (
     brokenRefsIn(message).length > 0 || isObjectStoreCorruption(message) ||
     CLONE_CORRUPT_PATTERNS.some((re) => re.test(message))

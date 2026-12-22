@@ -67,6 +67,9 @@ export const AUDIT_JOURNAL_OFF_ENV_VAR = "VIBE_AUDIT_DISABLED";
 export const WORKER_ONLY_SECRET_ENV_VARS: readonly string[] = [
   "GITHUB_APP_PRIVATE_KEY_PATH",
   "GITHUB_APP_PRIVATE_KEY",
+  // Not a secret, but the agent holds a scoped token and no App key, so the
+  // flag would refuse its every call (Issue #5861).
+  "GITHUB_APP_REQUIRED",
   "VIBE_IMGBB_API_KEY",
 ];
 

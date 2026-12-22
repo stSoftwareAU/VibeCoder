@@ -25,6 +25,7 @@
  */
 
 import type { Logger } from "../types.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { defaultLogger } from "./logger.ts";
 import { fetchWithTimeout } from "./subprocess_timeout.ts";
 
@@ -517,6 +518,38 @@ export function isGitHubAppConfigured(
 /** Name of the security event emitted when App auth degrades to ambient auth. */
 export const APP_AUTH_FALLBACK_EVENT = "GITHUB_APP_AUTH_FALLBACK";
 
+/** Name of the security event emitted when a required App token is refused. */
+export const APP_AUTH_REQUIRED_EVENT = "GITHUB_APP_AUTH_REQUIRED";
+
+/**
+ * Set to `true` when the operator chose `github_app_required` (Issue #5861).
+ * Worker-only: an agent child never holds the App key, so it must not inherit
+ * a flag that would refuse the scoped token it was given.
+ */
+export const GITHUB_APP_REQUIRED_ENV = "GITHUB_APP_REQUIRED";
+
+/** Whether the operator requires App authentication (Issue #5861). */
+export function isGitHubAppRequired(
+  env: EnvLookup = processEnvLookup,
+): boolean {
+  return env(GITHUB_APP_REQUIRED_ENV) === "true";
+}
+
+/**
+ * App authentication is required and no token could be minted (Issue #5861).
+ * There is no fallback: the call that needed the token must not run.
+ */
+export class GitHubAppAuthRequiredError extends Error {
+  override name = "GitHubAppAuthRequiredError";
+  constructor(cause: string) {
+    super(
+      "GitHub App authentication is required (github_app_required) but no " +
+        `installation token is available: ${cause}. Refusing to use any other ` +
+        "GitHub login.",
+    );
+  }
+}
+
 /** Minimal logger surface needed to announce an authentication degradation. */
 export type AuthEventLogger = Pick<Logger, "security">;
 
@@ -540,6 +573,9 @@ export type AuthEventLogger = Pick<Logger, "security">;
  *   `gh_spawn.ts` derives this from the run's write-repo allowlist, so the
  *   credential the subprocess receives cannot reach a repo the run may not
  *   write to. `null`/omitted keeps the installation's full reach.
+ * @param required - The operator set `github_app_required` (Issue #5861).
+ * @throws GitHubAppAuthRequiredError when `required` and no token is available,
+ *   whether the App is unconfigured, partly configured or its mint is refused.
  */
 export async function getGhTokenForSubprocess(
   appId?: string,
@@ -547,9 +583,17 @@ export async function getGhTokenForSubprocess(
   privateKeyPath?: string,
   logger: AuthEventLogger = defaultLogger,
   repositories: RepositoryScope = undefined,
+  required = false,
 ): Promise<string | undefined> {
   const config = { appId, installationId, privateKeyPath };
   if (!isGitHubAppConfigured(config)) {
+    if (required) {
+      const refusal = new GitHubAppAuthRequiredError(
+        "the App ID, installation ID and private key path are not all set",
+      );
+      logger.security(APP_AUTH_REQUIRED_EVENT, refusal.message);
+      throw refusal;
+    }
     // Not configured is a deliberate operator choice, not a failure — the
     // caller is meant to use ambient auth, so there is nothing to report.
     return undefined;
@@ -568,6 +612,11 @@ export async function getGhTokenForSubprocess(
     // a genuine failure — unreadable or malformed PEM, clock skew, a 401/5xx
     // on the installation-token exchange — not "App not configured".
     const message = err instanceof Error ? err.message : String(err);
+    if (required) {
+      const refusal = new GitHubAppAuthRequiredError(message);
+      logger.security(APP_AUTH_REQUIRED_EVENT, refusal.message);
+      throw refusal;
+    }
     logger.security(
       APP_AUTH_FALLBACK_EVENT,
       `GitHub App token minting failed (appId=${config.appId} ` +
@@ -581,6 +630,42 @@ export async function getGhTokenForSubprocess(
     );
     return undefined;
   }
+}
+
+/**
+ * The login GitHub shows for this App's own actions, `<slug>[bot]`
+ * (Issue #5861). `GET /user` refuses an installation token, so the identity is
+ * read from the App itself with its signed JWT.
+ */
+export async function getGitHubAppBotLogin(
+  config: MaybeGitHubAppConfig,
+  fetchFn: FetchFn = globalThis.fetch,
+): Promise<string> {
+  if (!isGitHubAppConfigured(config)) {
+    throw new GitHubAppAuthRequiredError(
+      "the App ID, installation ID and private key path are not all set",
+    );
+  }
+  const jwt = await generateAppJWT(
+    config.appId,
+    await Deno.readTextFile(config.privateKeyPath),
+  );
+  const response = await githubApiRequest(
+    fetchFn,
+    "https://api.github.com/app",
+    { headers: { Authorization: `Bearer ${jwt}`, ...GITHUB_API_HEADERS } },
+  );
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new Error(
+      `GitHub App identity check failed: HTTP ${response.status}`,
+    );
+  }
+  const app = await response.json();
+  if (typeof app?.slug !== "string" || app.slug === "") {
+    throw new Error("GitHub App identity check returned no slug");
+  }
+  return `${app.slug}[bot]`;
 }
 
 // =============================================================================

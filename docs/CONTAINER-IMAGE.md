@@ -48,7 +48,7 @@ the largest download, so it sits last and a Rust bump rebuilds only itself.
 
 The fetch-verify-extract toolchains in that block are **fragments**
 (Issue #1594): `COPY toolchains/*.sh` puts them in the image, then
-`RUN bash /tmp/install-toolchains.sh shellcheck,actionlint,cargo-deny,gitleaks,pwsh,bats-core,codespell,uv,pyyaml,codegraph,rtk,floci,tokeneconomizer,aws-cli,aws-emulator`
+`RUN bash /tmp/install-toolchains.sh shellcheck,actionlint,cargo-deny,gitleaks,pwsh,bats-core,codespell,uv,pyyaml,codegraph,rtk,tokeneconomizer,aws-cli,aws-emulator`
 and a separate `RUN … rust` install them, so the two layers keep the
 least-to-most-churn split while the Containerfile carries ids instead of `ARG`
 blocks. `markdownlint-cli2`, `cspell` and `graft` sit between the two runs, unchanged —
@@ -69,26 +69,14 @@ under RTK's data dir); the 1.0.1 binary referenced it and the 1.4.0 source the i
 it. Setting both before the install keeps the fragment's own
 `rtk --version` probe quiet too.
 
-`floci` is the one fragment whose binary is copied out of a container image
-rather than downloaded (Issue #3367, parent #3346): floci publishes no
-standalone release binary, so the Containerfile declares `ARG
-FLOCI_IMAGE=docker.io/floci/floci:2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9`,
-adds a `FROM ${FLOCI_IMAGE}
-AS floci` stage, and `COPY --from=floci /app/application
-/tmp/floci-application` pulls that image's native Quarkus binary — which links
-only libc — into the build. The fragment verifies it against the per-architecture
-sha256 recorded in `container/tools.json`, installs it to
-`/usr/local/lib/floci/application`, and writes a `/usr/local/bin/floci`
-wrapper, because the native binary has no `--version` flag of its own —
-passing one would start the server instead of reporting a version — so the
-wrapper answers `--version` with `floci 2.3.0` itself and execs straight
-through for every other invocation. The build then runs a bounded smoke
-check: start floci in the background bound to `127.0.0.1`, `curl --retry …
---retry-connrefused` against `http://127.0.0.1:4566/`, log the HTTP status,
-fail the build on no response, stop the process, and remove the copied
-binary. `container/entrypoint.sh` does not start floci; it exists for the
-worker's own runs as the LocalStack drop-in on port 4566, and whatever needs
-it starts it.
+`floci` was removed from the image in Issue #6067 because Floci 2.3.0 sits
+inside the vulnerable range of two critical advisories (CVE-2026-156316 and
+CVE-2026-156317, fixed in 2.7.0). `container_manifest.ts` refuses a Floci
+image, tool, toolchain id or command, and its Containerfile check refuses a
+`FROM`, `COPY --from` or `--mount from=` naming a Floci image. Both CI image
+builds (amd64 and arm64) run `.github/scripts/retired-tools-absent.sh`, which
+fails when any file or directory named `floci` or `floci-*` is in the built
+image.
 
 `tokeneconomizer` is the Microsoft TokenEconomizer plugin the worker's own
 trial drives (Issue #4955, parent #4953; the protocol is in
@@ -173,8 +161,8 @@ container builds; see [the refresh audit](audits/container-refresh-6017.md).
 ## AWS Emulator and `aws-emulator-run`
 
 Issue #5109 adds the official AWS Emulator and a helper that runs a test
-command against it. Floci stays installed during the migration and nothing
-switches existing Floci users. VibeCoder's own CloudFormation CI now runs on
+command against it. Floci was removed from the image in Issue #6067, so anything still
+using it must move to the AWS Emulator. VibeCoder's own CloudFormation CI now runs on
 the AWS Emulator (`infra/cloudformation/test-aws-emulator.sh` via
 `.github/workflows/aws-emulator.yml`, Issue #5110), and `container-build.yml`
 runs the same script as `agent` in a fresh container of the built image. The
@@ -188,7 +176,7 @@ findings are delivered (#5112).
   from source: upstream documents roughly 100 GB of build space. The fragment
   downloads the versioned package, checks its sha256, extracts it with
   `dpkg-deb -x` to `/opt/aws-emulator`, and links `/usr/local/bin/aws-emulator`.
-- `aws-cli` 2.40.3 is the pinned AWS CLI v2 that the smoke test and the helper
+- `aws-cli` 2.44.5 is the pinned AWS CLI v2 that the smoke test and the helper
   use, installed under `/usr/local/aws-cli` with `aws` in `/usr/local/bin`.
 - `EMULATOR_TELEMETRY=off` is set image-wide.
 
@@ -616,7 +604,9 @@ entrypoint seeding, launches the generated MCP command offline, and confirms
 that a genuinely missing dependency is refused. `checkBrowserSecurityWorkflow`
 requires this probe in both image jobs. Changes to the launcher, bundle,
 compatibility/preload modules or either smoke script trigger the image build
-and native probes through `detect-image-changes.sh`.
+and native probes through `detect-image-changes.sh`. `checkRetiredToolsWorkflow`
+likewise requires the retired-tools absence probe, `.github/scripts/retired-tools-absent.sh`,
+in both image jobs, with every entry of `RETIRED_CONTAINER_TOOLS` named as an argument.
 
 ## Deployer-supplied build-time tools
 

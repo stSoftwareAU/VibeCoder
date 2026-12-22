@@ -12,6 +12,7 @@ config agent_provider_mode
 config agent_providers
 config agent_transcript_enabled
 config allowed_authors
+config app_token_workflows
 config author_source
 config authorized_commenters
 config baseline_aware_quality_gate
@@ -60,6 +61,7 @@ config gh_config_dir
 config github_app_id
 config github_app_installation_id
 config github_app_private_key_path
+config github_app_required
 config graft_context
 config health_cache_ttl
 config host_cache_reclaim_enabled

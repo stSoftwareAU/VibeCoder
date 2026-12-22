@@ -38,8 +38,8 @@ Classification: **partially superseded**.
   Playwright, MCP, Chromium, headless-shell and FFmpeg pins, seed and lock files
   and CI changes are merged here unchanged.
 - #6068 delivered the same Claude 2.1.353 and Codex 0.179.0 pins; they are
-  merged without duplication. The Floci upgrade is owned by #6067, so this
-  branch keeps main's Floci pin.
+  merged without duplication. #6081 (#6067) removed Floci from the image, so it has
+  no selected version here.
 
 ## Complete selection inventory
 
@@ -73,7 +73,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | pyyaml | 6.0.5 | 6.0.5 | 2026-12-15T00:31:17.357270Z | current-release |
 | codegraph | 1.6.7 | 1.6.7 | 2026-11-30T15:13:17Z | current-release |
 | rtk | 1.4.0 | 1.4.0 | 2026-12-16T08:26:32Z | current-release |
-| floci | 2.3.0 | 2.3.0 | unknown | excluded, owned by #6067 |
+| floci | 2.3.0 | removed | not applicable | removed by #6081 |
 | tokeneconomizer | 0.1.0 | 0.1.0 | 2026-10-26T17:03:30Z | current-release |
 | aws-cli | 2.40.3 | 2.44.5 | 2026-12-18T22:50:24Z | updated |
 | aws-emulator | 1.0.385 | 1.0.385 | unknown | unknown |
@@ -83,7 +83,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | playwright-core | 1.61.0-alpha-1778188671000 | 1.66.1 | 2026-12-17T23:46:01.714Z | delivered by #6066 |
 | docker.io/library/ruby | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | 3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | present by 2026-12-20T01:55:50Z | updated |
 | docker.io/denoland/deno | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | 2026-12-09T10:48:18.471870Z | current-release |
-| docker.io/floci/floci | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | 2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | unknown | excluded, owned by #6067 |
+| docker.io/floci/floci | 2.3.0 | removed | not applicable | removed by #6081 |
 | sudo | 1.9.16p2-3+deb13u5 | 1.9.16p2-3+deb13u8 | 2026-12-21T13:55:17Z | security-updated |
 | playwright-mcp | 0.0.75 | 0.0.88 | 2026-12-17T23:32:35.159Z | delivered by #6066 |
 | zizmor | 1.29.0 | 1.33.1 | 2026-11-22T22:36:57Z | updated |
@@ -119,7 +119,8 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   to their PyPI hashes. Its OCI index and both platform manifests were verified,
   then all CI/local references moved together. Checkov 3.4.15's OCI index and
   both platform manifests were likewise verified. Exact receipts are in JSON.
-- Floci: excluded. #6067 owns the upgrade and its verification.
+- Floci: removed by #6081 for CVE-2026-156316 and CVE-2026-156317. The manifest
+  refuses to pin it again.
 - AWS CLI: both 2.44.5 versioned Linux archives are now independently downloaded
   and hashed from the official distribution host. The last-modified timestamp
   clears the release-age floor. No signature-verification claim is made. The
@@ -210,7 +211,8 @@ same YAML; both read no licence or provider credential.
   denials as an `--admin-policy` file, MCP servers through a private
   `GEMINI_CLI_HOME`, and one random server name when a run has no MCP servers.
   `.github/scripts/gemini-containment-smoke.ts` drives the real CLI through that
-  adapter against a loopback server. Both versions passed on macOS ARM64: an
+  adapter against a loopback server. Both versions passed on macOS ARM64, and
+  0.74.1 also passed on Linux ARM64 in an existing worker image: an
   allowed control call ran, denied tools and command prefixes did not, no
   unselected user or repository MCP server started, the selected one did, and
   sessions resumed with and without MCP. CI runs it inside the image on both
@@ -241,7 +243,7 @@ No local build was made. The newest complete build evidence is
 [run 50741386251](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251)
 at `1e954c547`: the default image and the all-provider image built fresh and
 passed on AMD64 and ARM64. It predates the Gemini, `sudo`, Floci and #6066
-changes, so it is **not** evidence for them. Inside the AMD64 image the worker's
+changes and the later merges from main, so it is **not** evidence for them. Inside the AMD64 image the worker's
 self-check verified 22 toolchains against the manifest, including ShellCheck
 0.12.0, Semgrep 1.190.0, Node 24.24.0 and Rust 1.99.1.
 

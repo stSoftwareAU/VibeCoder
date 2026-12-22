@@ -35,6 +35,13 @@ import {
   type WorkflowSpec,
 } from "../lib/workflow_definitions.ts";
 import {
+  appTokenPrerequisites,
+  type AppTokenWorkflow,
+  readDefaultBranch,
+  selectedAppPath,
+  specForRepo,
+} from "../lib/app_token_workflows.ts";
+import {
   checkNamesFromWorkflow,
   requiredStatusCheckSection,
 } from "../lib/required_status_check_guidance.ts";
@@ -108,6 +115,8 @@ export interface WorkflowSyncOptions extends AlertDedupAuthorOptions {
    * issues all exist already) never resolves at all.
    */
   resolvePins?: PinResolver;
+  /** Workflows selected for a GitHub App token (Issue #5861). */
+  appTokenWorkflows?: readonly AppTokenWorkflow[];
 }
 
 /** Resolve the whole pin catalogue against upstream. */
@@ -353,7 +362,11 @@ ${tag}`;
  * the Dependabot configuration body instead (Issue #4904); every other spec's
  * body names its `.github/workflows/` file.
  */
-export function issueBody(spec: WorkflowSpec, pins: ResolvedPins): string {
+export function issueBody(
+  spec: WorkflowSpec,
+  pins: ResolvedPins,
+  prerequisites = "",
+): string {
   if (spec.dependabotConfig) return dependabotConfigIssueBody(spec, pins);
   const tag = deduplicationTag(spec.id);
 
@@ -384,7 +397,7 @@ ${applyResolvedPins(spec.template, pins).trim()}
 2. ${COPY_PINS_AS_GIVEN_RULE}
 3. Save it as \`${specRepoPath(spec)}\` and push to the default branch.
 
-${workflowCheckSection()}
+${prerequisites}${workflowCheckSection()}
 ${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
@@ -421,6 +434,7 @@ export function issueBodyPartial(
   foundIn: string,
   missingGroups: string[][],
   pins: ResolvedPins,
+  prerequisites = "",
 ): string {
   const tag = partialDeduplicationTag(spec.id);
   const missingSet = new Set(missingGroups.map((g) => g.join("|")));
@@ -477,7 +491,7 @@ ${applyResolvedPins(spec.template, pins).trim()}
 3. If every capability is in fact present via alternatives, close this issue as not-applicable. No workflow change is needed.
 4. Otherwise, commit the additions to the default branch.
 
-${checksBlock}${requiredCheckGuidance(spec)}
+${prerequisites}${checksBlock}${requiredCheckGuidance(spec)}
 ---
 *Raised automatically by VibeCoder workflow sync.*
 ${tag}`;
@@ -873,7 +887,7 @@ export async function syncWorkflowsForRepo(
         partial: audit.partial.length,
         partialIssuesRaised,
         partialIssuesSkipped,
-        error: `Action pin resolution failed: ${message}`,
+        error: `Workflow issue rendering failed: ${message}`,
       };
     }
   } else {
@@ -893,6 +907,18 @@ export async function syncWorkflowsForRepo(
     partialIssuesRaised,
     partialIssuesSkipped,
   };
+
+  /** The App set-up a selected workflow's issue must name (Issue #5861). */
+  async function prerequisites(spec: WorkflowSpec): Promise<string> {
+    const path = selectedAppPath(
+      repo,
+      spec.suggestedFilename,
+      options.appTokenWorkflows ?? [],
+    );
+    if (!path) return "";
+    const branch = await readDefaultBranch(repo, runner);
+    return `${appTokenPrerequisites(repo, spec, path, branch)}\n\n`;
+  }
 
   /** Raise one issue per missing spec, then one per partial match. */
   async function fileIssues(): Promise<void> {
@@ -921,7 +947,11 @@ export async function syncWorkflowsForRepo(
       // spec's, and `applyResolvedPins` throws on a malformed pin by design
       // (Issue #1823) — swallowing that would file a stale template or
       // nothing at all, silently.
-      const body = issueBody(spec, await pins());
+      const body = issueBody(
+        specForRepo(repo, spec, options.appTokenWorkflows ?? []),
+        await pins(),
+        await prerequisites(spec),
+      );
       try {
         if (await createWorkflowIssue(repo, spec, body, runner)) {
           issuesRaised++;
@@ -953,10 +983,11 @@ export async function syncWorkflowsForRepo(
       }
 
       const body = issueBodyPartial(
-        spec,
+        specForRepo(repo, spec, options.appTokenWorkflows ?? []),
         partialMatch.foundIn,
         partialMatch.missingGroups,
         await pins(),
+        await prerequisites(spec),
       );
       try {
         if (await createPartialWorkflowIssue(repo, spec, body, runner)) {

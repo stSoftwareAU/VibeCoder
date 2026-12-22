@@ -246,6 +246,10 @@ Universal specs (applied to every repo regardless of language) include:
   locally by `quality.sh`, on every PR. Only this repository's own
   `.github/workflows/markdown-lint.yml` keeps the Mermaid check.
 
+The two dependency-update specs that open pull requests also carry
+App-token templates, used only for workflows the operator selected in
+`app_token_workflows`; see [GitHub App Identity](GITHUB-APP-IDENTITY.md).
+
 Language-specific specs cover Rust, Deno, Node, Java, and Bash projects;
 see `WORKFLOW_SPECS` in `workflow_definitions.ts` for the complete list.
 Templates that run a project tool from the checkout root require a matching

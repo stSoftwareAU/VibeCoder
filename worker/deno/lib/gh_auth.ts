@@ -12,7 +12,9 @@ import type { Result } from "../types.ts";
 import {
   ensureValidToken,
   type FetchFn,
+  GitHubAppAuthRequiredError,
   isGitHubAppConfigured,
+  isGitHubAppRequired,
 } from "./github_app_auth.ts";
 import { spawnGh } from "./gh_spawn.ts";
 
@@ -81,6 +83,9 @@ export function ghAuthActionableMessage(ghConfigDir?: string): string {
  * ensureValidToken() instead of `gh auth status`. Falls back to
  * OAuth-based `gh auth status` when App config is absent.
  *
+ * Issue #5861: with `github_app_required` there is no fallback, and a missing
+ * or refused App token is an error rather than an invalid login.
+ *
  * Honours VIBE_SKIP_AUTH_CHECK for CI/testing environments.
  *
  * @param options - Optional overrides for testing
@@ -99,6 +104,8 @@ export async function checkGhAuth(options?: {
   runCommand?: (args: string[]) => Promise<{ code: number; output: string }>;
   /** Override fetch for testing GitHub App token exchange. */
   fetchFn?: FetchFn;
+  /** App authentication is required (falls back to the GITHUB_APP_REQUIRED env var). */
+  githubAppRequired?: boolean;
 }): Promise<Result<AuthCheckResult>> {
   // Allow CI/testing to bypass
   if (options?.skipAuthCheck) {
@@ -115,14 +122,29 @@ export async function checkGhAuth(options?: {
   const privateKeyPath = options?.githubAppPrivateKeyPath ??
     Deno.env.get("GITHUB_APP_PRIVATE_KEY_PATH");
 
+  const required = options?.githubAppRequired ?? isGitHubAppRequired();
   const appConfig = { appId, installationId, privateKeyPath };
   if (isGitHubAppConfigured(appConfig)) {
-    return await checkGhAuthViaApp(
+    const checked = await checkGhAuthViaApp(
       appConfig.appId,
       appConfig.installationId,
       appConfig.privateKeyPath,
       options?.fetchFn,
     );
+    return required && checked.ok && !checked.value.valid
+      ? {
+        ok: false,
+        error: new GitHubAppAuthRequiredError(checked.value.message),
+      }
+      : checked;
+  }
+  if (required) {
+    return {
+      ok: false,
+      error: new GitHubAppAuthRequiredError(
+        "the App ID, installation ID and private key path are not all set",
+      ),
+    };
   }
 
   // Fall back to OAuth-based `gh auth status`

@@ -25,9 +25,8 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 
 | Image | Digest | Declared in | Verdict |
 | --- | --- | --- | --- |
-| docker.io/denoland/deno:bin-2.9.9 | sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | container/Containerfile:19 (ARG DENO_IMAGE) | digest-pinned |
-| docker.io/floci/floci:2.3.0 | sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | container/Containerfile:21 (ARG FLOCI_IMAGE) | digest-pinned |
-| docker.io/library/ruby:3.4-trixie | sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | container/Containerfile:23 (ARG BASE_IMAGE) | digest-pinned |
+| docker.io/denoland/deno:bin-2.9.9 | sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | container/Containerfile:18 (ARG DENO_IMAGE) | digest-pinned |
+| docker.io/library/ruby:3.4-trixie | sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | container/Containerfile:20 (ARG BASE_IMAGE) | digest-pinned |
 
 ## Container tools (container/tools.json)
 
@@ -49,7 +48,6 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | codegraph | toolchain | 1.6.7 | amd64: 55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16<br>arm64: bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec | exact version + SHA-256 verified |
 | codespell | toolchain | 2.4.3 | noarch: af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a | exact version + SHA-256 verified |
 | cspell | toolchain | 10.7.0 | noarch: a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac | exact version + SHA-256 verified |
-| floci | toolchain | 2.3.0 | amd64: bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514<br>arm64: ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600 | exact version + SHA-256 verified |
 | gitleaks | toolchain | 8.30.1 | amd64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb<br>arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 | exact version + SHA-256 verified |
 | graft | toolchain | 0.31.0 | noarch: f9651ca9fd2c60eb83c6b8077e057107fe27aa97d92ee79bc9baf5930e93e02e | exact version + SHA-256 verified |
 | markdownlint-cli2 | toolchain | 0.25.0 | noarch: 285bb72b80822f3e15b62b4e30508b92b881105577ea2a4ecad6d6cbf9f53bd9 | exact version + SHA-256 verified |
