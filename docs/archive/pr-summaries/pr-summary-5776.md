@@ -145,6 +145,14 @@ Prompt and documentation change; no UI files changed.
 - Explicit live run on `vibe-coder-26598`: exit 2 at preflight, no model call,
   and artefact equal to `comparison-20261221.json` without timings.
 - `npx --no-install markdownlint-cli2` on both edited Markdown files: 0 issues.
+- `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
+- `./quality.sh` on this head: every stage passed except Deno tests, where 40241
+  passed and 1 failed. The failure is the live, optional probe
+  `worker/deno/tests/credential_isolation_5849_test.ts:763`, which raised
+  `PermissionDenied ... lstat '/home/vibe/.vibe-coder/credentials/gh'` inside
+  the agent sandbox. It does not depend on this diff and is tracked by open
+  #6082 (Live credential-mount probe in credential_isolation_5849_test.ts fails
+  ./quality.sh inside agent runs).
 
 Not checked: live model outcomes, token and cost figures, and any effect of the
 guidance on agent behaviour. All of these wait on the owner step. Hosts other
