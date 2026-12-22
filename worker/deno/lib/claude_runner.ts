@@ -282,11 +282,7 @@ import {
 } from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
-import {
-  getGitHubAppBotLogin,
-  GitHubAppAuthRequiredError,
-  isGitHubAppRequired,
-} from "./github_app_auth.ts";
+import { GitHubAppAuthRequiredError } from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
 /** A run shorter than this with no output reads as a start-up failure (#35). */
@@ -5718,17 +5714,6 @@ export async function checkDependencies(
  */
 export async function getGithubUser(): Promise<Result<string>> {
   try {
-    // `GET /user` refuses an installation token (Issue #5861).
-    if (isGitHubAppRequired()) {
-      return {
-        ok: true,
-        value: await getGitHubAppBotLogin({
-          appId: Deno.env.get("GITHUB_APP_ID"),
-          installationId: Deno.env.get("GITHUB_APP_INSTALLATION_ID"),
-          privateKeyPath: Deno.env.get("GITHUB_APP_PRIVATE_KEY_PATH"),
-        }),
-      };
-    }
     const output = await spawnGh(["api", "user", "--jq", ".login"]);
     if (!output.success) {
       return {

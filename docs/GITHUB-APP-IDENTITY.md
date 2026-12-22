@@ -99,7 +99,9 @@ With `github_app_required` the worker uses its GitHub App or nothing:
   "github_app_id": "123456",
   "github_app_installation_id": "789012",
   "github_app_private_key_path": "~/.vibe-coder/credentials/gh/github-app.pem",
-  "github_app_required": true
+  "github_app_required": true,
+  "github_app_claim_assignee": "fleet-claims",
+  "service_accounts": ["my-worker-app[bot]", "fleet-claims"]
 }
 ```
 
@@ -117,16 +119,49 @@ With `github_app_required` the worker uses its GitHub App or nothing:
 Without the key nothing changes, including the
 [documented fallback](../SECURITY.md#-github-app-auth-fallback).
 
-**Not ready for a production host.** These have not been proven with an
-installation token and must be checked on a disposable repository first:
+### Claims
 
-- Claiming an issue assigns the worker's login to it. GitHub may not accept an
-  App as an assignee.
-- A few commands still ask GitHub for the signed-in user, which an installation
-  token cannot answer: `merge-if-checks-passed`, adding a repository, and some
-  pull request comment and linking checks. They fail; they do not use another
-  login.
-- Git over SSH on the host (`ssh_key_path`) uses the SSH key, not the App.
+The assignee is the claim lock that every host checks. GitHub's documentation
+describes assignees as people, and the only App it says you may be able to
+assign is its own Copilot. On 22 December 2026 GitHub's
+[check whether a user can be assigned](https://docs.github.com/en/rest/issues/assignees#check-if-a-user-can-be-assigned)
+answered "no" for an App that already comments on this repository.
+
+So the App assigns a user account instead, named by `github_app_claim_assignee`:
+
+- Use a dedicated service account with write access to the monitored
+  repositories, never a person's: the worker assigns and unassigns it. No host
+  needs its token. Do not use a login that a host still signs in with, because
+  that host removes the assignment when it loses a race.
+- Spell it as GitHub shows it and list it in `service_accounts` on every host,
+  with the App's login, so hosts that still use a PAT honour the claim.
+- Competing hosts are told apart by their claim comments, as they are today when
+  they share a login. The earliest comment wins, and the loser leaves the
+  assignment for the winner.
+- After assigning, the worker reads the issue back. If the account is not there,
+  or the read fails, the claim is dropped.
+- With the setting missing, no issue is claimed.
+
+### The App's login
+
+An installation token cannot ask GitHub who is signed in. The worker answers
+`gh api user` itself with `<app-slug>[bot]`, which it reads from the App with the
+App's key. Commands such as `merge-if-checks-passed` and adding a repository
+therefore work, and the App's own pull requests and comments are recognised as
+the worker's. If the login cannot be read, the command fails.
+
+`./setup.sh` is not changed. It runs with the operator's own `gh` login, which
+holds the administration rights the App should not have.
+
+### Check first on a disposable repository
+
+This is tested against a simulated GitHub only. Before using it on a production
+host, confirm with a real installation token that:
+
+- the App can assign and unassign the account, and a second host is refused;
+- a claim, a pull request and its merge complete, and a stopped run's claim is
+  recovered;
+- git uses HTTPS. Git over SSH (`ssh_key_path`) uses the SSH key, not the App.
 
 ## Rotating the App key
 

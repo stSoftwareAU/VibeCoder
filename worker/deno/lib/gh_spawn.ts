@@ -69,6 +69,12 @@ import {
 // The same reader/writer pair the agent's guard child supplies (Issue #1254),
 // so the two chokepoints cannot drift on which body classes get scanned.
 import { bodyFileWriterIn, denoBodyFileReader } from "./gh_body_file_io.ts";
+import {
+  answerAppUser,
+  appWorkerIdentity,
+  withAppLogin,
+  withClaimAssignee,
+} from "./github_app_identity.ts";
 import { noteGhIssueClose } from "./issue_close_notifier.ts";
 import { recordGhCall } from "./gh_call_metrics.ts";
 import {
@@ -384,6 +390,16 @@ function ghTimedOut(command: string, timeoutMs: number): GhSpawnResult {
 /** `gh`'s own "authentication required" exit code. */
 const GH_AUTH_REQUIRED_EXIT_CODE = 4;
 
+/** A call refused here, with no `gh` process started. */
+function refusedGhCall(error: unknown): GhSpawnResult {
+  return {
+    code: 1,
+    success: false,
+    stdout: "",
+    stderr: error instanceof Error ? error.message : String(error),
+  };
+}
+
 /** Production runner — the only `gh` spawn in the worker process. */
 const productionRunner: GhSpawnRunner = async (args, options) => {
   let baseEnv: Record<string, string> | undefined;
@@ -624,6 +640,19 @@ export async function spawnGh(
   const timedOptions = budgetMs === undefined
     ? options
     : { ...options, timeoutMs: budgetMs };
+  // Issue #5861: a caller that brings its own credential is not the App.
+  const app = options.env?.["GH_TOKEN"] ? undefined : appWorkerIdentity();
+  if (app) {
+    try {
+      const user = await answerAppUser(args, app);
+      if (user !== undefined) {
+        return { code: 0, success: true, stdout: user, stderr: "" };
+      }
+      args = await withClaimAssignee(args, app);
+    } catch (error) {
+      return refusedGhCall(error);
+    }
+  }
   await enforceGhWriteAllowlist(args);
   // Issue #3433: a base change must not move a milestone PR off its milestone
   // branch. The lookup is a `pr view` read, so it cannot recurse into the guard.
@@ -752,7 +781,12 @@ export async function spawnGh(
     // entries that still describe the issue as open, and marks it finished for
     // the rest of the run so no slot re-claims it. Also best-effort.
     await noteGhIssueClose(args, result.code);
-    return result;
+    if (!app || !result.success) return result;
+    try {
+      return { ...result, stdout: await withAppLogin(result.stdout, app) };
+    } catch (error) {
+      return refusedGhCall(error);
+    }
   } finally {
     // The `gh` child has exited by the time the call above resolves, so the
     // masked copy it read is safe to remove (Issue #1364). Best-effort: a

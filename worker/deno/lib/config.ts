@@ -1340,6 +1340,7 @@ export async function loadConfig(
           appId: file.github_app_id ?? "",
           installationId: file.github_app_installation_id ?? "",
           privateKeyPath: file.github_app_private_key_path ?? "",
+          claimAssignee: file.github_app_claim_assignee ?? "",
         },
       }
       : {}),
