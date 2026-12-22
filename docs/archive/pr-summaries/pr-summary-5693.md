@@ -246,22 +246,23 @@ Issue numbers cited:
   `milestone_completion_test.ts`, `milestone_summary_pr_auto_merge_test.ts`,
   `security_sweep_1218_test.ts`, `draft_promotion_resume_5996_test.ts` and
   `claude_credential_pool_test.ts` (all under `worker/deno/tests/`).
-- On the head after merging main@c1d35b968624: `deno task test:unit` over the
-  78 test files that reference the changed merge modules: 1757 passed,
-  0 failed.
+- On the head after merging main@c1d35b968624: `deno task test:unit` over the 78
+  test files that reference the changed merge modules: 1757 passed, 0 failed.
 - `./quality.sh` on that head: Result FAILED, on the deno tests stage only.
   Every other stage passed (type check, lint, fmt, completeness, chokepoints,
   markdownlint, mermaid, semgrep, gitleaks, release-tag ruleset). The parallel
   pass ran 40260 passed, 1 failed, 8 ignored. The one failure is
   `worker/deno/tests/credential_isolation_5849_test.ts` "Issue #5849 (live,
-  optional)…" with `PermissionDenied … lstat
-  '/home/vibe/.vibe-coder/credentials/gh'`. That live probe runs only inside an
-  agent container, this diff does not touch it, and it is tracked in open
-  #6082. Because of it the gate skipped its serial pass, so the 47
-  `PARALLEL_UNSAFE_TEST_FILES` were run directly with `deno task test:unit`:
-  1020 passed, 0 failed, 2 ignored.
+  optional)…" with
+  `PermissionDenied … lstat
+  '/home/vibe/.vibe-coder/credentials/gh'`. That
+  live probe runs only inside an agent container, this diff does not touch it,
+  and it is tracked in open #6082. Because of it the gate skipped its serial
+  pass, so the 47 `PARALLEL_UNSAFE_TEST_FILES` were run directly with
+  `deno task test:unit`: 1020 passed, 0 failed, 2 ignored.
 
 Not done: the residual GitHub limitations need the repository owner. No live
 GitHub merge was performed. The full gate is red on the #6082 live probe alone
-(above). Required CI on the pull request has not run yet. On native `--auto` bases a change request blocks the merge only where the
-base requires an approving review; that is documented, not changed.
+(above). Required CI on the pull request has not run yet. On native `--auto`
+bases a change request blocks the merge only where the base requires an
+approving review; that is documented, not changed.
