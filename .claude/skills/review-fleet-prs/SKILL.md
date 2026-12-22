@@ -1,6 +1,6 @@
 ---
 name: review-fleet-prs
-description: Review open PRs by Dependabot and the VibeCoder fleet accounts across the monitored repos. Once CI is green, a Claude Fable 5.2 reviewer checks each PR at high effort by default; clean PRs are approved, PRs with blocking problems get a request for changes, and PRs that change an existing test in a meaningful way are judged for lost regression protection, and held for the owner only where the intended product contract is unclear or the repo overrides that. Watches for new PRs every 5 minutes without spending tokens while there is nothing to review. Use when asked to review the open PRs raised by the fleet or by Dependabot, or to run, start or install the unattended review loop.
+description: Review open PRs by Dependabot and the VibeCoder fleet accounts across the monitored repos. Once CI is green, a Claude Opus 5.6 reviewer checks each PR at high effort by default; clean PRs are approved, PRs with blocking problems get a request for changes, and PRs that change an existing test in a meaningful way are judged for lost regression protection, and held for the owner only where the intended product contract is unclear or the repo overrides that. Watches for new PRs every 5 minutes without spending tokens while there is nothing to review. Use when asked to review the open PRs raised by the fleet or by Dependabot, or to run, start or install the unattended review loop.
 ---
 
 # Review fleet PRs
@@ -480,12 +480,11 @@ run in parallel, each with
 `subagent_type: "fleet-pr-reviewer"`. The agent definition in
 `.claude/agents/fleet-pr-reviewer.md` sets no model or effort of its own, so
 the reviewer runs on the round's model and effort: `review_model` and
-`review_effort` in `.config.json` (default `claude-fable-5-2` at `high`, per
-Issue #5081; Opus 5.5 at `xhigh` before it, Issue #2976). An unattended round
+`review_effort` in `.config.json` (default `claude-opus-5-6` at `high`). An unattended round
 that hits a usage limit moves down a fallback chain, each link taken only after
 the previous attempt ended with one: try every available Claude subscription
 once on the configured model; then Codex `gpt-6-astra` at `high`; then, for a
-configured Fable round, `claude-opus-5-5` at `xhigh` across the available Claude
+configured Fable round, `claude-opus-5-6` at `xhigh` across the available Claude
 subscriptions; then DeepSeek `deepseek-v4-pro`. A Fable model cap also triggers
 this chain. Codex is skipped when its executable is absent or no credential reaches the round; its own
 persistent home can hold a separate login (Issue #5127).

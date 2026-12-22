@@ -249,8 +249,8 @@ Deno.test("execute_phase - issue_reviewer_agents on carries both reviewer defini
     [SPEC_REVIEWER_AGENT_NAME, STANDARDS_REVIEWER_AGENT_NAME].sort(),
   );
   for (const def of Object.values(agents)) {
-    // Fable does the code reviews (owner policy #5081).
-    assertEquals(def.model, "fable");
+    // Opus 5.6 does the code reviews.
+    assertEquals(def.model, "claude-opus-5-6");
     assertEquals(def.tools, ["Read", "Grep", "Glob"]);
     assertEquals(def.disallowedTools, ["Agent"]);
   }
@@ -275,7 +275,7 @@ Deno.test("execute_phase - reviewers and the split together carry all three defi
 // The sub-agent tier (Issue #3402)
 // ---------------------------------------------------------------------------
 
-Deno.test("execute_phase - a haiku host tier carries the haiku executor, both Fable reviewers and an explorer (Issues #3402, #5081)", async () => {
+Deno.test("execute_phase - a haiku host tier carries the haiku executor, both Opus 5.6 reviewers and an explorer (Issues #3402, #5081)", async () => {
   const options = await runPhase(true, undefined, true, {
     hostTier: "haiku",
   });
@@ -295,9 +295,9 @@ Deno.test("execute_phase - a haiku host tier carries the haiku executor, both Fa
   assertEquals(agents[ISSUE_EXECUTOR_AGENT_NAME]!.effort, "high");
   // The tier picks the executor, never the reviewers (owner decisions
   // 2026-10-22, #5081).
-  assertEquals(agents[STANDARDS_REVIEWER_AGENT_NAME]!.model, "fable");
+  assertEquals(agents[STANDARDS_REVIEWER_AGENT_NAME]!.model, "claude-opus-5-6");
   assertEquals(agents[STANDARDS_REVIEWER_AGENT_NAME]!.effort, "medium");
-  assertEquals(agents[SPEC_REVIEWER_AGENT_NAME]!.model, "fable");
+  assertEquals(agents[SPEC_REVIEWER_AGENT_NAME]!.model, "claude-opus-5-6");
   assertEquals(agents[SPEC_REVIEWER_AGENT_NAME]!.effort, "medium");
 });
 

@@ -383,8 +383,8 @@ every other phase are unchanged.
 2026-10-16).** The owner made both the defaults without waiting for the trial
 rule: `DEFAULT_CLAUDE_MODEL_ISSUE` is `sonnet` (at `high`) and
 `issue_sub_agent_tier` defaults to `"haiku"`. The PR reviewer was on Opus when
-this was decided; since the owner policy of 2026-11-12 (Issue #5081) the
-review-fleet-prs round runs `claude-fable-5-2` at `high` (see the role-model
+this was decided. As of 22 December 2026 the
+review-fleet-prs round runs `claude-opus-5-6` at `high` (see the role-model
 table below). An Opus manager cost about as much as a whole pre-split solo Opus
 run, so the subscription ran out and the fleet fell back to DeepSeek, which the
 owner judges worse than Haiku; the Opus review was what kept merged quality
@@ -751,14 +751,13 @@ Issue #2575) defines them instead, in
 
 | Agent | Model | Effort | Tools | Inputs |
 | --- | --- | --- | --- | --- |
-| `spec-reviewer` | `fable` (every tier) | `medium` | `Read`, `Grep`, `Glob`; `Agent` denied | the diff file and the issue body |
-| `standards-reviewer` | `fable` (every tier) | `medium` | `Read`, `Grep`, `Glob`; `Agent` denied | the diff file and `CODING-STANDARDS.md` |
+| `spec-reviewer` | `claude-opus-5-6` (every tier) | `medium` | `Read`, `Grep`, `Glob`; `Agent` denied | the diff file and the issue body |
+| `standards-reviewer` | `claude-opus-5-6` (every tier) | `medium` | `Read`, `Grep`, `Glob`; `Agent` denied | the diff file and `CODING-STANDARDS.md` |
 
-**Role models (owner policy 2026-11-12, Issue #5081).** Code review and
-planning take the best model the subscriptions can afford — Fable 5.2 — the
-actual work takes the daily drivers (Opus manages, Sonnet executes), and
-trivial phases stay on Haiku. It superseded the 2026-10-22 decision (#4142:
-Opus reviews, Sonnet manages, Haiku executes). On Codex each role takes the similar
+**Role models (22 December 2026).** Pin Claude code reviews to Opus 5.6.
+The explicit ID also selects the intended reviewer on CLIs whose `opus`
+alias still resolves to 5.5. Planning stays on Fable under #5081.
+On Codex each role takes the similar
 OpenAI tier: the [Codex routing tiers](#-codex-per-phase-routing) for the
 phases, and the external orchestrator's per-provider role defaults
 (`ROLE_DEFAULTS` in
@@ -768,24 +767,33 @@ default for that role rather than no model.
 
 | Role | Claude | Codex |
 | --- | --- | --- |
-| reviewer (in-run reviewers, pre-PR verifier, orchestrator reviewer, PR reviewer bot) | `fable` | `gpt-6-astra` |
+| reviewer (in-run reviewers, pre-PR verifier, orchestrator reviewer, PR reviewer bot) | `claude-opus-5-6` | `gpt-6-astra` |
 | planning-shaped phases | `fable` | `gpt-6-astra` |
 | manager (`issue` phase advisor) | `opus` | `gpt-6.1-sol` |
 | executor | `sonnet` | `gpt-6.1-sol` |
 | trivial phases (spelling, summarise, health, compaction) | `haiku` | `gpt-6-luna` |
 
-The PR reviewer bot runs `claude-fable-5-2` at `high` effort: per the
-release, Fable 5.2 at `high` scores about as Opus 5.5 at `max` on
-FrontierCode 2.0 at roughly half the cost per task. The review-fleet-prs round
-then falls back through this chain, and each link is taken only after a
-usage-limit refusal:
+The fleet reviewer requests high effort explicitly. The two in-run reviewers
+keep medium effort and separate read-only contexts. Check the served ID in
+the review record when comparing cost and results. Anthropic can route a
+request to an earlier model. An unexpected model or a refusal alone does
+not authorise retrying with another provider. Only usage limits trigger the fallback sequence.
 
-1. the configured model (`review_model` and `review_effort` in `.config.json`,
-   default `claude-fable-5-2` at `high`);
+[Anthropic’s rollout notes](https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6)
+describe 30-day data retention for self-serve Claude Platform Opus 5.6
+requests. Check account eligibility before using it with repositories that
+require zero data retention. An explicit `review_model` still wins for the
+fleet bot. The [Claude Code changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)
+lists the account and region restrictions for 2.1.354.
+
+The fleet reviewer tries these in order.
+
+1. The configured model (`review_model` and `review_effort` in `.config.json`,
+   default `claude-opus-5-6` at `high`);
 2. every other available Claude subscription, once each, on the configured
    model; a Fable-specific cap also triggers this rotation;
 3. Codex `gpt-6-astra` at `high`, when a credential reaches the round;
-4. for a configured Fable round, `claude-opus-5-5` at `xhigh` across the available
+4. for a configured Fable round, `claude-opus-5-6` at `xhigh` across the available
    Claude subscriptions, if Astra has no credential, executable or quota;
 5. DeepSeek `deepseek-v4-pro`, only after those eligible attempts exhaust quota.
 
@@ -803,13 +811,9 @@ standards say only review enforces, which is always a `violation` and is
 named on the `clean` line when checked (Issue #3230) — and anything else is
 listed as `optional` and not chased.
 
-**Expected effect.** Two review contexts run on Fable 5.2 ($8/$40 per MTok)
-at `medium` (Issue #5081). Before that they ran on Opus 5.5 ($4/$20 per MTok)
-at `medium`, below the advisor's `high`. They were on Sonnet 5.5 ($2/$10) —
-and the Standards reviewer on Haiku on the Haiku tier — until the owner
-decided on 2026-10-22 that Opus does the code reviews: the review is what
-keeps merged quality high, and a send-back round costs more than the review.
-No fleet figure is claimed; the before/after check produces it.
+**Expected effect.** Opus 5.6 has half the input and output list prices
+of Fable 5.2. Compare cost per merged PR and the share sent back for changes
+before inferring savings. Effort and token counts can differ.
 
 **Default.** The key is **on by default** since Issue #2812; set it `false` to
 let the reviewers inherit the advisor's model again. It is judged by the
@@ -3177,17 +3181,17 @@ reconciliation.
 
 > **Applies to:** `claude` ✅ · `codex` ✅ · `gemini` ✅ · `deepseek` ✅ — `MODEL_PRICING` carries the Claude rows Anthropic bills **and** an **API-equivalent** row for each of the eight routable Codex, Gemini and DeepSeek ids (`gpt-5-codex`, `gpt-5-mini`, `gpt-5`, `gemini-2.5-pro`, `gemini-2.5-flash-lite`, `gemini-2.5-flash`, `deepseek-v4-pro`, `deepseek-flash`). An API-equivalent figure is the vendor's API list price for the same tokens, labelled `(API-equivalent)` on its run-stats sub-bullet — never a bill, because each provider runs on a fixed-price subscription. An id outside the table is still charged at the dearest known rate and named in `unpricedModels`.
 
-Approximate list prices (USD per million tokens, as of September 2026):
+Approximate list prices (USD per million tokens, Claude 5.6 rates checked 22 December 2026):
 
 | Model | Input | Output | Cache Write | Cache Read |
 |-------|------:|-------:|------------:|-----------:|
 | Claude Fable 5.1 | $10.00 | $50.00 | $12.50 | $0.25 |
 | Claude Fable 5 | $10.00 | $50.00 | $12.50 | $1.00 |
-| Claude Opus 5.5 | $4.00 | $20.00 | $5.00 | $0.20 |
+| Claude Opus 5.5 and 5.6 | $4.00 | $20.00 | $5.00 | $0.20 |
 | Claude Opus 5.0–5.4 | $5.00 | $25.00 | $6.25 | $0.50 |
 | Claude Opus 4.5–4.8 | $5.00 | $25.00 | $6.25 | $0.50 |
 | Claude Opus 4.0/4.1 | $15.00 | $75.00 | $18.75 | $1.50 |
-| Claude Sonnet 5.5 | $2.00 | $10.00 | $2.50 | $0.20 |
+| Claude Sonnet 5.5 and 5.6 | $2.00 | $10.00 | $2.50 | $0.10 |
 | Claude Sonnet 5 | $2.00 | $10.00 | $2.50 | $0.20 |
 | Claude Sonnet 4.6 | $3.00 | $15.00 | $3.75 | $0.30 |
 | Claude Haiku 5.5 (≤100k prompt tokens) | $0.10 | $0.50 | $0.125 | $0.01 |
@@ -3241,8 +3245,8 @@ step-change in capability over Opus 4.8 for free. The `claude-opus-5` pricing ro
 and the 5-family fallback parser were added together so Opus 5 traffic is
 never dropped from cost tracking.
 
-**Opus 5.5** (model id `claude-opus-5-5`, and what the alias `opus` now resolves
-to) is cheaper again on every rate — $4 / $20 per MTok, cache $5.00 / $0.20 —
+**Opus 5.5 and 5.6** (`claude-opus-5-5` and `claude-opus-5-6`)
+share the same rate. Each is cheaper again on every rate — $4 / $20 per MTok, cache $5.00 / $0.20 —
 with cache hits at 0.05× the base input rate rather than the usual 0.1×
 (Issue #2543). Its row precedes the broader `claude-opus-5` key, per
 `MODEL_PRICING`'s more-specific-first rule, and `lookupModelPricing` prices any
@@ -3268,10 +3272,10 @@ otherwise, in a note beside the table:
 > the standard price. The previously scheduled increase to $3/$15 per million
 > input/output tokens on September 1, 2026 will not occur.
 
-**Sonnet 5.5** (model id `claude-sonnet-5-5`, and what the alias `sonnet` now
-resolves to) keeps the same $2 / $10 rate, cache $2.50 / $0.20 — exactly half
-of Opus 5.5 on every rate (Issue #2812). Its row precedes the broader
-`claude-sonnet-5` key so first-match lookup names it explicitly.
+**Sonnet 5.5 and 5.6** use the same $2 / $10 input and output prices
+as Sonnet 5. The [published cache read rate](https://platform.claude.com/docs/en/about-claude/pricing)
+falls to $0.10 per million tokens for 5.5 and 5.6. Cache writes for five
+minutes remain $2.50. Older Sonnet 5 IDs retain their $0.20 cache read rate.
 
 Sonnet is the default for the reactive phases (`ci_fix`, `pr_feedback`,
 `quality_fix`) since Issue #2812, for the `issue`-phase executors and reviewer
