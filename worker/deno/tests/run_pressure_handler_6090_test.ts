@@ -109,13 +109,20 @@ Deno.test("runCoreLoop runs agent-backed handlers inside withRunPressureTicks an
   });
 });
 
-Deno.test("an agent-backed handler runs unwrapped when withRunPressureTicks is absent (Issue #6090)", async () => {
-  let ran = false;
+Deno.test("agent-backed handlers run unwrapped, without error, when withRunPressureTicks is absent (Issue #6090)", async () => {
+  const calls: string[] = [];
+  const errors: string[] = [];
   await runOneCycle({
+    logError: (message) => errors.push(message),
     findAndProcessPrFeedback: () => {
-      ran = true;
+      calls.push("prFeedback");
+      return Promise.resolve({ ok: true, value: { processed: false } });
+    },
+    findAndProcessCiFailure: () => {
+      calls.push("ciFix");
       return Promise.resolve({ ok: true, value: { processed: false } });
     },
   });
-  assert(ran);
+  assertEquals(calls, ["prFeedback", "ciFix"]);
+  assertEquals(errors, []);
 });

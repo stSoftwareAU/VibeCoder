@@ -79,11 +79,16 @@ Issues cited in the diff:
 
 ## Acceptance Criteria
 
-- **missing** — a container wedged and the launcher watchdog reaped it, so the
-  run never released its claim — reason: external: the cause of the freeze is in
-  the worker log, guest probes and boot logs in `~/logs/hard-kill-archive/` on
-  GRQ-3, which an operator on that host must read. This PR only makes the next
-  such report carry the guest's memory and pressure reading.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — a container wedged and the launcher watchdog reaped it, so the
+  run never released its claim — evidence:
+  `worker/deno/tests/run_pressure_handler_6090_test.ts::runCoreLoop runs agent-backed handlers inside withRunPressureTicks and leaves the others unwrapped (Issue #6090)`
+  — reviewer: partial — reason: the diff only adds diagnostics (the next hard
+  kill in PR feedback or a CI fix will carry a last liveness tick); it does not
+  fix the wedge or change that a reaped run never releases its claim, because
+  the cause is in `~/logs/hard-kill-archive/` on GRQ-3, which an operator on
+  that host must read.
 
 ## Test Plan
 
@@ -96,8 +101,13 @@ Issues cited in the diff:
     injected `withRunPressureTicks`, and runs Update PR Branches (not agent
     backed) outside it. All three ran (positive control). Before the
     `run_core.ts` change it failed with `prFeedback: false, ciFix: false`.
-  - **No dependency:** without `withRunPressureTicks`, PR Feedback still runs.
+  - **No dependency:** without `withRunPressureTicks`, the loop calls PR
+    Feedback then CI Fix (asserted as exactly `["prFeedback", "ciFix"]`) and
+    logs no error (asserted as exactly `[]`). With the `run_core.ts` guard
+    changed to call `deps.withRunPressureTicks!` unconditionally, this test
+    failed: the error log was not empty.
 - No existing test was edited.
+- `deno test -A tests/run_pressure_handler_6090_test.ts`: 3 passed, 0 failed.
 - `deno task test:unit` on `run_pressure_handler_6090_test.ts`,
   `run_pressure_wiring_4815_test.ts`, `run_core_watchdog_test.ts`,
   `hard_kill_guest_facts_test.ts` and `handler_watchdog_scope_test.ts`: 76
