@@ -6,13 +6,14 @@ The "`shellcheck`" failures were never ShellCheck findings. In every
 babysitter-pushed failing run, the `Run ShellCheck` step passed. The step that
 failed was `Run script tests` in the same job, with
 `./scripts/run-script-tests.sh: line 36: …/scripts/test-research-once.sh:
-Permission denied`. Each babysitter commit had changed the scripts it edited
-from mode `100755` to `100644`. The agent's edit tool replaces a file at the
-default mode, and the host stages with `core.filemode = true`, so that mode was
-committed. `validateAndCommit` (`worker/deno/commands/fleet_pr_babysitter.ts`)
-now restores the executable bit, before it commits, on each file whose content
-the repair changed and whose mode dropped from `100755` to `100644` against the
-commit baseline. Closes #5715.
+Permission denied`.
+Each babysitter commit had changed the scripts it edited from mode `100755` to
+`100644`. The agent's edit tool replaces a file at the default mode, and the
+host stages with `core.filemode = true`, so that mode was committed.
+`validateAndCommit` (`worker/deno/commands/fleet_pr_babysitter.ts`) now restores
+the executable bit, before it commits, on each file whose content the repair
+changed and whose mode dropped from `100755` to `100644` against the commit
+baseline. Closes #5715.
 
 ## Spec
 
@@ -22,32 +23,33 @@ commit baseline. Closes #5715.
   the host commit, not a skipped ShellCheck run. The tree gate already runs the
   repository's own ShellCheck step: `shellcheckDelegations` returns this repo's
   `git ls-files -z '*.sh' | xargs -0 --no-run-if-empty shellcheck -x
-  --severity=style` step as a delegation, which `runAffectedShellcheckChecks`
-  runs as CI does whenever a `.sh` file changes (probed in this run against the
-  real workflow).
+  --severity=style`
+  step as a delegation, which `runAffectedShellcheckChecks` runs as CI does
+  whenever a `.sh` file changes (probed in this run against the real workflow).
 - Fixing the mode at the commit removes the fault for every CI step that runs a
   script directly, not only this repository's test runner.
 
 ### Essential Design Decisions
 
-- A file's bit is restored only when its content changed too. An edit tool
-  drops the mode only when it rewrites a file, so a deliberate `chmod -x` with
-  no edit is committed as the repair made it. A new file is never guessed
-  executable.
+- A file's bit is restored only when its content changed too. An edit tool drops
+  the mode only when it rewrites a file, so a deliberate `chmod -x` with no edit
+  is committed as the repair made it. A new file is never guessed executable.
 - The comparison uses the commit's own baseline (`checkBaseline`). That is the
   merged tree when the base was merged in, so a mode the base itself dropped is
   kept.
-- The working-tree file is `chmod`ed and re-staged instead of only being
-  changed in the index, so the tree stays clean after the commit. A path that
-  is not a regular file, or a malformed `git diff --raw` record, throws rather
-  than being skipped.
+- The working-tree file is `chmod`ed and re-staged instead of only being changed
+  in the index, so the tree stays clean after the commit. A path that is not a
+  regular file, or a malformed `git diff --raw` record, throws rather than being
+  skipped.
 - The tree gate still does not run the `Run script tests` step itself. Running
   arbitrary non-ShellCheck workflow steps would be a wider change than this
   issue, and the cause it surfaced is fixed at its source.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@76c4706c4046 — since 2026-12-01T17:42:52Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: **actionable**.
+- Intent revalidation: clear — reviewed main@76c4706c4046 — since
+  2026-12-01T17:42:52Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: **actionable**.
 - The repository is private. Its `shellcheck` job has `Check bash syntax`,
   `Install pinned ShellCheck`, `Run ShellCheck` and `Run script tests` steps.
   The step conclusions and logs of the babysitter-pushed failing runs, and the
@@ -74,7 +76,8 @@ flowchart LR
 
 Issue numbers cited as provenance:
 
-- #5715: Shift left: fleet PRs keep failing CI on `shellcheck` that a local gate could catch
+- #5715: Shift left: fleet PRs keep failing CI on `shellcheck` that a local gate
+  could catch
 - #6092: Shift-left names the job's tool for a failing step that does not run it
 
 ## Test Plan
@@ -88,8 +91,8 @@ Issue numbers cited as provenance:
   - `a mode change with no content change is committed as the repair made it`,
     `an added script is not guessed executable` and
     `after a base merge, a mode the base itself dropped is kept` pin the limits
-    of the guard. They are green on base by design. The merge case would fail
-    if the comparison used `HEAD` instead of the merged tree.
+    of the guard. They are green on base by design. The merge case would fail if
+    the comparison used `HEAD` instead of the merged tree.
 - `deno task test:unit tests/babysitter_exec_bit_5715_test.ts tests/fleet_pr_babysitter_single_push_test.ts tests/fleet_pr_babysitter_git_hardening_test.ts`:
   30 passed, 0 failed. `deno fmt --check`, `deno lint` and `deno check` on the
   changed files are clean.
