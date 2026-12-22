@@ -188,6 +188,23 @@ Deno.test("reviewer accuracy: a term is a whole word unless it ends in a star", 
   assertEquals(found("open", "it opens the file"), false);
   assertEquals(found("open*", "it opens the file"), true);
   assertEquals(found("open*", "the file is reopened"), false);
+  assertEquals(found("open", "reopened, so open it once"), true);
+});
+
+Deno.test("reviewer accuracy: a matcher with an empty term is refused", () => {
+  for (const term of ["", " ", "*"]) {
+    const finding = { ...defect.findings[0]!, terms: [["open", term]] };
+    assertThrows(
+      () =>
+        validateReviewCorpus({
+          revision: "r",
+          excluded: [],
+          cases: [{ ...defect, findings: [finding] }],
+        }),
+      Error,
+      "matcher",
+    );
+  }
 });
 
 Deno.test("reviewer accuracy: a security defect must be labelled critical", () => {

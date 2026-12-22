@@ -124,7 +124,9 @@ export function validateReviewCorpus(corpus: ReviewCorpus): void {
     for (const f of c.findings) {
       if (
         f.files.length === 0 || f.terms.length === 0 ||
-        f.terms.some((group) => group.length === 0)
+        f.terms.some((group) =>
+          group.length === 0 || group.some((t) => /^\s*\*?$/.test(t))
+        )
       ) fail(`finding ${f.id} has no matcher`);
       if (c.category === "security" && !f.critical) {
         fail(`finding ${f.id} is a security defect, so it must be critical`);
@@ -263,12 +265,18 @@ function blockingItems(review: ReviewReply): { file: string; text: string }[] {
 
 function hasTerm(text: string, term: string): boolean {
   const stem = term.endsWith("*");
-  const literal = (stem ? term.slice(0, -1) : term)
-    .replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(
-    `(?<![\\p{L}\\p{N}])${literal}${stem ? "" : "(?![\\p{L}\\p{N}])"}`,
-    "iu",
-  ).test(text);
+  const wanted = (stem ? term.slice(0, -1) : term).toLowerCase();
+  const lower = text.toLowerCase();
+  for (
+    let at = lower.indexOf(wanted);
+    at !== -1;
+    at = lower.indexOf(wanted, at + 1)
+  ) {
+    const startsWord = !/[\p{L}\p{N}]$/u.test(lower.slice(0, at));
+    const endsWord = !/^[\p{L}\p{N}]/u.test(lower.slice(at + wanted.length));
+    if (startsWord && (stem || endsWord)) return true;
+  }
+  return false;
 }
 
 function matches(
