@@ -24,8 +24,8 @@ for the next claim. Closes #6086.
   prompt's length cut cannot remove it.
 - Commits blocked by the gate's secret scan are not pushed. The run still parks,
   and the release comment says that the commits are only in the local clone.
-- Commits are now pushed even when the handover note cannot be written, which a
-  full disk can cause.
+- Commits held back by a gate are pushed even when the handover note cannot be
+  written, which a full disk can cause.
 - A real disk-full error (`ENOSPC`) is still `internal_error`.
 
 ### Undiscoverable Facts

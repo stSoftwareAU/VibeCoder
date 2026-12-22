@@ -610,8 +610,8 @@ export async function preserveRunWip(
   // Commits a gate held back are local only, so a note that was wanted but not
   // written (a full disk) must not end preservation before the push below
   // (Issue #6086).
-  const commitsMayBeLocal = wipCommits > 0 && options.handover !== undefined &&
-    options.inspectWorkingTree !== false;
+  const commitsMayBeLocal = wipCommits > 0 &&
+    options.handover?.blockedGate !== undefined;
   if (dirtyFiles === 0 && !noteWritten && !commitsMayBeLocal) {
     if (wipCommits === 0) {
       // A resumed run that changed nothing leaves HEAD on the already-pushed
