@@ -39,8 +39,10 @@ Part of #5776.
   corpus, evaluator, harness and owner runbook. The other listed commits (#6065,
   #6060, #6057 and earlier) do not contradict them.
 - Observed in this run on `vibe-coder-21465`: `docker` and `podman` were absent
-  from PATH, `/var/run/docker.sock` did not exist, and `claude auth status
-  --json` reported `loggedIn: false` and `authMethod: "none"`.
+  from PATH, `/var/run/docker.sock` did not exist, and
+  `claude auth status
+  --json` reported `loggedIn: false` and
+  `authMethod: "none"`.
 
 ## Evidence
 
@@ -98,14 +100,14 @@ Documentation-only change; no UI files changed.
   `evals/retired_paths/self-test-20261221.json` (#6059) — reviewer: met
 - **missing** — Run explicitly invoked, bounded baseline vs existing
   instruction/checklist improvement on identical cases with held-out controls
-  and subscription-first usage. — reviewer: partial — reason: external: an
-  owner must run the opt-in command in `evals/retired_paths/README.md` (Owner
-  step) on a machine with Docker or Podman, the worker image and a Claude
-  subscription login, then record the results there. The reviewer said
-  `partial` because the runner exists. It is recorded as `missing` because the
-  criterion is the run itself, and no cell has been measured. Agent runs on
-  `vibe-coder-81635`, `vibe-coder-45830` and `vibe-coder-21465` had no container
-  runtime, and the last two also had no subscription login.
+  and subscription-first usage. — reviewer: partial — reason: external: an owner
+  must run the opt-in command in `evals/retired_paths/README.md` (Owner step) on
+  a machine with Docker or Podman, the worker image and a Claude subscription
+  login, then record the results there. The reviewer said `partial` because the
+  runner exists. It is recorded as `missing` because the criterion is the run
+  itself, and no cell has been measured. Agent runs on `vibe-coder-81635`,
+  `vibe-coder-45830` and `vibe-coder-21465` had no container runtime, and the
+  last two also had no subscription login.
 - **met** — Keep actual delivery tests focused on the changed rule and affected
   paths; no recurring deletion/mutation scan, coverage quota, mandatory proof
   artefact, deployment gate or weakening of #5692's meaningful test protection.
@@ -123,13 +125,13 @@ Documentation-only change; no UI files changed.
   reason: fixed in this diff; the README now names the run and the retry, and
   limits the match claim to the two artefacts that were compared
 - **violation** — PR summary not refreshed: the summary on the base described
-  the earlier PR — evidence: `docs/archive/pr-summaries/pr-summary-5776.md:1` — reason:
-  fixed in this diff; this summary replaces it
+  the earlier PR — evidence: `docs/archive/pr-summaries/pr-summary-5776.md:1` —
+  reason: fixed in this diff; this summary replaces it
 - **clean** — Review-enforced rules checked: named tests exist, no result
-  placeholders, the only new issue number (#6082) is listed under Evidence, no other issue's behaviour described
-  as present, insertion context still reads correctly, and blocked runs are
-  recorded as unknown, not as passes. No secrets or hidden files are added.
-  Australian English throughout.
+  placeholders, the only new issue number (#6082) is listed under Evidence, no
+  other issue's behaviour described as present, insertion context still reads
+  correctly, and blocked runs are recorded as unknown, not as passes. No secrets
+  or hidden files are added. Australian English throughout.
 
 ## Test Plan
 
@@ -145,8 +147,8 @@ Documentation-only change; no UI files changed.
   `PermissionDenied` on `lstat '/home/vibe/.vibe-coder/credentials/gh'`. That
   test runs only when the process can see a credential mount, and this diff
   changes no code. The failure is therefore pre-existing and depends on the
-  agent context, so I filed it as #6082. The serial pass of 47 tests was not
-  run because the parallel pass failed.
+  agent context, so I filed it as #6082. The serial pass of 47 tests was not run
+  because the parallel pass failed.
 
 Not checked: live model outcomes, token and cost figures, and any effect of the
 guidance. All of these wait on the owner step. Hosts other than
