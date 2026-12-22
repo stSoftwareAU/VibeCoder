@@ -116,6 +116,9 @@ function descriptor(): ContainerRuntimeDescriptor {
 async function planFor(configFile: string): Promise<ContainerLaunchPlan> {
   const extension = await resolve(configFile);
   return buildContainerLaunchPlan({
+    providerCredentialSources: {
+      claude: "/home/operator/.vibe-coder/credentials-staged/claude",
+    },
     descriptor: descriptor(),
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",

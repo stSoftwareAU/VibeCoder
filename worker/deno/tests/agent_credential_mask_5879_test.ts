@@ -537,6 +537,63 @@ exec unshare --user --map-root-user --mount -- /bin/sh -c "$inner" "$@"
 
 Deno.test({
   name:
+    "Issue #5973: the probe refuses when the worker process is reachable through /proc, and the real namespace denies it",
+  permissions: { run: true, read: true, write: true, env: true },
+  async fn() {
+    if (!await userNamespacesAvailable()) return;
+    const ownUid = resolveOwnUid();
+    const dir = await Deno.makeTempDir({ prefix: "agent_proc_probe_5973_" });
+    // Owned by this test and inheriting its uid, as the worker process is.
+    const worker = new Deno.Command("sleep", {
+      args: ["60"],
+      stdin: "null",
+      stdout: "null",
+      stderr: "null",
+    }).spawn();
+    try {
+      // Runs the command with no namespace at all: the masks are empty, so only
+      // the process check can notice.
+      const stub = `${dir}/unshare-without-namespaces`;
+      await Deno.writeTextFile(
+        stub,
+        String.raw`#!/bin/sh
+while [ "$1" != "--" ]; do shift; done
+shift 3
+inner=$(printf '%s' "$1" | sed -e 's/exec unshare .* -- env/exec env/')
+shift
+exec /bin/sh -c "$inner" "$@"
+`,
+      );
+      await Deno.chmod(stub, 0o755);
+      const exposed = await probeAgentCredentialMask(
+        [],
+        ownUid,
+        stub,
+        [],
+        worker.pid,
+      );
+      assertEquals(exposed.ok, false);
+      if (exposed.ok) throw new Error("a reachable worker process passed");
+      assertStringIncludes(exposed.reason, "still reachable through /proc");
+      // Control: without a worker PID the same stub passes, so the refusal above
+      // came from the process check.
+      assertEquals(await probeAgentCredentialMask([], ownUid, stub), {
+        ok: true,
+      });
+      assertEquals(
+        await probeAgentCredentialMask([], ownUid, "unshare", [], worker.pid),
+        { ok: true },
+      );
+    } finally {
+      worker.kill("SIGKILL");
+      await worker.status;
+      await Deno.remove(dir, { recursive: true });
+    }
+  },
+});
+
+Deno.test({
+  name:
     "probeAgentCredentialMask refuses a file mask whose mount silently does not hide it, and the real unshare with the same mask is ok (Issue #5879)",
   permissions: { run: true, read: true, write: true, env: true },
   async fn() {

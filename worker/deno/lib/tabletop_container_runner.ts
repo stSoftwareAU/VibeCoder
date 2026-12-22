@@ -249,7 +249,10 @@ async function buildHostFixture(
   await Deno.chmod(outboxPath, 0o666);
   await Deno.chmod(runLogPath, 0o666);
 
+  const stagedProvider = `${root}/provider-staged/claude`;
+  await makeSharedDir(stagedProvider);
   const plan = buildContainerLaunchPlan({
+    providerCredentialSources: { claude: stagedProvider },
     descriptor,
     manifest,
     image,
