@@ -2100,9 +2100,11 @@ does not depend on the agent noticing:
   - a network command (`curl`, `wget`, `nc`, `iwr` and the like) or
     interpreter network API to a host outside the package hosts of
     `egress_allowlist.ts` (loopback aside), or to an unreadable host. A host is
-    read from a URL under any scheme except `file://`, or from a quoted string
-    literal that is an argument of a function call (it sits inside the call's
-    parentheses, for example `FTP('evil.example')` or
+    read from a URL under any scheme except `file://`. The URL walk resumes
+    after each scheme's `://`, including `file://`, so a second URL starting
+    inside the matched authority is read too. Hosts are also read from a quoted
+    string literal that is an argument of a function call (it sits inside the
+    call's parentheses, for example `FTP('evil.example')` or
     `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
     argument such as `grep "foo.bar"` is not a function call). A literal whose
     quotes are backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts when
@@ -2185,7 +2187,11 @@ does not depend on the agent noticing:
     call-argument host literal, shell assignment or positional host argument,
     to a host outside the package hosts (loopback aside, as above), unless every
     command on the row is `echo` or `printf` (a row naming no command, such as
-    a bare `HOST="x"` assignment, is still judged). Value rows (`name:`, an
+    a bare `HOST="x"` assignment, is still judged). Separators (`;`, `&&`, `|`)
+    inside quoted print arguments are text; actual command separators and
+    commands in substitutions are still judged. So are a `printf` whose first
+    argument is or may be an option (`-v` can run a quoted substitution) and a
+    print redirected to `/dev/tcp` or `/dev/udp`. Value rows (`name:`, an
     `env:` or `with:` value) are not judged. A line of a block scalar under another key
     (`body: |`, an `env:` variable) is not shell;
   - in a deployment workflow (file name matches deploy, release or publish, or
