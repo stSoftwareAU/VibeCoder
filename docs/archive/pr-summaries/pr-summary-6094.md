@@ -220,14 +220,13 @@ Issue numbers this diff cites as provenance:
 
 Not done or not checked:
 
-- The credential live test could not pass inside the agent's masked namespace.
-  I did not check whether the worker's pre-push gate runs inside or outside that
+- The credential live test could not pass inside the agent's masked namespace. I
+  did not check whether the worker's pre-push gate runs inside or outside that
   namespace.
-- Both earlier pre-push blocks quoted only
-  `deno task test:unit (2270 files)` / `(2272 files)` `failed with exit code 1`.
-  The failing test was cut off in the worker log as well. The whole-suite run
-  above found no failure other than the masked live probe, so I could not
-  reproduce another cause.
+- Both earlier pre-push blocks quoted only `deno task test:unit (2270 files)` /
+  `(2272 files)` `failed with exit code 1`. The failing test was cut off in the
+  worker log as well. The whole-suite run above found no failure other than the
+  masked live probe, so I could not reproduce another cause.
 - Release by a trusted comment or re-label was not implemented. Only release by
   edit was.
 
