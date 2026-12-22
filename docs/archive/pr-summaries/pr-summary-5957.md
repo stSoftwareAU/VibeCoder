@@ -1,145 +1,107 @@
+# PR Summary — Issue #5957
+
 ## Summary
 
-The milestone resolution gate can now verify a Node repository whose
-`./quality.sh` fails on this host for every tree, the default branch tip
-included. When `quality.sh` fails on the resolved tree (and did not time out),
-the gate runs the same script on the default branch tip (`HEAD^2`) in a
-temporary detached worktree. It accepts the resolution only when the failure is
-provably the tip's own and the resolved tree passed every step the tip passed.
-The failing step, and every step after it, is left to the milestone PR's CI in
-`suiteLeftToCi`. Every other failure is still refused. Closes #5957.
+The milestone resolution gate refused, every cycle, a resolution of a private
+Node repository whose `quality.sh` fails at its Cypress step on the fleet host.
+npm 12 blocks Cypress's install script ("not covered by allowScripts") and the
+fallback download fails, so the default branch tip fails the same way. A
+`quality.sh` failure that is not a timeout is now compared with a run of the
+same script on the default branch tip (`HEAD^2` of the resolution merge), in a
+temporary detached worktree the gate creates and removes. The resolution is
+accepted only when the merged tree's failure is the tip's own failure, compared
+exactly. The `✅` steps the merged tree passed are the verification. The
+failing step and every step after it are left to the milestone PR's CI and
+named as such.
 
-This redoes the closed PR #6000 from `main`. It keeps that PR's default-tip
-worktree and credential hand-off, and fixes its outstanding review findings: a
-matching `❌` step label is no longer enough, a step that never ran is no longer
-counted as verified, and the credential tests now assert outcomes, not mock
-calls.
+This run resumes the abandoned branch of PR #6040, as the 19 December triage
+comment asked, and fixes its outstanding review findings. Comparison keys are
+no longer duration-masked or secret-redacted, so `Received: "3s"` is not
+matched against the tip's `Received: "2s"`. Output after a `❌` marker is
+compared up to the next step mark. Step marks count only at the start of a
+line. The tests answer by command and checked-out content and do not count
+mock calls. Closes #5957.
 
 ## Spec
 
 ### Intent and Rationale
 
-- The affected repository has no `deno.json(c)` or `Cargo.toml`, so its
-  `quality.sh` is the whole verification (Issue #5731). On the fleet host the
-  script fails at Cypress for any tree, so before this change every resolution
-  was refused, cycle after cycle.
-- Comparing the whole output was ruled out in the issue's diagnosis: asset
-  hashes, paths and the milestone's new content differ on every run. So the rule
-  compares three things, with tree paths masked: the `❌` failing-step lines,
-  the failure diagnostics (unmarked lines with a failure word), and the `✅`
-  passed-step lines.
+- `quality.sh` is the whole verification of a tree with no Deno or Cargo project (Issue #5731), so a host-only failure in it refused every resolution, uncharged, forever. The default tip is the only reference that separates "the host cannot run this step" from "the resolution broke this step".
+- The issue says to fix the gate, not the conflict. Running the script on the tip in a worktree reuses the repository's own check unchanged. It does not need a Cypress-specific pattern that would break on the next host gap.
 
 ### Essential Design Decisions
 
-- Fail closed (`decideSharedQualityFailure` in
-  `worker/deno/lib/resolution_gate_default_tip.ts`). It accepts only when all of
-  these hold:
-  - the tip exits non-zero with the same code;
-  - every merged `❌` line is on the tip;
-  - the merged run has at least one diagnostic, and every one of them is on the
-    tip (an extra `FAIL dropped.test.js` behind a shared `❌ Tests failed` is
-    refused, and so is a bare stage line);
-  - the merged run has at least one `✅` line and every `✅` step the tip passes
-    (digits masked).
-- An unexecuted step is not proof. On acceptance `quality.sh` is not recorded as
-  passed. The detail names the `✅` steps that verified the tree, and the
-  failing step and every step after it go into `suiteLeftToCi`, so the sync
-  note, the conflict comment and the commit message say `TESTS LEFT TO CI`.
-  Those three texts are reworded so they are true for this case too (they used
-  to name only the unreachable module host).
-- The tip runs from a worktree beside the clone, created with
-  `core.hooksPath=/dev/null` and removed in `finally`; cleanup failures are
-  appended to the detail. The tip run gets the resolved clone's declared
-  `quality_credentials` through `credentialDir`.
-- Assumption: the fleet's `quality.sh` scripts mark steps with `✅` and `❌`. A
-  script that does not is refused, as before.
+- Fail closed. The gate refuses when the tip passes, the exit codes differ, the merged run has no `❌` line or no failure diagnostic, the merged run has a `❌` line, diagnostic or failing-step output line the tip lacks, the merged run has no `✅` step, the tip passes a `✅` step the tree did not, the merge has no second parent, the worktree cannot be made, no budget is left, or the tip's run times out, cannot run or is left to CI. A timed-out merged run keeps its `check-timed-out` cause and gets no tip run.
+- Matching step labels are not proof (the owner's 19 December comment). The `❌` lines, the failure diagnostics and every line of the failing step's output are compared exactly. Only tree paths are masked, ANSI is stripped, whitespace is collapsed and `⏱` timing lines are dropped. No duration is masked and no secret is redacted in a comparison key. Secrets are redacted only in printed reasons. The `✅` step identity masks durations and test counts, because it decides "same step", not "same failure".
+- An unexecuted later check is not counted as verified. The passed detail says quality.sh failed at the shared step and that "that step and every step after it did not complete here". The note travels in `suiteLeftToCi`, and the commit message, the conflict comment and the sync note say a check did not run *or did not complete*. The detail never says quality.sh passed.
+- The tip worktree sits beside the clone, so the gate credential source cannot find its repository. The tip run is therefore handed the clone as `credentialDir` and gets the same declared `quality_credentials` as the merged run.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@f91221e0b187 — since
-  2026-12-15T02:00:01Z (issue opened) — NOT verified:
-  `milestone_resolution_gate.ts` is named without a directory, and it is not a
-  file at the root of main. Classification: **actionable**. The worker's check
-  was unverified, and the GitHub API was rate-limited during this run, so I did
-  not list commits with `gh api`. Instead I read
-  `git diff 6a216fce origin/main -- worker/deno/lib/milestone_resolution_gate.ts`,
-  which is empty, so the file is unchanged on main since PR #6000's base.
-- From the diagnosis comment on the issue: on the merged tree every stage before
-  Cypress passed, and the default tip fails identically at Cypress (exit 1,
-  Cypress binary not installable on the host).
-- Owner triage (19 December): do not treat matching step labels or an unexecuted
-  later check as proof, and keep fail-closed handling.
-- The agent sandbox's git guard shim drops a `-m` argument when a line after a
-  newline is over about 1024 characters, which made two sync tests fail only
-  under that shim. The resolution commit message's one-line paragraph is kept at
-  994 characters.
+- Intent revalidation: unverified — reviewed main@c0c8f03e4aaa — since 2026-12-15T02:00:01Z (issue opened) — NOT verified: `milestone_resolution_gate.ts` is named without a directory and is not a file at the root of main, so it was not checked. Classification: **actionable**. I checked it myself: `gh api "repos/stSoftwareAU/VibeCoder/commits?sha=main&since=2026-12-15T02:00:01Z&path=worker/deno/lib/milestone_resolution_gate.ts"` returns no commits, and the repository has no `INTENT.md`.
+- The cause was diagnosed in the issue comment of 17 December by reproducing the merge of `7edb5780a75d` into `1703a6ff53e7`. Every stage before Cypress passed on the merged tree, and the default tip failed at Cypress with exit 1. The private repository's name is withheld, and the 15 and 20 December host logs were not available to this run.
+- The fleet host runs npm 12.2.3, whose default `allowScripts` policy blocks install scripts. That is why Cypress has no binary here, while CI does.
 
 ## Evidence
 
-Backend only; there is no UI change. The diagram shows the gate's new branch:
+Backend/CLI change; no UI file is touched. The tests below cover it.
 
 ```mermaid
 flowchart TD
-    Q["quality.sh on resolved tree"] -->|exit 0| P["passed"]
-    Q -->|timed out| R1["refused: check-timed-out"]
-    Q -->|non-zero| T["quality.sh on HEAD^2 worktree"]
-    T -->|"cannot run / times out / no budget / not a merge"| R2["refused"]
-    T --> D{"same exit, ❌ ⊆ tip, diagnostics ⊆ tip (≥1), ✅ ⊇ tip (≥1)"}
-    D -->|no| R3["refused, reason names the line"]
-    D -->|yes| A["passed: ✅ steps verified; failing step onward in suiteLeftToCi"]
+    Q[quality.sh on resolved tree] -->|exit 0| P[passed]
+    Q -->|timed out| R1[refused: check-timed-out]
+    Q -->|failed| W[run quality.sh on HEAD^2 in a temp worktree]
+    W -->|worktree / budget / tip run problem| R2[refused]
+    W --> C{tip fails with same exit code,<br/>every ❌ line, diagnostic and failing-step<br/>output line matched exactly,<br/>and every tip ✅ step passed on the tree?}
+    C -->|no| R3[refused, reason names the line]
+    C -->|yes| A[passed: ✅ steps verified;<br/>failing step and later steps left to CI]
+    W -.->|always| X[worktree removed and pruned]
 ```
+
+Issue numbers cited as provenance:
+
+- #5957: Milestone sync gate cannot verify a resolution it keeps refusing: a private fleet repo (85a19344a2d1)
+- #5731, #4422, #4441, #4326 and #974 are existing gate-history citations next to the lines they already annotate.
 
 ## Reproduction
 
-- **symptom** — the resolution gate refused every resolution of a Node
-  repository whose `quality.sh` fails at Cypress on the host, the default tip
-  included, so the milestone was held for good
-- **status** — `verified` — with `origin/main`'s
-  `worker/deno/lib/milestone_resolution_gate.ts` restored, the regression test
-  failed (`AssertionError: Values are not equal`, the status was `failed`); it
-  passes on the head
-- **regression test** —
-  `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts::verifyResolvedTree - a quality.sh failure the default branch tip also has is accepted and left to CI (Issue #5957)`
+- **symptom** — the resolution gate refused every resolution of a Node repository whose `quality.sh` fails at its Cypress step on the host, the default tip included, so the milestone was held back every cycle
+- **status** — `verified` — with `origin/main`'s `worker/deno/lib/milestone_resolution_gate.ts` restored, the regression test failed (`AssertionError: Values are not equal. - failed + passed`); it passes on the head. The three new review-finding tests (changed quoted duration, non-`⏱` duration control, differing secret) and the two classification tests (output after `❌`, mid-line `✅`) each failed against the previous branch head's helper and pass now.
+- **regression test** — `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts::verifyResolvedTree - a quality.sh failure the default branch tip also has is accepted and left to CI (Issue #5957)`
+
+## Standards Review
+
+<!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
+
+- **violation** — Prose about the PR's own change / no silent pass: output after a `❌` marker was dropped when a `✅` step followed — evidence: `worker/deno/lib/resolution_gate_default_tip.ts:305` — reason: fixed in this diff (pending lines are flushed into the failing-step output on the next `✅` when the last step failed; test "output after a failing step is compared up to the next step mark")
+- **violation** — Writing a gate over text (look-alikes): step marks matched anywhere in a line — evidence: `worker/deno/lib/resolution_gate_default_tip.ts:301` — reason: fixed in this diff (`startsWith`; test "a step mark inside a failing step's output is not a passed step")
+- **violation** — A refusal test must be refused by the rule it names — evidence: `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts:763` — reason: fixed in this diff (both tests assert their reason and carry an accepted control)
+- **violation** — One hostile case per regex on untrusted text (`stepIdentity`, `/\s+/g`) — evidence: `worker/deno/lib/resolution_gate_default_tip.ts:335` — reason: fixed in this diff (50,000-digit step line and 100,000-space line cases)
+- **violation** — Never let a unit test inherit the host's state (fixed `/tmp/m`, `/tmp/t`) — evidence: `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts:505` — reason: fixed in this diff (private `Deno.makeTempDir` trees per test)
+- **violation** — A new case re-reads the text it now reaches (comment, commit message, passed detail) — evidence: `worker/deno/lib/milestone_sync_conflict.ts:374` — reason: fixed in this diff (wording changed, with new tests for the comment and the commit message)
+- **clean** — no call-count, call-order or captured-argument assertions; fail-closed branches; no lossy normalisation in comparison keys; edited 4326 expectations keep their fixtures; existing failing-`quality.sh` tests still reach their refusal; shallow-checkout safety (`HEAD^2` of a locally made merge); test-only members; Australian English; check-where-you-insert
 
 ## Test Plan
 
-- `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts` (new,
-  24 tests). Each test below builds a real merge commit and a real worktree:
-  - accepted and left to CI;
-  - the same `❌` label with an extra `FAIL` line is refused, and accepted
-    without it;
-  - a bare long `❌` line with no diagnostic is refused;
-  - a `✅` step the tip passes but the tree lacks is refused;
-  - no `✅` step is refused;
-  - digit-only `✅` differences are accepted;
-  - the tip passing, differing exit codes, a missing `❌`, a non-merge HEAD, a
-    timeout on either side and a spent budget are each refused.
-  - It also has pure `decideSharedQualityFailure` cases with literal expected
-    values, a 100,000-character hostile line for the failure-word regex, and two
-    credential tests whose fake spawn answers by the token it receives. The tip
-    gets the clone's credentials (passed), and with no credentials the run is
-    refused.
-- `worker/deno/tests/untrusted_gate_spawn_test.ts`: the Issue #5957 test now
-  asserts the command's stdout, which depends on the token it was given, with
-  `credentialDir` set and omitted.
-- `worker/deno/tests/milestone_gate_repair_land_unverified_4326_test.ts`: the
-  pinned literals follow the reworded escalation text. "The repository's type
-  check passed, but", "did NOT run" and "(Issue #4422)" became "The checks that
-  ran passed, but", "did NOT complete" and "(Issues #4422, #5957)", because the
-  old text is false for a Node tree with no type check. The same Issue #4422
-  fixtures and the passed-case negative assertion are kept. A new case asserts
-  that an Issue #5957 `suiteLeftToCi` does not mention "module host".
-- Ran
-  `deno task test:unit tests/milestone_resolution_gate_default_tip_5957_test.ts tests/untrusted_gate_spawn_test.ts tests/milestone_gate_repair_land_unverified_4326_test.ts tests/milestone_conflict_triage_test.ts tests/milestone_sync_conflict_report_test.ts tests/milestone_sync_agent_judgement_test.ts tests/milestone_resolution_gate_test.ts`
-  on the final head: 184 passed, 0 failed.
-- `./quality.sh` was started on the head. Every stage up to the release-tag
-  ruleset passed (semgrep, gitleaks, markdownlint, mermaid, completeness), but
-  the run hit my 900 s `timeout` before it finished, so the gate did not
-  complete.
+- `worker/deno/tests/milestone_resolution_gate_default_tip_5957_test.ts` (new, 34 tests). The `verifyResolvedTree` cases build a real merge commit and a real worktree. The fake `quality.sh` answers only to `quality.sh` run as a script. It gives the tip result only in a checkout whose `side.txt` reads `default` and which has no `mine.txt` (the `HEAD^2` side). Any other command or commit gets an answer that makes the gate refuse. Cases:
+  - accepted and left to CI, with the passed detail naming the `✅` steps as the whole verification;
+  - an extra `FAIL` line behind the same `❌` label is refused, and accepted without it;
+  - a changed quoted duration (`Received: "3s"` against `"2s"`) is refused, and the same value is accepted;
+  - a differing `⏱` timing line is accepted, while a differing non-`⏱` duration line is refused;
+  - changed `Received:` detail is refused;
+  - a `✅` step the tip passes but the tree did not reach is refused;
+  - each of these is refused: no `✅` step, the tip passing, differing exit codes, a missing `❌` line, a non-merge HEAD, a timeout on either side, and a spent budget.
+  - Pure `decideSharedQualityFailure` cases with literal reasons and accepted controls: output after a `❌` marker, a mid-line `✅`, a differing secret (refused, with the placeholder printed and the token not), numeric step identities, symlinked tree paths, and hostile inputs for each regex. Two credential cases use a spawn fake that answers by the token it receives.
+- `worker/deno/tests/milestone_gate_repair_land_unverified_4326_test.ts` (edited). The escalation text for `suiteLeftToCi` went from "The repository's type check passed, but … did NOT run … (Issue #4422)" to "The checks that ran passed, but … did NOT complete … (Issues #4422, #5957)". The old text is false for a Node tree whose quality.sh failed at a shared step. With `checkLeftToCi` also set, "The same applies to" is replaced by "…: that check did NOT complete on this host either". That assertion is inverted to absent, and the new text is asserted. The same Issue #4422 fixtures and the passed-case negative assertion are kept, and new cases cover the Issue #5957 note alone and combined with `checkLeftToCi`.
+- `worker/deno/tests/milestone_conflict_triage_test.ts`: new test that the resolution commit message says "did not run or did not complete" and names the shared quality.sh failure.
+- `worker/deno/tests/untrusted_gate_spawn_test.ts`: new test "a command run outside its clone takes the credentials of the checkout it names (Issue #5957)". It asserts the command's stdout, which depends on the token given, with `credentialDir` set and omitted.
+- Ran `deno task test:unit` on the 5957, 4326, triage, sync-conflict, resolution-gate and spawn test files: passed.
+- Ran `./quality.sh < /dev/null` on the head before this summary: `Result: PASSED (with skipped checks)`. The deno unit suite passed. `config integration` was skipped (no `.config.json`) and `checkov` was skipped (no checkov binary on the host).
 
-<!-- vibe-quality-gate-skipped reason="./quality.sh did not finish within the 900s bound this run allowed; every stage before the unit suite passed" -->
+## Not done or not checked
 
-Not checked: the fix was not run against the private repository's real
-`quality.sh` output, so the `✅`/`❌` marking assumption is untested there.
-Because of the API rate limit, the commit history of the named file was not
-listed with `gh api`.
+- The fix was not run against the private repository's real `quality.sh`. The fixtures follow its `✅`/`❌` line convention as described in the 17 December diagnosis. A script that prints its step marks other than at line start is refused (fail closed).
+- `git_pull.ts`'s sync-note wording for `suiteLeftToCi` (Issues #4422, #5957) has no test of its own.
+- Refusal reasons quote lines redacted one line at a time, so a PEM body line inside failing-step output could be printed in a reason. The refused outcome's `output` tail was already carried unredacted before this change.
+
+🤖 Generated with [Claude Code](https://claude.com/claude-code)
