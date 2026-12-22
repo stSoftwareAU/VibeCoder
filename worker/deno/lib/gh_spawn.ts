@@ -123,6 +123,12 @@ export interface GhSpawnOptions {
    */
   setHostEnv?: (name: string, value: string) => void;
   /**
+   * Re-stage missing ambient auth and retry (default true). Agent hook reads
+   * pass false: they must retain the run's scoped credential rather than copy
+   * the worker's broader hosts.yml into the agent's reach.
+   */
+  recoverAuth?: boolean;
+  /**
    * Run even while the primary GraphQL quota is latched (Issue #1485).
    * Only the quota probe that learns the reset may set this — it is the
    * one GraphQL call that lifts the latch rather than burning against it.
@@ -666,9 +672,10 @@ export async function spawnGh(
     // The writable copy of `hosts.yml` went missing mid-run once already and
     // every later call failed with the intact original still on its mount.
     // Rebuild from the mount and try once more, here at the chokepoint, so
-    // every gh caller in the worker inherits the recovery.
+    // worker callers inherit recovery; a scoped agent hook explicitly refuses it.
     if (
-      isGhAuthMissingFailure(result) && restageAttempts < MAX_RESTAGE_ATTEMPTS
+      options.recoverAuth !== false && isGhAuthMissingFailure(result) &&
+      restageAttempts < MAX_RESTAGE_ATTEMPTS
     ) {
       restageAttempts++;
       const hostEnv = options.hostEnv ?? processEnvLookup;

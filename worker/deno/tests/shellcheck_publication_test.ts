@@ -9,6 +9,7 @@ import {
   resolveRepairPreFlightSpec,
 } from "../lib/git_push.ts";
 import { requireRealShellcheck } from "./support/shellcheck_support.ts";
+import { denoCacheEnv } from "./support/deno_cache_env.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -317,7 +318,14 @@ Deno.test("pre-push CLI: actual repository workflows pass with empty hook input 
   const root = await Deno.makeTempDir();
   try {
     const spec = `${root}/spec.json`;
-    await Deno.writeTextFile(spec, '{"preFlightCommands":[]}');
+    await Deno.writeTextFile(
+      spec,
+      JSON.stringify({
+        cwd: await Deno.realPath(repoRoot),
+        preFlightCommands: [],
+        preFlightByRepo: {},
+      }),
+    );
     const out = await new Deno.Command(Deno.execPath(), {
       cwd: repoRoot,
       args: [
@@ -335,6 +343,7 @@ Deno.test("pre-push CLI: actual repository workflows pass with empty hook input 
       stdout: "piped",
       stderr: "piped",
       env: {
+        ...denoCacheEnv(),
         PATH: Deno.env.get("PATH") ?? "",
         HOME: root,
         GIT_CONFIG_COUNT: "0",
@@ -363,7 +372,14 @@ Deno.test(
       await Deno.mkdir(`${root}/xdg`, { recursive: true });
       await Deno.writeTextFile(`${root}/xdg/shellcheckrc`, "disable=SC2086\n");
       const spec = `${root}/spec.json`;
-      await Deno.writeTextFile(spec, '{"preFlightCommands":[]}');
+      await Deno.writeTextFile(
+        spec,
+        JSON.stringify({
+          cwd: await Deno.realPath(dir),
+          preFlightCommands: [],
+          preFlightByRepo: {},
+        }),
+      );
       const head = await git(dir, "rev-parse", "HEAD");
       const process = new Deno.Command(Deno.execPath(), {
         cwd: dir,
@@ -381,6 +397,7 @@ Deno.test(
         stderr: "piped",
         clearEnv: true,
         env: {
+          ...denoCacheEnv(),
           PATH: Deno.env.get("PATH") ?? "",
           HOME: root,
           XDG_CONFIG_HOME: `${root}/xdg`,

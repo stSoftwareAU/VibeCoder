@@ -6,6 +6,8 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { repoCiCargoChecks } from "../lib/ci_cargo_checks.ts";
+import { posixSingleQuote } from "../lib/shell_quote.ts";
 import {
   installPrePushHook,
   PRE_PUSH_HOOK_MARKER,
@@ -62,6 +64,7 @@ Deno.test("renderPrePushHookScript: missing deno blocks the push", async () => {
 
 Deno.test("installPrePushHook: appends to an existing GIT_CONFIG_COUNT", async () => {
   const result = await installPrePushHook({
+    cwd: Deno.cwd(),
     baseEnv: {
       GIT_CONFIG_COUNT: "2",
       GIT_CONFIG_KEY_0: "a.b",
@@ -162,6 +165,7 @@ Deno.test("pre-push hook uses its worker config and lock independently of the ta
 Deno.test("installPrePushHook: invalid GIT_CONFIG_COUNT is an error", async () => {
   for (const bad of ["abc", "-1", "1.5", ""]) {
     const result = await installPrePushHook({
+      cwd: Deno.cwd(),
       baseEnv: { GIT_CONFIG_COUNT: bad },
       preFlightCommands: [],
     });
@@ -172,6 +176,7 @@ Deno.test("installPrePushHook: invalid GIT_CONFIG_COUNT is an error", async () =
 Deno.test('installPrePushHook: writes compareRef into the spec, "" included, and omits it when unset', async () => {
   for (const compareRef of ["origin/main", "", undefined]) {
     const result = await installPrePushHook({
+      cwd: Deno.cwd(),
       baseEnv: {},
       preFlightCommands: [],
       ...(compareRef === undefined ? {} : { compareRef }),
@@ -201,6 +206,7 @@ Deno.test("installPrePushHook: writes ciCargo into the spec", async () => {
     unverifiable: ["ci.yml: the workflow cannot be reproduced"],
   };
   const result = await installPrePushHook({
+    cwd: Deno.cwd(),
     baseEnv: {},
     preFlightCommands: [],
     ciCargo: scan,
@@ -247,10 +253,12 @@ async function remoteHead(remote: string): Promise<string> {
 }
 
 async function hookEnv(
+  fx: PushFixture,
   preFlightCommands: string[],
 ): Promise<{ env: Record<string, string>; cleanup: () => Promise<void> }> {
   const hook = await installPrePushHook({
-    baseEnv: Deno.env.toObject(),
+    cwd: fx.clone,
+    baseEnv: { ...Deno.env.toObject(), ...NO_HOST_GIT_CONFIG },
     preFlightCommands,
   });
   assert(hook.ok);
@@ -259,8 +267,8 @@ async function hookEnv(
 
 Deno.test("integration: agent push is blocked by a failing pre-flight, allowed by a passing one", async () => {
   const fx = await makeFixture();
-  const failing = await hookEnv(["false"]);
-  const passing = await hookEnv(["true"]);
+  const failing = await hookEnv(fx, ["false"]);
+  const passing = await hookEnv(fx, ["true"]);
   try {
     await Deno.writeTextFile(`${fx.clone}/a.txt`, "x\n");
     await commitAll(fx.clone, "one");
@@ -304,7 +312,7 @@ exit $status
 
 Deno.test("integration: doc-only push is blocked by markdownlint, fixed content accepted", async () => {
   const fx = await makeFixture();
-  const hook = await hookEnv([]);
+  const hook = await hookEnv(fx, []);
   try {
     await Deno.writeTextFile(`${fx.clone}/.gitignore`, "node_modules/\n");
     await Deno.writeTextFile(`${fx.clone}/.markdownlint-cli2.jsonc`, "{}\n");
@@ -391,7 +399,12 @@ async function cargoHookEnv(
   await Deno.chmod(`${bin}/cargo`, 0o755);
   const base = Deno.env.toObject();
   const hook = await installPrePushHook({
-    baseEnv: { ...base, PATH: `${bin}:${base.PATH ?? ""}` },
+    cwd: fx.clone,
+    baseEnv: {
+      ...base,
+      ...NO_HOST_GIT_CONFIG,
+      PATH: `${bin}:${base.PATH ?? ""}`,
+    },
     preFlightCommands: [],
     modulePath: new URL("../lib/pre_push_gate_cli.ts", import.meta.url)
       .pathname,
@@ -411,6 +424,231 @@ async function commitRust(fx: PushFixture, source: string, message: string) {
 
 const push = (fx: PushFixture, env: Record<string, string>) =>
   run("git", ["push", "-q", "origin", "HEAD:main"], fx.clone, env);
+
+Deno.test("integration: dependency pushes use their own workflow, pre-flight and base (Issue #5999)", async () => {
+  const claim = await makeFixture();
+  const dep = await makeFixture();
+  let hook: Awaited<ReturnType<typeof installPrePushHook>> | undefined;
+  try {
+    for (
+      const [fx, command] of [
+        [claim, "cargo clippy --features $UNRESOLVED"],
+        [
+          dep,
+          "cargo clippy --all-targets --features dependency -- -D warnings",
+        ],
+      ] as const
+    ) {
+      await Deno.mkdir(`${fx.clone}/.github/workflows`, { recursive: true });
+      await Deno.writeTextFile(
+        `${fx.clone}/.github/workflows/ci.yml`,
+        `on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: ${command}\n`,
+      );
+      await Deno.writeTextFile(
+        `${fx.clone}/${fx === claim ? "claim" : "dep"}.txt`,
+        "present\n",
+      );
+      await commitRust(fx, "pub fn f() {} // BAD\n", "base");
+    }
+    await Deno.writeTextFile(
+      `${claim.clone}/Cargo.toml`,
+      '[package]\nname = "claim"\n[dependencies]\ncore = { git = "https://github.com/stSoftwareAU/core.git" }\n',
+    );
+    await commitAll(claim.clone, "declares dependency");
+    assertEquals(
+      (await fixtureGit(claim.clone, ["push", "-q", "origin", "HEAD:main"]))
+        .code,
+      0,
+    );
+    assertEquals(
+      (await fixtureGit(dep.clone, ["push", "-q", "origin", "HEAD:stable"]))
+        .code,
+      0,
+    );
+    assertEquals(
+      (await fixtureGit(dep.clone, ["remote", "set-head", "origin", "stable"]))
+        .code,
+      0,
+    );
+    // Keep the transport local while the checkout identifies its GitHub repo.
+    assertEquals(
+      (await fixtureGit(dep.clone, [
+        "remote",
+        "set-url",
+        "--push",
+        "origin",
+        dep.remote,
+      ])).code,
+      0,
+    );
+
+    assertEquals(
+      (await fixtureGit(dep.clone, [
+        "config",
+        `url.${dep.remote}.insteadOf`,
+        "https://github.com/stSoftwareAU/core.git",
+      ])).code,
+      0,
+    );
+    assertEquals(
+      (await fixtureGit(dep.clone, [
+        "remote",
+        "set-url",
+        "origin",
+        "https://github.com/stSoftwareAU/core.git",
+      ])).code,
+      0,
+    );
+
+    const bin = `${claim.root}/bin`;
+    await Deno.mkdir(bin);
+    await Deno.writeTextFile(`${bin}/cargo`, FAKE_CARGO);
+    // Mirrors gh's raw Contents response, from the claiming default branch.
+    await Deno.writeTextFile(
+      `${bin}/gh`,
+      `#!/bin/bash
+if [ "$1" = api ] && [ "$2" = repos/stSoftwareAU/claim/contents/Cargo.toml ]; then
+  exec git --git-dir=${posixSingleQuote(claim.remote)} show main:Cargo.toml
+fi
+echo 'Not Found (HTTP 404)' >&2
+exit 1
+`,
+    );
+    await Deno.chmod(`${bin}/cargo`, 0o755);
+    await Deno.chmod(`${bin}/gh`, 0o755);
+    const scan = await repoCiCargoChecks(claim.clone, [
+      ".github/workflows/ci.yml",
+    ]);
+    assertStringIncludes(scan.unverifiable.join(""), "ci.yml");
+    hook = await installPrePushHook({
+      baseEnv: {
+        ...Deno.env.toObject(),
+        ...NO_HOST_GIT_CONFIG,
+        PATH: `${bin}:${Deno.env.get("PATH") ?? ""}`,
+      },
+      preFlightCommands: ["test -f claim.txt"],
+      ciCargo: scan,
+      compareRef: "origin/main",
+      modulePath:
+        new URL("../lib/pre_push_gate_cli.ts", import.meta.url).pathname,
+      ...{
+        cwd: claim.clone,
+        repository: "stSoftwareAU/claim",
+        preFlightByRepo: { "stSoftwareAU/core": ["test -f dep.txt"] },
+      },
+    });
+    assert(hook.ok);
+    await commitRust(
+      dep,
+      "pub fn f() {} // BAD\npub fn g() {}\n",
+      "repair inherits lint",
+    );
+    const dependencyPush = () =>
+      run(
+        "git",
+        ["push", "-q", "origin", "HEAD:feature"],
+        dep.clone,
+        hook!.ok ? hook!.value.env : {},
+      );
+    const allowed = await dependencyPush();
+    assertEquals(allowed.code, 0, allowed.stderr);
+    assertStringIncludes(allowed.stderr, "[PRE_PUSH_WARNING]");
+    const before = await fixtureGit(dep.remote, ["rev-parse", "feature"]);
+    const head = await fixtureGit(dep.clone, ["rev-parse", "HEAD"]);
+    assertEquals(before.stdout, head.stdout, "dependency push landed");
+
+    await Deno.remove(`${dep.clone}/dep.txt`);
+    await commitRust(dep, "pub fn f() {}\n", "clean lint, broken pre-flight");
+    const preFlightBlocked = await dependencyPush();
+    assert(preFlightBlocked.code !== 0, preFlightBlocked.stderr);
+    assertStringIncludes(preFlightBlocked.stderr, "test -f dep.txt");
+    assertEquals(
+      (await fixtureGit(dep.remote, ["rev-parse", "feature"])).stdout,
+      before.stdout,
+    );
+
+    await Deno.writeTextFile(`${dep.clone}/dep.txt`, "present\n");
+    await commitAll(dep.clone, "restore pre-flight");
+    const restored = await dependencyPush();
+    assertEquals(restored.code, 0, restored.stderr);
+
+    // A new failure on a green dependency base must still be refused.
+    assertEquals(
+      (await fixtureGit(dep.clone, ["push", "-q", "origin", "HEAD:stable"]))
+        .code,
+      0,
+    );
+    const green = await fixtureGit(dep.remote, ["rev-parse", "feature"]);
+    await commitRust(dep, "pub fn f() {} // BAD\n", "introduces lint");
+    const lintBlocked = await dependencyPush();
+    assert(lintBlocked.code !== 0, lintBlocked.stderr);
+    assertStringIncludes(lintBlocked.stderr, "this lint is denied");
+    assertEquals(
+      (await fixtureGit(dep.remote, ["rev-parse", "feature"])).stdout,
+      green.stdout,
+    );
+
+    await commitRust(dep, "pub fn f() {}\n", "repair lint");
+    await Deno.writeTextFile(
+      `${dep.clone}/.github/workflows/ci.yml`,
+      "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo clippy --features $UNKNOWN\n",
+    );
+    await commitAll(dep.clone, "unverifiable dependency workflow");
+    const unverifiable = await dependencyPush();
+    assert(unverifiable.code !== 0, unverifiable.stderr);
+    assertStringIncludes(
+      unverifiable.stderr,
+      "CI's cargo checks cannot be reproduced locally",
+    );
+    assertStringIncludes(unverifiable.stderr, "$UNKNOWN");
+    assertEquals(
+      (await fixtureGit(dep.remote, ["rev-parse", "feature"])).stdout,
+      green.stdout,
+    );
+
+    await Deno.writeTextFile(
+      `${dep.clone}/.github/workflows/ci.yml`,
+      "on: pull_request\njobs:\n  check:\n    runs-on: ubuntu-latest\n    steps:\n      - run: cargo clippy --all-targets --features dependency -- -D warnings\n",
+    );
+    await commitAll(dep.clone, "restore verifiable workflow");
+    await Deno.rename(`${bin}/gh`, `${bin}/gh.allowed`);
+    await Deno.writeTextFile(
+      `${bin}/gh`,
+      "#!/bin/bash\necho 'Not Found (HTTP 404)' >&2\nexit 1\n",
+    );
+    await Deno.chmod(`${bin}/gh`, 0o755);
+    const lookupBlocked = await dependencyPush();
+    assert(lookupBlocked.code !== 0, lookupBlocked.stderr);
+    assertStringIncludes(
+      lookupBlocked.stderr,
+      "dependency pre-push lookup refused",
+    );
+    assertStringIncludes(
+      lookupBlocked.stderr,
+      "no dependency manifest could be read",
+    );
+    assertEquals(
+      (await fixtureGit(dep.remote, ["rev-parse", "feature"])).stdout,
+      green.stdout,
+    );
+    await Deno.remove(`${bin}/gh`);
+    await Deno.rename(`${bin}/gh.allowed`, `${bin}/gh`);
+    const lookupRecovered = await dependencyPush();
+    assertEquals(lookupRecovered.code, 0, lookupRecovered.stderr);
+
+    await commitRust(claim, "pub fn f() {}\n", "claim still unverifiable");
+    const claimBlocked = await push(claim, hook.value.env);
+    assert(claimBlocked.code !== 0, claimBlocked.stderr);
+    assertStringIncludes(
+      claimBlocked.stderr,
+      "CI's cargo checks cannot be reproduced locally",
+    );
+  } finally {
+    if (hook?.ok) await hook.value.cleanup();
+    await Deno.remove(claim.root, { recursive: true });
+    await Deno.remove(dep.root, { recursive: true });
+  }
+});
 
 Deno.test("integration: an agent's self-pushed Rust change that fails CI clippy is refused; the same push with clippy passing is accepted", async () => {
   const fx = await makeFixture();
@@ -589,7 +827,12 @@ async function denoTestHookEnv(
   await Deno.chmod(`${bin}/deno`, 0o755);
   const base = Deno.env.toObject();
   const hook = await installPrePushHook({
-    baseEnv: { ...base, PATH: `${bin}:${base.PATH ?? ""}` },
+    cwd: fx.clone,
+    baseEnv: {
+      ...base,
+      ...NO_HOST_GIT_CONFIG,
+      PATH: `${bin}:${base.PATH ?? ""}`,
+    },
     preFlightCommands: [],
     modulePath: new URL("../lib/pre_push_gate_cli.ts", import.meta.url)
       .pathname,
