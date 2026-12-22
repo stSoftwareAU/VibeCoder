@@ -142,6 +142,7 @@ interface Scenario {
 interface Outcome {
   infoLogs: Array<{ message: string; context: unknown }>;
   status: string;
+  category?: string;
   reason?: string;
   prCreateCalls: number;
   comments: string[];
@@ -260,6 +261,7 @@ async function runCompletion(scenario: Scenario): Promise<Outcome> {
   return {
     infoLogs,
     status: result.status,
+    category: result.status === "failure" ? result.category : undefined,
     reason: result.status === "failure" ? result.reason : undefined,
     prCreateCalls,
     comments,
@@ -324,6 +326,39 @@ Deno.test(
     assertEquals(outcome.prCreateCalls, 1);
   },
 );
+
+for (
+  const [reason, category] of [
+    [
+      "host disk below its floor — floor 46.0 GB (Issue #3178) Parked as " +
+      "infrastructure (Issue #4360).",
+      "host_disk",
+    ],
+    // A disk that really filled is a fault, not the guard's deliberate stop.
+    [
+      "discrimination runner failed: No space left on device",
+      "internal_error",
+    ],
+  ] as const
+) {
+  Deno.test(`completion - a discrimination the disk stopped ends as ${category}, with no gate verdict (Issue #6086)`, async () => {
+    const outcome = await runCompletion({
+      labels: ["security"],
+      summary: COMPLIANT_SUMMARY,
+      discrimination: { kind: "not_checked", reason },
+      changedFiles: [
+        "worker/deno/lib/sanitise.ts",
+        "worker/deno/tests/injection_test.ts",
+      ],
+    });
+
+    assertEquals(outcome.status, "failure");
+    assertEquals(outcome.category, category);
+    assertStringIncludes(outcome.reason ?? "", reason);
+    assertEquals(outcome.prCreateCalls, 0);
+    assertEquals(outcome.securityGateBlocks, []);
+  });
+}
 
 Deno.test(
   "completion - non-security issue is untouched by the gate",

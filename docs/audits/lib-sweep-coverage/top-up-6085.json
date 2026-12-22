@@ -1,0 +1,12 @@
+{
+  "issue": 6085,
+  "chunk": "top-up-6085",
+  "title": "top-up: babysitter_image_wait",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6085",
+  "definition": "module added for telling a worker image the launcher has yet to build from one that is missing (issue #6085): babysitter_image_wait.ts",
+  "status": "claimed",
+  "sweptAt": "c1d35b9686242cb5f020a3a13cde71f0f16029f9",
+  "paths": [
+    "worker/deno/lib/babysitter_image_wait.ts"
+  ]
+}

@@ -31,6 +31,7 @@ import {
 } from "../lib/failure_diagnosis.ts";
 import { PrePushGateInfrastructureError } from "../lib/pre_push_gate.ts";
 import { isHostDiskFaultText } from "../lib/host_fault.ts";
+import { HostDiskParkError } from "../lib/heavy_build_gate.ts";
 import {
   commitAndPushPending,
   PrePushGateBlockedError,
@@ -276,7 +277,7 @@ async function runCompletion(scenario: Scenario): Promise<Outcome> {
         if (scenario.agent === "host-disk") {
           return Promise.resolve({
             ok: false as const,
-            error: new Error(HOST_DISK_REFUSAL),
+            error: new HostDiskParkError(HOST_DISK_REFUSAL, false),
           });
         }
         if (scenario.agent === "finish-deadline") {
@@ -783,7 +784,7 @@ Deno.test({
     assertEquals(o.prCreates, 0);
     // The host-disk park, not the gate block, decides the run: a verdict
     // category would charge the issue a ladder attempt for the host's disk.
-    assertEquals(o.category, "internal_error");
+    assertEquals(o.category, "host_disk");
     assert(isHostDiskFaultText(o.reason ?? ""), o.reason);
     assertStringIncludes(
       o.reason ?? "",

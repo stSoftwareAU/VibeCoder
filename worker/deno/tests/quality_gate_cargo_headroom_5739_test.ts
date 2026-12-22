@@ -46,6 +46,8 @@ import { createMockDeps, type WorkerDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { CheckResult } from "../lib/quality_helpers.ts";
 import type { Result } from "../types.ts";
+import { deriveRunOutcome } from "../lib/run_outcome.ts";
+import { renderRunOutcomeClause } from "../lib/heartbeat_storage.ts";
 
 const GB = 1_073_741_824;
 const ROOT = "/var/tmp/vibe-cargo-target";
@@ -353,6 +355,17 @@ Deno.test("Issue #5739 - below the floor, the summary recovery's quality gate re
     assertEquals(result.category, "host_disk");
     assertStringIncludes(result.reason, "Parked as infrastructure");
     assertStringIncludes(result.reason, "WIP preserved");
+    // The release comment tells the operator where the work is.
+    assertStringIncludes(
+      renderRunOutcomeClause(deriveRunOutcome({
+        success: false,
+        phase: "completion",
+        reason: result.reason,
+        category: result.category,
+        preservedWip: h.state.preservedWip,
+      })),
+      `branch \`${BRANCH}\` holds the work in progress`,
+    );
     assert(
       h.wipCommits.some((m) => m.startsWith("wip:")),
       `the work is committed on the issue branch: ${h.wipCommits.join(" | ")}`,
