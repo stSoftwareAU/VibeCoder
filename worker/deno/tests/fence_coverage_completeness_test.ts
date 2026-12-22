@@ -28,6 +28,11 @@ const NO_UNTRUSTED_INPUT: readonly NoUntrustedInput[] = [
     reason:
       "Accepts only the numeric issue number, body and summary lengths, and character limit. The summary path is generated from that number; the summary body and other untrusted text never enter the prompt.",
   },
+  {
+    name: "buildReviewCasePrompt",
+    reason:
+      "Accepts only the committed review brief and committed, reviewed corpus inputs that loadReviewCorpus checks against a pinned SHA-256. They are fenced but deliberately not scrubbed, because scrubbing rewrites the code under review. No caller passes live issue, pull request or repository text (Issue #5847).",
+  },
 ];
 
 function codeOnly(source: string, path: string): string {
