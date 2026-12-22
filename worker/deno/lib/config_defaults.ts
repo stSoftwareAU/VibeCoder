@@ -1085,13 +1085,15 @@ export const DEFAULT_CLAUDE_MODEL = "opus" as const;
  *
  * Issue #5081 (owner policy 2026-11-12) made it that one-line change: the top
  * tier is `fable`, served by Claude Fable 5.2, which at `high` effort scores
- * about as Opus 5.5 at `max` at roughly half the cost per task. Code review
- * and planning take the best model the subscriptions can afford; a phase whose
- * Fable is unavailable still reroutes to Opus at `max`.
+ * about as Opus 5.5 at `max` at roughly half the cost per task. Planning
+ * retains this tier when the code review model changes.
  */
 export const DEFAULT_CLAUDE_MODEL_TOP_TIER = "fable" as const;
 
-/** Planning phase model — Opus top tier (effort: high, Issues #2621, #3229, #2560). */
+/** Pin code reviews independently of planning and the installed CLI's alias table. */
+export const DEFAULT_CLAUDE_REVIEW_MODEL = "claude-opus-5-6" as const;
+
+/** Planning phase model — Fable top tier (effort: high, Issues #2621, #3229, #2560). */
 export const DEFAULT_CLAUDE_MODEL_PLANNING = DEFAULT_CLAUDE_MODEL_TOP_TIER;
 
 /**

@@ -44,7 +44,7 @@ export const CURRENT_TIER_MODELS: ReadonlyMap<ModelTier, string> = new Map<
   string
 >([
   // Fable 5.2 — the latest Fable since 2026-11 (Issue #5082); the pinned CLI
-  // 2.1.322 resolves the `fable` alias to it.
+  // 2.1.353 resolves the `fable` alias to it.
   ["fable", "claude-fable-5-2"],
   // Opus 5.5 — the latest Opus, and the tier every substantive phase now
   // requests by alias (Issue #2560).
