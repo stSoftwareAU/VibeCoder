@@ -52,6 +52,11 @@ Documentation-only change; no UI files changed.
   `dcf350d0…2b5f`, and the implementation hashes matched the committed artefact.
 - The README section `Observed results, 21–22 December 2026` records the attempt
   and the owner step.
+- Retried during the completion-check pass on the same host: the same command
+  (with `--out` to a scratch file outside the tree) again exited 2 with the same
+  preflight message. `docker` and `podman` were still absent, `sudo` needs a
+  password, and `claude auth status --json` still reported `loggedIn: false`.
+  The live-comparison criterion therefore stays **missing**.
 
 ## Acceptance Criteria
 
