@@ -1770,10 +1770,9 @@ Deno.test("findToolchainInstallViolations - a loopback smoke probe of a server t
   const manifest = parseContainerManifest(fragmentToolchainManifestText());
 
   // The fragment's only curl probes the server it itself just started, on
-  // loopback, split across a line continuation like floci.sh's smoke check —
-  // that probe is not a download, so it carries no ${CURL_RETRY} and still
-  // must not be flagged. The sha256sum -c verifies bytes a build stage
-  // already copied in, exactly as floci.sh's COPY --from stage does.
+  // loopback, split across a line continuation — that probe is not a download,
+  // so it carries no ${CURL_RETRY} and still must not be flagged. The
+  // sha256sum -c verifies bytes a build stage already copied in.
   const fragment = [
     'version="$(jq -er \'.toolchains[] | select(.id == $id) | .version\' "${MANIFEST}")"',
     'echo "${checksum}  ${binary}" | sha256sum -c -',
@@ -3034,4 +3033,195 @@ Deno.test("browser archive checksum drift fails against the real manifest", asyn
       arg,
     );
   }
+});
+
+// ---------------------------------------------------------------------------
+// Floci is retired (Issue #6067)
+// ---------------------------------------------------------------------------
+
+const FLOCI_DIGEST =
+  "sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9";
+
+/** The Floci toolchain entry the manifest recorded before its removal. */
+const FLOCI_TOOLCHAIN_PIN = {
+  id: "floci",
+  version: "2.3.0",
+  fragment: "toolchains/floci.sh",
+  commands: ["floci"],
+  versionCommand: "floci",
+  source: "https://hub.docker.com/r/floci/floci",
+  sha256: {
+    amd64: "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
+    arm64: "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600",
+  },
+  repos: ["stSoftwareAU/VibeCoder"],
+};
+
+/** The Floci image entry the manifest recorded before its removal. */
+const FLOCI_IMAGE_PIN = {
+  name: "docker.io/floci/floci",
+  tag: "2.3.0",
+  digest: FLOCI_DIGEST,
+  arg: "FLOCI_IMAGE",
+  provides: [],
+};
+
+/** The committed manifest JSON with one entry pushed onto `list`. */
+async function committedManifestWith(
+  list: "images" | "toolchains",
+  entry: Record<string, unknown>,
+): Promise<string> {
+  const committed: Record<string, unknown> = JSON.parse(
+    await Deno.readTextFile(new URL("container/tools.json", REPO_ROOT)),
+  );
+  const existing = committed[list] as unknown[];
+  return JSON.stringify({ ...committed, [list]: [...existing, entry] });
+}
+
+Deno.test("the committed container/tools.json and Containerfile carry no Floci pin (Issue #6067)", async () => {
+  const manifest = parseContainerManifest(
+    await Deno.readTextFile(new URL("container/tools.json", REPO_ROOT)),
+  );
+  const containerfile = await Deno.readTextFile(
+    new URL("container/Containerfile", REPO_ROOT),
+  );
+
+  const names = [
+    ...manifest.images.map((image) => image.name),
+    ...manifest.tools.map((tool) => tool.name),
+    ...manifest.toolchains.map((toolchain) => toolchain.id),
+    ...manifest.toolchains.flatMap((toolchain) => toolchain.commands),
+  ];
+  assertEquals(names.filter((name) => name.split("/").pop() === "floci"), []);
+  assertEquals(findContainerfileViolations(containerfile, manifest), []);
+});
+
+Deno.test("parseContainerManifest refuses a Floci toolchain pin at any version (Issue #6067)", async () => {
+  for (const version of ["2.3.0", "2.7.0"]) {
+    const text = await committedManifestWith("toolchains", {
+      ...FLOCI_TOOLCHAIN_PIN,
+      version,
+    });
+    const err = assertThrows(
+      () => parseContainerManifest(text),
+      Error,
+      "floci is retired",
+    );
+    assertStringIncludes(err.message, "CVE-2026-156316");
+  }
+
+  // Control: the same entry under another id and command parses, so the
+  // refusal above comes from the retired-name rule and not another field.
+  const control = await committedManifestWith("toolchains", {
+    ...FLOCI_TOOLCHAIN_PIN,
+    id: "flocx",
+    fragment: "toolchains/flocx.sh",
+    commands: ["flocx"],
+    versionCommand: "flocx",
+  });
+  assert(
+    parseContainerManifest(control).toolchains.some((t) => t.id === "flocx"),
+  );
+
+  // A toolchain under another id that installs a floci command is refused.
+  const aliased = await committedManifestWith("toolchains", {
+    ...FLOCI_TOOLCHAIN_PIN,
+    id: "aws-local",
+    fragment: "toolchains/aws-local.sh",
+  });
+  const err = assertThrows(
+    () => parseContainerManifest(aliased),
+    Error,
+    "commands[0] floci is retired",
+  );
+  assertStringIncludes(err.message, "CVE-2026-156316");
+});
+
+Deno.test("parseContainerManifest refuses a Floci image pin (Issue #6067)", async () => {
+  for (
+    const name of [
+      "docker.io/floci/floci",
+      "ghcr.io/floci-io/floci",
+      "Docker.io/Floci/Floci",
+    ]
+  ) {
+    const text = await committedManifestWith("images", {
+      ...FLOCI_IMAGE_PIN,
+      name,
+    });
+    const err = assertThrows(
+      () => parseContainerManifest(text),
+      Error,
+      "floci is retired",
+    );
+    assertStringIncludes(err.message, "images[2].name");
+  }
+
+  // Look-alikes whose last path segment only starts with, or differs from,
+  // "floci" are not retired and parse.
+  for (
+    const name of ["docker.io/library/flocinator", "docker.io/floci/other"]
+  ) {
+    const text = await committedManifestWith("images", {
+      ...FLOCI_IMAGE_PIN,
+      name,
+    });
+    assert(
+      parseContainerManifest(text).images.some((image) => image.name === name),
+    );
+  }
+});
+
+Deno.test("findContainerfileViolations flags a Floci build stage or COPY --from (Issue #6067)", async () => {
+  const manifest = parseContainerManifest(
+    await Deno.readTextFile(new URL("container/tools.json", REPO_ROOT)),
+  );
+  const containerfile = await Deno.readTextFile(
+    new URL("container/Containerfile", REPO_ROOT),
+  );
+
+  // The committed file with the removed ARG and FROM stage put back.
+  const withFloci = containerfile
+    .replace(
+      "ARG BASE_IMAGE=",
+      () =>
+        `ARG FLOCI_IMAGE="docker.io/floci/floci:2.3.0@${FLOCI_DIGEST}"\nARG BASE_IMAGE=`,
+    )
+    .replace(
+      "FROM ${DENO_IMAGE} AS deno\n",
+      () => "FROM ${DENO_IMAGE} AS deno\n\nFROM ${FLOCI_IMAGE} AS floci\n",
+    );
+  assertStringIncludes(withFloci, "FROM ${FLOCI_IMAGE} AS floci");
+
+  const stage = findContainerfileViolations(withFloci, manifest).filter((v) =>
+    v.includes("floci is retired")
+  );
+  assertEquals(stage.length, 1);
+  assertStringIncludes(stage[0]!, "FROM ${FLOCI_IMAGE}");
+
+  // COPY --from naming the retired image directly, pinned at a later tag.
+  const copyDirect = findContainerfileViolations(
+    `${containerfile}\nCOPY --from=docker.io/floci/floci:2.7.0@${FLOCI_DIGEST} /app/application /tmp/x\n`,
+    manifest,
+  ).filter((v) => v.includes("floci is retired"));
+  assertEquals(copyDirect.length, 1);
+  assertStringIncludes(
+    copyDirect[0]!,
+    "COPY --from=docker.io/floci/floci:2.7.0",
+  );
+
+  // COPY --from through an ARG that names the retired image.
+  const copyViaArg = findContainerfileViolations(
+    `${withFloci}\nCOPY --from=\${FLOCI_IMAGE} /app/application /tmp/x\n`,
+    manifest,
+  ).filter((v) => v.startsWith("COPY --from=${FLOCI_IMAGE}"));
+  assertEquals(copyViaArg.length, 1);
+  assertStringIncludes(copyViaArg[0]!, "floci is retired");
+
+  // Control: a COPY --from naming a build stage is not an image reference.
+  const stageAlias = findContainerfileViolations(
+    `${containerfile}\nCOPY --from=deno /deno /usr/local/bin/deno\n`,
+    manifest,
+  );
+  assertEquals(stageAlias.filter((v) => v.includes("retired")), []);
 });

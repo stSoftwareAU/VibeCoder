@@ -35,14 +35,6 @@
       "arg": "DENO_IMAGE",
       "provides": ["deno"],
       "notes": "Scratch image containing only the deno binary; copied in via a build stage so no archive extractor is needed."
-    },
-    {
-      "name": "docker.io/floci/floci",
-      "tag": "2.3.0",
-      "digest": "sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9",
-      "arg": "FLOCI_IMAGE",
-      "provides": [],
-      "notes": "The multi-arch floci image (OCI index digest) whose /app/application Quarkus native binary the floci fragment copies out via a COPY --from=floci stage; nothing from the image's own runtime is used (Issue #3367)."
     }
   ],
   "providers": [
@@ -402,20 +394,6 @@
       "notes": "The RTK CLI trialled by the worker itself (Issue #2381, parent #2328). Like codegraph — and unlike every other entry here — this toolchain exists for the worker's own trial, not for a monitored repository's quality gate: nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the GitHub release API's asset `digest` for the v1.4.0 rtk-x86_64-unknown-linux-musl.tar.gz and rtk-aarch64-unknown-linux-gnu.tar.gz assets (Issue #6017), copied rather than computed from a download; the stable release is pinned, never a daily pre-release, and never built with cargo install. Each tarball carries a bare rtk binary at its top level (since 1.0.0 beside LICENSE and LICENSE-ENGINE), so the fragment installs it straight to /usr/local/bin/rtk and aborts if that layout ever changes. Since 1.0.0 the default rtk-<target> binary links the BUSL-1.1 rtk-engine, whose Additional Use Grant covers running rtk in production; the Apache-2.0-only rtk-oss-<target> edition ships alongside if that ever matters. The 1.0 CLI keeps everything rtk_output.ts drives — `rtk hook claude`, `rtk gain --all --format json` with summary.total_saved, `rtk recall` and the `rtk <version>` banner — verified against the 1.0.1 binary and, for 1.4.0, against the v1.4.0 source tag (src/hooks/constants.rs, src/analytics/gain.rs, tests/recall_accounting_test.rs); the 1.4.0 binary itself was not run before pinning (Issue #6017). `rtk --version` prints \"rtk <version>\", so the manifest needs no versionArgs and the start-up self-check probes it unchanged. The image also sets RTK_TELEMETRY_DISABLED and RTK_SUPPRESS_HOOK_WARNING: RTK does not honour DO_NOT_TRACK, so telemetry needs its own switch, which the binary honours. The second asks for RTK's daily missing-hook warning to stay off stderr — noise where the hook reaches the agent CLI through an explicit --settings path rather than the CLI's own user settings file — v0.49.0 read no such variable (the warning was throttled by a stamp file under RTK's data dir); the 1.0.1 binary does reference RTK_SUPPRESS_HOOK_WARNING, and the v1.4.0 source still reads it (src/core/config.rs) and RTK_TELEMETRY_DISABLED (src/core/telemetry_cmd.rs)."
     },
     {
-      "id": "floci",
-      "version": "2.3.0",
-      "fragment": "toolchains/floci.sh",
-      "commands": ["floci"],
-      "versionCommand": "floci",
-      "source": "https://hub.docker.com/r/floci/floci",
-      "sha256": {
-        "amd64": "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
-        "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
-      },
-      "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "Floci, the MIT-licensed LocalStack drop-in on port 4566 that the worker's own runs use (Issue #3367, parent #3346). The sha256 pins are of /app/application inside each architecture's image under the pinned digest; the binary has no version flag, so the fragment installs a /usr/local/bin/floci wrapper that answers --version with \"floci <version>\" and execs the native binary otherwise. Not started by the entrypoint."
-    },
-    {
       "id": "tokeneconomizer",
       "version": "0.1.0",
       "fragment": "toolchains/tokeneconomizer.sh",
@@ -457,7 +435,7 @@
         "arm64": "830ba77060ce10f8337fbac78f4e724ea835ffb36fb48bd5c2d2724f316cfbee"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci stays installed during the migration. The sha256 pins are of aws-emulator_1.0.385-1_amd64.deb and aws-emulator_1.0.385-1_arm64.deb from the flat LTS/ path. They were computed by downloading each package on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses downloads.aws.com and awscli.amazonaws.com, so they are not copied from a vendor checksum file. The amd64 package Last-Modified is 2026-11-14T19:45:50Z, which is past the 24 hour quarantine; the arm64 binary was run on the arm runner and reported 1.0.385. The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
+      "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci was removed from the image (Issue #6067: CVE-2026-156316, CVE-2026-156317). The sha256 pins are of aws-emulator_1.0.385-1_amd64.deb and aws-emulator_1.0.385-1_arm64.deb from the flat LTS/ path. They were computed by downloading each package on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses downloads.aws.com and awscli.amazonaws.com, so they are not copied from a vendor checksum file. The amd64 package Last-Modified is 2026-11-14T19:45:50Z, which is past the 24 hour quarantine; the arm64 binary was run on the arm runner and reported 1.0.385. The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
     }
   ],
   "tools": [

@@ -308,6 +308,47 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const ARG_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
 const VERSION_RE = /^\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$/;
 
+/** A tool the image no longer carries, and why no pin may name it (Issue #6067). */
+export interface RetiredContainerTool {
+  /** Lower-case name: an image repository's last path segment, a toolchain id or a command. */
+  name: string;
+  /** Why the tool is refused; quoted in the error a pin naming it raises. */
+  reason: string;
+}
+
+/**
+ * Tools removed from the image that no pin may reintroduce (Issue #6067).
+ *
+ * The one owner of this list: parseImage, parseTool, parseToolchain and
+ * findContainerfileViolations all refuse a name held here, so a rebuild cannot
+ * bring one back without a deliberate edit to this constant.
+ */
+export const RETIRED_CONTAINER_TOOLS: readonly RetiredContainerTool[] = [
+  {
+    name: "floci",
+    reason: "Floci < 2.7.0 carries critical CVE-2026-156316 and " +
+      "CVE-2026-156317; removed in favour of the AWS Emulator (Issue #6067)",
+  },
+];
+
+/** The retired tool a name matches, compared case-insensitively. */
+function retiredToolNamed(name: string): RetiredContainerTool | undefined {
+  const lower = name.toLowerCase();
+  return RETIRED_CONTAINER_TOOLS.find((tool) => tool.name === lower);
+}
+
+/** The retired tool an image reference's repository names, if any. */
+function retiredImageIn(reference: string): RetiredContainerTool | undefined {
+  const repository = reference.split("@")[0]!;
+  const path = repository.slice(repository.lastIndexOf("/") + 1);
+  return retiredToolNamed(path.split(":")[0]!);
+}
+
+/** The refusal a pin naming a retired tool raises: the tool and why. */
+function retiredDetail(tool: RetiredContainerTool): string {
+  return `${tool.name} is retired: ${tool.reason}`;
+}
+
 /**
  * True when an image reference names the registry it comes from (Issue #728).
  *
@@ -376,6 +417,10 @@ function parseImage(value: unknown, index: number): ContainerImagePin {
   const digest = asString(raw.digest, `${field}.digest`);
   const arg = asString(raw.arg, `${field}.arg`);
 
+  const retiredImage = retiredImageIn(name);
+  if (retiredImage !== undefined) {
+    fail(`${field}.name`, retiredDetail(retiredImage));
+  }
   if (FLOATING_TAGS.has(tag)) {
     fail(`${field}.tag`, `must not be a floating alias such as "latest"`);
   }
@@ -453,6 +498,10 @@ function parseTool(value: unknown, index: number): ContainerToolPin {
   const field = `tools[${index}]`;
   const raw = asRecord(value, field);
   const name = asString(raw.name, `${field}.name`);
+  const retiredTool = retiredToolNamed(name);
+  if (retiredTool !== undefined) {
+    fail(`${field}.name`, retiredDetail(retiredTool));
+  }
   const version = parseExactVersion(raw.version, `${field}.version`);
   const versionArg = asString(raw.versionArg, `${field}.versionArg`);
 
@@ -548,6 +597,10 @@ function parseToolchain(value: unknown, index: number): ContainerToolchainPin {
   if (!PROVIDER_ID_RE.test(id)) {
     fail(`${field}.id`, 'must be a lower-case toolchain id (e.g. "rust")');
   }
+  const retiredId = retiredToolNamed(id);
+  if (retiredId !== undefined) {
+    fail(`${field}.id`, retiredDetail(retiredId));
+  }
 
   // Exactly one of the two (Issue #1594): the Containerfile restates the pin
   // as `ARG`s, or a fragment reads it from here. Both would be two sources of
@@ -585,6 +638,12 @@ function parseToolchain(value: unknown, index: number): ContainerToolchainPin {
   // (Issue #1628). PyYAML is the library case: it ships no console script, so
   // an empty command list is legitimate there and nowhere else.
   const commands = parseNameList(raw.commands, `${field}.commands`);
+  for (const [i, command] of commands.entries()) {
+    const retired = retiredToolNamed(command);
+    if (retired !== undefined) {
+      fail(`${field}.commands[${i}]`, retiredDetail(retired));
+    }
+  }
   const modules = parseNameList(
     raw.modules,
     `${field}.modules`,
@@ -1098,9 +1157,9 @@ export function findToolchainInstallViolations(
     }
     // One dropped connection must not fail the image build (Issue #1014): the
     // fragment inherits the Containerfile's shared policy, so it has to use
-    // it. A loopback probe of a server the fragment itself started (Issue
-    // #3367: floci's smoke check against http://127.0.0.1:4566/) is not a
-    // download, so it is exempt from this rule.
+    // it. A loopback probe of a server the fragment itself started (a
+    // build-time smoke check of a loopback-only endpoint) is not a download,
+    // so it is exempt from this rule.
     if (fragmentDownloads(fragment) && !RETRY_POLICY_RE.test(fragment)) {
       violations.push(
         `${path} downloads without the \${${CURL_RETRY_ARG}} retry policy, ` +
@@ -1827,9 +1886,8 @@ function isLoopbackOnlyLine(line: string): boolean {
 /**
  * True when `fragment` fetches something over the network that is not a
  * build-time smoke probe against a server the fragment itself started on
- * loopback (Issue #3367: floci's smoke check hits http://127.0.0.1:4566/).
- * Joins `\`-continued lines first, so a probe split across lines still reads
- * as one logical command.
+ * loopback. Joins `\`-continued lines first, so a probe split across lines
+ * still reads as one logical command.
  */
 function fragmentDownloads(fragment: string): boolean {
   const joined = fragment.replace(/\\\r?\n[ \t]*/g, " ");
@@ -2228,6 +2286,12 @@ export function findContainerfileViolations(
             (varRef ? ` (via ARG ${varRef[1]})` : ""),
         );
       }
+      const retiredFrom = stages.has(ref)
+        ? undefined
+        : retiredImageIn(resolved);
+      if (retiredFrom !== undefined) {
+        violations.push(`FROM ${ref}: ${retiredDetail(retiredFrom)}`);
+      }
       if (alias) stages.add(alias);
       continue;
     }
@@ -2242,6 +2306,25 @@ export function findContainerfileViolations(
     if (workdirMatch) {
       workdir = workdirMatch[1];
       continue;
+    }
+
+    // COPY --from names a build stage or, when it carries a repository, an
+    // image BuildKit pulls directly: only the latter can be a retired image.
+    if (/^COPY\s/i.test(line)) {
+      const fromFlag = line.split(/\s+/).find((token) =>
+        token.toLowerCase().startsWith("--from=")
+      );
+      const copySource = fromFlag?.slice("--from=".length) ?? "";
+      const copyVar = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(copySource);
+      const source = copyVar ? args.get(copyVar[1]!) ?? "" : copySource;
+      if (source.includes("/") || source.includes(":")) {
+        const retiredCopy = retiredImageIn(source);
+        if (retiredCopy !== undefined) {
+          violations.push(
+            `COPY --from=${copySource}: ${retiredDetail(retiredCopy)}`,
+          );
+        }
+      }
     }
 
     for (const pkg of unpinnedPackages(line)) {
