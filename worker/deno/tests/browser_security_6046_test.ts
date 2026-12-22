@@ -1,4 +1,9 @@
-import { assert, assertEquals, assertThrows } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertStringIncludes,
+  assertThrows,
+} from "@std/assert";
 import {
   generateMcpConfig,
   playwrightQuarantinedPackages,
@@ -10,6 +15,11 @@ import {
 import { assertBrowserSmokeNetwork } from "../../../.github/scripts/browser-security-smoke.ts";
 import { browserProbeExists } from "../setup/playwright_fs_compat.ts";
 import { verifiedMcpArgs } from "../setup/playwright_mcp_launcher.ts";
+import { classifyIssueRouting } from "../lib/issue_routing_classifier.ts";
+import {
+  PLAYWRIGHT_BROWSER_REVISION,
+  PLAYWRIGHT_BROWSER_VERSION,
+} from "../setup/playwright_bundle.ts";
 
 Deno.test("MCP security launch routes through the patched browser verifier", () => {
   const server = JSON.parse(generateMcpConfig({
@@ -212,4 +222,52 @@ Deno.test("baked MCP launch refuses dependency downloads with a host control", (
       "The baked verifier and MCP child must both require cached dependencies",
     );
   }
+});
+
+Deno.test("fleet browser remediation drafts route to their owning repositories", () => {
+  // The advisory's minimum patched stable version; no module holds it.
+  const CVE_2026_155242_FIXED_CHROME = "159.0.8154.112";
+  const drafts = [
+    { repo: "stSoftwareAU/GRQ-validation", file: "GRQ-validation.md" },
+    {
+      repo: "stSoftwareAU/GRQ-FX-validation",
+      file: "GRQ-FX-validation.md",
+    },
+    { repo: "stSoftwareAU/NEAT-AI-Explore", file: "NEAT-AI-Explore.md" },
+  ];
+  const productRepos = [
+    ...drafts.map((draft) => draft.repo),
+    "stSoftwareAU/GRQ-AutoTrader",
+  ];
+  const owners: string[] = [];
+  for (const { repo, file } of drafts) {
+    const body = Deno.readTextFileSync(
+      new URL(`../../../docs/security/routing-6046/${file}`, import.meta.url),
+    );
+    const firstLine = body.split("\n")[0]!;
+    assert(firstLine.startsWith("# "), `${file} must start with a # title`);
+    const title = firstLine.slice(2);
+    const decision = classifyIssueRouting(
+      { title, body },
+      "stSoftwareAU/VibeCoder",
+      { vibeCoderRepo: "stSoftwareAU/VibeCoder", productRepos },
+    );
+    assertEquals(
+      [
+        decision.owner_repository,
+        decision.subject_repository,
+        decision.issue_kind,
+      ],
+      [repo, repo, "implementation"],
+      decision.reason,
+    );
+    assertStringIncludes(body, CVE_2026_155242_FIXED_CHROME);
+    assertStringIncludes(
+      body,
+      `${PLAYWRIGHT_BROWSER_VERSION}, revision ${PLAYWRIGHT_BROWSER_REVISION}`,
+    );
+    assertStringIncludes(body, "stSoftwareAU/VibeCoder#6046");
+    owners.push(decision.owner_repository);
+  }
+  assertEquals(new Set(owners).size, 3);
 });
