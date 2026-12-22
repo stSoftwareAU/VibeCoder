@@ -48,10 +48,20 @@ import {
 } from "./issue_worker_types.ts";
 import type { WorkerDeps } from "./issue_worker_wiring.ts";
 import { workOnIssueQualityGate } from "./phases/quality_gate_remediation_phase.ts";
-import { releaseRunAtFinishDeadline } from "./phases/run_wip_preservation.ts";
+import {
+  releaseHostDiskPark,
+  releaseRunAtFinishDeadline,
+} from "./phases/run_wip_preservation.ts";
+import { HostDiskParkError } from "./heavy_build_gate.ts";
+import { protectiveStopOf } from "./protective_stop.ts";
+import { redactedHeadTail } from "./redacted_text.ts";
 import { fileRunFailureIssue } from "./run_failure_issue.ts";
 import { getMachineId } from "./machine_id.ts";
 import { TOOL_OUTPUT_IS_DATA_RULE } from "./prompt_delimiter.ts";
+
+/** Head and tail of the gate's report kept in a host-disk park's handover. */
+const BLOCKED_GATE_HEAD_CHARS = 2000;
+const BLOCKED_GATE_TAIL_CHARS = 2000;
 
 /** One gate verdict observed during a single run. */
 export interface SecurityGateRunVerdict {
@@ -423,7 +433,26 @@ export async function recoverFromSecurityGateBlock(
       `Security-fix gate retry invocation failed: ${retryResult.error.message}`,
     );
     // A host-disk stop is not a gate verdict. reportBlock would persist one
-    // and return category unknown, which charges the issue (Issue #4360).
+    // and return category unknown, which charges the issue (Issue #4360). The
+    // guard's park keeps the work, as at the other gates (Issue #6086).
+    const stop = protectiveStopOf(retryResult.error);
+    if (stop instanceof HostDiskParkError) {
+      return await releaseHostDiskPark(ctx, state, deps, stop, {
+        at: "the security-fix gate's recovery turn",
+        blockedGate: {
+          name: "security-fix gate",
+          output: redactedHeadTail(
+            buildSecurityFixGateMessage(
+              block.missing,
+              block.declarations ?? [],
+              block.discrimination ?? null,
+            ),
+            BLOCKED_GATE_HEAD_CHARS,
+            BLOCKED_GATE_TAIL_CHARS,
+          ),
+        },
+      });
+    }
     const hostDisk = hostDiskInfrastructureFailure(retryResult.error.message);
     if (hostDisk) return hostDisk;
     // Any other launch failure is not a second gate verdict, so it is

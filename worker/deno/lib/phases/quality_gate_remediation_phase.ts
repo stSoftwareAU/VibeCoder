@@ -66,7 +66,7 @@ import {
   GuestMemoryFloorError,
 } from "../guest_memory_floor.ts";
 import {
-  releaseInterruptedRun,
+  releaseHostDiskPark,
   releaseRunAtFinishDeadline,
 } from "./run_wip_preservation.ts";
 
@@ -100,28 +100,6 @@ const CARGO_DEFERRED_STAGE: GateStageOutcome = {
   reason: `${CARGO_BUILD_SKIPPED_FOR_MERGE} (Issue #4326): the host is above ` +
     `its disk floor but short of the cargo headroom (Issue #5739)`,
 };
-
-/**
- * Release the run for a host-disk park at the quality gate, keeping the
- * agent's work on the issue branch (Issues #5077, #5739).
- */
-function releaseHostDiskPark(
-  ctx: IssueContext,
-  state: PhaseState,
-  deps: WorkerDeps,
-  stop: HostDiskParkError,
-): Promise<PhaseResult> {
-  return releaseInterruptedRun(ctx, state, deps, {
-    category: "host_disk",
-    cause: "host-disk-park",
-    prefix: stop.message,
-    logMessage:
-      "The host disk is below its floor at the quality gate; parking and " +
-      "preserving the work for the next claim (Issue #5739)",
-    agentStarted: true,
-    error: stop,
-  });
-}
 
 /** Characters of quality output carried into the fix prompt. */
 const FIX_PROMPT_OUTPUT_CHARS = 2000;
@@ -595,6 +573,7 @@ async function runQualityGateBody(
         state,
         deps,
         new HostDiskParkError(park, true),
+        { at: "the quality gate" },
       ),
     };
   }
@@ -933,7 +912,9 @@ async function runQualityGateBody(
       const stop = protectiveStopOf(fixResult.error);
       if (stop instanceof HostDiskParkError) {
         return {
-          phaseResult: await releaseHostDiskPark(ctx, state, deps, stop),
+          phaseResult: await releaseHostDiskPark(ctx, state, deps, stop, {
+            at: "the quality gate",
+          }),
         };
       }
       // An untyped disk-full failure stays an infrastructure failure.

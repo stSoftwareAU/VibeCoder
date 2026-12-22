@@ -1799,3 +1799,47 @@ Deno.test("run.sh starts no round when the test-change policy cannot be snapshot
   assert(released, "the claim was released");
   assertStringIncludes(released, "--number=7");
 });
+
+Deno.test("run.sh restarts on its updated script once its rounds finish, so an update never leaves it on stale permission flags", async () => {
+  const home = await fixture(READY);
+  // The round is still going when the update lands.
+  await claudeStub(home, "sleep 3");
+  // Stands in for run.sh on disk, which the worker's hourly hard reset rewrites.
+  const watched = `${home}/watched-run.sh`;
+  await Deno.writeTextFile(watched, "old");
+  const child = new Deno.Command("bash", {
+    args: [RUNNER],
+    env: {
+      HOME: home,
+      PATH: `${home}/bin:/usr/bin:/bin`,
+      REVIEW_FLEET_PRS_TICK: "1",
+      REVIEW_FLEET_PRS_CONFIG: `${home}/config.json`,
+      REVIEW_FLEET_PRS_SELF: watched,
+    },
+    clearEnv: true,
+    stdout: "null",
+    stderr: "null",
+  }).spawn();
+  await new Promise((r) => setTimeout(r, 1500));
+  await Deno.writeTextFile(watched, "new");
+  await new Promise((r) => setTimeout(r, 6000));
+  child.kill("SIGTERM");
+  await child.status;
+  const log = await runnerLog(home);
+  const at = (s: string) => log.indexOf(s);
+  assert(at("run.sh changed on disk") >= 0, log);
+  // No new round starts while it drains, and it restarts only after the
+  // running round is done.
+  const draining = log.slice(
+    at("run.sh changed on disk"),
+    at("restarting on the updated run.sh"),
+  );
+  assert(!draining.includes("round started"), log);
+  assert(at("round done") > at("run.sh changed on disk"), log);
+  assert(at("restarting on the updated run.sh") > at("round done"), log);
+  // The new process starts and takes the lock (the old one released it),
+  // then reviews again.
+  assertEquals(log.split("runner started").length - 1, 2, log);
+  assert(log.lastIndexOf("round started") > at("restarting on"), log);
+  assert(!log.includes("already running"), log);
+});

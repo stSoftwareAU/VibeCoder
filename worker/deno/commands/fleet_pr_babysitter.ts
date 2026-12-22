@@ -11,6 +11,7 @@ import { fenceUntrustedIssueText } from "../lib/prompt_delimiter.ts";
 import { neutraliseAgentMarkers } from "../lib/agent_marker_neutralisation.ts";
 import { isFleetAuthor } from "../lib/fleet_authors.ts";
 import { BABYSITTER_HANDOFF_MARKER } from "../lib/babysitter_retry_state.ts";
+import { resolveBabysitterStateDir } from "../lib/babysitter_image_wait.ts";
 import { isBabysitterReady } from "../lib/babysitter_ready.ts";
 import {
   gateBlockedReason,
@@ -127,6 +128,7 @@ import {
   babysitterCheckoutDir,
   type BabysitterContainerDeps,
   BabysitterDiskPark,
+  BabysitterImagePark,
   BabysitterQuotaPark,
   BabysitterTaskFailure,
   checkBabysitterContainerChromium,
@@ -2943,15 +2945,17 @@ export function repairFailureClass(message: string) {
 
 /**
  * The {@link BabysitterFailure} a failed repair container raises. A spent
- * provider quota (Issue #5072) or a refused host-disk admission (Issue #5242)
- * is a {@link BabysitterParked}: normal, quiet.
+ * provider quota (Issue #5072), a refused host-disk admission (Issue #5242) or
+ * an image the launcher has yet to build (Issue #6085) is a
+ * {@link BabysitterParked}: normal, quiet.
  */
 export function startBabysitterFailure(error: unknown): BabysitterFailure {
   const message = redactSecrets(
     error instanceof Error ? error.message : String(error),
   );
   if (
-    error instanceof BabysitterQuotaPark || error instanceof BabysitterDiskPark
+    error instanceof BabysitterQuotaPark ||
+    error instanceof BabysitterDiskPark || error instanceof BabysitterImagePark
   ) {
     return new BabysitterParked(message);
   }
@@ -2966,8 +2970,10 @@ export function startBabysitterFailure(error: unknown): BabysitterFailure {
 /**
  * Runs the pass's Chromium self-check. A host-disk admission refusal is a
  * wait, not a fault (Issue #5242): the check is skipped with one warning, the
- * pass carries on, and the next pass retries it. Returns whether it ran; any
- * other failure is rethrown and fails the pass.
+ * pass carries on, and the next pass retries it. An image the launcher has yet
+ * to build is the same wait, and needs nobody to act, so it is an ordinary log
+ * line (Issue #6085). Returns whether it ran; any other failure is rethrown and
+ * fails the pass.
  */
 export async function babysitterChromiumSelfCheck(
   check: () => Promise<void> = () =>
@@ -2977,8 +2983,9 @@ export async function babysitterChromiumSelfCheck(
     await check();
     return true;
   } catch (error) {
-    if (!(error instanceof BabysitterDiskPark)) throw error;
-    console.warn(
+    const imageWait = error instanceof BabysitterImagePark;
+    if (!imageWait && !(error instanceof BabysitterDiskPark)) throw error;
+    (imageWait ? console.log : console.warn)(
       `Babysitter Chromium self-check skipped this pass; retried next pass: ${
         redactSecrets(error.message)
       }`,
@@ -4383,9 +4390,9 @@ export async function removeRepairDirs(
 }
 /** Per-host babysitter state: attempt records and the shift-left ledger. */
 function babysitterStateDir(): string {
-  return `${
-    Deno.env.get("XDG_STATE_HOME") ?? `${Deno.env.get("HOME")}/.local/state`
-  }/vibe-coder/fleet-pr-babysitter`;
+  const dir = resolveBabysitterStateDir(processEnvLookup);
+  if (dir === undefined) throw new Error("HOME is not set");
+  return dir;
 }
 
 /** Give the babysitter a durable audit location when WORK_DIR is absent. */

@@ -173,6 +173,18 @@ export class PrePushGateInfrastructureError extends Error {
 }
 
 /**
+ * The gitleaks scan found a secret in the pushed range. A verdict like any
+ * other, but one whose commits must not be preserved by pushing them
+ * (Issue #6086).
+ */
+export class PrePushSecretFindingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PrePushSecretFindingError";
+  }
+}
+
+/**
  * Pick the outermost directories tracked config files live in.
  *
  * A nested `a/b/Cargo.toml` under an already-kept `a/Cargo.toml` is dropped —
@@ -2261,7 +2273,10 @@ async function scanPushedRanges(args: {
     if (outcome.kind === "passed") {
       checksRun.push(`gitleaks (${range})`);
     } else if (outcome.kind === "blocked") {
-      return { ok: false, error: new Error(outcome.message) };
+      return {
+        ok: false,
+        error: new PrePushSecretFindingError(outcome.message),
+      };
     } else if (outcome.kind === "infrastructure") {
       return {
         ok: false,
