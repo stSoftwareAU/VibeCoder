@@ -350,18 +350,18 @@ RUN set -eu; \
 
 # ---------------------------------------------------------------------------
 # Playwright + headless Chromium baked at build time (Issue #4069) — see
-# docs/CONTAINER-IMAGE.md. PLAYWRIGHT_VERSION must match @playwright/mcp's
-# dependency exactly (gate-checked against setup/screenshot.ts); the final
+# docs/CONTAINER-IMAGE.md. MCP 0.0.88's exact alpha
+# driver dependency stays intact; a verified external browser is selected. The final
 # page-render proves the library set before the first screenshot needs it.
 
-ARG PLAYWRIGHT_VERSION="1.61.0-alpha-1778188671000"
-ARG PLAYWRIGHT_SHA256_NOARCH="d714ab4fb6571698e01ebac8a14c7c448b5fa072eaf99398fa24cf34ce54c516"
-ARG PLAYWRIGHT_SHA256_CHROMIUM_AMD64="4f5dfbb09cc103573be201e870573fe53f36b1de076ac649049c421bb5b31e69"
-ARG PLAYWRIGHT_SHA256_CHROMIUM_ARM64="549844a1f15687f91486645079ec0e495a880687e6813e2d42ef4d044782d589"
-ARG PLAYWRIGHT_SHA256_HEADLESS_SHELL_AMD64="1f56c33a82881212d708748b9975292d40ab403b7caee16451e32eabec94c0cb"
-ARG PLAYWRIGHT_SHA256_HEADLESS_SHELL_ARM64="4cd3d333c78771a29ae56506f26c54a225d4e3d8fc716165c012e8922e10bb61"
-ARG PLAYWRIGHT_SHA256_FFMPEG_AMD64="ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc"
-ARG PLAYWRIGHT_SHA256_FFMPEG_ARM64="2628c03f05318ff812c8c9baaf207dea2ddf53e818c0dc936714b0fbe3afb009"
+ARG PLAYWRIGHT_VERSION="1.66.1"
+ARG PLAYWRIGHT_SHA256_NOARCH="278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743"
+ARG PLAYWRIGHT_SHA256_CHROMIUM_AMD64="bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859"
+ARG PLAYWRIGHT_SHA256_CHROMIUM_ARM64="bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174"
+ARG PLAYWRIGHT_SHA256_HEADLESS_SHELL_AMD64="5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430"
+ARG PLAYWRIGHT_SHA256_HEADLESS_SHELL_ARM64="92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9"
+ARG PLAYWRIGHT_SHA256_FFMPEG_AMD64="ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679"
+ARG PLAYWRIGHT_SHA256_FFMPEG_ARM64="457360e803a7d8d5f8f7f5ecf562b2d338f6b4f7f86339d0c31938a451e8878b"
 
 ENV PLAYWRIGHT_BROWSERS_PATH="/opt/playwright-browsers"
 # Issue #3250: e2e scripts use executablePath: Deno.env.get("CHROMIUM_PATH") to find the baked browser.
@@ -369,6 +369,7 @@ ENV CHROMIUM_PATH="/usr/local/bin/chromium"
 
 # The Chromium, chromium-headless-shell and ffmpeg zips are downloaded and
 # SHA-256 verified before install (Issues #274, #3256).
+COPY tools.json /opt/playwright-bundle.json
 RUN set -eu; \
   tarball="/tmp/playwright-core.tgz"; \
   curl -fsSL ${CURL_RETRY} -o "${tarball}" "https://registry.npmjs.org/playwright-core/-/playwright-core-${PLAYWRIGHT_VERSION}.tgz"; \
@@ -382,19 +383,17 @@ RUN set -eu; \
   chromium_rev="$(pw chromium revision)"; chromium_ver="$(pw chromium browserVersion)"; \
   shell_rev="$(pw chromium-headless-shell revision)"; shell_ver="$(pw chromium-headless-shell browserVersion)"; \
   ffmpeg_rev="$(pw ffmpeg revision)"; \
-  cft=https://cdn.playwright.dev/builds/cft; az=https://cdn.playwright.dev/dbazure/download/playwright/builds; \
+  test "$chromium_rev/$shell_rev/$ffmpeg_rev/$chromium_ver/$shell_ver" = "$(jq -r '.tools[] | select(.name=="playwright-core") | "\(.browserRevision)/\(.browserRevision)/\(.ffmpegRevision)/\(.browserVersion)/\(.browserVersion)"' /opt/playwright-bundle.json)"; \
+  cft=https://cdn.playwright.dev/builds/cft; ffmpeg_base=https://cdn.playwright.dev/builds/ffmpeg; \
   pw_zip() { curl -fsSL ${CURL_RETRY} -o /tmp/pw.zip "$1"; echo "$2  /tmp/pw.zip" | sha256sum -c -; mkdir -p "$3"; unzip -q /tmp/pw.zip -d "$3"; test -x "$3/$4"; : > "$3/INSTALLATION_COMPLETE"; rm -f /tmp/pw.zip; }; \
   case "$(uname -m)" in \
-    x86_64) \
-      chromium_url="$cft/${chromium_ver}/linux64/chrome-linux64.zip"; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_AMD64}"; chromium_exe="chrome-linux64/chrome"; \
-      shell_url="$cft/${shell_ver}/linux64/chrome-headless-shell-linux64.zip"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_AMD64}"; shell_exe="chrome-headless-shell-linux64/chrome-headless-shell"; \
-      ffmpeg_url="$az/ffmpeg/${ffmpeg_rev}/ffmpeg-linux.zip"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_AMD64}" ;; \
-    aarch64) \
-      chromium_url="$az/chromium/${chromium_rev}/chromium-linux-arm64.zip"; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_ARM64}"; chromium_exe="chrome-linux/chrome"; \
-      shell_url="$az/chromium/${shell_rev}/chromium-headless-shell-linux-arm64.zip"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_ARM64}"; shell_exe="chrome-linux/headless_shell"; \
-      ffmpeg_url="$az/ffmpeg/${ffmpeg_rev}/ffmpeg-linux-arm64.zip"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_ARM64}" ;; \
+    x86_64) platform=linux64; suffix=linux; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_AMD64}"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_AMD64}"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_AMD64}" ;; \
+    aarch64) platform=linux-arm64; suffix=linux-arm64; chromium_sha="${PLAYWRIGHT_SHA256_CHROMIUM_ARM64}"; shell_sha="${PLAYWRIGHT_SHA256_HEADLESS_SHELL_ARM64}"; ffmpeg_sha="${PLAYWRIGHT_SHA256_FFMPEG_ARM64}" ;; \
     *) echo "Unsupported build architecture: $(uname -m)" >&2; exit 1 ;; \
   esac; \
+  chromium_url="$cft/${chromium_ver}/$platform/chrome-$platform.zip"; chromium_exe="chrome-$platform/chrome"; \
+  shell_url="$cft/${shell_ver}/$platform/chrome-headless-shell-$platform.zip"; shell_exe="chrome-headless-shell-$platform/chrome-headless-shell"; \
+  ffmpeg_url="$ffmpeg_base/${ffmpeg_rev}/ffmpeg-$suffix.zip"; \
   chromium_dest="${PLAYWRIGHT_BROWSERS_PATH}/chromium-${chromium_rev}"; \
   shell_dest="${PLAYWRIGHT_BROWSERS_PATH}/chromium_headless_shell-${shell_rev}"; \
   ffmpeg_dest="${PLAYWRIGHT_BROWSERS_PATH}/ffmpeg-${ffmpeg_rev}"; \
@@ -405,7 +404,7 @@ RUN set -eu; \
   playwright-core install --with-deps chromium; \
   rm -rf /var/lib/apt/lists/*; \
   chmod -R a+rX "${PLAYWRIGHT_BROWSERS_PATH}"; \
-  NODE_PATH="$(npm root -g)" node -e "require('playwright-core').chromium.launch({executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox']}).then(async (b) => { const p = await b.newPage(); await p.setContent('<h1>baked</h1>'); const t = await p.textContent('h1'); await b.close(); if (t !== 'baked') throw new Error('unexpected page content: ' + t); console.log('headless Chromium launched from ' + process.env.CHROMIUM_PATH); }).catch((e) => { console.error(e); process.exit(1); })"
+  NODE_PATH="$(npm root -g)" node -e "(async()=>{const b=await require('playwright-core').chromium.launch({executablePath: process.env.CHROMIUM_PATH,args:['--no-sandbox']});const p=await b.newPage();await p.setContent('<h1>baked</h1>');const t=await p.textContent('h1');await b.close();if(t!=='baked')throw Error('unexpected page: '+t)})().catch(e=>{console.error(e);process.exit(1)})"
 
 # private-repo-9's gate runs `rustup update stable` unless this is set. The
 # image owns its Rust toolchain, so the gate must use the baked one rather
@@ -486,7 +485,7 @@ RUN runuser -u agent -- aws-emulator-run --smoke
 # a complete lock `deno cache` skips transitive registry.json files, so one
 # online run fills them; the --cached-only run then proves the seed is whole.
 # The entrypoint seeds the durable volume cache from it — no round trip mid-run.
-ARG PLAYWRIGHT_MCP_VERSION="0.0.75"
+ARG PLAYWRIGHT_MCP_VERSION="0.0.88"
 ENV VIBE_DENO_SEED_DIR="/opt/deno-seed"
 # Apple container materialises directory COPY sources as empty; use the glob.
 COPY deno-seed/* /opt/deno-seed-src/

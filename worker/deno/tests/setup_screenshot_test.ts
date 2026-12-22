@@ -1229,3 +1229,10 @@ Deno.test("generateMcpConfig - refuses a denied path Deno cannot express (Issue 
     "breaks Deno's permission list",
   );
 });
+
+Deno.test("CVE-2026-155242 selects the verified patched installer and compatible MCP", () => {
+  assertEquals(playwrightQuarantinedPackages(), [
+    { name: "@playwright/mcp", version: "0.0.88" },
+    { name: "playwright", version: "1.66.1" },
+  ]);
+});

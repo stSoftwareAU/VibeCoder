@@ -493,20 +493,23 @@
     },
     {
       "name": "playwright-core",
-      "version": "1.61.0-alpha-1778188671000",
+      "version": "1.66.1",
       "versionArg": "PLAYWRIGHT_VERSION",
       "source": "https://registry.npmjs.org/playwright-core",
       "sha256": {
-        "noarch": "d714ab4fb6571698e01ebac8a14c7c448b5fa072eaf99398fa24cf34ce54c516",
-        "chromium_amd64": "4f5dfbb09cc103573be201e870573fe53f36b1de076ac649049c421bb5b31e69",
-        "chromium_arm64": "549844a1f15687f91486645079ec0e495a880687e6813e2d42ef4d044782d589",
-        "headless_shell_amd64": "1f56c33a82881212d708748b9975292d40ab403b7caee16451e32eabec94c0cb",
-        "headless_shell_arm64": "4cd3d333c78771a29ae56506f26c54a225d4e3d8fc716165c012e8922e10bb61",
-        "ffmpeg_amd64": "ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc",
-        "ffmpeg_arm64": "2628c03f05318ff812c8c9baaf207dea2ddf53e818c0dc936714b0fbe3afb009"
+        "noarch": "278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743",
+        "chromium_amd64": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859",
+        "chromium_arm64": "bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174",
+        "headless_shell_amd64": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430",
+        "headless_shell_arm64": "92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9",
+        "ffmpeg_amd64": "ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679",
+        "ffmpeg_arm64": "457360e803a7d8d5f8f7f5ecf562b2d338f6b4f7f86339d0c31938a451e8878b"
       },
       "browsersPath": "/opt/playwright-browsers",
-      "notes": "Installs headless Chromium into browsersPath at build time (Issues #4069, #274), so the worker captures PR evidence with no host browser and no download mid-run. The version is not a free choice: it is exactly what @playwright/mcp@<PLAYWRIGHT_MCP_VERSION> depends on, because Playwright resolves browsers as chromium-<revision> and each release pins its own revision — worker/deno/tests/container_manifest_test.ts fails the gate when this drifts from PLAYWRIGHT_INSTALLER_VERSION in worker/deno/setup/screenshot.ts. The noarch checksum is the npm tarball (pure JavaScript, one digest for both architectures). Playwright's `install chromium` also fetches chromium-headless-shell — the binary a default `chromium.launch()` with no executablePath uses — and ffmpeg, which is installed with every browser, even under `--no-shell`. chromium_amd64 / chromium_arm64 are Chrome for Testing 149.0.7827.3 (linux64) and Playwright chromium revision 1224 (linux-arm64); headless_shell_amd64 / headless_shell_arm64 are that same Chrome for Testing headless-shell build and Playwright revision 1224 on linux-arm64; ffmpeg_amd64 / ffmpeg_arm64 are Playwright ffmpeg revision 1011. The build downloads all of those zips, verifies each committed digest, extracts them and writes INSTALLATION_COMPLETE before running `playwright-core install --with-deps chromium`, so the installer re-fetches none of them and apt only installs the system-library set. Apt packages stay unpinned by design: Playwright's install-deps list is large and Debian security updates move the versions; pinning them would break the next point release and blow the Containerfile size cap. Residual risk: `--with-deps` trusts Debian's signed apt repos on the digest-pinned trixie base rather than a committed per-package SHA-256."
+      "notes": "Verified CVE-2026-155242 browser bundle (issue 6046). Chromium and headless shell are Chrome for Testing 161.0.8219.4, revision 1260, on both AMD64 and ARM64; FFmpeg is revision 1013. Every archive and npm tarball is checksum-verified before extraction. MCP 0.0.88 retains its exact 1.67.0-alpha-2026-12-17 driver dependencies; playwright_mcp_launcher.ts verifies and explicitly selects this independently installed patched browser. The driver default revision 1259 is never installed. The stable installer also supplies the default headless shell. Browser metadata is checked against these pins during image build; all archives were verified by Container Build run 50855992609. Build-time install --with-deps trusts Debian signed repositories for system libraries, as before; no browser download or unverified fallback is permitted at runtime. See docs/security/chromium-6046-provenance.md for source ancestry, integrity and compatibility evidence.",
+      "browserVersion": "161.0.8219.4",
+      "browserRevision": "1260",
+      "ffmpegRevision": "1013"
     }
   ]
 }
