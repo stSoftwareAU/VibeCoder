@@ -37,6 +37,7 @@ import {
   configureDecisionWarnStore,
   resetDecisionWarnings,
 } from "../lib/decision_warn_dedup.ts";
+import { IssueCache } from "../lib/issue_cache.ts";
 import type { Logger } from "../types.ts";
 
 const ISSUE = "org/repo#42";
@@ -239,15 +240,24 @@ function prBodyFor(
 
 type ClosureInput = Parameters<typeof prBodyFor>[0];
 
+/** What a closer finds beyond the PR's closure block and the issue body. */
+interface ClosureSetup {
+  cache?: IssueCache;
+  comments?: FakeComment[];
+  history?: (args: string[]) => Promise<string>;
+}
+
 /** `ensureIssueClosedIfPrMerged` on PR #100. */
 async function viaLifecycle(
   reasons: ClosureInput,
   body = ORIGINAL,
+  setup: ClosureSetup = {},
 ): Promise<Outcome> {
   resetDecisionWarnings();
   configureDecisionWarnStore(undefined);
   const store = new FakeGithub(body, (args) => {
     const joined = args.join(" ");
+    if (args[1] === "graphql" && setup.history) return setup.history(args);
     if (args.includes("pr") && args.includes("view")) {
       return Promise.resolve(JSON.stringify({
         state: "MERGED",
@@ -263,12 +273,13 @@ async function viaLifecycle(
     }
     return Promise.resolve("");
   });
+  store.comments.push(...setup.comments ?? []);
   const result = await ensureIssueClosedIfPrMerged(
     "org/repo",
     42,
     PR,
     "testbot",
-    { ghCommandFn: store.gh, logger: makeLogger() },
+    { ghCommandFn: store.gh, logger: makeLogger(), cache: setup.cache },
   );
   assert(result.ok);
   if (!result.ok) throw new Error("expected ok");
@@ -280,8 +291,10 @@ async function viaLifecycle(
 async function viaSweep(
   reasons: ClosureInput,
   body = ORIGINAL,
+  setup: ClosureSetup = {},
 ): Promise<Outcome> {
   const store = new FakeGithub(body, (args) => {
+    if (args[1] === "graphql" && setup.history) return setup.history(args);
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
         number: SWEEP_PR,
@@ -303,13 +316,14 @@ async function viaSweep(
     }
     return Promise.resolve("");
   });
+  store.comments.push(...setup.comments ?? []);
   const logs: string[] = [];
   await closeIssuesForMergedPrs(
     ["org/repo"],
     "bot-user",
     store.gh,
     "planning",
-    undefined,
+    setup.cache,
     {
       verifyMergeLandedFn: () =>
         Promise.resolve({
@@ -325,12 +339,9 @@ async function viaSweep(
   return { store, reason: logs.join("\n"), prNumber: SWEEP_PR };
 }
 
-const CLOSERS: [
-  string,
-  (reasons: ClosureInput, body?: string) => Promise<Outcome>,
-][] = [
-  ["ensureIssueClosedIfPrMerged", viaLifecycle],
-  ["closeIssuesForMergedPrs", viaSweep],
+const CLOSERS: [string, typeof viaLifecycle, number][] = [
+  ["ensureIssueClosedIfPrMerged", viaLifecycle, PR],
+  ["closeIssuesForMergedPrs", viaSweep, SWEEP_PR],
 ];
 
 for (const [name, closer] of CLOSERS) {
@@ -456,15 +467,15 @@ for (const [name, closer] of CLOSERS) {
 // recordBlockedCriteriaDependencies directly
 // ---------------------------------------------------------------------------
 
-const markerComment = (login: string): FakeComment => ({
-  body: `${externalActionHoldMarker(PR)}\nThe worker is holding this issue.`,
+const markerComment = (login: string, pr = PR): FakeComment => ({
+  body: `${externalActionHoldMarker(pr)}\nThe worker is holding this issue.`,
   user: { login },
 });
 
-/** The body as the worker left it, with PR #100's hold line in its record block. */
-const HELD_BODY = `${ORIGINAL}\n\n${
-  buildWorkerRecordBlock([buildExternalActionHoldLine(PR)])
-}`;
+/** The body as the worker left it, with the PR's hold line in its record block. */
+const heldBody = (pr: number) =>
+  `${ORIGINAL}\n\n${buildWorkerRecordBlock([buildExternalActionHoldLine(pr)])}`;
+const HELD_BODY = heldBody(PR);
 /** Logins a test trusts to release the hold. */
 const TRUSTED = ["fleet-bot", "owner-alice"];
 
@@ -500,10 +511,14 @@ function editHistory(
 }
 
 /** The history of a hold the worker wrote and then `deleter` removed. */
-const deletedBy = (deleter: string) =>
+const deletedBy = (deleter: string, pr = PR) =>
   editHistory([
     { login: deleter, editedAt: "2026-12-22T12:00:00Z", body: ORIGINAL },
-    { login: "fleet-bot", editedAt: "2026-12-22T11:00:00Z", body: HELD_BODY },
+    {
+      login: "fleet-bot",
+      editedAt: "2026-12-22T11:00:00Z",
+      body: heldBody(pr),
+    },
   ]);
 
 /** Record PR #100's external step over an announced hold whose line is gone. */
@@ -714,6 +729,66 @@ Deno.test("recordBlockedCriteriaDependencies - an external entry matching the ex
   assertEquals(result.externalHold?.state, "recorded");
   assertEquals(externalActionHoldPrs(store.get().body), [PR]);
 });
+
+// ---------------------------------------------------------------------------
+// The closers' cached issue data after a body edit
+// ---------------------------------------------------------------------------
+
+/**
+ * Run `fn` with `fleet-bot` as the configured fleet, which the closers resolve
+ * from the environment. `Deno.env.get` is replaced in this test worker only, so
+ * the process environment shared with parallel workers is never written.
+ */
+async function withFleetBot(
+  fn: (cache: IssueCache) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "hold-6094-cache-" });
+  const realGet = Deno.env.get;
+  const fleet: Record<string, string> = {
+    GITHUB_USER: "fleet-bot",
+    CONFIG_PATH: `${dir}/no-config.json`,
+  };
+  Deno.env.get = (name) => fleet[name] ?? realGet.call(Deno.env, name);
+  try {
+    await fn(new IssueCache(dir));
+  } finally {
+    Deno.env.get = realGet;
+    await Deno.remove(dir, { recursive: true });
+  }
+}
+
+const CACHED_ISSUES = [{ number: 42 }];
+
+for (const [name, closer, pr] of CLOSERS) {
+  Deno.test(`${name} - a hold line written back after an untrusted deletion invalidates the cached issue list (Issue #6094)`, async () => {
+    await withFleetBot(async (cache) => {
+      await cache.write("org/repo", "issues_all", CACHED_ISSUES);
+      const { store } = await closer([EXTERNAL_REASON], ORIGINAL, {
+        cache,
+        comments: [markerComment("fleet-bot", pr)],
+        history: deletedBy("mallory", pr),
+      });
+      assertEquals(store.get().body, heldBody(pr));
+      assertEquals(store.comments.length, 1, "no second comment");
+      assertEquals(await cache.read("org/repo", "issues_all"), null);
+    });
+  });
+
+  Deno.test(`${name} - a hold line already present leaves the body and the cached issue list alone (Issue #6094)`, async () => {
+    await withFleetBot(async (cache) => {
+      await cache.write("org/repo", "issues_all", CACHED_ISSUES);
+      const { store } = await closer([EXTERNAL_REASON], heldBody(pr), {
+        cache,
+        comments: [markerComment("fleet-bot", pr)],
+      });
+      assertEquals(store.writes(), []);
+      assertEquals(
+        await cache.read("org/repo", "issues_all"),
+        CACHED_ISSUES,
+      );
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Unit tests

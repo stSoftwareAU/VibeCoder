@@ -201,6 +201,19 @@ export interface BlockedDependencyRecord {
 }
 
 /**
+ * Whether the record attempt edited the issue body, so cached issue data is
+ * stale: a `Depends on` line was added, or the external-action hold line was
+ * added or written back after an untrusted deletion (Issue #6094).
+ */
+export function dependencyRecordEditedBody(
+  record: BlockedDependencyRecord,
+): boolean {
+  const state = record.externalHold?.state;
+  return record.recorded.length > 0 || state === "recorded" ||
+    state === "restored";
+}
+
+/**
  * Record the unmet entries' blocked references as `Depends on` lines, and any
  * `external:` step the intake does not own as an `Awaiting external action` hold (Issue
  * #6094), in the issue body. Nothing is recorded, and no gh call is made,
@@ -495,7 +508,7 @@ export function describeDependencyRecord(
       ? ` — wrote PR #${hold.prNumber}'s external-action hold back, because ` +
         `${hold.refusal ?? "the deletion was not trusted"} (Issue #6094)`
       : ` — holding the issue for PR #${hold.prNumber}'s external step(s) ` +
-        `until a person deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
+        `until a trusted login deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
         `line (Issue #6094): ${hold.actions.join("; ")}`;
   }
   if (result.unreadable.length > 0) {

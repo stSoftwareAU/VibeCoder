@@ -25,9 +25,9 @@
  *   (and lets the milestone deadlock scan raise a partial rollup of
  *   already-merged milestone work through the normal review and CI gates), or
  *   (Issue #6094) an `Awaiting external action from #N` line, whose sole effect
- *   is to make discovery skip the issue until a person deletes the line. All
- *   four are denials, never a path to processing unapproved content — the
- *   direction the gate already fails in.
+ *   is to make discovery skip the issue until a trusted login deletes the
+ *   line. All four are denials, never a path to processing unapproved
+ *   content — the direction the gate already fails in.
  *
  * Separately, `content_approval_tracker.ts` also accepts the exact undone
  * evidence split (Issue #5971, see `restoreSplitBody` in
@@ -81,8 +81,8 @@ const REQUIRES_DEPLOYMENT_LINE = /^Requires deployment of #\d+$/;
 /**
  * Strict `Awaiting external action from #N` line (Issue #6094), N being the
  * same-repo merged PR whose closure block left only `external:` criteria unmet.
- * Its sole effect is to make discovery skip the issue until a person deletes
- * the line — a denial, never a path to unapproved work.
+ * Its sole effect is to make discovery skip the issue until a trusted login
+ * deletes the line — a denial, never a path to unapproved work.
  */
 export const EXTERNAL_ACTION_HOLD_LINE =
   /^Awaiting external action from #(\d{1,9})$/;

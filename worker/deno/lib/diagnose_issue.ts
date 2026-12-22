@@ -496,7 +496,7 @@ export async function diagnoseIssue(
         ? "Issue has a future `Deferred until` line or an `Awaiting external action from #N` hold in its worker record"
         : "Issue is not time-deferred",
       suggestion: deferred
-        ? "Wait for the deferral to expire, or clear the worker record's `Deferred until` line; for an external-action hold, delete the `Awaiting external action` line once the external step is done"
+        ? "Wait for the deferral to expire, or clear the worker record's `Deferred until` line; for an external-action hold, have a trusted login delete the `Awaiting external action` line once the external step is done"
         : undefined,
     });
   } catch (error) {

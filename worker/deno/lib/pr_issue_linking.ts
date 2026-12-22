@@ -9,6 +9,7 @@
  */
 
 import {
+  dependencyRecordEditedBody,
   describeDependencyRecord,
   recordBlockedCriteriaDependencies,
 } from "./blocked_criteria_dependencies.ts";
@@ -1172,15 +1173,13 @@ export async function closeIssuesForMergedPrs(
             );
             // Issue #5892: a failed record is retried next cycle, so the PR is
             // not marked processed. A recorded dependency changed the issue
-            // body, so the cached open-issue list is stale; so does a newly
-            // recorded external-action hold (Issue #6094).
+            // body, so the cached open-issue list is stale; so does an
+            // external-action hold line newly recorded or written back
+            // (Issue #6094).
             if (dependencyRecord.error !== undefined) {
               heldBack = true;
             }
-            if (
-              dependencyRecord.recorded.length > 0 ||
-              dependencyRecord.externalHold?.state === "recorded"
-            ) {
+            if (dependencyRecordEditedBody(dependencyRecord)) {
               mutated = true;
             }
             continue;

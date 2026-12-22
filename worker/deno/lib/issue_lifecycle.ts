@@ -28,6 +28,7 @@ import {
   findMissingCriteria,
 } from "./missing_criterion_close_guard.ts";
 import {
+  dependencyRecordEditedBody,
   describeDependencyRecord,
   recordBlockedCriteriaDependencies,
 } from "./blocked_criteria_dependencies.ts";
@@ -447,7 +448,17 @@ export async function ensureIssueClosedIfPrMerged(
             actions: [...dependencyRecord.externalHold.actions],
           },
         );
-        await invalidatePostMutation(deps.cache, repo, issueNumber);
+      }
+      if (dependencyRecord.externalHold?.state === "restored") {
+        logger.warn(
+          "Wrote the external-action hold line back after an untrusted deletion (Issue #6094)",
+          {
+            repo,
+            issueNumber,
+            prNumber,
+            refusal: dependencyRecord.externalHold.refusal,
+          },
+        );
       }
       if (dependencyRecord.recorded.length > 0) {
         logger.info(
@@ -459,6 +470,8 @@ export async function ensureIssueClosedIfPrMerged(
             dependencies: [...dependencyRecord.recorded],
           },
         );
+      }
+      if (dependencyRecordEditedBody(dependencyRecord)) {
         await invalidatePostMutation(deps.cache, repo, issueNumber);
       }
       if (
