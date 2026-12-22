@@ -321,9 +321,12 @@ Deno.test("gemini effort - an explicit effort warns exactly once and adds no arg
     const withoutEffort = argsQuietly(() =>
       gemini.buildInvocation({ prompt: "PROMPT", phase: "planning", env })
     );
+    // The no-MCP server name is random for every run, so it is masked.
+    const masked = (args: string[]) =>
+      args.map((arg) => arg.startsWith("no-mcp-") ? "no-mcp" : arg);
     assertEquals(
-      withEffort,
-      withoutEffort,
+      masked(withEffort),
+      masked(withoutEffort),
       "an effort must not change the argument list",
     );
 
