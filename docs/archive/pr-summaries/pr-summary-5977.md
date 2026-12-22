@@ -124,3 +124,14 @@ workflow commands or contacting their URL hosts.
   pending.
 
 Not checked: live fleet PRs, configuration integration and Checkov.
+
+## Review repair
+
+- `printf -v 'a[$(…)]'` runs a single-quoted substitution, so a `printf` whose
+  first argument is or may be an option is no longer print-only. Test:
+  `a printf that can assign to a variable is not a print-only row (Issue #5977)`.
+- The print-only exemption had also cleared `echo … > /dev/tcp/host/port`, which
+  main reports. The interpreter network check is unconditional again. Test:
+  `printing into a network device is still a network call (Issue #5977)`.
+- Both tests failed before the repair. The scanner and rule-documentation suites
+  pass: 201 passed, 0 failed.

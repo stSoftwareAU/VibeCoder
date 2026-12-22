@@ -2152,7 +2152,9 @@ does not depend on the agent noticing:
     command on the row is `echo` or `printf` (a row naming no command, such as
     a bare `HOST="x"` assignment, is still judged). Separators (`;`, `&&`, `|`)
     inside quoted print arguments are text; actual command separators and
-    commands in substitutions are still judged. Value rows (`name:`, an
+    commands in substitutions are still judged. So are a `printf` whose first
+    argument is or may be an option (`-v` can run a quoted substitution) and a
+    print redirected to `/dev/tcp` or `/dev/udp`. Value rows (`name:`, an
     `env:` or `with:` value) are not judged. A line of a block scalar under another key
     (`body: |`, an `env:` variable) is not shell;
   - in a deployment workflow (file name matches deploy, release or publish, or

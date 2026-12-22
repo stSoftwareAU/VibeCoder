@@ -1029,6 +1029,18 @@ function shellCommandsIn(body: string): ShellCommand[] {
 }
 
 /**
+ * Whether a `printf` whose first argument is `raw` can only print. `-v` assigns
+ * to a variable, and Bash expands an array subscript in that name, so a
+ * single-quoted `$(…)` there runs. A first argument that is an option, or whose
+ * value is known only at run time (`$OPT`, `{-v,…}`, an escape), fails closed;
+ * `--` ends the options, so the next word is the format.
+ */
+function printsOnly(raw: string | undefined): boolean {
+  const first = removeQuotes(raw ?? "");
+  return first === "--" || !/^[-$`\\{]/.test(first);
+}
+
+/**
  * Preserve the existing print-only cases, then use the shared quote-aware
  * command reader when the segment walk split quoted argument text. The command
  * word tokeniser identifies nested executable constructs that this reader does
@@ -1043,6 +1055,9 @@ function onlyPrintCommands(body: string, commands: ShellCommand[]): boolean {
   return quoted.length > 0 && quoted.every(({ words }) => {
     const word = removeQuotes(words[commandIndex(words)] ?? "");
     const name = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
+    if (name === "printf" && !printsOnly(words[commandIndex(words) + 1])) {
+      return false;
+    }
     return ECHO_COMMANDS.has(name) && words.every((raw) => {
       const read = commandWords(raw, 0, raw.length, false);
       return read !== null && read.end === raw.length && !read.nested;
@@ -2382,8 +2397,10 @@ function scanWorkflowHunk(
       const codeShell = isCodeRow(row.text, owner) && shell !== null &&
         !printOnly;
       const named = urlHosts.length > 0 && codeShell;
-      const networkCall = !printOnly && (networkCommandOn(row.text, owner) ||
-        interpreterNetworkOn(row.text, owner));
+      // Printed text can name a command, but a redirection to `/dev/tcp` makes
+      // the print itself the network call, so that check has no exemption.
+      const networkCall = (!printOnly && networkCommandOn(row.text, owner)) ||
+        interpreterNetworkOn(row.text, owner);
       const judged = named || networkCall;
       if (!judged && !(literalBad !== undefined && codeShell)) continue;
       const hosts = urlHosts.map((u) => u.host);
