@@ -195,12 +195,14 @@ hashes:
 | `vibe-coder-21465` | one run | none on PATH | `loggedIn: false` |
 | `vibe-coder-92938` | two runs | none on PATH | `loggedIn: false` |
 | `vibe-coder-3380` | one run | none on PATH | `loggedIn: false` |
+| `vibe-coder-26598` | one run | none on PATH | `loggedIn: false` |
 
 Each exited 2 at preflight with the same message and all 36 cells unknown, and
 none of their artefacts was kept. The artefacts compared from the first
 `vibe-coder-45830` run, the `vibe-coder-21465` run, both `vibe-coder-92938`
-runs and the `vibe-coder-3380` run matched `comparison-20261221.json` apart
-from timings (`recordedAt` and the `elapsedMs` fields). With no subscription
+runs, the `vibe-coder-3380` run and the `vibe-coder-26598` run matched
+`comparison-20261221.json` apart from timings (`recordedAt` and the `elapsedMs`
+fields). With no subscription
 login, installing a container runtime on those hosts would not by itself have
 let those agent runs complete the comparison.
 
