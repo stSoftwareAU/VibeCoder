@@ -63,12 +63,14 @@ shown as `.vibe-default-tip-*` in every reason and cleanup failure. Closes
   it did not complete here". The note travels in `suiteLeftToCi`, and the commit
   message, the conflict comment and the sync note say a check did not run _or
   did not complete_. The detail never says quality.sh passed.
-- The tip worktree is removed whoever wrote into it. When the worker is
-  refused, `removeTipWorktree` hands the directory to the Issue #5105
+- The tip worktree is removed whoever wrote into it. When the worker is refused,
+  `removeTipWorktree` hands the directory to the Issue #5105
   `targetDirRemovalAsAccount`, rooted at the clone's parent. That remover
   refuses anything but the `agent` account and a plain entry directly in that
-  parent. The worker then removes what is left and prunes. A `git worktree
-  remove` failure is reported only when the directory is still there.
+  parent. The worker then removes what is left and prunes. A
+  `git worktree
+  remove` failure is reported only when the directory is still
+  there.
 - A refusal's detail is the identity the repeated-refusal record compares
   exactly, so nothing run-specific reaches it. The worktree's random name is
   replaced by `.vibe-default-tip-*` in git's stderr, in the reason and in
@@ -207,10 +209,10 @@ Issue numbers cited as provenance:
   - A real run through the production `spawnTask` as the `agent` account, where
     the host has one (skipped otherwise, like the real-agent tests in
     `untrusted_gate_spawn_test.ts`). The clone is in a setgid, sticky work root,
-    and its `quality.sh` writes `node_modules/pkg/lib` and then fails at a shared
-    step. The test asserts that the run passes, that `node_modules` is owned by
-    `agent`, that the detail has no cleanup failure, that only the clone is left
-    in the work root, and that git lists one worktree.
+    and its `quality.sh` writes `node_modules/pkg/lib` and then fails at a
+    shared step. The test asserts that the run passes, that `node_modules` is
+    owned by `agent`, that the detail has no cleanup failure, that only the
+    clone is left in the work root, and that git lists one worktree.
   - Refusing the same resolution twice with a tip cleanup failure gives equal
     `detail`s. The detail names `.vibe-default-tip-*` and never the real
     directory.
@@ -239,14 +241,13 @@ Issue numbers cited as provenance:
   `milestone_conflict_triage`, `*4326*`, `milestone_sync_streak` and
   `untrusted_gate_spawn` test file: 300 passed. `git_pull_*` and
   `heavy_build_gate*`: 120 passed. On this host the real `agent` test ran
-  (worker uid 1000, `agent` uid 1001 via `sudo -n`), and no `.vibe-default-tip-*`
-  directory was left in `/tmp`.
+  (worker uid 1000, `agent` uid 1001 via `sudo -n`), and no
+  `.vibe-default-tip-*` directory was left in `/tmp`.
 - Ran `./quality.sh < /dev/null` on the previous head (`50441697d`), before the
   verifier fixes. It was not re-run here; the worker re-runs the quality gate on
-  this head. That run gave
-  `Result: PASSED (with skipped checks)`. The deno unit suite passed.
-  `config integration` was skipped (no `.config.json`) and `checkov` was skipped
-  (no checkov binary on the host).
+  this head. That run gave `Result: PASSED (with skipped checks)`. The deno unit
+  suite passed. `config integration` was skipped (no `.config.json`) and
+  `checkov` was skipped (no checkov binary on the host).
 
 ## Not done or not checked
 
