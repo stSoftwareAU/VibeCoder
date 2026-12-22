@@ -185,8 +185,16 @@ escalation.
    (`prompts/pr_review_brief/prompt.md`, step 5).
    The shared comparison and finding rule for step 5 live in
    `worker/deno/lib/test_protection_scan.ts` (Issue #5692). The fleet reads
-   files through `scripts/regression_scan.ts`, prioritising the head and
-   merge-base pair of each edited file within its 60-content-read budget. The
+   files through `scripts/regression_scan.ts` in batches of four file pairs,
+   with at most four Contents API requests in flight. Head and merge-base
+   contents are cached by immutable commit and path for that scan; later
+   batches also read changed tests needed to recognise moves, without a
+   per-PR content-read ceiling. GitHub's compare list still limits which
+   paths can be compared; an edited file missing from it is reported as not
+   scanned. Failed requests retry the review, while unreadable edited files
+   remain explicitly unscanned. An existing expected-value note cannot
+   substitute for a missing comparison, and its finding asks to resolve that
+   retrieval problem rather than supply the note again. The
    worker's pre-PR verifier applies check (a) on its local checkout; check (b)
    (`scripts/test_change_policy.ts`) runs only in the fleet reviewer. See the
    shared brief for the decision rule.
