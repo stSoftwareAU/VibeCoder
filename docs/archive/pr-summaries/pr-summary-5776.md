@@ -1,9 +1,9 @@
 ## Summary
 
 The shared PR review brief now tells review to look for tests or fixtures that
-still assert superseded behaviour, not only retained code. Before this change the
-review half of the replacement checklist named retained code only. The existing
-#5776 prompt test pins the new clause. This run also tried the opt-in
+still assert superseded behaviour, not only retained code. Before this change
+the review half of the replacement checklist named retained code only. The
+existing #5776 prompt test pins the new clause. This run also tried the opt-in
 retired-path live comparison on host `vibe-coder-26598`. Like every earlier
 host, it exited 2 at containment preflight, and the host had no Claude
 subscription login. `evals/retired_paths/README.md` records the attempt. The
@@ -16,9 +16,9 @@ Part of #5776.
 
 ### Intent and Rationale
 
-- An independent Spec review found the review checklist did not ask for
-  retained obsolete tests, although the criterion names "dead code and old
-  tests". One clause in the existing replacement sentence of
+- An independent Spec review found the review checklist did not ask for retained
+  obsolete tests, although the criterion names "dead code and old tests". One
+  clause in the existing replacement sentence of
   `prompts/pr_review_brief/prompt.md` closes that gap; no new rule was added.
 - The live baseline/current × A/B/C comparison needs a supported container
   runtime and a subscription login. This host had neither, so the honest change
@@ -28,8 +28,8 @@ Part of #5776.
 
 - The new clause sits beside the existing "Never request restoration solely
   because the previous implementation or its tests existed" and the
-  safety-coverage carve-out. It asks review to find remnants and does not
-  weaken either protection.
+  safety-coverage carve-out. It asks review to find remnants and does not weaken
+  either protection.
 - Containment stays mandatory for generated code, with no host fallback, and
   model calls stay subscription-only. Neither boundary was weakened to make the
   run possible here.
@@ -43,9 +43,9 @@ Part of #5776.
   prompt delivery, corpus, evaluator, harness, owner runbook and earlier attempt
   records. The other listed commits (#6079, #6065, #6060, #6057 and earlier) do
   not contradict them.
-- Observed on `vibe-coder-26598` on 22 December 2026: `docker` and `podman`
-  were absent from PATH, and `claude auth status --json` reported
-  `loggedIn: false` and `authMethod: "none"`.
+- Observed on `vibe-coder-26598` on 22 December 2026: `docker` and `podman` were
+  absent from PATH, and `claude auth status --json` reported `loggedIn: false`
+  and `authMethod: "none"`.
 
 ## Evidence
 
@@ -103,13 +103,13 @@ Prompt and documentation change; no UI files changed.
   `evals/retired_paths/self-test-20261221.json` (#6059) — reviewer: met
 - **missing** — Run explicitly invoked, bounded baseline vs existing
   instruction/checklist improvement on identical cases with held-out controls
-  and subscription-first usage. — reviewer: missing — reason: external: an
-  owner must run the opt-in command in `evals/retired_paths/README.md` (Owner
-  step) on a machine with Docker or Podman, the worker image and a Claude
-  subscription login, then record the results there. Agent runs on
-  `vibe-coder-81635`, `vibe-coder-45830`, `vibe-coder-21465`,
-  `vibe-coder-92938`, `vibe-coder-3380` and `vibe-coder-26598` had no container
-  runtime, and the last five also had no subscription login.
+  and subscription-first usage. — reviewer: missing — reason: external: an owner
+  must run the opt-in command in `evals/retired_paths/README.md` (Owner step) on
+  a machine with Docker or Podman, the worker image and a Claude subscription
+  login, then record the results there. Agent runs on `vibe-coder-81635`,
+  `vibe-coder-45830`, `vibe-coder-21465`, `vibe-coder-92938`, `vibe-coder-3380`
+  and `vibe-coder-26598` had no container runtime, and the last five also had no
+  subscription login.
 - **met** — Keep actual delivery tests focused on the changed rule and affected
   paths; no recurring deletion/mutation scan, coverage quota, mandatory proof
   artefact, deployment gate or weakening of #5692's meaningful test protection.
@@ -133,11 +133,11 @@ Prompt and documentation change; no UI files changed.
 
 ## Test Plan
 
-- Edited `worker/deno/tests/retired_implementation_test.ts`: the test
-  "Issue #5776: shared review covers retained code and protects current
-  contracts" gains the pin "tests or fixtures that still assert the superseded
-  behaviour". Its two existing pins are unchanged and still match across the
-  re-wrapped lines. It failed before the prompt edit
+- Edited `worker/deno/tests/retired_implementation_test.ts`: the test "Issue
+  #5776: shared review covers retained code and protects current contracts"
+  gains the pin "tests or fixtures that still assert the superseded behaviour".
+  Its two existing pins are unchanged and still match across the re-wrapped
+  lines. It failed before the prompt edit
   (`section is missing pin "tests or fixtures that still assert the superseded behaviour"`)
   and passes after it (3 passed).
 - Every other test file under `worker/deno/tests` that reads
