@@ -205,7 +205,7 @@ Deno.test("ensurePrMergeable - merges the base in and pushes without force when 
       2,
       "issue-2-feature",
       "main",
-      { cwd: downstream, env: trace.env },
+      { cwd: downstream, env: { ...trace.env, ...NO_HOST_GIT_CONFIG } },
     );
 
     assert(result.ok, result.ok ? "" : result.error.message);
@@ -275,7 +275,7 @@ Deno.test("ensurePrMergeable - a conflicting merge is aborted and reported as a 
       3,
       "issue-3-feature",
       "main",
-      { cwd: downstream, env: trace.env },
+      { cwd: downstream, env: { ...trace.env, ...NO_HOST_GIT_CONFIG } },
     );
 
     assertEquals(result.ok, false);
