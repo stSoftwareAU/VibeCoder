@@ -69,9 +69,9 @@ Tests added in `worker/deno/tests/release_check_test.ts`:
   the issue's scenario. The lookup is for `1.0.8`, the asset names `1.0.7`, and
   the attestation fake verifies those exact bytes. The test asserts a failed
   `Result` whose message contains `describes release 1.0.7` and `1.0.8`. It
-  asserts only that outcome, not how many `gh` calls were made. **Red on the unfixed base:** it failed at
-  `assert(!result.ok)`, because the base returned a manifest. It passes after
-  the fix.
+  asserts only that outcome, not how many `gh` calls were made. **Red on the
+  unfixed base:** it failed at `assert(!result.ok)`, because the base returned a
+  manifest. It passes after the fix.
 - `releaseToolVersions - a v-prefixed manifest release matches the bare tag` and
   `releaseToolVersions - a v-prefixed tag matches a bare manifest release` are
   the matching controls for the `v`-prefix normalisation. Each asserts
@@ -87,9 +87,10 @@ Tests added in `worker/deno/tests/release_check_test.ts`:
   `worker/deno/tests/ensure_pr_mergeable_test.ts` now pass `NO_HOST_GIT_CONFIG`
   in the environment of their fixture `git` commands. Their fixture pushes no
   longer run the worker pre-push hook that the agent environment injects through
-  `GIT_CONFIG_COUNT`. That hook refused them with `[PRE_PUSH_BLOCKED]
-  dependency origin must identify an internal GitHub repository`. No assertion
-  in either file was changed.
+  `GIT_CONFIG_COUNT`. That hook refused them with
+  `[PRE_PUSH_BLOCKED]
+  dependency origin must identify an internal GitHub repository`.
+  No assertion in either file was changed.
 
 Runs on the final head (after merging `main@0e2b06bcf8`):
 
@@ -106,8 +107,8 @@ Runs on the final head (after merging `main@0e2b06bcf8`):
   with the hook still injected through `GIT_CONFIG_COUNT`: 7 passed, 0 failed.
   Both files fail with `[PRE_PUSH_BLOCKED]` when their base versions are
   restored.
-- Full unit suite: not green in this container. An earlier TAP pass also
-  failed an image-dependent gemini provider test, a live credential test and two
+- Full unit suite: not green in this container. An earlier TAP pass also failed
+  an image-dependent gemini provider test, a live credential test and two
   `dead_session_resume_4147_test.ts` tests, none of them in a file this PR
   changes, and it did not finish within 900s. Those remaining failures are
   tracked separately in #6099 (`idle-task`).
