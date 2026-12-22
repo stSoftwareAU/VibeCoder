@@ -16,6 +16,7 @@ import {
 } from "@std/assert";
 import {
   checkBrowserSecurityWorkflow,
+  checkRetiredToolsWorkflow,
   CONTAINER_TOOLS_ARG,
   findBrowserInstallViolations,
   findChromiumPathVerifyViolations,
@@ -3011,6 +3012,54 @@ Deno.test("native browser workflow refuses skipped or masked security probes", a
   ]);
 });
 
+Deno.test("container-build workflow runs the retired-tools absence probe on both architectures (Issue #6067)", async () => {
+  const text = await Deno.readTextFile(
+    new URL(".github/workflows/container-build.yml", REPO_ROOT),
+  );
+  const workflow = parseYaml(text) as {
+    jobs: Record<string, { steps: Record<string, unknown>[] }>;
+  };
+  assertEquals(checkRetiredToolsWorkflow(workflow), []);
+  for (const jobId of ["container", "container-arm64"]) {
+    for (const change of ["delete", "comment", "drop", "extra"]) {
+      const changed = structuredClone(workflow);
+      const job = changed.jobs[jobId]!;
+      const index = job.steps.findIndex((step) =>
+        step.name === "Verify retired tools are absent from the image"
+      );
+      assert(index >= 0);
+      const step = job.steps[index]!;
+      if (change === "delete") job.steps.splice(index, 1);
+      if (change === "comment") {
+        step.run = '# .github/scripts/retired-tools-absent.sh "${IMAGE}" floci';
+      }
+      if (change === "drop") {
+        step.run = (step.run as string).replace(" floci", "");
+      }
+      if (change === "extra") {
+        step.run = (step.run as string).replace(" floci", " floci flocinator");
+      }
+      assert(
+        checkRetiredToolsWorkflow(changed).some((problem) =>
+          problem.includes(jobId)
+        ),
+        `${jobId}: ${change}`,
+      );
+    }
+    const wrapped = structuredClone(workflow);
+    const step = wrapped.jobs[jobId]!.steps.find((step) =>
+      step.name === "Verify retired tools are absent from the image"
+    )!;
+    step.name = "Renamed retired-tools probe";
+    step.run =
+      '# a comment block\n# above a wrapped command\nset -euo pipefail\n.github/scripts/retired-tools-absent.sh \\\n  "${IMAGE}" floci\n';
+    assertEquals(checkRetiredToolsWorkflow(wrapped), []);
+  }
+  assertEquals(checkRetiredToolsWorkflow(null), [
+    "retired-tools: unreadable workflow jobs",
+  ]);
+});
+
 Deno.test("browser archive checksum drift fails against the real manifest", async () => {
   const raw = await Deno.readTextFile(
     new URL("container/tools.json", REPO_ROOT),
@@ -3066,14 +3115,31 @@ const FLOCI_IMAGE_PIN = {
   provides: [],
 };
 
-/** The committed manifest JSON with one entry pushed onto `list`. */
-async function committedManifestWith(
-  list: "images" | "toolchains",
-  entry: Record<string, unknown>,
-): Promise<string> {
-  const committed: Record<string, unknown> = JSON.parse(
+/** The Floci tools[] entry, shaped like the committed `gh` pin (Issue #6067). */
+const FLOCI_TOOL_PIN = {
+  name: "floci",
+  version: "2.3.0",
+  versionArg: "FLOCI_VERSION",
+  source: "https://hub.docker.com/r/floci/floci",
+  sha256: {
+    amd64: "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
+    arm64: "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600",
+  },
+};
+
+/** The committed manifest, parsed loosely, as its JSON is read. */
+async function readCommittedManifestJson(): Promise<Record<string, unknown>> {
+  return JSON.parse(
     await Deno.readTextFile(new URL("container/tools.json", REPO_ROOT)),
   );
+}
+
+/** The committed manifest JSON with one entry pushed onto `list`. */
+async function committedManifestWith(
+  list: "images" | "tools" | "toolchains",
+  entry: Record<string, unknown>,
+): Promise<string> {
+  const committed = await readCommittedManifestJson();
   const existing = committed[list] as unknown[];
   return JSON.stringify({ ...committed, [list]: [...existing, entry] });
 }
@@ -3138,6 +3204,9 @@ Deno.test("parseContainerManifest refuses a Floci toolchain pin at any version (
 });
 
 Deno.test("parseContainerManifest refuses a Floci image pin (Issue #6067)", async () => {
+  // The appended entry lands after every committed image.
+  const imageCount =
+    (await readCommittedManifestJson() as { images: unknown[] }).images.length;
   for (
     const name of [
       "docker.io/floci/floci",
@@ -3154,7 +3223,7 @@ Deno.test("parseContainerManifest refuses a Floci image pin (Issue #6067)", asyn
       Error,
       "floci is retired",
     );
-    assertStringIncludes(err.message, "images[2].name");
+    assertStringIncludes(err.message, `images[${imageCount}].name`);
   }
 
   // Look-alikes whose last path segment only starts with, or differs from,
@@ -3170,6 +3239,30 @@ Deno.test("parseContainerManifest refuses a Floci image pin (Issue #6067)", asyn
       parseContainerManifest(text).images.some((image) => image.name === name),
     );
   }
+});
+
+Deno.test("parseContainerManifest refuses a Floci tools[] pin (Issue #6067)", async () => {
+  // The appended entry lands after every committed tool.
+  const toolCount =
+    (await readCommittedManifestJson() as { tools: unknown[] }).tools.length;
+  const text = await committedManifestWith("tools", FLOCI_TOOL_PIN);
+  const err = assertThrows(
+    () => parseContainerManifest(text),
+    Error,
+    "floci is retired",
+  );
+  assertStringIncludes(err.message, `tools[${toolCount}].name`);
+  assertStringIncludes(err.message, "CVE-2026-156316");
+
+  // Control: the same entry under another name parses and is recorded.
+  const control = await committedManifestWith("tools", {
+    ...FLOCI_TOOL_PIN,
+    name: "flocx",
+    versionArg: "FLOCX_VERSION",
+  });
+  assert(
+    parseContainerManifest(control).tools.some((t) => t.name === "flocx"),
+  );
 });
 
 Deno.test("findContainerfileViolations flags a Floci build stage or COPY --from (Issue #6067)", async () => {

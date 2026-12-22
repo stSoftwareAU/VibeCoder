@@ -321,7 +321,9 @@ export interface RetiredContainerTool {
  *
  * The one owner of this list: parseImage, parseTool, parseToolchain and
  * findContainerfileViolations all refuse a name held here, so a rebuild cannot
- * bring one back without a deliberate edit to this constant.
+ * bring one back without a deliberate edit to this constant. The workflow
+ * probe `.github/scripts/retired-tools-absent.sh` (Issue #6067) reads it
+ * through checkRetiredToolsWorkflow, which requires every entry to be named.
  */
 export const RETIRED_CONTAINER_TOOLS: readonly RetiredContainerTool[] = [
   {
@@ -2486,6 +2488,68 @@ export function checkBrowserSecurityWorkflow(workflow: unknown): string[] {
         job,
         probes[0],
         `${id} browser probe`,
+      ),
+    );
+  }
+  return problems;
+}
+
+/**
+ * Require the retired-tools absence probe on both native image builds
+ * (Issue #6067). The probe must name every entry of RETIRED_CONTAINER_TOOLS,
+ * so this check is the parity between that list and the workflow.
+ */
+export function checkRetiredToolsWorkflow(workflow: unknown): string[] {
+  if (!isObject(workflow) || !isObject(workflow.jobs)) {
+    return ["retired-tools: unreadable workflow jobs"];
+  }
+  const names = RETIRED_CONTAINER_TOOLS.map((tool) => tool.name);
+  const problems: string[] = [];
+  const expected = [
+    { words: ["set", "-euo", "pipefail"], sep: "" },
+    {
+      words: [
+        ".github/scripts/retired-tools-absent.sh",
+        '"${IMAGE}"',
+        ...names,
+      ],
+      sep: "\n",
+    },
+  ];
+  for (const id of ["container", "container-arm64"]) {
+    const job = workflow.jobs[id];
+    if (!isObject(job)) {
+      problems.push(`retired-tools: missing ${id} job`);
+      continue;
+    }
+    problems.push(
+      ...imageGatedJobProblems(
+        workflow,
+        "retired-tools",
+        id,
+        job,
+        "the retired-tool absence check",
+      ),
+    );
+    const probes = stepsOf(job).filter((step) =>
+      isObject(step) && typeof step.run === "string" &&
+      JSON.stringify(shellCommands(step.run)) === JSON.stringify(expected)
+    );
+    if (probes.length !== 1) {
+      problems.push(
+        `retired-tools: ${id} must run exactly one unmasked retired-tools absence probe naming every retired tool (${
+          names.join(", ")
+        })`,
+      );
+      continue;
+    }
+    problems.push(
+      ...imageGatedStepProblems(
+        workflow,
+        "retired-tools",
+        job,
+        probes[0],
+        `${id} retired-tools probe`,
       ),
     );
   }
