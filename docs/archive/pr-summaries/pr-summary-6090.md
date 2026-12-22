@@ -105,12 +105,16 @@ Issues cited in the diff:
 
 ## Acceptance Criteria
 
-- **missing** — a container wedged and the launcher watchdog reaped it, so the
-  run never released its claim — reason: this PR makes the next PR-feedback hard
-  kill name its PR, get its worker log archived and keep its Memory guards fact.
-  It does not find or stop what froze the guest: that evidence is only in
-  `~/logs/hard-kill-archive/` on GRQ-3, and the archived record for this run has
-  no worker log and no session log.
+<!-- vibe-spec-review inputs="diff+issue-body" -->
+
+- **partial** — a container wedged and the launcher watchdog reaped it, so the
+  run never released its claim — evidence:
+  `worker/deno/tests/pr_feedback_log_attribution_6090_test.ts::processPrFeedback tags the agent turn with the PR so a hard kill names it (Issue #6090)`
+  — reviewer: partial — reason: the next PR-feedback hard kill now names its
+  PR, gets its worker log archived and keeps its Memory guards fact. What froze
+  the guest is not found or fixed, and the unreleased claim is not handled. The
+  evidence for the freeze is only in `~/logs/hard-kill-archive/` on GRQ-3, and
+  this container cannot read it.
 
 ## Test Plan
 
