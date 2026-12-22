@@ -130,6 +130,14 @@ Documentation-only change; no UI files changed.
 - `deno task test ../../evals/retired_paths/retired_paths_test.ts` (from
   `worker/deno`): 13 passed.
 - `npx --no-install markdownlint-cli2 evals/retired_paths/README.md`: 0 issues.
+- `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
+- `./quality.sh` on this head: every stage passed except Deno tests, where
+  40225 passed and 1 failed. The failure is the live, optional probe
+  `worker/deno/tests/credential_isolation_5849_test.ts:763`, which raised
+  `PermissionDenied ... lstat '/home/vibe/.vibe-coder/credentials/gh'` inside
+  the agent sandbox. It does not depend on this Markdown-only diff and is
+  tracked by open #6082 (Live credential-mount probe in
+  credential_isolation_5849_test.ts fails ./quality.sh inside agent runs).
 
 Not checked: live model outcomes, token and cost figures, and any effect of the
 guidance. All of these wait on the owner step. Hosts other than
