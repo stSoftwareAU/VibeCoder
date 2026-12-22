@@ -221,6 +221,7 @@ export async function startBabysitterAppAuth(
       "GITHUB_APP_ID",
       "GITHUB_APP_INSTALLATION_ID",
       "GITHUB_APP_PRIVATE_KEY_PATH",
+      "GITHUB_APP_REQUIRED",
       "GITHUB_TOKEN",
     ]
   ) env.delete(name);

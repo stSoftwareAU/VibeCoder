@@ -52,6 +52,7 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   "container/entrypoint.sh",
   // The volume init (Issue #229): fsck + chown before the worker starts.
   "container/volume-init.sh",
+  "container/vibe-agent-sudoers.sh",
   "container/tools.json",
   // The offline MCP graph is baked independently of the worker lock.
   "container/deno-seed/deno.json",

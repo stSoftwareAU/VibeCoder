@@ -1,0 +1,12 @@
+{
+  "issue": 5862,
+  "chunk": "top-up-5862",
+  "title": "top-up: stored cloud credential scanner",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5862",
+  "definition": "worker/deno/lib/cloud_credential_scanner.ts: native audit pre-filer for stored AWS, Google Cloud and Azure keys that GitHub OIDC could replace; pure, reads already-parsed workflow files, no network, no writes (#5862)",
+  "status": "claimed",
+  "sweptAt": "15afa394bccfb1c11a9cbc3ab090cf09d17e942a",
+  "paths": [
+    "worker/deno/lib/cloud_credential_scanner.ts"
+  ]
+}

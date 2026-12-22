@@ -180,6 +180,12 @@ export interface WorkflowSpec {
   suggestedFilename: string;
   /** Template YAML content. */
   template: string;
+  /**
+   * The same workflow authenticated with a GitHub App token, for repositories
+   * the operator selected in `app_token_workflows` (Issue #5861). Absent where
+   * the workflow does not need an App token.
+   */
+  appTokenTemplates?: Readonly<Record<AppCredentialPath, string>>;
   /** Category of the workflow. */
   category: "security" | "dependency-update" | "quality";
   /**
@@ -1018,6 +1024,195 @@ ${
 `,
 };
 
+// ---------------------------------------------------------------------------
+// Dependency-update workflows (Issue #5861)
+// ---------------------------------------------------------------------------
+
+/**
+ * How a selected dependency-update workflow gets its GitHub App token
+ * (Issue #5861).
+ *
+ * - `federated`: GitHub Actions' own OIDC token, checked against a trust policy
+ *   on the App. No stored credential.
+ * - `environment`: the App's private key, held by the default-branch-only
+ *   `production` Environment. For a workflow no trust policy can cover.
+ */
+export type AppCredentialPath = "federated" | "environment";
+
+/** What a dependency-update workflow does, whoever it authenticates as. */
+interface DependencyUpdate {
+  workflowName: string;
+  jobId: string;
+  /** The steps between the checkout and the pull request. */
+  steps: string;
+  title: string;
+  branch: string;
+  body: string;
+}
+
+function dependencyUpdateHeader(
+  update: DependencyUpdate,
+  permissions: string,
+): string {
+  return `name: ${update.workflowName}
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+${permissions}
+
+${CONCURRENCY_BLOCK}
+
+jobs:`;
+}
+
+function pullRequestInputs(update: DependencyUpdate): string {
+  return `          commit-message: "${update.title}"
+          title: "${update.title}"
+          branch: ${update.branch}
+          body: "${update.body}"
+`;
+}
+
+/** The default template: one job, authenticated with the organisation PAT. */
+function dependencyUpdateTemplate(update: DependencyUpdate): string {
+  return `${
+    dependencyUpdateHeader(
+      update,
+      "  contents: write\n  pull-requests: write",
+    )
+  }
+  ${update.jobId}:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${DEPENDENCY_UPDATE_TIMEOUT_MINUTES}
+    steps:
+      # create-pull-request pushes with its own \`token\` input, so the checkout
+      # credential is not needed and is not persisted.
+      - uses: ${pinnedAction("actions/checkout")}
+${CHECKOUT_NO_CREDENTIALS}
+${update.steps}      - uses: ${pinnedAction("peter-evans/create-pull-request")}
+        with:
+          # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when
+          # the secret is unset. Using the PAT ensures downstream PR
+          # workflows fire on the resulting pull request.
+          token: \${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
+${pullRequestInputs(update)}`;
+}
+
+/**
+ * The App-token template (Issue #5861).
+ *
+ * The update job runs dependency tooling and third-party code, so it holds no
+ * mint authority: it hands a patch to a second job, which only applies it and
+ * opens the pull request. There is no fallback token, so a refused mint fails
+ * the run.
+ */
+function appTokenTemplate(
+  update: DependencyUpdate,
+  path: AppCredentialPath,
+): string {
+  const federated = path === "federated";
+  return `${dependencyUpdateHeader(update, "  contents: read")}
+  ${update.jobId}:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${DEPENDENCY_UPDATE_TIMEOUT_MINUTES}
+    outputs:
+      changed: \${{ steps.patch.outputs.changed }}
+    steps:
+      - uses: ${pinnedAction("actions/checkout")}
+${CHECKOUT_NO_CREDENTIALS}
+${update.steps}      - name: Save the update as a patch
+        id: patch
+        run: |
+          set -euo pipefail
+          git add --all
+          git diff --cached --binary > "$RUNNER_TEMP/dependency-update.patch"
+          if [ -s "$RUNNER_TEMP/dependency-update.patch" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ${pinnedAction("actions/upload-artifact")}
+        if: steps.patch.outputs.changed == 'true'
+        with:
+          name: dependency-update
+          path: \${{ runner.temp }}/dependency-update.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  # The only job that can mint the App token. It runs no dependency tooling
+  # and nothing from the patch, and only ever on the default branch.
+  propose:
+    needs: ${update.jobId}
+    if: needs.${update.jobId}.outputs.changed == 'true' && (github.event_name == 'schedule' || github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: ${DEPENDENCY_UPDATE_TIMEOUT_MINUTES}
+${
+    federated
+      ? `    permissions:
+      contents: read
+      id-token: write`
+      : `    # Default-branch-only Environment that holds the App's private key.
+    environment: production
+    permissions:
+      contents: read`
+  }
+    steps:
+      - uses: ${pinnedAction("actions/checkout")}
+${CHECKOUT_NO_CREDENTIALS}
+      - uses: ${pinnedAction("actions/download-artifact")}
+        with:
+          name: dependency-update
+          path: \${{ runner.temp }}
+      - run: git apply --binary "$RUNNER_TEMP/dependency-update.patch"
+      # No fallback: a refused mint fails here and no other token is tried.
+      # The action revokes the token when the job ends.
+      - uses: ${pinnedAction("actions/create-github-app-token")}
+        id: app-token
+        with:
+          client-id: \${{ vars.DEPENDENCY_UPDATE_APP_CLIENT_ID }}
+${
+    federated
+      ? ""
+      : "          private-key: ${{ secrets.DEPENDENCY_UPDATE_APP_PRIVATE_KEY }}\n"
+  }          repositories: \${{ github.repository }}
+          permission-contents: write
+          permission-pull-requests: write
+      # An App's pull request starts the required CI; GITHUB_TOKEN's does not.
+      - uses: ${pinnedAction("peter-evans/create-pull-request")}
+        with:
+          token: \${{ steps.app-token.outputs.token }}
+${pullRequestInputs(update)}`;
+}
+
+function appTokenTemplates(
+  update: DependencyUpdate,
+): Record<AppCredentialPath, string> {
+  return {
+    federated: appTokenTemplate(update, "federated"),
+    environment: appTokenTemplate(update, "environment"),
+  };
+}
+
+const cargoUpgradeUpdate: DependencyUpdate = {
+  workflowName: "Cargo Dependency Updates",
+  jobId: "upgrade",
+  steps:
+    `      # SHA-pinned, so the toolchain can no longer be read from the ref
+      # name — it is named explicitly instead (Issue #3645).
+      - uses: ${pinnedAction("dtolnay/rust-toolchain")}
+        with:
+          toolchain: stable
+      - run: cargo install --locked cargo-edit --version ${CARGO_EDIT_VERSION}
+      - run: cargo upgrade
+      - run: cargo update
+`,
+  title: "chore: update Cargo dependencies",
+  branch: "chore/cargo-upgrade",
+  body: "Automated Cargo dependency update via cargo-edit.",
+};
+
 const cargoUpgrade: WorkflowSpec = {
   id: "cargo-upgrade",
   name: "Cargo Dependency Updates",
@@ -1028,47 +1223,8 @@ const cargoUpgrade: WorkflowSpec = {
   capabilities: ["Cargo dependency update"],
   suggestedFilename: "cargo-upgrade.yml",
   category: "dependency-update",
-  template: `name: Cargo Dependency Updates
-
-on:
-  schedule:
-    - cron: "0 6 * * 1"
-  workflow_dispatch:
-
-permissions:
-  contents: write
-  pull-requests: write
-
-${CONCURRENCY_BLOCK}
-
-jobs:
-  upgrade:
-    runs-on: ubuntu-latest
-    timeout-minutes: ${DEPENDENCY_UPDATE_TIMEOUT_MINUTES}
-    steps:
-      # create-pull-request pushes with its own \`token\` input, so the checkout
-      # credential is not needed and is not persisted.
-      - uses: ${pinnedAction("actions/checkout")}
-${CHECKOUT_NO_CREDENTIALS}
-      # SHA-pinned, so the toolchain can no longer be read from the ref
-      # name — it is named explicitly instead (Issue #3645).
-      - uses: ${pinnedAction("dtolnay/rust-toolchain")}
-        with:
-          toolchain: stable
-      - run: cargo install --locked cargo-edit --version ${CARGO_EDIT_VERSION}
-      - run: cargo upgrade
-      - run: cargo update
-      - uses: ${pinnedAction("peter-evans/create-pull-request")}
-        with:
-          # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when
-          # the secret is unset. Using the PAT ensures downstream PR
-          # workflows fire on the resulting pull request.
-          token: \${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-          commit-message: "chore: update Cargo dependencies"
-          title: "chore: update Cargo dependencies"
-          branch: chore/cargo-upgrade
-          body: "Automated Cargo dependency update via cargo-edit."
-`,
+  template: dependencyUpdateTemplate(cargoUpgradeUpdate),
+  appTokenTemplates: appTokenTemplates(cargoUpgradeUpdate),
 };
 
 const cargoQuality: WorkflowSpec = {
@@ -1132,39 +1288,10 @@ ${CHECKOUT_NO_CREDENTIALS}
 // Deno workflows
 // ---------------------------------------------------------------------------
 
-const denoOutdated: WorkflowSpec = {
-  id: "deno-outdated",
-  name: "Deno Dependency Updates",
-  appliesTo: ["Deno"],
-  rootProjectMarkers: ["deno.json", "deno.jsonc"],
-  triggers: ["schedule", "workflow_dispatch"],
-  detectionPatternGroups: [["deno outdated", "deno-outdated"]],
-  capabilities: ["Deno outdated dependency check"],
-  suggestedFilename: "deno-outdated.yml",
-  category: "dependency-update",
-  template: `name: Deno Dependency Updates
-
-on:
-  schedule:
-    - cron: "0 6 * * 1"
-  workflow_dispatch:
-
-permissions:
-  contents: write
-  pull-requests: write
-
-${CONCURRENCY_BLOCK}
-
-jobs:
-  outdated:
-    runs-on: ubuntu-latest
-    timeout-minutes: ${DEPENDENCY_UPDATE_TIMEOUT_MINUTES}
-    steps:
-      # create-pull-request pushes with its own \`token\` input, so the checkout
-      # credential is not needed and is not persisted.
-      - uses: ${pinnedAction("actions/checkout")}
-${CHECKOUT_NO_CREDENTIALS}
-      - uses: ${pinnedAction("denoland/setup-deno")}
+const denoOutdatedUpdate: DependencyUpdate = {
+  workflowName: "Deno Dependency Updates",
+  jobId: "outdated",
+  steps: `      - uses: ${pinnedAction("denoland/setup-deno")}
         with:
           deno-version: v2.x
       # Supply-chain quarantine via native Deno tooling (Issues #2540, #2539):
@@ -1206,17 +1333,24 @@ ${CHECKOUT_NO_CREDENTIALS}
           else
             deno outdated --update --latest --minimum-dependency-age=${CANONICAL_MINIMUM_DEPENDENCY_AGE}
           fi
-      - uses: ${pinnedAction("peter-evans/create-pull-request")}
-        with:
-          # Org-level PAT (Issue #1636); falls back to GITHUB_TOKEN when
-          # the secret is unset. Using the PAT ensures downstream PR
-          # workflows fire on the resulting pull request.
-          token: \${{ secrets.ACTIONS_PUSH || secrets.GITHUB_TOKEN }}
-          commit-message: "chore: update Deno dependencies"
-          title: "chore: update Deno dependencies"
-          branch: chore/deno-outdated
-          body: "Automated Deno dependency update via deno outdated."
 `,
+  title: "chore: update Deno dependencies",
+  branch: "chore/deno-outdated",
+  body: "Automated Deno dependency update via deno outdated.",
+};
+
+const denoOutdated: WorkflowSpec = {
+  id: "deno-outdated",
+  name: "Deno Dependency Updates",
+  appliesTo: ["Deno"],
+  rootProjectMarkers: ["deno.json", "deno.jsonc"],
+  triggers: ["schedule", "workflow_dispatch"],
+  detectionPatternGroups: [["deno outdated", "deno-outdated"]],
+  capabilities: ["Deno outdated dependency check"],
+  suggestedFilename: "deno-outdated.yml",
+  category: "dependency-update",
+  template: dependencyUpdateTemplate(denoOutdatedUpdate),
+  appTokenTemplates: appTokenTemplates(denoOutdatedUpdate),
 };
 
 const denoQuality: WorkflowSpec = {

@@ -793,7 +793,11 @@ Deno.test("Issue #5973: the plan leaves an oversized non-token provider file on 
       ),
       logged.join("\n"),
     );
-    assert(!logged.join("\n").includes("bbbb"), "no file contents logged");
+    // The log names the path, whose random directory may itself hold "bbbb".
+    assert(
+      !logged.join("\n").replaceAll(home, "").includes("bbbb"),
+      "no file contents logged",
+    );
   } finally {
     await Deno.remove(home, { recursive: true });
   }

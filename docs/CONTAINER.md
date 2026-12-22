@@ -1521,7 +1521,10 @@ Every hard kill on Issue #4815 had a guest that stopped answering its exec
 probe. The last in-run reading before the 2026-11-25 kill was MemAvailable
 2344 MiB. The guest has no swap, and running out of memory without an OOM kill
 stops it scheduling (the reason the entrypoint caps `CARGO_BUILD_JOBS`,
-Issue #4225). Stopping the agent runs keeps the guest answering.
+Issue #4225). Stopping the agent runs keeps the guest answering. The stop
+saves the guest, but the run is already lost: the cap's reach — including
+through the agent's own `sudo -u agent` drops (see *The placement travels in
+argv* below, Issue #6069) — is what keeps builds from getting there.
 
 The reading is guest-wide and each agent run watches it on its own, so a low
 guest stops every agent run active in the worker within the same poll, not one
@@ -1533,7 +1536,10 @@ the execute phase the run is released as `interrupted`, logged at WARNING, and
 not retried in-process. This holds for an externally orchestrated run too: the
 orchestrator does not retry the stopped role call, and the stop reaches the
 execute phase with its own reason, not wrapped as an `internal_error`
-(Issue #5618). Its work stays on the issue branch in a `wip:` commit
+(Issue #5618). The stop also carries the stopped agent's provider and any usage
+it and the run's earlier calls reported, so the post-run callbacks never say
+`agent_not_invoked` for it (Issue #6070). Its work stays on the issue branch in
+a `wip:` commit
 ("execute was stopped at the guest memory floor …") with a handover note. In
 the quality-fix loop the run is released as `interrupted` with the same reason,
 and no further quality pass, infrastructure retry or bump audit starts. In the
@@ -1930,6 +1936,14 @@ build artefacts.
   way (Issue #5626). Before that, `env_reset` stripped it, so every cargo a
   gate dropped to `agent` (the quality gate, the milestone merge and
   resolution gates, the merge fast checks) ran with one job per vCPU.
+  A command the **agent itself** types has no argv wrapper: the image's sudo
+  rule keeps the cap across that drop through one `Defaults>agent env_keep`
+  grant, for `CARGO_BUILD_JOBS` only (Issue #6069). Without the grant a
+  reviewer's `sudo -u agent cargo test` runs one job per vCPU and a
+  full-workspace build exhausts the guest until the memory floor stops every
+  active run. The grant preserves nothing the `vibe` caller does not already
+  hold — the agent runs as `vibe` and controls its own environment — and it
+  carries no `SETENV` tag, so the de-escalation is unchanged.
   A repository's declared `quality_credentials` are the exception: they do not
   travel in argv. They travel on the stdin of the same dropped command, where a
   fixed `sh -c` wrapper inside `sudo` reads them, exports them and `exec`s the
@@ -1937,8 +1951,8 @@ build artefacts.
   (`worker/deno/lib/credential_channel.ts`, Issue #4705). Argv is visible to
   `ps` and to the sudo logs, and a file would need a path the `agent` account
   can read, so the values are kept out of both and out of the wrapper text and
-  the logs. The channel needs no `SETENV` or `env_keep` grant, so the sudo rule
-  is unchanged.
+  the logs. The credential channel needs no `SETENV` or `env_keep` grant of its
+  own; the one `env_keep` grant the rule carries is the cargo job cap's.
 - **Repository commands dropped to `agent` trust the checkout they run in
   for git (Issues #4927, #5011).** The `agent` account has no `~/.gitconfig`, so
   git refuses a clone the worker owns with `detected dubious ownership`, and

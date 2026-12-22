@@ -154,14 +154,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function slugify(value: string): string {
+/** Lower-case, with each non-alphanumeric run collapsed to one hyphen. */
+export function slugify(value: string): string {
   return value
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 }
 
-function workflowBasename(path: string): string {
+/** A workflow file's name without its directory or extension. */
+export function workflowBasename(path: string): string {
   const base = path.slice(path.lastIndexOf("/") + 1);
   const dot = base.lastIndexOf(".");
   return dot > 0 ? base.slice(0, dot) : base;
@@ -384,7 +386,7 @@ export function deployJobEnvironmentNames(
 }
 
 /** Best-effort 1-based line of a job's key under `jobs:`; 1 when unknown. */
-function jobKeyLine(lines: readonly string[], job: string): number {
+export function jobKeyLine(lines: readonly string[], job: string): number {
   let inJobs = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] as string;
