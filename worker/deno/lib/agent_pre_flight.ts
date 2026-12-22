@@ -29,6 +29,18 @@ export function agentPreFlightCommands(
   return getPreFlightCommands(registered, repo);
 }
 
+/** Command-only snapshot for the hook; never serialise the worker config or credentials. */
+export function agentPreFlightCommandsByRepo(): Record<
+  string,
+  readonly string[]
+> {
+  return Object.fromEntries(
+    Object.keys(registered ?? {}).map((
+      repo,
+    ) => [repo, agentPreFlightCommands(repo)]),
+  );
+}
+
 /** Clear the registry between tests. */
 export function resetAgentPreFlightConfigsForTest(): void {
   registered = undefined;

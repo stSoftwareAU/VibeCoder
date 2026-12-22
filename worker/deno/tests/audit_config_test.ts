@@ -248,6 +248,117 @@ Deno.test("dependency-audit notify step fires on a failed scheduled run", () => 
 // container/deno-seed coverage (Issue #14)
 // ---------------------------------------------------------------------------
 
+Deno.test("dependency audit cache changes with the browser seed lock and architecture", () => {
+  for (const job of ["deno-audit", "advisory-tracking"]) {
+    const steps = loadWorkflow().jobs[job].steps;
+    // deno-lint-ignore no-explicit-any
+    const cache = steps.find((step: any) =>
+      step.uses?.startsWith("actions/cache@") &&
+      step.with?.path === "~/.cache/deno"
+    );
+    assertEquals(
+      cache?.with.key,
+      "deno-browser-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/deno/deno.lock', 'container/deno-seed/deno.lock') }}",
+      `${job} cache key`,
+    );
+    assertEquals(cache.with["restore-keys"], undefined, `${job} restore keys`);
+  }
+});
+
+Deno.test("dependency audit validators reject stale browser caches", () => {
+  for (
+    const [job, check] of [
+      ["deno-audit", checkDenoAuditNotPrGate],
+      ["advisory-tracking", checkTrackingJob],
+    ] as const
+  ) {
+    const workflow = loadWorkflow();
+    assertEquals(check(workflow), [], `${job}: valid control`);
+    const cache = workflow.jobs[job].steps.find(
+      (step: { uses?: string }) => step.uses?.startsWith("actions/cache@"),
+    );
+    cache.with.key =
+      "deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}";
+    assertEquals(
+      check(workflow),
+      [`${job} Deno cache must include the browser seed lock and architecture`],
+    );
+  }
+});
+
+Deno.test("dependency audit validators refuse missing duplicate and partial browser caches", () => {
+  for (
+    const [job, check] of [
+      ["deno-audit", checkDenoAuditNotPrGate],
+      ["advisory-tracking", checkTrackingJob],
+    ] as const
+  ) {
+    const workflow = loadWorkflow();
+    assertEquals(check(workflow), [], `${job}: valid control`);
+    const cache = workflow.jobs[job].steps.find(
+      (step: { uses?: string }) => step.uses?.startsWith("actions/cache@"),
+    );
+    for (
+      const field of [
+        "runner.arch",
+        "container/deno-seed/deno.lock",
+        "deno-browser-v2",
+      ]
+    ) {
+      const wrongKey = structuredClone(workflow);
+      const wrongCache = wrongKey.jobs[job].steps.find(
+        (step: { uses?: string }) => step.uses?.startsWith("actions/cache@"),
+      );
+      wrongCache.with.key = wrongCache.with.key.replace(field, "omitted");
+      assertEquals(check(wrongKey), [
+        `${job} Deno cache must include the browser seed lock and architecture`,
+      ]);
+    }
+    cache.with["restore-keys"] = "deno-";
+    assertEquals(check(workflow), [
+      `${job} Deno cache must not restore a partial key`,
+    ]);
+    delete cache.with["restore-keys"];
+    workflow.jobs[job].steps.push(structuredClone(cache));
+    assertEquals(check(workflow), [
+      `${job} must have exactly one Deno module cache`,
+    ]);
+    workflow.jobs[job].steps = [];
+    const missing = check(workflow);
+    assert(missing.includes(`${job} must have exactly one Deno module cache`));
+    delete workflow.jobs[job].steps;
+    assertEquals(check(workflow), missing);
+  }
+});
+
+Deno.test("dependency audit browser cache validation follows YAML structure", () => {
+  const source = Deno.readTextFileSync(WORKFLOW_PATH);
+  for (
+    const text of [
+      source,
+      source.replaceAll(
+        "key: deno-browser-v2-",
+        "key: >-\n            deno-browser-v2-",
+      ),
+      source.replaceAll(
+        "key: deno-browser-v2-",
+        "# old key: deno-stale\n          key: deno-browser-v2-",
+      ),
+    ]
+  ) {
+    const valid = parseYaml(text);
+    assertEquals(checkDenoAuditNotPrGate(valid), []);
+    assertEquals(checkTrackingJob(valid), []);
+    const stale = parseYaml(text.replaceAll("deno-browser-v2-", "stale-"));
+    assertEquals(checkDenoAuditNotPrGate(stale), [
+      "deno-audit Deno cache must include the browser seed lock and architecture",
+    ]);
+    assertEquals(checkTrackingJob(stale), [
+      "advisory-tracking Deno cache must include the browser seed lock and architecture",
+    ]);
+  }
+});
+
 Deno.test("dependency-audit workflow also audits container/deno-seed", () => {
   const run = denoAuditRunBlock();
   assert(
@@ -346,13 +457,24 @@ function validWorkflow(): any {
       "deno-audit": {
         if: "${{ github.event_name == 'schedule' }}",
         permissions: { contents: "read", issues: "write" },
-        steps: [],
+        steps: [
+          loadWorkflow().jobs["deno-audit"].steps.find(
+            (step: { uses?: string }) =>
+              step.uses?.startsWith("actions/cache@"),
+          ),
+        ],
       },
       "advisory-tracking": {
         if:
           "${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) }}",
         permissions: { contents: "read", issues: "write" },
-        steps: [{ run: "deno run mod.ts advisory-track --repo x/y" }],
+        steps: [
+          loadWorkflow().jobs["advisory-tracking"].steps.find(
+            (step: { uses?: string }) =>
+              step.uses?.startsWith("actions/cache@"),
+          ),
+          { run: "deno run mod.ts advisory-track --repo x/y" },
+        ],
       },
     },
   };

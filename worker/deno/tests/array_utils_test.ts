@@ -9,6 +9,13 @@
 import { assertEquals } from "@std/assert";
 import { maybeShuffleRepos, shuffleArray } from "../lib/array_utils.ts";
 
+Deno.test("array_utils - injected ordering is deterministic without changing the input", () => {
+  const input = [1, 2, 3];
+  assertEquals(shuffleArray(input, () => 0), [2, 3, 1]);
+  assertEquals(input, [1, 2, 3]);
+  assertEquals(shuffleArray<number>([], () => 0), []);
+});
+
 // =============================================================================
 // shuffleArray
 // =============================================================================

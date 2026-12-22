@@ -15,6 +15,13 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import {
+  PLAYWRIGHT_BROWSER_REVISION,
+  PLAYWRIGHT_BROWSER_VERSION,
+  PLAYWRIGHT_FFMPEG_REVISION,
+  PLAYWRIGHT_INSTALLER_VERSION,
+} from "../setup/playwright_bundle.ts";
+import { shellCommands } from "./shell_command_words.ts";
 import { parse as parseYaml } from "@std/yaml/parse";
 import {
   codeLines,
@@ -56,6 +63,10 @@ export interface ContainerToolPin {
   version: string;
   /** Containerfile `ARG` carrying the version, e.g. `GH_VERSION`. */
   versionArg: string;
+  /** Verified browser version and archive revisions for playwright-core. */
+  browserVersion?: string;
+  browserRevision?: string;
+  ffmpegRevision?: string;
   /** Architecture (`amd64`, `arm64`) to SHA-256 of the release asset. */
   sha256: Record<string, string>;
 }
@@ -453,6 +464,18 @@ function parseTool(value: unknown, index: number): ContainerToolPin {
     name,
     version,
     versionArg,
+    ...(raw.browserVersion === undefined ? {} : {
+      browserVersion: asString(raw.browserVersion, `${field}.browserVersion`),
+    }),
+    ...(raw.browserRevision === undefined ? {} : {
+      browserRevision: asString(
+        raw.browserRevision,
+        `${field}.browserRevision`,
+      ),
+    }),
+    ...(raw.ffmpegRevision === undefined ? {} : {
+      ffmpegRevision: asString(raw.ffmpegRevision, `${field}.ffmpegRevision`),
+    }),
     sha256: parseSha256(raw.sha256, `${field}.sha256`),
   };
 }
@@ -1131,6 +1154,20 @@ export function findBrowserInstallViolations(
         "version would not be pinned anywhere",
     );
   } else {
+    for (
+      const [field, expected] of Object.entries({
+        version: PLAYWRIGHT_INSTALLER_VERSION,
+        browserVersion: PLAYWRIGHT_BROWSER_VERSION,
+        browserRevision: PLAYWRIGHT_BROWSER_REVISION,
+        ffmpegRevision: PLAYWRIGHT_FFMPEG_REVISION,
+      })
+    ) {
+      if (browser[field as keyof ContainerToolPin] !== expected) {
+        violations.push(
+          `playwright-core ${field} must be the verified CVE-2026-155242 bundle value ${expected}`,
+        );
+      }
+    }
     // Issue #274 / #3256: the npm tarball pin does not cover the browser
     // blobs `playwright-core install` then fetches (Chromium itself, plus
     // the chromium-headless-shell and ffmpeg blobs that come along with it).
@@ -2167,4 +2204,55 @@ export function findContainerfileViolations(
   }
 
   return violations;
+}
+
+/** Require the shared offline browser probe on both native image builds. */
+export function checkBrowserSecurityWorkflow(workflow: unknown): string[] {
+  if (!isObject(workflow) || !isObject(workflow.jobs)) {
+    return ["browser-security: unreadable workflow jobs"];
+  }
+  const problems: string[] = [];
+  const expected = [
+    { words: ["set", "-euo", "pipefail"], sep: "" },
+    {
+      words: [".github/scripts/browser-security-smoke.sh", '"${IMAGE}"'],
+      sep: "\n",
+    },
+  ];
+  for (const id of ["container", "container-arm64"]) {
+    const job = workflow.jobs[id];
+    if (!isObject(job)) {
+      problems.push(`browser-security: missing ${id} job`);
+      continue;
+    }
+    problems.push(
+      ...imageGatedJobProblems(
+        workflow,
+        "browser-security",
+        id,
+        job,
+        "browser verification",
+      ),
+    );
+    const probes = stepsOf(job).filter((step) =>
+      isObject(step) && typeof step.run === "string" &&
+      JSON.stringify(shellCommands(step.run)) === JSON.stringify(expected)
+    );
+    if (probes.length !== 1) {
+      problems.push(
+        `browser-security: ${id} must run exactly one unmasked offline probe`,
+      );
+      continue;
+    }
+    problems.push(
+      ...imageGatedStepProblems(
+        workflow,
+        "browser-security",
+        job,
+        probes[0],
+        `${id} browser probe`,
+      ),
+    );
+  }
+  return problems;
 }

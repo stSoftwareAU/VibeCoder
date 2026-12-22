@@ -142,6 +142,12 @@ jobs:
           echo "=== docker build ==="
           docker build -f /tmp/Containerfile.stripped -t "${IMAGE}" container/
 
+      - name: Verify patched browser and MCP offline
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/browser-security-smoke.sh "${IMAGE}"
+
       - name: Verify the baked toolchain
         if: env.IMAGE_CHANGED == 'true'
         run: |
@@ -699,6 +705,12 @@ jobs:
           set -euo pipefail
           echo "=== docker build (arm64) ==="
           docker build -f /tmp/Containerfile.stripped --tag "${IMAGE}" container/
+
+      - name: Verify patched browser and MCP offline
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/browser-security-smoke.sh "${IMAGE}"
 
       - name: Verify the arm64 Node runtime against the manifest
         if: env.IMAGE_CHANGED == 'true'

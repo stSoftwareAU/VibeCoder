@@ -7,6 +7,7 @@
  * `container/` definition itself so a drifted pin fails the quality gate.
  */
 
+import { parse as parseYaml } from "@std/yaml/parse";
 import {
   assert,
   assertEquals,
@@ -14,6 +15,7 @@ import {
   assertThrows,
 } from "@std/assert";
 import {
+  checkBrowserSecurityWorkflow,
   CONTAINER_TOOLS_ARG,
   findBrowserInstallViolations,
   findChromiumPathVerifyViolations,
@@ -2218,8 +2220,11 @@ function browserManifestText(): string {
   const raw = manifestObject();
   (raw.tools as Record<string, unknown>[]).push({
     name: "playwright-core",
-    version: "1.61.0-alpha-1778188671000",
+    version: "1.66.1",
     versionArg: "PLAYWRIGHT_VERSION",
+    browserVersion: "161.0.8219.4",
+    browserRevision: "1260",
+    ffmpegRevision: "1013",
     sha256: {
       noarch: SHA_AMD64,
       chromium_amd64: SHA_AMD64,
@@ -2619,9 +2624,8 @@ Deno.test("container/ - the baked browser matches the version the MCP server use
   const pinned = manifest.tools.find((t) => t.name === "playwright-core");
   assert(pinned, "container/tools.json must pin playwright-core");
 
-  // Playwright stores browsers as `chromium-<revision>` and every release
-  // pins its own revision, so a near-miss version bakes a browser the MCP
-  // server ignores and then downloads the right one mid-run.
+  // The verified stable installer supplies the external executable; MCP's
+  // exact alpha driver dependencies are retained in the separate seed graph.
   assertEquals(pinned.version, PLAYWRIGHT_INSTALLER_VERSION);
 
   // Issue #274: the Chromium zip is a second artefact — the noarch tarball
@@ -2673,7 +2677,7 @@ Deno.test("container/deno-seed - pins agree with screenshot.ts, the Containerfil
     ),
   ) as {
     specifiers: Record<string, string>;
-    npm: Record<string, { integrity: string }>;
+    npm: Record<string, { integrity: string; dependencies?: string[] }>;
     jsr: Record<string, { integrity: string }>;
   };
   const containerfile = await Deno.readTextFile(
@@ -2685,6 +2689,14 @@ Deno.test("container/deno-seed - pins agree with screenshot.ts, the Containerfil
     specifiers: Record<string, string>;
     npm?: Record<string, { integrity: string }>;
   };
+
+  const workerConfig = JSON.parse(
+    await Deno.readTextFile(new URL("worker/deno/deno.json", REPO_ROOT)),
+  );
+  assertEquals(
+    workerConfig.imports["@vibe/patched-browser"],
+    `npm:playwright-core@${PLAYWRIGHT_INSTALLER_VERSION}`,
+  );
 
   // The MCP the seed warms is the one the worker launches...
   assertEquals(
@@ -2703,7 +2715,22 @@ Deno.test("container/deno-seed - pins agree with screenshot.ts, the Containerfil
     seedLock.npm[`@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`]?.integrity
       .startsWith("sha512-"),
   );
-  // ...and its playwright-core is the version whose browser the image bakes.
+  assertEquals(
+    seedLock.npm[`@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}`]?.dependencies,
+    [
+      "playwright@1.67.0-alpha-2026-12-17",
+      "playwright-core@1.67.0-alpha-2026-12-17",
+    ],
+  );
+  assertEquals(
+    seedConfig.imports["playwright"],
+    `npm:playwright@${PLAYWRIGHT_INSTALLER_VERSION}`,
+  );
+  assertEquals(
+    seedConfig.imports["playwright-core"],
+    `npm:playwright-core@${PLAYWRIGHT_INSTALLER_VERSION}`,
+  );
+  // The independent stable installer supplies the explicitly selected browser.
   assert(
     seedLock.npm[`playwright-core@${PLAYWRIGHT_INSTALLER_VERSION}`]?.integrity
       .startsWith("sha512-"),
@@ -2755,4 +2782,94 @@ Deno.test("container/deno-seed - pins agree with screenshot.ts, the Containerfil
     new URL("container/entrypoint.sh", REPO_ROOT),
   );
   assert(entrypoint.includes("VIBE_DENO_SEED_DIR:-/opt/deno-seed"));
+});
+
+Deno.test("native browser workflow refuses skipped or masked security probes", async () => {
+  const text = await Deno.readTextFile(
+    new URL(".github/workflows/container-build.yml", REPO_ROOT),
+  );
+  const workflow = parseYaml(text) as {
+    jobs: Record<string, { steps: Record<string, unknown>[] }>;
+  };
+  assertEquals(checkBrowserSecurityWorkflow(workflow), []);
+  for (const jobId of ["container", "container-arm64"]) {
+    for (
+      const change of [
+        "delete",
+        "comment",
+        "echo",
+        "conditional",
+        "masked",
+        "skip",
+        "soft",
+        "shell",
+        "env",
+      ]
+    ) {
+      const changed = structuredClone(workflow);
+      const job = changed.jobs[jobId]!;
+      const index = job.steps.findIndex((step) =>
+        step.name === "Verify patched browser and MCP offline"
+      );
+      assert(index >= 0);
+      const step = job.steps[index]!;
+      if (change === "delete") job.steps.splice(index, 1);
+      if (change === "comment") {
+        step.run = '# .github/scripts/browser-security-smoke.sh "${IMAGE}"';
+      }
+      if (change === "echo") {
+        step.run = 'echo .github/scripts/browser-security-smoke.sh "${IMAGE}"';
+      }
+      if (change === "conditional") {
+        step.run =
+          'if false; then\n.github/scripts/browser-security-smoke.sh "${IMAGE}"\nfi';
+      }
+      if (change === "masked") step.run += " || true";
+      if (change === "skip") step.if = "false";
+      if (change === "soft") step["continue-on-error"] = true;
+      if (change === "shell") step.shell = "bash -n {0}";
+      if (change === "env") step.env = { IMAGE: "old:image" };
+      assert(
+        checkBrowserSecurityWorkflow(changed).some((problem) =>
+          problem.includes(jobId)
+        ),
+        `${jobId}: ${change}`,
+      );
+    }
+    const wrapped = structuredClone(workflow);
+    const step = wrapped.jobs[jobId]!.steps.find((step) =>
+      step.name === "Verify patched browser and MCP offline"
+    )!;
+    step.name = "Renamed probe";
+    step.run =
+      '# a comment block\n# above a wrapped command\nset -euo pipefail\n.github/scripts/browser-security-smoke.sh \\\n  "${IMAGE}"\n';
+    assertEquals(checkBrowserSecurityWorkflow(wrapped), []);
+  }
+  assertEquals(checkBrowserSecurityWorkflow(null), [
+    "browser-security: unreadable workflow jobs",
+  ]);
+});
+
+Deno.test("browser archive checksum drift fails against the real manifest", async () => {
+  const raw = await Deno.readTextFile(
+    new URL("container/tools.json", REPO_ROOT),
+  );
+  const manifest = parseContainerManifest(raw);
+  const file = await Deno.readTextFile(
+    new URL("container/Containerfile", REPO_ROOT),
+  );
+  assertEquals(findContainerfileViolations(file, manifest), []);
+  const browser = manifest.tools.find((tool) =>
+    tool.name === "playwright-core"
+  )!;
+  for (const [key, digest] of Object.entries(browser.sha256)) {
+    const changed = file.replace(digest, "f".repeat(64));
+    const arg = `PLAYWRIGHT_SHA256_${key.toUpperCase()}`;
+    assert(
+      findContainerfileViolations(changed, manifest).some((problem) =>
+        problem.includes(arg)
+      ),
+      arg,
+    );
+  }
 });

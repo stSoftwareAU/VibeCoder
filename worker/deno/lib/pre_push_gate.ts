@@ -3222,10 +3222,9 @@ async function failsOnBaseToo(args: {
  * The CI cargo checks are read from the repo's pull-request workflows by
  * `findCiCargo`, which is opt-in with no default: a caller that does not pass it
  * gets no CI cargo check, planned or run. The agent's own pre-push hook passes
- * it too, from a scan the worker precomputes into the hook spec before the agent
- * runs, so the hook never imports the workflow scanner (`ci_cargo_checks.ts`
- * and its bare `@std/yaml/parse` specifier) itself — it still reaches a YAML
- * parser through `cargo_deny_gate.ts`; the worker's gates in `git_push.ts` pass it directly. When the scan holds a
+ * it too: the owning checkout uses the worker's precomputed hook spec; an
+ * authorised dependency checkout uses its own scan through the trusted worker
+ * import map. The worker's gates in `git_push.ts` pass it directly. When the scan holds a
  * command that cannot be reproduced here (including a scan the worker could not
  * produce before the agent ran), the push fails with a
  * {@link PrePushGateInfrastructureError}. Before the first CI cargo command

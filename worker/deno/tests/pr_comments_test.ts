@@ -149,7 +149,7 @@ const EXPECTED_DISMISSAL_MESSAGES: Record<ReviewDismissalOutcome, string> = {
   permanently_failed:
     "message=Not addressed after two automated attempts — see the PR thread.",
   rebuttal:
-    "message=Answered with a rebuttal — no code change was made. See the PR thread.",
+    "message=Answered with a rebuttal — rejected findings require no code change. See the PR thread for fixes and independently checked evidence.",
   handed_off:
     "message=Not addressed — handed off to a follow-up issue. See the PR thread.",
 };

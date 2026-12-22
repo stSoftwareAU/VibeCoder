@@ -5420,8 +5420,25 @@ commit-and-push (`commitAndPushPending`, when given a pre-flight spec) runs the
 changed-files check through `runPrePushGate` on the already-committed
 unpushed commits before pushing, and refuses the push on failure (Issue #3689).
 That check includes the CI cargo checks and the gitleaks range scan (Issue #5430),
-as does the agent's own hook, which receives the cargo scan precomputed in its
-spec (see the CI cargo bullet below).
+as does the agent's own hook, which receives the owning checkout's cargo scan
+precomputed in its spec (see the CI cargo bullet below).
+
+The generated `pre-push-spec.json` lasts for that agent run and binds the saved
+CI scan, pre-flight commands and comparison base to the checkout's canonical
+root. The hook resolves the push's Git root, so subdirectory and symlink paths
+to that checkout retain its saved checks. A push from another checkout uses
+`pre_push_target.ts` through the trusted worker import map: it identifies the
+target from its GitHub `origin`, reuses `authoriseCrossRepoTarget` against the
+claiming repository's default-branch manifests, supplies the target's own CI
+workflow scan for Rust-relevant changes and selects its pre-flight commands
+from the worker's command-only snapshot. An authorised target with no configured pre-flight has
+none; it still receives the changed-file and CI cargo checks. Its comparison
+base is its own `origin/HEAD`, not the claim's PR or milestone base. Missing
+identity, failed authorisation, an unknown dependency base or malformed spec
+blocks the push; the hook does not substitute the claim's inputs. The lookup
+uses the run's inherited credentials and gh shim, without loading the worker's
+secret-bearing config or granting additional repository access (Issue #5999).
+
 WIP-preservation pushes (no pre-flight spec) stay ungated so work is not lost.
 Step 1b runs only when a pre-flight spec exists, so callers passing no spec
 (such as WIP-preservation pushes) are not gated there. The CI-fix and
@@ -5443,7 +5460,7 @@ renames a file, directory-listing tests (the whole `test:unit` suite
 when a `prompts/` file or a root's `deno.json`, `deno.jsonc` or `deno.lock`
 changes), cargo fmt, markdownlint, cspell, ShellCheck and the Floci
 CloudFormation deploy test), the CI cargo clippy and test-target compile (which
-the agent's hook also runs from its precomputed spec), cargo deny and the
+the agent's hook also runs from its checkout-specific inputs), cargo deny and the
 gitleaks range scan still run and can fail the run. Unlike Step 1b, the completion gate checks every commit
 the branch has ahead of the PR base, not only commits on no remote-tracking ref;
 a merge commit contributes only the paths the merge itself changed (a conflict
@@ -5668,7 +5685,8 @@ gates do (see that bullet):
      known (`compareBaseBranch`, which places the comparison and merges
      nothing, else the `syncBaseBranch` it merges in before the push; a CI fix
      on a gated milestone fix branch passes the gated PR's base). The agent's
-     own `git push` compares at the merge-base with the PR base the worker wrote
+     own `git push` in the claiming checkout compares at the merge-base with
+     the PR base the worker wrote
      into the hook spec (`compareRef`, see the CI cargo checks below), and,
      for a run handed no base, with the checkout's default branch
      (`origin/HEAD`), which for a PR that targets another branch can be older
@@ -5709,10 +5727,11 @@ gates do (see that bullet):
      and `Cargo.lock` sit above its member crates (Issue #5169). These run in
      the worker's own gates (Step 1b, the completion gate and the repair
      processors' repair-with-CI-cargo spec) and in the agent's own pre-push hook: before
-     the agent runs, the worker scans the workflows and writes the derived
+     the agent runs, the worker scans the claiming checkout's workflows and
+     writes the derived
      checks (and any unverifiable reasons) into the hook's spec file, so the
-     hook runs them without importing the workflow scanner
-     (`ci_cargo_checks.ts` and its bare `@std/yaml/parse` specifier). If
+     hook reuses them for that checkout. An authorised dependency checkout
+     instead scans its own workflows through the trusted worker import map. If
      that scan cannot be produced (the tracked-file list is unreadable, or the
      scanner fails to load or throws), the worker logs a warning and writes a
      scan with no checks and one unverifiable reason, so a Rust-relevant push
@@ -5778,7 +5797,8 @@ gates do (see that bullet):
      exists. Pinned commit refs are used directly. When every diagnostic the push shows (matched by
      message and file, each no more often than on the base; not line) is also on the base, the failure is no verdict
      on this push and is reported as a `[PRE_PUSH_WARNING]`. The agent's own
-     hook compares too, but only for a run that is handed the PR base: the
+     hook compares too: an authorised dependency checkout uses its own default
+     branch, while the claiming checkout uses a PR base handed to the run. The
      CI-fix, PR-feedback, spelling and merge-conflict processors read the PR's
      base branch before the agent runs, and custom PR prompts carry the base
      from PR discovery. Both main-loop and standalone issue runs pass theirs (the milestone branch,
@@ -5791,7 +5811,8 @@ gates do (see that bullet):
      branch it merged in), for its agent runs and for the worker's own push, which also
      requires the comparison. Any other agent run without a PR or issue base
      (planning, refinement, question, revision, quorum) has no `compareRef`, so a failing CI cargo check
-     on its push is a verdict. Only error-level diagnostics are compared; a
+     on a push from the claiming checkout is a verdict. Only error-level
+     diagnostics are compared; a
      warning never fails a CI cargo command, so a warning the push adds does
      not make a base-only failure a verdict. The
      hook's Deno process is allowed to write only to the temp directory, for

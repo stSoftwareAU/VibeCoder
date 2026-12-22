@@ -324,13 +324,16 @@ the build rather than the first screenshot. Apt packages stay unpinned —
 Debian's signed repos on the digest-pinned trixie base are the accepted
 trust root for those libraries.
 
-**The Playwright version is not a free choice.** Playwright resolves browsers
-as `chromium-<revision>` and every release pins its own revision, so the image
-must bake exactly the version `@playwright/mcp` depends on — a near-miss bakes
-a browser the MCP server ignores and then downloads the right one mid-run.
-`container/tools.json` and `PLAYWRIGHT_INSTALLER_VERSION` in
-`worker/deno/setup/screenshot.ts` therefore carry the same value, and
-`container_manifest_test.ts` fails the gate when they drift.
+**The browser bundle is verified as a unit.** The stable installer is
+Playwright 1.66.1, Chromium/headless shell 161.0.8219.4, revision 1260,
+and FFmpeg revision 1013 on AMD64 and ARM64. MCP 0.0.88 retains its exact
+alpha driver dependencies. Its generated config runs
+`playwright_mcp_launcher.ts`, which resolves `CHROMIUM_PATH` or the stable
+installer's default executable, refuses any unverified reported version,
+and passes `--executable-path` to MCP. The driver's vulnerable revision 1259
+is not installed. `container_manifest_test.ts` protects the bundle pins and
+both native image jobs run synthetic browser/MCP probes offline. See the
+[security evidence](security/chromium-6046-provenance.md).
 
 `generateMcpConfig()` points the server at the baked browser and sends the
 browser profile somewhere disposable:
@@ -571,7 +574,8 @@ it would invalidate the image on every commit:
 | `container/providers/*.sh` | The coding-agent provider layer the build installs |
 | `container/toolchains/*.sh` | The monitored-repository toolchain layer the build installs |
 | `container/install-tools.sh` | The installer the build runs over the deployer's tool selection |
-| `worker/deno/deno.lock`   | The dependency set the image caches          |
+| `container/deno-seed/{deno.json,deno.lock,seed.ts}` | The offline MCP graph and dependency seed baked into the image |
+| `worker/deno/deno.lock`   | The worker dependency inventory          |
 | `container_tools` (`.config.json`) | The extra tools this deployment bakes in |
 | `agent_providers` (`.config.json`) | The coding-agent CLIs this deployment bakes in |
 | `container_extension` (`.config.json`) | The private extension directory this deployment builds on top |
@@ -756,7 +760,7 @@ fourth input added to the hash cannot be added to the launcher alone.
 
 ```mermaid
 flowchart LR
-    I["container/Containerfile<br/>container/entrypoint.sh<br/>container/tools.json<br/>container/install-*.sh<br/>container/providers/*.sh<br/>container/toolchains/*.sh<br/>worker/deno/deno.lock"] --> H["container_image_hash.ts<br/>SHA-256"]
+    I["container/Containerfile<br/>container/entrypoint.sh<br/>container/tools.json<br/>container/install-*.sh<br/>container/providers/*.sh<br/>container/toolchains/*.sh<br/>container/deno-seed/*<br/>worker/deno/deno.lock"] --> H["container_image_hash.ts<br/>SHA-256"]
     C["container_tools<br/>(.config.json)"] --> H
     G["agent_providers<br/>(.config.json)"] --> H
     X["container_extension<br/>(.config.json)"] --> E["container_extension_digest.ts<br/>streaming SHA-256"]
@@ -782,6 +786,10 @@ under `container/` means adding it to `CONTAINER_IMAGE_INPUTS`;
 committed `container/` file is not enumerated. A missing enumerated input
 exits non-zero naming the path rather than hashing a shorter list and quietly
 producing a different tag.
+
+The seed's `deno.json`, `deno.lock` and `seed.ts` also contribute to this
+identity. Changing the offline MCP graph therefore changes the image tag,
+even when the Containerfile and worker lockfile stay the same.
 
 ### Superseded tags are pruned, every launch
 

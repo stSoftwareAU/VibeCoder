@@ -506,21 +506,23 @@ never pinned. Its cost is under a megabyte.
 The worker captures PR evidence through the Playwright MCP server, and a
 contained worker has no host browser or desktop session to borrow, so
 Chromium is installed at build time into `PLAYWRIGHT_BROWSERS_PATH` — nothing
-downloads a browser at container start or mid-run. `PLAYWRIGHT_VERSION` is
-not a free choice: it is exactly the version `@playwright/mcp` depends on,
-because Playwright resolves browsers as `chromium-<revision>` and each
-release pins its own revision; the gate fails when the pin drifts from
-`PLAYWRIGHT_INSTALLER_VERSION` in `worker/deno/setup/screenshot.ts`.
+downloads a browser at container start or mid-run. `PLAYWRIGHT_VERSION` and
+`PLAYWRIGHT_INSTALLER_VERSION` select stable Playwright 1.66.1, whose browser
+is Chromium 161.0.8219.4, revision 1260. MCP 0.0.88 keeps its exact alpha
+driver dependencies; `playwright_mcp_launcher.ts` probes the selected binary
+and passes `--executable-path` explicitly. Its driver-default revision 1259
+is not installed. Pins live in `worker/deno/setup/playwright_bundle.ts` and
+the manifest; the manifest validator rejects an unverified combination.
 `install chromium` resolves to three artefacts, not one
 (Issues #274, #3256): the Chromium zip, the chromium-headless-shell
 zip — the binary a default `chromium.launch()` with no
 `executablePath` actually uses, as in
 `container-build.yml`'s "Capture a screenshot with headless Chromium
 inside the image" step — and ffmpeg, which Playwright installs with every
-browser, so `--no-shell` would not remove it. Playwright 1.61 on Debian
-Trixie fetches Chrome for Testing builds of Chromium and
-chromium-headless-shell on amd64, and its own chromium /
-chromium-headless-shell revisions on arm64. Each zip is downloaded,
+browser, so `--no-shell` would not remove it. Both architectures now use
+Chrome for Testing archives for Chromium and headless shell, with the
+platform-specific `chrome-linux64` / `chrome-linux-arm64` and
+`chrome-headless-shell-*` layouts. Each zip is downloaded,
 SHA-256 verified against `chromium_*`, `headless_shell_*` and `ffmpeg_*`
 in `container/tools.json`, and extracted into `chromium-<revision>`,
 `chromium_headless_shell-<revision>` and `ffmpeg-<revision>` respectively
@@ -553,8 +555,8 @@ the workflow's verify step drops any of its three CHROMIUM_PATH checks.
 
 ## Pre-warmed Deno cache
 
-The MCP server itself is launched as `deno run --no-config --no-lock
-npm:@playwright/mcp@<pin>` — the two flags stop it from reading or writing
+The MCP server is launched through the verifying wrapper, which forwards
+`deno run --no-config --no-lock npm:@playwright/mcp@<pin>` — the two flags stop it from reading or writing
 the product checkout's `deno.json` / `deno.lock` (Issue #3020) — and Deno
 resolves that package, with its own copy of `playwright-core`, into the
 *Deno* npm cache, not the global npm install above. Left alone,
@@ -563,13 +565,17 @@ after the cache guard wiped it), and a registry blip broke screenshots for
 the run. The image therefore carries a pre-warmed Deno cache at
 `VIBE_DENO_SEED_DIR` (`/opt/deno-seed`): the build runs `deno cache` for
 `container/deno-seed/seed.ts` against `container/deno-seed/deno.json` and
-its lockfile — `@playwright/mcp` at `PLAYWRIGHT_MCP_VERSION`, plus the
-worker's own JSR dependencies at the versions `worker/deno/deno.lock` pins —
+its lockfile — `@playwright/mcp` at `PLAYWRIGHT_MCP_VERSION`, the independent
+stable installer/core, and the worker's own JSR dependencies at the versions `worker/deno/deno.lock` pins —
 fails if the lock would change (every tarball's integrity is pinned), and
 proves the result with `deno run --cached-only`. At container start the
-entrypoint copies whatever the durable volume cache lacks from the seed
-(never overwriting what is there), so a cold cache needs no npm or jsr.io
-round trip. The list of missing files it builds for that copy is a private
+entrypoint copies missing package files from the seed without overwriting
+existing payloads, so a cold cache needs no npm or jsr.io round trip.
+Seeded npm `registry.json` files are mutable version indexes: the entrypoint
+refreshes changed indexes atomically from the current image, so a previous
+release's metadata cannot hide an installed MCP version from `--cached-only`.
+Metadata for packages outside the image seed is preserved.
+The list of missing files it builds for that copy is a private
 temporary file under `${DENO_DIR}/.seed-tmp` — a 0700 directory on the
 durable volume, never world-writable `/tmp` — and when no such file can be
 created safely the seed step warns and startup continues unseeded rather
@@ -578,6 +584,29 @@ than writing through whatever is at the path (Issue #1522).
 when the seed's pins drift from `screenshot.ts`, the Containerfile ARG or
 the worker lock, and Container Build drives the MCP server from the seed
 with `--network none`.
+
+For a baked browser, the generated verifier and MCP commands also pass
+`--cached-only`: an incomplete module cache fails rather than downloading a
+dependency at run time. Host setup keeps its existing dependency resolution.
+
+The three files under `container/deno-seed/` contribute to the container image
+identity. The dependency-audit workflow's Deno module caches separately use
+`deno-browser-v2`, the runner OS and architecture, and a hash of both the worker
+and seed lockfiles, with no restore keys. Changing the seed lockfile invalidates
+both workflow caches and the image tag. The dependency-audit workflow validator
+checks both scheduled jobs for the exact key, a single module cache and absence
+of restore keys; its tests exercise parsed YAML and stale-key refusals.
+Archive hashes, upstream fix ancestry and native execution status are recorded
+in [the issue 6046 evidence](security/chromium-6046-provenance.md). Both native
+image jobs run the shared `.github/scripts/browser-security-smoke.sh` probe
+with networking disabled. It checks the effective browser version, default
+headless shell, MCP navigation/PNG output, and selection with stale caches.
+It also starts with previous-release MCP metadata, applies production
+entrypoint seeding, launches the generated MCP command offline, and confirms
+that a genuinely missing dependency is refused. `checkBrowserSecurityWorkflow`
+requires this probe in both image jobs. Changes to the launcher, bundle,
+compatibility/preload modules or either smoke script trigger the image build
+and native probes through `detect-image-changes.sh`.
 
 ## Deployer-supplied build-time tools
 

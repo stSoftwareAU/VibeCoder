@@ -12,7 +12,6 @@ import type { RunGh } from "../../../.claude/skills/review-fleet-prs/scripts/nee
 import {
   compareFile,
   lostStatements,
-  MAX_CONTENTS_READS,
   protectedStatements,
   scanRemovedProtection,
   skipMarkers,
@@ -383,6 +382,182 @@ const PARENT_FEE = `Deno.test("fee is charged", () => {
 });
 `;
 const PARENT_FILES = { [PARENT_COMMIT]: { "tests/fee_test.ts": PARENT_FEE } };
+
+function manyEditedFiles(fx: Fx): { fx: Fx; pr: Partial<AssessedPr> } {
+  const padding = Object.fromEntries(
+    Array.from({ length: 30 }, (_, i) => [`tests/f${i}_test.ts`, ONE_TEST]),
+  );
+  const base = { ...padding, ...fx.base };
+  const head = { ...padding, ...fx.head };
+  return {
+    fx: { ...fx, base, head },
+    pr: { testChanges: { removed: [], edited: Object.keys(head) } },
+  };
+}
+
+Deno.test("assessment beyond 30 files: an authorised expected-value note passes", async () => {
+  const { fx, pr } = manyEditedFiles({
+    base: { "tests/fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    issueCreatedAt: "2026-07-01T00:00:00Z",
+    commits: [FEE_COMMIT],
+    parentFiles: PARENT_FILES,
+  });
+  const r = await assess(fx, {
+    pr,
+    testChanges: "meaningful",
+    notes: [feeNote()],
+  });
+  assertEquals(r.retry, undefined);
+  assertEquals(r.findings, []);
+  assertEquals(r.approved.map((n) => n.file), ["tests/fee_test.ts"]);
+});
+
+Deno.test("assessment beyond 30 files: genuine protection loss is still reported", async () => {
+  const { fx, pr } = manyEditedFiles({
+    base: { "tests/fee_test.ts": TWO_TESTS },
+    head: { "tests/fee_test.ts": ONE_TEST },
+  });
+  const r = await assess(fx, { pr });
+  assertEquals(r.retry, undefined);
+  assertFinding(r, "test protection removed with no review note");
+  assertFinding(r, 'Deno.test("charges the express fee"');
+  assertEquals(r.findings.map((f) => f.file), ["tests/fee_test.ts"]);
+  const control = await assess({ ...fx, head: fx.base }, { pr });
+  assertEquals(control.findings, []);
+});
+
+Deno.test("assessment beyond 30 files: a superseded expectation remains rejected", async () => {
+  const { fx, pr } = manyEditedFiles({
+    base: { "tests/fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    issueCreatedAt: "2026-01-01T00:00:00Z",
+    commits: [FEE_COMMIT],
+    parentFiles: PARENT_FILES,
+  });
+  const r = await assess(fx, { pr, notes: [feeNote()] });
+  assertEquals(r.retry, undefined);
+  assertFinding(r, "introduced by c0ffee1");
+  assertFinding(r, "`assertEquals(fee, 7);`");
+  assertEquals(r.approved, []);
+  const control = await assess({
+    ...fx,
+    issueCreatedAt: "2026-07-01T00:00:00Z",
+  }, {
+    pr,
+    notes: [feeNote()],
+  });
+  assertEquals(control.findings, []);
+  assertEquals(control.approved.map((n) => n.file), ["tests/fee_test.ts"]);
+});
+
+Deno.test("assessment beyond 30 files: a failed read retries with the actual cause", async () => {
+  const { fx, pr } = manyEditedFiles({
+    base: { "tests/fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    baseReadError: "tests/fee_test.ts",
+    issueCreatedAt: "2026-07-01T00:00:00Z",
+  });
+  const r = await assess(fx, { pr, notes: [feeNote()] });
+  assertEquals(r.retry, "gh: HTTP 500 Server Error");
+  assertEquals(r.findings, []);
+  assertEquals(r.approved, []);
+  const control = await assess({ ...fx, baseReadError: undefined }, {
+    pr,
+    notes: [feeNote()],
+  });
+  assertEquals(control.retry, undefined);
+  assertEquals(control.approved.map((n) => n.file), ["tests/fee_test.ts"]);
+});
+
+Deno.test("assessment beyond 30 files: incomplete content is not approved", async () => {
+  const { fx, pr } = manyEditedFiles({
+    base: { "tests/fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    issueCreatedAt: "2026-07-01T00:00:00Z",
+  });
+  // The Contents API's object media type uses encoding:none and empty content
+  // for files over 1 MB; directories are arrays. Neither is readable test text.
+  const replies = [
+    JSON.stringify({ type: "file", encoding: "none", content: "" }),
+    JSON.stringify([{ type: "file", name: "nested.ts" }]),
+    JSON.stringify({ type: "file", encoding: "base64" }),
+    JSON.stringify({ type: "file", encoding: "base64", content: "!invalid!" }),
+    "{",
+  ];
+  for (const ref of [HEAD, MERGE_BASE]) {
+    for (const reply of replies) {
+      const gh = fakeGh(fx);
+      const r = await assessTestChanges(
+        { ...PR, ...pr },
+        { testChanges: "meaningful", testChangeNotes: [feeNote()] },
+        effectiveTestPolicy({}),
+        (args) =>
+          args[1] === `repos/acme/widgets/contents/tests/fee_test.ts?ref=${ref}`
+            ? Promise.resolve(reply)
+            : gh.runGh(args),
+      );
+      assertEquals(r.retry, undefined);
+      assertFinding(r, "the superseded-contract check could not run");
+      assertFinding(
+        r,
+        `could not be read as text at the ${
+          ref === HEAD ? "head" : "merge base"
+        }`,
+      );
+      assertEquals(r.approved, []);
+    }
+  }
+});
+
+Deno.test("assessment: moves between edited files in separate batches preserve protection", async () => {
+  const { fx, pr } = manyEditedFiles({
+    base: { "tests/f0_test.ts": TWO_TESTS, "tests/fee_test.ts": ONE_TEST },
+    head: { "tests/f0_test.ts": ONE_TEST, "tests/fee_test.ts": TWO_TESTS },
+  });
+  const r = await assess(fx, { pr });
+  assertEquals(r.retry, undefined);
+  assertEquals(r.findings, []);
+  // Identical assertions already at the destination do not credit a move.
+  const control = await assess({
+    ...fx,
+    base: { ...fx.base, "tests/fee_test.ts": TWO_TESTS },
+  }, { pr });
+  assertFinding(control, "test protection removed with no review note");
+  assertFinding(control, 'Deno.test("charges the express fee"');
+});
+
+Deno.test("scan: bounded concurrent requests finish every batch before comparison", async () => {
+  const { fx, pr } = manyEditedFiles({
+    base: { "tests/fee_test.ts": TWO_TESTS },
+    head: { "tests/fee_test.ts": ONE_TEST },
+  });
+  const gh = fakeGh(fx);
+  const firstBatch = Promise.withResolvers<void>();
+  let active = 0;
+  let peak = 0;
+  const r = await scanRemovedProtection({ ...PR, ...pr }, async (args) => {
+    if (!args[1]?.includes("/contents/")) return await gh.runGh(args);
+    active++;
+    peak = Math.max(peak, active);
+    if (active === 4) firstBatch.resolve();
+    await firstBatch.promise;
+    try {
+      return await gh.runGh(args);
+    } finally {
+      active--;
+    }
+  });
+  assertEquals(peak, 4);
+  assertEquals(active, 0);
+  assertEquals(r.retry, undefined);
+  assertEquals(r.notScanned, []);
+  assertEquals([...r.files.keys()], ["tests/fee_test.ts"]);
+  assertEquals(r.files.get("tests/fee_test.ts")?.removed, [
+    'Deno.test("charges the express fee", () => {',
+    'assertEquals(fee("express"), 9);',
+  ]);
+});
 
 Deno.test("an old issue changes the expected amount despite a newer base contract", async () => {
   const r = await assess({
@@ -806,7 +981,7 @@ Deno.test("lostStatements: an assertion wrapped in a block comment is lost", () 
   ]);
 });
 
-Deno.test("scan: more edited files than the read cap are reported as not scanned", async () => {
+Deno.test("scan: every edited file beyond the old read boundary is compared", async () => {
   const edited = Array.from({ length: 40 }, (_, i) => `tests/f${i}_test.ts`);
   const table = Object.fromEntries(edited.map((f) => [f, ONE_TEST]));
   const r = await scanRemovedProtection(
@@ -817,7 +992,7 @@ Deno.test("scan: more edited files than the read cap are reported as not scanned
       testChanges: { removed: [], edited },
     },
     fakeGh({
-      base: table,
+      base: Object.fromEntries(edited.map((f) => [f, TWO_TESTS])),
       head: table,
       compareFiles: edited.map((filename) => ({
         filename,
@@ -825,10 +1000,13 @@ Deno.test("scan: more edited files than the read cap are reported as not scanned
       })),
     }).runGh,
   );
-  // Each edited file takes a head and a merge-base read: 30 fit in 60.
-  assertEquals(MAX_CONTENTS_READS, 60);
-  assertEquals(r.notScanned.length, 40 - MAX_CONTENTS_READS / 2);
-  assert(r.notScanned.every((n) => n.reason.includes("contents reads")));
+  assertEquals(r.retry, undefined);
+  assertEquals(r.notScanned, []);
+  assertEquals([...r.files.keys()], edited);
+  assertEquals(r.files.get("tests/f39_test.ts")?.removed, [
+    'Deno.test("charges the express fee", () => {',
+    'assertEquals(fee("express"), 9);',
+  ]);
 });
 
 const supersededFx = (over: Partial<Fx>): Fx => ({
@@ -1034,7 +1212,7 @@ Deno.test("codeSpan: angle brackets kept, a backtick in the source cannot close 
   assertEquals(codeSpan("`t`"), "`` `t` ``");
 });
 
-Deno.test("cap: 30 edited files fit exactly; the 31st is the one not scanned", async () => {
+Deno.test("scan: both sides of the former 30-file boundary complete", async () => {
   for (const n of [30, 31]) {
     const edited = Array.from({ length: n }, (_, i) => `tests/f${i}_test.ts`);
     const table = Object.fromEntries(edited.map((f) => [f, ONE_TEST]));
@@ -1046,7 +1224,7 @@ Deno.test("cap: 30 edited files fit exactly; the 31st is the one not scanned", a
         testChanges: { removed: [], edited },
       },
       fakeGh({
-        base: table,
+        base: Object.fromEntries(edited.map((f) => [f, TWO_TESTS])),
         head: table,
         compareFiles: edited.map((filename) => ({
           filename,
@@ -1054,14 +1232,12 @@ Deno.test("cap: 30 edited files fit exactly; the 31st is the one not scanned", a
         })),
       }).runGh,
     );
-    assertEquals(
-      r.notScanned.map((x) => x.file),
-      n === 30 ? [] : ["tests/f30_test.ts"],
-    );
+    assertEquals(r.notScanned.map((x) => x.file), []);
+    assertEquals([...r.files.keys()], edited);
   }
 });
 
-Deno.test("cap: added test files never starve the edited files' reads", async () => {
+Deno.test("scan: a test moved to a late added file is credited after reading edited files", async () => {
   const edited = Array.from({ length: 10 }, (_, i) => `tests/e${i}_test.ts`);
   const added = Array.from({ length: 50 }, (_, i) => `tests/n${i}_test.ts`);
   const table = Object.fromEntries(
@@ -1075,8 +1251,14 @@ Deno.test("cap: added test files never starve the edited files' reads", async ()
       testChanges: { removed: [], edited },
     },
     fakeGh({
-      base: Object.fromEntries(edited.map((f) => [f, ONE_TEST])),
-      head: table,
+      base: {
+        ...Object.fromEntries(edited.map((f) => [f, ONE_TEST])),
+        [edited[0]!]: TWO_TESTS,
+      },
+      head: {
+        ...table,
+        [added.at(-1)!]: TWO_TESTS,
+      },
       compareFiles: [
         ...added.map((filename) => ({ filename, status: "added" })),
         ...edited.map((filename) => ({ filename, status: "modified" })),
@@ -1084,19 +1266,23 @@ Deno.test("cap: added test files never starve the edited files' reads", async ()
     }).runGh,
   );
   assertEquals(r.notScanned, []);
+  assertEquals(r.files.size, 0);
 });
 
-Deno.test("cap: a capped file's finding asks to split the PR, not for a newer issue", async () => {
-  const edited = Array.from({ length: 31 }, (_, i) => `tests/f${i}_test.ts`);
-  const table = Object.fromEntries(edited.map((f) => [f, ONE_TEST]));
+Deno.test("an unscanned expected-value note asks to repair retrieval, not repeat the note", async () => {
   const r = await assess({
-    base: table,
-    head: table,
-    compareFiles: edited.map((filename) => ({ filename, status: "modified" })),
-  }, { pr: { testChanges: { removed: [], edited } } });
-  const capped = r.findings.filter((f) => f.file === "tests/f30_test.ts");
-  assertEquals(capped.length, 1);
-  assert(capped[0]!.fix?.includes("split it"), String(capped[0]!.fix));
+    base: { "tests/fee_test.ts": BASE_FEE },
+    head: { "tests/fee_test.ts": HEAD_FEE },
+    compareFiles: [],
+    issueCreatedAt: "2026-07-01T00:00:00Z",
+  }, { testChanges: "meaningful", notes: [feeNote()] });
+  assertEquals(r.findings.map((f) => ({ problem: f.problem, fix: f.fix })), [{
+    problem:
+      "the superseded-contract check could not run: not in the compare file list; GitHub lists at most 300 files",
+    fix:
+      "Retry the review after resolving the reported comparison or file-read problem; the existing test-change note cannot substitute for that check",
+  }]);
+  assertEquals(r.approved, []);
 });
 
 Deno.test("superseded: a base commit that served the same issue is not a newer contract", async () => {
