@@ -1304,7 +1304,7 @@ export function getFailureDiagnosis(
 - An operator should check the host's shared clone (e.g. \`git fsck\`) and re-clone or repair it if refs or objects are missing or corrupt, then remove the \`needs-human\` label so the issue is claimable again`;
 
     case "host_disk":
-      return `- The host-disk guard parked the agent in the execute phase because the host disk was below its floor
+      return `- The host-disk guard parked the run because the host disk was below its floor
 - This is a **host infrastructure** fault, not a property of this issue: a retry in the same process would meet the same floor
 - The work is preserved on the issue branch and the next claim resumes it; no \`failed-once\` or \`failed\` label was applied
 - An operator should check the worker host's free disk space; the issue stays claimable once the host recovers`;
@@ -1440,7 +1440,7 @@ export function getFailureDiagnosisOneliner(
     // Deliberately not "Likely cause": nothing was guessed. The host-disk guard
     // parked the agent because the host disk was below its floor (Issue #5077).
     case "host_disk":
-      return "The host-disk guard parked the agent in the execute phase because the host disk was below its floor — host infrastructure, not this issue; the work is preserved on the issue branch.";
+      return "The host-disk guard parked the run because the host disk was below its floor — host infrastructure, not this issue; the work is preserved on the issue branch.";
     // Deliberately not "Likely cause": nothing was guessed. The worker's own
     // completion gates refused the summary and named each gap (Issue #3431).
     case "summary_incomplete":

@@ -33,7 +33,8 @@ import {
   type PreservedWip,
 } from "../preserved_wip_branch.ts";
 import { computeWorkFingerprint } from "../work_fingerprint.ts";
-import { writeHandoverNote } from "../handover_note.ts";
+import { type BlockedGate, writeHandoverNote } from "../handover_note.ts";
+import type { HostDiskParkError } from "../heavy_build_gate.ts";
 import { buildScheduledReleaseReason } from "../failure_diagnosis.ts";
 import { classifyRunFailure } from "../run_outcome_classifier.ts";
 import { formatDetailedFailureMessage } from "../failure_message.ts";
@@ -54,6 +55,10 @@ export interface InterruptedRunRelease {
   logMessage: string;
   /** The agent process had started, so the tree holds its work (Issue #5077). */
   agentStarted?: boolean;
+  /** A worker gate still blocking the branch, for the handover (Issue #6086). */
+  blockedGate?: BlockedGate;
+  /** Why the work must stay in the local clone; nothing is pushed when set. */
+  withholdPush?: string;
   error: { message: string; executionResult?: { output: string } };
 }
 
@@ -62,9 +67,9 @@ export interface InterruptedRunRelease {
  * keeping the work on the issue branch (Issues #4949, #5048, #5077, #4815).
  *
  * The execute phase releases its turn-limit, unfinished-executor, host-disk
- * and guest-memory stops here, and the quality gate releases a host-disk park
- * the same way (Issue #5739): a `wip:` commit and handover note on the issue
- * branch, and a `host_disk` or `interrupted` failure that is never a worker
+ * and guest-memory stops here, and the quality gate and completion phase
+ * release a host-disk park the same way (Issues #5739, #6086): a `wip:` commit
+ * and handover note on the issue branch, and a `host_disk` or `interrupted` failure that is never a worker
  * crash and is not retried in-process.
  *
  * @param onPreserved - Refreshes durable resume state after a successful push.
@@ -87,22 +92,28 @@ export async function releaseInterruptedRun(
   // invocation never reached the success path that fills state.claudeOutput.
   const interruptedOutput = failure.error.executionResult?.output ||
     state.claudeOutput || "";
-  const wip = await preserveRunWip({
-    state,
-    deps,
-    issueNumber: ctx.issueNumber,
-    repo: ctx.repo,
-    inspectWorkingTree: failure.agentStarted === true ||
-      interruptedOutput.length > 0,
-    buildMessage: (dirtyFiles) =>
-      buildInterruptedWipCommitMessage({
+  const wip = failure.withholdPush
+    ? { wipNote: failure.withholdPush }
+    : await preserveRunWip({
+      state,
+      deps,
+      issueNumber: ctx.issueNumber,
+      repo: ctx.repo,
+      inspectWorkingTree: failure.agentStarted === true ||
+        interruptedOutput.length > 0,
+      buildMessage: (dirtyFiles) =>
+        buildInterruptedWipCommitMessage({
+          cause: failure.cause,
+          elapsedSeconds,
+          dirtyFiles,
+        }),
+      handover: {
         cause: failure.cause,
         elapsedSeconds,
-        dirtyFiles,
-      }),
-    handover: { cause: failure.cause, elapsedSeconds },
-    ...(onPreserved ? { onPreserved } : {}),
-  });
+        ...(failure.blockedGate ? { blockedGate: failure.blockedGate } : {}),
+      },
+      ...(onPreserved ? { onPreserved } : {}),
+    });
   const reason = formatDetailedFailureMessage(
     `${failure.prefix}${failure.detail ? ` ${failure.detail}` : ""}` +
       (wip.wipNote ? ` — ${wip.wipNote}` : ""),
@@ -119,6 +130,54 @@ export async function releaseInterruptedRun(
     reason,
     classification: classifyRunFailure(failure.category, reason, true),
   };
+}
+
+/** Where a host-disk park met the run, for {@link releaseHostDiskPark}. */
+export interface HostDiskParkSite {
+  /** The step that was parked, for the log: `the quality gate`. */
+  at: string;
+  /** The gate whose recovery turn the park refused, still blocking. */
+  blockedGate?: BlockedGate;
+  /** See {@link InterruptedRunRelease.withholdPush}. */
+  withholdPush?: string;
+}
+
+/**
+ * Release the run for a host-disk park after the agent has produced its work,
+ * keeping that work on the issue branch (Issues #5077, #5739, #6086).
+ */
+export function releaseHostDiskPark(
+  ctx: IssueContext,
+  state: PhaseState,
+  deps: WorkerDeps,
+  stop: HostDiskParkError,
+  site: HostDiskParkSite,
+): Promise<PhaseResult> {
+  const { at, blockedGate, withholdPush } = site;
+  if (blockedGate) {
+    // The handover carries this too; the log keeps it when that write fails.
+    deps.logger.warn(
+      `The ${blockedGate.name} is still blocking the parked branch: ` +
+        blockedGate.output,
+      { issueNumber: ctx.issueNumber },
+    );
+  }
+  return releaseInterruptedRun(ctx, state, deps, {
+    category: "host_disk",
+    cause: "host-disk-park",
+    prefix: blockedGate
+      ? `The ${blockedGate.name} did not pass and its recovery turn could ` +
+        `not finish: ${stop.message}`
+      : stop.message,
+    logMessage: `The host-disk guard stopped the run at ${at}; parking ` +
+      (withholdPush
+        ? "without pushing the work"
+        : "and preserving the work for the next claim (Issue #5739)"),
+    agentStarted: true,
+    ...(blockedGate ? { blockedGate } : {}),
+    ...(withholdPush ? { withholdPush } : {}),
+    error: stop,
+  });
 }
 
 /** Preserve a follow-up agent's work before ending at the run's finish. */
@@ -353,6 +412,8 @@ export interface PreserveRunWipOptions {
     cause: WipPreservationCause;
     /** Seconds the execute ran before it was stopped. */
     elapsedSeconds: number;
+    /** The gate still blocking the branch, when one was (Issue #6086). */
+    blockedGate?: BlockedGate;
   };
 }
 
@@ -502,6 +563,7 @@ async function writeHandoverForRun(
       elapsedSeconds: handover.elapsedSeconds,
       interruptedAtIso: new Date().toISOString().replace(/\.\d+Z$/, "Z"),
       dirtyFiles: dirtyPaths,
+      ...(handover.blockedGate ? { blockedGate: handover.blockedGate } : {}),
       wipCommitSubjects: await wipCommitSubjects(state, deps),
     },
     logger: {
@@ -545,7 +607,12 @@ export async function preserveRunWip(
     wipCommits,
   );
 
-  if (dirtyFiles === 0 && !noteWritten) {
+  // Commits a gate held back are local only, so a note that was wanted but not
+  // written (a full disk) must not end preservation before the push below
+  // (Issue #6086).
+  const commitsMayBeLocal = wipCommits > 0 && options.handover !== undefined &&
+    options.inspectWorkingTree !== false;
+  if (dirtyFiles === 0 && !noteWritten && !commitsMayBeLocal) {
     if (wipCommits === 0) {
       // A resumed run that changed nothing leaves HEAD on the already-pushed
       // branch tip, so it can still be fingerprinted — the no-progress case
