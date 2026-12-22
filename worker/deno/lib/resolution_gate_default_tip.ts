@@ -15,9 +15,9 @@
  * failure diagnostic (an unmarked line with a failure word, at least one) of
  * the tree on the tip; every line of a failing step on the tip; and at least
  * one `✅` step passed on the tree, with every step the tip passes also passed
- * on the tree (test-count digits masked). Matching `❌` labels alone is no
- * proof, and a step that never ran verified nothing, so the accepted tree is
- * verified only by its `✅` steps and the rest is left to CI.
+ * on the tree (durations and test counts masked). Matching `❌` labels alone
+ * is no proof, and a step that never ran verified nothing, so the accepted
+ * tree is verified only by its `✅` steps and the rest is left to CI.
  *
  * The `❌` failing-step lines, the failure diagnostics and the failing-step
  * output are compared exactly: only tree paths are masked, ANSI sequences are
@@ -256,9 +256,10 @@ interface ClassifiedRun {
  * Every occurrence of the tree's directory, and of its real path when that
  * differs, becomes `<tree>`. The output then goes through
  * {@link exactGateOutputLines}, which masks no duration and redacts no secret,
- * so the comparison keys are exact. Lines with `❌` are failing steps, and
- * they are compared exactly. Lines with `✅` are passed steps, keyed by their
- * step identity, which masks durations and test counts. The remaining lines
+ * so the comparison keys are exact. Lines that begin with `❌` are failing
+ * steps, and they are compared exactly. Lines that begin with `✅` are passed
+ * steps, keyed by their step identity, which masks durations and test counts.
+ * A mark inside a line does not make it a step. The remaining lines
  * that match {@link FAILURE_WORD} are failure diagnostics. Each key's redacted
  * form is kept for display only.
  *
@@ -293,12 +294,17 @@ function classifyRun(output: string, treeDir: string): ClassifiedRun {
   let pending: string[] = [];
   let lastStepFailed = false;
   for (const line of exactGateOutputLines(masked)) {
-    if (line.includes(FAILING_STEP_MARK)) {
+    if (line.startsWith(FAILING_STEP_MARK)) {
       keep(failing, line, line);
       for (const output of pending) keep(failureOutput, output, output);
       pending = [];
       lastStepFailed = true;
-    } else if (line.includes(PASSED_STEP_MARK)) {
+    } else if (line.startsWith(PASSED_STEP_MARK)) {
+      // Output printed after a failing step belongs to that step, up to the
+      // next step mark, so it is compared rather than dropped.
+      if (lastStepFailed) {
+        for (const output of pending) keep(failureOutput, output, output);
+      }
       const identity = stepIdentity(normaliseGateOutputLines(line).join(" "));
       keep(passed, identity, line);
       // Output from a successful step may genuinely differ on the new tree.

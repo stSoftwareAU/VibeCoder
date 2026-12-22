@@ -190,8 +190,11 @@ Deno.test("buildConflictEscalationComment - a type check left to CI says it did 
     conflict: { ...conflict, checkLeftToCi: left, suiteLeftToCi: suite },
   });
   assertStringIncludes(both, "does not claim it passed (Issue #4441)");
-  assertStringIncludes(both, "The same applies to");
-  assertStringIncludes(both, suite);
+  assertEquals(both.includes("The same applies to"), false);
+  assertStringIncludes(
+    both,
+    `${suite}: that check did NOT complete on this host either`,
+  );
   assertEquals(
     both.includes("The merged tree passed the repository's own check"),
     false,
@@ -205,6 +208,38 @@ Deno.test("buildConflictEscalationComment - a type check left to CI says it did 
     withCargo,
     "Cargo did not complete either (Issues #4326, #4786)",
   );
+});
+
+Deno.test("buildConflictEscalationComment - a shared quality.sh failure left to CI names the step and says it did not complete here (Issue #5957)", () => {
+  const base = {
+    repo: "org/repo",
+    milestoneBranch: "milestone/5957",
+    defaultBranch: "main",
+    tips: [],
+    landing: { kind: "tip" as const, branch: "milestone/5957", sha: "bbb" },
+  };
+  const conflict = {
+    files: ["web/main_test.ts"],
+    milestoneSha: "aaa",
+    defaultSha: "bbb",
+    resolution: "auto" as const,
+    decisions: [],
+  };
+  const left =
+    "deno task check in /w/web could not fetch its remote modules (0: error sending request for url (https://esm.sh/x))";
+  const suite =
+    "./quality.sh in /x verified the steps it reported passing ('✅ ESLint passed'); it failed (exit 1) at '❌ Cypress install failed', which the default branch tip abc123 fails identically, so that step and every step after it did not complete here — left to the milestone PR's CI (Issue #5957)";
+
+  const both = buildConflictEscalationComment({
+    ...base,
+    conflict: { ...conflict, checkLeftToCi: left, suiteLeftToCi: suite },
+  });
+  assertStringIncludes(
+    both,
+    `${suite}: that check did NOT complete on this host either`,
+  );
+  assertStringIncludes(both, "does not claim it passed (Issue #4441)");
+  assertEquals(both.includes("The same applies to"), false);
 });
 
 Deno.test("judgeResolutionVerdict - a cargo-only tree stopped by an unreachable registry is refused end to end (Issue #4786)", async () => {

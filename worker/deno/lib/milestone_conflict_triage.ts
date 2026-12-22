@@ -781,7 +781,7 @@ export function buildResolutionCommitMessage(o: {
     `passes the repository's own check, its manifest check and its unit ` +
     `suite, unless the sync's note says ${n.ungated}, ${n.checkLeftToCi}, ` +
     `${n.suiteLeftToCi} or ${n.cargoSkipped}. Each of those means a check ` +
-    `did not run. ${n.ungated} means a cargo-only merge-only sync left the ` +
+    `did not run or did not complete. ${n.ungated} means a cargo-only merge-only sync left the ` +
     `whole build to the milestone PR's CI. ` +
     `${n.checkLeftToCi} means the host could not reach a Deno project's ` +
     `module host, so that project's type check was left to that CI. ` +

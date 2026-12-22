@@ -833,8 +833,12 @@ export async function verifyResolvedTree(
     `; ${note} — left to CI (Issue #4786)`
   ).join("");
   const noTypeCheckNote = noTypeCheckProject
-    ? `; no deno.json(c) or Cargo.toml, so no Issue #974 type check ran — ` +
-      `./${QUALITY_SCRIPT} is the whole verification (Issue #5731)`
+    ? sharedFailureNote === undefined
+      ? `; no deno.json(c) or Cargo.toml, so no Issue #974 type check ran — ` +
+        `./${QUALITY_SCRIPT} is the whole verification (Issue #5731)`
+      : `; no deno.json(c) or Cargo.toml, so no Issue #974 type check ran — ` +
+        `the ✅ steps ./${QUALITY_SCRIPT} reported before it failed are the ` +
+        `whole verification (Issues #5731, #5957)`
     : "";
   const ranDetail = sharedFailureNote === undefined
     ? `${ran.join("; ")} passed`

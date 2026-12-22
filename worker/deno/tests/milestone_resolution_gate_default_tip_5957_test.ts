@@ -13,6 +13,7 @@
  */
 
 import { assertEquals, assertRejects, assertStringIncludes } from "@std/assert";
+import { exactGateOutputLines } from "../lib/baseline_gate.ts";
 import { decideSharedQualityFailure } from "../lib/resolution_gate_default_tip.ts";
 import {
   RESOLUTION_GATE_BUDGET_MS,
@@ -160,6 +161,24 @@ const cypressDiagnostic = (dir: string) =>
 const lines = (...parts: string[]) => parts.join("\n");
 
 /**
+ * Runs a check with two private directories standing in for the resolved tree
+ * and the default branch tip, removed afterwards (Issue #5957). The shared temp
+ * directory is never named, so no stray directory can change `realPathSync`.
+ */
+async function withTrees(
+  check: (mergedDir: string, tipDir: string) => void | Promise<void>,
+) {
+  const mergedDir = await Deno.makeTempDir({ prefix: "issue-5957-" });
+  const tipDir = await Deno.makeTempDir({ prefix: "issue-5957-" });
+  try {
+    await check(mergedDir, tipDir);
+  } finally {
+    await Deno.remove(mergedDir, { recursive: true });
+    await Deno.remove(tipDir, { recursive: true });
+  }
+}
+
+/**
  * Verify a merged fixture whose quality.sh prints `merged` on the resolved
  * tree and `tip(dir)` on the default branch tip, both exiting 1.
  */
@@ -206,6 +225,14 @@ Deno.test("verifyResolvedTree - a quality.sh failure the default branch tip also
   assertStringIncludes(outcome.detail, "✅ ESLint passed");
   assertStringIncludes(outcome.detail, "did not complete here");
   assertEquals(/quality\.sh in \S+ passed/.test(outcome.detail), false);
+  assertStringIncludes(
+    outcome.detail,
+    "the ✅ steps ./quality.sh reported before it failed are the whole verification",
+  );
+  assertEquals(
+    outcome.detail.includes("./quality.sh is the whole verification"),
+    false,
+  );
 });
 
 Deno.test("verifyResolvedTree - the same ❌ label with a failure line the tip lacks is refused, and accepted without it (Issue #5957)", async () => {
@@ -499,111 +526,125 @@ Deno.test("verifyResolvedTree - a budget spent before the tip run is refused (Is
   }
 });
 
-Deno.test("decideSharedQualityFailure - a tip that passes refuses with the literal reason (Issue #5957)", () => {
-  assertEquals(
-    decideSharedQualityFailure(
-      { code: 1, output: "❌ A failed", dir: "/tmp/m" },
-      { code: 0, output: "", dir: "/tmp/t" },
-    ),
-    {
-      accepted: false,
-      reason:
-        "the default branch tip passes quality.sh, so the resolution introduced the failure",
-    },
-  );
+Deno.test("decideSharedQualityFailure - a tip that passes refuses with the literal reason (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    assertEquals(
+      decideSharedQualityFailure(
+        { code: 1, output: "❌ A failed", dir: mergedDir },
+        { code: 0, output: "", dir: tipDir },
+      ),
+      {
+        accepted: false,
+        reason:
+          "the default branch tip passes quality.sh, so the resolution introduced the failure",
+      },
+    );
+  });
 });
 
-Deno.test("decideSharedQualityFailure - exit codes that differ refuse with the literal reason (Issue #5957)", () => {
-  assertEquals(
-    decideSharedQualityFailure(
-      { code: 1, output: "❌ A failed", dir: "/tmp/m" },
-      { code: 2, output: "❌ A failed", dir: "/tmp/t" },
-    ),
-    {
-      accepted: false,
-      reason:
-        "the default branch tip exits 2 where the resolved tree exits 1, so the failures differ",
-    },
-  );
+Deno.test("decideSharedQualityFailure - exit codes that differ refuse with the literal reason (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    assertEquals(
+      decideSharedQualityFailure(
+        { code: 1, output: "❌ A failed", dir: mergedDir },
+        { code: 2, output: "❌ A failed", dir: tipDir },
+      ),
+      {
+        accepted: false,
+        reason:
+          "the default branch tip exits 2 where the resolved tree exits 1, so the failures differ",
+      },
+    );
+  });
 });
 
-Deno.test("decideSharedQualityFailure - no failing-step line refuses with the literal reason (Issue #5957)", () => {
-  assertEquals(
-    decideSharedQualityFailure(
-      { code: 1, output: "FAIL app.test.tsx", dir: "/tmp/m" },
-      { code: 1, output: "FAIL app.test.tsx", dir: "/tmp/t" },
-    ),
-    { accepted: false, reason: "no ❌ failing-step line to compare" },
-  );
+Deno.test("decideSharedQualityFailure - no failing-step line refuses with the literal reason (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    assertEquals(
+      decideSharedQualityFailure(
+        { code: 1, output: "FAIL app.test.tsx", dir: mergedDir },
+        { code: 1, output: "FAIL app.test.tsx", dir: tipDir },
+      ),
+      { accepted: false, reason: "no ❌ failing-step line to compare" },
+    );
+  });
 });
 
-Deno.test("decideSharedQualityFailure - a failing step the tip lacks refuses and is named (Issue #5957)", () => {
-  assertEquals(
-    decideSharedQualityFailure(
+Deno.test("decideSharedQualityFailure - a failing step the tip lacks refuses and is named (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    assertEquals(
+      decideSharedQualityFailure(
+        {
+          code: 1,
+          output:
+            "✅ A passed\nError: Cypress not installed\n❌ Cypress failed\n❌ ESLint failed",
+          dir: mergedDir,
+        },
+        {
+          code: 1,
+          output:
+            "✅ A passed\nError: Cypress not installed\n❌ Cypress failed",
+          dir: tipDir,
+        },
+      ),
       {
-        code: 1,
-        output:
-          "✅ A passed\nError: Cypress not installed\n❌ Cypress failed\n❌ ESLint failed",
-        dir: "/tmp/m",
+        accepted: false,
+        reason:
+          "the resolved tree fails at '❌ ESLint failed', which the default branch tip does not",
       },
-      {
-        code: 1,
-        output: "✅ A passed\nError: Cypress not installed\n❌ Cypress failed",
-        dir: "/tmp/t",
-      },
-    ),
-    {
-      accepted: false,
-      reason:
-        "the resolved tree fails at '❌ ESLint failed', which the default branch tip does not",
-    },
-  );
+    );
+  });
 });
 
-Deno.test("decideSharedQualityFailure - a diagnostic the tip lacks refuses and is named (Issue #5957)", () => {
-  assertEquals(
-    decideSharedQualityFailure(
+Deno.test("decideSharedQualityFailure - a diagnostic the tip lacks refuses and is named (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    assertEquals(
+      decideSharedQualityFailure(
+        {
+          code: 1,
+          output:
+            "✅ A passed\nFAIL a.test.js\nFAIL b.test.js\n❌ Tests failed",
+          dir: mergedDir,
+        },
+        {
+          code: 1,
+          output: "✅ A passed\nFAIL a.test.js\n❌ Tests failed",
+          dir: tipDir,
+        },
+      ),
       {
-        code: 1,
-        output: "✅ A passed\nFAIL a.test.js\nFAIL b.test.js\n❌ Tests failed",
-        dir: "/tmp/m",
+        accepted: false,
+        reason:
+          "the resolved tree reports 'FAIL b.test.js', which the default branch tip does not",
       },
-      {
-        code: 1,
-        output: "✅ A passed\nFAIL a.test.js\n❌ Tests failed",
-        dir: "/tmp/t",
-      },
-    ),
-    {
-      accepted: false,
-      reason:
-        "the resolved tree reports 'FAIL b.test.js', which the default branch tip does not",
-    },
-  );
+    );
+  });
 });
 
-Deno.test("decideSharedQualityFailure - the same steps in two directories are accepted with the lines as printed (Issue #5957)", () => {
-  assertEquals(
-    decideSharedQualityFailure(
+Deno.test("decideSharedQualityFailure - the same steps in two directories are accepted with the lines as printed (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    assertEquals(
+      decideSharedQualityFailure(
+        {
+          code: 1,
+          output:
+            `✅ Jest passed (130 tests)\nError: Cypress not found in ${mergedDir}/.cypress-cache\n❌ Cypress failed: no binary in ${mergedDir}/.cypress-cache`,
+          dir: mergedDir,
+        },
+        {
+          code: 1,
+          output:
+            `✅ Jest passed (120 tests)\nError: Cypress not found in ${tipDir}/.cypress-cache\n❌ Cypress failed: no binary in ${tipDir}/.cypress-cache`,
+          dir: tipDir,
+        },
+      ),
       {
-        code: 1,
-        output:
-          "✅ Jest passed (130 tests)\nError: Cypress not found in /tmp/m/.cypress-cache\n❌ Cypress failed: no binary in /tmp/m/.cypress-cache",
-        dir: "/tmp/m",
+        accepted: true,
+        failing: ["❌ Cypress failed: no binary in <tree>/.cypress-cache"],
+        passed: ["✅ Jest passed (130 tests)"],
       },
-      {
-        code: 1,
-        output:
-          "✅ Jest passed (120 tests)\nError: Cypress not found in /tmp/t/.cypress-cache\n❌ Cypress failed: no binary in /tmp/t/.cypress-cache",
-        dir: "/tmp/t",
-      },
-    ),
-    {
-      accepted: true,
-      failing: ["❌ Cypress failed: no binary in <tree>/.cypress-cache"],
-      passed: ["✅ Jest passed (130 tests)"],
-    },
-  );
+    );
+  });
 });
 
 Deno.test("decideSharedQualityFailure - the real path of a symlinked tree is masked too (Issue #5957)", async () => {
@@ -630,20 +671,98 @@ Deno.test("decideSharedQualityFailure - the real path of a symlinked tree is mas
   }
 });
 
-Deno.test("decideSharedQualityFailure - a very long line of one character is refused for no diagnostic (Issue #5957)", () => {
-  const hostile = `${"a".repeat(100_000)}!`;
-  const output = `✅ A passed\n${hostile}\n❌ Tests failed`;
+Deno.test("decideSharedQualityFailure - a very long line of one character is refused for no diagnostic (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    const hostile = `${"a".repeat(100_000)}!`;
+    const output = `✅ A passed\n${hostile}\n❌ Tests failed`;
+    assertEquals(
+      decideSharedQualityFailure(
+        { code: 1, output, dir: mergedDir },
+        { code: 1, output, dir: tipDir },
+      ),
+      {
+        accepted: false,
+        reason:
+          "the resolved tree's output names no failure diagnostic beyond its ❌ step line, so the failure cannot be matched to the default branch tip's",
+      },
+    );
+  });
+});
+
+Deno.test("decideSharedQualityFailure - a 50,000-digit step line with a long run of spaces returns with the result (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    const hostile = "✅ " + "1".repeat(50_000) + " ".repeat(50_000) + "x";
+    const output = lines(hostile, "Error: boom", "❌ Tests failed");
+    assertEquals(
+      decideSharedQualityFailure(
+        { code: 1, output, dir: mergedDir },
+        { code: 1, output, dir: tipDir },
+      ).accepted,
+      true,
+    );
+  });
+});
+
+Deno.test("exactGateOutputLines - a long run of spaces collapses and only the ⏱ line is dropped (Issue #5957)", () => {
   assertEquals(
-    decideSharedQualityFailure(
-      { code: 1, output, dir: "/tmp/m" },
-      { code: 1, output, dir: "/tmp/t" },
+    exactGateOutputLines(
+      "a" + " ".repeat(100_000) + "b\n⏱ 3s\n\x1b[31m  x  \x1b[0m",
     ),
-    {
-      accepted: false,
-      reason:
-        "the resolved tree's output names no failure diagnostic beyond its ❌ step line, so the failure cannot be matched to the default branch tip's",
-    },
+    ["a b", "x"],
   );
+});
+
+Deno.test("decideSharedQualityFailure - output after a failing step is compared up to the next step mark (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    const run = (received: string) =>
+      lines(
+        "✅ Lint passed",
+        "FAIL a.test",
+        "❌ Tests failed",
+        `Received: ${received}`,
+        "✅ Build passed",
+      );
+    const refused = decideSharedQualityFailure(
+      { code: 1, output: run("40"), dir: mergedDir },
+      { code: 1, output: run("41"), dir: tipDir },
+    );
+    assertEquals(refused.accepted, false);
+    if (refused.accepted) return;
+    assertStringIncludes(refused.reason, "Received: 40");
+    const control = decideSharedQualityFailure(
+      { code: 1, output: run("41"), dir: mergedDir },
+      { code: 1, output: run("41"), dir: tipDir },
+    );
+    assertEquals(control, {
+      accepted: true,
+      failing: ["❌ Tests failed"],
+      passed: ["✅ Lint passed", "✅ Build passed"],
+    });
+  });
+});
+
+Deno.test("decideSharedQualityFailure - a step mark inside a failing step's output is not a passed step (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    const run = (failed: string) =>
+      lines(
+        "✅ Lint passed",
+        "Error: boom",
+        `Tests: ✅ 10 passed, ${failed} failed`,
+        "❌ Tests failed",
+      );
+    const refused = decideSharedQualityFailure(
+      { code: 1, output: run("2"), dir: mergedDir },
+      { code: 1, output: run("3"), dir: tipDir },
+    );
+    assertEquals(refused.accepted, false);
+    if (refused.accepted) return;
+    assertStringIncludes(refused.reason, "Tests: ✅ 10 passed, 2 failed");
+    const control = decideSharedQualityFailure(
+      { code: 1, output: run("2"), dir: mergedDir },
+      { code: 1, output: run("2"), dir: tipDir },
+    );
+    assertEquals(control.accepted, true);
+  });
 });
 
 /** The Cypress run a clone's declared token makes succeed as far as the shared failure. */
@@ -750,30 +869,48 @@ Deno.test("verifyResolvedTree - changed assertion detail in a shared failing ste
   assertEquals(sameFailure.outcome.status, "passed");
 });
 
-Deno.test("decideSharedQualityFailure - new detail after the failure marker is refused (Issue #5957)", () => {
-  const tip = "✅ Build passed\nFAIL existing.test.js\n❌ Tests failed";
-  assertEquals(
-    decideSharedQualityFailure(
+Deno.test("decideSharedQualityFailure - new detail after the failure marker is refused (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    const tip = "✅ Build passed\nFAIL existing.test.js\n❌ Tests failed";
+    assertEquals(
+      decideSharedQualityFailure(
+        { code: 1, output: tip + "\nReceived: 40", dir: mergedDir },
+        { code: 1, output: tip, dir: tipDir },
+      ),
       {
-        code: 1,
-        output: tip + "\nReceived: 40",
-        dir: "/tmp/m",
+        accepted: false,
+        reason:
+          "the resolved tree's failing-step output includes 'Received: 40', which the default branch tip does not",
       },
-      { code: 1, output: tip, dir: "/tmp/t" },
-    ).accepted,
-    false,
-  );
+    );
+    const control = decideSharedQualityFailure(
+      { code: 1, output: tip + "\nReceived: 40", dir: mergedDir },
+      { code: 1, output: tip + "\nReceived: 40", dir: tipDir },
+    );
+    assertEquals(control.accepted, true);
+  });
 });
 
-Deno.test("decideSharedQualityFailure - numeric step identifiers are not interchangeable (Issue #5957)", () => {
-  const suffix = "\nFAIL existing.test.js\n❌ Tests failed";
-  assertEquals(
-    decideSharedQualityFailure(
-      { code: 1, output: "✅ Suite 2 passed" + suffix, dir: "/tmp/m" },
-      { code: 1, output: "✅ Suite 1 passed" + suffix, dir: "/tmp/t" },
-    ).accepted,
-    false,
-  );
+Deno.test("decideSharedQualityFailure - numeric step identifiers are not interchangeable (Issue #5957)", async () => {
+  await withTrees((mergedDir, tipDir) => {
+    const suffix = "\nFAIL existing.test.js\n❌ Tests failed";
+    assertEquals(
+      decideSharedQualityFailure(
+        { code: 1, output: "✅ Suite 2 passed" + suffix, dir: mergedDir },
+        { code: 1, output: "✅ Suite 1 passed" + suffix, dir: tipDir },
+      ),
+      {
+        accepted: false,
+        reason:
+          "the default branch tip passes '✅ Suite 1 passed', which the resolved tree did not reach or pass",
+      },
+    );
+    const control = decideSharedQualityFailure(
+      { code: 1, output: "✅ Suite 1 passed" + suffix, dir: mergedDir },
+      { code: 1, output: "✅ Suite 1 passed" + suffix, dir: tipDir },
+    );
+    assertEquals(control.accepted, true);
+  });
 });
 
 Deno.test("verifyResolvedTree - a changed quoted duration in a shared failing step is refused, and the same value accepted (Issue #5957)", async () => {

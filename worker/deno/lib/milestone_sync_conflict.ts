@@ -371,7 +371,8 @@ export function buildConflictEscalationComment(
         `type check did NOT run and this report does not claim it passed ` +
         `(Issue #4441): ${e.conflict.checkLeftToCi}.` +
         (e.conflict.suiteLeftToCi
-          ? ` The same applies to ${e.conflict.suiteLeftToCi}.`
+          ? ` ${e.conflict.suiteLeftToCi}: that check did NOT complete on this ` +
+            `host either, so this report does not claim it passed (Issues #4422, #5957).`
           : "") +
         ` The milestone PR's CI runs it, and a red run there is a resolution ` +
         `to revisit.` +
