@@ -40,7 +40,6 @@ import {
   validBaseRef,
 } from "./gh_contents.ts";
 import {
-  CAP_REASON,
   protectedStatements,
   scanRemovedProtection,
   squash,
@@ -1009,10 +1008,8 @@ async function checkNote(
 const SUPERSEDED_FIX =
   "Keep the newer expectation, or link a governing issue filed after that change that requires the new value";
 
-// The fix for a file the scan could not read within its cap: the cap, not
-// the test change, is what the author can act on.
-const CAP_FIX =
-  "Change fewer test files in one pull request (split it), or say in the pull request what changed in this file and which test still covers it, so the review records a test-change note";
+const SCAN_READ_FIX =
+  "Retry the review after resolving the reported comparison or file-read problem; the existing test-change note cannot substitute for that check";
 
 interface SupersededOutcome {
   problems: Problem[];
@@ -1307,9 +1304,8 @@ export async function assessTestChanges(
         `test protection could not be scanned for this edited test file: ${
           plain(n.reason)
         }`,
-      fix: n.reason === CAP_REASON
-        ? CAP_FIX
-        : "Say in the pull request what changed in this file and which test still covers it, so the review records a test-change note",
+      fix:
+        "Say in the pull request what changed in this file and which test still covers it, so the review records a test-change note",
     });
   }
   if (
@@ -1383,7 +1379,7 @@ export async function assessTestChanges(
         problem: `the superseded-contract check could not run: ${
           plain(unscanned.reason)
         }`,
-        fix: unscanned.reason === CAP_REASON ? CAP_FIX : SUPERSEDED_FIX,
+        fix: SCAN_READ_FIX,
       });
       superseded = true;
     }

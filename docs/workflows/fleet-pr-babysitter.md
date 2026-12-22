@@ -33,7 +33,8 @@ is also pushed when the agent made no change, so the branch is never left
 behind. After a push, the babysitter
 synchronises the PR description from the summary committed at the pushed head,
 then publishes any description the agent proposed (see below), and dismisses a
-review only after an independent verifier judges every finding in it fixed, or
+review only after an independent verifier judges every finding in it fixed,
+independently disproved with repository evidence, or
 split out to an issue the babysitter filed, at the published PR head and
 description (Issues #4657 and #5896). The review must also still
 be the current review, and the PR head must not have changed. A retry with no
@@ -363,7 +364,7 @@ at the unchanged head, the description steps run in order:
    the PR head to show the pushed head. Only the reviews that are still
    requested are dismissed, and only those the independent verifier judged
    resolved (Issues #4657 and #5896). Every finding of a review must be judged
-   fixed, or blocked with a note naming an issue the babysitter filed for it
+   fixed, independently disproved, or blocked with a note naming an issue the babysitter filed for it
    (see below), by exactly one verdict for that finding, at the head and
    description read after the publication. The verifier reads that published
    description and the agent's reply. An outage, a partial or missing verdict,
@@ -385,13 +386,26 @@ own token, labelled
 `idle-task` through `guardedLabelArgs` after ensuring the label exists. It then
 comments `Split out to #N: <title>` on the PR and passes the issue numbers to
 the verifier, which accepts a finding as resolved when its single verdict is
-`fixed`, or `blocked` with a note naming one of those issues. A filing failure
+`fixed`, independently `disproved` with checked source/contract citations, or
+`blocked` with a note naming one of those issues. A filing failure
 is logged and those findings stay open. The push stands. The issue is filed with
 the babysitter's own `gh` login. When that login is the host's GitHub user, is
 listed in `fleet_pr_authors` (the worker also folds `service_accounts` into
 that list), or is one of the repository's trusted authors, the worker can claim
 it at the `idle-task` tier without a human adding a label. It remains subject to
 the scan's other gates. CI and conflict repairs never file issues.
+
+Disproofs bind to the original finding, exact reviewed head and relevant base.
+The verifier independently reads the current contract in the base tree and the
+implementation and relevant callers at the head; the worker verifies verbatim
+citations. Confidence and the repair agent's assertions are insufficient.
+Before dismissing a review containing a disproof, the babysitter checks the live
+head/base and posts the independent per-finding notes. Missing, duplicate,
+malformed, fabricated, empty, stale or inconclusive verdicts stay unresolved;
+outages retain the existing publication retry. No-change and mixed rounds use
+this same path. A real material defect still needs a contract-preserving fix;
+an unrelated pre-existing defect is deduplicated and linked separately, while
+insignificant preferences need neither changes nor tickets.
 
 A proposal over GitHub's 65,536-character limit is rejected at intake, once
 surrounding whitespace is trimmed, and the review stays open. The composed

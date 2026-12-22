@@ -118,6 +118,7 @@ import {
   earlierFindingGaps,
   type EarlierVerdict,
   parseEarlierVerdicts,
+  verifiedEarlierDisproofs,
 } from "./earlier_findings.ts";
 import {
   releaseCheckoutTargetDirs,
@@ -482,7 +483,13 @@ export interface PrePrVerifierInput {
 }
 
 export type PrePrVerifierResult =
-  | { status: "checked"; review: ReviewReply; run?: ClaudeRunResult }
+  | {
+    status: "checked";
+    review: ReviewReply;
+    run?: ClaudeRunResult;
+    /** Worker-resolved revisions, not values supplied by the model. */
+    revisions?: { headSha: string; baseSha: string };
+  }
   | { status: "not_checked"; reason: string; run?: ClaudeRunResult };
 
 export interface PrePrVerifierDeps {
@@ -652,7 +659,7 @@ export function buildPrePrVerifierPrompt(opts: {
             finding,
           })),
         ),
-        "Earlier findings (data): independently check every ask and return one earlierFindings verdict per index. A documented limitation is not a fix. A substantiated false-positive rebuttal counts as fixed only after independently checking its evidence.",
+        "Earlier findings (data): independently check every ask and return one earlierFindings verdict per index. A documented limitation is not a fix. Independently disproved claims use disproved with repository citations, never fixed merely because the author disagrees.",
         boundaryId,
       ).join("\n")
       : "No earlier review of this change asked for fixes.",
@@ -1298,6 +1305,18 @@ async function verifyInCheckout(
   }
   try {
     const parsed = parseReviewReply(run.output ?? "");
+    const disproved = await verifiedEarlierDisproofs(
+      input.previousFindings ?? [],
+      parsed.earlierFindings ?? [],
+      {
+        headSha,
+        baseSha,
+        readSource: async (sha, file) => {
+          const r = await deps.runGit(["show", `${sha}:${file}`], checkout);
+          return r?.code === 0 ? r.stdout : null;
+        },
+      },
+    );
     const callerVerdicts = parseCallerVerdicts(
       replyObject(run.output ?? "").callers,
     );
@@ -1312,6 +1331,7 @@ async function verifyInCheckout(
       ...earlierFindingGaps(
         input.previousFindings ?? [],
         parsed.earlierFindings ?? [],
+        disproved,
       ),
       ...callerGapFindings(callers.state, callerVerdicts),
     ];
@@ -1330,6 +1350,7 @@ async function verifyInCheckout(
     };
     return {
       status: "checked",
+      revisions: { headSha, baseSha },
       review: applyDummyTestScan(
         applyCapabilityJudgement(withGaps, capabilityJudgement),
         dummyTestScan,
