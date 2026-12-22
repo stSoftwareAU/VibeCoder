@@ -559,7 +559,7 @@ function logBlockedEntry(relativePath: string): void {
  * @param dest - Destination directory
  * @param relative - Path of `src` relative to the `.claude/` root
  */
-async function copyDirectory(
+export async function copyDirectory(
   src: string,
   dest: string,
   relative = "",

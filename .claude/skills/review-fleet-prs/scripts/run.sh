@@ -284,7 +284,10 @@ round_container() {
   # The round's own Codex home (Issue #5127), on the log directory's mount so
   # the round reaches it and it outlives the round. Its login is the
   # operator's own; nothing here writes one.
-  if ! { mkdir -p "$STATE_DIR/codex" && chmod 700 "$STATE_DIR/codex"; }; then
+  # Its agents' private state sits beside it (Issue #5973), made here so that
+  # every other container's agents find both there to hide.
+  if ! { mkdir -p "$STATE_DIR/codex" "$STATE_DIR/codex-agent-state" &&
+    chmod 700 "$STATE_DIR/codex" "$STATE_DIR/codex-agent-state"; }; then
     LAST_ERROR="cannot create the round's Codex home $STATE_DIR/codex"
     return 1
   fi

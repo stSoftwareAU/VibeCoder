@@ -85,6 +85,7 @@ function descriptorFor(kind: ContainerRuntimeKind): ContainerRuntimeDescriptor {
 
 function launchInputs(): ContainerLaunchInputs {
   return {
+    providerCredentialSources: { claude: "/staged/claude" },
     descriptor: descriptorFor("docker"),
     manifest: MANIFEST,
     image: "vibe-coder:0123456789ab",

@@ -175,6 +175,43 @@ Deno.test("compactStreamSession - an earlier boundary does not prove this compac
   });
 });
 
+Deno.test("compactStreamSession - a container run is measured on the session's private snapshot, and only there (Issue #5973)", async () => {
+  await withTranscript(1, async (ctx) => {
+    await ctx.remove();
+    const workDir = `${ctx.root}/work`;
+    const snapshot = async (name: string, text: string) => {
+      const dir = `${workDir}-agent-state/${name}/config/projects/-repo`;
+      await Deno.mkdir(dir, { recursive: true });
+      await Deno.writeTextFile(`${dir}/${SESSION_ID}.jsonl`, text);
+    };
+    const compact = async (stamp: string) => {
+      await snapshot("session-old", TURN_LINE);
+      return await compactStreamSession({
+        outcome: "resumed",
+        providerId: "claude",
+        sessionId: SESSION_ID,
+        transcriptRoot: ctx.root,
+        parentEnv: { VIBE_IMAGE_AGENT_PROVIDERS: stamp },
+        workDir,
+        // Each resumed run replaces the session's snapshot.
+        runner: async () => {
+          await Deno.remove(`${workDir}-agent-state/session-old`, {
+            recursive: true,
+          });
+          await snapshot("session-new", TURN_LINE + BOUNDARY_LINE);
+          return { ok: true, exitCode: 0 };
+        },
+      });
+    };
+    assertEquals((await compact("claude")).action, "compacted");
+    await Deno.remove(`${workDir}-agent-state/session-new`, {
+      recursive: true,
+    });
+    // Control: a host run keeps no snapshots, so nothing there is evidence.
+    assertEquals((await compact("")).action, "fresh");
+  });
+});
+
 Deno.test("compactStreamSession - a quoted boundary inside a tool result is not a compaction", async () => {
   await withTranscript(20, async (ctx) => {
     const stub = stubRunner(async () => {

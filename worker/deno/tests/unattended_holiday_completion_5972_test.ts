@@ -23,6 +23,7 @@
  * #5892, #5971 and #5895 are still open; this file does not exercise them yet.
  */
 
+import { fakeClock } from "./support/fake_clock.ts";
 import {
   assert,
   assertEquals,
@@ -56,6 +57,9 @@ import {
   provisionAgentGhCredential,
 } from "../lib/agent_run_credential.ts";
 import { buildClaudeChildEnv } from "../lib/claude_env.ts";
+import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
+import { providerInvocationFixture } from "./support/provider_invocation_fixture.ts";
+import { withAgentStub } from "./support/agent_stub.ts";
 import {
   candidatesForPlatform,
   type ContainerRuntimeProbe,
@@ -90,6 +94,63 @@ const PREREQ_CLOSES_AT_HOUR = 3 * 24;
 const FP_A = "0123456789ab";
 const FP_B = "ba9876543210";
 const SYNTHETIC_PREFIX = "synthetic-5972-";
+
+Deno.test("Issue #5972: provider isolation refusal across retries and fallback retains work and a concurrent invocation", async () => {
+  const fixture = await providerInvocationFixture();
+  try {
+    const concurrent = await fixture.prepare("claude");
+    await Deno.writeTextFile(
+      `${concurrent.config}/keep.txt`,
+      "concurrent-state",
+    );
+    await Deno.writeTextFile(
+      `${fixture.parent.WORK_DIR}/keep.txt`,
+      "retained-work",
+    );
+    await withAgentStub("printf unrestricted-fallback", async (stub) => {
+      for (const provider of ["claude", "claude", "codex"]) {
+        const result = await runClaudeWithTimeout({
+          clock: fakeClock(),
+          prompt: "harmless check",
+          agentProvider: provider,
+          agentBinaryPath: stub.path,
+          parentEnv: fixture.parent,
+          env: fixture.env,
+          workDir: fixture.parent.WORK_DIR,
+          unshareBinary: `${fixture.dir}/missing-unshare`,
+          timeoutSeconds: 60,
+        });
+        assertEquals(result.ok, false);
+        if (result.ok) throw new Error("unrestricted fallback was launched");
+        assertStringIncludes(
+          result.error.message,
+          "[PROVIDER_ISOLATION_UNAVAILABLE]",
+        );
+        assertEquals(
+          result.error.message.includes("synthetic-selected-"),
+          false,
+        );
+        assertEquals(
+          await Deno.readTextFile(`${concurrent.config}/keep.txt`),
+          "concurrent-state",
+        );
+        assertEquals(
+          await Deno.readTextFile(`${fixture.parent.WORK_DIR}/keep.txt`),
+          "retained-work",
+        );
+        assertEquals(
+          (await Array.fromAsync(
+            Deno.readDir(concurrent.invocation.rootMask.root),
+          )).map((entry) => entry.name),
+          [concurrent.invocation.rootMask.keep.split("/").pop()],
+        );
+      }
+    });
+    await concurrent.invocation.finish();
+  } finally {
+    await fixture.cleanup();
+  }
+});
 
 const noProgressTimeout = (fp: string): ReleaseAttempt => ({
   epoch: 0,
@@ -927,6 +988,8 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
   await withTempDir(async (dir) => {
     const TOKEN_1 = `${SYNTHETIC_PREFIX}pool-token-1`;
     const TOKEN_2 = `${SYNTHETIC_PREFIX}pool-token-2`;
+    const BACKUP = `${SYNTHETIC_PREFIX}json-backup`;
+    const BARE = `${SYNTHETIC_PREFIX}bare-backup`;
     const credentialDir = `${dir}/credentials`;
     for (const sub of ["gh", "claude", "codex", "deepseek"]) {
       await Deno.mkdir(`${credentialDir}/${sub}`, { recursive: true });
@@ -941,6 +1004,11 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
       await Deno.writeTextFile(path, `CLAUDE_CODE_OAUTH_TOKEN=${token}\n`);
       await Deno.chmod(path, 0o600);
     }
+    await Deno.writeTextFile(
+      `${credentialDir}/claude/backup.json`,
+      JSON.stringify({ access_token: BACKUP }),
+    );
+    await Deno.writeTextFile(`${credentialDir}/claude/old-key`, BARE);
     await Deno.writeTextFile(`${dir}/config.json`, "{}");
     const environment: Record<string, string> = {
       HOME: dir,
@@ -976,7 +1044,7 @@ Deno.test("Issue #5972: a relaunch after the held Claude pool token is spent mou
           return;
         }
         const text = await Deno.readTextFile(path);
-        for (const token of [TOKEN_1, TOKEN_2]) {
+        for (const token of [TOKEN_1, TOKEN_2, BACKUP, BARE]) {
           if (text.includes(token)) found.push(token);
         }
       };

@@ -1,20 +1,11 @@
 /**
  * Per-container staging of the selected provider credential (Issue #5973).
  *
- * A provider's credential sub-directory can hold a whole token pool
- * (`provider.env`, `provider-2.env`, ...), yet the worker exports exactly one
- * token. Mounting the whole sub-directory made every unselected token readable
- * inside the container, and so did a second credential kept in a provider
- * without a pool (`codex/provider.env.bak`). The host launch-plan command
- * therefore selects one token at launch for every enabled provider and mounts
- * a per-container staged copy of the sub-directory holding only that token
- * file plus the provider's other regular files that pass the copy checks: no
- * `KEY=value` entry for the provider's credential variables and no pool
- * token's value. The unselected pool files, and a `KEY=value` second credential
- * under another name, therefore never leave the host. A credential in another
- * form (the JSON login seeds such as `codex/auth.json`, or a second credential
- * written as JSON or a bare key) is still staged. A provider without a pool
- * keeps its own credential, which the in-container fallback needs.
+ * Each enabled provider receives recognised selected token entries or its
+ * supported Codex or Gemini subscription login seed. Arbitrary files, backups
+ * and unrelated state are never copied into the launch's provider directory.
+ * The trusted worker keeps these inputs; provider_invocation.ts hides them
+ * from agent children, exposing selected access and private state instead.
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
@@ -86,11 +77,6 @@ async function makePrivateDir(path: string): Promise<void> {
   if (Deno.build.os !== "windows") await Deno.chmod(path, 0o700);
 }
 
-async function copyPrivateFile(from: string, to: string): Promise<void> {
-  await Deno.copyFile(from, to);
-  if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
-}
-
 async function writePrivateFile(to: string, text: string): Promise<void> {
   await Deno.writeTextFile(to, text);
   if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
@@ -141,10 +127,105 @@ function refusalForFailures(
   ].join("\n");
 }
 
+/** Project a supported subscription login onto its single-account schema. */
+export function provisionSubscriptionLogin(
+  providerId: string,
+  text: string,
+): string {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(
+      `Refusing to launch: ${providerId} subscription login is not valid JSON (Issue #5973).`,
+    );
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(
+      `Refusing to launch: ${providerId} subscription login must be an object (Issue #5973).`,
+    );
+  }
+  const record = raw as Record<string, unknown>;
+  const fields = providerId === "codex"
+    ? ["auth_mode", "OPENAI_API_KEY", "tokens", "last_refresh"]
+    : providerId === "gemini"
+    ? [
+      "access_token",
+      "refresh_token",
+      "scope",
+      "token_type",
+      "id_token",
+      "expiry_date",
+    ]
+    : [];
+  const projected: Record<string, unknown> = {};
+  for (const field of fields) {
+    const value = record[field];
+    if (value === undefined) continue;
+    if (providerId === "codex" && field === "tokens") {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error(
+          "Refusing to launch: codex subscription tokens must be an object (Issue #5973).",
+        );
+      }
+      const tokens = value as Record<string, unknown>;
+      const selected: Record<string, string> = {};
+      for (
+        const key of ["id_token", "access_token", "refresh_token", "account_id"]
+      ) {
+        if (typeof tokens[key] === "string") selected[key] = tokens[key];
+      }
+      projected[field] = selected;
+    } else if (
+      typeof value === "string" ||
+      (field === "OPENAI_API_KEY" && value === null) ||
+      (field === "expiry_date" && typeof value === "number" &&
+        Number.isFinite(value) && value >= 0)
+    ) {
+      projected[field] = value;
+    } else {
+      throw new Error(
+        `Refusing to launch: ${providerId} subscription field ${field} has an invalid type (Issue #5973).`,
+      );
+    }
+  }
+  if (providerId === "codex") {
+    const tokens = projected.tokens as Record<string, unknown> | undefined;
+    if (
+      !tokens || typeof tokens.access_token !== "string" ||
+      !tokens.access_token.trim() ||
+      typeof tokens.refresh_token !== "string" ||
+      !tokens.refresh_token.trim() ||
+      (projected.auth_mode !== undefined &&
+        projected.auth_mode !== "chatgpt") ||
+      (typeof projected.OPENAI_API_KEY === "string" &&
+        projected.OPENAI_API_KEY.trim())
+    ) {
+      throw new Error(
+        "Refusing to launch: codex login must hold one ChatGPT account without an API key (Issue #5973).",
+      );
+    }
+  } else if (providerId === "gemini") {
+    if (
+      typeof projected.refresh_token !== "string" ||
+      !projected.refresh_token.trim()
+    ) {
+      throw new Error(
+        "Refusing to launch: gemini login must hold one Google account refresh token (Issue #5973).",
+      );
+    }
+  } else {
+    throw new Error(
+      "Refusing to launch: unsupported subscription login provider (Issue #5973).",
+    );
+  }
+  // Serialise the projection so duplicate JSON keys cannot retain another token.
+  return JSON.stringify(projected);
+}
+
 /**
- * Stage, per provider (pooled or not), a copy of its credential sub-directory holding
- * only the selected token file and those of the provider's non-token regular
- * files that pass the copy checks (size cap, not a credential by content).
+ * Provision each enabled provider using its selected token and its recognised
+ * subscription seed. All other files remain on the host.
  *
  * @returns Provider `credentials.subdir` to staged host directory, for
  *   every provider in `providers`.
@@ -251,66 +332,69 @@ export async function stageSelectedProviderCredentials(options: {
               } (Issue #5973)`,
           );
         }
+        if (!tokens.some((token) => token.path === selected.path)) {
+          throw new Error(
+            "Refusing to launch: selected credential is outside the configured pool (Issue #5973).",
+          );
+        }
         selectedPath = selected.path;
         selectedLabel = selected.label;
       }
 
       const stagedSub = `${containerDir}/${subdir}`;
       await makePrivateDir(stagedSub);
+      const entries = selectedPath === null
+        ? []
+        : parseProviderCredentialEntries(
+          await readRequiredTokenInput(provider.id, selectedPath),
+          [
+            ...provider.credentials.envVars,
+            ...(provider.credentials.stateEnvVars ?? []),
+          ],
+        );
+      const pointers = new Set(provider.credentials.stateEnvVars ?? []);
+      const secrets = entries.filter((entry) => !pointers.has(entry.name));
+      if (new Set(secrets.map((entry) => entry.value)).size > 1) {
+        throw new Error(
+          `Refusing to launch: ${provider.id} selected file holds multiple credentials (Issue #5973).`,
+        );
+      }
       if (selectedPath !== null) {
         const base = selectedPath.split(/[\\/]/).pop()!;
-        // Staged from the bytes the bounded no-follow reader returns, never a
-        // second dereferencing copy of the path.
-        const bytes = await readRequiredTokenInput(provider.id, selectedPath);
-        await writePrivateFile(`${stagedSub}/${base}`, bytes);
+        await writePrivateFile(
+          `${stagedSub}/${base}`,
+          entries.map((entry) => `${entry.name}=${entry.value}\n`).join(""),
+        );
+      }
+      // An API credential and a subscription seed can represent two accounts.
+      if (secrets.length === 0) {
+        const loginFile = provider.id === "codex"
+          ? "auth.json"
+          : provider.id === "gemini"
+          ? "oauth_creds.json"
+          : null;
+        if (loginFile !== null) {
+          const login = await readCredentialInput(`${sourceDir}/${loginFile}`);
+          if (login !== null) {
+            await writePrivateFile(
+              `${stagedSub}/${loginFile}`,
+              provisionSubscriptionLogin(provider.id, login),
+            );
+          }
+        }
       }
 
       for await (const entry of Deno.readDir(sourceDir)) {
-        const isTokenName = entry.name === provider.credentials.file ||
-          (pool?.fileMatch.test(entry.name) ?? false);
-        if (isTokenName) continue;
-        if (!entry.isFile) {
+        const allowed = entry.name === provider.credentials.file ||
+          (provider.credentials.tokenPool?.fileMatch.test(entry.name) ??
+            false) ||
+          (provider.id === "codex" && entry.name === "auth.json") ||
+          (provider.id === "gemini" && entry.name === "oauth_creds.json");
+        if (!allowed) {
           log(
-            `skipping ${provider.id} credential entry ${entry.name}: not a ` +
-              `regular file`,
+            `skipping ${provider.id} credential entry ${entry.name}: not a provisioned launch input`,
           );
-          continue;
         }
-        // A credential kept under a non-token name (`provider.env.bak`) is
-        // still a second credential: judged by content, never staged. Read
-        // within the cap: a larger file (a backup or notes) is left on the
-        // host rather than read whole (Issue #5973).
-        let text: string | null;
-        try {
-          text = await readCredentialInput(`${sourceDir}/${entry.name}`);
-        } catch (error) {
-          log(
-            `skipping ${provider.id} credential entry ${entry.name}: not ` +
-              `read within the ${MAX_CREDENTIAL_INPUT_BYTES}-byte cap: ${
-                error instanceof Error ? error.message : String(error)
-              } (Issue #5973)`,
-          );
-          continue;
-        }
-        if (text === null) continue;
-        const holdsCredential =
-          parseProviderCredentialEntries(text, provider.credentials.envVars)
-              .length > 0 ||
-          tokens.some((token) =>
-            (token.value ?? "").trim().length > 0 &&
-            text.includes(token.value!.trim())
-          );
-        if (holdsCredential) {
-          log(
-            `skipping ${provider.id} credential entry ${entry.name}: it ` +
-              `holds a credential under a non-token name (Issue #5973)`,
-          );
-          continue;
-        }
-        await copyPrivateFile(
-          `${sourceDir}/${entry.name}`,
-          `${stagedSub}/${entry.name}`,
-        );
       }
 
       // Written last, so a host file of the same name is never what lands.

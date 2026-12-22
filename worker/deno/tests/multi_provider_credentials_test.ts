@@ -96,6 +96,11 @@ function launchInputs(
       credentialDir: "/home/operator/.vibe-coder/credentials",
     },
     agentProviders: providers,
+    providerCredentialSources: Object.fromEntries(
+      providers.map(
+        (p) => [p.credentials.subdir, `/staged/${p.credentials.subdir}`],
+      ),
+    ),
   };
 }
 
@@ -324,13 +329,14 @@ Deno.test("buildContainerLaunchPlan - mounts exactly the enabled providers' cred
   const plan = buildContainerLaunchPlan(launchInputs(ALL_PROVIDERS));
 
   const credentialMounts = plan.mounts.filter((mount) =>
-    mount.source.startsWith(`${credentials}/`)
+    mount.target.startsWith(`${targets.credentials}/`)
   );
   assertEquals(
     credentialMounts.map((mount) => mount.source),
-    ["gh", ...ALL_PROVIDERS.map((p) => p.credentials.subdir)].map((subdir) =>
-      `${credentials}/${subdir}`
-    ),
+    [
+      `${credentials}/gh`,
+      ...ALL_PROVIDERS.map((p) => `/staged/${p.credentials.subdir}`),
+    ],
   );
   assertEquals(
     credentialMounts.map((mount) => mount.target),
@@ -356,8 +362,7 @@ Deno.test("buildContainerLaunchPlan - a disabled provider's directory is never m
   const rendered = plan.runArgs.join(" ");
 
   for (const provider of disabled) {
-    const path =
-      `/home/operator/.vibe-coder/credentials/${provider.credentials.subdir}`;
+    const path = `/staged/${provider.credentials.subdir}`;
     assertEquals(
       sources.includes(path),
       false,

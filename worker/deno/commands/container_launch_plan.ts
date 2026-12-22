@@ -28,6 +28,7 @@ import type { Command, CommandResult } from "../types.ts";
 import {
   buildContainerLaunchPlan,
   type ContainerLaunchPlan,
+  containerTargetPaths,
   renderContainerLaunchPlan,
   resolveContainerLaunchHostPaths,
   resolveContainerResources,
@@ -73,6 +74,7 @@ import {
   removeStagedProviderCredentials,
   stageSelectedProviderCredentials,
 } from "../lib/provider_credential_stage.ts";
+import { assertProviderMountIsolation } from "../lib/provider_launch_mounts.ts";
 import { readConfiguredAgentProviderSet } from "../lib/agent_provider_config.ts";
 import { resolveEgressAllowlist } from "../lib/egress_allowlist.ts";
 import { readImgbbApiKeyFromEnv } from "../lib/imgbb_upload.ts";
@@ -610,6 +612,12 @@ export async function buildLaunchPlanForCommand(
       );
     }
 
+    await assertProviderMountIsolation(plan, {
+      credentialDir: hostPaths.credentialDir,
+      stageRoot,
+      providerSources: providerCredentialSources,
+      credentialTargetRoot: containerTargetPaths(manifest).credentials,
+    });
     return plan;
   } catch (error) {
     await removeStagedProviderCredentials(stageRoot, containerName);

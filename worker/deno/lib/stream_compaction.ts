@@ -40,6 +40,9 @@ import {
   resolveAgentProvider,
 } from "./agent_provider.ts";
 import { runClaudeWithTimeout } from "./claude_runner.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import { savedSessionHomes } from "./provider_invocation.ts";
 import type {
   StreamSessionLogger,
   StreamSessionOutcome,
@@ -185,6 +188,7 @@ const COMPACT_BOUNDARY_RECORD = '"subtype":"compact_boundary"';
 async function compactBoundaries(
   transcriptRoot: string,
   sessionId: string,
+  workDir: string | undefined,
 ): Promise<number | undefined> {
   const wanted = `${sessionId}.jsonl`;
   let total: number | undefined;
@@ -214,6 +218,13 @@ async function compactBoundaries(
     }
   };
   await walk(`${transcriptRoot}/projects`);
+  // A container run leaves its transcript in a private snapshot, replaced each
+  // time the session is resumed (Issue #5973).
+  if (workDir) {
+    for (const home of await savedSessionHomes(workDir)) {
+      await walk(`${home}/projects`);
+    }
+  }
   return total;
 }
 
@@ -317,7 +328,18 @@ export async function compactStreamSession(
     });
   }
 
-  const before = await compactBoundaries(transcriptRoot, sessionId);
+  const { parentEnv } = options;
+  const env: EnvLookup = parentEnv
+    ? (name) => parentEnv[name]
+    : processEnvLookup;
+  const isolatedWorkDir = runningInContainerImage(env)
+    ? options.workDir ?? env("WORK_DIR")
+    : undefined;
+  const before = await compactBoundaries(
+    transcriptRoot,
+    sessionId,
+    isolatedWorkDir,
+  );
 
   const runner = options.runner ?? defaultCompactionRunner;
   let run: CompactionRunOutcome;
@@ -351,7 +373,11 @@ export async function compactStreamSession(
     });
   }
 
-  const after = await compactBoundaries(transcriptRoot, sessionId);
+  const after = await compactBoundaries(
+    transcriptRoot,
+    sessionId,
+    isolatedWorkDir,
+  );
   if (before === undefined || after === undefined) {
     return freshResult({
       ...exitFields,
