@@ -1,12 +1,12 @@
 ## Summary
 
-Agent-backed Priority 1.x handlers (PR feedback, CI fix, spelling fix,
-planning and the other agent passes) now log the per-minute
-`[liveness] run-pressure` line while they run. Until now only issue runs logged
-it (Issue #4815), so the guest that froze in this PR-feedback run left no
-reading after the handler started, and the report said **Last liveness tick:**
-`not in the log tail`. The next hard kill in one of these handlers will carry
-the guest's last memory and pressure reading.
+Agent-backed Priority 1.x handlers (PR feedback, CI fix, spelling fix, planning
+and the other agent passes) now log the per-minute `[liveness] run-pressure`
+line while they run. Until now only issue runs logged it (Issue #4815), so the
+guest that froze in this PR-feedback run left no reading after the handler
+started, and the report said **Last liveness tick:** `not in the log tail`. The
+next hard kill in one of these handlers will carry the guest's last memory and
+pressure reading.
 
 This PR does not find or fix what wedged the container. That needs the evidence
 kept only in GRQ-3's `~/logs/hard-kill-archive/`, which this container cannot
@@ -41,7 +41,8 @@ read. Part of #6090.
   delivered by this issue. Classified **actionable**.
 - The wedged run (`vibe-mxyfrw49-fd1553`, container `vibe-coder-21496`) was
   handling PR feedback on GRQ-AutoTrader#9314, a Rust repository. It claimed
-  feedback comment 7935072007 at 08:25:09Z, and the log went silent at 08:28:28Z.
+  feedback comment 7935072007 at 08:25:09Z, and the log went silent at
+  08:28:28Z.
 - The `stSoftwareAU/GRQ-VibeCoder-logs` record for this run holds no transcript
   and no worker log. Its `workerLog.absentReason` says no lines were tagged
   `unknown#0`. So the cause of the freeze was not read anywhere.
@@ -71,8 +72,8 @@ Issues cited in the diff:
   `not in the log tail`
 - **status** — `partial` — reason: the regression test was observed failing
   before the `run_core.ts` change (PR feedback and CI fix ran unwrapped) and
-  passing after it, but the container wedge itself was not reproduced. Its
-  cause is unknown, and the evidence is only on GRQ-3.
+  passing after it, but the container wedge itself was not reproduced. Its cause
+  is unknown, and the evidence is only on GRQ-3.
 - **regression test** —
   `worker/deno/tests/run_pressure_handler_6090_test.ts::runCoreLoop runs agent-backed handlers inside withRunPressureTicks and leaves the others unwrapped (Issue #6090)`
 
@@ -105,8 +106,8 @@ Issues cited in the diff:
 - `./quality.sh` on the head failed on one stage, `deno tests`: the parallel
   pass had 40244 passed and 1 failed. The failure is
   `worker/deno/tests/credential_isolation_5849_test.ts:763` (live, optional),
-  with `PermissionDenied ... lstat '/home/vibe/.vibe-coder/credentials/gh'`.
-  It fails inside agent runs whatever the branch, and open issue #6082 already
+  with `PermissionDenied ... lstat '/home/vibe/.vibe-coder/credentials/gh'`. It
+  fails inside agent runs whatever the branch, and open issue #6082 already
   tracks it. That failure stopped the serial pass, so I ran it separately:
   `deno task test:unit --serial-only` had 1020 passed and 0 failed. Every other
   stage passed, except config integration and checkov, which were skipped as
