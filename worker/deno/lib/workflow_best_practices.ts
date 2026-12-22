@@ -6,7 +6,8 @@
  * inaugural check is `pr-creator-token` — flagging
  * `peter-evans/create-pull-request` steps authenticated with
  * `GITHUB_TOKEN` (or no `token:` argument at all, which defaults to
- * `GITHUB_TOKEN`) instead of an org-level PAT.
+ * `GITHUB_TOKEN`) instead of an identity whose pull requests start CI, and
+ * selected workflows that are not yet on their App token (Issue #5861).
  *
  * Architecture: each check implements the {@link BestPracticeCheck}
  * interface and is registered in {@link REGISTERED_CHECKS}. Adding a
@@ -17,6 +18,8 @@
 
 import { parse as parseYaml } from "@std/yaml/parse";
 import type { Result } from "../types.ts";
+import { appTokenGap } from "./app_token_workflows.ts";
+import type { AppCredentialPath } from "./workflow_definitions.ts";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -38,6 +41,17 @@ export interface ParsedWorkflow {
   rawContent: string;
   /** YAML-parsed structure. `null` if parsing failed. */
   parsed: unknown;
+  /** The App credential path the operator selected (Issue #5861). */
+  appCredential?: SelectedAppCredential;
+}
+
+/** What a selected workflow should look like (Issue #5861). */
+export interface SelectedAppCredential {
+  path: AppCredentialPath;
+  /** The App-token template to adopt. */
+  template: string;
+  /** What must exist before it is merged, trust policy included. */
+  prerequisites: string;
 }
 
 /** A finding produced by a {@link BestPracticeCheck}. */
@@ -103,6 +117,8 @@ export interface AuditWorkflowBestPracticesOptions {
    * {@link REGISTERED_CHECKS}.
    */
   checks?: BestPracticeCheck[];
+  /** Selected workflows by filename (Issue #5861). */
+  appCredentials?: ReadonlyMap<string, SelectedAppCredential>;
 }
 
 /** Result of {@link auditWorkflowBestPractices}. */
@@ -124,9 +140,10 @@ export interface AuditWorkflowBestPracticesResult {
  *
  * When a PR is opened with `GITHUB_TOKEN`, GitHub deliberately
  * suppresses downstream workflow triggers — so the created PR sits
- * without CI checks until somebody pushes a new commit. The fix is to
- * authenticate with an org-level PAT and keep `GITHUB_TOKEN` as a
- * fallback (Issue #1636).
+ * without CI checks until somebody pushes a new commit. The fix is a GitHub
+ * App token (Issue #5861) or, until the operator selects the workflow for one,
+ * the org-level PAT (Issue #1636). An App token with a `||` fallback is
+ * flagged too: a refused mint would silently use the other login.
  */
 const prCreatorTokenCheck: BestPracticeCheck = {
   id: "pr-creator-token",
@@ -137,9 +154,9 @@ const prCreatorTokenCheck: BestPracticeCheck = {
     "When `peter-evans/create-pull-request` runs under `GITHUB_TOKEN`, " +
     "GitHub deliberately suppresses workflow triggers on the resulting " +
     "pull request — CI, labelling, and review automation never fire. " +
-    "Authenticate with an org-level PAT (`ACTIONS_PUSH`) and keep " +
-    "`GITHUB_TOKEN` as a fallback so the workflow still functions when " +
-    "the PAT is unset locally.",
+    "Authenticate with a short-lived GitHub App token and no fallback. " +
+    "Until an administrator has set that up, the org-level PAT " +
+    "(`ACTIONS_PUSH`) remains accepted.",
   detect(workflow: ParsedWorkflow): BestPracticeFinding | null {
     const steps = collectSteps(workflow.parsed);
     for (const step of steps) {
@@ -156,7 +173,9 @@ const prCreatorTokenCheck: BestPracticeCheck = {
       } else if (typeof token === "string") {
         const safe = /ACTIONS_PUSH/.test(token);
         const usesGithubToken = /GITHUB_TOKEN/.test(token);
-        if (!safe && usesGithubToken) {
+        const appTokenWithFallback = /steps\.[\w-]+\.outputs\.token[^}]*\|\|/
+          .test(token);
+        if (appTokenWithFallback || (!safe && usesGithubToken)) {
           isAntiPattern = true;
         }
         // Non-GITHUB_TOKEN bespoke secret — out of scope for this check.
@@ -178,8 +197,13 @@ const prCreatorTokenCheck: BestPracticeCheck = {
 
 function buildPrCreatorTokenFix(uses: string): string {
   return [
-    "Authenticate `peter-evans/create-pull-request` with the org-level PAT and",
-    "fall back to `GITHUB_TOKEN` only when the secret is unset (Issue #1636):",
+    "Preferred: a short-lived GitHub App token from",
+    "`actions/create-github-app-token`, passed as the only `token:` value with no",
+    "`||` fallback. An administrator sets up the App first and then selects the",
+    "workflow in `app_token_workflows` (Issue #5861).",
+    "",
+    "Until then, use the org-level PAT and fall back to `GITHUB_TOKEN` only when",
+    "the secret is unset (Issue #1636):",
     "",
     "```yaml",
     `- uses: ${uses}`,
@@ -193,6 +217,49 @@ function buildPrCreatorTokenFix(uses: string): string {
   ].join("\n");
 }
 
+/**
+ * `app-token-selected` — a workflow the operator selected for an App token
+ * that does not use one, or could use another login instead (Issue #5861).
+ */
+const appTokenSelectedCheck: BestPracticeCheck = {
+  id: "app-token-selected",
+  title: "Workflow selected for a GitHub App token does not rely on it alone",
+  severity: "high",
+  description:
+    "The operator selected this workflow for a GitHub App token. It must use " +
+    "that token alone, so a refused token fails the run.",
+  detect(workflow: ParsedWorkflow): BestPracticeFinding | null {
+    const selected = workflow.appCredential;
+    if (!selected) return null;
+    const prTokens = collectSteps(workflow.parsed)
+      .filter((step) =>
+        step.uses?.startsWith("peter-evans/create-pull-request")
+      )
+      .map((step) => step.token);
+    const gap = appTokenGap(workflow.rawContent, prTokens, selected.path);
+    if (!gap) return null;
+    return {
+      checkId: "app-token-selected",
+      workflowFile: workflow.filename,
+      lineNumber: findUsesLine(
+        workflow.rawContent,
+        "peter-evans/create-pull-request",
+      ),
+      severity: "high",
+      suggestedFix: [
+        `This workflow is selected for a GitHub App token, but ${gap}. Replace the`,
+        "file with this template, keeping any schedule of its own:",
+        "",
+        "```yaml",
+        selected.template.trim(),
+        "```",
+        "",
+        selected.prerequisites,
+      ].join("\n"),
+    };
+  },
+};
+
 // ---------------------------------------------------------------------------
 // Registered checks
 // ---------------------------------------------------------------------------
@@ -203,6 +270,7 @@ function buildPrCreatorTokenFix(uses: string): string {
  */
 export const REGISTERED_CHECKS: readonly BestPracticeCheck[] = Object.freeze([
   prCreatorTokenCheck,
+  appTokenSelectedCheck,
 ]);
 
 /** Snapshot of the registered checks (defensive copy). */
@@ -233,7 +301,9 @@ export async function auditWorkflowBestPractices(
   if (!workflowsResult.ok) return workflowsResult;
 
   const findings: BestPracticeFinding[] = [];
-  for (const workflow of workflowsResult.value) {
+  for (const loaded of workflowsResult.value) {
+    const appCredential = options.appCredentials?.get(loaded.filename);
+    const workflow = appCredential ? { ...loaded, appCredential } : loaded;
     for (const check of checks) {
       const finding = check.detect(workflow);
       if (finding) findings.push(finding);

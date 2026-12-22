@@ -177,6 +177,12 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
  */
 export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
+    "tests/container_sudoers_cargo_jobs_test.ts",
+    "runs vibe-agent-sudoers.sh's own writes against a scratch file, in " +
+    "about 0.1s, so a wrong or wider sudo grant fails the gate without an " +
+    "image build (Issue #6069)",
+  ],
+  [
     "tests/launcher_harness_reclaim_stub_test.ts",
     "runs the real run.sh through the shared harness to prove host cache " +
     "reclaim is intercepted before it can delete host caches; 2.87s for " +

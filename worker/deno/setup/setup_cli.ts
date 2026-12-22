@@ -38,6 +38,7 @@
 
 import { installConsoleRedaction } from "../lib/console_redaction.ts";
 import { terminalStyler } from "../lib/console_style.ts";
+import { parseAppTokenWorkflows } from "../lib/app_token_workflows.ts";
 import { resolveHostConfigPath } from "../lib/host_config_path.ts";
 import {
   type AllPrerequisitesResult,
@@ -788,6 +789,7 @@ async function runWorkflowSync(configPath: string): Promise<boolean> {
     const results = await syncWorkflowsForAllRepos(repos, {
       ghConfigDir,
       workDir,
+      appTokenWorkflows: parseAppTokenWorkflows(config.app_token_workflows),
     });
     let anyFailure = false;
     for (const r of results) {
@@ -833,6 +835,7 @@ async function runBestPracticesSync(configPath: string): Promise<boolean> {
       repos,
       workDir,
       ghConfigDir,
+      appTokenWorkflows: parseAppTokenWorkflows(config.app_token_workflows),
     });
 
     let anyFailure = false;

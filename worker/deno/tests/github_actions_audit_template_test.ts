@@ -2069,6 +2069,57 @@ Deno.test(
   },
 );
 
+Deno.test(
+  "runTask - cloud-credential pre-filer files a stored cloud key and marks it known (Issue #5862)",
+  async () => {
+    const { gh, creates } = makeGhStub({
+      beforeSnapshot: [],
+      afterSnapshot: [961],
+      knownOpen: [],
+      issueCreateNumbers: [961],
+    });
+    const key = "${{ secrets.GCP_SA_KEY }}";
+    let knownOpen: string[] = [];
+    const t = makeAuditTemplate({
+      ghCommandFn: gh,
+      loadPromptFn: okPrompt,
+      ensureLabelFn: () => Promise.resolve({ ok: true, value: undefined }),
+      checkLinterInCIFn: linterOk,
+      scanRunnerDeprecationsFn: () => Promise.resolve([]),
+      getDefaultBranchFn: branchMain,
+      readWorkflowFilesFn: () =>
+        Promise.resolve([{
+          path: ".github/workflows/sync.yml",
+          rawText: `jobs:\n  sync:\n    env:\n      KEY: ${key}\n`,
+          parsed: {
+            on: { workflow_dispatch: null },
+            permissions: { contents: "read" },
+            jobs: { sync: { env: { KEY: key }, steps: [] } },
+          },
+          kind: "workflow" as const,
+        }]),
+      runScanFn: (opts) => {
+        knownOpen = [...opts.knownOpenFindingIds];
+        return Promise.resolve({ ok: true, value: true });
+      },
+    });
+
+    const result = await t.runTask({
+      repo: "org/repo",
+      workDir: "/tmp/repo",
+      idleTaskIssueNumber: 50,
+    });
+
+    assert(result.ok);
+    const filed = creates.filter((c) =>
+      c.body.includes("<!-- finding-id: BP-CLOUD-OIDC-sync -->")
+    );
+    assertEquals(filed.length, 1);
+    assert(filed[0]!.labels.includes("severity:medium"));
+    assert(knownOpen.includes("BP-CLOUD-OIDC-sync"));
+  },
+);
+
 // ---------------------------------------------------------------------------
 // Native deploy-secret-environment pre-filer (Issue #5860)
 // ---------------------------------------------------------------------------

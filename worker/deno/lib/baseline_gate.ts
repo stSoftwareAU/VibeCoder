@@ -405,6 +405,20 @@ export function normaliseGateOutputLines(output: string): string[] {
     .filter((line) => line !== "" && !TIMING_LINE_RE.test(line));
 }
 
+/**
+ * Gate output lines for an exact comparison (Issue #5957): ANSI sequences
+ * stripped, each line trimmed with runs of whitespace collapsed, and empty
+ * and `⏱` timing lines dropped. Unlike {@link normaliseGateOutputLines} it
+ * masks no duration and redacts no secret, so lines that differ in a value
+ * (`Received: "2s"` against `Received: "3s"`) stay different. Its lines may
+ * carry secrets, so they are compared, never printed.
+ */
+export function exactGateOutputLines(output: string): string[] {
+  return output.replace(ANSI_ESCAPE_RE, "").split("\n")
+    .map((line) => line.trim().replace(/\s+/g, " "))
+    .filter((line) => line !== "" && !TIMING_LINE_RE.test(line));
+}
+
 /** The failing checks of a gate run, with the output each one printed. */
 export function failedChecks(
   checks: readonly { name: string; status: string; output?: string }[],

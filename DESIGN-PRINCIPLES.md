@@ -2378,7 +2378,11 @@ Issue #5860) that files a `severity:high`
 deploy job reads a non-`GITHUB_TOKEN` secret without an `environment:` whose
 deployment-branch policy (read from the GitHub API) allows only the default
 branch, or that runs on an unfiltered `push` while reading one —
-prompt check #42 — and a native
+prompt check #42; a native cloud-credential scan
+(`cloud_credential_scanner.ts`, Issue #5862) that files a `severity:medium`
+`BP-CLOUD-OIDC-<workflow-basename>` finding per workflow file that hands a job
+a stored AWS, Google Cloud or Azure key — the cloud half of prompt check #11 —
+and a native
 milestone-branch-filter scan (`milestone_branch_filter_scanner.ts`,)
 that files a `BP-MILESTONE-FILTER-<workflow-basename>` finding at
 `severity:medium` for each CI quality (test/lint/scan) workflow whose
