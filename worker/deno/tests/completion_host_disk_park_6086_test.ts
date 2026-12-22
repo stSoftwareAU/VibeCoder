@@ -37,6 +37,8 @@ import { PrePushSecretFindingError } from "../lib/pre_push_gate.ts";
 import { PRE_PUSH_GATE_MARKER } from "../lib/failure_diagnosis.ts";
 import { outcomeForResult } from "../lib/issue_worker.ts";
 import { describeRunOutcome } from "../lib/run_outcome.ts";
+import { renderRunOutcomeClause } from "../lib/heartbeat_storage.ts";
+import { getFailureDiagnosis } from "../lib/failure_diagnosis.ts";
 import { planCodingFailure } from "../lib/coding_failure_ladder.ts";
 import { callbackOutcomeFromRun } from "../lib/run_callback_context.ts";
 import { isParkedRun } from "../lib/run_callbacks.ts";
@@ -206,6 +208,15 @@ function terminal(h: Harness, result: PhaseResult) {
   };
 }
 
+/** A release comment for work that never reached the issue branch. */
+function assertSaysLocalOnly(h: Harness, result: PhaseResult): void {
+  const comment = renderRunOutcomeClause(terminal(h, result).outcome);
+  assertStringIncludes(comment, "only in the local clone");
+  for (const text of [comment, getFailureDiagnosis("host_disk")]) {
+    assert(!/preserved on|holds the work in progress/.test(text), text);
+  }
+}
+
 const remoteHas = async (h: Harness, sha: string): Promise<boolean> =>
   (await git(["merge-base", "--is-ancestor", sha, BRANCH], h.fixture.remote))
     .code === 0;
@@ -244,6 +255,10 @@ Deno.test("completion #6086 - a pre-push recovery turn refused at the disk floor
 
     assertEquals(await remoteHas(h, h.finishedSha), true, "work is preserved");
     assertEquals(h.state.preservedWip?.branch, BRANCH);
+    assertStringIncludes(
+      renderRunOutcomeClause(end.outcome),
+      `branch \`${BRANCH}\` holds the work in progress`,
+    );
     const note = await gitOk(
       ["show", `${BRANCH}:${handoverFilePath(ISSUE)}`],
       h.fixture.remote,
@@ -303,7 +318,25 @@ Deno.test("completion #6086 - commits the secret scan blocked are parked without
     assertEquals(result.category, "host_disk");
     assertEquals(await remoteHas(h, h.finishedSha), false);
     assertEquals(h.state.preservedWip, undefined);
-    assertStringIncludes(result.reason, "remain only in the local clone");
+    assertSaysLocalOnly(h, result);
+  } finally {
+    await h.fixture.cleanup();
+  }
+});
+
+Deno.test("completion #6086 - a park whose preserving push is refused does not say the work is on the branch", async () => {
+  const h = await harness(formatBlock, new HostDiskParkError(REFUSAL, false));
+  try {
+    await Deno.writeTextFile(
+      `${h.fixture.remote}/hooks/pre-receive`,
+      "#!/bin/sh\nexit 1\n",
+      { mode: 0o755 },
+    );
+    const result = await workOnIssueCompletion(h.ctx, h.state, h.deps);
+    assert(result.status === "failure");
+    assertEquals(result.category, "host_disk");
+    assertEquals(await remoteHas(h, h.finishedSha), false);
+    assertSaysLocalOnly(h, result);
   } finally {
     await h.fixture.cleanup();
   }

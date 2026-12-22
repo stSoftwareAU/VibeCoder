@@ -24,6 +24,8 @@ for the next claim. Closes #6086.
   prompt's length cut cannot remove it.
 - Commits blocked by the gate's secret scan are not pushed. The run still parks,
   and the release comment says that the commits are only in the local clone.
+- The `host_disk` diagnosis no longer says that the work is on the issue branch.
+  The release comment's work-in-progress line says so when a push landed.
 - Commits held back by a gate are pushed even when the handover note cannot be
   written, which a full disk can cause.
 - A real disk-full error (`ENOSPC`) is still `internal_error`.
