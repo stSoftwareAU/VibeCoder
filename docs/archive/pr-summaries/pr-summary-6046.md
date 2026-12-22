@@ -1,55 +1,70 @@
 ## Summary
 
 PR #6066 delivered the patched browser bundle (Chromium/headless shell
-161.0.8219.4, revision 1260, FFmpeg 1013). This increment records what has
-happened since. Releases 2.21.0, 2.22.0 and 2.22.1 shipped it, the final native
-runs passed on both architectures, and the identifiers those builds produced are
-listed. It also records the browsers measured in the three other repositories
-that run browser CI, plus route-ready remediation drafts for each of them. A
-test proves the production routing classifier sends each draft to its owning
-repository. Registry image digests and filing the three remediations in their
-owning repositories remain. Part of #6046.
+161.0.8219.4, revision 1260, FFmpeg 1013). This increment adds the records that
+came after it:
+
+- Releases 2.21.0, 2.22.0 and 2.22.1 shipped the bundle.
+- The final native runs passed on both architectures, and the image identifiers
+  they produced are listed.
+- The browsers measured in the three other repositories with browser CI are
+  recorded, with a route-ready remediation draft for each.
+
+A test proves the production routing classifier sends each draft to its owning
+repository, and that the provenance record links every draft. Still to do:
+registry image digests, and filing the three remediations in their owning
+repositories. Part of #6046.
 
 ## Spec
 
 ### Intent and Rationale
 
 - The code remediation merged in #6066. What remained was release evidence and
-  fleet remediation links, which are records rather than code.
-- This run cannot write to other repositories, so each owning repository gets a
-  route-ready draft. The operator files it with `route-issue`. The test checks
-  that each draft lands in the right repository and keeps the fix-ancestry
-  refusal.
+  fleet remediation links. These are records, not code.
+- This run cannot write to other repositories. Each owning repository therefore
+  gets a route-ready draft, which the operator files with `route-issue`. The
+  test checks three things: each draft lands in the right repository, keeps the
+  fix-ancestry refusal, and is linked from the provenance record.
 
 ### Essential Design Decisions
 
-- The standard release pipeline, `.github/workflows/release-tag.yml`, publishes
-  a source tag and an attested `tool-versions.json`. It builds no image. Hosts
-  build locally under a content-derived reference, so the recorded image
-  identifiers are that reference and the native CI build IDs. No registry digest
-  is invented.
-- The drafts refuse builds that are not verified to contain the fix, not only
-  versions below 159.0.8154.112. Version 160.0.8195.19 is above that floor, but
-  its ancestry diverged and it lacks the fix.
+- The standard release pipeline (`.github/workflows/release-tag.yml`) publishes
+  a source tag and an attested `tool-versions.json`; it builds no image. Hosts
+  build locally under a content-derived reference. The recorded image
+  identifiers are that reference and the native CI build IDs, and no registry
+  digest is invented.
+- The drafts keep the remediation targets' existing fix-ancestry requirement.
+  They refuse any build not verified to contain the fix, not only versions below
+  159.0.8154.112. Version 160.0.8195.19 is above that floor but has diverged
+  ancestry and lacks the fix.
 - GRQ-validation's Chrome 159.0.8154.58 is marked as inferred. Its log prints no
-  version; the value comes from another run on the same runner image.
+  version, so the value comes from another run on the same runner image.
+- The routing test also reads the provenance record's "Routing the remediations"
+  section, a file that existed on base. The security-fix gate keeps files a
+  branch adds at their head version
+  (`worker/deno/lib/security_fix_discrimination.ts` header), so a test that read
+  only the new drafts passed on base.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@a186a00b7abf — since
+- Intent revalidation: review — reviewed main@1c47f05773ad — since
   2026-12-20T19:34:05Z (issue opened) — 4 overlapping, 0 cited by an owner, 1
   delivered by this issue — INCOMPLETE. Classification: **partially
-  superseded**. #6066 (`c0c8f03e4aaa`) delivered the pins, the checksums, CI
-  verification and native smoke. #6068 (`15afa394bccf`) refreshed other tool
-  pins. #6081 (`a186a00b7abf`) removed Floci from `container/tools.json` and
-  added a Floci absence probe to `.github/workflows/container-build.yml`; it
-  leaves the browser entries and smoke steps alone. `container/tools.json` at
-  2.22.0 and at `main@a186a00b7abf` still pins 161.0.8219.4/1260. #6055
-  (`376df8074cf2`) and #6075 (`d4ecf5108be1`) change `SECURITY.md` for provider
-  credentials and GitHub App tokens; neither touches the browser or the CVE
-  quarantine exemption. The branch merges `main@a186a00b7abf` without conflict.
-  `browsers.json` is inside the npm package. `dependency-audit.yml` is
-  `.github/workflows/dependency-audit.yml`, which #6066 changed.
+  superseded**.
+  - #6066 (`c0c8f03e4aaa`) delivered the pins, checksums, CI verification and
+    native smoke.
+  - #6068 (`15afa394bccf`) refreshed other tool pins.
+  - #6081 (`a186a00b7abf`) removed Floci from `container/tools.json` and added a
+    Floci absence probe to `.github/workflows/container-build.yml`. It leaves
+    the browser entries and smoke steps alone.
+  - #6055 (`376df8074cf2`) and #6075 (`d4ecf5108be1`) change `SECURITY.md` for
+    provider credentials and GitHub App tokens. Neither touches the browser or
+    the CVE quarantine exemption.
+  - `container/tools.json` on main still pins 161.0.8219.4/1260.
+  - The branch merges `main@1c47f05773ad` without conflict.
+  - The two paths the record did not check: `browsers.json` is inside the npm
+    package, and `dependency-audit.yml` is
+    `.github/workflows/dependency-audit.yml`, which #6066 changed.
 - Fleet browsers were read from real CI logs on 21–22 December 2026:
   - GRQ-validation run 50880839479 uses the runner's `/usr/bin/google-chrome`
     (inferred 159.0.8154.58).
@@ -70,40 +85,58 @@ owning repositories remain. Part of #6046.
 - Image identifiers:
   - At 2.22.1, with no deployment selections, the definition reference is
     `vibe-coder:edf6d8c30f0b`.
-  - Run 50891244495 (the final pre-merge native build on PR head `d053c5fc`)
+  - Run 50891244495, the final pre-merge native build on PR head `d053c5fc`,
     produced AMD64 manifest list `sha256:1799127406dd…` and ARM64 image
     `sha256:e27459d6a556…`.
-  - Both architectures logged the offline MCP upgrade, the missing-dependency
-    refusal, the old `CHROMIUM_PATH` refusal, and "Browser security smoke
-    passed: 161.0.8219.4, revision 1260".
-- Security regression:
+  - Both architectures logged:
+    - the offline MCP upgrade
+    - the missing-dependency refusal
+    - the old `CHROMIUM_PATH` refusal
+    - "Browser security smoke passed: 161.0.8219.4, revision 1260"
+- Security regression test:
   `worker/deno/tests/browser_security_6046_test.ts::"fleet browser remediation drafts route to their owning repositories"`
-  - It fails on the base branch (`NotFound … GRQ-validation.md`: no draft
-    exists) and passes at the head.
-  - It runs `classifyIssueRouting` with the route-issue repository constant.
-    Each draft must route to its own repository as `implementation`.
-  - It checks three section-scoped phrases in each draft: the fixed version
-    under Exposure, the live `PLAYWRIGHT_BROWSER_VERSION`/`_REVISION` under
-    Required change, and the above-floor refusal under Acceptance.
+  - **Red on base:** with the base-branch
+    `docs/security/chromium-6046-provenance.md` restored, it failed with
+    `AssertionError: no heading containing "Routing the remediations"` (8
+    passed, 1 failed).
+  - **Green at head:** 9 passed, 0 failed.
+  - **What it asserts:**
+    - the provenance record's routing section links each draft as
+      `(routing-6046/<file>)`
+    - each draft's title and body layout matches what the runbook expects
+    - `classifyIssueRouting`, given the route-issue repository constant, routes
+      each draft to its own repository as `implementation`
+    - three section-scoped phrases in each draft: the fixed version under
+      Exposure, the live `PLAYWRIGHT_BROWSER_VERSION`/`_REVISION` under Required
+      change, and the refusal of a build above the floor but without the fix
+      under Acceptance
 - Original trigger closed: #6066 closed the original trigger, a baked vulnerable
-  browser. From release 2.21.0 onwards, the manifest hosts build from pins only
-  the version-guarded 161.0.8219.4 executable. The native runs refused an old
-  `CHROMIUM_PATH`, and stale PATH and cache entries did not win. This increment
-  closes the gap where remediation drafts accepted any numerically newer build.
-  Each draft refuses an above-floor build lacking the fix, and the test pins
-  that refusal, so no trivial bypass remains.
-- This is a docs/CLI-only change; there is no UI surface.
-- Provenance issues: #6046 — Critical CVE-2026-155242: upgrade baked Chromium,
-  Playwright MCP and matching CI browser tests; #6017 — Refresh every VibeCoder
-  container tool and provider to the current eligible upstream release; #6066 —
-  the merged PR of the same title as #6046.
+  browser.
+  - From release 2.21.0, the manifest hosts build from pins only the
+    version-guarded 161.0.8219.4 executable.
+  - The native runs refused an old `CHROMIUM_PATH`, and stale PATH and cache
+    entries did not win.
+  - This increment adds no new code path. The new fleet drafts keep the existing
+    fix-ancestry requirement, so a numerically newer build without the fix is
+    still refused. The test pins that refusal and the provenance links, and no
+    trivial bypass is left.
+- This is a docs-and-test change with no UI surface.
+- Provenance issues:
+  - #6046 — Critical CVE-2026-155242: upgrade baked Chromium, Playwright MCP and
+    matching CI browser tests
+  - #6017 — Refresh every VibeCoder container tool and provider to the current
+    eligible upstream release
+  - #6066 — the merged PR of the same title as #6046
+  - #6082 — Live credential-mount probe in credential_isolation_5849_test.ts
+    fails ./quality.sh inside agent runs (PermissionDenied on lstat)
 
 ```mermaid
 flowchart LR
     M[PR 6066 merged] --> R[Release 2.21.0 tag and attested manifest]
     R --> H[Hosts rebuild locally: content-derived reference]
     F[Fleet CI log readback] --> D[Route-ready drafts]
-    D --> T[Routing test: owner repo, fix-ancestry refusal]
+    D --> P[Provenance record links each draft]
+    D --> T[Routing test: owner repo, fix-ancestry refusal, links]
     D --> O[Operator: route-issue files in owner repo]
 ```
 
@@ -141,75 +174,86 @@ flowchart LR
   GRQ-FX-validation and NEAT-AI-Explore. This run's GitHub writes are confined
   to VibeCoder, and those repositories are not declared dependencies. AutoTrader
   #9282 is linked, and the release is independent of #6017.
-- **unrequested** — the routing test in
-  `worker/deno/tests/browser_security_6046_test.ts` — reviewer: unrequested —
-  reason: the reviewer judged it marginal. It is the only check that the
-  criterion 3 drafts route to their owners and keep the fix-ancestry refusal.
 
 ## Standards Review
 
 <!-- vibe-standards-review inputs="diff+CODING-STANDARDS.md" -->
 
-- **violation** — Quality Gates: a gate that ran and failed was recorded under
-  the budget-skip note, and skipped stages were called passed — evidence:
-  `docs/archive/pr-summaries/pr-summary-6046.md:181` — reason: fixed in this
-  diff (the Test Plan now records the real gate run on the merged head: one
-  environment-only live test failed, tracked in open #6082, and the serial pass
-  was run separately and passed; the skip note is removed)
-- **violation** — Documentation-drift tests, condition 1: the new test built its
-  own file URL instead of calling `readRepoDoc` — evidence:
-  `worker/deno/tests/browser_security_6046_test.ts:245` — reason: fixed in this
-  diff (the test now reads each draft with `readRepoDoc`)
-- **clean** — named tests exist; no stubs for other repositories' binaries; no
-  workflow changes; no host state, temp-directory, network or shallow-history
-  assumptions; no test-only production members; `route-issue` and
-  `release-tag.yml` claims checked against head code; closure wording;
-  Australian English; commit safety. Review-enforced rules checked:
-  section-scoped drift pins, drift condition 2 (the advisory floor appears in no
-  module), live values imported (condition 3), pinned-phrase specificity
-  (condition 4), dummy and "how" tests, over-engineering, insertion point.
+- **violation** — Prose about the PR's own change: the summary said this
+  increment closed a gap where drafts accepted any newer build, but no drafts
+  existed on base and the base targets already required fix ancestry — evidence:
+  `docs/archive/pr-summaries/pr-summary-6046.md` — reason: fixed in this diff
+  (the Evidence now says the new drafts keep the existing fix-ancestry
+  requirement)
+- **violation** — PR summary matches the head: the gate result was dated before
+  only "the one-line `readRepoDoc` change", omitting the later test change and
+  main merge — evidence: `docs/archive/pr-summaries/pr-summary-6046.md` —
+  reason: fixed in this diff (the gate was re-run on the final head and the Test
+  Plan records that run)
+- **violation** — PR summary matches the head: wrong count of imported names,
+  and the coverage list omitted the provenance-link and layout assertions —
+  evidence: `docs/archive/pr-summaries/pr-summary-6046.md` — reason: fixed in
+  this diff (the Test Plan and Evidence now list all seven names and every
+  assertion)
+- **clean** — no existing test expectation changed; named tests exist; no stubs
+  for other repositories' binaries; no workflow changes; no host state,
+  temp-directory, network or shallow-history assumptions; no test-only
+  production members; `route-issue` and `release-tag.yml` claims checked against
+  head code; closure wording; Australian English; commit safety. Review-enforced
+  rules checked:
+  - documentation-drift conditions 1–4: section scope, a rule held in no module,
+    live values imported, specific pins
+  - dummy and "how" tests
+  - over-engineering and DRY
+  - insertion point
 
 ## Test Plan
 
 - Added
   `worker/deno/tests/browser_security_6046_test.ts::"fleet browser remediation drafts route to their owning repositories"`.
-  No existing test expectation changed; the diff adds four imported names
-  (`classifyIssueRouting`, the browser version and revision constants,
-  `ROUTE_ISSUE_VIBECODER_REPO`, and `flat`/`readRepoDoc`/`section`) and widens
-  the `@std/assert` import.
+  - No existing test expectation changed.
+  - The diff adds seven imported names in four statements:
+    `classifyIssueRouting`, `PLAYWRIGHT_BROWSER_REVISION`,
+    `PLAYWRIGHT_BROWSER_VERSION`, `ROUTE_ISSUE_VIBECODER_REPO`, `flat`,
+    `readRepoDoc` and `section`.
+  - It also widens the `@std/assert` import with `assertStringIncludes`.
 - On the final head,
   `deno task test:unit tests/browser_security_6046_test.ts
   < /dev/null` (from
-  `worker/deno`): 9 passed, 0 failed. With `docs/security/routing-6046` moved
-  away, the new test failed with `NotFound … routing-6046/GRQ-validation.md` (8
-  passed, 1 failed).
+  `worker/deno`) gave 9 passed, 0 failed.
+- With only `docs/security/chromium-6046-provenance.md` restored to its
+  `origin/main` version, the new test failed with
+  `no heading containing
+  "Routing the remediations"` (8 passed, 1 failed). The
+  file was then restored to its head version.
 - `deno fmt`, `deno lint` and `deno check` on the test file passed.
-- `./quality.sh < /dev/null` on the head merged with `main@a186a00b7abf` (before
-  the one-line `readRepoDoc` test change) reported `Result: FAILED` on the deno
-  tests stage only. The parallel pass ran 40,204 tests and failed one:
-  `credential_isolation_5849_test.ts` "Issue #5849 (live, optional): the
-  credential files mounted in the running container belong to the coding agent's
-  account", with
-  `PermissionDenied … lstat
-  '/home/vibe/.vibe-coder/credentials/gh'`. That
-  live probe runs only inside an agent container whose credential paths are
-  masked; this diff does not touch it, and it is tracked in open #6082. The gate
-  then skipped its serial pass, so the 47 serial files were run directly with
-  `deno task test:unit`: 1,020 passed, 0 failed, 2 ignored. Config integration
-  and Checkov were skipped (their prerequisites are absent on this host). Every
-  other stage passed: the chokepoint scans, workflow hygiene, completeness,
-  source targets, Mermaid, markdownlint, Semgrep, Gitleaks, the release-tag
-  ruleset, deno lint, deno type check and deno fmt. Required CI runs the full
-  suite on the PR.
+- `./quality.sh < /dev/null` on the final head (`5a4f8fd9d2`, merged with
+  `main@1c47f05773ad`) reported `Result: FAILED`, on the deno tests stage only:
+  - The parallel pass ran 40,252 tests and failed one:
+    `worker/deno/tests/credential_isolation_5849_test.ts` "Issue #5849 (live,
+    optional): the credential files mounted in the running container belong to
+    the coding agent's account", with
+    `PermissionDenied … lstat
+    '/home/vibe/.vibe-coder/credentials/gh'`.
+  - That live probe runs only inside an agent container whose credential paths
+    are masked. This diff does not touch it, and open #6082 tracks it.
+  - The gate then skipped its serial pass, so I ran it directly with
+    `deno task test:unit --serial-only`: 1,020 passed, 0 failed, 2 ignored.
+  - Config integration and Checkov were skipped because their prerequisites are
+    absent on this host.
+  - Every other stage passed: the chokepoint scans, workflow hygiene,
+    completeness, source targets, Mermaid, markdownlint, Semgrep, Gitleaks, the
+    release-tag ruleset, deno lint, deno type check and deno fmt.
+  - Required CI runs the full suite on the PR.
 
 ## Deno regression avoided
 
-None needed: the change adds Markdown drafts and one Deno test; no Node tooling
-was considered.
+None needed: the change adds Markdown drafts and one Deno test, so no Node
+tooling was considered.
 
 ## Merge verification
 
-Required CI on this branch has not run yet (CI not yet verified). Not performed:
-registry image publication, operational fleet rollout verification, and filing
-the three owning-repository remediations (both are external steps recorded
-above).
+Required CI on this branch has not run yet (CI not yet verified). Not performed,
+and recorded above as external steps: registry image publication, operational
+fleet rollout verification, and filing the three remediations in their owning
+repositories.
