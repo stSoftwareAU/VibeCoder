@@ -14,6 +14,7 @@
 
 import { assert, assertEquals } from "@std/assert";
 import { runClaudeWithRetry } from "../lib/claude_runner.ts";
+import { DEFAULT_CLAUDE_REVIEW_MODEL } from "../lib/config_defaults.ts";
 import type {
   ClaudeRunResult,
   RunClaudeOptions,
@@ -214,8 +215,8 @@ Deno.test({
   permissions: PERMS,
   ignore: Deno.build.os === "windows",
   async fn() {
-    const r = await runRole("fable");
-    assertPinned(r, "fable");
+    const r = await runRole(DEFAULT_CLAUDE_REVIEW_MODEL);
+    assertPinned(r, DEFAULT_CLAUDE_REVIEW_MODEL);
     assert(
       r.calls.some((c) => c.includes("sonnet")),
       `the executor ran first: ${r.calls.join(" | ")}`,

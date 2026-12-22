@@ -100,8 +100,8 @@ Deno.test("#3641 contract — haiku-tier payload pins the agent names, models an
       ) => [name, { model: def.model, effort: def.effort }]),
     ),
     {
-      "spec-reviewer": { model: "fable", effort: "medium" },
-      "standards-reviewer": { model: "fable", effort: "medium" },
+      "spec-reviewer": { model: "claude-opus-5-6", effort: "medium" },
+      "standards-reviewer": { model: "claude-opus-5-6", effort: "medium" },
       executor: { model: "haiku", effort: "high" },
       explorer: { model: "haiku", effort: "medium" },
     },
