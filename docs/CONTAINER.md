@@ -236,9 +236,13 @@ Ten consequences worth knowing:
 - **Floci is retired (Issue #6067).** Floci 2.3.0 was removed from the image
   because it sits inside the vulnerable range of two critical advisories
   (CVE-2026-156316 and CVE-2026-156317, fixed in 2.7.0). The retired-tool list
-  in `worker/deno/lib/container_manifest.ts` makes the manifest parser and the
-  Containerfile check refuse any Floci pin, so a rebuild cannot reinstate it.
-  The AWS Emulator, run through `aws-emulator-run`, is the local AWS endpoint.
+  in `worker/deno/lib/container_manifest.ts` makes the manifest refuse a Floci
+  image, tool, toolchain id or command, and the Containerfile check refuse a
+  `FROM`, `COPY --from` or `--mount from=` naming a Floci image. Both CI image
+  builds (amd64 and arm64) run `.github/scripts/retired-tools-absent.sh`, which
+  fails when any file or directory named `floci` or `floci-*` is in the built
+  image. The AWS Emulator, run through `aws-emulator-run`, is the local AWS
+  endpoint.
 - **`aws-cli` and `aws-emulator` are the Issue #5109 pair.** `aws-emulator` is
   the official prebuilt Debian package, extracted to `/opt/aws-emulator` with
   `/usr/local/bin/aws-emulator`; `aws-cli` is the pinned AWS CLI v2. Both pins

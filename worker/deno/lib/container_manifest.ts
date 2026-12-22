@@ -319,11 +319,14 @@ export interface RetiredContainerTool {
 /**
  * Tools removed from the image that no pin may reintroduce (Issue #6067).
  *
- * The one owner of this list: parseImage, parseTool, parseToolchain and
- * findContainerfileViolations all refuse a name held here, so a rebuild cannot
- * bring one back without a deliberate edit to this constant. The workflow
- * probe `.github/scripts/retired-tools-absent.sh` (Issue #6067) reads it
- * through checkRetiredToolsWorkflow, which requires every entry to be named.
+ * The one owner of this list. parseImage, parseTool and parseToolchain refuse
+ * a Floci image, tool, toolchain id or command named here, and
+ * findContainerfileViolations refuses a `FROM`, `COPY --from` or `--mount
+ * from=` naming a retired image, so a pin naming one fails the manifest check
+ * until this constant is edited deliberately. The absence probe
+ * `.github/scripts/retired-tools-absent.sh` (Issue #6067) takes these names as
+ * arguments; checkRetiredToolsWorkflow ties the workflow's arguments to this
+ * list and requires every entry to be named.
  */
 export const RETIRED_CONTAINER_TOOLS: readonly RetiredContainerTool[] = [
   {
@@ -1937,13 +1940,13 @@ const PIPE_TO_SHELL_RE = /\b(?:curl|wget)\b[^|]*\|\s*(?:ba)?sh\b/;
 const TOOLS_ARG_RE = new RegExp(`^ARG\\s+${CONTAINER_TOOLS_ARG}(?:=|$)`);
 
 /**
- * `RUN` bodies with `\` continuations joined and comment lines dropped.
+ * Every instruction with `\` continuations joined and comment lines dropped.
  *
  * @param containerfile - Raw Containerfile text.
- * @returns One string per `RUN` instruction, continuations joined by a space.
+ * @returns One string per instruction, continuations joined by a space.
  */
-function runInstructions(containerfile: string): string[] {
-  const runs: string[] = [];
+function logicalInstructions(containerfile: string): string[] {
+  const instructions: string[] = [];
   let current: string | undefined;
 
   for (const rawLine of containerfile.split("\n")) {
@@ -1953,23 +1956,30 @@ function runInstructions(containerfile: string): string[] {
     const continues = line.endsWith("\\");
     const body = continues ? line.slice(0, -1).trim() : line;
 
-    if (current !== undefined) {
-      current = `${current} ${body}`;
-      if (!continues) {
-        runs.push(current);
-        current = undefined;
-      }
-      continue;
+    current = current === undefined ? body : `${current} ${body}`;
+    if (!continues) {
+      instructions.push(current);
+      current = undefined;
     }
-
-    const run = /^RUN\s+(.*)$/i.exec(body);
-    if (!run) continue;
-    if (continues) current = run[1]!;
-    else runs.push(run[1]!);
   }
 
-  // An unterminated continuation is still a step; report on what it does.
-  if (current !== undefined) runs.push(current);
+  // An unterminated continuation is still an instruction; report on what it does.
+  if (current !== undefined) instructions.push(current);
+  return instructions;
+}
+
+/**
+ * `RUN` bodies with `\` continuations joined and comment lines dropped.
+ *
+ * @param containerfile - Raw Containerfile text.
+ * @returns One string per `RUN` instruction, continuations joined by a space.
+ */
+function runInstructions(containerfile: string): string[] {
+  const runs: string[] = [];
+  for (const instruction of logicalInstructions(containerfile)) {
+    const run = /^RUN\s+(.*)$/i.exec(instruction);
+    if (run) runs.push(run[1]!);
+  }
   return runs;
 }
 
@@ -2310,27 +2320,28 @@ export function findContainerfileViolations(
       continue;
     }
 
-    // COPY --from names a build stage or, when it carries a repository, an
-    // image BuildKit pulls directly: only the latter can be a retired image.
-    if (/^COPY\s/i.test(line)) {
-      const fromFlag = line.split(/\s+/).find((token) =>
-        token.toLowerCase().startsWith("--from=")
-      );
-      const copySource = fromFlag?.slice("--from=".length) ?? "";
-      const copyVar = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(copySource);
-      const source = copyVar ? args.get(copyVar[1]!) ?? "" : copySource;
-      if (source.includes("/") || source.includes(":")) {
-        const retiredCopy = retiredImageIn(source);
-        if (retiredCopy !== undefined) {
-          violations.push(
-            `COPY --from=${copySource}: ${retiredDetail(retiredCopy)}`,
-          );
-        }
-      }
-    }
-
     for (const pkg of unpinnedPackages(line)) {
       violations.push(`unpinned package install: "${pkg}" in: ${line}`);
+    }
+  }
+
+  // A `from=` token (COPY --from, RUN --mount=...from=) can name an image that
+  // BuildKit pulls directly. Read over joined instructions, so a token on a
+  // continuation line counts (Issue #6067). Without a `/` or `:` it is only a
+  // build stage, and is not an image reference.
+  for (const instruction of logicalInstructions(containerfile)) {
+    const keyword = instruction.split(/\s+/)[0]!;
+    for (const token of instruction.split(/[\s,]+/)) {
+      const flag = /^(?:--)?from=(.*)$/i.exec(token);
+      if (!flag) continue;
+      const source = flag[1]!;
+      const sourceVar = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(source);
+      const value = sourceVar ? args.get(sourceVar[1]!) ?? "" : source;
+      if (!value.includes("/") && !value.includes(":")) continue;
+      const retired = retiredImageIn(value);
+      if (retired !== undefined) {
+        violations.push(`${keyword} ${token}: ${retiredDetail(retired)}`);
+      }
     }
   }
 

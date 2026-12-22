@@ -96,9 +96,22 @@ Deno.test("retired-tools-absent - an invalid name is refused before any search (
     for (const name of ["../x", "*"]) {
       const refused = await runScript(["--in-image", name], root);
       assertEquals(refused.code, 2, `${name}: ${refused.stderr}`);
+      assertStringIncludes(
+        refused.stderr,
+        `refused: retired tool name '${name}' must match`,
+      );
     }
     const control = await runScript(["--in-image", "floci"], root);
     assertEquals(control.code, 0, control.stdout + control.stderr);
+  });
+});
+
+Deno.test("retired-tools-absent - a search root that does not exist is never reported absent (Issue #6067)", async () => {
+  await withRoot([], async (root) => {
+    const run = await runScript(["--in-image", "floci"], `${root}/not-there`);
+    assertEquals(run.code, 1, run.stdout + run.stderr);
+    assertStringIncludes(run.stderr, "did not complete");
+    assertEquals(run.stdout.includes("is absent"), false, run.stdout);
   });
 });
 

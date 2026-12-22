@@ -71,8 +71,12 @@ it. Setting both before the install keeps the fragment's own
 
 `floci` was removed from the image in Issue #6067 because Floci 2.3.0 sits
 inside the vulnerable range of two critical advisories (CVE-2026-156316 and
-CVE-2026-156317, fixed in 2.7.0). `container_manifest.ts` refuses a Floci pin,
-so a rebuild cannot reinstate it.
+CVE-2026-156317, fixed in 2.7.0). `container_manifest.ts` refuses a Floci
+image, tool, toolchain id or command, and its Containerfile check refuses a
+`FROM`, `COPY --from` or `--mount from=` naming a Floci image. Both CI image
+builds (amd64 and arm64) run `.github/scripts/retired-tools-absent.sh`, which
+fails when any file or directory named `floci` or `floci-*` is in the built
+image.
 
 `tokeneconomizer` is the Microsoft TokenEconomizer plugin the worker's own
 trial drives (Issue #4955, parent #4953; the protocol is in
@@ -642,7 +646,9 @@ entrypoint seeding, launches the generated MCP command offline, and confirms
 that a genuinely missing dependency is refused. `checkBrowserSecurityWorkflow`
 requires this probe in both image jobs. Changes to the launcher, bundle,
 compatibility/preload modules or either smoke script trigger the image build
-and native probes through `detect-image-changes.sh`.
+and native probes through `detect-image-changes.sh`. `checkRetiredToolsWorkflow`
+likewise requires the retired-tools absence probe, `.github/scripts/retired-tools-absent.sh`,
+in both image jobs, with every entry of `RETIRED_CONTAINER_TOOLS` named as an argument.
 
 ## Deployer-supplied build-time tools
 

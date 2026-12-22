@@ -3021,7 +3021,17 @@ Deno.test("container-build workflow runs the retired-tools absence probe on both
   };
   assertEquals(checkRetiredToolsWorkflow(workflow), []);
   for (const jobId of ["container", "container-arm64"]) {
-    for (const change of ["delete", "comment", "drop", "extra"]) {
+    for (
+      const change of [
+        "delete",
+        "comment",
+        "drop",
+        "extra",
+        "skip",
+        "soft",
+        "masked",
+      ]
+    ) {
       const changed = structuredClone(workflow);
       const job = changed.jobs[jobId]!;
       const index = job.steps.findIndex((step) =>
@@ -3039,6 +3049,9 @@ Deno.test("container-build workflow runs the retired-tools absence probe on both
       if (change === "extra") {
         step.run = (step.run as string).replace(" floci", " floci flocinator");
       }
+      if (change === "masked") step.run = `${step.run as string} || true`;
+      if (change === "skip") step.if = "false";
+      if (change === "soft") step["continue-on-error"] = true;
       assert(
         checkRetiredToolsWorkflow(changed).some((problem) =>
           problem.includes(jobId)
@@ -3317,4 +3330,34 @@ Deno.test("findContainerfileViolations flags a Floci build stage or COPY --from 
     manifest,
   );
   assertEquals(stageAlias.filter((v) => v.includes("retired")), []);
+
+  // COPY whose --from= sits on a continuation line: the joined instruction
+  // still names the retired image.
+  const copyRewrapped = findContainerfileViolations(
+    `${containerfile}\nCOPY \\\n  --from=docker.io/floci/floci:2.7.0@${FLOCI_DIGEST} \\\n  /app/application /tmp/x\n`,
+    manifest,
+  ).filter((v) => v.includes("floci is retired"));
+  assertEquals(copyRewrapped.length, 1);
+  assertStringIncludes(
+    copyRewrapped[0]!,
+    "COPY --from=docker.io/floci/floci:2.7.0",
+  );
+
+  // RUN --mount whose from= names the retired image.
+  const mountDirect = findContainerfileViolations(
+    `${containerfile}\nRUN --mount=type=bind,from=docker.io/floci/floci:2.7.0@${FLOCI_DIGEST},source=/app,target=/x true\n`,
+    manifest,
+  ).filter((v) => v.includes("floci is retired"));
+  assertEquals(mountDirect.length, 1);
+  assertStringIncludes(
+    mountDirect[0]!,
+    "from=docker.io/floci/floci:2.7.0",
+  );
+
+  // Control: a RUN --mount whose from= names a build stage is not an image.
+  const mountStage = findContainerfileViolations(
+    `${containerfile}\nRUN --mount=type=bind,from=deno,source=/deno,target=/x true\n`,
+    manifest,
+  );
+  assertEquals(mountStage.filter((v) => v.includes("retired")), []);
 });

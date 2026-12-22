@@ -70,6 +70,9 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
   // against throwaway git repositories, the same shape as
   // next_release_tag_test.ts below.
   "tests/empty_array_expansion_check_test.ts",
+  // Issue #6067: runs .github/scripts/retired-tools-absent.sh in its in-image
+  // mode against a temporary root, the same shape as the entry above.
+  "tests/retired_tools_absent_script_test.ts",
   "tests/first_run_script_test.ts",
   // Issue #5110: runs infra/cloudformation/test-aws-emulator.sh under fake
   // aws-emulator-run and aws binaries on a minimal PATH, asserting its refusals,

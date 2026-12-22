@@ -29,14 +29,23 @@ in_image() {
 
   local root="${RETIRED_TOOLS_ROOT:-/}"
   local prefix="${root%/}"
-  local hit found=0
+  local hit listing status found=0
   for name in "$@"; do
-    while IFS= read -r hit; do
-      printf 'FAILED: retired tool %s is present: %s\n' "${name}" "${hit}" >&2
-      found=1
-    done < <(find "${root}" \
+    status=0
+    listing=$(find "${root}" \
       \( -path "${prefix}/proc" -o -path "${prefix}/sys" -o -path "${prefix}/dev" -o -path "${prefix}/checks" \) -prune \
-      -o \( -iname "${name}" -o -iname "${name}-*" \) -print)
+      -o \( -iname "${name}" -o -iname "${name}-*" \) -print) || status=$?
+    # A search that did not finish proves nothing, so never report it absent.
+    if (( status != 0 )); then
+      printf 'FAILED: retired-tools search of %s did not complete (find exit %d)\n' "${root}" "${status}" >&2
+      exit 1
+    fi
+    if [[ -n "${listing}" ]]; then
+      while IFS= read -r hit; do
+        printf 'FAILED: retired tool %s is present: %s\n' "${name}" "${hit}" >&2
+        found=1
+      done <<< "${listing}"
+    fi
   done
   if (( found )); then
     exit 1
@@ -61,6 +70,7 @@ image="$1"
 shift
 script_dir=$(cd "$(dirname "$0")" && pwd)
 docker image inspect --format 'Retired-tools candidate: {{.Id}} ({{.Os}}/{{.Architecture}})' "${image}"
-docker run --rm --network none \
+# --user root: the image's default user, vibe, cannot read every directory searched; the mount is read-only and there is no network.
+docker run --rm --network none --user root \
   --volume "${script_dir}:/checks:ro" \
   --entrypoint bash "${image}" /checks/retired-tools-absent.sh --in-image "$@" < /dev/null
