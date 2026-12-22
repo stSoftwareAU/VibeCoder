@@ -2,8 +2,9 @@
 
 Recorded a third explicit, bounded attempt at the opt-in retired-path live
 comparison in `evals/retired_paths/README.md`. On host `vibe-coder-21465` the
-comparison exited 2 at containment preflight, and this agent run had no Claude
-subscription login, the same as on `vibe-coder-81635` and `vibe-coder-45830`.
+comparison exited 2 at containment preflight, the same as on `vibe-coder-81635`
+and `vibe-coder-45830`. This agent run also had no Claude subscription login,
+the same as on `vibe-coder-45830`; login was not checked on `vibe-coder-81635`.
 The README now counts every 22 December invocation: a run and a retry on
 `vibe-coder-45830`, and one run on `vibe-coder-21465`. Everything else the issue
 asks for was delivered on `main` by #6050, #6059 and #6078. The live comparison
@@ -107,7 +108,9 @@ Documentation-only change; no UI files changed.
   runner exists. It is recorded as `missing` because the criterion is the run
   itself, and no cell has been measured. Agent runs on `vibe-coder-81635`,
   `vibe-coder-45830` and `vibe-coder-21465` had no container runtime, and the
-  last two also had no subscription login.
+  last two also had no subscription login. A recheck on `vibe-coder-21465` in
+  the completion pass found the same: no `docker` or `podman` on PATH, no
+  `/var/run/docker.sock`, and `loggedIn: false`.
 - **met** — Keep actual delivery tests focused on the changed rule and affected
   paths; no recurring deletion/mutation scan, coverage quota, mandatory proof
   artefact, deployment gate or weakening of #5692's meaningful test protection.
