@@ -10,8 +10,7 @@
  * executors pinned to the run's sub-agent tier (Sonnet or Haiku).
  *
  * A run whose `issue_reviewer_agents` key is on also carries the two
- * independent reviewers (Issue #2575), pinned to Opus at every tier (owner
- * decision 2026-10-22: Opus does the code reviews), read-only, and unable to
+ * independent reviewers (Issue #2575), pinned to Opus 5.6 at every tier, read-only, and unable to
  * spawn further sub-agents — see
  * {@link buildIssueRunAgents}. The executor is only on a run whose split key
  * resolved on. A Haiku-tier run additionally carries a read-only explorer
@@ -21,6 +20,7 @@
  */
 
 import type { AgentDefinition } from "./agent_provider.ts";
+import { DEFAULT_CLAUDE_REVIEW_MODEL } from "./config_defaults.ts";
 import type { IssueSubAgentTier } from "../types.ts";
 
 /** The sub-agent name the CLI routes executor work to. */
@@ -29,7 +29,7 @@ export const ISSUE_EXECUTOR_AGENT_NAME = "executor";
 /**
  * The tier the executors run on.
  *
- * The **alias**, not a pinned id: every Claude default in this worker is a
+ * The **alias**, not a pinned id: the executor default is a
  * tier alias (see `docs/MODEL-AND-CACHING.md`), so the CLI resolves it from
  * its own bundled table and a new Sonnet release needs no change here. Sonnet
  * is the tier priced at $2/$10 per MTok in that document — cheaper than the
@@ -163,29 +163,10 @@ export const SPEC_REVIEWER_AGENT_NAME = "spec-reviewer";
 /** The sub-agent name the issue prompt dispatches the Standards reviewer as. */
 export const STANDARDS_REVIEWER_AGENT_NAME = "standards-reviewer";
 
-/**
- * The Spec reviewer's tier and effort.
- *
- * Fable at `medium`, at every executor tier: the owner's policy of
- * 2026-11-12 (Issue #5081) is that code review takes the best model the
- * subscriptions can afford (Fable 5.2), Opus manages and Sonnet executes. It
- * was Opus from 2026-10-22 (#4142). The review is what keeps merged quality high, and a send-back
- * round costs more than the review. The reviewer's independence still comes
- * from its fresh context; `medium` rather than the advisor's `high` because
- * it judges a finished diff rather than planning one.
- */
-export const SPEC_REVIEWER_MODEL = "fable";
+/** Independent, read-only reviews use the same pin at every executor tier. */
+export const SPEC_REVIEWER_MODEL = DEFAULT_CLAUDE_REVIEW_MODEL;
 export const SPEC_REVIEWER_EFFORT = "medium";
-
-/**
- * The Standards reviewer's tier and effort.
- *
- * Fable at `medium`, at every executor tier, for the same owner policy as
- * {@link SPEC_REVIEWER_MODEL}. It used to follow the run's sub-agent tier
- * down to Haiku (Issue #3402); a review is no longer the place the tier
- * saves money.
- */
-export const STANDARDS_REVIEWER_MODEL = "fable";
+export const STANDARDS_REVIEWER_MODEL = DEFAULT_CLAUDE_REVIEW_MODEL;
 export const STANDARDS_REVIEWER_EFFORT = "medium";
 
 /**
@@ -266,7 +247,7 @@ const STANDARDS_REVIEWER_PROMPT = [
 /**
  * Build the two reviewer definitions (Issue #2575).
  *
- * Both reviewers run on Fable whatever the run's sub-agent tier resolved to
+ * Both reviewers run on Opus 5.6 whatever the run's sub-agent tier resolved to
  * (owner policy 2026-11-12, Issue #5081): the tier picks the executor's model,
  * never the reviewers'.
  *

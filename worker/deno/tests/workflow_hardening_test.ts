@@ -135,11 +135,14 @@ Deno.test("workflows - container images carry a tag beside the digest, artefacts
 Deno.test("workflows - every setup-deno step is followed by the exact-key Deno module cache (Issue #2619)", async () => {
   // SIMPLE-ON-PURPOSE: container-build.yml is outside #2619's audited job list — upgrade when an audit names it.
   const exempt = new Set(["container-build.yml"]);
-  const key =
+  const workerKey =
     "key: deno-${{ runner.os }}-${{ hashFiles('worker/deno/deno.lock') }}";
   let guarded = 0;
   for (const { name, text } of await workflowFiles()) {
     if (exempt.has(name)) continue;
+    const key = name === "dependency-audit.yml"
+      ? "key: deno-browser-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/deno/deno.lock', 'container/deno-seed/deno.lock') }}"
+      : workerKey;
     const lines = text.split("\n");
     lines.forEach((line, i) => {
       if (!/^\s*uses: denoland\/setup-deno@/.test(line)) return;

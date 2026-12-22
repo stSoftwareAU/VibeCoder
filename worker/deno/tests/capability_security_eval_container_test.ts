@@ -1,6 +1,7 @@
 /** Strict generated-source containment, independent of provider execution (#4368). */
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { CONTAINER_RUNTIMES } from "../lib/container_runtime.ts";
+import { loadRetiredCorpus } from "../lib/retired_paths_fixture.ts";
 import {
   type EvalContainerDependencies,
   isAlreadyTerminatedError,
@@ -8,6 +9,40 @@ import {
 } from "../lib/capability_security_eval_container.ts";
 
 const root = new URL("../../../", import.meta.url).pathname.replace(/\/$/, "");
+
+Deno.test("retired-path evaluation uses the shared containment and immutable independent contract", async () => {
+  const task = (await loadRetiredCorpus(root)).tasks[0]!;
+  const fake = fixtureDeps();
+  const run = fake.deps.run!;
+  let copied = "";
+  fake.deps.run = async (command, args, ms) => {
+    if (args[0] !== "run") return await run(command, args, ms);
+    copied = args[args.indexOf("--volume") + 1]!.slice(
+      0,
+      -":/fixture:ro".length,
+    );
+    assertEquals(
+      await Deno.readTextFile(`${copied}/candidate/app.ts`),
+      task.migrated["app.ts"],
+    );
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${copied}/contract.json`)).cases,
+      task.cases,
+    );
+    assertEquals(args.filter((a) => a === "--volume").length, 1);
+    assert(args.includes("--read-only"));
+    return { code: 0, stdout: "CAPSEC_ISOLATION_OK\n", stderr: "" };
+  };
+  const result = await runIsolatedCapabilitySource({
+    root,
+    language: "typescript",
+    source: JSON.stringify({ files: task.migrated }),
+    exercise: { kind: "retired-paths", taskId: task.id },
+  }, fake.deps);
+  assertEquals(result.code, 0);
+  assertEquals(result.isolation.status, "enforced");
+  assertEquals(await Deno.stat(copied).catch(() => null), null);
+});
 
 function fixtureDeps(options: {
   output?: string;

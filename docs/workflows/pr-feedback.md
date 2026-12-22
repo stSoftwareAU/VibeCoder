@@ -205,7 +205,8 @@ merge until they have a review approval and CI is green.
 
 The pr_feedback prompt closes every finding in a `CHANGES_REQUESTED` review one
 of three ways: **fixed** in a commit pushed to the PR branch, **rebutted** as a
-false positive with the reason recorded in `.pr_response_message`, or **split
+false positive with the reason recorded in `.pr_response_message` and independently
+checked against the finding, reviewed head, relevant base and current contract, or **split
 out**: the author files a new issue in the same repository (or finds an open
 one that already covers it, after searching), labelled `idle-task` through
 `gh issue create --label idle-task` and never `work-on` or any other reserved
@@ -213,8 +214,9 @@ label, and links it in `.pr_response_message`. The reviewer accepts that link as
 resolving the finding, unless the finding shows the diff itself is wrong,
 unsafe, untested or regresses behaviour, or fails a case an acceptance
 criterion explicitly names; then it must be fixed or rebutted. Split out is for
-discovered work: a new edge case, stricter semantics, hardening beyond the
-criterion's words, or a pre-existing defect. The author still files no issue
+actionable unrelated pre-existing work that the PR neither causes nor newly
+exposes/aggravates and its approved requirements do not cover. Insignificant
+preferences need neither changes nor tickets. The author still files no issue
 for the remainder of this issue's own criteria (that issue stays open,
 `Part of #N`; Issue #4304). Recording a finding in the PR summary as a "known
 limitation", "follow-up" or "open violation" is not a resolution — the next
@@ -380,7 +382,8 @@ they still get the eyes reaction at claim time and keep the 60-second claim
 rule.
 
 The review is dismissed only when the run **retires** it: a fix verified on
-the remote, the agent's rebuttal posted, the escape-hatch hand-off, or the
+the remote with a conclusive verifier verdict, an independently checked rebuttal
+posted, the verified escape-hatch hand-off, or the
 second failure below. Each of those first three outcomes also requires its
 own announcement to have actually reached the PR — the push-success reply,
 the rebuttal, or the escape-hatch reply. A `gh` call that fails to post that
@@ -403,7 +406,8 @@ failure — is charged as a failed attempt instead (Issue #4304):
 The dismissal message GitHub shows on the review states the outcome, so a
 dismissed review is never mislabelled as addressed (Issue #3409). Only a
 verified pushed fix says "Changes have been addressed by the automated
-worker."; a rebuttal says no code change was made, a hand-off says it was
+worker."; a rebuttal says rejected findings require no code change and points
+to the fixes and evidence in the thread, a hand-off says it was
 handed off to a follow-up issue, and the second failure says it was not
 addressed after two automated attempts.
 
@@ -449,7 +453,8 @@ Issue #3114 widened the rule from paths and copies to the whole defect
 class. A finding's locations are examples, not the list: before
 committing, the agent states the defect as a class — the false claim, the
 missing guard or rule, the uncovered order of a race, the stale clock —
-and finds every instance of it in the head. That covers every caller or
+and finds every instance in the head caused, newly exposed/aggravated by
+this PR, or covered by its approved requirements. That covers every caller or
 builder of the same shape, test names as well as code comments and docs,
 each order of the parties to a race and every window between their
 steps, and every later iteration of a loop that reads a time budget.
@@ -458,7 +463,9 @@ Each instance is fixed or rebutted with the reason, and
 were fixed. Re-reviews had kept raising findings as "only partly fixed"
 because the fix stopped at the named locations (VibeCoder#3066, #3068, #3065,
 GRQ-AutoTrader#2210, #2220); another instance of the class left in the
-head is now a blocking self-review finding.
+head is a blocking self-review finding when it meets that material scope test.
+Unrelated unchanged debt is deduplicated and linked separately; insignificant
+preferences need neither changes nor tickets.
 
 #### Verify the description that will be published (Issue #3982)
 
@@ -468,6 +475,19 @@ worker-marker and own-branch adoption checks, so a corrected summary can clear a
 stale-description finding before the live body is updated. Foreign bodies remain
 unchanged and the ineligible reason is logged. A build error holds the review.
 Candidate construction neither edits GitHub nor resolves evidence images.
+
+No-change rebuttals use the same verifier after ordinary finalisation, because
+there is no before-push callback when there is nothing to push. Mixed rounds
+require valid material findings fixed and false findings independently
+disproved individually. The `disproved` outcome carries the original finding,
+exact head/base SHAs, a verbatim base-tree contract citation and head-tree
+implementation/caller citations. The worker checks those citations against
+immutable objects and checks the live head/base before settlement. It posts the
+independent finding notes with the reply. Missing, malformed, duplicate,
+fabricated, empty, stale or inconclusive evidence stays unresolved. Verifier
+outages may still allow a fix push; they do not authorise retiring its review.
+Existing retry handling, independent fleet review, required checks and auto-merge
+arming remain in force; no extra verifier runs on unrelated lanes.
 
 When verification still blocks, a measured zero unpushed commits lets the worker
 refresh the already-pushed description before recording the hold. Unpushed or
@@ -719,9 +739,9 @@ Sometimes a review comment asks for something that looks too large for one run,
 or turns on a product choice. The pr_feedback prompt's **Decide, Never Hand
 Back** rule has the agent decide such a choice itself, stating the assumption in
 `.pr_response_message` so the reviewer can overturn it with one more comment,
-and rebut a request it judges wrong for this PR with the reasons. Work
-discovered on the way (a new edge case, stricter semantics, hardening beyond a
-criterion's words, or a pre-existing defect) may instead be **split out** to an
+and rebut a request it judges wrong for this PR with the reasons. Actionable unrelated pre-existing work that the PR neither causes nor newly
+exposes/aggravates and its approved requirements do not cover may be **split
+out** to an
 open `idle-task` issue, linked in `.pr_response_message` as "Split out to #N"
 (Issue #5896). It never asks for `needs-human`, never asks the reviewer to
 clarify, and never files a follow-up issue for the remainder of the issue's own

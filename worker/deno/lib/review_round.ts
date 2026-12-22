@@ -14,9 +14,9 @@
  * ({@link ClaudeCredentialPool.selectAvailable}), so one exhausted window
  * does not stop the fleet review while the pool holds another.
  *
- * Review preference: Fable across every available Claude subscription,
- * then Codex Astra, then Opus across the available Claude subscriptions,
- * then DeepSeek. Codex requires a credential reachable inside the round.
+ * Use the configured model (default Opus 5.6) across the Claude pool,
+ * then Codex Astra and DeepSeek. Only an explicit Fable selection adds an
+ * Opus step after Astra. Codex requires a credential reachable inside the round.
  *
  * Each link runs only once the one before it is spent. A usage limit is the
  * only thing that moves the round on: an attempt that fails for any other
@@ -56,7 +56,10 @@ import {
 } from "./review_round_guard.ts";
 import { buildCodexArgs, composeCodexPrompt } from "./codex_executor.ts";
 import { CODEX_OUTPUT_ADAPTER } from "./codex_output_adapter.ts";
-import { DEFAULT_CODEX_MODEL_TOP_TIER } from "./config_defaults.ts";
+import {
+  DEFAULT_CLAUDE_REVIEW_MODEL,
+  DEFAULT_CODEX_MODEL_TOP_TIER,
+} from "./config_defaults.ts";
 import { buildDeepSeekChildEnv } from "./deepseek_env.ts";
 import {
   REVIEW_RUN_FILE,
@@ -68,7 +71,7 @@ export { REVIEW_RUN_FILE, type ReviewRunAttempt, type ReviewRunRecord };
 
 /**
  * The fallback provider's model for a round (Issue #3632): DeepSeek's best.
- * The pinned `claude-opus-5-5` id would be silently remapped by the endpoint
+ * A Claude model id would be silently remapped by the endpoint
  * anyway — asking for the model the operator chose is the honest spelling.
  */
 export const REVIEW_FALLBACK_MODEL = "deepseek-v4-pro";
@@ -76,11 +79,10 @@ export const REVIEW_FALLBACK_MODEL = "deepseek-v4-pro";
 /**
  * Where a Fable round steps down to on the same subscription when it hits a
  * usage limit (Issue #5081). Fable can be capped at a share of the weekly
- * limit apart from the rest of the plan, so Opus 5.5 — the previous reviewer —
- * may still have budget; `xhigh` because Opus at `xhigh` is what reviewed
- * before Fable 5.2 at `high` replaced it.
+ * limit apart from the rest of the plan, so the default Opus reviewer
+ * may still have budget. Keep the configured Fable path's `xhigh` effort.
  */
-export const REVIEW_STEP_DOWN_MODEL = "claude-opus-5-5";
+export const REVIEW_STEP_DOWN_MODEL = DEFAULT_CLAUDE_REVIEW_MODEL;
 export const REVIEW_STEP_DOWN_EFFORT = "xhigh";
 
 /**

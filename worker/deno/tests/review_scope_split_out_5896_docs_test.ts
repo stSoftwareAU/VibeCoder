@@ -20,10 +20,22 @@ const BRIEF = section(
   await readRepoDoc("prompts/pr_review_brief/prompt.md"),
   "Review Mode",
 );
+const FEEDBACK_DOC = await readRepoDoc("prompts/pr_feedback/prompt.md");
 const FEEDBACK = section(
-  await readRepoDoc("prompts/pr_feedback/prompt.md"),
+  FEEDBACK_DOC,
   "Decide, Never Hand Back",
 );
+
+Deno.test("feedback conflict resolution preserves newer trusted owner contracts", () => {
+  const conflict = flat(section(FEEDBACK_DOC, "Conflict Resolution"));
+  for (
+    const phrase of [
+      "trusted current approved requirements",
+      "Revalidate an older issue against newer trusted owner intent and contracts",
+      "never authorises reverting a newer contract",
+    ]
+  ) assert(conflict.includes(phrase), phrase);
+});
 const GUIDELINES_DOC = await readRepoDoc("prompts/coding_guidelines/prompt.md");
 const SKILL = await readRepoDoc(".claude/skills/review-fleet-prs/SKILL.md");
 const SKILL_REVIEW = section(SKILL, "1. Review");

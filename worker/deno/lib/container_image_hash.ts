@@ -53,6 +53,10 @@ export const CONTAINER_IMAGE_INPUTS: readonly string[] = [
   // The volume init (Issue #229): fsck + chown before the worker starts.
   "container/volume-init.sh",
   "container/tools.json",
+  // The offline MCP graph is baked independently of the worker lock.
+  "container/deno-seed/deno.json",
+  "container/deno-seed/deno.lock",
+  "container/deno-seed/seed.ts",
   // The provider-set installer (Issue #4105): it decides which fragments run,
   // so a change to it changes what the image contains. The image's *default*
   // set is the Containerfile's AGENT_PROVIDERS default, already hashed above;

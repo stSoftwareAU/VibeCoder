@@ -59,7 +59,7 @@ them.
   `revision`, `question`, `clarification`, `quorum`, `quorum_judge`) default to
   the `fable` alias, Fable 5.2 on CLI 2.1.322 (`PHASE_MODEL_TIERS` in
   `worker/deno/lib/phase_routing.ts`), and the fleet PR reviewer
-  (`.claude/skills/review-fleet-prs/`) runs on Fable 5.2. Code Mode would exclude
+  (`.claude/skills/review-fleet-prs/`) ran on Fable 5.2 in this trial. Code Mode would exclude
   those review and planning runs. The fast-tier phases on `haiku` are excluded
   too.
 

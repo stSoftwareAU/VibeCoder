@@ -514,13 +514,13 @@ and the default is used. It is read by `run.sh` only, never by the worker.
 `review_model` and `review_effort` set the model and reasoning effort of the
 unattended `review-fleet-prs` review round (`scripts/run.sh`). Both are read by
 `run.sh` only, never by the worker, and no environment variable sets them. The
-defaults are `claude-fable-5-2` at `high`. The round's reviewer agents run on
+defaults are `claude-opus-5-6` at `high`. The round's reviewer agents run on
 the same model and effort, so they follow the configured values, including the
 step-down and fallbacks below.
 
 ```json
 {
-  "review_model": "claude-fable-5-2",
+  "review_model": "claude-opus-5-6",
   "review_effort": "high"
 }
 ```
@@ -531,7 +531,7 @@ or `max`. A value that fails its check is logged and the default is used.
 
 A round that hits a usage limit tries every available Claude subscription
 once on the configured model, then Codex `gpt-6-astra` at `high`, then (for
-a configured Fable round) `claude-opus-5-5` at `xhigh` across the available Claude
+a configured Fable round) `claude-opus-5-6` at `xhigh` across the available Claude
 subscriptions, then DeepSeek `deepseek-v4-pro`. Astra is skipped when no
 credential reaches the round or its executable is absent. A Fable-specific model cap triggers this chain
 without treating the entire Claude subscription as exhausted. Codex runs in a round when the round's own Codex home
@@ -541,7 +541,7 @@ login (Issue #5127), or with an API key in `codex/provider.env`, or a
 `CODEX_HOME` on the `vibe-agent-state` volume (the documented subscription
 setup) is still not mounted in the round, so the round logs
 `no Codex login at <home>/auth.json in the round ...; skipping the codex fallback`
-and goes on to Opus, then DeepSeek. The one-time login for the round's own home is in
+and continues to DeepSeek after any eligible Fable step-down. The one-time login for the round's own home is in
 [CODEX-SUBSCRIPTION-AUTH.md](CODEX-SUBSCRIPTION-AUTH.md#fleet-pr-review-rounds).
 A failure that is not a usage limit stops the chain.
 Each switch is logged once. The chain and its log lines are described in
@@ -655,7 +655,7 @@ explicitly overridden.
 | `gemini_phase_model_overrides` | `{}` | Per-phase **Gemini** model overrides, applied when `agent_provider` is `gemini`. Same shape as `phase_model_overrides`, with Gemini model ids. There is no Gemini effort key — the CLI has no reasoning-effort option, and an effort requested for a Gemini phase is warned about instead. See [Gemini per-phase routing](MODEL-AND-CACHING.md#-gemini-per-phase-routing). |
 | `deepseek_phase_model_overrides` | `{}` | Per-phase **DeepSeek** model overrides, applied when `agent_provider` is `deepseek`. Same shape as `phase_model_overrides`, with DeepSeek model ids (`deepseek-v4-pro` for the planning-shaped phases, `deepseek-flash` elsewhere). There is no DeepSeek effort key — DeepSeek's Anthropic-compatible endpoint has no effort control, and an effort requested for a DeepSeek phase is warned about instead. See [DeepSeek per-phase routing](MODEL-AND-CACHING.md#-deepseek-per-phase-routing). |
 | `issue_executor_split` | `true` | Whether `issue`-phase runs split work between an advisor and executor sub-agents (Issues #2341, #2342, #2343). On, the `issue` prompt carries an **Advisor and Executors** section (Issue #2343) — the advisor makes no edit itself, dispatches one executor per independent group of files, reviews each returned diff and re-tasks a mismatched executor at most twice, and runs the repository's full quality gate once at the end — and the phase hands the Claude CLI `--agents` definitions of an executor (`Read`, `Grep`, `Glob`, `Edit`, `Write`, `Bash`; no `Agent` tool, so an executor cannot spawn further sub-agents) — Haiku at `high` effort by default, or Sonnet at `medium` effort when `issue_sub_agent_tier` resolves `"sonnet"` (Issues #3402, #3473) — while the advisor — the main session — keeps the phase's own model and effort. Off, no executor definitions are built; `--agents` is still passed when `issue_reviewer_agents` is on or `issue_sub_agent_tier` resolves `"haiku"` (which adds the read-only explorer), and only with the split and the reviewers off and a tier other than `"haiku"` is no `--agents` argument passed and every sub-agent inherits the phase's model, exactly as before the key existed. It scopes to every `issue`-phase run on the host — `failed-once` retries and milestone child issues included — and never to another phase (`planning`, `pr_feedback`, `ci_fix`, …) whatever it is set to. Only the `claude` provider carries the flag; under `codex`, `gemini` or `deepseek` (which runs the same Claude binary against its own endpoint but strips `--agents`) an `issue` run that carries any `--agents` definition is rerouted to Claude when `claude` is enabled and the health gate has not moved the run to a fallback provider, and otherwise has its split, reviewers and sub-agent definitions dropped with a warning before the agent starts (Issue #4109). When the provider is a repository pin, the run is stripped and kept (Issue #4346); a run on a health-gate fallback provider (`agent_provider_fallback`) is dropped, never rerouted back to the exhausted Claude pool. The runner's refusal of such a run (Issue #4010) is a backstop: it still fires for a caller that bypasses the planner, and when the retry ladder switches to `agent_provider_fallback` and keeps the definitions (Issue #4034). On, the invocation also carries a `PreToolUse` hook (`--settings`) that **denies the advisor's own `Edit`/`Write` calls and allows an executor's** (Issue #2344) — the Claude CLI's hook payload carries `agent_id` only for a sub-agent call, which is what makes the caller-aware denial possible; a denied call is logged, naming the tool, and never fails the run. The advisor's own run-record files are the one exception: it may still write the PR summary `docs/archive/pr-summaries/pr-summary-<issue>.md` and the PR-feedback reply file `.pr_response_message`. The same run's stream is tallied into the run-stats comment's `- executors dispatched:`, `- re-tasks issued:` and `- advisor edit calls: N (M denied)` lines, under a `- split: on` line (Issue #2346), and every model the run served — the advisor's and each sub-agent's (executors and reviewers) — is costed from the CLI's per-model `modelUsage` breakdown at its own rate, one cost sub-bullet per model, in both the comment and the callback telemetry (Issue #3603); a run that served several models but recorded no readable breakdown says `sub-agents: not costed` instead of presenting the advisor-only figure as the run's cost. Off, no hook is configured and no tally is parsed, and the comment carries `- split: off` and nothing more. A `repo_config.<repo>.issue_executor_split` entry overrides it for that repository. Default `true` since Issue #2812; set it `false` for a single-session run. Whether the default stays is decided by the [before/after check](MODEL-AND-CACHING.md#default-on-decision-criteria) — the first 30 `issue` runs after the change against the last 30 before it, reverted if the success rate or first-attempt gate pass rate falls, or violations per PR or USD per run rise. |
-| `issue_sub_agent_tier` | `"sonnet"` | Model tier for the `issue`-phase executor sub-agent, and for whether the run carries the read-only explorer sub-agent (Issue #3402). It never moves the reviewers: both run on Fable at every tier (owner policy 2026-11-12, Issue #5081). `"sonnet"` is the default since Issue #5081, under an Opus `issue` manager (`"haiku"` was the default from Issue #3473 under a Sonnet manager). `"sonnet"` puts the executor on Sonnet at `medium` effort. `"haiku"` moves the executor (when `issue_executor_split` resolves on) to Haiku at `high` effort and adds a read-only `explorer` sub-agent (`Read`, `Grep`, `Glob` only, no `Agent` tool) to every run on the tier, whatever the split and reviewer switches resolved to. An invalid value (a non-string, or any other string, e.g. `"opus"`) never stops the run: it is logged as a warning naming the key and value, and the `"haiku"` default stands. A `repo_config.<repo>.issue_sub_agent_tier` entry overrides it for that repository. See [Haiku sub-agent tier](MODEL-AND-CACHING.md#haiku-sub-agent-tier-issue-phase). Under `codex`, `gemini` or `deepseek` the run's definitions are rerouted to Claude when `claude` is enabled and the health gate has not moved the run to a fallback provider, or dropped with a warning otherwise (Issue #4109; see `issue_executor_split`). When the provider is a repository pin, the run is stripped and kept (Issue #4346). The resolved tier is also counted in the fleet summary's per-tier `issue_tier_runs` / `issue_tier_usd` figures ([fleet telemetry](INTERNALS.md#-fleet-telemetry--idle-blocked-and-success-rate-issue-855)) and recorded on the PR an issue run opens as a hidden `<!-- vibe-sub-agent-tier tier="sonnet" -->` (or `haiku`) marker, which attributes that PR's outcomes — `pr_tier_rejections`, `ci_fix_tier_*`, `pr_feedback_tier_usd`, `merged_tier_prs` and `cost_per_merged_pr` (Issue #3404) — to the tier (Issue #3403). |
+| `issue_sub_agent_tier` | `"sonnet"` | Model tier for the `issue`-phase executor sub-agent, and for whether the run carries the read-only explorer sub-agent (Issue #3402). It never moves the reviewers: both use `claude-opus-5-6` at every tier. `"sonnet"` is the default since Issue #5081, under an Opus `issue` manager (`"haiku"` was the default from Issue #3473 under a Sonnet manager). `"sonnet"` puts the executor on Sonnet at `medium` effort. `"haiku"` moves the executor (when `issue_executor_split` resolves on) to Haiku at `high` effort and adds a read-only `explorer` sub-agent (`Read`, `Grep`, `Glob` only, no `Agent` tool) to every run on the tier, whatever the split and reviewer switches resolved to. An invalid value (a non-string, or any other string, e.g. `"opus"`) never stops the run: it is logged as a warning naming the key and value, and the `"haiku"` default stands. A `repo_config.<repo>.issue_sub_agent_tier` entry overrides it for that repository. See [Haiku sub-agent tier](MODEL-AND-CACHING.md#haiku-sub-agent-tier-issue-phase). Under `codex`, `gemini` or `deepseek` the run's definitions are rerouted to Claude when `claude` is enabled and the health gate has not moved the run to a fallback provider, or dropped with a warning otherwise (Issue #4109; see `issue_executor_split`). When the provider is a repository pin, the run is stripped and kept (Issue #4346). The resolved tier is also counted in the fleet summary's per-tier `issue_tier_runs` / `issue_tier_usd` figures ([fleet telemetry](INTERNALS.md#-fleet-telemetry--idle-blocked-and-success-rate-issue-855)) and recorded on the PR an issue run opens as a hidden `<!-- vibe-sub-agent-tier tier="sonnet" -->` (or `haiku`) marker, which attributes that PR's outcomes — `pr_tier_rejections`, `ci_fix_tier_*`, `pr_feedback_tier_usd`, `merged_tier_prs` and `cost_per_merged_pr` (Issue #3404) — to the tier (Issue #3403). |
 | `issue_reviewer_agents` | `true` | Whether `issue`-phase runs dispatch the independent Spec and Standards reviewers as defined `--agents` sub-agents (Issue #2575) instead of general-purpose sub-agents that inherit the advisor's model and effort (Sonnet at `high` since Issue #3473). On, the invocation carries a `spec-reviewer` and a `standards-reviewer`, both `opus` at `medium` effort at every `issue_sub_agent_tier` (owner decision 2026-10-22: Opus does the code reviews; they were Sonnet, and the Standards reviewer Haiku on the Haiku tier, under Issues #3402 and #3473), both read-only (`Read`, `Grep`, `Glob`) with the `Agent` tool denied, and the `issue` prompt dispatches them by name. Off, no reviewer definition is passed and the reviewers inherit the phase's model as before. Independent of `issue_executor_split`: either, both or neither may be on. Host-wide only — there is no per-repository override. Only the `claude` provider carries the flag; under `codex`, `gemini` or `deepseek` a run carrying the definitions is rerouted to Claude when `claude` is enabled and the health gate has not moved the run to a fallback provider, or has them dropped with a warning otherwise (Issue #4109) — see `issue_executor_split`. When the provider is a repository pin, the run is stripped and kept (Issue #4346). Default `true` since Issue #2812; set it `false` to revert to inheriting reviewers. See [reviewer sub-agents](MODEL-AND-CACHING.md#reviewer-sub-agents-issue-phase) and the [before/after check](MODEL-AND-CACHING.md#default-on-decision-criteria). |
 | `external_orchestration` | `false` | Opt into independent manager/executor/reviewer CLI calls for issue runs. A repository boolean overrides this host value; setting it to `false` restores native dispatch. See [Role configuration](ROLE-CONFIGURATION.md). |
 | `subscription_allocation` | absent | Optional dry-run-first allocation policy: explicit `auto_routing`, trial arms, fixed-subscription provider budgets, host capacities/weights, complete lifecycle ledger paths and measured capacity evidence. Applies to main-loop issue runs; no subscription changes or metered access. See [Subscription allocation](SUBSCRIPTION-ALLOCATION.md) for schema, defaults, sequential uncertainty, rollout and reset. |
@@ -5420,8 +5420,25 @@ commit-and-push (`commitAndPushPending`, when given a pre-flight spec) runs the
 changed-files check through `runPrePushGate` on the already-committed
 unpushed commits before pushing, and refuses the push on failure (Issue #3689).
 That check includes the CI cargo checks and the gitleaks range scan (Issue #5430),
-as does the agent's own hook, which receives the cargo scan precomputed in its
-spec (see the CI cargo bullet below).
+as does the agent's own hook, which receives the owning checkout's cargo scan
+precomputed in its spec (see the CI cargo bullet below).
+
+The generated `pre-push-spec.json` lasts for that agent run and binds the saved
+CI scan, pre-flight commands and comparison base to the checkout's canonical
+root. The hook resolves the push's Git root, so subdirectory and symlink paths
+to that checkout retain its saved checks. A push from another checkout uses
+`pre_push_target.ts` through the trusted worker import map: it identifies the
+target from its GitHub `origin`, reuses `authoriseCrossRepoTarget` against the
+claiming repository's default-branch manifests, supplies the target's own CI
+workflow scan for Rust-relevant changes and selects its pre-flight commands
+from the worker's command-only snapshot. An authorised target with no configured pre-flight has
+none; it still receives the changed-file and CI cargo checks. Its comparison
+base is its own `origin/HEAD`, not the claim's PR or milestone base. Missing
+identity, failed authorisation, an unknown dependency base or malformed spec
+blocks the push; the hook does not substitute the claim's inputs. The lookup
+uses the run's inherited credentials and gh shim, without loading the worker's
+secret-bearing config or granting additional repository access (Issue #5999).
+
 WIP-preservation pushes (no pre-flight spec) stay ungated so work is not lost.
 Step 1b runs only when a pre-flight spec exists, so callers passing no spec
 (such as WIP-preservation pushes) are not gated there. The CI-fix and
@@ -5443,7 +5460,7 @@ renames a file, directory-listing tests (the whole `test:unit` suite
 when a `prompts/` file or a root's `deno.json`, `deno.jsonc` or `deno.lock`
 changes), cargo fmt, markdownlint, cspell, ShellCheck and the Floci
 CloudFormation deploy test), the CI cargo clippy and test-target compile (which
-the agent's hook also runs from its precomputed spec), cargo deny and the
+the agent's hook also runs from its checkout-specific inputs), cargo deny and the
 gitleaks range scan still run and can fail the run. Unlike Step 1b, the completion gate checks every commit
 the branch has ahead of the PR base, not only commits on no remote-tracking ref;
 a merge commit contributes only the paths the merge itself changed (a conflict
@@ -5668,7 +5685,8 @@ gates do (see that bullet):
      known (`compareBaseBranch`, which places the comparison and merges
      nothing, else the `syncBaseBranch` it merges in before the push; a CI fix
      on a gated milestone fix branch passes the gated PR's base). The agent's
-     own `git push` compares at the merge-base with the PR base the worker wrote
+     own `git push` in the claiming checkout compares at the merge-base with
+     the PR base the worker wrote
      into the hook spec (`compareRef`, see the CI cargo checks below), and,
      for a run handed no base, with the checkout's default branch
      (`origin/HEAD`), which for a PR that targets another branch can be older
@@ -5709,10 +5727,11 @@ gates do (see that bullet):
      and `Cargo.lock` sit above its member crates (Issue #5169). These run in
      the worker's own gates (Step 1b, the completion gate and the repair
      processors' repair-with-CI-cargo spec) and in the agent's own pre-push hook: before
-     the agent runs, the worker scans the workflows and writes the derived
+     the agent runs, the worker scans the claiming checkout's workflows and
+     writes the derived
      checks (and any unverifiable reasons) into the hook's spec file, so the
-     hook runs them without importing the workflow scanner
-     (`ci_cargo_checks.ts` and its bare `@std/yaml/parse` specifier). If
+     hook reuses them for that checkout. An authorised dependency checkout
+     instead scans its own workflows through the trusted worker import map. If
      that scan cannot be produced (the tracked-file list is unreadable, or the
      scanner fails to load or throws), the worker logs a warning and writes a
      scan with no checks and one unverifiable reason, so a Rust-relevant push
@@ -5778,7 +5797,8 @@ gates do (see that bullet):
      exists. Pinned commit refs are used directly. When every diagnostic the push shows (matched by
      message and file, each no more often than on the base; not line) is also on the base, the failure is no verdict
      on this push and is reported as a `[PRE_PUSH_WARNING]`. The agent's own
-     hook compares too, but only for a run that is handed the PR base: the
+     hook compares too: an authorised dependency checkout uses its own default
+     branch, while the claiming checkout uses a PR base handed to the run. The
      CI-fix, PR-feedback, spelling and merge-conflict processors read the PR's
      base branch before the agent runs, and custom PR prompts carry the base
      from PR discovery. Both main-loop and standalone issue runs pass theirs (the milestone branch,
@@ -5791,7 +5811,8 @@ gates do (see that bullet):
      branch it merged in), for its agent runs and for the worker's own push, which also
      requires the comparison. Any other agent run without a PR or issue base
      (planning, refinement, question, revision, quorum) has no `compareRef`, so a failing CI cargo check
-     on its push is a verdict. Only error-level diagnostics are compared; a
+     on a push from the claiming checkout is a verdict. Only error-level
+     diagnostics are compared; a
      warning never fails a CI cargo command, so a warning the push adds does
      not make a base-only failure a verdict. The
      hook's Deno process is allowed to write only to the temp directory, for

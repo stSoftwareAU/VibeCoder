@@ -118,7 +118,7 @@ Deno.test(
                   });
                 }
                 if (
-                  model === "claude-opus-5-5" &&
+                  model === "claude-opus-5-6" &&
                   Object.hasOwn(utilisation, token)
                 ) {
                   return Promise.resolve({
@@ -169,9 +169,9 @@ Deno.test(
               ["claude", "claude-fable-5-2", "high", 1],
               ["claude", "claude-fable-5-2", "high", 1],
               ["codex", "gpt-6-astra", "high", 1],
-              ["claude", "claude-opus-5-5", "xhigh", 1],
-              ["claude", "claude-opus-5-5", "xhigh", 1],
-              ["claude", "claude-opus-5-5", "xhigh", 1],
+              ["claude", "claude-opus-5-6", "xhigh", 1],
+              ["claude", "claude-opus-5-6", "xhigh", 1],
+              ["claude", "claude-opus-5-6", "xhigh", 1],
               ["deepseek", "deepseek-v4-pro", "high", 0],
             ],
           );
@@ -588,7 +588,7 @@ Deno.test(
           const codexEnvs: Record<string, string>[] = [];
           const code = await runReviewRound(
             "p",
-            ["--model", "claude-opus-5-5"],
+            ["--model", "claude-opus-5-6"],
             {
               ...real,
               exportStartCredential: (setEnv) => {

@@ -5,19 +5,20 @@
  * --lock <worker>/deno.lock --allow-read --allow-write=<tmp> --allow-run
  * --allow-env pre_push_gate_cli.ts --spec <path> [-- <remote> <url>]`, using
  * the trusted worker config and an explicit frozen lock. The import graph also
- * keeps working standalone under `--no-config --no-lock` (no bare specifiers
- * at runtime), which `shellcheck_publication_test.ts` still exercises.
+ * keeps working for the owning checkout under `--no-config --no-lock`, which
+ * `shellcheck_publication_test.ts` exercises. Dependency lookups dynamically
+ * load the scanner and authorisation through the trusted worker import map.
  *
- * The spec is JSON: `{ "preFlightCommands": string[], "timeoutSeconds"?: n,
- * "ciCargo"?: CiCargoScan, "compareRef"?: string }`. The `ciCargo` entry is
- * the repo's CI cargo checks, precomputed by the worker before the agent runs
- * (Issue #4630 review): the hook passes them back as `findCiCargo` so the CI cargo checks
- * run on the agent's own push without this module importing the workflow
- * scanner (`ci_cargo_checks.ts` and its bare `@std/yaml/parse` specifier).
+ * The per-run JSON spec binds `preFlightCommands`, optional `ciCargo` and
+ * `compareRef` to its canonical checkout root (`cwd`). It also carries the
+ * claiming `repository` and a command-only `preFlightByRepo` snapshot from the
+ * worker. A push from another checkout resolves its own CI scan, configured
+ * commands and default-branch comparison after manifest authorisation; lookup
+ * failures block rather than reuse the owning checkout's inputs.
  * `compareRef` is the PR base (`origin/<branch>`, or `""` when a comparison is
  * required but the base is unknown): a CI cargo failure the base already has is
  * no verdict on the push, and an unavailable comparison is infrastructure.
- * The same base (else the checkout's default branch) places the fork commit a
+ * For the owner, the same base (else its default branch) places the fork commit a
  * failing `deno test` is compared at (Issue #4930).
  * A missing or invalid spec, unreadable stdin or any thrown error blocks the
  * push (exit 1). Git's own hook arguments (remote name, URL) are ignored.
@@ -31,11 +32,15 @@ import { parsePreFlightCommands } from "./repo_config.ts";
 import { installConsoleRedaction } from "./console_redaction.ts";
 import { runPrePushGate } from "./pre_push_gate.ts";
 import { resolveLocalDefaultBranch } from "./local_default_branch.ts";
+import { runGitCommand } from "./git_timeout.ts";
+import { isAbsolute } from "node:path";
+import { isValidRepoSlug } from "./repo_slug.ts";
 
 /** Injectable seams. */
 export interface PrePushCliDeps {
   readStdin?: () => Promise<string>;
   cwd?: () => string;
+  checkoutRoot?: (cwd: string) => Promise<string>;
   gate?: typeof runPrePushGate;
   writeErr?: (text: string) => void;
   /** The checkout's default branch, or null when unknown. */
@@ -43,6 +48,9 @@ export interface PrePushCliDeps {
 }
 
 interface PrePushSpec {
+  cwd: string;
+  repository?: string;
+  preFlightByRepo: Record<string, string[]>;
   preFlightCommands: string[];
   timeoutSeconds?: number;
   ciCargo?: CiCargoScan;
@@ -65,7 +73,52 @@ async function readSpec(path: string): Promise<Result<PrePushSpec, string>> {
     return { ok: false, error: "pre-push spec must be a JSON object" };
   }
   const record = raw as Record<string, unknown>;
-  const commands = parsePreFlightCommands(record.preFlightCommands ?? []);
+  if (typeof record.cwd !== "string" || !isAbsolute(record.cwd)) {
+    return {
+      ok: false,
+      error: "pre-push spec cwd must be an absolute checkout path",
+    };
+  }
+  if (record.repository !== undefined && !isValidRepoSlug(record.repository)) {
+    return {
+      ok: false,
+      error: "pre-push spec repository must be an owner/repo slug",
+    };
+  }
+  const rawConfigs = record.preFlightByRepo;
+  if (
+    typeof rawConfigs !== "object" || rawConfigs === null ||
+    Array.isArray(rawConfigs)
+  ) {
+    return {
+      ok: false,
+      error: "pre-push spec preFlightByRepo must be an object",
+    };
+  }
+  const preFlightByRepo: Record<string, string[]> = {};
+  for (const [repo, raw] of Object.entries(rawConfigs)) {
+    if (!isValidRepoSlug(repo)) {
+      return {
+        ok: false,
+        error: "preFlightByRepo key must be an owner/repo slug",
+      };
+    }
+    if (!Array.isArray(raw)) {
+      return { ok: false, error: `preFlightByRepo ${repo} must be an array` };
+    }
+    const commands = parsePreFlightCommands(raw);
+    if (!commands.ok) {
+      return { ok: false, error: `preFlightByRepo ${repo}: ${commands.error}` };
+    }
+    preFlightByRepo[repo] = commands.value;
+  }
+  if (!Array.isArray(record.preFlightCommands)) {
+    return {
+      ok: false,
+      error: "pre-push spec preFlightCommands must be an array",
+    };
+  }
+  const commands = parsePreFlightCommands(record.preFlightCommands);
   if (!commands.ok) return { ok: false, error: commands.error };
   const timeout = record.timeoutSeconds;
   if (
@@ -86,6 +139,9 @@ async function readSpec(path: string): Promise<Result<PrePushSpec, string>> {
   return {
     ok: true,
     value: {
+      cwd: record.cwd,
+      repository: record.repository,
+      preFlightByRepo,
       preFlightCommands: commands.value,
       timeoutSeconds: timeout,
       ciCargo: ciCargo.value,
@@ -235,7 +291,30 @@ export async function runPrePushGateCli(
     }
 
     const gate = deps.gate ?? runPrePushGate;
-    const cwd = (deps.cwd ?? Deno.cwd)();
+    const checkoutRoot = deps.checkoutRoot ?? resolveCheckoutRoot;
+    const cwd = await checkoutRoot((deps.cwd ?? Deno.cwd)());
+    const owner = await Deno.realPath(spec.value.cwd);
+    const ciCargo = spec.value.ciCargo;
+    let inputs: Pick<
+      Parameters<typeof runPrePushGate>[0],
+      "preFlightCommands" | "compareRef" | "findCiCargo"
+    > = {
+      preFlightCommands: spec.value.preFlightCommands,
+      ...(spec.value.compareRef === undefined
+        ? {}
+        : { compareRef: spec.value.compareRef }),
+      ...(ciCargo === undefined ? {} : { findCiCargo: async () => ciCargo }),
+    };
+    if (cwd !== owner) {
+      // Loaded only for a different checkout, under the trusted worker import
+      // map. The owner's standalone hook keeps its no-config import graph.
+      const { dependencyPrePushInputs } = await import("./pre_push_target.ts");
+      inputs = await dependencyPrePushInputs(
+        cwd,
+        spec.value.repository,
+        spec.value.preFlightByRepo,
+      );
+    }
     // A `deno test` failure is compared at the merge-base with the PR's base
     // when the worker handed it over (the spec's `compareRef`, for a CI-fix,
     // PR-feedback, spelling or merge-conflict run), not at the PR's own previous
@@ -244,24 +323,19 @@ export async function runPrePushGateCli(
     // another branch is then compared at its merge-base with the default
     // branch, which can be older than that PR's own base. When neither is known
     // the gate's own fallback applies.
-    const handedBase = spec.value.compareRef?.startsWith("origin/")
-      ? spec.value.compareRef.slice("origin/".length)
+    const handedBase = inputs.compareRef?.startsWith("origin/")
+      ? inputs.compareRef.slice("origin/".length)
       : "";
     const baselineBranch = handedBase !== ""
       ? handedBase
       : await (deps.defaultBranch ??
         ((dir: string) => resolveLocalDefaultBranch({ cwd: dir })))(cwd);
-    const ciCargo = spec.value.ciCargo;
     const result = await gate({
       cwd,
       stdin,
       ...(baselineBranch === null ? {} : { baselineBranch }),
-      preFlightCommands: spec.value.preFlightCommands,
+      ...inputs,
       timeoutSeconds: spec.value.timeoutSeconds,
-      ...(ciCargo === undefined ? {} : { findCiCargo: async () => ciCargo }),
-      ...(spec.value.compareRef === undefined
-        ? {}
-        : { compareRef: spec.value.compareRef }),
     });
     if (!result.ok) {
       writeErr(
@@ -272,12 +346,24 @@ export async function runPrePushGateCli(
     }
     writeErr(
       `pre-push gate passed (${result.value.checksRun.length} changed-file ` +
-        `checks, ${spec.value.preFlightCommands.length} pre-flight commands)\n`,
+        `checks, ${inputs.preFlightCommands.length} pre-flight commands)\n`,
     );
     return 0;
   } catch (error) {
     return block(error instanceof Error ? error.message : String(error));
   }
+}
+
+/** Git selects the checkout, then realPath makes symlink spellings comparable. */
+async function resolveCheckoutRoot(cwd: string): Promise<string> {
+  const result = await runGitCommand(["rev-parse", "--show-toplevel"], { cwd });
+  if (!result.ok) throw result.error;
+  if (result.value.code !== 0) {
+    throw new Error(
+      `cannot resolve pre-push checkout: ${result.value.stderr.trim()}`,
+    );
+  }
+  return await Deno.realPath(result.value.stdout.trim());
 }
 
 async function readProcessStdin(): Promise<string> {

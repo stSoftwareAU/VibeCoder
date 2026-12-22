@@ -164,7 +164,7 @@ previous attempt ended with a usage-limit refusal, and a failure that is not a
 usage limit stops the chain. Each switch is logged once with an `INFO: ` prefix
 naming what it switched to. Running out of quota is never logged as an error.
 
-1. **The configured model.** Fable 5.2 at `high` by default.
+1. **The configured model.** Opus 5.6 at `high` by default.
 2. **Pool rotation.** Try every other available Claude subscription once
    before switching models. Labels are logged, never tokens. The round's
    container holds only the subscription the host plan selected (Issue #5973),
@@ -176,7 +176,7 @@ naming what it switched to. Running out of quota is never logged as an error.
    tried for that model, so the host stages an untried one, and re-runs it with
    `--tried-labels` (and `--start-phase step-down` for 80, so Fable and Astra
    are not run again). Each model keeps its own tried list, so every eligible
-   subscription is tried once for Fable and once for Opus before the next link.
+   subscription is tried once per model. Only a Fable override adds the Opus step.
    At most eight relaunches are made; the last runs with `--relaunched` and
    takes the chain below rather than asking again. The observed
    `You've reached your Fable limit. Switch to another model to continue.`
@@ -213,7 +213,7 @@ naming what it switched to. Running out of quota is never logged as an error.
    puts `CODEX_HOME` on `vibe-agent-state`, which is still not mounted in a
    round, so that case logs
    `no Codex login at <home>/auth.json in the round (no auth.json); skipping the codex fallback`
-   and goes on to Opus, then DeepSeek.
+   and continues to DeepSeek after any eligible Fable step-down.
 
    The login in the round's Codex home must be its own. If its `auth.json` is
    a copy of the worker's one-time login seed
@@ -230,7 +230,7 @@ naming what it switched to. Running out of quota is never logged as an error.
    Do not copy the worker's seed or the worker's agent-state `auth.json` there.
    Issue #5127 (a follow-up to Issue #5083) added this.
 4. **Opus.** When Astra is unavailable or usage-limited, a configured Fable
-   round tries `claude-opus-5-5` at `xhigh` across every available Claude subscription.
+   round tries `claude-opus-5-6` at `xhigh` across every available Claude subscription.
    Fable refusals do not exclude those subscriptions from Opus. A missing
    Codex executable also skips Astra and reaches Opus; other execution failures
    still stop the round.
@@ -266,8 +266,8 @@ when it ends.
 and a hidden marker:
 
 ```text
-_Review run: provider claude · model claude-fable-5-2 · effort high · cost unknown._
-<!-- vibe-review-run round="20261016-101500" attempt="1" provider="claude" models="claude-fable-5-2" effort="high" usd="unknown" -->
+_Review run: provider claude · model claude-opus-5-6 · effort high · cost unknown._
+<!-- vibe-review-run round="20261016-101500" attempt="1" provider="claude" models="claude-opus-5-6" effort="high" usd="unknown" -->
 ```
 
 and appends the PR to the round's `posted.jsonl`. After the round, whether it

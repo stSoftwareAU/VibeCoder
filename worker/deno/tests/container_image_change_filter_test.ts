@@ -321,3 +321,25 @@ Deno.test("image filter - an unrelated change skips the build", async () => {
     assertStringIncludes(run.stdout, "no image-affecting changes");
   });
 });
+
+Deno.test("image filter - browser launcher and native probes each run image checks (Issue #6046)", async () => {
+  for (
+    const path of [
+      "worker/deno/setup/playwright_mcp_launcher.ts",
+      "worker/deno/setup/playwright_bundle.ts",
+      "worker/deno/setup/playwright_fs_compat.ts",
+      "worker/deno/setup/playwright_fs_preload.ts",
+      ".github/scripts/browser-security-smoke.sh",
+      ".github/scripts/browser-security-smoke.ts",
+    ]
+  ) {
+    await withTempDir(async (dir) => {
+      const base = await repoWithBase(dir);
+      const head = await commitFile(dir, path, "changed\n");
+      const run = await filter(dir, base, head);
+      assertEquals(run.code, 0, run.stdout + run.stderr);
+      assertStringIncludes(run.githubOutput, "image=true", path);
+      assertStringIncludes(run.stdout, path);
+    });
+  }
+});

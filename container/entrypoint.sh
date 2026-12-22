@@ -540,8 +540,8 @@ if [[ -n "${HOME:-}" ]]; then
     #     @playwright/mcp (and its own playwright-core) and the worker's
     #     JSR deps into ${VIBE_DENO_SEED_DIR}, so the first launch on a
     #     fresh volume — or after the cache guard wiped it — needs no npm
-    #     or jsr.io round trip. No-clobber: whatever the volume already
-    #     holds wins — only the files the cache lacks are copied, in one
+    #     or jsr.io round trip. Package payloads are no-clobber: only
+    #     files the cache lacks are copied, in one
     #     tar pipe (portable: GNU and BSD tar both take -T; `cp -n` exit
     #     codes differ between them).
     DENO_SEED_DIR="${VIBE_DENO_SEED_DIR:-/opt/deno-seed}"
@@ -573,6 +573,27 @@ if [[ -n "${HOME:-}" ]]; then
       fi
       rm -f "${missing_list}"
     done
+    # Issue #6046: registry.json is mutable package metadata, not an immutable
+    # package payload. Old volumes can have every new package file yet lack
+    # its version in this index, making --cached-only refuse the baked MCP.
+    # The current image owns metadata for its seeded packages. Replace each
+    # changed index atomically, so concurrent launches never read partial JSON;
+    # preserve package payloads and metadata for packages outside the seed.
+    if [[ -d "${DENO_SEED_DIR}/npm" ]]; then
+      while IFS= read -r metadata; do
+        target="${DENO_CACHE_DIR}/npm/${metadata#./}"
+        source_metadata="${DENO_SEED_DIR}/npm/${metadata#./}"
+        cmp -s "${source_metadata}" "${target}" && continue
+        if metadata_tmp="$(vibe_private_temp_file "${DENO_SEED_TMP_DIR}" "registry")" &&
+          cp "${source_metadata}" "${metadata_tmp}" &&
+          mv -f "${metadata_tmp}" "${target}"; then
+          seeded=true
+        else
+          echo "Warning: could not refresh npm metadata at ${target} — cached-only launches may refuse missing versions" >&2
+        fi
+        [[ -z "${metadata_tmp:-}" ]] || rm -f "${metadata_tmp}"
+      done < <(cd "${DENO_SEED_DIR}/npm" && find . -type f -name registry.json)
+    fi
     if [[ "${seeded}" == "true" ]]; then
       echo "entrypoint: seeded the Deno cache at ${DENO_CACHE_DIR} from ${DENO_SEED_DIR} (Issue #4392)" >&2
     fi
