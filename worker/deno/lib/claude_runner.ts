@@ -22,7 +22,10 @@ import {
   type AgentMcpServerRequest,
   ensureAgentMcpConfig,
 } from "./agent_mcp_config.ts";
-import { agentPreFlightCommands } from "./agent_pre_flight.ts";
+import {
+  agentPreFlightCommands,
+  agentPreFlightCommandsByRepo,
+} from "./agent_pre_flight.ts";
 import type { CiCargoScan } from "./ci_cargo_checks.ts";
 import { installPrePushHook, type PrePushHook } from "./pre_push_hook.ts";
 import { runGitCommand } from "./git_timeout.ts";
@@ -84,6 +87,12 @@ import {
   probeAgentCredentialMask,
 } from "./agent_credential_mask.ts";
 import { resolveOwnUid } from "./private_cache_dir.ts";
+import { PROVIDER_ISOLATION_FAILED_MARKER } from "./failure_diagnosis.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import {
+  prepareVerifiedProviderInvocation,
+  type ProviderInvocation,
+} from "./provider_invocation.ts";
 import { posix } from "node:path";
 import { AgentTurnLimitError } from "./claude_turn_limit.ts";
 import {
@@ -238,7 +247,10 @@ import {
   warnNoModelLadder,
 } from "./model_fallback.ts";
 import { selectModelForLargeInput } from "./phase_model_escalation.ts";
-import type { SessionResumeState } from "./session_resume.ts";
+import {
+  sessionResumeForProvider,
+  type SessionResumeState,
+} from "./session_resume.ts";
 import { scopeModelUsageToInvocation } from "./model_usage_scope.ts";
 import {
   activeAgentProvider,
@@ -279,6 +291,7 @@ import {
 } from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
+import { GitHubAppAuthRequiredError } from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
 /** A run shorter than this with no output reads as a start-up failure (#35). */
@@ -286,6 +299,15 @@ const STARTUP_FAILURE_MS = 2000;
 
 /** Stderr lines carried into a failure log or comment (Issue #1257). */
 const STDERR_TAIL_LINES = 5;
+
+/**
+ * How many back-to-back silence periods an in-flight agent activity may
+ * span before the no-output watchdog fires anyway (Issue #6032). With the
+ * default 600s watchdog that is 40 minutes: past the ~30-minute silent build
+ * and the ~9-minute API turn that were wrongly killed, yet still short of
+ * the ~49-minute wedge of Issue #5062, which must be killed in-container.
+ */
+export const IN_FLIGHT_SILENCE_PERIODS = 4;
 
 /**
  * Build the log line for a non-rate-limit Claude failure (Issue #35).
@@ -1369,8 +1391,8 @@ export function killCompletionCapMs(killAfterSeconds: number): number {
 }
 
 /**
- * The repo CI's cargo checks, precomputed before the agent starts so its own
- * pre-push hook can run them from the hook spec without importing the
+ * The repo CI's cargo checks, precomputed before the agent starts so the
+ * owning checkout's pre-push hook can reuse them without importing the
  * workflow scanner (`ci_cargo_checks.ts` and its bare `@std/yaml/parse`
  * specifier) (Issue #4630 review). Without a checkout there is nothing to
  * scan and no scan is written. When the scan cannot be produced (the
@@ -1735,6 +1757,8 @@ async function runClaudeWithTimeoutBody(
   // Roots hidden from the agent except its own token directory, so it cannot
   // read other concurrent runs' tokens (Issue #5879).
   let agentCredentialRootMasks: AgentCredentialRootMask[] = [];
+  let providerInvocation: ProviderInvocation | undefined;
+  let providerSessionId: string | undefined;
   let prePushHook: PrePushHook | undefined;
   // The provider's per-run settings file (Issue #5341), removed in `finally`.
   let runSettings: AgentRunSettings | undefined;
@@ -1830,6 +1854,36 @@ async function runClaudeWithTimeoutBody(
     const warnSink = (m: string) => (logger?.warn(m) ?? console.error(m));
     const credentialRoot = options.agentCredentialRoot ?? agentCredentialRoot();
     const unshareBinary = options.unshareBinary ?? "unshare";
+    // Container providers are isolated even when no GitHub App is configured.
+    if (runningInContainerImage(appEnv)) {
+      try {
+        providerInvocation = await prepareVerifiedProviderInvocation({
+          provider,
+          childEnv: sanitisedEnv,
+          env: appEnv,
+          workDir: options.workDir ?? appEnv("WORK_DIR") ?? "",
+          cwd: cwd ?? Deno.cwd(),
+          sessionId: sessionResumeForProvider(
+            invocationRequest.sessionResumeState,
+            provider.id,
+          )?.sessionId,
+          unshareBinary,
+        });
+        agentCredentialMasks = [...providerInvocation.masks];
+        agentCredentialRootMasks = [providerInvocation.rootMask];
+      } catch (error) {
+        return {
+          ok: false,
+          error: new Error(
+            `${PROVIDER_ISOLATION_FAILED_MARKER} ${
+              redactSecrets(
+                error instanceof Error ? error.message : String(error),
+              )
+            }`,
+          ),
+        };
+      }
+    }
     const credentialOutcome = await provisionAgentGhCredential({
       baseEnv: sanitisedEnv,
       repository: agentRunTargetRepository(),
@@ -1891,8 +1945,8 @@ async function runClaudeWithTimeoutBody(
             rootMasks,
           );
           if (probe.ok) {
-            agentCredentialMasks = masks;
-            agentCredentialRootMasks = rootMasks;
+            agentCredentialMasks.push(...masks);
+            agentCredentialRootMasks.push(...rootMasks);
             logger?.info(
               `Agent credential mask: ${masks.length} path(s) and ${rootMasks.length} root(s) hidden from the agent (Issue #5879)`,
             );
@@ -1902,9 +1956,18 @@ async function runClaudeWithTimeoutBody(
         }
       }
     }
-    const baseEnv = credentialOutcome.kind === "provisioned"
-      ? credentialOutcome.env
-      : await withRunScopedGhToken(sanitisedEnv);
+    let baseEnv: Record<string, string>;
+    try {
+      baseEnv = credentialOutcome.kind === "provisioned"
+        ? credentialOutcome.env
+        : await withRunScopedGhToken(sanitisedEnv);
+    } catch (error) {
+      if (!(error instanceof GitHubAppAuthRequiredError)) throw error;
+      return {
+        ok: false,
+        error: new Error(`Refused to start the agent: ${error.message}`),
+      };
+    }
     // Keep the agent's build artefacts off the persistent work volume
     // (Issue #2247). Where the runtime refuses to trim that volume, every
     // block a `cargo build` writes inside it is allocated on the host for
@@ -1961,14 +2024,17 @@ async function runClaudeWithTimeoutBody(
     // Agent self-pushes bypassed the worker's pre-flight chokepoint (Issue
     // #3394): install a per-run git pre-push hook, active only for the agent's
     // env. Fail closed, like the shim. The repo CI's cargo checks are scanned
-    // here, before the agent runs, and written into the hook spec, so the hook
-    // runs them on the agent's own push (Issue #4630 review) without importing
-    // the workflow scanner itself.
+    // here and bound to this checkout in the hook spec. A dependency checkout
+    // resolves its own checks through the trusted worker modules after the
+    // existing manifest authorisation, without widening credentials.
     const agentCiCargo = await scanAgentCiCargoChecks(
       cwd,
       (m) => (logger?.warn(m) ?? console.warn(m)),
     );
     const hookOutcome = await installPrePushHook({
+      cwd: cwd ?? Deno.cwd(),
+      repository: repo,
+      preFlightByRepo: agentPreFlightCommandsByRepo(),
       baseEnv: ghGuard?.env ?? baseEnv,
       preFlightCommands: options.preFlightCommands ??
         agentPreFlightCommands(repo),
@@ -2143,6 +2209,7 @@ async function runClaudeWithTimeoutBody(
       },
       clock.now(),
     );
+    await providerInvocation?.started();
     const child = spawnCommandWithTimeout(launch.binary, {
       args: launch.args,
       cwd,
@@ -3081,7 +3148,12 @@ async function runClaudeWithTimeoutBody(
 
     armHardWatchdog();
 
-    const resetSilenceWatchdog = () => {
+    /**
+     * @param inFlightPeriods - How many silence periods in a row have already
+     *   been suspended for an in-flight activity. Zero for a re-arm caused by
+     *   output, which starts a fresh silence window.
+     */
+    const resetSilenceWatchdog = (inFlightPeriods = 0) => {
       // Wall-clock backstop (Issue #4254): every stdout chunk re-checks the
       // hard budget against real elapsed time, so a starved timer is not
       // the only trigger. It follows the *current* deadline (Issue #4296),
@@ -3096,6 +3168,26 @@ async function runClaudeWithTimeoutBody(
       if (noOutputMs <= 0) return;
       if (silenceWatchdog) clock.clearTimeout(silenceWatchdog);
       silenceWatchdog = clock.setTimeout(() => {
+        // A tool step or an assistant message in flight is silence on the
+        // wire, not a hung agent (Issue #6032): a multi-minute build, or a
+        // long API turn, produces no stdout until it finishes. Suspend the
+        // watchdog — re-armed for another full period — while the tracker
+        // says an activity is in flight, but only up to
+        // IN_FLIGHT_SILENCE_PERIODS periods in all: a tool that never
+        // returns is the Issue #5062 wedge, and it must still be killed
+        // in-container rather than left to the launcher deadline.
+        const periods = inFlightPeriods + 1;
+        if (
+          progress.activityInFlight() && periods < IN_FLIGHT_SILENCE_PERIODS
+        ) {
+          logger?.debug?.(
+            `silence watchdog suspended: an agent activity is in flight ` +
+              `(tool or assistant message); re-armed for ${noOutputTimeout}s ` +
+              `(period ${periods} of ${IN_FLIGHT_SILENCE_PERIODS})`,
+          );
+          resetSilenceWatchdog(periods);
+          return;
+        }
         fireKill(
           "no-output",
           `Claude produced no output for ${noOutputTimeout}s — killing process tree (PID ${childPid})`,
@@ -3298,6 +3390,7 @@ async function runClaudeWithTimeoutBody(
     // adapter yet keeps that shared extraction rather than being decoded with
     // another vendor's parser.
     const agentOutput = provider.output?.decode(rawOutput);
+    providerSessionId = agentOutput?.sessionId;
     const output = agentOutput?.text ?? extractStreamJsonText(rawOutput);
 
     // Resolve the requested model and effort once (Issue #2392, #2647) so both
@@ -3558,15 +3651,6 @@ async function runClaudeWithTimeoutBody(
       logger,
       deps: options.leftoverReaperDeps,
     });
-    if (hostDiskPark) {
-      return {
-        ok: false,
-        error: new HostDiskParkError(hostDiskPark, true),
-      };
-    }
-    if (guestMemoryPark) {
-      return { ok: false, error: new GuestMemoryFloorError(guestMemoryPark) };
-    }
     const runResult: ClaudeExecutionResult = {
       exitCode: timedOut ? TIMEOUT_EXIT_CODE : status.code,
       // The unclassified truth (Issue #4202): what the process really
@@ -3602,6 +3686,20 @@ async function runClaudeWithTimeoutBody(
       runStats,
       provider: provider.id,
     };
+    // A protective stop ended an agent that ran and was billed, so its error
+    // carries the result (Issue #6070).
+    if (hostDiskPark) {
+      return {
+        ok: false,
+        error: new HostDiskParkError(hostDiskPark, true, runResult),
+      };
+    }
+    if (guestMemoryPark) {
+      return {
+        ok: false,
+        error: new GuestMemoryFloorError(guestMemoryPark, runResult),
+      };
+    }
     if (
       options.issueExecutorSplit && !timedOut && status.code === 0 &&
       hasUnfinishedIssueExecutor(rawOutput)
@@ -3694,6 +3792,19 @@ async function runClaudeWithTimeoutBody(
     // Flush the transcript's trailing partial line, whatever path exits.
     transcript?.close();
     // The shim directory is per-spawn — remove it once the child has exited.
+    if (providerInvocation) {
+      try {
+        await providerInvocation.finish(providerSessionId);
+      } catch (error) {
+        console.error(
+          `[PROVIDER_ISOLATION_CLEANUP_FAILED] ${
+            redactSecrets(
+              error instanceof Error ? error.message : String(error),
+            )
+          }`,
+        );
+      }
+    }
     if (ghGuard) await ghGuard.cleanup();
     // Revoke the run's own GitHub token once the agent has exited (Issue #5879).
     // A failed stop is logged, never a reason to fail the run.

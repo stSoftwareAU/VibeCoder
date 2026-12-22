@@ -53,7 +53,10 @@ import {
   GEMINI_PROVIDER_ID,
   selectAgentProvider,
 } from "./agent_provider.ts";
-import { PROVIDER_MODEL_TIERS } from "./config_defaults.ts";
+import {
+  DEFAULT_CLAUDE_REVIEW_MODEL,
+  PROVIDER_MODEL_TIERS,
+} from "./config_defaults.ts";
 import type { Logger, Result } from "../types.ts";
 import type { TestChangeKind, TestChangeNote } from "./fleet_review_log.ts";
 import {
@@ -118,6 +121,7 @@ import {
   earlierFindingGaps,
   type EarlierVerdict,
   parseEarlierVerdicts,
+  verifiedEarlierDisproofs,
 } from "./earlier_findings.ts";
 import {
   releaseCheckoutTargetDirs,
@@ -482,7 +486,13 @@ export interface PrePrVerifierInput {
 }
 
 export type PrePrVerifierResult =
-  | { status: "checked"; review: ReviewReply; run?: ClaudeRunResult }
+  | {
+    status: "checked";
+    review: ReviewReply;
+    run?: ClaudeRunResult;
+    /** Worker-resolved revisions, not values supplied by the model. */
+    revisions?: { headSha: string; baseSha: string };
+  }
   | { status: "not_checked"; reason: string; run?: ClaudeRunResult };
 
 export interface PrePrVerifierDeps {
@@ -527,8 +537,9 @@ export function releaseVerifierBuildArtefacts(
   );
 }
 
-/** A provider's top-tier model; undefined lets an unknown provider pick its own. */
+/** Use the Claude review pin or the other provider's best available tier. */
 function reviewerModelFor(providerId: string): string | undefined {
+  if (providerId === CLAUDE_PROVIDER_ID) return DEFAULT_CLAUDE_REVIEW_MODEL;
   return (PROVIDER_MODEL_TIERS as Record<string, { best: string }>)[providerId]
     ?.best;
 }
@@ -652,7 +663,7 @@ export function buildPrePrVerifierPrompt(opts: {
             finding,
           })),
         ),
-        "Earlier findings (data): independently check every ask and return one earlierFindings verdict per index. A documented limitation is not a fix. A substantiated false-positive rebuttal counts as fixed only after independently checking its evidence.",
+        "Earlier findings (data): independently check every ask and return one earlierFindings verdict per index. A documented limitation is not a fix. Independently disproved claims use disproved with repository citations, never fixed merely because the author disagrees.",
         boundaryId,
       ).join("\n")
       : "No earlier review of this change asked for fixes.",
@@ -1261,9 +1272,7 @@ async function verifyInCheckout(
       PRE_PR_VERIFIER_TIMEOUT_SECONDS,
     ),
     killAfterSeconds: input.killAfterSeconds,
-    // Issue #5081: a code review takes the reviewer's top-tier model, not the
-    // issue manager's, unless the host pins one — the top tier of the provider
-    // that runs it, since Codex refuses a Claude alias.
+    // Honour explicit overrides and keep the default local to the provider.
     model: input.model ?? reviewerModelFor(providerId),
     cwd: checkout,
     logger: input.logger,
@@ -1298,6 +1307,18 @@ async function verifyInCheckout(
   }
   try {
     const parsed = parseReviewReply(run.output ?? "");
+    const disproved = await verifiedEarlierDisproofs(
+      input.previousFindings ?? [],
+      parsed.earlierFindings ?? [],
+      {
+        headSha,
+        baseSha,
+        readSource: async (sha, file) => {
+          const r = await deps.runGit(["show", `${sha}:${file}`], checkout);
+          return r?.code === 0 ? r.stdout : null;
+        },
+      },
+    );
     const callerVerdicts = parseCallerVerdicts(
       replyObject(run.output ?? "").callers,
     );
@@ -1312,6 +1333,7 @@ async function verifyInCheckout(
       ...earlierFindingGaps(
         input.previousFindings ?? [],
         parsed.earlierFindings ?? [],
+        disproved,
       ),
       ...callerGapFindings(callers.state, callerVerdicts),
     ];
@@ -1330,6 +1352,7 @@ async function verifyInCheckout(
     };
     return {
       status: "checked",
+      revisions: { headSha, baseSha },
       review: applyDummyTestScan(
         applyCapabilityJudgement(withGaps, capabilityJudgement),
         dummyTestScan,

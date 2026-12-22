@@ -18,6 +18,7 @@
 import {
   asRecord,
   firstLine,
+  type Probe,
   probeContents,
   validBaseRef,
 } from "./gh_contents.ts";
@@ -44,12 +45,9 @@ export {
   squash,
 };
 
-// SIMPLE-ON-PURPOSE: a fixed cap on contents reads per PR keeps the scan cheap; each edited file gets its head and merge-base pair first, and files beyond the cap are reported as not scanned — upgrade when a real PR needs more than this many test files scanned and the cap is reported as a blocker.
-export const MAX_CONTENTS_READS = 60;
+// Each request reads one file; batches bound concurrent gh processes, not PR size.
+const CONTENTS_BATCH_SIZE = 4;
 const SHA_RE = /^[0-9a-f]{40}$/;
-
-export const CAP_REASON =
-  `more than ${MAX_CONTENTS_READS} contents reads are needed; the scan stops at that cap`;
 
 export interface RegressionScan {
   /** Edited file to what it lost; only files that lost something. */
@@ -127,89 +125,95 @@ export async function scanRemovedProtection(
     });
   }
 
-  let reads = 0;
-  // One contents read within the cap: undefined when the cap is reached.
-  const read = async (path: string, ref: string) => {
-    if (reads >= MAX_CONTENTS_READS) return undefined;
-    reads++;
-    return await probeContents(pr.repo, path, ref, runGh);
+  // Only immutable refs enter this per-scan cache, including rename sources.
+  const contents = new Map<string, Promise<Probe>>();
+  const read = (path: string, ref: string): Promise<Probe> => {
+    const key = JSON.stringify([ref, path]);
+    let pending = contents.get(key);
+    if (pending === undefined) {
+      pending = probeContents(pr.repo, path, ref, runGh);
+      contents.set(key, pending);
+    }
+    return pending;
   };
 
-  // Each edited file gets its head and merge-base pair before any other
-  // changed test file is read, so other files cannot starve the scan.
-  const heads = new Map<string, string>();
-  const bases = new Map<string, string>();
-  for (const file of edited) {
+  const editedSet = new Set(edited);
+  const candidates = new Map<string, CompareFile>();
+  for (const file of editedSet) {
     const entry = files.get(file);
-    if (entry === undefined) {
+    if (entry === undefined || entry.status === "removed") {
       result.notScanned.push({
         file,
-        reason: "not in the compare file list; GitHub lists at most 300 files",
+        reason: entry === undefined
+          ? "not in the compare file list; GitHub lists at most 300 files"
+          : "absent at the head",
       });
-      continue;
+    } else {
+      candidates.set(file, entry);
     }
-    if (entry.status === "removed") {
-      result.notScanned.push({ file, reason: "absent at the head" });
-      continue;
+  }
+  // Read additions and additions-only edits too: only their gains credit moves.
+  for (const [file, entry] of files) {
+    if (
+      !editedSet.has(file) && isTestPath(file) && entry.status !== "removed"
+    ) {
+      candidates.set(file, entry);
     }
-    if (reads + 2 > MAX_CONTENTS_READS) {
-      result.notScanned.push({ file, reason: CAP_REASON });
-      continue;
-    }
-    const head = await read(file, pr.headSha);
-    if (head?.state === "error") return { ...result, retry: head.message };
-    if (head?.state === "absent") {
-      result.notScanned.push({ file, reason: "absent at the head" });
-      continue;
-    }
-    if (head?.state !== "present") {
-      result.notScanned.push({
-        file,
-        reason: "the file could not be read as text at the head",
-      });
-      continue;
-    }
-    heads.set(file, head.text);
-    const basePath = entry.status === "renamed" && entry.previous
-      ? entry.previous
-      : file;
-    result.basePaths.set(file, basePath);
-    const probe = await read(basePath, mergeBase);
-    if (probe?.state === "error") return { ...result, retry: probe.message };
-    if (probe?.state === "absent") {
-      bases.set(file, ""); // a new file: nothing to lose
-      continue;
-    }
-    if (probe?.state !== "present") {
-      result.notScanned.push({
-        file,
-        reason: "the file could not be read as text at the merge base",
-      });
-      continue;
-    }
-    bases.set(file, probe.text);
   }
 
-  // Every other changed test file, for moves: an added file needs only its
-  // head; any other needs its merge-base text too, so only what it gained is
-  // credited. One the cap leaves unread is not credited (never a mask).
+  const heads = new Map<string, string>();
+  const bases = new Map<string, string>();
   const others: { base: string; head: string; path: string }[] = [];
-  for (const [file, entry] of files) {
-    if (edited.includes(file) || !isTestPath(file)) continue;
-    if (entry.status === "removed") continue;
-    const added = entry.status === "added";
-    if (reads + (added ? 1 : 2) > MAX_CONTENTS_READS) continue;
-    const head = await read(file, pr.headSha);
-    if (head?.state === "error") return { ...result, retry: head.message };
-    if (head?.state !== "present") continue;
-    let baseText = "";
-    if (!added) {
-      const probe = await read(entry.previous ?? file, mergeBase);
+  const entries = [...candidates.values()];
+  for (let start = 0; start < entries.length; start += CONTENTS_BATCH_SIZE) {
+    const batch = await Promise.all(
+      entries.slice(start, start + CONTENTS_BATCH_SIZE).map(async (entry) => {
+        const file = entry.filename;
+        const basePath = entry.previous ?? file;
+        const head = await read(file, pr.headSha);
+        const probe = head.state === "present" &&
+            (editedSet.has(file) || entry.status !== "added")
+          ? await read(basePath, mergeBase)
+          : undefined;
+        return { file, basePath, head, probe };
+      }),
+    );
+    for (const { file, basePath, head, probe } of batch) {
+      if (head.state === "error") return { ...result, retry: head.message };
       if (probe?.state === "error") return { ...result, retry: probe.message };
-      if (probe?.state === "present") baseText = probe.text;
-      else if (probe?.state !== "absent") continue;
+      const isEdited = editedSet.has(file);
+      if (head.state !== "present") {
+        if (isEdited) {
+          result.notScanned.push({
+            file,
+            reason: head.state === "absent"
+              ? "absent at the head"
+              : "the file could not be read as text at the head",
+          });
+        }
+        continue;
+      }
+      if (isEdited) result.basePaths.set(file, basePath);
+      if (
+        probe !== undefined && probe.state !== "present" &&
+        probe.state !== "absent"
+      ) {
+        if (isEdited) {
+          result.notScanned.push({
+            file,
+            reason: "the file could not be read as text at the merge base",
+          });
+        }
+        continue;
+      }
+      const baseText = probe?.state === "present" ? probe.text : "";
+      if (isEdited) {
+        heads.set(file, head.text);
+        bases.set(file, baseText);
+      } else {
+        others.push({ base: baseText, head: head.text, path: file });
+      }
     }
-    others.push({ base: baseText, head: head.text, path: file });
   }
 
   for (const [file, baseText] of bases) {

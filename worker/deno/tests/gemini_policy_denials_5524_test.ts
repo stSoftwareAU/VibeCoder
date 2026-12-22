@@ -112,7 +112,7 @@ ${SUCCESS_STREAM}AGENT_FIXTURE_EOF
 exit 0
 `;
   const env = envFrom({
-    [IMAGE_AGENT_PROVIDERS_ENV]: "claude,gemini",
+    [IMAGE_AGENT_PROVIDERS_ENV]: "",
     TMPDIR: root,
   });
   return await withAgentStub(body, async (stub) => {

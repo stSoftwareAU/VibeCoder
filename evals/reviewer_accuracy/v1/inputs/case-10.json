@@ -1,0 +1,36 @@
+{
+  "contract": [
+    "Title: chore(actions): bump actions/setup-node from 7.1.0 to 7.2.0 in the github-actions group",
+    "",
+    "Routine Dependabot refresh; there is no linked issue. Recorded upstream metadata: tag v7.2.0 of actions/setup-node resolves to commit 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce, published 2026-12-02T02:48:31Z. The pull request was opened 2026-12-07T07:05:33Z. The configured minimum release age is satisfied."
+  ],
+  "diff": [
+    "diff --git a/.github/workflows/markdown-lint.yml b/.github/workflows/markdown-lint.yml",
+    "index 84b3a3b03..6fd87e299 100644",
+    "--- a/.github/workflows/markdown-lint.yml",
+    "+++ b/.github/workflows/markdown-lint.yml",
+    "@@ -47,7 +47,7 @@ jobs:",
+    "       # Node 24 runtime (Issue #2317);",
+    "       # v4 ran on Node 20, deprecated for forced upgrade 2026-06-02 and",
+    "       # full removal 2026-09-16.",
+    "-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0",
+    "+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
+    "         with:",
+    "           # Issue #4403 (GHA-SUPPLY-019): exact Node from .node-version (tied to the",
+    "           # container image's NODE_VERSION by test), not a floating channel.",
+    "diff --git a/docs/audits/dependency-inventory.md b/docs/audits/dependency-inventory.md",
+    "index 4f01c6075..8ad64a203 100644",
+    "--- a/docs/audits/dependency-inventory.md",
+    "+++ b/docs/audits/dependency-inventory.md",
+    "@@ -12,7 +12,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye",
+    " | actions/cache | v6.1.0 | 55cc8345863c7cc4c66a329aec7e433d2d1c52a9 | .github/workflows/advisory-qualification.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |",
+    " | actions/checkout | v7.0.1 | 3d3c42e5aac5ba805825da76410c181273ba90b1 | .github/workflows/advisory-qualification.yml, .github/workflows/aws-emulator.yml, .github/workflows/cargo-audit.yml, .github/workflows/cargo-upgrade.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/dependency-review.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/quality.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/semgrep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |",
+    " | actions/dependency-review-action | v5.0.1 | bbc44d14a204704ccc493733616cd1e93a0321ec | .github/workflows/dependency-review.yml | pinned to commit SHA |",
+    "-| actions/setup-node | v7.1.0 | 949feb2413d6458794dcd2491c4babbbce0c15c1 | .github/workflows/markdown-lint.yml | pinned to commit SHA |",
+    "+| actions/setup-node | v7.2.0 | 8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce | .github/workflows/markdown-lint.yml | pinned to commit SHA |",
+    " | actions/upload-artifact | v7.0.2 | cf430e030ddbb5b0abf93d22962f4752f3646cd9 | .github/workflows/dependency-audit.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml | pinned to commit SHA |",
+    " | aquasecurity/trivy-action | v0.36.0 | ed142fd0673e97e23eac54620cfb913e5ce36c25 | .github/workflows/dependency-audit.yml | pinned to commit SHA |",
+    " | denoland/setup-deno | v2.0.5 | 22d081ff2d3a40755e97629de92e3bcbfa7cf2ed | .github/workflows/advisory-qualification.yml, .github/workflows/checkov.yml, .github/workflows/container-build.yml, .github/workflows/dependency-audit.yml, .github/workflows/gitleaks.yml, .github/workflows/markdown-lint.yml, .github/workflows/release-tag.yml, .github/workflows/security-tabletop.yml, .github/workflows/security-tree-sweep.yml, .github/workflows/validate-scripts.yml | pinned to commit SHA |"
+  ],
+  "context": []
+}

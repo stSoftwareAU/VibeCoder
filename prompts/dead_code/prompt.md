@@ -176,6 +176,13 @@ early over token budget, and do not file a candidate you have not read.
 
 ## Phase 3 — Triage conservatively
 
+For candidates already in scope, check the current approved requirement.
+When it explicitly supersedes an implementation, recommend deleting the
+retired path and its obsolete tests and examples. Git preserves history.
+Confirm supported external uses before recommending removal.
+Cite the requirement and affected callers. Preserve current safety coverage.
+Use existing finding limits and deduplication. Age alone proves nothing.
+
 Drop any candidate that is plausibly a false positive. Treat the
 following as **not** dead unless you have strong evidence otherwise:
 

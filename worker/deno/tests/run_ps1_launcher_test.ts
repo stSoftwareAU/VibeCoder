@@ -322,7 +322,14 @@ Deno.test({
       const args = await recorded(harness, "container-image-prune");
       assert(args, "the prune was never invoked");
       const keep = args[args.indexOf("--keep") + 1] ?? "";
-      assertEquals(parseKeepReferences(keep), [IMAGE]);
+      const kept = parseKeepReferences(keep);
+      // The run image leads; the one other reference is the review loop's image
+      // (a different tag, built with the reviewer providers), kept so the next
+      // review round does not rebuild it.
+      assertEquals(kept.length, 2);
+      assertEquals(kept[0], IMAGE);
+      const review = kept[1] ?? "";
+      assert(review.startsWith("vibe-coder:") && review !== IMAGE, review);
     } finally {
       await harness.cleanup();
     }

@@ -42,8 +42,8 @@ LEARN_INTERVAL=${REVIEW_FLEET_PRS_LEARN_INTERVAL:-3600}
 CONFIG=${REVIEW_FLEET_PRS_CONFIG:-$CHECKOUT/.config.json}
 DEFAULT_PARALLEL=3
 # The reviewer model and effort: `review_model` and `review_effort` in
-# .config.json (Owner policy #5081: Fable 5.2 at high).
-DEFAULT_REVIEW_MODEL=claude-fable-5-2
+# .config.json (keep in sync with DEFAULT_CLAUDE_REVIEW_MODEL).
+DEFAULT_REVIEW_MODEL=claude-opus-5-6
 DEFAULT_REVIEW_EFFORT=high
 # A hung round must not wedge the loop, nor outlive its token. Overridable
 # only so the tests can time a round out without waiting 50 minutes.
@@ -284,7 +284,10 @@ round_container() {
   # The round's own Codex home (Issue #5127), on the log directory's mount so
   # the round reaches it and it outlives the round. Its login is the
   # operator's own; nothing here writes one.
-  if ! { mkdir -p "$STATE_DIR/codex" && chmod 700 "$STATE_DIR/codex"; }; then
+  # Its agents' private state sits beside it (Issue #5973), made here so that
+  # every other container's agents find both there to hide.
+  if ! { mkdir -p "$STATE_DIR/codex" "$STATE_DIR/codex-agent-state" &&
+    chmod 700 "$STATE_DIR/codex" "$STATE_DIR/codex-agent-state"; }; then
     LAST_ERROR="cannot create the round's Codex home $STATE_DIR/codex"
     return 1
   fi

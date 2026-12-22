@@ -669,7 +669,7 @@ async function replayGeminiRun(fixtureName: string, exitCode: number) {
           killAfterSeconds: 2,
           agentProvider: "gemini",
           agentBinaryPath: stub.path,
-          env: envFrom({ [IMAGE_AGENT_PROVIDERS_ENV]: "claude,gemini" }),
+          env: envFrom({ [IMAGE_AGENT_PROVIDERS_ENV]: "" }),
           enableProviderFallback: false,
         },
         { maxRetries: 0, maxWaitSeconds: 1, initialWaitInterval: 1 },

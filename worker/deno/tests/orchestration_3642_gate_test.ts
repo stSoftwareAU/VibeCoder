@@ -36,12 +36,12 @@ const now = () => 1_000;
 
 /**
  * The Claude role default models (owner policy 2026-11-12, Issue #5081): Opus
- * manages, Sonnet executes, Fable reviews. The fakes below tell the calls
+ * manages, Sonnet executes, Opus 5.6 reviews. The fakes below tell the calls
  * apart by the model each role requests.
  */
 const MANAGER_MODEL = "opus";
 const EXECUTOR_MODEL = "sonnet";
-const REVIEWER_MODEL = "fable";
+const REVIEWER_MODEL = "claude-opus-5-6";
 
 /** The manager review prompt starts with this text (see the orchestrator). */
 const REVIEW_PREFIX = "Manager review";
@@ -143,7 +143,7 @@ function depsFor(
   };
 }
 
-Deno.test("orchestration gate - default selection uses the Opus manager, Sonnet executor and Fable reviewer, never --agents or fallback (Issues #3642, #5081)", async () => {
+Deno.test("orchestration gate - default selection uses the Opus manager, Sonnet executor and Opus 5.6 reviewer, never --agents or fallback (Issues #3642, #5081)", async () => {
   await withWorkDir(async (dir) => {
     const fake = fakeRunner();
     const outcome = await runOrchestratedIssueRun(
@@ -160,10 +160,14 @@ Deno.test("orchestration gate - default selection uses the Opus manager, Sonnet 
     const selections = [
       ...new Set(fake.calls.map((o) => `${o.model}/${o.effort}`)),
     ].sort();
-    // Fable does the code reviews (owner policy #5081): a separate reviewer
+    // Opus 5.6 does the code reviews: a separate reviewer
     // call even with no reviewer role configured. The Sonnet executor runs at
     // medium, its sub-agent effort.
-    assertEquals(selections, ["fable/high", "opus/high", "sonnet/medium"]);
+    assertEquals(selections, [
+      "claude-opus-5-6/high",
+      "opus/high",
+      "sonnet/medium",
+    ]);
   });
 });
 
@@ -184,8 +188,7 @@ Deno.test("orchestration gate - every role call denies sub-agent dispatch, and t
     assertEquals(outcome.ok, true);
     const manager = fake.calls.filter((o) => o.model === MANAGER_MODEL);
     const executor = fake.calls.filter((o) => o.model === EXECUTOR_MODEL);
-    // The review is the Fable reviewer's call, not a second manager call
-    // (owner policy #5081); it is read-only like the manager.
+    // The independent Opus 5.6 reviewer and manager both have read-only calls.
     const reviewer = fake.calls.filter((o) => o.model === REVIEWER_MODEL);
     assertEquals(manager.length, 1);
     assertEquals(executor.length, 1);
@@ -217,7 +220,7 @@ Deno.test("orchestration gate - a provider-only override takes that provider's o
     const executor = fake.calls.filter((o) => o.agentProvider === "codex");
     assertEquals(executor.length, 1);
     // Never the Claude default ("sonnet") on another provider: Codex's own
-    // executor model, 6.1 Sol — Codex's daily driver (owner policy #5081).
+    // executor model, 6.1 Sol — Codex's daily driver.
     assertEquals(executor[0]?.model, "gpt-6.1-sol");
     assertEquals(executor[0]?.effort, "high");
     // The manager and reviewer keep their default provider, so they keep
@@ -225,7 +228,7 @@ Deno.test("orchestration gate - a provider-only override takes that provider's o
     const claude = fake.calls.filter((o) => o.agentProvider === "claude");
     assertEquals(
       [...new Set(claude.map((o) => `${o.model}/${o.effort}`))].sort(),
-      ["fable/high", "opus/high"],
+      ["claude-opus-5-6/high", "opus/high"],
     );
 
     // Positive control: a model and effort named beside the provider are kept.
@@ -328,9 +331,13 @@ Deno.test("orchestration gate - per-role overrides replace the defaults (Issue #
     const selections = [
       ...new Set(fake.calls.map((o) => `${o.model}/${o.effort}`)),
     ].sort();
-    // The unconfigured reviewer keeps its own Fable/high default; both
+    // The unconfigured reviewer keeps its own Opus 5.6/high default; both
     // overrides differ from the role defaults, so each is provably applied.
-    assertEquals(selections, ["fable/high", "haiku/low", "sonnet/max"]);
+    assertEquals(selections, [
+      "claude-opus-5-6/high",
+      "haiku/low",
+      "sonnet/max",
+    ]);
   });
 });
 

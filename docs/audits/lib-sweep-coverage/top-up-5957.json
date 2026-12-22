@@ -1,0 +1,12 @@
+{
+  "issue": 5957,
+  "chunk": "top-up-5957",
+  "title": "top-up: resolution_gate_default_tip",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5957",
+  "definition": "module added for the milestone resolution gate's comparison of a failing quality.sh with the default branch tip (issue #5957): resolution_gate_default_tip.ts",
+  "status": "claimed",
+  "sweptAt": "240818c3da1899e2329b65e955019990025644f2",
+  "paths": [
+    "worker/deno/lib/resolution_gate_default_tip.ts"
+  ]
+}

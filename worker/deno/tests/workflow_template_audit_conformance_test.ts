@@ -100,9 +100,18 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-/** Every spec whose template is an actual GitHub Actions workflow. */
+/**
+ * Every spec whose template is an actual GitHub Actions workflow, and each
+ * App-token form of it (Issue #5861).
+ */
 function workflowSpecs(): WorkflowSpec[] {
-  return WORKFLOW_SPECS.filter((s) => !NON_WORKFLOW_SPEC_IDS.includes(s.id));
+  return WORKFLOW_SPECS.filter((s) => !NON_WORKFLOW_SPEC_IDS.includes(s.id))
+    .flatMap((spec) => [
+      spec,
+      ...Object.entries(spec.appTokenTemplates ?? {}).map((
+        [path, template],
+      ) => ({ ...spec, id: `${spec.id}-${path}`, template })),
+    ]);
 }
 
 /**

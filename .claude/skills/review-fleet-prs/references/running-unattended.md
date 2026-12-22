@@ -163,8 +163,12 @@ on the subscription the worker's Claude credential pool ranks first
 previous attempt ended with a usage-limit refusal, and a failure that is not a
 usage limit stops the chain. Each switch is logged once with an `INFO: ` prefix
 naming what it switched to. Running out of quota is never logged as an error.
+Each attempt runs in the worker's private provider boundary (Issue #5973), so it
+can read only its own provider's credential. When the boundary cannot be proved,
+the attempt is refused with `[PROVIDER_ISOLATION_UNAVAILABLE]` and the round
+ends.
 
-1. **The configured model.** Fable 5.2 at `high` by default.
+1. **The configured model.** Opus 5.6 at `high` by default.
 2. **Pool rotation.** Try every other available Claude subscription once
    before switching models. Labels are logged, never tokens. The round's
    container holds only the subscription the host plan selected (Issue #5973),
@@ -176,7 +180,7 @@ naming what it switched to. Running out of quota is never logged as an error.
    tried for that model, so the host stages an untried one, and re-runs it with
    `--tried-labels` (and `--start-phase step-down` for 80, so Fable and Astra
    are not run again). Each model keeps its own tried list, so every eligible
-   subscription is tried once for Fable and once for Opus before the next link.
+   subscription is tried once per model. Only a Fable override adds the Opus step.
    At most eight relaunches are made; the last runs with `--relaunched` and
    takes the chain below rather than asking again. The observed
    `You've reached your Fable limit. Switch to another model to continue.`
@@ -200,10 +204,10 @@ naming what it switched to. Running out of quota is never logged as an error.
    directory's mount and passes to the round as `VIBE_REVIEW_CODEX_HOME`. It is
    shared by every round's container, outlives each round, and `run.sh`
    neither writes a login into it nor prunes it. When its `auth.json` is a
-   login, Codex runs with `CODEX_HOME` set to it (so, under the billing
-   fail-closed rule, no `OPENAI_API_KEY` or `CODEX_API_KEY` reaches that
-   Codex child), and Codex refreshes the login there, so it persists across
-   rounds. The round never seeds or copies a login into that home. With no
+   login, Codex runs with `CODEX_HOME` set to a private copy of it (so, under
+   the billing fail-closed rule, no `OPENAI_API_KEY` or `CODEX_API_KEY`
+   reaches that Codex child), and the worker writes a refreshed login back
+   there, so it persists across rounds (Issue #5973). The round never seeds or copies a login into that home. With no
    login there it logs
    `no Codex login in the round's Codex home <home> (no auth.json); trying the worker's Codex credential`
    and the worker's credential applies: an API key in `codex/provider.env`
@@ -213,7 +217,7 @@ naming what it switched to. Running out of quota is never logged as an error.
    puts `CODEX_HOME` on `vibe-agent-state`, which is still not mounted in a
    round, so that case logs
    `no Codex login at <home>/auth.json in the round (no auth.json); skipping the codex fallback`
-   and goes on to Opus, then DeepSeek.
+   and continues to DeepSeek after any eligible Fable step-down.
 
    The login in the round's Codex home must be its own. If its `auth.json` is
    a copy of the worker's one-time login seed
@@ -230,7 +234,7 @@ naming what it switched to. Running out of quota is never logged as an error.
    Do not copy the worker's seed or the worker's agent-state `auth.json` there.
    Issue #5127 (a follow-up to Issue #5083) added this.
 4. **Opus.** When Astra is unavailable or usage-limited, a configured Fable
-   round tries `claude-opus-5-5` at `xhigh` across every available Claude subscription.
+   round tries `claude-opus-5-6` at `xhigh` across every available Claude subscription.
    Fable refusals do not exclude those subscriptions from Opus. A missing
    Codex executable also skips Astra and reaches Opus; other execution failures
    still stop the round.
@@ -266,8 +270,8 @@ when it ends.
 and a hidden marker:
 
 ```text
-_Review run: provider claude · model claude-fable-5-2 · effort high · cost unknown._
-<!-- vibe-review-run round="20261016-101500" attempt="1" provider="claude" models="claude-fable-5-2" effort="high" usd="unknown" -->
+_Review run: provider claude · model claude-opus-5-6 · effort high · cost unknown._
+<!-- vibe-review-run round="20261016-101500" attempt="1" provider="claude" models="claude-opus-5-6" effort="high" usd="unknown" -->
 ```
 
 and appends the PR to the round's `posted.jsonl`. After the round, whether it

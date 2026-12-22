@@ -107,9 +107,9 @@ async function run(
         prompt: "test",
         phase: "issue",
         agentProvider: "gemini",
-        // The image stamp names the providers the container installed.
+        // Host-native replay: this fixture exercises the CLI session refusal.
         env: (name: string) =>
-          name === IMAGE_AGENT_PROVIDERS_ENV ? "claude,gemini" : undefined,
+          name === IMAGE_AGENT_PROVIDERS_ENV ? "" : undefined,
         agentBinaryPath: stub.path,
         timeoutSeconds: 30,
         killAfterSeconds: 2,

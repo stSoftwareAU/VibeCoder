@@ -128,7 +128,7 @@ const FABLE_5_PRICING: ModelPricing = {
 };
 
 /**
- * Claude Opus 5.5 — current top tier, replacing Fable (Issue #2543).
+ * Claude Opus 5.5 and 5.6 (Issue #2543).
  *
  * Cheaper than Opus 5.0-5.4/4.5+ on every rate, and cache hits/refreshes are
  * priced at 0.05x the base input rate rather than the usual 0.1x.
@@ -159,7 +159,7 @@ const OPUS_PRICING_LEGACY: ModelPricing = {
 };
 
 /**
- * Claude Sonnet 5 — current Sonnet (Issue #747).
+ * Claude Sonnet 5.0 (Issue #747).
  *
  * $2/$10 looks like the expired introductory rate and is not. Anthropic's
  * pricing page (https://platform.claude.com/docs/en/about-claude/pricing)
@@ -173,6 +173,12 @@ const SONNET_5_PRICING: ModelPricing = {
   outputPerMillion: 10,
   cacheWritePerMillion: 2.50,
   cacheReadPerMillion: 0.20,
+};
+
+/** Anthropic list prices, 2026-12-22. Sonnet 5.5 and 5.6 read cache at 5%. */
+const SONNET_5_5_PRICING: ModelPricing = {
+  ...SONNET_5_PRICING,
+  cacheReadPerMillion: 0.10,
 };
 
 /** Claude Sonnet 4.x pricing (Issue #1400) — dearer than Sonnet 5. */
@@ -384,7 +390,7 @@ const DEEPSEEK_FLASH_PRICING: ModelPricing = {
 export const TIER_CURRENT_PRICING: ReadonlyMap<string, ModelPricing> = new Map([
   ["fable", FABLE_5_2_PRICING],
   ["opus", OPUS_5_5_PRICING],
-  ["sonnet", SONNET_5_PRICING],
+  ["sonnet", SONNET_5_5_PRICING],
   // Not Haiku 5.5's row, though `haiku` now serves Haiku 5.5 (Issue #3400):
   // the credit log records the requested alias, not the served model, so the
   // alias keeps the flat 4.x rate that bounds both generations (Issue #3399).
@@ -412,9 +418,10 @@ export const MODEL_PRICING: ReadonlyMap<string, ModelPricing> = new Map([
   ["claude-fable-5-1", FABLE_5_1_PRICING],
   // Claude Fable 5 — the previous top tier (Issue #2619)
   ["claude-fable-5", FABLE_5_PRICING],
-  // Claude Opus 5.5 — current top tier, cheaper than Opus 5.0-5.4 (Issue
+  // Claude Opus 5.5 and 5.6 — cheaper than Opus 5.0-5.4 (Issue
   // #2543). Listed before the broader `claude-opus-5` key per the
   // more-specific-first rule above.
+  ["claude-opus-5-6", OPUS_5_5_PRICING],
   ["claude-opus-5-5", OPUS_5_5_PRICING],
   // Claude Opus 5.0-5.4 — same reduced price point as Opus 4.8 (Issue #3559)
   ["claude-opus-5", OPUS_PRICING_MODERN],
@@ -427,9 +434,10 @@ export const MODEL_PRICING: ReadonlyMap<string, ModelPricing> = new Map([
   ["claude-opus-4", OPUS_PRICING_LEGACY],
   // Claude Sonnet 5 is cheaper than the 4.x line (Issue #747); the broader claude-sonnet-4 prefix catches dated 4.0/4.1/4.2
   // ids that share the 4.x rate (Issue #2407).
-  // Claude Sonnet 5.5 — same $2/$10 rate, half of Opus 5.5 (Issue #2812).
+  // Claude Sonnet 5.5 and 5.6 — half the Opus 5.5 and 5.6 rates (Issue #2812).
   // Listed before claude-sonnet-5 so first-match lookup names it explicitly.
-  ["claude-sonnet-5-5", SONNET_5_PRICING],
+  ["claude-sonnet-5-6", SONNET_5_5_PRICING],
+  ["claude-sonnet-5-5", SONNET_5_5_PRICING],
   ["claude-sonnet-5", SONNET_5_PRICING],
   ["claude-sonnet-4-6", SONNET_4_PRICING],
   ["claude-sonnet-4", SONNET_4_PRICING],
@@ -688,9 +696,8 @@ export function lookupModelPricing(model: string): ModelPricing | null {
       return cheapCache ? FABLE_5_1_PRICING : FABLE_5_PRICING;
     }
     if (parsed.tier === "sonnet") {
-      return parsed.major >= SONNET_MODERN_MIN_MAJOR
-        ? SONNET_5_PRICING
-        : SONNET_4_PRICING;
+      if (parsed.major < SONNET_MODERN_MIN_MAJOR) return SONNET_4_PRICING;
+      return parsed.minor >= 5 ? SONNET_5_5_PRICING : SONNET_5_PRICING;
     }
     // Both halves matter, as for Opus: the band arrived with Haiku 5.5.
     return parsed.major >= HAIKU_5_5_MIN_MAJOR &&

@@ -14,9 +14,9 @@
  * ({@link ClaudeCredentialPool.selectAvailable}), so one exhausted window
  * does not stop the fleet review while the pool holds another.
  *
- * Review preference: Fable across every available Claude subscription,
- * then Codex Astra, then Opus across the available Claude subscriptions,
- * then DeepSeek. Codex requires a credential reachable inside the round.
+ * Use the configured model (default Opus 5.6) across the Claude pool,
+ * then Codex Astra and DeepSeek. Only an explicit Fable selection adds an
+ * Opus step after Astra. Codex requires a credential reachable inside the round.
  *
  * Each link runs only once the one before it is spent. A usage limit is the
  * only thing that moves the round on: an attempt that fails for any other
@@ -56,8 +56,22 @@ import {
 } from "./review_round_guard.ts";
 import { buildCodexArgs, composeCodexPrompt } from "./codex_executor.ts";
 import { CODEX_OUTPUT_ADAPTER } from "./codex_output_adapter.ts";
-import { DEFAULT_CODEX_MODEL_TOP_TIER } from "./config_defaults.ts";
+import {
+  DEFAULT_CLAUDE_REVIEW_MODEL,
+  DEFAULT_CODEX_MODEL_TOP_TIER,
+} from "./config_defaults.ts";
 import { buildDeepSeekChildEnv } from "./deepseek_env.ts";
+import { resolveAgentStateDir } from "./agent_state_dir.ts";
+import { runningInContainerImage } from "./container_stamp.ts";
+import { PROVIDER_ISOLATION_FAILED_MARKER } from "./failure_diagnosis.ts";
+import { resolveExecutable } from "./gh_guard_shim.ts";
+import { maskedAgentSpawn } from "./agent_credential_mask.ts";
+import {
+  prepareVerifiedProviderInvocation,
+  sweepProviderInvocationState,
+} from "./provider_invocation.ts";
+import { redactSecrets } from "./secret_redaction.ts";
+import { ensureStateDir, sharedTmpStateDir } from "./private_cache_dir.ts";
 import {
   REVIEW_RUN_FILE,
   type ReviewRunAttempt,
@@ -68,7 +82,7 @@ export { REVIEW_RUN_FILE, type ReviewRunAttempt, type ReviewRunRecord };
 
 /**
  * The fallback provider's model for a round (Issue #3632): DeepSeek's best.
- * The pinned `claude-opus-5-5` id would be silently remapped by the endpoint
+ * A Claude model id would be silently remapped by the endpoint
  * anyway — asking for the model the operator chose is the honest spelling.
  */
 export const REVIEW_FALLBACK_MODEL = "deepseek-v4-pro";
@@ -76,11 +90,10 @@ export const REVIEW_FALLBACK_MODEL = "deepseek-v4-pro";
 /**
  * Where a Fable round steps down to on the same subscription when it hits a
  * usage limit (Issue #5081). Fable can be capped at a share of the weekly
- * limit apart from the rest of the plan, so Opus 5.5 — the previous reviewer —
- * may still have budget; `xhigh` because Opus at `xhigh` is what reviewed
- * before Fable 5.2 at `high` replaced it.
+ * limit apart from the rest of the plan, so the default Opus reviewer
+ * may still have budget. Keep the configured Fable path's `xhigh` effort.
  */
-export const REVIEW_STEP_DOWN_MODEL = "claude-opus-5-5";
+export const REVIEW_STEP_DOWN_MODEL = DEFAULT_CLAUDE_REVIEW_MODEL;
 export const REVIEW_STEP_DOWN_EFFORT = "xhigh";
 
 /**
@@ -216,12 +229,14 @@ export interface ReviewRoundDeps {
   exportCodexCredential(): Promise<{ env: Record<string, string> } | null>;
   /**
    * Run `claude` with these arguments and this added environment, writing
-   * its raw output to `streamFile` when one is given.
+   * its raw output to `streamFile` when one is given. `providerId` names the
+   * provider the CLI is a client of; absent means Claude.
    */
   runClaude(
     args: string[],
     env: Record<string, string>,
     streamFile?: string,
+    providerId?: string,
   ): Promise<ReviewRoundAttempt>;
   /**
    * Run `codex exec` with these arguments, this prompt on stdin and this
@@ -484,7 +499,13 @@ export async function runReviewRound(
         const fallbackArgs = withModel(args, REVIEW_FALLBACK_MODEL);
         attempt = await runAttempt(
           { ...claudeIdentity(fallbackArgs), provider: fallback.providerId },
-          (stream) => deps.runClaude(fallbackArgs, fallback.env, stream),
+          (stream) =>
+            deps.runClaude(
+              fallbackArgs,
+              fallback.env,
+              stream,
+              fallback.providerId,
+            ),
         );
       } else {
         deps.log("no other subscription has budget; the round stays failed");
@@ -610,6 +631,119 @@ const CODEX_RAW_TAIL_BYTES = 1024 * 1024;
 
 export const CLAUDE_REVIEW_TIMEOUT_MS = 60 * 60 * 1000;
 
+/** Seams for a review agent's private boundary; production passes neither. */
+export interface ReviewAgentOptions {
+  /** The provider `claude` is a client of; absent means Claude itself. */
+  providerId?: string;
+  /** This process's environment. */
+  processEnv?: Record<string, string>;
+  unshareBinary?: string;
+}
+
+/**
+ * Where a review agent's private state goes: the container's own scratch, or
+ * beside a Codex login's home, so that a refresh outlives a killed container.
+ */
+async function reviewStateRoot(
+  codexHome: string,
+  lookup: (name: string) => string | undefined,
+): Promise<string> {
+  if (codexHome) return resolveAgentStateDir(codexHome);
+  const dir = sharedTmpStateDir("vibe-review-round", lookup);
+  const trust = await ensureStateDir(dir, lookup);
+  if (!trust.trusted) {
+    throw new Error(`review state directory refused: ${trust.reason}`);
+  }
+  return dir;
+}
+
+/** Older than any live attempt ({@link CLAUDE_REVIEW_TIMEOUT_MS}). */
+const REVIEW_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The spawn of one review agent (Issue #5973). In the container it is the
+ * worker's own private boundary, proved before use: the agent holds only its
+ * selected provider's credential and private state. Throws when the boundary
+ * cannot be proved, and `NotFound` when the CLI is missing. Outside the
+ * container the command is unchanged.
+ */
+async function reviewAgentLaunch(
+  providerId: string,
+  binary: string,
+  args: string[],
+  env: Record<string, string>,
+  options: ReviewAgentOptions,
+): Promise<{
+  binary: string;
+  options: { args: string[]; env: Record<string, string>; clearEnv: boolean };
+  finish(): Promise<void>;
+}> {
+  const processEnv = options.processEnv ?? Deno.env.toObject();
+  const lookup = envLookup(processEnv);
+  if (!runningInContainerImage(lookup)) {
+    return {
+      binary,
+      // Codex is given its whole curated environment, Claude an overlay.
+      options: { args, env, clearEnv: providerId === CODEX_PROVIDER_ID },
+      finish: () => Promise.resolve(),
+    };
+  }
+  const provider = resolveAgentProvider(providerId);
+  // The Codex and DeepSeek environments are already complete and curated.
+  const childEnv = providerId === CLAUDE_PROVIDER_ID
+    ? provider.buildChildEnv({ ...processEnv, ...env })
+    : { ...env };
+  if (
+    !binary.includes("/") &&
+    resolveExecutable(binary, childEnv.PATH ?? "") === undefined
+  ) throw new Deno.errors.NotFound(`${binary} is not on PATH`);
+  const cleanupFailed = (error: unknown) =>
+    console.error(
+      `[PROVIDER_ISOLATION_CLEANUP_FAILED] ${
+        redactSecrets(error instanceof Error ? error.message : String(error))
+      }`,
+    );
+  const codexHome = (childEnv[CODEX_HOME_ENV_VAR] ?? "").trim();
+  try {
+    if (codexHome) {
+      // Rounds run side by side, so only state too old to be live is removed.
+      await sweepProviderInvocationState(
+        codexHome,
+        Date.now(),
+        REVIEW_STATE_MAX_AGE_MS,
+      ).catch(cleanupFailed);
+    }
+    const invocation = await prepareVerifiedProviderInvocation({
+      provider,
+      childEnv,
+      env: lookup,
+      workDir: lookup("WORK_DIR") ?? "",
+      cwd: Deno.cwd(),
+      stateRoot: await reviewStateRoot(codexHome, lookup),
+      unshareBinary: options.unshareBinary,
+    });
+    await invocation.started();
+    const spawn = maskedAgentSpawn(
+      binary,
+      args,
+      invocation.masks,
+      options.unshareBinary,
+      [invocation.rootMask],
+    );
+    return {
+      binary: spawn.binary,
+      options: { args: spawn.args, env: childEnv, clearEnv: true },
+      finish: () => invocation.finish().catch(cleanupFailed),
+    };
+  } catch (error) {
+    throw new Error(
+      `${PROVIDER_ISOLATION_FAILED_MARKER} ${
+        redactSecrets(error instanceof Error ? error.message : String(error))
+      }`,
+    );
+  }
+}
+
 /**
  * Run `claude`, passing its output straight through to this process's own
  * stdout and stderr (the runner logs the container's output) while keeping
@@ -619,13 +753,15 @@ export const CLAUDE_REVIEW_TIMEOUT_MS = 60 * 60 * 1000;
  * full, and only its readable lines ({@link renderStreamLine}) are passed
  * through and kept for the usage-limit check.
  *
- * A non-positive `timeoutMs` is a timed-out attempt and does not spawn.
+ * A non-positive `timeoutMs` is a timed-out attempt and does not spawn. In the
+ * container the CLI runs in its own private boundary ({@link reviewAgentLaunch}).
  */
 export async function runClaudeCli(
   args: string[],
   env: Record<string, string>,
   streamFile?: string,
   timeoutMs: number = CLAUDE_REVIEW_TIMEOUT_MS,
+  options: ReviewAgentOptions = {},
 ): Promise<ReviewRoundAttempt> {
   if (!(timeoutMs > 0)) {
     const message = `claude timed out after ${timeoutMs}ms\n`;
@@ -635,10 +771,17 @@ export async function runClaudeCli(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let child: Deno.ChildProcess;
+  let launch: Awaited<ReturnType<typeof reviewAgentLaunch>> | undefined;
   try {
-    child = new Deno.Command("claude", {
+    launch = await reviewAgentLaunch(
+      options.providerId ?? CLAUDE_PROVIDER_ID,
+      "claude",
       args,
       env,
+      options,
+    );
+    child = new Deno.Command(launch.binary, {
+      ...launch.options,
       stdin: "null",
       stdout: "piped",
       stderr: "piped",
@@ -650,6 +793,7 @@ export async function runClaudeCli(
     }\n`;
     await Deno.stderr.write(new TextEncoder().encode(message));
     clearTimeout(timer);
+    await launch?.finish();
     return { code: 127, output: message };
   }
   let tail = "";
@@ -707,6 +851,7 @@ export async function runClaudeCli(
     return { code: status.code, output: tail };
   } finally {
     clearTimeout(timer);
+    await launch.finish();
   }
 }
 
@@ -730,6 +875,7 @@ export async function runCodexCli(
   streamFile?: string,
   timeoutMs: number = CLAUDE_REVIEW_TIMEOUT_MS,
   binary = "codex",
+  options: ReviewAgentOptions = {},
 ): Promise<ReviewRoundAttempt> {
   const encoder = new TextEncoder();
   if (!(timeoutMs > 0)) {
@@ -740,13 +886,19 @@ export async function runCodexCli(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   let child: Deno.ChildProcess;
+  let launch: Awaited<ReturnType<typeof reviewAgentLaunch>> | undefined;
   try {
     // The env is the whole curated child environment: nothing of this
     // process's own (its Claude, DeepSeek or metered OpenAI keys) is inherited.
-    child = new Deno.Command(binary, {
+    launch = await reviewAgentLaunch(
+      CODEX_PROVIDER_ID,
+      binary,
       args,
       env,
-      clearEnv: true,
+      options,
+    );
+    child = new Deno.Command(launch.binary, {
+      ...launch.options,
       stdin: "piped",
       stdout: "piped",
       stderr: "piped",
@@ -758,6 +910,7 @@ export async function runCodexCli(
     }\n`;
     await Deno.stderr.write(encoder.encode(message));
     clearTimeout(timer);
+    await launch?.finish();
     return {
       code: 127,
       output: message,
@@ -843,6 +996,7 @@ export async function runCodexCli(
     return { code: status.code, output, usageLimited: isUsageLimited };
   } finally {
     clearTimeout(timer);
+    await launch.finish();
   }
 }
 
@@ -1116,8 +1270,15 @@ export function createReviewRoundDeps(
       }
       return { env: childEnv };
     },
-    runClaude: runClaudeCli,
-    runCodex: runCodexCli,
+    runClaude: (args, env, streamFile, providerId) =>
+      runClaudeCli(args, env, streamFile, undefined, {
+        providerId,
+        processEnv: options.env,
+      }),
+    runCodex: (args, stdin, env, streamFile) =>
+      runCodexCli(args, stdin, env, streamFile, undefined, undefined, {
+        processEnv: options.env,
+      }),
     recordRun: async (roundDir, record) => {
       // Best effort: an unwritable round directory leaves the reviews
       // without a named model ("cost unknown"), never a failed round.

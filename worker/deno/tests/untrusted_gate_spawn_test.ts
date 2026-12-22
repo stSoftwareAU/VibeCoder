@@ -602,6 +602,52 @@ Deno.test("the repository's declared credentials reach the command and only it (
   });
 });
 
+Deno.test("a command run outside its clone takes the credentials of the checkout it names (Issue #5957)", async () => {
+  await withCheckout(async (cwd) => {
+    // The command's output depends on the token it is handed, as a real
+    // install does: the declared token installs, an absent one is refused.
+    const spawn: typeof runWithTimeout = async (_exe, _args, options) => ({
+      ok: true,
+      value: {
+        ...OK,
+        stdout: options?.env?.NPM_TOKEN === "declared"
+          ? "installed with the declared token"
+          : "npm error code E401 Unauthorized",
+      },
+    });
+    // Only the named clone declares a token; the cwd (empty) declares none.
+    const deps = {
+      spawn,
+      drop: identityDrop,
+      source: SOURCE,
+      trimRefused: false,
+      credentials: (dir: string) => {
+        const declared: Record<string, string> = dir === "/work/clone"
+          ? { NPM_TOKEN: "declared" }
+          : {};
+        return Promise.resolve(declared);
+      },
+    };
+    const named = await runRepositoryCommand(
+      "deno",
+      ["task", "check"],
+      { cwd, timeoutMs: 1000, credentialDir: "/work/clone" },
+      deps,
+    );
+    assert(named.ok);
+    assertEquals(named.value.stdout, "installed with the declared token");
+
+    const omitted = await runRepositoryCommand(
+      "deno",
+      ["task", "check"],
+      { cwd, timeoutMs: 1000 },
+      deps,
+    );
+    assert(omitted.ok);
+    assertEquals(omitted.value.stdout, "npm error code E401 Unauthorized");
+  });
+});
+
 Deno.test("a credential source that fails stops the command from running (Issue #4659)", async () => {
   await withCheckout(async (cwd) => {
     const { calls, spawn } = recordingSpawn();

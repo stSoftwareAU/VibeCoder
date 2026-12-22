@@ -102,6 +102,25 @@ summarise, authorised.
 
 ## Coding Principles
 
+- **Material, scoped improvements fleet-wide.** Deliver the smallest complete
+  meaningful improvement against trusted current intent. This applies in every
+  repository, including Vibe Coder, across implementation, independent review
+  and re-review, feedback and babysitter, CI repair, conflict/sync, milestone
+  rollup, dependency/security and documentation lanes, and human/bot-authored
+  PRs. Correct material regressions, newly exposed or aggravated defects and
+  unmet approved requirements within the delivered scope. Preserve current
+  contracts, required checks, regression protection and independent review;
+  the correct `Part of #N` increment rule still applies. Deduplicate and link
+  actionable unrelated pre-existing defects through the existing `idle-task`
+  split-out machinery; they do not block this improvement. Insignificant
+  preferences and nits need neither changes nor tickets. Before applying any
+  human or bot finding, check its reviewed revision, current requirement,
+  relevant callers and a reproducer or precise source/contract evidence. A
+  suggested fix never authorises changing another caller's contract. Fix a
+  valid material defect even when its suggested fix is wrong; answer false,
+  stale or inapplicable claims individually with independently checked
+  evidence. Confidence and implementer assertions are insufficient. Unknown
+  claims remain unresolved in the existing independent review/retry path.
 - **KISS** — Favour simplicity; avoid unnecessary complexity. Prefer the
   approach with fewer moving parts and less indirection, even if it costs a few
   more lines. Before picking a rung, read the code the change touches — its
@@ -129,7 +148,7 @@ summarise, authorised.
   copy, because every change still has to land twice. Duplicated text is not
   duplicated knowledge: extract only what every copy would need the same edit
   for if the rule changed.
-- **Dead code and dead tests are hazards, not safety nets.** On every change, remove superseded or unreachable code, obsolete tests and assertions, and unused configuration in the affected paths. Never keep an old/wrong calculation as a fallback, shadow path or compatibility copy merely to "play safe". Git preserves history. Keep only demonstrably required compatibility behaviour, with an explicit current contract and tests. Apply this rule to coding, reviews and idle-task clean-ups alike.
+- **Dead code and dead tests are hazards, not safety nets.** On every change, remove superseded or unreachable code, obsolete tests and assertions, and unused configuration in the affected paths. Never keep an old/wrong calculation as a fallback, shadow path or compatibility copy merely to "play safe". A migration is complete only when the old implementation is no longer present. Git preserves history. Keep only demonstrably required compatibility behaviour, with an explicit current contract and tests. Apply this rule to coding, reviews and idle-task clean-ups alike.
 - **Replacing a rule deletes the old one.** When an issue changes a rule, the
   new rule replaces the old one in the same PR. Do not keep the old rule as a
   fallback, and do not combine the two (`min`, `max`, "whichever is
@@ -2081,12 +2100,14 @@ does not depend on the agent noticing:
   - a network command (`curl`, `wget`, `nc`, `iwr` and the like) or
     interpreter network API to a host outside the package hosts of
     `egress_allowlist.ts` (loopback aside), or to an unreadable host. A host is
-    read from a URL under any scheme except `file://`, or from a quoted string
-    literal that is an argument of a function call (it sits inside the call's
-    parentheses, for example `FTP('evil.example')` or
+    read from a URL under any scheme except `file://`. The URL walk resumes
+    after each scheme's `://`, including `file://`, so a second URL starting
+    inside the matched authority is read too. Hosts are also read from a quoted
+    string literal that is an argument of a function call (it sits inside the
+    call's parentheses, for example `FTP('evil.example')` or
     `connect(443, "203.0.113.9")`; a `$(…)` command substitution or a bare
-    argument such as `grep "foo.bar"` is not a call). A literal whose quotes are
-    backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts when
+    argument such as `grep "foo.bar"` is not a function call). A literal whose
+    quotes are backslash-escaped (`FTP(\"evil.example\")`) is read too. A literal counts when
     it is an argument of a call opened on its own row or on an earlier code row of
     the same hunk: a comment or blank row carries the open call, and a non-code
     row such as a metadata key (`name:`) ends it. A literal also counts when it
@@ -2099,7 +2120,7 @@ does not depend on the agent noticing:
     it also names. A `)` with no opener in the hunk is taken to close a call
     opened above it, so the literals before it count. Not read: a host built at
     run time (concatenated, read from a file, or an `env:` value) and passed to
-    a program the scan does not list. The quoted literal's whole
+    a program the scan does not list. The literal's whole
     content must be a host name, a bare or bracketed IPv6 address
     (`[2001:db8::1]:443`; eight groups of one to four hex digits, or fewer
     around one `::`, so a clock time such as `08:00:00` is not one) or an IPv4
@@ -2115,10 +2136,28 @@ does not depend on the agent noticing:
     `require(`, `import(`, `__import__(` or `importlib.import_module(` is a
     module specifier and is not read. A host-shaped dotted call argument that is
     not a host, such as a config key (`core.getInput('node.version')`), fires
-    too, because the scan cannot tell the two apart (fail closed). A quoted
-    literal, or a host read from a URL under a scheme other than http(s), can
-    add a finding but never clears one: a network command or interpreter network
-    API whose target cannot be read still fails closed, even when a package host
+    too, because the scan cannot tell the two apart (fail closed).
+    Shell assignments (`HOST=evil.example`, with or without
+    quotes, including `export`, `readonly`, `local`, `declare` and `typeset`)
+    and literal positional shell arguments count too, independent of the program
+    name. Shell quoting and backslash escapes are decoded before the same
+    `hostOfLiteral` classifier reads the whole value. Thus
+    `./send-report evil.example` and `./send-report "evil.example"` both fire.
+    Ambiguous dotted names (`dotnet test "MyApp.Tests"`, `grep "foo.bar"`,
+    `--query Invalidation.Id`) fire too: the scan cannot distinguish a file
+    name, config key or query from a host and deliberately fails closed.
+    Shell comparison commands (`[`, `[[`, `test`), known non-target option
+    values, redirections and trailing comments are not positional destinations.
+    For an unknown option, a following separate word is positional; an attached
+    option value is outside this positional-literal rule. `1.2.3`-style versions,
+    recognised file extensions, package hosts and loopback keep their exclusions.
+    For shell assignment and positional-argument reads, closed GitHub `${{ }}`
+    expressions are opaque runtime values; an unclosed span fails closed. The
+    quoted call-argument rule above still applies. Nested command reads share a
+    linear budget; exhaustion is a finding.
+    A literal, or a host read from a URL under a scheme other than http(s),
+    can add a finding but never clears one: a network command or interpreter
+    network API whose target cannot be read still fails closed, even when a package host
     or loopback literal or non-http URL also appears on the row. Since
     Issue #5964, each network command (`curl`, `wget`,
     `iwr`/`Invoke-WebRequest`, `irm`/`Invoke-RestMethod`, `nc`, `ncat` and
@@ -2145,10 +2184,16 @@ does not depend on the agent noticing:
     scalar owned by `run`/`script` (key-shaped or not, such as an object-literal
     property), or a key-less line of a block scalar whose owner is not visible
     in the hunk) that names a URL under any scheme except `file://`, or a
-    call-argument host literal, to a host outside the package hosts (loopback
-    aside, as above), unless every
+    call-argument host literal, shell assignment or positional host argument,
+    to a host outside the package hosts (loopback aside, as above), unless every
     command on the row is `echo` or `printf` (a row naming no command, such as
-    a bare `HOST="x"` assignment, is still judged). Value rows (`name:`, an
+    a bare `HOST="x"` assignment, is still judged). Separators (`;`, `&&`, `|`)
+    inside quoted print arguments are text, but only on a row known to start
+    outside quotes: a one-row `run:` value, or a line of a visible `run: |`
+    block whose earlier lines close their own quotes. Actual command separators
+    and commands in substitutions are still judged. So are a `printf` whose first
+    argument is or may be an option (`-v` can run a quoted substitution) and a
+    print redirected to `/dev/tcp` or `/dev/udp`. Value rows (`name:`, an
     `env:` or `with:` value) are not judged. A line of a block scalar under another key
     (`body: |`, an `env:` variable) is not shell;
   - in a deployment workflow (file name matches deploy, release or publish, or

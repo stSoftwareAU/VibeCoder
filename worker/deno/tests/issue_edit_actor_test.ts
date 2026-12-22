@@ -394,7 +394,7 @@ Deno.test("issue_edit_actor - asks for the newest 100 body edits by default (Iss
 
   assertStringIncludes(
     captured[0]!.join(" "),
-    "userContentEdits(first:100){totalCount nodes{editedAt editor{login}}}",
+    "userContentEdits(first:100){totalCount nodes{editedAt editor{__typename login}}}",
   );
 });
 

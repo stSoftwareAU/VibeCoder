@@ -2,7 +2,7 @@
 import type { RoleSelection } from "./types.ts";
 import {
   DEFAULT_CLAUDE_MODEL_ISSUE,
-  DEFAULT_CLAUDE_MODEL_TOP_TIER,
+  DEFAULT_CLAUDE_REVIEW_MODEL,
   DEFAULT_CODEX_MODEL,
   DEFAULT_CODEX_MODEL_TOP_TIER,
 } from "../config_defaults.ts";
@@ -287,8 +287,7 @@ export function validateRoleProviders(config: WorkerConfig): void {
 type OrchestrationRole = "manager" | "executor" | "reviewer";
 
 /**
- * Each role's default model, per provider (owner policy 2026-11-12, Issue
- * #5081): Fable reviews, Opus manages, Sonnet executes, and on Codex each role
+ * Opus 5.6 reviews, Opus manages, Sonnet executes, and on Codex each role
  * takes the similar OpenAI tier — Astra reviews, 6.1 Sol manages and executes.
  * A provider with no row here leaves the model to the CLI.
  */
@@ -308,7 +307,7 @@ const ROLE_DEFAULTS: Readonly<
     },
     reviewer: {
       provider: "claude",
-      model: DEFAULT_CLAUDE_MODEL_TOP_TIER,
+      model: DEFAULT_CLAUDE_REVIEW_MODEL,
       effort: "high",
     },
   },

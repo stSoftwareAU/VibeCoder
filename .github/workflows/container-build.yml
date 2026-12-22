@@ -142,6 +142,19 @@ jobs:
           echo "=== docker build ==="
           docker build -f /tmp/Containerfile.stripped -t "${IMAGE}" container/
 
+      - name: Verify patched browser and MCP offline
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/browser-security-smoke.sh "${IMAGE}"
+
+      # Issue #6067: prove the retired tools are absent from the fresh image.
+      - name: Verify retired tools are absent from the image
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/retired-tools-absent.sh "${IMAGE}" floci
+
       - name: Verify the baked toolchain
         if: env.IMAGE_CHANGED == 'true'
         run: |
@@ -700,6 +713,19 @@ jobs:
           echo "=== docker build (arm64) ==="
           docker build -f /tmp/Containerfile.stripped --tag "${IMAGE}" container/
 
+      - name: Verify patched browser and MCP offline
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/browser-security-smoke.sh "${IMAGE}"
+
+      # Issue #6067: prove the retired tools are absent from the fresh arm64 image.
+      - name: Verify retired tools are absent from the image
+        if: env.IMAGE_CHANGED == 'true'
+        run: |
+          set -euo pipefail
+          .github/scripts/retired-tools-absent.sh "${IMAGE}" floci
+
       - name: Verify the arm64 Node runtime against the manifest
         if: env.IMAGE_CHANGED == 'true'
         run: |
@@ -743,3 +769,4 @@ jobs:
             echo "FAILED: arm64 gemini reports '${gemini_reported}', expected a version containing ${gemini_pin}" >&2
             exit 1
           fi
+

@@ -109,7 +109,7 @@ export const REVIEW_DISMISSAL_MESSAGES: Record<ReviewDismissalOutcome, string> =
     permanently_failed:
       "Not addressed after two automated attempts — see the PR thread.",
     rebuttal:
-      "Answered with a rebuttal — no code change was made. See the PR thread.",
+      "Answered with a rebuttal — rejected findings require no code change. See the PR thread for fixes and independently checked evidence.",
     handed_off:
       "Not addressed — handed off to a follow-up issue. See the PR thread.",
   };

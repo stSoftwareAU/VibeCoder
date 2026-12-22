@@ -7,6 +7,7 @@ import {
   type PrePrVerifierDeps,
   type PrePrVerifierInput,
   type PrePrVerifierResult,
+  runPrePrVerifier,
 } from "../lib/pre_pr_verifier.ts";
 import type { Logger } from "../types.ts";
 import { makeRecordingLogger } from "./support/fake_claim_hub.ts";
@@ -15,6 +16,13 @@ import {
   FIRST,
   verifierInput as baseInput,
 } from "./support/babysitter_verifier_fixtures.ts";
+import {
+  ARITHMETIC,
+  LINT,
+  rebuttalFixture,
+  VALID,
+} from "./support/review_rebuttal_fixture.ts";
+import { commitFile } from "./support/git_repo_fixture.ts";
 
 const SECOND = "**`b.ts:2`**: second problem\n\n**Fix:** fix the second";
 const THIRD = "**`c.ts:3`**: third problem\n\n**Fix:** fix the third";
@@ -71,7 +79,7 @@ Deno.test("babysitter review verifier - a partial fix is not verified and its no
   );
 });
 
-Deno.test("babysitter review verifier - a substantiated false-positive rebuttal recorded as fixed verifies", async () => {
+Deno.test("babysitter review verifier - legacy fixed records remain readable", async () => {
   const note =
     "The concern was a false positive: the branch is unreachable, see the guard at a.ts:9";
   const fake = fakeVerifier(() =>
@@ -466,4 +474,125 @@ Deno.test("babysitter review verifier - one finding fixed and one split out veri
     outcomes[0]!.reason,
     "fixed in a.ts; split out: Split out to #77",
   );
+});
+
+Deno.test("babysitter verifier - mixed valid and invalid advice resolves only after a contract-preserving display fix", async () => {
+  const f = await rebuttalFixture();
+  try {
+    const bug = await commitFile(
+      f.clone,
+      "display.ts",
+      'import { adjustment } from "./adjust.ts";\nexport const amount = Math.max(0, adjustment(2, 5));\n',
+      "bad display",
+    );
+    const broken = await import(
+      new URL(`${f.clone}/display.ts?${bug}`, "file://").href
+    );
+    assertEquals(broken.amount, 0);
+    const input = baseInput({
+      repoPath: f.clone,
+      baseRef: f.baseSha,
+      reviews: [{ id: 10, body: `${LINT}\n\n${VALID}` }],
+      agentReply: "Everything is correct, high confidence.",
+    });
+    const invalid = f.disproof(LINT);
+    let verdicts = [invalid, {
+      index: 2,
+      verdict: "not fixed" as const,
+      note: "The display returns 0 rather than the signed -3.",
+    }];
+    let result = await verifyBabysitterReviews(input, {
+      verify: runPrePrVerifier,
+      verifierDeps: f.deps(verdicts),
+    });
+    assertEquals(result[0]!.verified, false);
+    assertStringIncludes(result[0]!.reason, "not fixed");
+    const fixed = await commitFile(
+      f.clone,
+      "display.ts",
+      'import { adjustment } from "./adjust.ts";\nexport const amount = adjustment(2, 5);\n',
+      "preserve signed display",
+    );
+    const display = await import(
+      new URL(`${f.clone}/display.ts?${fixed}`, "file://").href
+    );
+    const ledger = await import(
+      new URL(`${f.clone}/adjust.ts`, "file://").href
+    );
+    assertEquals(display.amount, -3);
+    assertEquals(ledger.ledger, -3);
+    verdicts = [{
+      ...invalid,
+      evidence: { ...invalid.evidence!, headSha: fixed },
+    }, {
+      index: 2,
+      verdict: "fixed",
+      note: "Display and ledger both return the required -3.",
+    }];
+    result = await verifyBabysitterReviews(input, {
+      verify: runPrePrVerifier,
+      verifierDeps: f.deps(verdicts),
+    });
+    assertEquals(result[0]!.verified, true);
+    assertStringIncludes(result[0]!.rebuttal!, "side effect");
+    assertEquals(result[0]!.revisions, { headSha: fixed, baseSha: f.baseSha });
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("babysitter verifier - distinct proved rebuttal resolves; missing, duplicate, unknown and fabricated outcomes stay open", async () => {
+  const f = await rebuttalFixture();
+  try {
+    const input = baseInput({
+      repoPath: f.clone,
+      baseRef: f.baseSha,
+      reviews: [{ id: 1, body: ARITHMETIC }],
+    });
+    const good = f.disproof(ARITHMETIC);
+    const accepted = await verifyBabysitterReviews(input, {
+      verify: runPrePrVerifier,
+      verifierDeps: f.deps([good]),
+    });
+    assertEquals(accepted[0]!.verified, true);
+    assertStringIncludes(accepted[0]!.rebuttal!, "ledger from -3 to 0");
+    for (
+      const verdicts of [[], [good, good], [{
+        ...good,
+        evidence: { ...good.evidence!, headSha: f.baseSha },
+      }], [{
+        ...good,
+        evidence: {
+          ...good.evidence!,
+          sources: [{ file: "adjust.ts", quote: "invented" }],
+        },
+      }]]
+    ) {
+      const result = await verifyBabysitterReviews(input, {
+        verify: runPrePrVerifier,
+        verifierDeps: f.deps(verdicts),
+      });
+      assertEquals(result[0]!.verified, false);
+      assertEquals(result[0]!.rebuttal, undefined);
+    }
+    const deps = f.deps([]);
+    deps.ask = async () => ({
+      ok: true,
+      value: {
+        exitCode: 0,
+        timedOut: false,
+        output:
+          '{"summary":"unknown","findings":[],"testChanges":"none","earlierFindings":[{"index":1,"verdict":"probably false","note":"confident"}]}',
+      },
+    });
+    const unknown = await verifyBabysitterReviews(input, {
+      verify: runPrePrVerifier,
+      verifierDeps: deps,
+    });
+    assertEquals(unknown[0]!.verified, false);
+    assertEquals(unknown[0]!.unavailable, true);
+    assertStringIncludes(unknown[0]!.reason, "invalid earlierFindings verdict");
+  } finally {
+    await f.cleanup();
+  }
 });

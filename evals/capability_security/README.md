@@ -1,5 +1,11 @@
 # Capability-security evaluation
 
+The explicitly invoked [retired-path evaluation](../retired_paths/README.md)
+reuses this subscription provider, container runner and parent-memory protection
+with its own fixed contracts and acceptance tests. The
+[reviewer accuracy benchmark](../reviewer_accuracy/README.md) reuses the
+subscription provider.
+
 Run a small matched comparison from `worker/deno`:
 
 ```sh

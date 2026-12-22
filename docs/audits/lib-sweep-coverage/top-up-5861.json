@@ -1,0 +1,13 @@
+{
+  "issue": 5861,
+  "chunk": "top-up-5861",
+  "title": "top-up: GitHub App token selection for workflows, and the worker's App identity",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5861",
+  "definition": "Parses the operator's app_token_workflows selection and renders the App-token template, trust policy and prerequisites; its only I/O is one gh api read through the caller's runner. The App identity module holds the login and claim account registered at startup and rewrites gh arguments and output; it does no I/O of its own.",
+  "status": "claimed",
+  "sweptAt": "15afa394bccfb1c11a9cbc3ab090cf09d17e942a",
+  "paths": [
+    "worker/deno/lib/app_token_workflows.ts",
+    "worker/deno/lib/github_app_identity.ts"
+  ]
+}

@@ -15,6 +15,13 @@
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
 
+import {
+  PLAYWRIGHT_BROWSER_REVISION,
+  PLAYWRIGHT_BROWSER_VERSION,
+  PLAYWRIGHT_FFMPEG_REVISION,
+  PLAYWRIGHT_INSTALLER_VERSION,
+} from "../setup/playwright_bundle.ts";
+import { shellCommands } from "./shell_command_words.ts";
 import { parse as parseYaml } from "@std/yaml/parse";
 import {
   codeLines,
@@ -56,6 +63,10 @@ export interface ContainerToolPin {
   version: string;
   /** Containerfile `ARG` carrying the version, e.g. `GH_VERSION`. */
   versionArg: string;
+  /** Verified browser version and archive revisions for playwright-core. */
+  browserVersion?: string;
+  browserRevision?: string;
+  ffmpegRevision?: string;
   /** Architecture (`amd64`, `arm64`) to SHA-256 of the release asset. */
   sha256: Record<string, string>;
 }
@@ -297,6 +308,52 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const ARG_NAME_RE = /^[A-Z][A-Z0-9_]*$/;
 const VERSION_RE = /^\d+(?:\.\d+)*(?:[-+][0-9A-Za-z.-]+)?$/;
 
+/** A tool the image no longer carries, and why no pin may name it (Issue #6067). */
+export interface RetiredContainerTool {
+  /** Lower-case name: an image repository's last path segment, a toolchain id or a command. */
+  name: string;
+  /** Why the tool is refused; quoted in the error a pin naming it raises. */
+  reason: string;
+}
+
+/**
+ * Tools removed from the image that no pin may reintroduce (Issue #6067).
+ *
+ * The one owner of this list. parseImage, parseTool and parseToolchain refuse
+ * a Floci image, tool, toolchain id or command named here, and
+ * findContainerfileViolations refuses a `FROM`, `COPY --from` or `--mount
+ * from=` naming a retired image, so a pin naming one fails the manifest check
+ * until this constant is edited deliberately. The absence probe
+ * `.github/scripts/retired-tools-absent.sh` (Issue #6067) takes these names as
+ * arguments; checkRetiredToolsWorkflow ties the workflow's arguments to this
+ * list and requires every entry to be named.
+ */
+export const RETIRED_CONTAINER_TOOLS: readonly RetiredContainerTool[] = [
+  {
+    name: "floci",
+    reason: "Floci < 2.7.0 carries critical CVE-2026-156316 and " +
+      "CVE-2026-156317; removed in favour of the AWS Emulator (Issue #6067)",
+  },
+];
+
+/** The retired tool a name matches, compared case-insensitively. */
+function retiredToolNamed(name: string): RetiredContainerTool | undefined {
+  const lower = name.toLowerCase();
+  return RETIRED_CONTAINER_TOOLS.find((tool) => tool.name === lower);
+}
+
+/** The retired tool an image reference's repository names, if any. */
+function retiredImageIn(reference: string): RetiredContainerTool | undefined {
+  const repository = reference.split("@")[0]!;
+  const path = repository.slice(repository.lastIndexOf("/") + 1);
+  return retiredToolNamed(path.split(":")[0]!);
+}
+
+/** The refusal a pin naming a retired tool raises: the tool and why. */
+function retiredDetail(tool: RetiredContainerTool): string {
+  return `${tool.name} is retired: ${tool.reason}`;
+}
+
 /**
  * True when an image reference names the registry it comes from (Issue #728).
  *
@@ -365,6 +422,10 @@ function parseImage(value: unknown, index: number): ContainerImagePin {
   const digest = asString(raw.digest, `${field}.digest`);
   const arg = asString(raw.arg, `${field}.arg`);
 
+  const retiredImage = retiredImageIn(name);
+  if (retiredImage !== undefined) {
+    fail(`${field}.name`, retiredDetail(retiredImage));
+  }
   if (FLOATING_TAGS.has(tag)) {
     fail(`${field}.tag`, `must not be a floating alias such as "latest"`);
   }
@@ -442,6 +503,10 @@ function parseTool(value: unknown, index: number): ContainerToolPin {
   const field = `tools[${index}]`;
   const raw = asRecord(value, field);
   const name = asString(raw.name, `${field}.name`);
+  const retiredTool = retiredToolNamed(name);
+  if (retiredTool !== undefined) {
+    fail(`${field}.name`, retiredDetail(retiredTool));
+  }
   const version = parseExactVersion(raw.version, `${field}.version`);
   const versionArg = asString(raw.versionArg, `${field}.versionArg`);
 
@@ -453,6 +518,18 @@ function parseTool(value: unknown, index: number): ContainerToolPin {
     name,
     version,
     versionArg,
+    ...(raw.browserVersion === undefined ? {} : {
+      browserVersion: asString(raw.browserVersion, `${field}.browserVersion`),
+    }),
+    ...(raw.browserRevision === undefined ? {} : {
+      browserRevision: asString(
+        raw.browserRevision,
+        `${field}.browserRevision`,
+      ),
+    }),
+    ...(raw.ffmpegRevision === undefined ? {} : {
+      ffmpegRevision: asString(raw.ffmpegRevision, `${field}.ffmpegRevision`),
+    }),
     sha256: parseSha256(raw.sha256, `${field}.sha256`),
   };
 }
@@ -525,6 +602,10 @@ function parseToolchain(value: unknown, index: number): ContainerToolchainPin {
   if (!PROVIDER_ID_RE.test(id)) {
     fail(`${field}.id`, 'must be a lower-case toolchain id (e.g. "rust")');
   }
+  const retiredId = retiredToolNamed(id);
+  if (retiredId !== undefined) {
+    fail(`${field}.id`, retiredDetail(retiredId));
+  }
 
   // Exactly one of the two (Issue #1594): the Containerfile restates the pin
   // as `ARG`s, or a fragment reads it from here. Both would be two sources of
@@ -562,6 +643,12 @@ function parseToolchain(value: unknown, index: number): ContainerToolchainPin {
   // (Issue #1628). PyYAML is the library case: it ships no console script, so
   // an empty command list is legitimate there and nowhere else.
   const commands = parseNameList(raw.commands, `${field}.commands`);
+  for (const [i, command] of commands.entries()) {
+    const retired = retiredToolNamed(command);
+    if (retired !== undefined) {
+      fail(`${field}.commands[${i}]`, retiredDetail(retired));
+    }
+  }
   const modules = parseNameList(
     raw.modules,
     `${field}.modules`,
@@ -1075,9 +1162,9 @@ export function findToolchainInstallViolations(
     }
     // One dropped connection must not fail the image build (Issue #1014): the
     // fragment inherits the Containerfile's shared policy, so it has to use
-    // it. A loopback probe of a server the fragment itself started (Issue
-    // #3367: floci's smoke check against http://127.0.0.1:4566/) is not a
-    // download, so it is exempt from this rule.
+    // it. A loopback probe of a server the fragment itself started (a
+    // build-time smoke check of a loopback-only endpoint) is not a download,
+    // so it is exempt from this rule.
     if (fragmentDownloads(fragment) && !RETRY_POLICY_RE.test(fragment)) {
       violations.push(
         `${path} downloads without the \${${CURL_RETRY_ARG}} retry policy, ` +
@@ -1131,6 +1218,20 @@ export function findBrowserInstallViolations(
         "version would not be pinned anywhere",
     );
   } else {
+    for (
+      const [field, expected] of Object.entries({
+        version: PLAYWRIGHT_INSTALLER_VERSION,
+        browserVersion: PLAYWRIGHT_BROWSER_VERSION,
+        browserRevision: PLAYWRIGHT_BROWSER_REVISION,
+        ffmpegRevision: PLAYWRIGHT_FFMPEG_REVISION,
+      })
+    ) {
+      if (browser[field as keyof ContainerToolPin] !== expected) {
+        violations.push(
+          `playwright-core ${field} must be the verified CVE-2026-155242 bundle value ${expected}`,
+        );
+      }
+    }
     // Issue #274 / #3256: the npm tarball pin does not cover the browser
     // blobs `playwright-core install` then fetches (Chromium itself, plus
     // the chromium-headless-shell and ffmpeg blobs that come along with it).
@@ -1790,9 +1891,8 @@ function isLoopbackOnlyLine(line: string): boolean {
 /**
  * True when `fragment` fetches something over the network that is not a
  * build-time smoke probe against a server the fragment itself started on
- * loopback (Issue #3367: floci's smoke check hits http://127.0.0.1:4566/).
- * Joins `\`-continued lines first, so a probe split across lines still reads
- * as one logical command.
+ * loopback. Joins `\`-continued lines first, so a probe split across lines
+ * still reads as one logical command.
  */
 function fragmentDownloads(fragment: string): boolean {
   const joined = fragment.replace(/\\\r?\n[ \t]*/g, " ");
@@ -1840,13 +1940,13 @@ const PIPE_TO_SHELL_RE = /\b(?:curl|wget)\b[^|]*\|\s*(?:ba)?sh\b/;
 const TOOLS_ARG_RE = new RegExp(`^ARG\\s+${CONTAINER_TOOLS_ARG}(?:=|$)`);
 
 /**
- * `RUN` bodies with `\` continuations joined and comment lines dropped.
+ * Every instruction with `\` continuations joined and comment lines dropped.
  *
  * @param containerfile - Raw Containerfile text.
- * @returns One string per `RUN` instruction, continuations joined by a space.
+ * @returns One string per instruction, continuations joined by a space.
  */
-function runInstructions(containerfile: string): string[] {
-  const runs: string[] = [];
+function logicalInstructions(containerfile: string): string[] {
+  const instructions: string[] = [];
   let current: string | undefined;
 
   for (const rawLine of containerfile.split("\n")) {
@@ -1856,23 +1956,30 @@ function runInstructions(containerfile: string): string[] {
     const continues = line.endsWith("\\");
     const body = continues ? line.slice(0, -1).trim() : line;
 
-    if (current !== undefined) {
-      current = `${current} ${body}`;
-      if (!continues) {
-        runs.push(current);
-        current = undefined;
-      }
-      continue;
+    current = current === undefined ? body : `${current} ${body}`;
+    if (!continues) {
+      instructions.push(current);
+      current = undefined;
     }
-
-    const run = /^RUN\s+(.*)$/i.exec(body);
-    if (!run) continue;
-    if (continues) current = run[1]!;
-    else runs.push(run[1]!);
   }
 
-  // An unterminated continuation is still a step; report on what it does.
-  if (current !== undefined) runs.push(current);
+  // An unterminated continuation is still an instruction; report on what it does.
+  if (current !== undefined) instructions.push(current);
+  return instructions;
+}
+
+/**
+ * `RUN` bodies with `\` continuations joined and comment lines dropped.
+ *
+ * @param containerfile - Raw Containerfile text.
+ * @returns One string per `RUN` instruction, continuations joined by a space.
+ */
+function runInstructions(containerfile: string): string[] {
+  const runs: string[] = [];
+  for (const instruction of logicalInstructions(containerfile)) {
+    const run = /^RUN\s+(.*)$/i.exec(instruction);
+    if (run) runs.push(run[1]!);
+  }
   return runs;
 }
 
@@ -2191,6 +2298,12 @@ export function findContainerfileViolations(
             (varRef ? ` (via ARG ${varRef[1]})` : ""),
         );
       }
+      const retiredFrom = stages.has(ref)
+        ? undefined
+        : retiredImageIn(resolved);
+      if (retiredFrom !== undefined) {
+        violations.push(`FROM ${ref}: ${retiredDetail(retiredFrom)}`);
+      }
       if (alias) stages.add(alias);
       continue;
     }
@@ -2209,6 +2322,26 @@ export function findContainerfileViolations(
 
     for (const pkg of unpinnedPackages(line)) {
       violations.push(`unpinned package install: "${pkg}" in: ${line}`);
+    }
+  }
+
+  // A `from=` token (COPY --from, RUN --mount=...from=) can name an image that
+  // BuildKit pulls directly. Read over joined instructions, so a token on a
+  // continuation line counts (Issue #6067). Without a `/` or `:` it is only a
+  // build stage, and is not an image reference.
+  for (const instruction of logicalInstructions(containerfile)) {
+    const keyword = instruction.split(/\s+/)[0]!;
+    for (const token of instruction.split(/[\s,]+/)) {
+      const flag = /^(?:--)?from=(.*)$/i.exec(token);
+      if (!flag) continue;
+      const source = flag[1]!;
+      const sourceVar = /^\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/.exec(source);
+      const value = sourceVar ? args.get(sourceVar[1]!) ?? "" : source;
+      if (!value.includes("/") && !value.includes(":")) continue;
+      const retired = retiredImageIn(value);
+      if (retired !== undefined) {
+        violations.push(`${keyword} ${token}: ${retiredDetail(retired)}`);
+      }
     }
   }
 
@@ -2319,4 +2452,117 @@ export function findContainerfileViolations(
   }
 
   return violations;
+}
+
+/** Require the shared offline browser probe on both native image builds. */
+export function checkBrowserSecurityWorkflow(workflow: unknown): string[] {
+  if (!isObject(workflow) || !isObject(workflow.jobs)) {
+    return ["browser-security: unreadable workflow jobs"];
+  }
+  const problems: string[] = [];
+  const expected = [
+    { words: ["set", "-euo", "pipefail"], sep: "" },
+    {
+      words: [".github/scripts/browser-security-smoke.sh", '"${IMAGE}"'],
+      sep: "\n",
+    },
+  ];
+  for (const id of ["container", "container-arm64"]) {
+    const job = workflow.jobs[id];
+    if (!isObject(job)) {
+      problems.push(`browser-security: missing ${id} job`);
+      continue;
+    }
+    problems.push(
+      ...imageGatedJobProblems(
+        workflow,
+        "browser-security",
+        id,
+        job,
+        "browser verification",
+      ),
+    );
+    const probes = stepsOf(job).filter((step) =>
+      isObject(step) && typeof step.run === "string" &&
+      JSON.stringify(shellCommands(step.run)) === JSON.stringify(expected)
+    );
+    if (probes.length !== 1) {
+      problems.push(
+        `browser-security: ${id} must run exactly one unmasked offline probe`,
+      );
+      continue;
+    }
+    problems.push(
+      ...imageGatedStepProblems(
+        workflow,
+        "browser-security",
+        job,
+        probes[0],
+        `${id} browser probe`,
+      ),
+    );
+  }
+  return problems;
+}
+
+/**
+ * Require the retired-tools absence probe on both native image builds
+ * (Issue #6067). The probe must name every entry of RETIRED_CONTAINER_TOOLS,
+ * so this check is the parity between that list and the workflow.
+ */
+export function checkRetiredToolsWorkflow(workflow: unknown): string[] {
+  if (!isObject(workflow) || !isObject(workflow.jobs)) {
+    return ["retired-tools: unreadable workflow jobs"];
+  }
+  const names = RETIRED_CONTAINER_TOOLS.map((tool) => tool.name);
+  const problems: string[] = [];
+  const expected = [
+    { words: ["set", "-euo", "pipefail"], sep: "" },
+    {
+      words: [
+        ".github/scripts/retired-tools-absent.sh",
+        '"${IMAGE}"',
+        ...names,
+      ],
+      sep: "\n",
+    },
+  ];
+  for (const id of ["container", "container-arm64"]) {
+    const job = workflow.jobs[id];
+    if (!isObject(job)) {
+      problems.push(`retired-tools: missing ${id} job`);
+      continue;
+    }
+    problems.push(
+      ...imageGatedJobProblems(
+        workflow,
+        "retired-tools",
+        id,
+        job,
+        "the retired-tool absence check",
+      ),
+    );
+    const probes = stepsOf(job).filter((step) =>
+      isObject(step) && typeof step.run === "string" &&
+      JSON.stringify(shellCommands(step.run)) === JSON.stringify(expected)
+    );
+    if (probes.length !== 1) {
+      problems.push(
+        `retired-tools: ${id} must run exactly one unmasked retired-tools absence probe naming every retired tool (${
+          names.join(", ")
+        })`,
+      );
+      continue;
+    }
+    problems.push(
+      ...imageGatedStepProblems(
+        workflow,
+        "retired-tools",
+        job,
+        probes[0],
+        `${id} retired-tools probe`,
+      ),
+    );
+  }
+  return problems;
 }

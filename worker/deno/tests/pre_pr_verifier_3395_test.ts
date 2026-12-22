@@ -952,8 +952,8 @@ Deno.test("runPrePrVerifier passes maxRetries to ask and caps the timeout at 180
 });
 
 // Issue #5081: the pre-PR verifier is a code review, so with no host model
-// override it runs on the reviewer's model (Fable), not the issue manager's.
-Deno.test("runPrePrVerifier defaults to the Fable reviewer model when no model is pinned (Issue #5081)", async () => {
+// override it runs on the reviewer's model (Opus 5.6), not the issue manager's.
+Deno.test("runPrePrVerifier defaults to the Opus 5.6 reviewer model when no model is pinned (Issue #5081)", async () => {
   const f = await makeRepo();
   try {
     const seen: Array<string | undefined> = [];
@@ -965,7 +965,7 @@ Deno.test("runPrePrVerifier defaults to the Fable reviewer model when no model i
       ...deps,
       activeProviderId: () => "claude",
     });
-    assertEquals(seen, ["fable"]);
+    assertEquals(seen, ["claude-opus-5-6"]);
   } finally {
     await f.cleanup();
   }
@@ -996,7 +996,7 @@ Deno.test("runPrePrVerifier defaults to the running provider's top-tier model, n
       ...deps,
       activeProviderId: () => "codex",
     });
-    assertEquals(seen, ["gpt-6-astra", "deepseek-v4-pro", "fable"]);
+    assertEquals(seen, ["gpt-6-astra", "deepseek-v4-pro", "claude-opus-5-6"]);
   } finally {
     await f.cleanup();
   }
@@ -1049,7 +1049,7 @@ exit 0
             agentProvider: "gemini",
             agentBinaryPath: stub.path,
             env: envFrom({
-              [IMAGE_AGENT_PROVIDERS_ENV]: "claude,gemini",
+              [IMAGE_AGENT_PROVIDERS_ENV]: "",
               TMPDIR: root,
             }),
             parentEnv: { PATH: Deno.env.get("PATH") ?? "/usr/bin:/bin" },

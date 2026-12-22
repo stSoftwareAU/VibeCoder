@@ -36,6 +36,31 @@ function stepRuns(job: any): string[] {
   );
 }
 
+/** Both scheduled jobs must discard caches from the previous browser graph. */
+function browserCacheProblems(job: Workflow, name: string): string[] {
+  const steps = Array.isArray(job?.steps) ? job.steps : [];
+  const caches = steps.filter((step: Workflow) =>
+    typeof step?.uses === "string" &&
+    step.uses.startsWith("actions/cache@") &&
+    step.with?.path === "~/.cache/deno"
+  );
+  if (caches.length !== 1) {
+    return [`${name} must have exactly one Deno module cache`];
+  }
+  const expected =
+    "deno-browser-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('worker/deno/deno.lock', 'container/deno-seed/deno.lock') }}";
+  const problems: string[] = [];
+  if (caches[0].with.key !== expected) {
+    problems.push(
+      `${name} Deno cache must include the browser seed lock and architecture`,
+    );
+  }
+  if ("restore-keys" in caches[0].with) {
+    problems.push(`${name} Deno cache must not restore a partial key`);
+  }
+  return problems;
+}
+
 /** The reusable workflow quality.yml must call for the qualification. */
 export const QUALIFICATION_WORKFLOW_USES =
   "./.github/workflows/advisory-qualification.yml";
@@ -156,7 +181,7 @@ export function checkTrackingJob(workflow: Workflow): string[] {
   const jobs = workflow?.jobs ?? {};
   const job = jobs["advisory-tracking"];
   if (!job) return ["advisory-tracking job is missing"];
-  const out: string[] = [];
+  const out = browserCacheProblems(job, "advisory-tracking");
   const cond = String(job.if ?? "");
   if (!cond.includes("schedule") || !cond.includes("workflow_dispatch")) {
     out.push("advisory-tracking must be gated on schedule/workflow_dispatch");
@@ -217,5 +242,5 @@ export function checkDenoAuditNotPrGate(workflow: Workflow): string[] {
   if (!cond.includes("schedule")) {
     return ["deno-audit must run on schedule"];
   }
-  return [];
+  return browserCacheProblems(job, "deno-audit");
 }

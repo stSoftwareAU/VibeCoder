@@ -428,6 +428,62 @@ Deno.test("AGENT_GH_TOKEN_MINT_FAILED_MARKER - a refused mint is retried in-proc
 
 const { MIXED_VERIFICATION_REJECTED_MARKER } = failureDiagnosis;
 
+Deno.test("Issue #5973: isolation refusal quotes cannot charge the coding ladder or select a different infrastructure cause", async () => {
+  const marker = failureDiagnosis.PROVIDER_ISOLATION_FAILED_MARKER;
+  for (const quote of QUOTES_UNDER_TEST) {
+    for (
+      const prefix of [
+        "",
+        "Claude execution failed: ",
+        "Claude execution failed: executor call failed after 1 attempt(s): ",
+      ]
+    ) {
+      const reason = `${prefix}${marker} ${quote}`;
+      assertEquals(detectFailureCategory(reason), "internal_error");
+      assertEquals(detectHostFault(reason), null);
+      const decision = classifyCodingFailure(reason);
+      assertEquals(decision.failureClass, "worker-crash");
+      assertEquals(
+        planCodingFailure({ success: false, expectedSkip: false, reason })
+          .applyLadder,
+        false,
+      );
+    }
+  }
+  assertEquals(
+    await shouldRetryInfrastructureFailure(
+      "execute",
+      `${marker} Operation not permitted`,
+      state(),
+      logger,
+      { backoffMs: 0 },
+    ),
+    true,
+  );
+  const matchesRefusal = failureDiagnosis.isProviderIsolationFailure;
+  assertEquals(matchesRefusal(`quoted ${marker}`), false);
+  assertEquals(
+    matchesRefusal(
+      `Claude execution failed: untrusted_role call failed after 1 attempt(s): ${marker}`,
+    ),
+    false,
+  );
+  assertEquals(
+    matchesRefusal(
+      `Claude execution failed: manager call failed after 1 attempt(s): ${marker}`,
+    ),
+    true,
+  );
+  assertEquals(
+    matchesRefusal(
+      `Claude execution failed: executor call failed after ${
+        "1".repeat(100_000)
+      } attempt(s): ${marker}`,
+    ),
+    false,
+  );
+});
+
 Deno.test("MIXED_VERIFICATION_REJECTED_MARKER - a rejected intake is internal_error, not the category its quoted cause names (Issue #5971)", () => {
   // Deliberately not registered: it is not an agent outcome.
   assertEquals(workerGateCategoryOf(MIXED_VERIFICATION_REJECTED_MARKER), null);

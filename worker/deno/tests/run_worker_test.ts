@@ -34,8 +34,10 @@ import type {
   BootstrapResult,
 } from "../lib/run_bootstrap.ts";
 import {
+  consumeQuotaPauseMarker,
   QUOTA_PAUSE_EXIT_STATUS,
   type QuotaPauseMarker,
+  writeQuotaPauseMarker,
 } from "../lib/quota_pause.ts";
 import { CONTAINER_IMAGE_STAMP_ENV } from "../lib/container_stamp.ts";
 import { TOOLCHAIN_SELFCHECK_EXIT_STATUS } from "../lib/toolchain_selfcheck.ts";
@@ -264,6 +266,64 @@ Deno.test("runWorker - an out-of-quota run exits on its own status and declares 
     "cleanup",
   ]);
 });
+
+// Issue #5973: the main loop's spent pool label reaches the host only through
+// the marker, so drive the real writer and reader across `runWorker`.
+for (
+  const scenario of [
+    {
+      name:
+        "a quota-paused run hands its spent pool label to the host through the quota-pause marker",
+      spent: { label: "provider-2", resetEpochMs: 1_700_000_000_000 },
+    },
+    {
+      name:
+        "a quota-paused run without a spent pool label leaves the marker's spentCredential unset",
+      spent: undefined,
+    },
+  ]
+) {
+  Deno.test(`runWorker - ${scenario.name} (Issue #5973)`, async () => {
+    const home = await Deno.makeTempDir();
+    try {
+      const logDir = `${home}/logs`;
+      await Deno.mkdir(logDir, { recursive: true });
+      const rec = newRecorder();
+      const resetEpochMs = 1_700_000_000_000;
+      const result = await runWorker(
+        {
+          ...baseOptions(),
+          env: (
+            name: string,
+          ) => ({ HOME: home, PATH: "/bin", WORK_DIR: "/work" }[name]),
+        },
+        stubDeps(rec, {
+          runMainLoop: () =>
+            Promise.resolve({
+              success: false,
+              message: "Run complete: provider pool token spent",
+              quotaPaused: true,
+              quotaResetEpochMs: resetEpochMs,
+              ...(scenario.spent ? { spentCredential: scenario.spent } : {}),
+            }),
+          declareQuotaPause: async (dir, marker) => {
+            const written = await writeQuotaPauseMarker(dir, marker);
+            assert(written.ok, "the real marker writer must succeed");
+          },
+        }),
+      );
+
+      assertEquals(result.outcome, "quota-paused");
+      assertEquals(result.exitCode, QUOTA_PAUSE_EXIT_STATUS);
+
+      const marker = await consumeQuotaPauseMarker(logDir);
+      assert(marker, "the run must leave a quota-pause marker");
+      assertEquals(marker.spentCredential, scenario.spent);
+    } finally {
+      await Deno.remove(home, { recursive: true });
+    }
+  });
+}
 
 // Exercise the real run-core result, worker marker writer and host command.
 // Only startup effects, the health endpoint and the clock are controlled.

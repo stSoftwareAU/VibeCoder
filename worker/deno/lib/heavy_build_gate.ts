@@ -117,6 +117,7 @@ import {
   recordDurableCargoBuildFootprint,
 } from "./cargo_build_footprints.ts";
 import { FileLockTimeoutError, withFileLock } from "./file_lock.ts";
+import type { ClaudeRunResult } from "./claude_runner.ts";
 import type { Clock } from "./clock.ts";
 import { formatGb, type HostDiskStatus } from "./host_disk.ts";
 import {
@@ -1129,9 +1130,17 @@ async function admissionFromReading(
  */
 export const HOST_DISK_PARK_NOTE = "Parked as infrastructure (Issue #4360).";
 
-/** Host-disk park (Issue #5077); agentStarted = the agent had started, so the tree holds its work. */
+/**
+ * Host-disk park (Issue #5077); agentStarted = the agent had started, so the
+ * tree holds its work. A park that stopped a running agent carries that
+ * invocation's result, so its provider and usage are recorded (Issue #6070).
+ */
 export class HostDiskParkError extends Error {
-  constructor(message: string, readonly agentStarted: boolean) {
+  constructor(
+    message: string,
+    readonly agentStarted: boolean,
+    public executionResult?: ClaudeRunResult,
+  ) {
     super(message);
     this.name = "HostDiskParkError";
   }

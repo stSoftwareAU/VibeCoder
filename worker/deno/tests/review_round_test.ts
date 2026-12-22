@@ -196,7 +196,7 @@ Deno.test("runReviewRound falls back to the fallback provider when no Claude sub
     { next: null },
   );
   assertEquals(
-    await runReviewRound("p", ["--model", "claude-opus-5-5"], deps),
+    await runReviewRound("p", ["--model", "claude-opus-5-6"], deps),
     0,
   );
   assertEquals(calls.length, 2);
@@ -223,7 +223,7 @@ Deno.test("runReviewRound falls back after the rotated retry also hit the limit 
     ],
   );
   assertEquals(
-    await runReviewRound("p", ["--model", "claude-opus-5-5"], deps),
+    await runReviewRound("p", ["--model", "claude-opus-5-6"], deps),
     0,
   );
   assertEquals(calls.length, 3);
@@ -300,7 +300,7 @@ function recordingDeps(outcomes: Outcome[], options: FakeOptions = {}) {
 
 const ROUND_ARGS = [
   "--model",
-  "claude-opus-5-5",
+  "claude-opus-5-6",
   "--effort",
   "xhigh",
   "--output-format",
@@ -320,7 +320,7 @@ Deno.test("runReviewRound records the attempt it is running, with provider, mode
   assertEquals(records[0]!.attempts, [{
     attempt: 1,
     provider: "claude",
-    model: "claude-opus-5-5",
+    model: "claude-opus-5-6",
     effort: "xhigh",
     stream: "stream-1.jsonl",
   }]);
@@ -393,7 +393,7 @@ Deno.test("runReviewRound records the Codex attempt as codex, gpt-6-astra at hig
   assertEquals(
     final().attempts.map((a) => [a.provider, a.model, a.effort, a.code]),
     [
-      ["claude", "claude-opus-5-5", "xhigh", 1],
+      ["claude", "claude-opus-5-6", "xhigh", 1],
       ["codex", "gpt-6-astra", "high", 0],
     ],
   );
@@ -440,12 +440,12 @@ Deno.test("runReviewRound uses Opus when Fable is spent and Astra unavailable (I
     "-p",
     "p",
     "--model",
-    "claude-opus-5-5",
+    "claude-opus-5-6",
     "--effort",
     "xhigh",
   ]);
   assertEquals(excluded, ["provider"]);
-  assertStringIncludes(log.join("\n"), "stepping down to claude-opus-5-5");
+  assertStringIncludes(log.join("\n"), "stepping down to claude-opus-5-6");
 });
 
 Deno.test("runReviewRound tries Opus after all available Fable subscriptions (Issue #5081)", async () => {
@@ -464,7 +464,7 @@ Deno.test("runReviewRound tries Opus after all available Fable subscriptions (Is
   );
   assertEquals(calls.length, 3);
   assertEquals(calls[1]!.args[3], "claude-fable-5-2");
-  assertEquals(calls[2]!.args[3], "claude-opus-5-5");
+  assertEquals(calls[2]!.args[3], "claude-opus-5-6");
 });
 
 Deno.test("runReviewRound does not step down a round that is not on Fable (Issue #5081)", async () => {
@@ -472,8 +472,8 @@ Deno.test("runReviewRound does not step down a round that is not on Fable (Issue
     { code: 1, output: USAGE_LIMIT },
     { code: 0, output: "Round done on the next subscription" },
   ]);
-  await runReviewRound("p", ["--model", "claude-opus-5-5"], deps);
-  assertEquals(calls[1]!.args[3], "claude-opus-5-5");
+  await runReviewRound("p", ["--model", "claude-opus-5-6"], deps);
+  assertEquals(calls[1]!.args[3], "claude-opus-5-6");
 });
 
 // ---------------------------------------------------------------------------
@@ -555,7 +555,7 @@ Deno.test("runReviewRound does not reach Codex when the rotated retry failed for
     { codex: CODEX_CREDENTIAL },
   );
   assertEquals(
-    await runReviewRound("p", ["--model", "claude-opus-5-5"], deps),
+    await runReviewRound("p", ["--model", "claude-opus-5-6"], deps),
     3,
   );
   assertEquals(calls.map((c) => c.runner), ["claude", "claude"]);
@@ -572,7 +572,7 @@ Deno.test("runReviewRound does not reach DeepSeek when the Codex attempt failed 
     { codex: CODEX_CREDENTIAL },
   );
   assertEquals(
-    await runReviewRound("p", ["--model", "claude-opus-5-5"], deps),
+    await runReviewRound("p", ["--model", "claude-opus-5-6"], deps),
     2,
   );
   assertEquals(calls.map((c) => c.runner), ["claude", "claude", "codex"]);
@@ -593,7 +593,7 @@ Deno.test("runReviewRound runs DeepSeek when the Codex attempt is itself usage-l
     { codex: CODEX_CREDENTIAL },
   );
   assertEquals(
-    await runReviewRound("p", ["--model", "claude-opus-5-5"], deps),
+    await runReviewRound("p", ["--model", "claude-opus-5-6"], deps),
     0,
   );
   assertEquals(calls.map((c) => c.runner), [
@@ -616,7 +616,7 @@ Deno.test("runReviewRound skips Codex with a plain log line and runs DeepSeek wh
     { code: 0, output: "Round done on the fallback" },
   ]);
   assertEquals(
-    await runReviewRound("p", ["--model", "claude-opus-5-5"], deps),
+    await runReviewRound("p", ["--model", "claude-opus-5-6"], deps),
     0,
   );
   assertEquals(calls.map((c) => c.runner), ["claude", "claude", "claude"]);
@@ -657,7 +657,7 @@ Deno.test("runReviewRound logs exactly one INFO line per provider or model switc
   );
   const info = log.filter((m) => m.startsWith("INFO: "));
   assertEquals(info.length, 4, info.join("\n"));
-  assertStringIncludes(info[2]!, "stepping down to claude-opus-5-5");
+  assertStringIncludes(info[2]!, "stepping down to claude-opus-5-6");
   assertStringIncludes(
     info[0]!,
     "retrying the round on subscription provider-2",
@@ -906,14 +906,14 @@ const ROUND_OPTIONS = { roundDir: "/logs/rounds/20261016-101500" };
 Deno.test("a missing Codex executable still permits Opus with remaining Claude quota (Issue #5164)", async () => {
   const { deps, completedBy } = quotaProviders({
     labels: ["provider"],
-    claudeQuota: ["claude-opus-5-5:provider"],
+    claudeQuota: ["claude-opus-5-6:provider"],
     codex: "missing",
   });
   assertEquals(
     await runReviewRound("p", FABLE_ARGS, deps, ROUND_OPTIONS),
     0,
   );
-  assertEquals(completedBy(), ["claude:claude-opus-5-5"]);
+  assertEquals(completedBy(), ["claude:claude-opus-5-6"]);
 });
 
 Deno.test("a missing Codex executable with no Opus quota falls through to DeepSeek (Issue #5164)", async () => {
@@ -932,7 +932,7 @@ Deno.test("a missing Codex executable with no Opus quota falls through to DeepSe
 Deno.test("an ordinary Claude failure still ends the round instead of falling back (Issue #5164)", async () => {
   const { deps, completedBy } = quotaProviders({
     labels: ["provider"],
-    claudeQuota: ["claude-opus-5-5:provider"],
+    claudeQuota: ["claude-opus-5-6:provider"],
     codex: "ok",
     broken: ["claude-fable-5-2"],
   });
@@ -968,14 +968,14 @@ Deno.test("Opus tries other Claude subscriptions before paid DeepSeek (Issue #51
   // has Opus quota, so completing the review requires another rotation.
   const { deps, completedBy } = quotaProviders({
     labels: ["provider", "provider-2", "provider-3"],
-    claudeQuota: ["claude-opus-5-5:provider-2"],
+    claudeQuota: ["claude-opus-5-6:provider-2"],
     codex: "quota",
   });
   assertEquals(
     await runReviewRound("p", FABLE_ARGS, deps, ROUND_OPTIONS),
     0,
   );
-  assertEquals(completedBy(), ["claude:claude-opus-5-5"]);
+  assertEquals(completedBy(), ["claude:claude-opus-5-6"]);
 });
 
 // ---------------------------------------------------------------------------
@@ -1051,7 +1051,7 @@ Deno.test("a relaunched round never asks again for a subscription an earlier con
   const container = (held: string) => {
     const { deps, completedBy } = quotaProviders({
       labels: [held],
-      claudeQuota: ["claude-opus-5-5:sub-a"],
+      claudeQuota: ["claude-opus-5-6:sub-a"],
       codex: "quota",
     });
     const models: string[] = [];
@@ -1106,7 +1106,7 @@ Deno.test("a relaunched round never asks again for a subscription an earlier con
   );
   assertEquals(third.models, [
     "claude-fable-5-2:sub-c",
-    "claude-opus-5-5:sub-c",
+    "claude-opus-5-6:sub-c",
   ]);
 
   // The host stages sub-a, untried for Opus: the round starts at Opus, runs
@@ -1120,6 +1120,6 @@ Deno.test("a relaunched round never asks again for a subscription an earlier con
     }),
     0,
   );
-  assertEquals(fourth.models, ["claude-opus-5-5:sub-a"]);
-  assertEquals(fourth.completedBy(), ["claude:claude-opus-5-5"]);
+  assertEquals(fourth.models, ["claude-opus-5-6:sub-a"]);
+  assertEquals(fourth.completedBy(), ["claude:claude-opus-5-6"]);
 });

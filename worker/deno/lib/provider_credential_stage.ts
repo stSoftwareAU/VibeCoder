@@ -1,14 +1,11 @@
 /**
  * Per-container staging of the selected provider credential (Issue #5973).
  *
- * A provider's credential sub-directory can hold a whole token pool
- * (`provider.env`, `provider-2.env`, ...), yet the worker exports exactly one
- * token. Mounting the whole sub-directory made every unselected token readable
- * inside the container. The host launch-plan command therefore selects one
- * token at launch and mounts a per-container staged copy of the sub-directory
- * holding only that token file (plus the provider's non-token files that pass
- * the copy checks), so the
- * unselected pool files never leave the host.
+ * Each enabled provider receives recognised selected token entries or its
+ * supported Codex or Gemini subscription login seed. Arbitrary files, backups
+ * and unrelated state are never copied into the launch's provider directory.
+ * The trusted worker keeps these inputs; provider_invocation.ts hides them
+ * from agent children, exposing selected access and private state instead.
  *
  * Australian English spelling used throughout (behaviour, colour, etc.).
  */
@@ -80,11 +77,6 @@ async function makePrivateDir(path: string): Promise<void> {
   if (Deno.build.os !== "windows") await Deno.chmod(path, 0o700);
 }
 
-async function copyPrivateFile(from: string, to: string): Promise<void> {
-  await Deno.copyFile(from, to);
-  if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
-}
-
 async function writePrivateFile(to: string, text: string): Promise<void> {
   await Deno.writeTextFile(to, text);
   if (Deno.build.os !== "windows") await Deno.chmod(to, 0o600);
@@ -135,13 +127,108 @@ function refusalForFailures(
   ].join("\n");
 }
 
+/** Project a supported subscription login onto its single-account schema. */
+export function provisionSubscriptionLogin(
+  providerId: string,
+  text: string,
+): string {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new Error(
+      `Refusing to launch: ${providerId} subscription login is not valid JSON (Issue #5973).`,
+    );
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error(
+      `Refusing to launch: ${providerId} subscription login must be an object (Issue #5973).`,
+    );
+  }
+  const record = raw as Record<string, unknown>;
+  const fields = providerId === "codex"
+    ? ["auth_mode", "OPENAI_API_KEY", "tokens", "last_refresh"]
+    : providerId === "gemini"
+    ? [
+      "access_token",
+      "refresh_token",
+      "scope",
+      "token_type",
+      "id_token",
+      "expiry_date",
+    ]
+    : [];
+  const projected: Record<string, unknown> = {};
+  for (const field of fields) {
+    const value = record[field];
+    if (value === undefined) continue;
+    if (providerId === "codex" && field === "tokens") {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        throw new Error(
+          "Refusing to launch: codex subscription tokens must be an object (Issue #5973).",
+        );
+      }
+      const tokens = value as Record<string, unknown>;
+      const selected: Record<string, string> = {};
+      for (
+        const key of ["id_token", "access_token", "refresh_token", "account_id"]
+      ) {
+        if (typeof tokens[key] === "string") selected[key] = tokens[key];
+      }
+      projected[field] = selected;
+    } else if (
+      typeof value === "string" ||
+      (field === "OPENAI_API_KEY" && value === null) ||
+      (field === "expiry_date" && typeof value === "number" &&
+        Number.isFinite(value) && value >= 0)
+    ) {
+      projected[field] = value;
+    } else {
+      throw new Error(
+        `Refusing to launch: ${providerId} subscription field ${field} has an invalid type (Issue #5973).`,
+      );
+    }
+  }
+  if (providerId === "codex") {
+    const tokens = projected.tokens as Record<string, unknown> | undefined;
+    if (
+      !tokens || typeof tokens.access_token !== "string" ||
+      !tokens.access_token.trim() ||
+      typeof tokens.refresh_token !== "string" ||
+      !tokens.refresh_token.trim() ||
+      (projected.auth_mode !== undefined &&
+        projected.auth_mode !== "chatgpt") ||
+      (typeof projected.OPENAI_API_KEY === "string" &&
+        projected.OPENAI_API_KEY.trim())
+    ) {
+      throw new Error(
+        "Refusing to launch: codex login must hold one ChatGPT account without an API key (Issue #5973).",
+      );
+    }
+  } else if (providerId === "gemini") {
+    if (
+      typeof projected.refresh_token !== "string" ||
+      !projected.refresh_token.trim()
+    ) {
+      throw new Error(
+        "Refusing to launch: gemini login must hold one Google account refresh token (Issue #5973).",
+      );
+    }
+  } else {
+    throw new Error(
+      "Refusing to launch: unsupported subscription login provider (Issue #5973).",
+    );
+  }
+  // Serialise the projection so duplicate JSON keys cannot retain another token.
+  return JSON.stringify(projected);
+}
+
 /**
- * Stage, per pooled provider, a copy of its credential sub-directory holding
- * only the selected token file and those of the provider's non-token regular
- * files that pass the copy checks (size cap, not a credential by content).
+ * Provision each enabled provider using its selected token and its recognised
+ * subscription seed. All other files remain on the host.
  *
  * @returns Provider `credentials.subdir` to staged host directory, for
- *   providers with a token pool only; other providers keep their own mount.
+ *   every provider in `providers`.
  */
 export async function stageSelectedProviderCredentials(options: {
   credentialDir: string;
@@ -158,7 +245,7 @@ export async function stageSelectedProviderCredentials(options: {
     provider: AgentProviderDescriptor,
     selectedLabel: string,
   ) => Promise<ClaudePoolState | null>;
-  /** Told each pooled provider's staged label, after it is copied. */
+  /** Told each provider's staged label, after it is copied. */
   onSelected?: (provider: AgentProviderDescriptor, label: string) => void;
   log?: (message: string) => void;
 }): Promise<Record<string, string>> {
@@ -178,14 +265,23 @@ export async function stageSelectedProviderCredentials(options: {
     await makePrivateDir(containerDir);
     for (const provider of options.providers) {
       const pool = provider.credentials.tokenPool;
-      if (!pool) continue;
       const subdir = provider.credentials.subdir;
       const sourceDir = `${options.credentialDir}/${subdir}`;
       let isDirectory = false;
       try {
         isDirectory = (await Deno.stat(sourceDir)).isDirectory;
-      } catch {
-        isDirectory = false;
+      } catch (error) {
+        if (error instanceof Deno.errors.NotFound) {
+          throw new Error(
+            `Cannot launch: ${sourceDir} does not exist. Run ./setup.sh ` +
+              `to provision the ${provider.id} credentials.`,
+          );
+        }
+        throw new Error(
+          `Cannot launch: ${sourceDir} could not be read ` +
+            `(${error instanceof Error ? error.name : "unknown error"}). ` +
+            `Run ./setup.sh to provision the ${provider.id} credentials.`,
+        );
       }
       if (!isDirectory) {
         throw new Error(
@@ -201,7 +297,7 @@ export async function stageSelectedProviderCredentials(options: {
       // dereferenced into the stage (Issue #5973).
       for await (const entry of Deno.readDir(sourceDir)) {
         const isTokenName = entry.name === provider.credentials.file ||
-          pool.fileMatch.test(entry.name);
+          (pool?.fileMatch.test(entry.name) ?? false);
         if (!isTokenName || entry.isDirectory) continue;
         await readRequiredTokenInput(
           provider.id,
@@ -236,66 +332,69 @@ export async function stageSelectedProviderCredentials(options: {
               } (Issue #5973)`,
           );
         }
+        if (!tokens.some((token) => token.path === selected.path)) {
+          throw new Error(
+            "Refusing to launch: selected credential is outside the configured pool (Issue #5973).",
+          );
+        }
         selectedPath = selected.path;
         selectedLabel = selected.label;
       }
 
       const stagedSub = `${containerDir}/${subdir}`;
       await makePrivateDir(stagedSub);
+      const entries = selectedPath === null
+        ? []
+        : parseProviderCredentialEntries(
+          await readRequiredTokenInput(provider.id, selectedPath),
+          [
+            ...provider.credentials.envVars,
+            ...(provider.credentials.stateEnvVars ?? []),
+          ],
+        );
+      const pointers = new Set(provider.credentials.stateEnvVars ?? []);
+      const secrets = entries.filter((entry) => !pointers.has(entry.name));
+      if (new Set(secrets.map((entry) => entry.value)).size > 1) {
+        throw new Error(
+          `Refusing to launch: ${provider.id} selected file holds multiple credentials (Issue #5973).`,
+        );
+      }
       if (selectedPath !== null) {
         const base = selectedPath.split(/[\\/]/).pop()!;
-        // Staged from the bytes the bounded no-follow reader returns, never a
-        // second dereferencing copy of the path.
-        const bytes = await readRequiredTokenInput(provider.id, selectedPath);
-        await writePrivateFile(`${stagedSub}/${base}`, bytes);
+        await writePrivateFile(
+          `${stagedSub}/${base}`,
+          entries.map((entry) => `${entry.name}=${entry.value}\n`).join(""),
+        );
+      }
+      // An API credential and a subscription seed can represent two accounts.
+      if (secrets.length === 0) {
+        const loginFile = provider.id === "codex"
+          ? "auth.json"
+          : provider.id === "gemini"
+          ? "oauth_creds.json"
+          : null;
+        if (loginFile !== null) {
+          const login = await readCredentialInput(`${sourceDir}/${loginFile}`);
+          if (login !== null) {
+            await writePrivateFile(
+              `${stagedSub}/${loginFile}`,
+              provisionSubscriptionLogin(provider.id, login),
+            );
+          }
+        }
       }
 
       for await (const entry of Deno.readDir(sourceDir)) {
-        const isTokenName = entry.name === provider.credentials.file ||
-          pool.fileMatch.test(entry.name);
-        if (isTokenName) continue;
-        if (!entry.isFile) {
+        const allowed = entry.name === provider.credentials.file ||
+          (provider.credentials.tokenPool?.fileMatch.test(entry.name) ??
+            false) ||
+          (provider.id === "codex" && entry.name === "auth.json") ||
+          (provider.id === "gemini" && entry.name === "oauth_creds.json");
+        if (!allowed) {
           log(
-            `skipping ${provider.id} credential entry ${entry.name}: not a ` +
-              `regular file`,
+            `skipping ${provider.id} credential entry ${entry.name}: not a provisioned launch input`,
           );
-          continue;
         }
-        // A credential kept under a non-token name (`provider.env.bak`) is
-        // still a second credential: judged by content, never staged. Read
-        // within the cap: a larger file (a backup or notes) is left on the
-        // host rather than read whole (Issue #5973).
-        let text: string | null;
-        try {
-          text = await readCredentialInput(`${sourceDir}/${entry.name}`);
-        } catch (error) {
-          log(
-            `skipping ${provider.id} credential entry ${entry.name}: not ` +
-              `read within the ${MAX_CREDENTIAL_INPUT_BYTES}-byte cap: ${
-                error instanceof Error ? error.message : String(error)
-              } (Issue #5973)`,
-          );
-          continue;
-        }
-        if (text === null) continue;
-        const holdsCredential =
-          parseProviderCredentialEntries(text, provider.credentials.envVars)
-              .length > 0 ||
-          tokens.some((token) =>
-            (token.value ?? "").trim().length > 0 &&
-            text.includes(token.value!.trim())
-          );
-        if (holdsCredential) {
-          log(
-            `skipping ${provider.id} credential entry ${entry.name}: it ` +
-              `holds a credential under a non-token name (Issue #5973)`,
-          );
-          continue;
-        }
-        await copyPrivateFile(
-          `${sourceDir}/${entry.name}`,
-          `${stagedSub}/${entry.name}`,
-        );
       }
 
       // Written last, so a host file of the same name is never what lands.
@@ -356,11 +455,127 @@ interface PersistedHostSpentCredential extends HostSpentCredential {
 /** The longest a spent window can run: Claude's seven-day usage window. */
 const HOST_SPENT_MAX_RESET_MS = 7 * 24 * 3_600_000;
 
+/** How many spent entries the host keeps; the newest win beyond this. */
+const HOST_SPENT_MAX_ENTRIES = 16;
+
+/** The persisted shape: a versioned list of accepted records. */
+interface PersistedHostSpentList {
+  version: 2;
+  entries: PersistedHostSpentCredential[];
+}
+
+const spentWarning = (path: string, what: string): void =>
+  console.error(
+    `host-spent-credential: ${path} ${what}, selecting on the budget probe ` +
+      `alone (Issue #5973)`,
+  );
+
+function asPersistedEntry(
+  value: unknown,
+): PersistedHostSpentCredential | null {
+  if (typeof value !== "object" || value === null) return null;
+  const entry = value as Partial<PersistedHostSpentCredential>;
+  if (
+    typeof entry.label !== "string" ||
+    !POOL_LABEL_PATTERN.test(entry.label) ||
+    typeof entry.resetEpochMs !== "number" ||
+    !Number.isFinite(entry.resetEpochMs) ||
+    typeof entry.recordedEpochMs !== "number" ||
+    !Number.isFinite(entry.recordedEpochMs)
+  ) {
+    return null;
+  }
+  return {
+    label: entry.label,
+    resetEpochMs: entry.resetEpochMs,
+    recordedEpochMs: entry.recordedEpochMs,
+  };
+}
+
+/** The persisted-record expiry: its reset, or seven days after acceptance. */
+function expiryOf(entry: PersistedHostSpentCredential): number {
+  return Math.min(
+    entry.resetEpochMs,
+    entry.recordedEpochMs + HOST_SPENT_MAX_RESET_MS,
+  );
+}
+
+/**
+ * Read the persisted entries, in the new list shape or the previous
+ * release's single record (an existing host file must still be honoured).
+ * Warns once per problem; never throws.
+ */
+async function readPersistedSpent(
+  stageRoot: string,
+): Promise<PersistedHostSpentCredential[]> {
+  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
+  let text: string | null;
+  try {
+    text = await readCredentialInput(path);
+  } catch (error) {
+    console.error(
+      `host-spent-credential: ${path} unreadable or over the ` +
+        `${MAX_CREDENTIAL_INPUT_BYTES}-byte cap, selecting on the budget ` +
+        `probe alone: ${
+          error instanceof Error ? error.name : "unknown error"
+        } (Issue #5973)`,
+    );
+    return [];
+  }
+  if (text === null) return [];
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    console.error(
+      `host-spent-credential: ${path} is not valid JSON, selecting on the ` +
+        `budget probe alone: ${
+          error instanceof Error ? error.name : "unknown error"
+        } (Issue #5973)`,
+    );
+    return [];
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    spentWarning(path, "is not a valid spent record");
+    return [];
+  }
+  const list = parsed as Partial<PersistedHostSpentList>;
+  if (list.version === 2 || "entries" in list) {
+    if (list.version !== 2 || !Array.isArray(list.entries)) {
+      spentWarning(path, "is not a valid spent list");
+      return [];
+    }
+    const entries: PersistedHostSpentCredential[] = [];
+    for (const raw of list.entries) {
+      const entry = asPersistedEntry(raw);
+      if (entry === null) {
+        console.error(
+          `host-spent-credential: ${path} holds an invalid spent entry, ` +
+            `skipping it (Issue #5973)`,
+        );
+        continue;
+      }
+      entries.push(entry);
+    }
+    return entries;
+  }
+  const single = asPersistedEntry(parsed);
+  if (single === null) {
+    spentWarning(path, "is not a valid spent record");
+    return [];
+  }
+  return [single];
+}
+
 /**
  * Record on the host the pool label a run ended on as spent (Issue #5973):
  * the run's usage-limit signal lives in the work volume, which the host
  * cannot read, so the host launcher's restart-backoff writes this from the
  * quota-pause marker and the next launch plan reads it before selecting.
+ *
+ * The host keeps a list, so several spent labels are all remembered: expired
+ * entries are dropped, a re-recorded label replaces its entry, and the list is
+ * capped at 16, keeping the newest.
  *
  * The marker is container-writable, so its reset is clamped here, at
  * acceptance, to seven days past `nowMs`, and that fixed expiry is what is
@@ -380,76 +595,44 @@ export async function recordHostSpentCredential(
   }
   await makePrivateDir(stageRoot);
   const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
-  const record: PersistedHostSpentCredential = {
+  const kept = (await readPersistedSpent(stageRoot)).filter((entry) =>
+    entry.label !== spent.label && expiryOf(entry) > nowMs
+  );
+  kept.push({
     label: spent.label,
     resetEpochMs: Math.min(spent.resetEpochMs, nowMs + HOST_SPENT_MAX_RESET_MS),
     recordedEpochMs: nowMs,
+  });
+  const list: PersistedHostSpentList = {
+    version: 2,
+    entries: kept.slice(-HOST_SPENT_MAX_ENTRIES),
   };
-  await Deno.writeTextFile(path, JSON.stringify(record));
+  await Deno.writeTextFile(path, JSON.stringify(list));
   if (Deno.build.os !== "windows") await Deno.chmod(path, 0o600);
 }
 
 /**
- * The spent pool label the host recorded, while its window is still closed
- * (Issue #5973). An absent file, or an expired record, answers null silently;
- * an unreadable file or a malformed record writes one warning line to stderr
- * (path and error kind only, never contents) and answers null. Selection then
- * runs on the budget probe alone, as before. The record expires at its
- * reset or seven days after the host accepted it, whichever is sooner, so a
- * forged or overlong reset cannot exclude a label beyond that bound however
- * often it is read. The read is capped at
- * {@link MAX_CREDENTIAL_INPUT_BYTES}.
+ * The spent pool labels the host recorded, while their windows are still
+ * closed (Issue #5973). An absent file, or only expired records, answers []
+ * silently; an unreadable file or a malformed list writes one warning line to
+ * stderr (path and error kind only, never contents) and answers []; one
+ * invalid entry inside a valid list is warned about and skipped alone.
+ * Selection then runs on the budget probe alone, as before. Each record
+ * expires at its reset or seven days after the host accepted it, whichever
+ * is sooner, so a forged or overlong reset cannot exclude a label beyond that
+ * bound however often it is read. The read is capped at
+ * {@link MAX_CREDENTIAL_INPUT_BYTES}. The previous release's single-record
+ * file is read as a list of one.
  */
-export async function readHostSpentCredential(
+export async function readHostSpentCredentials(
   stageRoot: string,
   nowMs: number,
-): Promise<HostSpentCredential | null> {
-  const path = `${stageRoot}/${HOST_SPENT_CREDENTIAL_FILE}`;
-  let text: string | null;
-  try {
-    text = await readCredentialInput(path);
-  } catch (error) {
-    console.error(
-      `host-spent-credential: ${path} unreadable or over the ` +
-        `${MAX_CREDENTIAL_INPUT_BYTES}-byte cap, selecting on the budget ` +
-        `probe alone: ${
-          error instanceof Error ? error.name : "unknown error"
-        } (Issue #5973)`,
-    );
-    return null;
+): Promise<HostSpentCredential[]> {
+  const out: HostSpentCredential[] = [];
+  for (const entry of await readPersistedSpent(stageRoot)) {
+    const expiresAt = expiryOf(entry);
+    if (expiresAt <= nowMs) continue;
+    out.push({ label: entry.label, resetEpochMs: expiresAt });
   }
-  if (text === null) return null;
-  let parsed: Partial<PersistedHostSpentCredential>;
-  try {
-    parsed = JSON.parse(text) as Partial<PersistedHostSpentCredential>;
-  } catch (error) {
-    console.error(
-      `host-spent-credential: ${path} is not valid JSON, selecting on the ` +
-        `budget probe alone: ${
-          error instanceof Error ? error.name : "unknown error"
-        } (Issue #5973)`,
-    );
-    return null;
-  }
-  if (
-    typeof parsed !== "object" || parsed === null ||
-    typeof parsed.label !== "string" ||
-    !POOL_LABEL_PATTERN.test(parsed.label) ||
-    typeof parsed.resetEpochMs !== "number" ||
-    !Number.isFinite(parsed.resetEpochMs) ||
-    typeof parsed.recordedEpochMs !== "number" ||
-    !Number.isFinite(parsed.recordedEpochMs)
-  ) {
-    console.error(
-      `host-spent-credential: ${path} is not a valid spent record, ` +
-        `selecting on the budget probe alone (Issue #5973)`,
-    );
-    return null;
-  }
-  const expiresAt = Math.min(
-    parsed.resetEpochMs,
-    parsed.recordedEpochMs + HOST_SPENT_MAX_RESET_MS,
-  );
-  if (expiresAt <= nowMs) return null;
-  return { label: parsed.label, resetEpochMs: expiresAt };
+  return out;
 }

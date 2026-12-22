@@ -361,6 +361,25 @@ Deno.test("buildResolutionCommitMessage - names every note that means a check di
   assertStringIncludes(message, "None of them means the check it names passed");
 });
 
+Deno.test("buildResolutionCommitMessage - a note that means a check did not run or did not complete includes a quality.sh shared failure (Issue #5957)", () => {
+  const message = buildResolutionCommitMessage({
+    defaultBranch: "main",
+    milestoneBranch: "milestone/5957",
+    plan: planConflictResolution([
+      file({
+        path: "lib/a.ts",
+        ours: "const a = 1;\n",
+        theirs: "const a = 1;\nconst b = 2;\n",
+      }),
+    ]),
+  });
+  assertStringIncludes(message, "did not run or did not complete");
+  assertStringIncludes(
+    message,
+    "or quality.sh failed only at a step the default branch tip also fails",
+  );
+});
+
 Deno.test("buildResolutionCommitMessage - cites no VibeCoder issue number (Issue #5045)", () => {
   const message = buildResolutionCommitMessage({
     defaultBranch: "main",

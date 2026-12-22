@@ -40,7 +40,11 @@
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
 
-import { getGhTokenForSubprocess } from "./github_app_auth.ts";
+import {
+  getGhTokenForSubprocess,
+  GitHubAppAuthRequiredError,
+  isGitHubAppRequired,
+} from "./github_app_auth.ts";
 import {
   type EnsureGhConfigDirOptions,
   ensureUsableGhConfigDir,
@@ -65,6 +69,12 @@ import {
 // The same reader/writer pair the agent's guard child supplies (Issue #1254),
 // so the two chokepoints cannot drift on which body classes get scanned.
 import { bodyFileWriterIn, denoBodyFileReader } from "./gh_body_file_io.ts";
+import {
+  answerAppUser,
+  appWorkerIdentity,
+  withAppLogin,
+  withClaimAssignee,
+} from "./github_app_identity.ts";
 import { noteGhIssueClose } from "./issue_close_notifier.ts";
 import { recordGhCall } from "./gh_call_metrics.ts";
 import {
@@ -122,6 +132,12 @@ export interface GhSpawnOptions {
    * child inherits.
    */
   setHostEnv?: (name: string, value: string) => void;
+  /**
+   * Re-stage missing ambient auth and retry (default true). Agent hook reads
+   * pass false: they must retain the run's scoped credential rather than copy
+   * the worker's broader hosts.yml into the agent's reach.
+   */
+  recoverAuth?: boolean;
   /**
    * Run even while the primary GraphQL quota is latched (Issue #1485).
    * Only the quota probe that learns the reset may set this — it is the
@@ -227,14 +243,20 @@ export type GhTokenMinter = () => Promise<string | undefined>;
  * {@link withRunScopedGhToken} (the coding agent's). Two copies of this would
  * be two scopes to keep in step, and the one that drifted would be the one
  * handed to the agent.
+ *
+ * @throws GitHubAppAuthRequiredError when the operator requires App
+ *   authentication and no token can be minted (Issue #5861).
  */
-export function mintRunScopedGhToken(): Promise<string | undefined> {
+export function mintRunScopedGhToken(
+  env: EnvLookup = processEnvLookup,
+): Promise<string | undefined> {
   return getGhTokenForSubprocess(
-    Deno.env.get("GITHUB_APP_ID"),
-    Deno.env.get("GITHUB_APP_INSTALLATION_ID"),
-    Deno.env.get("GITHUB_APP_PRIVATE_KEY_PATH"),
+    env("GITHUB_APP_ID"),
+    env("GITHUB_APP_INSTALLATION_ID"),
+    env("GITHUB_APP_PRIVATE_KEY_PATH"),
     undefined,
     installationTokenRepoScope(),
+    isGitHubAppRequired(env),
   );
 }
 
@@ -266,7 +288,8 @@ export function mintRunScopedGhToken(): Promise<string | undefined> {
  * accepts it as an alternative name: leaving the ambient value in place would
  * park an unscoped credential beside the scoped one.
  *
- * Degrades rather than breaks. A host with no GitHub App configured mints
+ * Degrades rather than breaks, unless `github_app_required` is set, when a
+ * missing token throws (Issue #5861). A host with no GitHub App configured mints
  * nothing, and the environment is returned untouched so the agent keeps the
  * ambient auth it has always used — the same fallback `buildGhEnv`'s callers
  * make.
@@ -364,9 +387,35 @@ function ghTimedOut(command: string, timeoutMs: number): GhSpawnResult {
   };
 }
 
+/** `gh`'s own "authentication required" exit code. */
+const GH_AUTH_REQUIRED_EXIT_CODE = 4;
+
+/** A call refused here, with no `gh` process started. */
+function refusedGhCall(error: unknown): GhSpawnResult {
+  return {
+    code: 1,
+    success: false,
+    stdout: "",
+    stderr: error instanceof Error ? error.message : String(error),
+  };
+}
+
 /** Production runner — the only `gh` spawn in the worker process. */
 const productionRunner: GhSpawnRunner = async (args, options) => {
-  const baseEnv = await buildGhEnv();
+  let baseEnv: Record<string, string> | undefined;
+  try {
+    // A caller that brings its own credential does not need the run's.
+    baseEnv = options.env?.["GH_TOKEN"] ? undefined : await buildGhEnv();
+  } catch (error) {
+    if (!(error instanceof GitHubAppAuthRequiredError)) throw error;
+    // Issue #5861: no process starts, so no other login can answer the call.
+    return {
+      code: GH_AUTH_REQUIRED_EXIT_CODE,
+      success: false,
+      stdout: "",
+      stderr: error.message,
+    };
+  }
   const env = options.env
     ? { ...(baseEnv ?? Deno.env.toObject()), ...options.env }
     : baseEnv;
@@ -591,6 +640,19 @@ export async function spawnGh(
   const timedOptions = budgetMs === undefined
     ? options
     : { ...options, timeoutMs: budgetMs };
+  // Issue #5861: a caller that brings its own credential is not the App.
+  const app = options.env?.["GH_TOKEN"] ? undefined : appWorkerIdentity();
+  if (app) {
+    try {
+      const user = await answerAppUser(args, app);
+      if (user !== undefined) {
+        return { code: 0, success: true, stdout: user, stderr: "" };
+      }
+      args = await withClaimAssignee(args, app);
+    } catch (error) {
+      return refusedGhCall(error);
+    }
+  }
   await enforceGhWriteAllowlist(args);
   // Issue #3433: a base change must not move a milestone PR off its milestone
   // branch. The lookup is a `pr view` read, so it cannot recurse into the guard.
@@ -666,9 +728,10 @@ export async function spawnGh(
     // The writable copy of `hosts.yml` went missing mid-run once already and
     // every later call failed with the intact original still on its mount.
     // Rebuild from the mount and try once more, here at the chokepoint, so
-    // every gh caller in the worker inherits the recovery.
+    // worker callers inherit recovery; a scoped agent hook explicitly refuses it.
     if (
-      isGhAuthMissingFailure(result) && restageAttempts < MAX_RESTAGE_ATTEMPTS
+      options.recoverAuth !== false && isGhAuthMissingFailure(result) &&
+      restageAttempts < MAX_RESTAGE_ATTEMPTS
     ) {
       restageAttempts++;
       const hostEnv = options.hostEnv ?? processEnvLookup;
@@ -718,7 +781,12 @@ export async function spawnGh(
     // entries that still describe the issue as open, and marks it finished for
     // the rest of the run so no slot re-claims it. Also best-effort.
     await noteGhIssueClose(args, result.code);
-    return result;
+    if (!app || !result.success) return result;
+    try {
+      return { ...result, stdout: await withAppLogin(result.stdout, app) };
+    } catch (error) {
+      return refusedGhCall(error);
+    }
   } finally {
     // The `gh` child has exited by the time the call above resolves, so the
     // masked copy it read is safe to remove (Issue #1364). Best-effort: a

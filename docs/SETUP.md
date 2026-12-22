@@ -459,8 +459,8 @@ For each monitored repository, in order:
      job that reads no stored secret has none in the Environment to protect, so
      there the policy only restricts a job that declares
      `environment: production`: the Environment is there so the job can name
-     it, and #5862 tracks pinning a cloud trust policy to the OIDC token's
-     `environment` claim (not yet done). No required reviewers and no wait
+     it, and a cloud trust policy can pin the OIDC token's `environment` and
+     `ref` claims (see [Cloud deployments with GitHub OIDC](CLOUD-OIDC.md)). No required reviewers and no wait
      timer are ever added; an existing Environment's reviewers, wait timer and
      admin-bypass setting are re-sent unchanged, so the write cannot reset
      them. Any other
@@ -1122,12 +1122,21 @@ inherited. It is an **environment** guarantee. Since Issue #5973 the
 launch-plan command selects one token on the host and mounts only that token
 file (a staged copy under `~/.vibe-coder/run-credentials/`, removed on exit; a
 `SIGKILL`ed launcher leaves it behind), so the unselected token files are not
-mounted, but a process with filesystem read access inside the container can still read the selected one — recorded as residual risk R9 in
-[the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks), where it is an open
-gap: the container's outbound network is not restricted, so a token read there
-can leave the container until egress is default-deny (#3698). Add a second
-subscription knowing that the token the run selects carries that exposure,
-whatever the environment policy selected.
+mounted. Staging excludes arbitrary JSON and bare-key backups and provisions
+only recognised entries and supported Codex/Gemini subscription login fields;
+a subscription seed is not staged alongside an API credential. Missing staged
+sources and enclosing bind mounts that expose the host pool refuse the launch.
+The trusted worker holds the enabled providers. Container agent invocations
+now receive private CLI state and a verified namespace hiding the provider
+mounts and other invocation state, independently of GitHub provisioning; an
+unverifiable boundary refuses launch. See the [per-invocation boundary and
+verification command](CONTAINMENT.md#per-invocation-provider-boundary-issue-5973).
+The selected access remains readable to its own agent — residual risk R9 in
+[the threat model](THREAT-MODEL.md#%EF%B8%8F-residual-risks).
+Docker and Podman use default-deny egress; an allowed destination can still be
+used to misuse a readable credential. Apple container retains the measured
+partial containment limits recorded there. Adding a subscription does not
+remove the selected token's exposure.
 
 **Writing the files is your own step.** `setup.sh` provisions
 `claude/provider.env` and nothing else: there is no `VIBE_LAUNCHAGENT_*`
@@ -1186,22 +1195,26 @@ window refills first.
 **Each launch holds one Claude token** (Issues #2637, #5973). The host
 launch-plan command selects one token from the pool with the start-up selector
 above (it probes each token's budget at `api.anthropic.com` and ranks them),
-and only that token file is staged and mounted, so inside the container the
+and only that token file is staged and mounted for the Claude pool, so inside the container the
 run cannot switch to another Claude subscription itself. Beside the token the
 launcher stages `pool-state.json`: every pool token's label and the budget
 figures measured at launch, never a token value. The weekly pace gate judges
 the whole pool from it, as it did before.
 A run that ends in a quota pause names its spent pool label (a credential file
 stem, never a value) in the quota-pause marker in the host log directory; the
-host restart backoff copies it to `~/.vibe-coder/run-credentials/.claude-spent.json`
-(outside every container mount) and the next launch records that label as spent
-before selecting, so a failed probe does not re-select it. The marker directory
-is container-writable, so the label is accepted only as a credential file stem
-and its reset time is capped, when the host accepts it, at seven days from
-then. That fixed expiry is what is kept, so a forged marker can at most hold one
-label out of selection for up to seven days however many launches read it, and
-can
-never stage more than one token. Claude is still
+host restart backoff adds it to the list in `~/.vibe-coder/run-credentials/.claude-spent.json`
+(outside every container mount, at most 16 labels; a file in the earlier
+single-label format is still read) and the next launch probes the pool, then
+records each listed label as spent before selecting, so several spent tokens
+are all left out while another candidate exists. The marker directory is
+container-writable, so a label is accepted only as a credential file stem and
+its reset time is capped, when the host accepts it, at seven days from then.
+That fixed expiry is what is kept. The host's own probe beats the run's claim:
+a label the host measured is ranked on its measured budget (left out only if
+measured spent), and the claim is used only for a label the host could not
+measure. So a forged marker can hold a label out of selection only while the
+host cannot measure it, for at most seven days however many launches read it,
+and can never stage more than one token. Claude is still
 drained before any fallback provider: when the staged token is spent and
 `pool-state.json` shows another pool token with budget on **both** its
 five-hour window and its weekly limit, the health gate ends the launch as a
@@ -1521,9 +1534,8 @@ most left.
 route back to the decision — the credential pool above re-ranks on demand,
 records an exhausted window from a usage-limit result without a probe, and
 switches the run's token in one call when the container's credential directory
-holds more than one pool token (a launch plan built without staging, for
-example the tabletop runner); a staged launch holds one token and relaunches
-instead (Issue #5973, see
+holds more than one pool token in a direct host invocation; container launch
+plans require staged sources, hold one pool token and relaunch instead (Issue #5973, see
 [Which Claude token a run uses](#which-claude-token-a-run-uses)) — but nothing
 consults it *before* an agent spawn yet. So a subscription that runs out mid-run still takes the retry
 ladder (two retries, roughly five then ten minutes) and then fails the run,

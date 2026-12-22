@@ -1333,6 +1333,17 @@ export async function loadConfig(
     serviceAccounts,
     ghConfigDir,
     sshKeyPath,
+    // Issue #5861: opt-in. Without it the App settings change nothing here.
+    ...(file.github_app_required
+      ? {
+        requiredGithubApp: {
+          appId: file.github_app_id ?? "",
+          installationId: file.github_app_installation_id ?? "",
+          privateKeyPath: file.github_app_private_key_path ?? "",
+          claimAssignee: file.github_app_claim_assignee ?? "",
+        },
+      }
+      : {}),
     trustedReviewBots,
     fleetPrAuthors,
     workOnLabel,

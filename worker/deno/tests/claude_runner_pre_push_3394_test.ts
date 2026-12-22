@@ -47,6 +47,12 @@ interface Outcome {
   pushStderr: string;
   remoteHasFeature: boolean;
   hooksDir: string;
+  spec: {
+    cwd: string;
+    repository?: string;
+    preFlightByRepo: Record<string, string[]>;
+  };
+  checkout: string;
 }
 
 async function runScenario(
@@ -78,6 +84,7 @@ async function runScenario(
     const script = [
       `out="${root}"`,
       `env | grep '^GIT_CONFIG_VALUE_' > "$out/cfg.txt"`,
+      `for v in $(compgen -A variable GIT_CONFIG_VALUE_); do d="\${!v}"; if [ -f "$d/../pre-push-spec.json" ]; then cp "$d/../pre-push-spec.json" "$out/spec.json"; fi; done`,
       `git push origin HEAD:refs/heads/feature 2> "$out/stderr.txt"`,
       `echo $? > "$out/exit.txt"`,
       `printf '{"type":"result","result":"done"}\\n'`,
@@ -112,6 +119,8 @@ async function runScenario(
       pushStderr: await Deno.readTextFile(`${root}/stderr.txt`),
       remoteHasFeature: refs.includes("feature"),
       hooksDir,
+      spec: JSON.parse(await Deno.readTextFile(`${root}/spec.json`)),
+      checkout: await Deno.realPath(clone),
     };
   } finally {
     await Deno.remove(root, { recursive: true }).catch(() => undefined);
@@ -161,11 +170,20 @@ Deno.test({
   ignore: Deno.build.os === "windows",
   async fn() {
     try {
-      registerAgentPreFlightConfigs({ "o/r": { preFlight: ["false"] } });
+      registerAgentPreFlightConfigs({
+        "o/r": { preFlight: ["false"] },
+        "stSoftwareAU/core": { preFlight: ["test -f dep.txt"] },
+      });
       const o = await runScenario({ repo: "o/r" });
       assert(o.pushExit !== 0, "push must be refused");
       assertStringIncludes(o.pushStderr, "[PRE_PUSH_BLOCKED]");
       assertEquals(o.remoteHasFeature, false);
+      assertEquals(o.spec.cwd, o.checkout);
+      assertEquals(o.spec.repository, "o/r");
+      assertEquals(o.spec.preFlightByRepo, {
+        "o/r": ["false"],
+        "stSoftwareAU/core": ["test -f dep.txt"],
+      });
     } finally {
       resetAgentPreFlightConfigsForTest();
     }

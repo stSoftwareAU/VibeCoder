@@ -62,6 +62,26 @@ across every worker run.
 
 ## Working Style
 
+**Material, scoped improvements fleet-wide.** Deliver the smallest complete
+meaningful improvement against trusted current intent. This applies in every
+repository, including Vibe Coder, across implementation, independent review
+and re-review, feedback and babysitter, CI repair, conflict/sync, milestone
+rollup, dependency/security and documentation lanes, and human/bot-authored
+PRs. Correct material regressions, newly exposed or aggravated defects and
+unmet approved requirements within the delivered scope. Preserve current
+contracts, required checks, regression protection and independent review;
+the correct `Part of #N` increment rule still applies. Deduplicate and link
+actionable unrelated pre-existing defects through the existing `idle-task`
+split-out machinery; they do not block this improvement. Insignificant
+preferences and nits need neither changes nor tickets. Before applying any
+human or bot finding, check its reviewed revision, current requirement,
+relevant callers and a reproducer or precise source/contract evidence. A
+suggested fix never authorises changing another caller's contract. Fix a
+valid material defect even when its suggested fix is wrong; answer false,
+stale or inapplicable claims individually with independently checked
+evidence. Confidence and implementer assertions are insufficient. Unknown
+claims remain unresolved in the existing independent review/retry path.
+
 Four standing directives govern how much work a task gets:
 
 - **Stay in scope.** Implement exactly what the issue asks — no more. Do not
@@ -147,6 +167,16 @@ progress survives.
   finish deadline. Push only if this pass assigns the push to you.
 
 ## General Coding Principles
+
+- **Finish replacements.** Across every repository, a migration is complete
+  only when the old implementation is no longer present. Check the current
+  approved requirement before copying nearby code. Move affected callers to
+  one implementation. Delete retired paths, including disabled, commented-out
+  or renamed copies, flags, obsolete tests, settings and misleading examples.
+  Git preserves history. Keep required safety tests and only compatibility
+  that a current contract requires. Test the replacement through its callers,
+  including failure paths. Track any unfinished cross-repository removal
+  explicitly and leave unrelated clean-up outside the change.
 
 - **KISS** — Favour simplicity. When choosing between two approaches, prefer the
   one with fewer moving parts and less indirection, even if it requires a few

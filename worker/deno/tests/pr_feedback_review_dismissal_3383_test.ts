@@ -43,6 +43,12 @@ import { isPrLiveStateRead } from "./support/pr_live_state_stub.ts";
 import { prResponseMessagePath } from "../lib/pr_branch_preparation.ts";
 import { buildQualityInstructions } from "../lib/repo_config.ts";
 import { verifyFeedbackFix } from "../lib/pr_feedback_verifier.ts";
+import { runPrePrVerifier } from "../lib/pre_pr_verifier.ts";
+import {
+  ARITHMETIC,
+  rebuttalFixture,
+} from "./support/review_rebuttal_fixture.ts";
+import { git, gitOk } from "./support/git_repo_fixture.ts";
 import { HOST_DISK_PARK_NOTE } from "../lib/heavy_build_gate.ts";
 import { REPAIR_CHECKS_WITH_CI_CARGO_PRE_FLIGHT } from "../lib/git_push.ts";
 import { PrePushGateInfrastructureError } from "../lib/pre_push_gate.ts";
@@ -284,6 +290,9 @@ interface RunOptions {
   logger?: Logger;
   captured?: CapturedGh;
   feedbackVerifierFn?: PrFeedbackProcessorDeps["feedbackVerifierFn"];
+  /** Real finalisation has no before-push callback when there is no work to push. */
+  noPushCallback?: boolean;
+  beforePushCallbacks?: number;
   qualityInstructions?: string;
   finaliseError?: string;
   /** The pre-push gate could not run: no verdict on the branch (#4630). */
@@ -358,6 +367,7 @@ async function runScenario(options: RunOptions) {
       commitsPushed: 0,
       finalUnpushedCount: 0,
     };
+    let finalisations = 0;
     const gitOverrides: Partial<GitDeps> = {
       commitAndPushPending:
         (async (...args: Parameters<GitDeps["commitAndPushPending"]>) => {
@@ -374,7 +384,11 @@ async function runScenario(options: RunOptions) {
           if (options.finaliseError) {
             return { ok: false, error: new Error(options.finaliseError) };
           }
-          if (options.feedbackVerifierFn && args[7]) {
+          finalisations++;
+          if (
+            options.feedbackVerifierFn && args[7] && !options.noPushCallback &&
+            finalisations <= (options.beforePushCallbacks ?? Infinity)
+          ) {
             const verdict = await args[7]();
             if (!verdict.ok) return verdict;
           }
@@ -397,7 +411,13 @@ async function runScenario(options: RunOptions) {
       deps,
       workDir,
       workRoot: workDir,
-      feedbackVerifierFn: options.feedbackVerifierFn,
+      feedbackVerifierFn: options.feedbackVerifierFn ??
+        (() =>
+          Promise.resolve({
+            ok: true,
+            value: undefined,
+            settlementVerified: true,
+          })),
       ...(options.claimAuthorOptions
         ? { claimAuthorOptions: options.claimAuthorOptions }
         : {}),
@@ -1216,6 +1236,125 @@ Deno.test("review-fix verifier - persistent findings stay outstanding without pu
   );
 });
 
+Deno.test("review-fix verifier - an unsupported no-change rebuttal cannot retire the review", async () => {
+  const events: string[] = [];
+  let checks = 0;
+  const { result, captured } = await runScenario({
+    input: makeInput(),
+    events,
+    runBehaviours: ["rebuttal"],
+    noPushCallback: true,
+    feedbackVerifierFn: () => {
+      checks++;
+      return Promise.resolve({
+        ok: false,
+        error: new Error("No independent evidence for finding 1"),
+      });
+    },
+  });
+  assertEquals(checks, 1);
+  assertEquals(result.ok && result.value.processed, false);
+  assertEquals(
+    events.some((e) => e.startsWith("markCommentProcessed:")),
+    false,
+  );
+  assertEquals(
+    captured.comments.some((c) => c.startsWith("Rebuttal for")),
+    false,
+  );
+  assertEquals(
+    captured.calls.some((args) => args.includes("--disable-auto")),
+    false,
+  );
+});
+
+for (
+  const state of [
+    "current",
+    "head changed",
+    "base changed",
+    "unreadable",
+  ] as const
+) {
+  Deno.test(`feedback settlement - independently proved no-change rebuttal at ${state}`, async () => {
+    const f = await rebuttalFixture();
+    try {
+      const events: string[] = [];
+      const captured: CapturedGh = { comments: [], calls: [], labelsAdded: [] };
+      const inner = makeMockGithub(captured).runGhCommand!;
+      const verdicts = [f.disproof(ARITHMETIC)];
+      const { result } = await runScenario({
+        input: makeInput({ commentBody: ARITHMETIC }),
+        events,
+        captured,
+        runBehaviours: ["rebuttal"],
+        noPushCallback: true,
+        githubOverride: {
+          runGhCommand: (args) => {
+            if (args.includes("headRefOid,baseRefOid")) {
+              if (state === "unreadable") {
+                throw new Error("live revisions unavailable");
+              }
+              return Promise.resolve(
+                JSON.stringify({
+                  headRefOid: state === "head changed" ? f.baseSha : f.headSha,
+                  baseRefOid: state === "base changed" ? f.headSha : f.baseSha,
+                }),
+              );
+            }
+            return inner(args);
+          },
+        },
+        feedbackVerifierFn: (input, deps) =>
+          verifyFeedbackFix(input, {
+            ...deps,
+            runGh: async () =>
+              JSON.stringify({
+                baseRefName: "main",
+                headRefName: "foreign",
+                title: "Signed display",
+                body: "Keep signed adjustments.",
+              }),
+            runGitCommand: async (args) => ({
+              ok: true,
+              value: await git(args, f.clone),
+            }),
+            verify: (actual) =>
+              runPrePrVerifier({
+                ...actual,
+                repoPath: f.clone,
+                baseRef: f.baseSha,
+              }, f.deps(verdicts)),
+          }),
+      });
+      assertEquals(result.ok && result.value.changesPushed, false);
+      assertEquals(
+        events.some((e) =>
+          e === "markCommentProcessed:pr_review:rv-555:rebuttal"
+        ),
+        state === "current",
+      );
+      assertEquals(
+        captured.comments.some((c) =>
+          c.includes("Finding 1 independently disproved") &&
+          c.includes("ledger from -3 to 0")
+        ),
+        state === "current",
+      );
+      assertEquals(
+        (await gitOk(["rev-parse", "HEAD"], f.clone)).trim(),
+        f.headSha,
+      );
+      assertEquals(
+        captured.calls.some((a) => a.includes("--disable-auto")),
+        false,
+      );
+    } finally {
+      await f.cleanup();
+    }
+  });
+}
+
 Deno.test("review-fix verifier - recovery must clear before pushing", async () => {
   const events: string[] = [];
   let checks = 0;
@@ -1233,7 +1372,7 @@ Deno.test("review-fix verifier - recovery must clear before pushing", async () =
       return Promise.resolve(
         checks === 1
           ? { ok: false, error: new Error("partial") }
-          : { ok: true, value: undefined },
+          : { ok: true, value: undefined, settlementVerified: true },
       );
     },
   });
@@ -1247,7 +1386,31 @@ Deno.test("review-fix verifier - recovery must clear before pushing", async () =
   );
 });
 
-Deno.test("review-fix verifier - an unavailable verifier does not block: the fix is pushed and addressed, with no failure charged (Issue #4509)", async () => {
+Deno.test("review-fix verifier - recovery can independently rebut a finding without manufacturing a commit", async () => {
+  const events: string[] = [];
+  let checks = 0;
+  const { result } = await runScenario({
+    input: makeInput(),
+    events,
+    runBehaviours: ["ok", "rebuttal"],
+    beforePushCallbacks: 1,
+    feedbackVerifierFn: () =>
+      Promise.resolve(
+        ++checks === 1
+          ? { ok: false, error: new Error("finding needs evidence") }
+          : { ok: true, value: undefined, settlementVerified: true },
+      ),
+  });
+  assertEquals(checks, 2);
+  assertEquals(result.ok && result.value.changesPushed, false);
+  assertEquals(
+    events.filter((e) => e === "markCommentProcessed:pr_review:rv-555:rebuttal")
+      .length,
+    1,
+  );
+});
+
+Deno.test("review-fix verifier - an outage permits the fix push but cannot retire an unverified review", async () => {
   const events: string[] = [];
   let checks = 0;
   const { prompts, result } = await runScenario({
@@ -1293,17 +1456,18 @@ Deno.test("review-fix verifier - an unavailable verifier does not block: the fix
     false,
     "an unavailable verifier must not trigger a recovery turn",
   );
-  assertEquals(result.ok && result.value.processed, true);
+  assertEquals(result.ok && result.value.processed, false);
+  assertEquals(result.ok && result.value.changesPushed, true);
   assertEquals(events.filter((e) => e === "commitAndPushPending").length, 1);
   assertEquals(
     events.some((e) =>
       e.startsWith("markCommentProcessed:pr_review:rv-555:addressed")
     ),
-    true,
+    false,
   );
   assertEquals(
     events.filter((e) => e.startsWith("handlePrCommentFailure:")).length,
-    0,
+    1,
   );
 });
 

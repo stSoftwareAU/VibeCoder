@@ -41,6 +41,16 @@ readonly IMAGE_PATHS=(
   '.github/workflows/container-build.yml'
   'worker/deno/setup/screenshot.ts'
   'worker/deno/tests/setup_screenshot_test.ts'
+  # Issue #6046: browser launch/verification and both native smoke entry points
+  # are inputs to the offline image probes, even without a container/ edit.
+  'worker/deno/setup/playwright_mcp_launcher.ts'
+  'worker/deno/setup/playwright_bundle.ts'
+  'worker/deno/setup/playwright_fs_compat.ts'
+  'worker/deno/setup/playwright_fs_preload.ts'
+  '.github/scripts/browser-security-smoke.sh'
+  '.github/scripts/browser-security-smoke.ts'
+  # Issue #6067: the retired-tools absence probe runs against the built image.
+  '.github/scripts/retired-tools-absent.sh'
   # Issues #2070–#2073: the worker's start-up self-check judges the image, so
   # a change to its rule, its manifest parser or its CI entry point must be
   # proved against a built image before it merges — the fleet went down on a

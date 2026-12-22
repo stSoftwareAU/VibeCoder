@@ -48,7 +48,7 @@ the largest download, so it sits last and a Rust bump rebuilds only itself.
 
 The fetch-verify-extract toolchains in that block are **fragments**
 (Issue #1594): `COPY toolchains/*.sh` puts them in the image, then
-`RUN bash /tmp/install-toolchains.sh shellcheck,actionlint,cargo-deny,gitleaks,pwsh,bats-core,codespell,uv,pyyaml,codegraph,rtk,floci,tokeneconomizer,aws-cli,aws-emulator`
+`RUN bash /tmp/install-toolchains.sh shellcheck,actionlint,cargo-deny,gitleaks,pwsh,bats-core,codespell,uv,pyyaml,codegraph,rtk,tokeneconomizer,aws-cli,aws-emulator`
 and a separate `RUN … rust` install them, so the two layers keep the
 least-to-most-churn split while the Containerfile carries ids instead of `ARG`
 blocks. `markdownlint-cli2`, `cspell` and `graft` sit between the two runs, unchanged —
@@ -69,26 +69,14 @@ under RTK's data dir); the 1.0.1 binary referenced it and the 1.4.0 source the i
 it. Setting both before the install keeps the fragment's own
 `rtk --version` probe quiet too.
 
-`floci` is the one fragment whose binary is copied out of a container image
-rather than downloaded (Issue #3367, parent #3346): floci publishes no
-standalone release binary, so the Containerfile declares `ARG
-FLOCI_IMAGE=docker.io/floci/floci:2.3.0@sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9`,
-adds a `FROM ${FLOCI_IMAGE}
-AS floci` stage, and `COPY --from=floci /app/application
-/tmp/floci-application` pulls that image's native Quarkus binary — which links
-only libc — into the build. The fragment verifies it against the per-architecture
-sha256 recorded in `container/tools.json`, installs it to
-`/usr/local/lib/floci/application`, and writes a `/usr/local/bin/floci`
-wrapper, because the native binary has no `--version` flag of its own —
-passing one would start the server instead of reporting a version — so the
-wrapper answers `--version` with `floci 2.3.0` itself and execs straight
-through for every other invocation. The build then runs a bounded smoke
-check: start floci in the background bound to `127.0.0.1`, `curl --retry …
---retry-connrefused` against `http://127.0.0.1:4566/`, log the HTTP status,
-fail the build on no response, stop the process, and remove the copied
-binary. `container/entrypoint.sh` does not start floci; it exists for the
-worker's own runs as the LocalStack drop-in on port 4566, and whatever needs
-it starts it.
+`floci` was removed from the image in Issue #6067 because Floci 2.3.0 sits
+inside the vulnerable range of two critical advisories (CVE-2026-156316 and
+CVE-2026-156317, fixed in 2.7.0). `container_manifest.ts` refuses a Floci
+image, tool, toolchain id or command, and its Containerfile check refuses a
+`FROM`, `COPY --from` or `--mount from=` naming a Floci image. Both CI image
+builds (amd64 and arm64) run `.github/scripts/retired-tools-absent.sh`, which
+fails when any file or directory named `floci` or `floci-*` is in the built
+image.
 
 `tokeneconomizer` is the Microsoft TokenEconomizer plugin the worker's own
 trial drives (Issue #4955, parent #4953; the protocol is in
@@ -225,8 +213,8 @@ self-check probes it with no `versionArgs` and no code change.
 ## AWS Emulator and `aws-emulator-run`
 
 Issue #5109 adds the official AWS Emulator and a helper that runs a test
-command against it. Floci stays installed during the migration and nothing
-switches existing Floci users. VibeCoder's own CloudFormation CI now runs on
+command against it. Floci was removed from the image in Issue #6067, so anything still
+using it must move to the AWS Emulator. VibeCoder's own CloudFormation CI now runs on
 the AWS Emulator (`infra/cloudformation/test-aws-emulator.sh` via
 `.github/workflows/aws-emulator.yml`, Issue #5110), and `container-build.yml`
 runs the same script as `agent` in a fresh container of the built image. The
@@ -558,21 +546,23 @@ never pinned. Its cost is under a megabyte.
 The worker captures PR evidence through the Playwright MCP server, and a
 contained worker has no host browser or desktop session to borrow, so
 Chromium is installed at build time into `PLAYWRIGHT_BROWSERS_PATH` — nothing
-downloads a browser at container start or mid-run. `PLAYWRIGHT_VERSION` is
-not a free choice: it is exactly the version `@playwright/mcp` depends on,
-because Playwright resolves browsers as `chromium-<revision>` and each
-release pins its own revision; the gate fails when the pin drifts from
-`PLAYWRIGHT_INSTALLER_VERSION` in `worker/deno/setup/screenshot.ts`.
+downloads a browser at container start or mid-run. `PLAYWRIGHT_VERSION` and
+`PLAYWRIGHT_INSTALLER_VERSION` select stable Playwright 1.66.1, whose browser
+is Chromium 161.0.8219.4, revision 1260. MCP 0.0.88 keeps its exact alpha
+driver dependencies; `playwright_mcp_launcher.ts` probes the selected binary
+and passes `--executable-path` explicitly. Its driver-default revision 1259
+is not installed. Pins live in `worker/deno/setup/playwright_bundle.ts` and
+the manifest; the manifest validator rejects an unverified combination.
 `install chromium` resolves to three artefacts, not one
 (Issues #274, #3256): the Chromium zip, the chromium-headless-shell
 zip — the binary a default `chromium.launch()` with no
 `executablePath` actually uses, as in
 `container-build.yml`'s "Capture a screenshot with headless Chromium
 inside the image" step — and ffmpeg, which Playwright installs with every
-browser, so `--no-shell` would not remove it. Playwright 1.61 on Debian
-Trixie fetches Chrome for Testing builds of Chromium and
-chromium-headless-shell on amd64, and its own chromium /
-chromium-headless-shell revisions on arm64. Each zip is downloaded,
+browser, so `--no-shell` would not remove it. Both architectures now use
+Chrome for Testing archives for Chromium and headless shell, with the
+platform-specific `chrome-linux64` / `chrome-linux-arm64` and
+`chrome-headless-shell-*` layouts. Each zip is downloaded,
 SHA-256 verified against `chromium_*`, `headless_shell_*` and `ffmpeg_*`
 in `container/tools.json`, and extracted into `chromium-<revision>`,
 `chromium_headless_shell-<revision>` and `ffmpeg-<revision>` respectively
@@ -605,8 +595,8 @@ the workflow's verify step drops any of its three CHROMIUM_PATH checks.
 
 ## Pre-warmed Deno cache
 
-The MCP server itself is launched as `deno run --no-config --no-lock
-npm:@playwright/mcp@<pin>` — the two flags stop it from reading or writing
+The MCP server is launched through the verifying wrapper, which forwards
+`deno run --no-config --no-lock npm:@playwright/mcp@<pin>` — the two flags stop it from reading or writing
 the product checkout's `deno.json` / `deno.lock` (Issue #3020) — and Deno
 resolves that package, with its own copy of `playwright-core`, into the
 *Deno* npm cache, not the global npm install above. Left alone,
@@ -615,13 +605,17 @@ after the cache guard wiped it), and a registry blip broke screenshots for
 the run. The image therefore carries a pre-warmed Deno cache at
 `VIBE_DENO_SEED_DIR` (`/opt/deno-seed`): the build runs `deno cache` for
 `container/deno-seed/seed.ts` against `container/deno-seed/deno.json` and
-its lockfile — `@playwright/mcp` at `PLAYWRIGHT_MCP_VERSION`, plus the
-worker's own JSR dependencies at the versions `worker/deno/deno.lock` pins —
+its lockfile — `@playwright/mcp` at `PLAYWRIGHT_MCP_VERSION`, the independent
+stable installer/core, and the worker's own JSR dependencies at the versions `worker/deno/deno.lock` pins —
 fails if the lock would change (every tarball's integrity is pinned), and
 proves the result with `deno run --cached-only`. At container start the
-entrypoint copies whatever the durable volume cache lacks from the seed
-(never overwriting what is there), so a cold cache needs no npm or jsr.io
-round trip. The list of missing files it builds for that copy is a private
+entrypoint copies missing package files from the seed without overwriting
+existing payloads, so a cold cache needs no npm or jsr.io round trip.
+Seeded npm `registry.json` files are mutable version indexes: the entrypoint
+refreshes changed indexes atomically from the current image, so a previous
+release's metadata cannot hide an installed MCP version from `--cached-only`.
+Metadata for packages outside the image seed is preserved.
+The list of missing files it builds for that copy is a private
 temporary file under `${DENO_DIR}/.seed-tmp` — a 0700 directory on the
 durable volume, never world-writable `/tmp` — and when no such file can be
 created safely the seed step warns and startup continues unseeded rather
@@ -630,6 +624,31 @@ than writing through whatever is at the path (Issue #1522).
 when the seed's pins drift from `screenshot.ts`, the Containerfile ARG or
 the worker lock, and Container Build drives the MCP server from the seed
 with `--network none`.
+
+For a baked browser, the generated verifier and MCP commands also pass
+`--cached-only`: an incomplete module cache fails rather than downloading a
+dependency at run time. Host setup keeps its existing dependency resolution.
+
+The three files under `container/deno-seed/` contribute to the container image
+identity. The dependency-audit workflow's Deno module caches separately use
+`deno-browser-v2`, the runner OS and architecture, and a hash of both the worker
+and seed lockfiles, with no restore keys. Changing the seed lockfile invalidates
+both workflow caches and the image tag. The dependency-audit workflow validator
+checks both scheduled jobs for the exact key, a single module cache and absence
+of restore keys; its tests exercise parsed YAML and stale-key refusals.
+Archive hashes, upstream fix ancestry and native execution status are recorded
+in [the issue 6046 evidence](security/chromium-6046-provenance.md). Both native
+image jobs run the shared `.github/scripts/browser-security-smoke.sh` probe
+with networking disabled. It checks the effective browser version, default
+headless shell, MCP navigation/PNG output, and selection with stale caches.
+It also starts with previous-release MCP metadata, applies production
+entrypoint seeding, launches the generated MCP command offline, and confirms
+that a genuinely missing dependency is refused. `checkBrowserSecurityWorkflow`
+requires this probe in both image jobs. Changes to the launcher, bundle,
+compatibility/preload modules or either smoke script trigger the image build
+and native probes through `detect-image-changes.sh`. `checkRetiredToolsWorkflow`
+likewise requires the retired-tools absence probe, `.github/scripts/retired-tools-absent.sh`,
+in both image jobs, with every entry of `RETIRED_CONTAINER_TOOLS` named as an argument.
 
 ## Deployer-supplied build-time tools
 

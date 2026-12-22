@@ -41,9 +41,13 @@ function secureRandomInt(maxExclusive: number): number {
  * The original array is not modified.
  *
  * @param items - Array elements to shuffle
+ * @param randomInt - Optional bounded integer source for reproducible evaluations
  * @returns New array with elements in randomised order
  */
-export function shuffleArray<T>(items: readonly T[]): T[] {
+export function shuffleArray<T>(
+  items: readonly T[],
+  randomInt: (maxExclusive: number) => number = secureRandomInt,
+): T[] {
   if (items.length === 0) {
     return [];
   }
@@ -53,7 +57,7 @@ export function shuffleArray<T>(items: readonly T[]): T[] {
 
   // Fisher-Yates shuffle
   for (let i = n - 1; i > 0; i--) {
-    const j = secureRandomInt(i + 1);
+    const j = randomInt(i + 1);
     const tmp = result[i]!;
     result[i] = result[j]!;
     result[j] = tmp;
