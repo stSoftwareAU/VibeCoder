@@ -176,9 +176,13 @@ flowchart LR
   hygiene, Mermaid, markdownlint, Semgrep and Gitleaks; config integration and
   Checkov were skipped because their prerequisites are absent locally. The
   uncached Deno unit-test stage then exceeded the 900s bound, so the gate gave
-  no verdict for that stage.
+  no verdict for that stage. A second run failed early because the semgrep
+  version probe hit its 10s timeout. A third run passed semgrep again (7.3s)
+  and every stage through the release-tag ruleset, but its unit-test stage was
+  still running after about 30 minutes. It was stopped before the run
+  deadline, so the unit-test stage has no local verdict.
 
-<!-- vibe-quality-gate-skipped reason="the uncached deno unit-test stage exceeded the run's 900s bound after all earlier stages passed; the targeted test file passed" -->
+<!-- vibe-quality-gate-skipped reason="the uncached deno unit-test stage did not finish within the run budget (900s, then about 30 minutes) after all earlier stages passed; the targeted test file passed" -->
 
 ## Deno regression avoided
 
