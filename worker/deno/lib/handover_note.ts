@@ -44,6 +44,7 @@ import {
 } from "./wind_down_notice.ts";
 import { redactSecrets } from "./secret_redaction.ts";
 import { handoverFilePath } from "./preserved_wip_branch.ts";
+import { codeFenceFor } from "./prompt_delimiter.ts";
 
 /**
  * Machine-readable marker identifying a note and its structure version.
@@ -60,6 +61,14 @@ export const MAX_PRIOR_ATTEMPTS = 3;
 
 /** Most uncommitted files listed before the note summarises the rest. */
 const MAX_LISTED_FILES = 20;
+
+/** A worker gate that refused the branch and was never cleared (Issue #6086). */
+export interface BlockedGate {
+  /** The gate, as a reader names it: `pre-push gate`. */
+  name: string;
+  /** The gate's report, already redacted and cut to a postable size. */
+  output: string;
+}
 
 /** What the worker knows about the interruption, with no billed call. */
 export interface HandoverFacts {
@@ -96,6 +105,11 @@ export interface HandoverFacts {
    * never warned it was running out of budget.
    */
   windDownNoticeDelivered?: boolean;
+  /**
+   * The gate still blocking the branch when the run stopped, so the next run
+   * can fix what it reported (Issue #6086).
+   */
+  blockedGate?: BlockedGate;
   /** Attempt lines carried over from the note this one replaces. */
   priorAttempts?: readonly string[];
 }
@@ -260,6 +274,45 @@ function wrapListItem(text: string): string[] {
   return wrapPrefixed(text, "- ", "  ");
 }
 
+/**
+ * The `Known blockers` section. A blocked gate's report is quoted in a code
+ * fence it cannot close, and out of cspell's sight: a repository that spells
+ * its archive would otherwise block again on the very word quoted here.
+ */
+function knownBlockersSection(gate: BlockedGate | undefined): string[] {
+  if (!gate) {
+    return [
+      "## Known blockers",
+      "",
+      ...wrapProse(
+        "None were recorded. The run was stopped by the interruption named " +
+          "above, not by a blocker it reported.",
+      ),
+      "",
+    ];
+  }
+  const output = defuseLiquid(gate.output.trim());
+  const fence = codeFenceFor(output);
+  return [
+    "## Known blockers",
+    "",
+    ...wrapProse(
+      `The worker's ${gate.name} did not pass on this branch, and the run ` +
+        "stopped before it could be fixed. Fix what it reported; the gate " +
+        "runs again before a pull request is raised. Its output:",
+    ),
+    "",
+    "<!-- cspell:disable -->",
+    "",
+    `${fence}text`,
+    output,
+    fence,
+    "",
+    "<!-- cspell:enable -->",
+    "",
+  ];
+}
+
 /** Render the note a later claim (or a human) reads. */
 export function buildHandoverNote(facts: HandoverFacts): string {
   const files = (facts.dirtyFiles ?? []).filter(isPortablePath);
@@ -303,7 +356,11 @@ export function buildHandoverNote(facts: HandoverFacts): string {
         : "not delivered — the interruption arrived without warning"
     }`,
   );
-  lines.push("", "## What was done", "");
+  lines.push("");
+  // Ahead of the unbounded commit and file lists: the resuming prompt cuts the
+  // note's tail, and a gate's report must survive that (Issue #6086).
+  lines.push(...knownBlockersSection(facts.blockedGate));
+  lines.push("## What was done", "");
 
   if (commits.length > 0) {
     pushProse("Commits this run added to the branch, newest first:");
@@ -375,12 +432,6 @@ export function buildHandoverNote(facts: HandoverFacts): string {
       "states criteria — and a run that finishes without it fails at the " +
       "gate however complete the code is.",
   );
-  lines.push("## Known blockers", "");
-  pushProse(
-    "None were recorded. The run was stopped by the interruption named " +
-      "above, not by a blocker it reported.",
-  );
-
   if (priorAttempts.length > 0) {
     lines.push("## Previous attempts", "");
     pushProse("Earlier runs on this issue were interrupted too:");
@@ -497,6 +548,15 @@ export async function writeHandoverNote(
       await windDownWasOrdered(repoPath);
     const note = buildHandoverNote({
       ...facts,
+      // Tools print absolute paths; relative ones mean the same on any host.
+      ...(facts.blockedGate
+        ? {
+          blockedGate: {
+            ...facts.blockedGate,
+            output: facts.blockedGate.output.replaceAll(`${repoPath}/`, ""),
+          },
+        }
+        : {}),
       windDownNoticeDelivered,
       // Rewritten, never appended (Issue #769) — but a third claim must
       // still see that two prior runs were interrupted.

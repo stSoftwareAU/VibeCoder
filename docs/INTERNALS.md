@@ -6821,7 +6821,11 @@ category quoting the latest gate output. The catch-up gate before
 `gh pr create` never offers a recovery turn, even on its first block, because
 new fixes must pass the verifier and summary gates on a later run. An
 invocation error or timeout of an earlier turn fails the run with the original
-gate output. The gate is never bypassed.
+gate output. A turn the host-disk guard refuses or stops is a park instead
+(`host_disk`, Issue #6086): `releaseHostDiskPark` in `run_wip_preservation.ts`,
+shared with the quality gate, keeps the commits and the gate output on the issue
+branch. The gate is never bypassed: no pull request is raised, and the next run
+is gated over the whole branch.
 The label-release sweeps skip that comment too (`isWorkerGateFailureRecord`).
 A message that merely quotes the marker later keeps its own category. The final
 mile of `commitAndPushPending` (Step 1b) returns the same unmarked
