@@ -79,7 +79,7 @@ export function buildExternalActionHoldComment(
 ): string {
   const bullets = actions.map((a) => `- ${sanitiseAction(a)}`).join("\n");
   return `${externalActionHoldMarker(prNumber)}\n` +
-    `The worker is holding this issue (Issue #6094): PR #${prNumber} merged, ` +
+    `The worker is holding this issue: PR #${prNumber} merged, ` +
     `and every criterion it left unmet is an \`external:\` step no agent can ` +
     `take${blocked ? " or is blocked on another issue" : ""}, so claiming it ` +
     `again would only repeat a step that is not available. The external ` +

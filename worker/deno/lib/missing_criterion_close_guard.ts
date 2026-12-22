@@ -440,9 +440,9 @@ export function buildMissingCriteriaPrNote(
     "while any unmet criterion is doable, nothing is recorded. An " +
     "`external:` step that names no post-release or real-world context also records an " +
     "`Awaiting external action` hold naming this PR, so the worker does not " +
-    "claim the issue again until a person deletes that line (Issue #6094); " +
+    "claim the issue again until a person deletes that line; " +
     "a post-release check is left for the next claim's verification intake " +
-    "to split (Issue #5971).",
+    "to split.",
     "",
   ].join("\n");
 }
