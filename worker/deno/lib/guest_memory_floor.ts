@@ -8,6 +8,7 @@
  *
  * Fail-safe: a reading without numbers never stops a run.
  */
+import type { ClaudeRunResult } from "./claude_runner.ts";
 import {
   formatMemoryBytes,
   type MemoryPressureReading,
@@ -85,9 +86,13 @@ export class GuestMemoryFloorWatch {
   }
 }
 
-/** Thrown (as a result error) when the agent was stopped at the floor. */
+/**
+ * Thrown (as a result error) when the agent was stopped at the floor.
+ * It carries the stopped invocation's result, so the provider and any usage it
+ * billed are still recorded (Issue #6070).
+ */
 export class GuestMemoryFloorError extends Error {
-  constructor(message: string) {
+  constructor(message: string, public executionResult?: ClaudeRunResult) {
     super(message);
     this.name = "GuestMemoryFloorError";
   }

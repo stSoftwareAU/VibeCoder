@@ -114,6 +114,11 @@ for (const crossFloor of [false, true]) {
           );
           assert(result.error instanceof HostDiskParkError);
           assertEquals(result.error.agentStarted, true);
+          // Issue #6070: the stopped agent's provider is not lost with it.
+          assertEquals(
+            result.error.executionResult?.runStats?.provider,
+            "claude",
+          );
         } else {
           await releaseAgentStub(stub);
           const result = await run;
