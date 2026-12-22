@@ -2,13 +2,13 @@
 
 Ran the opt-in retired-path live comparison again, this time on host
 `vibe-coder-92938`. It exited 2 at containment preflight, the same result as on
-every earlier host, and this agent run also had no Claude subscription login.
-In `evals/retired_paths/README.md`, the 22 December attempts now sit in one
-compact table (host, invocations, runtime, login) instead of a paragraph that
-grows with every run. The new host is added to that table. Everything else the
-issue asks for was delivered on `main` by #6050, #6059, #6078 and #6083. The
-live comparison is still unmeasured and needs the owner step already documented
-in the README.
+every earlier host, and this agent run also had no Claude subscription login. In
+`evals/retired_paths/README.md`, the 22 December attempts now sit in one compact
+table (host, invocations, runtime, login) instead of a paragraph that grows with
+every run. The new host is added to that table. Everything else the issue asks
+for was delivered on `main` by #6050, #6059, #6078 and #6083. The live
+comparison is still unmeasured and needs the owner step already documented in
+the README.
 
 Part of #5776.
 
@@ -16,8 +16,8 @@ Part of #5776.
 
 ### Intent and Rationale
 
-- The live baseline/current × A/B/C comparison is the only work left. It needs
-  a supported container runtime and a subscription login, and this host had
+- The live baseline/current × A/B/C comparison is the only work left. It needs a
+  supported container runtime and a subscription login, and this host had
   neither. Writing results without a real run would be fabricated evidence, so
   the honest change is to record this attempt.
 - Each earlier run lengthened one README paragraph. A table keeps the attempt
@@ -138,8 +138,8 @@ Documentation-only change; no UI files changed.
   `worker/deno`): 13 passed.
 - `npx --no-install markdownlint-cli2 evals/retired_paths/README.md`: 0 issues.
 - `deno task pr-summary-check` on this summary: 0 gates blocked, 0 not checked.
-- `./quality.sh` was cut off by its 600-second bound while running the Deno
-  test stage. Every stage before that passed, including markdownlint, mermaid,
+- `./quality.sh` was cut off by its 600-second bound while running the Deno test
+  stage. Every stage before that passed, including markdownlint, mermaid,
   semgrep and gitleaks. The rest of the run was not long enough to restart the
   full suite for a change that is documentation only.
 
