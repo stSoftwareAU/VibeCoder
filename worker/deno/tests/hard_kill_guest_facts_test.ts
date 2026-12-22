@@ -1118,6 +1118,26 @@ Deno.test("look-alikes do not count (Issue #5638)", () => {
   }
 });
 
+Deno.test("a guard line under a PR-feedback pass's [pr …] tag counts; a quoted one does not (Issue #6090)", () => {
+  assertEquals(
+    hardKillMemoryGuards(
+      tailRecord(
+        "[2026-11-26 03:00:00Z] WARNING: [pr o/r#9] Memory guard could not kill pid=7: EPERM (Issue #5529) host=h:1",
+      ),
+    ),
+    "a memory guard could not act (logged 2026-11-26 03:00:00Z)",
+  );
+  for (
+    const line of [
+      "[2026-11-26 03:00:00Z] WARNING: [pr o/r#9] quoted [GUEST_MEMORY_FLOOR] here",
+      "[2026-11-26 03:00:00Z] INFO: [pr o/r#9] [agent-progress] Bash: echo [GUEST_MEMORY_FLOOR] x",
+      "[2026-11-26 03:00:00Z] WARNING: [prx o/r#9] [GUEST_MEMORY_FLOOR] x",
+    ]
+  ) {
+    assertEquals(hardKillMemoryGuards(tailRecord(line)), NONE_LOGGED);
+  }
+});
+
 Deno.test("an empty tail reads none logged (Issue #5638)", () => {
   assertEquals(hardKillMemoryGuards(tailRecord("")), NONE_LOGGED);
 });
