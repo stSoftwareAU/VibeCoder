@@ -190,8 +190,8 @@ on 22 December 2026, with the same implementation hashes, again exited 2 at
 preflight with the same message and all 36 cells unknown. Its artefact matched
 `comparison-20261221.json` apart from timings, so it was not kept. In that
 agent run, `claude auth status --json` also reported `loggedIn: false`, so
-installing a container runtime on a fleet host would not by itself let an agent
-run complete the comparison.
+installing a container runtime on that host would not by itself have let that
+agent run complete the comparison.
 
 Owner step: on a machine with Docker or Podman running, the worker image
 installed and a Claude subscription login (`claude auth status --json` reports
