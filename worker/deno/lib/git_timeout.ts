@@ -17,6 +17,12 @@ import {
   isGitAuthMissingFailure,
   mountedGitLogin,
 } from "./gh_credential_stage.ts";
+import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
+import { type GhTokenMinter, mintRunScopedGhToken } from "./gh_spawn.ts";
+import {
+  GitHubAppAuthRequiredError,
+  isGitHubAppRequired,
+} from "./github_app_auth.ts";
 import { incrementCounter } from "./fault_tolerance_counters.ts";
 import { auditGitMutation, isAuditJournalEnabled } from "./audit_hook.ts";
 import {
@@ -298,6 +304,47 @@ export async function capturePushCommits(
   return commits.value.stdout.trim().split("\n").filter(Boolean);
 }
 
+/** Git subcommands that may contact a remote. */
+const NETWORK_SUBCOMMANDS: ReadonlySet<string> = new Set([
+  "clone",
+  "fetch",
+  "ls-remote",
+  "pull",
+  "push",
+  "remote",
+  "submodule",
+]);
+
+/**
+ * The environment a git call runs with (Issue #5861).
+ *
+ * Git over HTTPS asks `gh auth git-credential` for its login, and that helper
+ * answers from `hosts.yml` unless `GH_TOKEN` is set. With
+ * `github_app_required` a call that may contact a remote is therefore given the
+ * run's App token, so the shared login cannot answer for it. A caller that
+ * brings its own `GH_TOKEN` keeps it. Otherwise nothing changes.
+ *
+ * @throws GitHubAppAuthRequiredError when no App token can be minted.
+ */
+export async function gitCredentialEnv(
+  subcommand: string,
+  callerEnv: Record<string, string> | undefined,
+  env: EnvLookup = processEnvLookup,
+  mint: GhTokenMinter = mintRunScopedGhToken,
+): Promise<Record<string, string> | undefined> {
+  if (
+    !NETWORK_SUBCOMMANDS.has(subcommand) || callerEnv?.["GH_TOKEN"] ||
+    !isGitHubAppRequired(env)
+  ) {
+    return callerEnv;
+  }
+  const token = await mint();
+  if (!token) {
+    throw new GitHubAppAuthRequiredError("the mint returned no token");
+  }
+  return { ...callerEnv, GH_TOKEN: token };
+}
+
 export async function runGitCommand(
   args: string[],
   options: GitCommandOptions = {},
@@ -344,6 +391,14 @@ export async function runGitCommand(
   );
   const reportedSeconds = formatTimeoutSeconds(timeoutMs);
 
+  let childEnv: Record<string, string> | undefined;
+  try {
+    childEnv = await gitCredentialEnv(subcommandName, options.env);
+  } catch (error: unknown) {
+    if (!(error instanceof GitHubAppAuthRequiredError)) throw error;
+    return { ok: false, error };
+  }
+
   // Audit the same effective environment as the child (env overrides inherit
   // all unspecified names). This also keeps isolated callers off host journals.
   const auditEnv = (key: string) => options.env?.[key] ?? Deno.env.get(key);
@@ -359,7 +414,7 @@ export async function runGitCommand(
     const command = new Deno.Command("git", {
       args: effectiveArgs,
       cwd: options.cwd,
-      env: options.env,
+      env: childEnv,
       stdout: "piped",
       stderr: "piped",
       stdin: "null",

@@ -35,12 +35,24 @@ import {
 } from "./gh_credential_stage.ts";
 import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
+import { GITHUB_APP_REQUIRED_ENV } from "./github_app_auth.ts";
 
 /** Resolved env entries; absent when the operator did not configure them. */
 export interface ServiceAccountEnv {
   GH_CONFIG_DIR?: string;
   GIT_SSH_COMMAND?: string;
+  /** Set together, only with `github_app_required` (Issue #5861). */
+  GITHUB_APP_ID?: string;
+  GITHUB_APP_INSTALLATION_ID?: string;
+  GITHUB_APP_PRIVATE_KEY_PATH?: string;
+  GITHUB_APP_REQUIRED?: string;
 }
+
+/** The operator values the service-account environment is built from. */
+export type ServiceAccountConfig = Pick<
+  WorkerConfig,
+  "ghConfigDir" | "sshKeyPath" | "requiredGithubApp"
+>;
 
 /**
  * Filesystem probe for the container-aware fallback (Issue #4060).
@@ -184,7 +196,7 @@ export function resolveServiceAccountEnv(
  * @returns The entries to establish; empty when nothing is configured.
  */
 export function buildServiceAccountEnv(
-  config: Pick<WorkerConfig, "ghConfigDir" | "sshKeyPath">,
+  config: ServiceAccountConfig,
   home?: string,
   env: EnvLookup = processEnvLookup,
 ): ServiceAccountEnv {
@@ -210,6 +222,18 @@ export function buildServiceAccountEnv(
   if (resolved.GIT_SSH_COMMAND !== undefined) {
     applied.GIT_SSH_COMMAND = resolved.GIT_SSH_COMMAND;
   }
+  if (config.requiredGithubApp) {
+    // Issue #5861: a field the operator left out is exported blank, so an
+    // ambient value cannot stand in for it and every call is refused.
+    const app = config.requiredGithubApp;
+    applied.GITHUB_APP_ID = app.appId;
+    applied.GITHUB_APP_INSTALLATION_ID = app.installationId;
+    applied.GITHUB_APP_PRIVATE_KEY_PATH = expandHome(
+      app.privateKeyPath,
+      homeDir,
+    );
+    applied[GITHUB_APP_REQUIRED_ENV] = "true";
+  }
   return applied;
 }
 
@@ -224,7 +248,7 @@ export function buildServiceAccountEnv(
  * @param env - Environment lookup (defaults to the process environment).
  */
 export function applyServiceAccountEnv(
-  config: Pick<WorkerConfig, "ghConfigDir" | "sshKeyPath">,
+  config: ServiceAccountConfig,
   home?: string,
   env: EnvLookup = processEnvLookup,
 ): void {

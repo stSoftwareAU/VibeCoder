@@ -282,6 +282,11 @@ import {
 } from "./agent_run_credential.ts";
 import { agentRunTargetRepository } from "./agent_run_target.ts";
 import { spawnGh, withRunScopedGhToken } from "./gh_spawn.ts";
+import {
+  getGitHubAppBotLogin,
+  GitHubAppAuthRequiredError,
+  isGitHubAppRequired,
+} from "./github_app_auth.ts";
 import { redactedLineTail } from "./redacted_text.ts";
 
 /** A run shorter than this with no output reads as a start-up failure (#35). */
@@ -1914,9 +1919,18 @@ async function runClaudeWithTimeoutBody(
         }
       }
     }
-    const baseEnv = credentialOutcome.kind === "provisioned"
-      ? credentialOutcome.env
-      : await withRunScopedGhToken(sanitisedEnv);
+    let baseEnv: Record<string, string>;
+    try {
+      baseEnv = credentialOutcome.kind === "provisioned"
+        ? credentialOutcome.env
+        : await withRunScopedGhToken(sanitisedEnv);
+    } catch (error) {
+      if (!(error instanceof GitHubAppAuthRequiredError)) throw error;
+      return {
+        ok: false,
+        error: new Error(`Refused to start the agent: ${error.message}`),
+      };
+    }
     // Keep the agent's build artefacts off the persistent work volume
     // (Issue #2247). Where the runtime refuses to trim that volume, every
     // block a `cargo build` writes inside it is allocated on the host for
@@ -5699,6 +5713,17 @@ export async function checkDependencies(
  */
 export async function getGithubUser(): Promise<Result<string>> {
   try {
+    // `GET /user` refuses an installation token (Issue #5861).
+    if (isGitHubAppRequired()) {
+      return {
+        ok: true,
+        value: await getGitHubAppBotLogin({
+          appId: Deno.env.get("GITHUB_APP_ID"),
+          installationId: Deno.env.get("GITHUB_APP_INSTALLATION_ID"),
+          privateKeyPath: Deno.env.get("GITHUB_APP_PRIVATE_KEY_PATH"),
+        }),
+      };
+    }
     const output = await spawnGh(["api", "user", "--jq", ".login"]);
     if (!output.success) {
       return {
