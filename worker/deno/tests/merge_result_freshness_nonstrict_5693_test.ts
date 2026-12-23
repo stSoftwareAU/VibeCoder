@@ -495,9 +495,6 @@ const GH_POLICY_REFUSAL =
   "X Pull request owner/repo#5693 is not mergeable: the base branch policy " +
   "prohibits the merge.";
 
-/** `GET /branches/{base}` for a base with no classic protection at all. */
-const UNPROTECTED = JSON.stringify({ protection: null });
-
 /** An approval from outside the fleet, on the head. */
 const OUTSIDE_APPROVAL = JSON.stringify([{
   author: { login: "a-human" },
@@ -678,7 +675,7 @@ const mergeCalls = (calls: string[][]) =>
 
 /** The first scan of a hidden-policy base: an approved PR, refused by GitHub. */
 async function inferHiddenPolicy() {
-  const fake = e2eGh(0, UNPROTECTED, {
+  const fake = e2eGh(0, undefined, {
     hiddenPolicy: true,
     reviews: OUTSIDE_APPROVAL,
   });

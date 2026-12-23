@@ -782,8 +782,10 @@ push (no force-push) that re-runs the required checks on the new head.
 Paths checked:
 
 - Direct merge (`directMergePr`): the pre-merge gate reads CI and the behind
-  count, the head is pinned with `--match-head-commit`, and only the base
-  comparison is re-read just before the merge.
+  count, the head is pinned with `--match-head-commit`, and after the gate the
+  reviews (for the
+  [change-request hold](#a-standing-change-request-holds-every-direct-merge-issue-5693))
+  and the base comparison are read before the merge.
 - Approved default branch (Issue #1082): on a default branch with no required
   checks, the
   [approval must cover the gated head](#an-unprotected-default-branch-needs-an-approval-not-a-refusal),
@@ -886,8 +888,8 @@ Residual GitHub limitations:
   into the default branch that it approved at its head (`dependabotAction` in
   `.claude/skills/review-fleet-prs/scripts/dependabot.ts`, called from
   `gate.ts`), with no strictness read. Where the required checks there are not
-  strict, GitHub can land the PR behind the base. This is outside the worker's
-  own merge lanes.
+  strict, or there are none (`--auto` then merges at once, Issue #4375), the PR
+  can land behind the base. This is outside the worker's own merge lanes.
 
 #### The milestone base is behind the default branch
 
