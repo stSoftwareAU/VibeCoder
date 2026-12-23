@@ -1317,7 +1317,12 @@ late: the deploy/publish workflows have already fired. Enforcement is
 - **Hands-off landing, loud when blocked.** Merge-path precedence is
   fixed — native auto-merge first, direct merge only when native auto-merge is
   refused on an unprotected branch or switched off on the repository — so the
-  worker never races a repo's own `auto-merge.yml`. `handleMergeAttempt()` in
+  worker never races a repo's own `auto-merge.yml`. One exception (Issue
+  #5693): a protected base whose required checks are not strict, or whose
+  strictness cannot be read, takes the gated direct merge first, because native
+  auto-merge could land a head that is behind it. A `milestone/**` base or one
+  with a merge queue keeps native auto-merge. See
+  [Merge-result freshness](docs/MERGE.md#merge-result-freshness-issue-5693). `handleMergeAttempt()` in
   `worker/deno/lib/merge_block_escalation.ts` then acts on the outcome: a
   behind branch is updated so its checks re-run, and a PR that cannot be landed
   is logged and retried next cycle — never handed to a human with a comment or
