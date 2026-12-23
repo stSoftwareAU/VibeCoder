@@ -1596,6 +1596,173 @@ Deno.test("a later base commit that did not change the value is not a newer cont
   assertEquals(added.approved.length, 1);
 });
 
+// A file of one-assertion tests, in order.
+const feeTests = (...tests: [name: string, assertion: string][]) =>
+  tests.map(([name, assertion]) =>
+    `Deno.test("${name}", () => {
+  ${assertion}
+});
+`
+  ).join("");
+
+// Every head keeps the test name the note's coverage cites.
+const FEE_LAYOUTS: {
+  layout: string;
+  parent: string;
+  base: string;
+  head: string;
+  // The base statement reported and the head statement it was replaced with.
+  reported?: [string, string];
+}[] = [
+  {
+    layout: "conflict below a new same-shape test",
+    parent: feeTests(["fee is charged", "assertEquals(fee, 3);"]),
+    base: feeTests(["fee is charged", "assertEquals(fee, 7);"]),
+    head: feeTests(
+      ["express fee is charged", "assertEquals(fee, 9);"],
+      ["fee is charged", "assertEquals(fee, 5);"],
+    ),
+    reported: ["assertEquals(fee, 7);", "assertEquals(fee, 5);"],
+  },
+  {
+    layout: "re-measured figure below a new test asserting the stated value",
+    parent: feeTests(["fee is charged", "assertEquals(total, 100);"]),
+    base: feeTests(["fee is charged", "assertEquals(total, 118);"]),
+    head: feeTests(
+      ["totals the standard fee", "assertEquals(total, 5);"],
+      ["fee is charged", "assertEquals(total, 121);"],
+    ),
+  },
+  {
+    layout: "conflict in the first of two tests with the same assertion",
+    parent: feeTests(
+      ["fee is charged", "assertEquals(fee, 3);"],
+      ["fee is shown", "assertEquals(fee, 3);"],
+    ),
+    base: feeTests(
+      ["fee is charged", "assertEquals(fee, 7);"],
+      ["fee is shown", "assertEquals(fee, 7);"],
+    ),
+    head: feeTests(
+      ["fee is charged", "assertEquals(fee, 5);"],
+      ["fee is shown", "assertEquals(fee, 7);"],
+    ),
+    reported: ["assertEquals(fee, 7);", "assertEquals(fee, 5);"],
+  },
+  {
+    layout: "conflict in a renamed test below a kept test that gained one",
+    parent: feeTests(
+      ["express fee is charged", "assert(express);"],
+      ["fee is charged", "assertEquals(fee, 3);"],
+    ),
+    base: feeTests(
+      ["express fee is charged", "assert(express);"],
+      ["fee is charged", "assertEquals(fee, 7);"],
+    ),
+    head: feeTests(
+      ["express fee is charged", "assert(express);\n  assertEquals(fee, 9);"],
+      ["the standard fee is charged", "assertEquals(fee, 5);"],
+    ),
+    reported: ["assertEquals(fee, 7);", "assertEquals(fee, 5);"],
+  },
+  {
+    layout: "conflict in a test whose declaration was reworded, name kept",
+    parent: feeTests(["fee is charged", "assertEquals(fee, 3);"]),
+    base: feeTests(["fee is charged", "assertEquals(fee, 7);"]),
+    head: feeTests(["express fee is charged", "assertEquals(fee, 9);"]) +
+      `Deno.test({
+  name: "fee is charged",
+  fn: async () => {
+    assertEquals(fee, 5);
+  },
+});
+`,
+    reported: ["assertEquals(fee, 7);", "assertEquals(fee, 5);"],
+  },
+  {
+    layout: "two stated literals, the later base commit changed the second",
+    parent: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 7, cap: 300 });",
+    ]),
+    base: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 7, cap: 700 });",
+    ]),
+    head: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 5, cap: 1000 });",
+    ]),
+    reported: [
+      "assertEquals(terms(), { fee: 7, cap: 700 });",
+      "assertEquals(terms(), { fee: 5, cap: 1000 });",
+    ],
+  },
+  {
+    layout: "two stated literals, the later base commit changed both",
+    parent: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 3, cap: 300 });",
+    ]),
+    base: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 7, cap: 700 });",
+    ]),
+    head: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 5, cap: 1000 });",
+    ]),
+    reported: [
+      "assertEquals(terms(), { fee: 7, cap: 700 });",
+      "assertEquals(terms(), { fee: 5, cap: 1000 });",
+    ],
+  },
+  {
+    layout: "one stated literal, the later base commit changed the other",
+    parent: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 7, total: 100 });",
+    ]),
+    base: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 7, total: 118 });",
+    ]),
+    head: feeTests([
+      "fee is charged",
+      "assertEquals(terms(), { fee: 5, total: 121 });",
+    ]),
+  },
+];
+
+for (const { layout, parent, base, head, reported } of FEE_LAYOUTS) {
+  Deno.test(`a replaced statement is judged against its own test and every stated literal: ${layout} (Issue #5786)`, async () => {
+    const quote = "The fee is 5 and the cap is 1000";
+    const file = "tests/fee_test.ts";
+    const r = await assess({
+      base: { [file]: base },
+      head: { [file]: head },
+      issueCreatedAt: "2026-01-01T00:00:00Z",
+      issueBody: quote,
+      commits: [FEE_COMMIT],
+      parentFiles: { [PARENT_COMMIT]: { [file]: parent } },
+    }, { notes: [{ ...feeNote(), requirementQuote: quote }] });
+    assertEquals(r.retry, undefined);
+    if (reported === undefined) {
+      assertEquals(r.findings, []);
+      assertEquals(r.approved.length, 1);
+      return;
+    }
+    assertEquals(r.findings.length, 1);
+    const { problem } = r.findings[0]!;
+    assert(
+      problem.endsWith(`replacing a newer contract — \`${reported[0]}\``),
+      problem,
+    );
+    assert(problem.includes(`issue states (\`${reported[1]}\`)`), problem);
+    assertEquals(r.approved, []);
+  });
+}
+
 const valueFile = (literal: string) =>
   `Deno.test("fee is charged", () => {
   assertEquals(value, ${literal});

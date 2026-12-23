@@ -7,6 +7,7 @@ import {
   lostStatements,
   maskSource,
   squash,
+  statementsByTest,
 } from "../../../../worker/deno/lib/test_protection_scan.ts";
 
 /** A replaced statement whose new value the quote states. */
@@ -14,7 +15,7 @@ export interface StatedReplacement {
   statement: string; // at the merge base
   replacement: string; // at the head
   skeleton: string;
-  position: number; // of the differing literal in both statements
+  positions: number[]; // of the differing literals whose head value is stated
 }
 
 type Value = number | string;
@@ -100,9 +101,73 @@ function states(quote: string, value: Value): boolean {
   return false;
 }
 
+type Owned = ReturnType<typeof statementsByTest>[number];
+
+// Pairs each base statement the head replaced with the head statement of the
+// same shape that took its place. Unchanged statements are set aside first, in
+// their own test and then anywhere in the file (moved), so none is taken for a
+// replacement. A replacement comes from the test of the same name; only when
+// the head has no such test (renamed or gone) from another one, a test the base
+// does not have before one it does.
+// SIMPLE-ON-PURPOSE: same-shape statements of one test, or of tests sharing a name, pair by order, as do those of a renamed test and a new one — upgrade when a real review pairs the wrong two
+function replacedPairs(
+  base: string,
+  head: string,
+  path: string,
+): [lost: string, gained: string][] {
+  let lost = statementsByTest(base, path);
+  let gained = statementsByTest(head, path);
+  const baseTests = new Set(lost.map((s) => s.test));
+  const headTests = new Set(gained.map((s) => s.test));
+  const pairs: [string, string][] = [];
+  // Matches lost with gained statements that have the same key, in order; a
+  // statement without a key waits for a later pass.
+  const pass = (
+    lostKey: (s: Owned) => string | undefined,
+    gainedKey: (s: Owned) => string | undefined,
+    onMatch: (lost: Owned, gained: Owned) => void = () => {},
+  ) => {
+    const byKey = Map.groupBy(gained, gainedKey);
+    byKey.delete(undefined);
+    for (const list of byKey.values()) list.reverse();
+    const matched = new Set<Owned>();
+    lost = lost.filter((s) => {
+      const key = lostKey(s);
+      const match = key === undefined ? undefined : byKey.get(key)?.pop();
+      if (match === undefined) return true;
+      matched.add(match);
+      onMatch(s, match);
+      return false;
+    });
+    gained = gained.filter((s) => !matched.has(s));
+  };
+  const inTest = (s: Owned, key: string) => JSON.stringify([s.test, key]);
+  const same = (s: Owned) => inTest(s, squash(s.text));
+  pass(same, same);
+  pass((s) => squash(s.text), (s) => squash(s.text));
+
+  const shapes = new Map<Owned, string>();
+  for (const s of [...lost, ...gained]) {
+    shapes.set(s, literalsOf(s.text, path).skeleton);
+  }
+  const shape = (s: Owned) => shapes.get(s)!;
+  const shapeInTest = (s: Owned) => inTest(s, shape(s));
+  const replaced = (l: Owned, g: Owned) => pairs.push([l.text, g.text]);
+  const orphan = (s: Owned) => headTests.has(s.test) ? undefined : shape(s);
+  pass(shapeInTest, shapeInTest, replaced);
+  pass(
+    orphan,
+    (s) => baseTests.has(s.test) ? undefined : shape(s),
+    replaced,
+  );
+  pass(orphan, shape, replaced);
+  return pairs;
+}
+
 /**
- * Replaced statements (base to head) whose head value the quote states. Only
- * the head value is checked: a figure the current rules compute is not stated.
+ * Replaced statements (base to head) among `lost` with a changed literal whose
+ * head value the quote states. Only the head value is checked: a figure the
+ * current rules compute is not stated.
  */
 export function statedReplacements(
   lost: readonly string[],
@@ -110,35 +175,24 @@ export function statedReplacements(
   quote: string,
   path: string,
 ): StatedReplacement[] {
-  const gained = lostStatements(texts.head, [texts.base], [], path);
-  const gainedBySkeleton = new Map<string, string[]>();
-  for (const statement of gained) {
-    const { skeleton } = literalsOf(statement, path);
-    const list = gainedBySkeleton.get(skeleton) ?? [];
-    list.push(statement);
-    gainedBySkeleton.set(skeleton, list);
-  }
+  const wanted = new Set(lost.map(squash));
   const out: StatedReplacement[] = [];
-  for (const statement of lost) {
-    const before = literalsOf(statement, path);
-    // SIMPLE-ON-PURPOSE: pairs by order within a file, not by test name — upgrade when a real review pairs the wrong two
-    const replacement = gainedBySkeleton.get(before.skeleton)?.shift();
-    if (replacement === undefined) continue;
-    const after = literalsOf(replacement, path);
-    for (let position = 0; position < before.values.length; position++) {
-      const head = after.values[position];
-      if (
-        head !== undefined && before.values[position] !== head &&
-        states(quote, head)
-      ) {
-        out.push({
-          statement,
-          replacement,
-          skeleton: before.skeleton,
-          position,
-        });
-        break;
-      }
+  for (
+    const [statement, replacement] of replacedPairs(
+      texts.base,
+      texts.head,
+      path,
+    )
+  ) {
+    if (!wanted.has(squash(statement))) continue;
+    const { skeleton, values } = literalsOf(statement, path);
+    const after = literalsOf(replacement, path).values;
+    const positions = [...values.keys()].filter((i) => {
+      const head = after[i];
+      return head !== undefined && values[i] !== head && states(quote, head);
+    });
+    if (positions.length > 0) {
+      out.push({ statement, replacement, skeleton, positions });
     }
   }
   return out;
@@ -146,8 +200,9 @@ export function statedReplacements(
 
 /**
  * Whether the base commit really replaced another value: some statement lost
- * from `before` in `after` has the same shape and a different value at the
- * replaced position. An added or reworded assertion is not a change of value.
+ * from `before` in `after` has the same shape and a different value at one of
+ * the replaced positions. An added or reworded assertion is not a change of
+ * value.
  */
 export function changedValue(
   r: StatedReplacement,
@@ -155,10 +210,12 @@ export function changedValue(
   after: string,
   path: string,
 ): boolean {
-  const old = literalsOf(r.statement, path).values[r.position];
+  const old = literalsOf(r.statement, path).values;
   for (const lost of lostStatements(before, [after], [], path)) {
     const { skeleton, values } = literalsOf(lost, path);
-    if (skeleton === r.skeleton && values[r.position] !== old) return true;
+    if (
+      skeleton === r.skeleton && r.positions.some((i) => values[i] !== old[i])
+    ) return true;
   }
   return false;
 }

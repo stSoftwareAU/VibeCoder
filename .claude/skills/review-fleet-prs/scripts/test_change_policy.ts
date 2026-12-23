@@ -44,11 +44,7 @@ import {
   scanRemovedProtection,
   squash,
 } from "./regression_scan.ts";
-import {
-  changedValue,
-  type StatedReplacement,
-  statedReplacements,
-} from "./stated_value.ts";
+import { changedValue, statedReplacements } from "./stated_value.ts";
 import {
   codeSpan,
   isTestPath,
@@ -1277,11 +1273,8 @@ async function checkSuperseded(
     !holding.some((i) => citesIssue(c.message, i, ctx.pr.repo))
   );
   if (foreign.length === 0) return { problems: [] };
-  const pending = new Map<string, StatedReplacement>();
-  for (const conflict of conflicts) {
-    const key = squash(conflict.statement);
-    if (!pending.has(key)) pending.set(key, conflict);
-  }
+  // One base statement can be replaced in several tests, by different values.
+  const pending = Map.groupBy(conflicts, (c) => squash(c.statement));
   pending.delete("");
   const problems: SupersededProblem[] = [];
   for (const commit of all) {
@@ -1302,7 +1295,7 @@ async function checkSuperseded(
     const present = new Set(
       protectedStatements(parentText, commit.beforePath).map(squash),
     );
-    for (const [sq, conflict] of pending) {
+    for (const [sq, replaced] of pending) {
       if (present.has(sq)) continue;
       // This is the most recent introduction of the current expectation.
       // A formatting-only commit leaves the squashed statement present.
@@ -1311,11 +1304,10 @@ async function checkSuperseded(
         continue;
       }
       // An introduction that left the value as it was is not a newer contract.
-      if (
-        !changedValue(conflict, parentText, texts.base, commit.beforePath)
-      ) {
-        continue;
-      }
+      const conflict = replaced.find((c) =>
+        changedValue(c, parentText, texts.base, commit.beforePath)
+      );
+      if (conflict === undefined) continue;
       problems.push({
         problem:
           `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), introduced by ${

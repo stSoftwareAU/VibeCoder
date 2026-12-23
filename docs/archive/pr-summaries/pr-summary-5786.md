@@ -33,8 +33,14 @@ reworded to match. Closes #5786.
   buried in a longer string, is left to the note. A computed figure that happens
   to equal a number in the quote is still a finding; its fix text says to name
   the rule that moves the figure, so the review quotes that rule.
-- Statements are paired by order within a file, marked `SIMPLE-ON-PURPOSE` in
-  `stated_value.ts`.
+- A replaced statement is paired with the head statement of the same shape in
+  the test of the same name, so a new test above it does not take its place.
+  Only when the head has no test of that name is another test's statement used,
+  a new test's first. Same-shape statements within one test, tests sharing a
+  name, and a renamed test beside a new one still pair by order, marked
+  `SIMPLE-ON-PURPOSE` in `stated_value.ts`.
+- Every changed literal the quote states is compared, so a later base change to
+  any one of them is a finding, still reported once for the statement.
 - These findings carry line 0, shown as the bare file path, because a note's
   line may belong to a different test.
 
@@ -67,10 +73,14 @@ flowchart TD
 
 - Red on the unfixed code, before the fix: 80 passed, 6 failed. The re-measured
   figure was a finding, and two notes on one file gave four findings, not two.
-- Green on the head: 254 passed, 0 failed across the six test files below.
-- `./quality.sh`: every stage passed except `deno tests` (`config integration`
-  and `checkov` were skipped). A separate full unit run gave 40,445 passed and 1
-  failed: the live credential-mount test in
+- Red before the pairing and every-literal fix: 89 passed, 5 failed. A new test
+  above a changed one hid the fee conflict and sent back a re-measured figure,
+  and a conflict on a second stated literal was approved.
+- Green on the head: 262 passed, 0 failed across the six test files below.
+- `./quality.sh`, run before the pairing and every-literal fix and not repeated
+  since (the worker re-runs it): every stage passed except `deno tests`
+  (`config integration` and `checkov` were skipped). A separate full unit run
+  gave 40,445 passed and 1 failed: the live credential-mount test in
   `worker/deno/tests/credential_isolation_5849_test.ts`, with
   `PermissionDenied: … lstat '/home/vibe/.vibe-coder/credentials/gh'`. That
   directory is masked from the agent on purpose. An untouched copy of the base
@@ -99,6 +109,13 @@ No existing assertion is removed or changed. New tests in
   is reported.
 - A later base commit that reworded or added the assertion without changing the
   value is not a newer contract.
+- Eight file layouts. A conflict is reported, and a re-measured figure approved,
+  below a new same-shape test; a conflict is reported when two tests share the
+  assertion, when the test is renamed, and when its declaration is reworded.
+  With two literals changed, a later base change to the second or to both is
+  reported once, and one to a literal the quote does not state is approved.
+  Three of the eight were green before the fix: the shared assertion, both
+  literals changed, and the literal not stated.
 - Numbers, strings and booleans are matched; `#5`, `50` and `strictly` are not
   read as `5` or `strict`.
 - A computed figure over 100 base commits is approved; a stated value over the
