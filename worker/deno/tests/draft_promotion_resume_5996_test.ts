@@ -1073,6 +1073,7 @@ async function sweepOver(s: Store) {
         fleetAuthors: FLEET,
         ghCommandFn: gh,
         isBaseProtectedFn: () => Promise.resolve(true),
+        isBaseStrictFn: () => Promise.resolve(true),
         log: () => {},
         maxRetries: 0,
       }),

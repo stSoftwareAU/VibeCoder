@@ -56,6 +56,10 @@ interface CreatedPr {
   base: string;
 }
 
+/** A real-shaped rules answer holding a strict required_status_checks rule (Issue #5693). */
+const STRICT_RULES =
+  '[[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"do_not_enforce_on_create":true,"required_status_checks":[{"context":"gate"}]},"ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":1}]]';
+
 function scriptGh(
   options: ScriptOptions = {},
 ): {
@@ -109,8 +113,18 @@ function scriptGh(
     if (key.includes("issue close")) return Promise.resolve("");
 
     // --- arming path ---------------------------------------------------
+    // The rules reads. Issue #5693: the strictness read has no `--jq` and
+    // gets a strict rule on a protected base, so it keeps native --auto; the
+    // `--jq` type list answers the protection read.
     if (key.includes("/rules/branches/")) {
-      return Promise.resolve(baseProtected ? "required_status_checks" : "");
+      if (!baseProtected) return Promise.resolve("");
+      return Promise.resolve(
+        key.includes("--jq") ? "required_status_checks" : STRICT_RULES,
+      );
+    }
+    // The strictness read's other half: no classic protection.
+    if (key.endsWith("/branches/main")) {
+      return Promise.resolve('{"protection":null}');
     }
     if (key.includes("pr create")) {
       created.push({

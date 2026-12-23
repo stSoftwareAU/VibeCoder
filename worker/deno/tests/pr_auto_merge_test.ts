@@ -111,6 +111,7 @@ Deno.test("pr_auto_merge - enableAutoMerge returns Enabled on success", async ()
     // A protected base is where GitHub's --auto genuinely waits for checks
     // (Issue #4375); an unprotected one takes the gated direct merge.
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
   });
   assertEquals(result.result, AutoMergeResult.Enabled);
 });
@@ -285,6 +286,7 @@ Deno.test("pr_auto_merge - blocks summary-PR auto-merge while milestone has open
     headRefName: GATE_BRANCH,
     ghCommandFn: createGateStub(state),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     log: (message) => logs.push(message),
   });
 
@@ -336,6 +338,7 @@ Deno.test("pr_auto_merge - merges summary PR when open-children count is zero", 
     headRefName: GATE_BRANCH,
     ghCommandFn: createGateStub(state),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     log: () => {},
   });
 
@@ -459,6 +462,7 @@ Deno.test("pr_auto_merge - blocks summary-PR auto-merge on a pending declared de
     headRefName: GATE_BRANCH,
     ghCommandFn: createDependencyStub(state),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     log: (message) => logs.push(message),
   });
 
@@ -871,6 +875,7 @@ Deno.test("pr_auto_merge - an ordinary fix PR is unaffected by the milestone gat
     headRefName: "issue-3909-block-auto-merge",
     baseRefName: "main",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     // Issue #4424: the merge-queue lookup is a memoised read of its own; it is
     // stubbed unqueued so only the gate's and the merge's calls are counted.
     isBaseMergeQueuedFn: async () => false,
@@ -1070,6 +1075,7 @@ function fixRuleRun(head: string, base: string) {
     baseRefName: base,
     headRefName: head,
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     directMergeFn: async () => {
       direct++;
       return { merged: true } as never;
@@ -1122,6 +1128,7 @@ Deno.test("pr_auto_merge - a milestone-fix head whose base cannot be read is def
     prNumber: 41,
     headRefName: "milestone-fix/clean-up/pr-40-ci",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     directMergeFn: async () => {
       direct++;
       return { merged: true } as never;
@@ -1190,6 +1197,7 @@ Deno.test("pr_auto_merge - a milestone base behind the default branch is ARMED a
     getDefaultBranchFn: () =>
       Promise.resolve({ ok: true as const, value: "Develop" }),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     ghCommandFn: ghForBehindMilestone(3, calls),
     commentFn: async () => {
       comments++;
@@ -1235,6 +1243,7 @@ Deno.test("pr_auto_merge - a milestone base level with the default branch still 
     getDefaultBranchFn: () =>
       Promise.resolve({ ok: true as const, value: "Develop" }),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     ghCommandFn: ghForBehindMilestone(0, calls),
   });
 
@@ -1273,6 +1282,7 @@ Deno.test("pr_auto_merge - arming over a behind base logs as a success, not a wa
     getDefaultBranchFn: () =>
       Promise.resolve({ ok: true as const, value: "Develop" }),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     ghCommandFn: ghForBehindMilestone(2, []),
   });
   logAutoMergeOutcome(logger, "owner/repo", 1781, outcome);
@@ -1296,6 +1306,7 @@ Deno.test("pr_auto_merge - two children of one behind milestone cost ONE compare
       getDefaultBranchFn: () =>
         Promise.resolve({ ok: true as const, value: "Develop" }),
       isBaseProtectedFn: async () => true,
+      isBaseStrictFn: () => Promise.resolve(true),
       ghCommandFn: gh,
     });
     assertEquals(result.result, AutoMergeResult.Enabled);
@@ -1316,6 +1327,7 @@ Deno.test("pr_auto_merge - a default-branch base makes no milestone compare call
     headRefName: "issue-3-child",
     baseRefName: "Develop",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     ghCommandFn: ghForBehindMilestone(9, calls),
   });
   assertEquals(
@@ -1334,6 +1346,7 @@ Deno.test("pr_auto_merge - the gate seam still governs: an injected behind decis
     headRefName: "issue-4-child",
     baseRefName: "milestone/1730-sync",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({
         decision: "defer" as const,
@@ -1371,6 +1384,7 @@ Deno.test("pr_auto_merge - the milestone sync PR is still armed while its base i
     getDefaultBranchFn: () =>
       Promise.resolve({ ok: true as const, value: "Develop" }),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     ghCommandFn: ghForBehindMilestone(6, calls),
   });
 
@@ -1393,6 +1407,7 @@ Deno.test("pr_auto_merge - an armed outcome still names the behind base so calle
     getDefaultBranchFn: () =>
       Promise.resolve({ ok: true as const, value: "Develop" }),
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     ghCommandFn: ghForBehindMilestone(3, []),
   });
   assertEquals(result.result, AutoMergeResult.Enabled);
@@ -1428,6 +1443,7 @@ Deno.test("pr_auto_merge - arming a draft is a typed non-failure: no retries, no
     prNumber: 1794,
     baseRefName: "milestone/1653-x",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: async () => ({
       decision: "allow" as const,
       reason: "not-milestone-base" as const,
@@ -1502,6 +1518,10 @@ Deno.test("pr_auto_merge - a direct merge GitHub refuses as policy-prohibited ar
       ruleLookups++;
       return false;
     },
+    // Were strictness read, the rules endpoint would report no strict rule for
+    // a hidden-policy base; once the refusal marks the base policy-inferred it
+    // is not read at all, so the second PR stays armed.
+    isBaseStrictFn: () => Promise.resolve(false),
     directMergeFn: async () => {
       directCalls++;
       return { ok: false as const, error: new Error(POLICY_REFUSAL) };
@@ -1588,6 +1608,7 @@ Deno.test("pr_auto_merge - a clean in-cycle sync arms a behind child (Issue #200
     headRefName: "issue-42-child",
     baseRefName: "milestone/1730-sync",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () => {
       gateCalls++;
       return Promise.resolve(
@@ -1625,6 +1646,7 @@ Deno.test("pr_auto_merge - a conflicting in-cycle sync arms the child anyway and
     headRefName: "issue-43-child",
     baseRefName: "milestone/1730-sync",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () => Promise.resolve(BEHIND_ONCE),
     syncBehindMilestone: () =>
       Promise.resolve({
@@ -1672,6 +1694,7 @@ Deno.test("pr_auto_merge - an unmeasurable behind-count posts 'could not be meas
     headRefName: "issue-45-child",
     baseRefName: "milestone/1730-sync",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () => Promise.resolve(BEHIND_ONCE),
     syncBehindMilestone: () =>
       Promise.resolve({
@@ -1714,6 +1737,7 @@ Deno.test("pr_auto_merge - a backtick in the unmeasured reason cannot break out 
     headRefName: "issue-46-child",
     baseRefName: "milestone/1730-sync",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () => Promise.resolve(BEHIND_ONCE),
     syncBehindMilestone: () =>
       Promise.resolve({
@@ -1793,6 +1817,7 @@ Deno.test("pr_auto_merge - the armed in-cycle sync reason has no bare #N in the 
     headRefName: "issue-43-child",
     baseRefName: "milestone/1730-sync",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () => Promise.resolve(BEHIND_ONCE),
     syncBehindMilestone: () =>
       Promise.resolve({
@@ -1850,6 +1875,7 @@ Deno.test("pr_auto_merge - a failed in-cycle sync comments once per PR per cycle
     headRefName: "issue-44-child",
     baseRefName: "milestone/1730-sync",
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () => Promise.resolve(BEHIND_ONCE),
     syncBehindMilestone: () =>
       Promise.resolve({
@@ -1886,6 +1912,7 @@ async function armWithComments(
     ...(fleetAuthors ? { fleetAuthors } : {}),
     // A protected base, so GitHub's own auto-merge is armed.
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     ghCommandFn: async (args) => {
       issued.push(args);
       if (args.some((arg) => arg.endsWith("/comments"))) {
@@ -1964,6 +1991,7 @@ Deno.test("pr_auto_merge - finalisePr reports Enabled on success (Issue #2457)",
     repo: "owner/repo",
     prNumber: 1,
     isBaseProtectedFn: async () => true,
+    isBaseStrictFn: () => Promise.resolve(true),
     fleetAuthors: ["vibe-bot"],
     ghCommandFn: async (args) => {
       if (args.some((arg) => arg.endsWith("/comments"))) return "[]";
@@ -2134,6 +2162,7 @@ Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Is
     prNumber: 41,
     headRefName: "milestone-fix/clean-up/pr-40-ci",
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({ decision: "allow" } as never),
     ghCommandFn: (args) => {
@@ -2151,6 +2180,7 @@ Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Is
     prNumber: 42,
     headRefName: "sync/milestone-clean-up",
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({ decision: "allow" } as never),
     ghCommandFn: (args) => {
@@ -2170,6 +2200,7 @@ Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Is
     headRefName: "sync/milestone-clean-up",
     baseRefName: "main",
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({ decision: "allow" } as never),
     getDefaultBranchFn: () =>
@@ -2186,6 +2217,7 @@ Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Is
     headRefName: "sync/milestone-clean-up",
     baseRefName: "main",
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({ decision: "allow" } as never),
     getDefaultBranchFn: () => Promise.resolve({ ok: true, value: "main" }),
@@ -2206,6 +2238,7 @@ Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Is
     headRefName: "milestone-fix/863/pr-40-takeover-abc",
     baseRefName: "milestone/863",
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({
         decision: "allow" as const,
@@ -2231,6 +2264,7 @@ Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Is
     headRefName: "milestone-fix/863/pr-40-takeover-abc",
     baseRefName: "milestone/863",
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({
         decision: "allow" as const,
