@@ -56,6 +56,7 @@ import {
   renderPreprReviewResolved,
 } from "./prepr_review_record.ts";
 import { formatBeforeGate } from "./repo_formatters.ts";
+import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import {
   checkPrCommentHasFailedOnce,
   type CommentType,
@@ -1857,8 +1858,11 @@ async function _processFeedbackWithHeartbeat(
   // rather than failing the push or reaching CI. Same files the gate checks
   // (the unpushed commits). Agent-authored Markdown stays unformatted; the
   // worker's archive notes are formatted afterwards. Never fatal.
+  // The commit cites the issue the PR branch names.
   const formatRound = () =>
-    formatBeforeGate(deps, processorDeps.workDir, undefined);
+    formatBeforeGate(deps, processorDeps.workDir, undefined, {
+      issueNumber: issueNumberFromBranch(input.branchName),
+    });
   let verifierFailure: Error | undefined;
   let verificationPasses = 0;
   let settlementVerified = false;

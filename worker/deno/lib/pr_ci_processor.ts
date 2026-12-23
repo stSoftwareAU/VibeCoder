@@ -216,6 +216,7 @@ import {
 } from "./gate_infra_release.ts";
 import { classifyHeadExtension } from "./git_push_recovery.ts";
 import { formatBeforeGate } from "./repo_formatters.ts";
+import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import {
   formatPrFailureActionsExcerpt,
   type PrFailureActionResult,
@@ -2393,8 +2394,11 @@ async function _processCiWithHeartbeat(
   // rather than failing the push or reaching CI. Same files the gate checks
   // (the unpushed commits). Agent-authored Markdown stays unformatted; the
   // worker's archive notes are formatted afterwards. Never fatal.
+  // The commit cites the issue the PR branch names.
   const formatRound = () =>
-    formatBeforeGate(deps, processorDeps.workDir ?? Deno.cwd(), undefined);
+    formatBeforeGate(deps, processorDeps.workDir ?? Deno.cwd(), undefined, {
+      issueNumber: issueNumberFromBranch(input.branchName),
+    });
   // Re-check the repair policy at publication: an initial sync decision
   // cannot authorise an unrelated base merge after the agent has finished.
   const syncBaseBranch = fixBranch === undefined

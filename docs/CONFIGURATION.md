@@ -5496,10 +5496,11 @@ gate output. The gate is never bypassed.
 Before each of those completion-phase gate runs, and before every quality-gate
 attempt (`./quality.sh`), the issue run first runs the repository's own
 formatters over the same changed files and commits the result as one
-`style: apply repository formatters` commit (`formatBeforeGate` in
-`repo_formatters.ts`, part of #2932). A formatting-only miss is fixed there
-rather than failing the gate, or reaching review and CI and costing another
-round. The formatters cover what the gate's format checks would flag, except an
+`style: apply repository formatters (Issue #<n>)` commit, citing the run's issue
+(`formatBeforeGate` in `repo_formatters.ts`, part of #2932). A formatting-only
+miss is fixed there rather than failing the gate, or reaching review and CI and
+costing another round.
+The formatters cover what the gate's format checks would flag, except an
 archive file with uncommitted changes (described below). A changed file git no
 longer tracks (removed from the index but still on disk) is left out of both: it
 is not in the push and `git add -u` cannot stage it, so the formatters skip it
@@ -5553,7 +5554,10 @@ formatters after Step 1 commits the round's work and before Step 1b's gate. Its
 scope is Step 1b's own: the commits on no remote-tracking ref. It runs whether
 or not the repo configures a pre-flight, so a repo with no Step 1b gate still
 has the miss fixed before CI sees it. A hook that throws is logged, and Step 1b
-still checks everything. WIP-preservation pushes pass no hook.
+still checks everything. WIP-preservation pushes pass no hook. The PR-feedback,
+CI-fix and spelling rounds cite the issue the PR branch names (`issue-<n>-…`) in
+the formatter commit; a branch that names none keeps the plain subject
+(Issue #5759).
 
 The gate runs two stages. The agent's own hook runs them with the CI cargo
 checks in stage 1, from the scan precomputed in its spec, as the worker's own
