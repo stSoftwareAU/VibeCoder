@@ -1185,7 +1185,9 @@ printf '%s %s-helper --name %s\n' '${helper.pid}' "$runtime" "$(cat "$r/helper-n
  * its special meaning, so the watchdog's elapsed time is a plain variable that
  * changes only when a `sleep` returns, to whatever the test last set. How slowly
  * the host runs the launcher or the reaper then cannot move the deadline.
- * `BASH_ENV` is unset as well, so the stubs keep the real clock.
+ * `BASH_ENV` is unset as well, so the stubs keep the real clock. Leave the clock
+ * at 0 until the container's `run` is recorded: the watchdog takes its start time
+ * from it just after that.
  *
  * @param harness - The harness the launcher will run under
  * @returns Sets the clock, in seconds since the launcher started
@@ -1276,6 +1278,13 @@ Deno.test("run.sh - a silent guest that still answers is left to the deadline (I
     // Drained so the launcher never blocks on it.
     const stdout = new Response(child.stdout).text();
     try {
+      // The clock may move only once the container runs: an egress readiness
+      // poll sleeps before that, and would hand the watchdog a late start.
+      assert(
+        await waitForRecord(harness, "run", 120_000),
+        `the container never started: ${stderr.text()}`,
+      );
+
       // First check: 599 seconds of deadline remain, and the guest answers.
       await setClock(1);
       await stderr.waitFor("the guest answered");
