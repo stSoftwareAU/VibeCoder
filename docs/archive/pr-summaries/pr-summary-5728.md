@@ -91,3 +91,17 @@ limit is unchanged.
   `worker/deno/tests/parallel_safety_cap_test.ts` and
   `worker/deno/tests/unit_test_passes_test.ts`: passed, 114 in the parallel pass
   and 20 in the serial pass. The serial pass held only the Chromium suite.
+- `deno task test:unit --serial-only`: passed, 1040 passed, 0 failed, 2 ignored
+  (5m27s), with the Chromium suite included.
+- `deno fmt --check` and `deno lint` over `worker/deno`, and `deno check` on the
+  changed test and manifest files: passed.
+- `./quality.sh` did not finish. It was stopped at 900 s before the unit-test
+  stage reported. Every stage that reported passed, except config integration
+  and checkov, which were skipped.
+- The full parallel pass was not run on this branch. On the base commit in the
+  same container it had one failure out of 40,429 tests:
+  `worker/deno/tests/credential_isolation_5849_test.ts`, a live check that is
+  refused permission to read this container's credential mount. This branch
+  touches nothing that test uses.
+
+<!-- vibe-quality-gate-skipped reason="./quality.sh exceeded its 900 s bound in the unit-test stage; the serial pass and the targeted checks were run separately" -->
