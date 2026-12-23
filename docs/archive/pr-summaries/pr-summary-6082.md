@@ -29,12 +29,15 @@ Only the test file changed; no production code did.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: unverified — reviewed main@a953ecb7ffbd — since
+- Intent revalidation: unverified — reviewed main@b2bd9f99574b — since
   2026-12-22T06:05:19Z (issue opened). The worker's check was unverified, so the
   commits API was queried for the test file and `INTENT.md`: neither has a
   commit on `main` since then. Classification: **actionable**
 - In this agent run `/home/vibe/.vibe-coder/credentials` is a mode-000 tmpfs over
   the virtiofs credential mounts, which stay listed in `/proc/self/mounts`
+- An earlier attempt was stopped before the push by an intermittent failure in
+  `worker/deno/tests/callback_conformance_test.ts`, which this PR does not touch.
+  It passed in the final gate run and is tracked in #6143
 
 ## Evidence
 
@@ -49,6 +52,8 @@ After the fix the live probe runs in the same agent run and passes:
 9 passed, 0 failed, 2 ignored.
 
 - #5879: Isolate each LLM run with a single-repository GitHub App token and automatic renewal
+- #6143: callback_conformance test fails intermittently under the parallel unit
+  run (hook recorded as spawn_failed), and the report hides the spawn error
 
 ## Test Plan
 
@@ -65,9 +70,8 @@ After the fix the live probe runs in the same agent run and passes:
   its R9 and R11 assertions are unchanged, and its uid control is stricter
 - Both new tests are skipped on Windows and for uid 0, where file modes deny
   nothing
-- `./quality.sh`: passed, run on the code commit before this summary was added.
-  `checkov` and `config integration` were skipped because the tool or
-  configuration is absent here
+- `./quality.sh`: passed on this branch, with only this summary edited
+  afterwards. `checkov` and `config integration` were skipped
 
 Not checked: the integration suites, which the local gate leaves to CI, and the
 two other live tests in the file, which this container cannot run.
