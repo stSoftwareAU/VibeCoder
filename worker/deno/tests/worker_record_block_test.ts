@@ -207,3 +207,61 @@ Deno.test("worker record block - malformed deployment lines are not machine-owne
     );
   }
 });
+
+// --- Issue #6094: a pair left empty by a deleted line -----------------------
+
+for (
+  const [label, gap] of [
+    ["the line and its newline", "\n"],
+    ["the line only", "\n\n"],
+    ["the line and its newline in a CRLF body", "\r\n"],
+    ["the line and both newlines", ""],
+  ] as const
+) {
+  const emptied =
+    `Body.\n\n${WORKER_RECORD_START}${gap}${WORKER_RECORD_END}\n\nAfter.`;
+
+  Deno.test(`worker record block - deleting ${label} leaves an empty pair that strips and is reused (Issue #6094)`, () => {
+    assertEquals(readWorkerRecordLines(emptied), []);
+    assertEquals(stripWorkerRecordBlocks(emptied), "Body.\n\nAfter.");
+    const written = upsertWorkerRecordLine(emptied, "Depends on #9");
+    assertEquals(
+      written,
+      `Body.\n\n${buildWorkerRecordBlock(["Depends on #9"])}\n\nAfter.`,
+    );
+    assertEquals(readWorkerRecordLines(written), ["Depends on #9"]);
+  });
+}
+
+Deno.test("worker record block - a block after an empty pair is read, extended and stripped on its own (Issue #6094)", () => {
+  const empty = `${WORKER_RECORD_START}\n${WORKER_RECORD_END}`;
+  const body = `Body.\n\n${empty}\n\n${
+    buildWorkerRecordBlock(["Depends on #1"])
+  }`;
+  assertEquals(readWorkerRecordLines(body), ["Depends on #1"]);
+  assertEquals(stripWorkerRecordBlocks(body), "Body.");
+  assertEquals(
+    upsertWorkerRecordLine(body, "Depends on #2"),
+    `Body.\n\n${empty}\n\n${
+      buildWorkerRecordBlock(["Depends on #1", "Depends on #2"])
+    }`,
+  );
+});
+
+Deno.test("worker record block - an unclosed opening delimiter does not swallow the block after it (Issue #6094)", () => {
+  const unclosed = `Body.\n\n${WORKER_RECORD_START}\nHand-written note.`;
+  const written = upsertWorkerRecordLine(unclosed, "Depends on #9");
+  assertEquals(readWorkerRecordLines(written), ["Depends on #9"]);
+  assertEquals(stripWorkerRecordBlocks(written), unclosed);
+});
+
+Deno.test("worker record block - text beside an empty pair stays in the hash (Issue #6094)", () => {
+  const note = `Body.\n\n${WORKER_RECORD_START}\nNote.\n${WORKER_RECORD_END}`;
+  assertEquals(stripWorkerRecordBlocks(note), note);
+  const beside =
+    `Body.\n\n${WORKER_RECORD_START}\n${WORKER_RECORD_END}\nNote.\n${WORKER_RECORD_END}`;
+  assertEquals(
+    stripWorkerRecordBlocks(beside),
+    `Body.\nNote.\n${WORKER_RECORD_END}`,
+  );
+});

@@ -13,6 +13,7 @@
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { checkClaimChurn } from "../lib/claim_issue.ts";
 import { buildQuestionFailureComment } from "../lib/label_question_failure.ts";
+import { buildExternalActionHoldComment } from "../lib/external_action_hold.ts";
 import { buildMissingCriteriaPrNote } from "../lib/missing_criterion_close_guard.ts";
 import {
   buildIndependentReviewComment,
@@ -119,6 +120,20 @@ Deno.test("question failure comment - repeat failure names no VibeCoder number (
 });
 
 // --- missing criteria PR note (lib/missing_criterion_close_guard.ts) ---
+
+Deno.test("external action hold comment - names only the target PR (Issue #4641)", () => {
+  const action = "the operator installs a container runtime";
+  const comment = buildExternalActionHoldComment(TARGET_ISSUE, [action], true);
+  assertStringIncludes(comment, action);
+  const stray = hashNumbers(comment).filter((n) => n !== `#${TARGET_ISSUE}`);
+  assertEquals(
+    stray,
+    [],
+    `external-action hold comment carries a VibeCoder number: ${
+      stray.join(", ")
+    }`,
+  );
+});
 
 Deno.test("missing criteria PR note - names only the target issue (Issue #4641)", () => {
   const note = buildMissingCriteriaPrNote(TARGET_ISSUE, [

@@ -23,6 +23,7 @@
 import { execMarkerOutsideCode } from "./issue_dependencies.ts";
 import { expectedNoPrOutcome, type RunOutcome } from "./run_outcome.ts";
 import { releaseClaim as defaultReleaseClaim } from "./claim_release.ts";
+import { isExternalActionHeld } from "./external_action_hold.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import {
   readWorkerRecordLines,
@@ -163,14 +164,23 @@ export function parseTimeDeferralUntil(body: string): number | undefined {
   return undefined;
 }
 
-/** True while `body` records a `Deferred until` time still in the future. */
+/**
+ * True while `body` records a `Deferred until` time still in the future, or
+ * an `Awaiting external action from #N` hold (Issue #6094).
+ *
+ * The record-block hold shares this gate so every collector, the idle census
+ * and diagnostics honour it from one place; it lasts until a trusted login
+ * deletes the line.
+ */
 export function isTimeDeferred(body: string, nowMs: number): boolean {
+  if (isExternalActionHeld(body)) return true;
   const until = parseTimeDeferralUntil(body);
   return until !== undefined && nowMs < until;
 }
 
 /**
- * Discovery-side check: is `repo#issueNumber` still time-deferred right now?
+ * Discovery-side check: is `repo#issueNumber` still time-deferred (or held
+ * for an external action, Issue #6094) right now?
  *
  * One helper shared by every collector (Issue #2873), rather than each
  * re-implementing the same read-and-check. Fails toward **not** deferred

@@ -23,9 +23,15 @@
  *   `Requires deployment of #N` line, whose sole effect is to make the
  *   dependency gate hold the issue until #N's code reaches the default branch
  *   (and lets the milestone deadlock scan raise a partial rollup of
- *   already-merged milestone work through the normal review and CI gates). All
- *   three are denials, never a path to processing unapproved content — the
- *   direction the gate already fails in.
+ *   already-merged milestone work through the normal review and CI gates), or
+ *   (Issue #6094) an `Awaiting external action from #N` line, whose sole effect
+ *   is to make discovery skip the issue until a trusted login deletes the
+ *   line. All four are denials, never a path to processing unapproved
+ *   content — the direction the gate already fails in.
+ *
+ * A pair of delimiters with only whitespace between them is what is left when
+ * a person deletes the block's last line (Issue #6094). It hides no text, so
+ * it is stripped like a block, and the next write reuses it.
  *
  * Separately, `content_approval_tracker.ts` also accepts the exact undone
  * evidence split (Issue #5971, see `restoreSplitBody` in
@@ -59,7 +65,8 @@ const BLOCK_SEPARATOR = "\n\n";
  * The only line shapes permitted inside the block: the dependency line
  * `buildDependencyLine` writes, with or without an `owner/repo` prefix,
  * (Issue #2873) the time-deferral line `buildTimeDeferralLine` writes, and
- * (Issue #5725) the {@link REQUIRES_DEPLOYMENT_LINE} deployment prerequisite.
+ * (Issue #5725) the {@link REQUIRES_DEPLOYMENT_LINE} deployment prerequisite,
+ * and (Issue #6094) the {@link EXTERNAL_ACTION_HOLD_LINE} external-action hold.
  */
 const PERMITTED_LINE =
   /^Depends on (?:[A-Za-z0-9][A-Za-z0-9._-]*\/[A-Za-z0-9._-]+)?#\d+$/;
@@ -75,12 +82,26 @@ const DEFERRED_UNTIL_LINE =
  */
 const REQUIRES_DEPLOYMENT_LINE = /^Requires deployment of #\d+$/;
 
-/** Matches a delimited block, capturing its content; tolerates CRLF. */
+/**
+ * Strict `Awaiting external action from #N` line (Issue #6094), N being the
+ * same-repo merged PR whose closure block left only `external:` criteria unmet.
+ * Its sole effect is to make discovery skip the issue until a trusted login
+ * deletes the line — a denial, never a path to unapproved work.
+ */
+export const EXTERNAL_ACTION_HOLD_LINE =
+  /^Awaiting external action from #(\d{1,9})$/;
+
+/**
+ * Matches a delimited block, capturing its content; tolerates CRLF. A pair with
+ * only whitespace between its delimiters matches with no content (Issue
+ * #6094). Content never spans another opening delimiter, so an opening
+ * delimiter with no close of its own cannot swallow the block after it.
+ */
 function blockPattern(): RegExp {
+  const start = escapeRegExp(WORKER_RECORD_START);
+  const end = escapeRegExp(WORKER_RECORD_END);
   return new RegExp(
-    `${escapeRegExp(WORKER_RECORD_START)}\\r?\\n([\\s\\S]*?)\\r?\\n${
-      escapeRegExp(WORKER_RECORD_END)
-    }`,
+    `${start}(?:\\s*|\\r?\\n((?:(?!${start})[\\s\\S])*?)\\r?\\n)${end}`,
     "g",
   );
 }
@@ -109,8 +130,14 @@ export function isMachineOwnedContent(content: string): boolean {
   if (meaningful.length === 0) return false;
   return meaningful.every((line) =>
     PERMITTED_LINE.test(line) || DEFERRED_UNTIL_LINE.test(line) ||
-    REQUIRES_DEPLOYMENT_LINE.test(line)
+    REQUIRES_DEPLOYMENT_LINE.test(line) ||
+    EXTERNAL_ACTION_HOLD_LINE.test(line)
   );
+}
+
+/** True for the pair left when every line of a block was deleted. */
+function isEmptiedBlock(content: string): boolean {
+  return content.trim() === "";
 }
 
 /** Render the delimited block around the given bookkeeping lines. */
@@ -148,9 +175,11 @@ export interface UpsertWorkerRecordLineOptions {
 
 /**
  * Add `line` to the body's machine-owned block, creating the block when the
- * body has none. An existing line is left alone rather than duplicated.
+ * body has none. An existing line is left alone rather than duplicated. When
+ * the only block is a pair emptied by a deletion, it is filled in place (Issue
+ * #6094).
  *
- * Only a block whose content is already machine-owned is extended: a block
+ * Otherwise only a block whose content is machine-owned is extended: a block
  * carrying anything else is somebody's hand-written text wearing the
  * delimiters, and the worker does not write into it.
  */
@@ -159,9 +188,10 @@ export function upsertWorkerRecordLine(
   line: string,
   options?: UpsertWorkerRecordLineOptions,
 ): string {
-  const block = findBlocks(body).find((candidate) =>
-    isMachineOwnedContent(candidate.content)
-  );
+  const blocks = findBlocks(body);
+  const block =
+    blocks.find((candidate) => isMachineOwnedContent(candidate.content)) ??
+      blocks.find((candidate) => isEmptiedBlock(candidate.content));
   if (!block) {
     return `${body}${BLOCK_SEPARATOR}${buildWorkerRecordBlock([line])}`;
   }
@@ -189,10 +219,11 @@ function separatorLength(body: string, start: number): number {
 }
 
 /**
- * Remove every machine-owned block from `body`, along with the separator the
- * worker wrote before it, leaving all other content byte-identical.
+ * Remove every machine-owned block from `body`, and every pair emptied by a
+ * deletion, along with the separator the worker wrote before it, leaving all
+ * other content byte-identical.
  *
- * A block whose content is not machine-owned is left in place, so it is
+ * A block carrying any other text is left in place, so it is
  * hashed like any other text and the content-approval gate still sees it.
  */
 export function stripWorkerRecordBlocks(body: string): string {
@@ -200,7 +231,9 @@ export function stripWorkerRecordBlocks(body: string): string {
   let out = "";
   let cursor = 0;
   for (const block of findBlocks(body)) {
-    if (!isMachineOwnedContent(block.content)) continue;
+    if (
+      !isMachineOwnedContent(block.content) && !isEmptiedBlock(block.content)
+    ) continue;
     const separator = separatorLength(body, block.start);
     out += body.slice(cursor, block.start - separator);
     cursor = block.end;

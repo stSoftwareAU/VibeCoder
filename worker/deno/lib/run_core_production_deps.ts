@@ -1750,7 +1750,6 @@ export async function createProductionRunCoreDeps(
     byRepo: ReadonlyMap<string, TrustedAuthors> = new Map(),
   ): void {
     const snap = trustHolder.apply(sets);
-    setLiveTrustedAuthors(snap);
     // Issue #1066: sub-commands (`work_on_issue`, `planning_processor`, the
     // question and revision processors, …) are handed this same `config`
     // object and read `allowedAuthors` / `authorisedCommenters` straight off
@@ -1762,7 +1761,9 @@ export async function createProductionRunCoreDeps(
     // Issue #2734: each repository's own writers, for the repository-scoped
     // decisions (`trustedAuthorsFor`). The same resolve as the intersection
     // above, so the two cannot drift.
-    config.allowedAuthorsByRepo = allowedAuthorsByRepoFrom(byRepo);
+    const allowedAuthorsByRepo = allowedAuthorsByRepoFrom(byRepo);
+    config.allowedAuthorsByRepo = allowedAuthorsByRepo;
+    setLiveTrustedAuthors(snap, allowedAuthorsByRepo);
     config.authorisedCommenters = [...snap.authorisedCommenters];
     fleetAuthors = snap.fleetAuthors;
     authorisedCommenters = snap.authorisedCommenters;

@@ -13,12 +13,14 @@ import {
 } from "@std/assert";
 import {
   emptyProcessedSweepState,
+  heldPrs,
   isProcessed,
   loadProcessedSweepState,
   markProcessed,
   type ProcessedSweepState,
   pruneToWindow,
   saveProcessedSweepState,
+  withHeldPrs,
 } from "../lib/merged_sweep_watermark.ts";
 
 const REPO = "owner/repo";
@@ -164,4 +166,20 @@ Deno.test("markProcessed - rejects an invalid PR number loudly", () => {
     () => markProcessed(emptyProcessedSweepState(), REPO, 0),
     RangeError,
   );
+});
+
+Deno.test("withHeldPrs - held PRs survive pruning, marking and a round-trip, and an empty list removes them (Issue #6094)", async () => {
+  await withTempFile(undefined, async (path) => {
+    let state = withHeldPrs(emptyProcessedSweepState(), REPO, [7, 5, 7]);
+    state = pruneToWindow(markProcessed(state, REPO, 90), REPO, [90, 91]);
+    await saveProcessedSweepState(path, state);
+    const loaded = await loadProcessedSweepState(path, recordingLogger());
+    assertEquals(heldPrs(loaded, REPO), [5, 7]);
+    assert(isProcessed(loaded, REPO, 90));
+    assertFalse(isProcessed(loaded, REPO, 5));
+    assertEquals(heldPrs(loaded, "owner/other"), []);
+    assertEquals(withHeldPrs(loaded, REPO, []).repos[REPO], {
+      processed: [90],
+    });
+  });
 });
