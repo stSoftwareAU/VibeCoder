@@ -95,3 +95,20 @@ after it, both files pass (270 passed, 0 failed).
   `..._RUNNER`. The issue makes the old one untrue ("drop the
   `CARGO_TARGET_*_LINKER` keys"). `..._RUNNER` still covers the `CARGO_TARGET_`
   prefix, and the first new test covers the dropped key.
+
+Gate results on this branch:
+
+- `./quality.sh`: **failed**, on `deno tests` only. Lint, type check, format,
+  markdownlint, semgrep, gitleaks and the other checks passed; config integration
+  and checkov were skipped. In the parallel unit pass 40,459 tests passed and 1
+  failed: `worker/deno/tests/credential_isolation_5849_test.ts`, with
+  `PermissionDenied: lstat '/home/vibe/.vibe-coder/credentials/gh'`. That
+  directory is masked inside agent runs. The same test fails on an unmodified
+  copy of the base branch, and #6082 (open) tracks it.
+- The gate stops before the serial unit pass when the parallel one fails, so that
+  pass was run on its own: 1,038 passed, 2 failed, both wall-clock growth checks in
+  `worker/deno/tests/dummy_test_scan_5016_test.ts`, a module this change does not
+  touch. #6136 (open) tracks that flake. It was not re-run on the base branch.
+- The scanner's own tests and those of its consumers (gate, gate CLI, hook, push
+  target, babysitter tree gate, agent pre-push): 395 passed, 0 failed.
+- An earlier gate run was cut off by a 15-minute limit and gave no result.
