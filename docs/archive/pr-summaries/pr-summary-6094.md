@@ -31,9 +31,9 @@ again until a trusted login releases it. Closes #6094.
 - **Re-examination:** while a hold stands, `closeIssuesForMergedPrs` does not
   mark the PR processed. It keeps the PR number in a `held` list in
   `merged_reconcile_watermarks.json` and looks at the PR again each pass, so an
-  untrusted deletion is written back in production. A PR that has left the
-  30-PR merged listing is read by number (`fetchMergedPrByNumber`). The entry
-  goes when the hold is released or the issue closes.
+  untrusted deletion is written back in production. A PR that has left the 30-PR
+  merged listing is read by number (`fetchMergedPrByNumber`). The entry goes
+  when the hold is released or the issue closes.
 - **Grammar:** the new line `EXTERNAL_ACTION_HOLD_LINE`
   (`worker/deno/lib/worker_record_block.ts`) is added to the strict record-block
   grammar, so the content-approval digest strips it like the other three record
@@ -43,9 +43,10 @@ again until a trusted login releases it. Closes #6094.
   (`dependencyRecordEditedBody` in `blocked_criteria_dependencies.ts` decides).
   Discovery then sees the hold on its next read.
 - **Docs:** `docs/INTERNALS.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` (C10),
-  `DESIGN-PRINCIPLES.md`, `docs/GH-API-OPTIMISATION.md` and the PR note `buildMissingCriteriaPrNote` now
-  describe the hold and its trusted-edit release. The hold comment now says a
-  deletion by anyone outside the trusted maintainers is written back.
+  `DESIGN-PRINCIPLES.md`, `docs/GH-API-OPTIMISATION.md` and the PR note
+  `buildMissingCriteriaPrNote` now describe the hold and its trusted-edit
+  release. The hold comment now says a deletion by anyone outside the trusted
+  maintainers is written back.
 
 ## Spec
 
@@ -202,10 +203,11 @@ Issue numbers this diff cites as provenance:
       intersection is empty: a deletion by a writer of this repository is a
       release, and one by a writer of the other repository only is written back.
   - `closeIssuesForMergedPrs` run repeatedly with one `watermarkPath`, once with
-    the PR still listed and once after it left the listing: an untrusted deletion
-    is written back by the next pass, a standing hold makes no write, a trusted
-    deletion releases it, and the pass after that makes only the listing call. A
-    held PR that cannot be read stays held; one whose issue closed is dropped.
+    the PR still listed and once after it left the listing: an untrusted
+    deletion is written back by the next pass, a standing hold makes no write, a
+    trusted deletion releases it, and the pass after that makes only the listing
+    call. A held PR that cannot be read stays held; one whose issue closed is
+    dropped.
   - Direct calls to `recordBlockedCriteriaDependencies`, release by deletion:
     - deleted by a trusted login after the hold edit: `released`, no write;
     - deleted by `mallory`: `restored`, the line is written back, one edit and
@@ -239,8 +241,8 @@ Issue numbers this diff cites as provenance:
 - **Edited: `worker/deno/tests/repo_scoped_trust_test.ts`:** a new test for
   `liveTrustedAuthorsFor`, and two assertions that the production trust refresh
   publishes each repository's own set.
-- **Edited: `worker/deno/tests/merged_sweep_watermark_test.ts`:** a new test that
-  the `held` list survives pruning, marking and a save and load.
+- **Edited: `worker/deno/tests/merged_sweep_watermark_test.ts`:** a new test
+  that the `held` list survives pruning, marking and a save and load.
 - **Edited: `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts`**
   - Added the new `external` field to the first test's expected object.
   - Passed the new required `prNumber` to each direct call.
@@ -275,22 +277,22 @@ Issue numbers this diff cites as provenance:
   file failed: the six never-split bodies, the six deletion tests, and the
   mixed-body "reads only the body" test. All pass now. For the last change, each
   part was undone in a scratch copy: without the hold-back, the three
-  repeated-pass tests failed; with the intersection in place of the
-  repository's set, the two release tests failed (one per closer); without the
-  read by number, the two outside-the-listing tests failed.
+  repeated-pass tests failed; with the intersection in place of the repository's
+  set, the two release tests failed (one per closer); without the read by
+  number, the two outside-the-listing tests failed.
 - **`./quality.sh`, run to completion on the final code: one stage failed, on a
   test this diff does not touch.** Every other stage passed, except
   `config integration` and `checkov`, which the gate skipped (no `.config.json`
-  and no checkov here). The Deno test stage gave 40,369 passed and 1 failed:
-  the live probe in `worker/deno/tests/credential_isolation_5849_test.ts`,
+  and no checkov here). The Deno test stage gave 40,369 passed and 1 failed: the
+  live probe in `worker/deno/tests/credential_isolation_5849_test.ts`,
   `PermissionDenied` on `lstat` of the `gh` credential directory. That directory
   is masked inside an agent session (Issue #5879); open issue #6082 tracks it.
 - **The serial pass**, which the gate does not reach after a parallel failure,
   was run separately over its 47 files: 1,019 passed, 1 failed. The failure was
-  a wall-clock ratio in
-  `worker/deno/tests/agent_transcript_growth_3826_test.ts` (309 ms against a
-  297 ms limit). The file then passed three times out of three on its own. This
-  diff does not touch transcript redaction; #6117 tracks the flake.
+  a wall-clock ratio in `worker/deno/tests/agent_transcript_growth_3826_test.ts`
+  (309 ms against a 297 ms limit). The file then passed three times out of three
+  on its own. This diff does not touch transcript redaction; #6117 tracks the
+  flake.
 
 Not done or not checked:
 
