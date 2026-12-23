@@ -14,8 +14,8 @@ Only the test file changed; no production code did.
 
 - A denied mount is the isolation outcome the probe looks for, so it must not
   fail the gate in every agent run on a fleet host
-- Only `Deno.errors.PermissionDenied` is caught, so `NotFound`, a Deno
-  sandbox `NotCapable` and every other error still fail the probe
+- Only `Deno.errors.PermissionDenied` is caught, so `NotFound`, a Deno sandbox
+  `NotCapable` and every other error still fail the probe
 
 ### Essential Design Decisions
 
@@ -33,11 +33,11 @@ Only the test file changed; no production code did.
   2026-12-22T06:05:19Z (issue opened). The worker's check was unverified, so the
   commits API was queried for the test file and `INTENT.md`: neither has a
   commit on `main` since then. Classification: **actionable**
-- In this agent run `/home/vibe/.vibe-coder/credentials` is a mode-000 tmpfs over
-  the virtiofs credential mounts, which stay listed in `/proc/self/mounts`
+- In this agent run `/home/vibe/.vibe-coder/credentials` is a mode-000 tmpfs
+  over the virtiofs credential mounts, which stay listed in `/proc/self/mounts`
 - An earlier attempt was stopped before the push by an intermittent failure in
-  `worker/deno/tests/callback_conformance_test.ts`, which this PR does not touch.
-  It passed in the final gate run and is tracked in #6143
+  `worker/deno/tests/callback_conformance_test.ts`, which this PR does not
+  touch. It passed in the final gate run and is tracked in #6143
 
 ## Evidence
 
@@ -48,25 +48,29 @@ error: PermissionDenied: Permission denied (os error 13): lstat '/home/vibe/.vib
 FAILED | 6 passed | 1 failed | 2 ignored
 ```
 
-After the fix the live probe runs in the same agent run and passes:
-9 passed, 0 failed, 2 ignored.
+After the fix the live probe runs in the same agent run and passes: 9 passed, 0
+failed, 2 ignored.
 
-- #5879: Isolate each LLM run with a single-repository GitHub App token and automatic renewal
+- #5879: Isolate each LLM run with a single-repository GitHub App token and
+  automatic renewal
 - #6143: callback_conformance test fails intermittently under the parallel unit
   run (hook recorded as spawn_failed), and the report hides the spawn error
 
 ## Test Plan
 
-- Added `Issue #6082: a credential mount the account is denied counts as not readable`
+- Added
+  `Issue #6082: a credential mount the account is denied counts as not readable`
   in `worker/deno/tests/credential_isolation_5849_test.ts`. Its fixture covers a
   mode-000 parent, a mode-000 mount and a mount whose entries can be listed but
   not `lstat`ed. The controls are the same files with nothing denied, as a
   directory mount and as a single-file mount. With the original throwing
   behaviour it failed on `PermissionDenied`; it passes now
-- Added `Issue #6082: a credential mount that fails for another reason still fails the probe`
+- Added
+  `Issue #6082: a credential mount that fails for another reason still fails the probe`
   in the same file. It expects `NotFound` for a missing mount, and passes with
   and without the fix because it pins behaviour that must not change
-- Edited the live test `the credential files mounted in the running container belong to the coding agent's account`:
+- Edited the live test
+  `the credential files mounted in the running container belong to the coding agent's account`:
   its R9 and R11 assertions are unchanged, and its uid control is stricter
 - Both new tests are skipped on Windows and for uid 0, where file modes deny
   nothing
