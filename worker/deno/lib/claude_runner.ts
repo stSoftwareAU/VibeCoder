@@ -1707,7 +1707,7 @@ async function runClaudeWithTimeoutBody(
   // Assigned once the finish clamp has settled the final prompt (below).
   let stdinPayload: string;
 
-  let timeoutMs = sessionTimeoutSeconds * 1000;
+  let timeoutMs: number;
   const noOutputMs = noOutputTimeout > 0 ? noOutputTimeout * 1000 : 0;
 
   let timedOut = false;

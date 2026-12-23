@@ -131,7 +131,7 @@ import {
 } from "./deno_scope.ts";
 import { INTEGRATION_TEST_FILES } from "./integration_test_manifest.ts";
 import { stripJsonc } from "./jsonc.ts";
-import { ownManifestPath } from "./gate_skip_drift_scanner.ts";
+import { ownManifestPath } from "./guard_module_path.ts";
 // Full specifier, as cargo_deny_gate.ts uses: the hook runtime cannot resolve
 // the bare `@std/yaml` import-map entry.
 // deno-lint-ignore no-import-prefix

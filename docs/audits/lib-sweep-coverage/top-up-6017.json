@@ -1,12 +1,13 @@
 {
   "issue": 6017,
   "chunk": "top-up-6017",
-  "title": "top-up: shared ShellCheck workflow scan",
+  "title": "top-up: shared ShellCheck workflow scan and workflow tool pins",
   "ledger": "docs/audits/container-refresh-6017.md",
-  "definition": "shellcheck_template.ts emits a fixed scan script and compares complete caller-bounded workflow bodies; no IO or execution in this module. The emitted Bash quotes file names, uses an owned temporary listing and propagates scan failures. Reviewed for the ledger threat shapes in this refresh.",
+  "definition": "shellcheck_template.ts emits a fixed scan script and compares complete caller-bounded workflow bodies; no IO or execution in this module. The emitted Bash quotes file names, uses an owned temporary listing and propagates scan failures. workflow_tool_pins.ts holds only literal versions and checksums, with no import, IO, environment read or execution; a drift test ties each to container/tools.json. Reviewed for the ledger threat shapes in this refresh.",
   "status": "swept",
-  "sweptAt": "e94c86eb5b8f096b39c717b97c67ac6b09da79f4",
+  "sweptAt": "0f00a1a340fa4b4ddd07efb6c57a9d4bf5fd4dbe",
   "paths": [
-    "worker/deno/lib/shellcheck_template.ts"
+    "worker/deno/lib/shellcheck_template.ts",
+    "worker/deno/lib/workflow_tool_pins.ts"
   ]
 }

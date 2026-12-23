@@ -321,8 +321,8 @@ is still refused, and nothing is installed into a running worker.
 
 ShellCheck 0.12.0 adds SC2337, which flags `command | grep -q` under `pipefail`:
 grep's early exit can fail the pipe although it matched. It fired 11 times in
-four of this repository's scripts, including the check in `loop.sh` that decides
-whether a killed container has stopped. All 11 now read from a here-string or
+four of this repository's scripts and once in `release-tag.yml`, including the check in `loop.sh` that decides
+whether a killed container has stopped. All 12 now read from a here-string or
 process substitution; no rule was switched off.
 
 An earlier revision of this branch imported `container/tools.json` from
@@ -342,6 +342,11 @@ The emitted Bash quotes file names, removes its own temporary listing on exit
 and propagates `find`, read and ShellCheck failures. It downloads nothing and
 adds no credential scope. Modified scan bodies use the publication gate's
 existing delegation path. No new finding was identified in this module.
+
+`worker/deno/lib/workflow_tool_pins.ts` holds only literal versions and
+checksums. It imports nothing, performs no IO and reads no environment. The
+checksums reach the emitted workflows' `sha256sum -c` steps, and a drift test
+ties every value to the container manifest.
 
 ## Local validation
 
