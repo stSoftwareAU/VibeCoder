@@ -93,3 +93,20 @@ flowchart LR
   They answer different questions and are outside this issue.
 - Docs: `docs/IDLE-TASK-FRAMEWORK.md` updated (diagram node and the
   cross-milestone paragraph).
+- Registered the new module in the sweep ledger:
+  `docs/audits/lib-sweep-coverage/top-up-5763.json`, written by
+  `deno task lib-sweep-record`.
+- `./quality.sh`: failed, on two unit tests out of 40,456 run in the parallel
+  pass. Lint, format, type check, semgrep, gitleaks, markdownlint and mermaid
+  passed.
+  - `worker/deno/tests/lib_sweep_coverage_test.ts` (also the "completeness
+    checks" stage) failed because the new module was not in the ledger. After
+    the ledger entry was added, that file and `deno task check:manifests` pass.
+  - `worker/deno/tests/credential_isolation_5849_test.ts` failed in its live,
+    optional test: `PermissionDenied` on `lstat` of the container's masked
+    credential mount. It fails the same way on an unmodified copy of `main` in
+    this container, and it skips where no such mount exists.
+- The gate stopped before its serial pass, so
+  `deno task test:unit --serial-only` was run separately and passed.
+- Not run: the full gate again after the ledger entry, and the integration
+  suites, which CI runs.
