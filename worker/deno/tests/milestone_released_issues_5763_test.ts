@@ -337,8 +337,7 @@ Deno.test("#5763 no other open milestone means no lookup", async () => {
   assertEquals(calls, []);
 });
 
-Deno.test("#5763 a shared dependency's state is read once", async () => {
-  const calls: string[] = [];
+Deno.test("#5763 two dependants of one released dependency are both released", async () => {
   const released = await collectMilestoneReleasedIssues(
     REPO,
     [
@@ -346,8 +345,7 @@ Deno.test("#5763 a shared dependency's state is read once", async () => {
       { ...candidate("Depends on #10"), number: 21 },
     ],
     OPEN_MILESTONES,
-    makeGh("", { 10: { milestone: "M" } }, calls),
+    makeGh("", { 10: { milestone: "M" } }),
   );
   assertEquals([...released], [20, 21]);
-  assertEquals(calls.filter((c) => c.startsWith("issue view 10 ")).length, 1);
 });

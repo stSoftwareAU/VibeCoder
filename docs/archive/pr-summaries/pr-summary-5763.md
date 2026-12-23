@@ -82,7 +82,7 @@ flowchart LR
   closed milestone, landed, not landed, open but unlisted, unreadable, mixed,
   and open and listed. Further tests cover the deployment hold, tier-3
   suppression, a cross-repo reference, no lookup when the hold cannot fire, and
-  one state read for a shared dependency.
+  two dependants of one released dependency both being released.
 - Edited `worker/deno/tests/idle_decision_census_test.ts`: one comment, and the
   fixture helper passes the new field through. No assertion changed.
 - Rule owner: `openMilestoneHolding`. Call sites moved to it:
