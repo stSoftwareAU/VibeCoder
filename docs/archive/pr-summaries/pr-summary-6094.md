@@ -246,9 +246,10 @@ Issue numbers this diff cites as provenance:
   - `doc_prose_scope_lexer_test.ts`: its wall-clock growth check failed once
     while other work shared the host (67 ms against a 50 ms allowance), then
     passed alone, 4 passed and 0 failed. This diff does not touch it.
-  - `run_ps1_launcher_test.ts`: did not finish within 270 seconds in this
-    session and printed no result, so it is **not verified here**. This diff
-    does not touch it or the PowerShell launcher.
+  - `run_ps1_launcher_test.ts`: real `pwsh` launches that take several seconds
+    each here. 15 of its tests passed and none failed before a 150-second limit
+    stopped it, so the rest are **not verified here**. This diff does not touch
+    it or the PowerShell launcher.
 - **`./quality.sh` did not complete.** It was stopped at a 1,700-second limit
   during the Deno test stage, on a host shared with other runs. The stages that
   reported before that passed: the chokepoint and hygiene checks, completeness
@@ -259,7 +260,7 @@ Issue numbers this diff cites as provenance:
 
 Not done or not checked:
 
-- A complete `./quality.sh` pass, and `run_ps1_launcher_test.ts`, as above. The
+- A complete `./quality.sh` pass, and all of `run_ps1_launcher_test.ts`, as above. The
   worker runs its own gate before the PR is raised.
 - Both earlier pre-push blocks quoted only `deno task test:unit` `failed with
   exit code 1`, with the failing test cut off. No failure caused by this diff was
