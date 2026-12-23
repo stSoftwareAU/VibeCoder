@@ -693,7 +693,7 @@ collateral damage.
     workflows and never handed to the agent by this path. An operator can
     move a workflow to a GitHub App token (#5861, see
     [GitHub App Identity](GITHUB-APP-IDENTITY.md)). Not yet retired: the PAT
-    stays until #5987 (open) removes it.
+    stays live until the owner revokes it.
 - Within a single deployment, *all* workers share the one GitHub login.
   The hostname is appended to a worker unique id used for atomic-claim
   tie-breaking

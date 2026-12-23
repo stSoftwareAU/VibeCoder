@@ -32,7 +32,7 @@ Deno.test("the identity section records that the agent's per-run credential is s
     "What still reaches the PAT",
     "CI credentials are separate from agent credentials",
     "never handed to the agent by this path",
-    "Not yet retired: the PAT stays until #5987 (open)",
+    "Not yet retired: the PAT stays live until the owner revokes it",
   ]);
 
   // The linked implementing module is computed from the live module, not retyped.
