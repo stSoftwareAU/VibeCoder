@@ -42,7 +42,10 @@ import {
 } from "./blocked_outcome.ts";
 import { bodyDeclaresDependency } from "./blocked_deferral.ts";
 import { fieldValue } from "./closure_entry_grammar.ts";
-import { upsertWorkerRecordLine } from "./worker_record_block.ts";
+import {
+  stripWorkerRecordBlocks,
+  upsertWorkerRecordLine,
+} from "./worker_record_block.ts";
 import {
   buildExternalActionHoldComment,
   buildExternalActionHoldLine,
@@ -59,7 +62,6 @@ import {
   type AlertDedupAuthorOptions,
   resolveAlertDedupAuthors,
 } from "./alert_dedup_authors.ts";
-import { stripWorkerRecordBlocks } from "./worker_record_block.ts";
 import { resolveLastIssueEditor } from "./issue_edit_actor.ts";
 import { liveTrustedAuthorsFor } from "./trust_snapshot.ts";
 

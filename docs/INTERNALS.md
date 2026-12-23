@@ -518,12 +518,12 @@ bash `worker/run_core.sh` conductor. It sequences:
    #5892, `recordBlockedCriteriaDependencies`,
    [blocked_criteria_dependencies.ts](../worker/deno/lib/blocked_criteria_dependencies.ts)).
    The dependency gate then holds the issue until that dependency closes
-   instead of re-queuing it. When any unmet criterion is neither `blocked:`
-   nor `external:`, nothing is recorded and the issue stays queued for the next
-   run to finish. When at least one of those unmet criteria is an `external:`
-   step the verification intake will not split, the same call also holds the
-   issue (Issue
-   #6094): it writes the strict line `Awaiting external action from #<PR>`
+   instead of re-queuing it. When any unmet criterion is neither `blocked:` nor
+   `external:`, nothing is recorded and the issue stays queued for the next run
+   to finish. When at least one of those unmet criteria is an `external:` step
+   the verification intake will not split, the same call also holds the issue
+   (Issue #6094): it writes the strict line
+   `Awaiting external action from #<PR>`
    (the merged PR, same repository) into the worker record block and posts
    one comment, first line `<!-- vibe-external-action-hold pr="<PR>" -->`,
    naming the external step(s) from the PR's `external:` reasons and telling
