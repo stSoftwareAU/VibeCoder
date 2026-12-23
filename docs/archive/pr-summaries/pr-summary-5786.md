@@ -26,9 +26,9 @@ reworded to match. Closes #5786.
 ### Essential Design Decisions
 
 - Three things must hold for a finding: the head statement keeps the shape of
-  the base one, its new number, whole string or boolean is stated in the
-  note's requirement quote, and the later base commit changed that value from
-  another one. Everything else is judged from the note.
+  the base one, its new number, whole string or boolean is stated in the note's
+  requirement quote, and the later base commit changed that value from another
+  one. Everything else is judged from the note.
 - Accepted limits: a new value inside a reworded assertion, or a stated number
   buried in a longer string, is left to the note. A computed figure that happens
   to equal a number in the quote is still a finding; its fix text says to name
