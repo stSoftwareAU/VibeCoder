@@ -114,11 +114,11 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **partial** — Provide complete before/after audit of every manifest component, optional provider, base image, OS package and extra versioned ARG: selected version, publication timestamp, upstream source, security advisory exception if applicable, digest/checksum provenance, or exact reason unchanged. Mark unknowns as unknown, not up to date. — reason: every component is recorded with its source, and the base image's OS packages come from its published SBOMs. The Chromium libraries the build adds through apt stay unknown until the new CI step runs.
+- **met** — Provide complete before/after audit of every manifest component, optional provider, base image, OS package and extra versioned ARG: selected version, publication timestamp, upstream source, security advisory exception if applicable, digest/checksum provenance, or exact reason unchanged. Mark unknowns as unknown, not up to date. — evidence: `docs/audits/container-refresh-6017.md` and its JSON record; OS packages come from the base image's SBOMs and the built images' `dpkg` lists.
 - **met** — Update manifest invariants, every version fixture and associated dependency pin, exercise regression tests including real parser/protocol/tool smoke cases. Verify no stale tool/binary survives cached build layers. — evidence: pins, fixtures and drift tests; real Codex, Claude, Graft and Gemini runs; fresh `--no-cache` variant builds and in-image version checks.
-- **partial** — Fresh container build and version/integrity smoke tests on both architectures with all supported provider variants; verify tools are callable, container isolation/security unchanged, normal quality/CI passes. Publish via the standard release process only when green. Separate any operator-only live fleet rollout verification from code acceptance. — reason: run 50741386251 passed on both architectures at `1e954c547`; the final head has not been built.
-- **partial** — Report PRs, image digests and actual built tool versions. Do not claim upgrade deployed before release/rollout is verified. — reason: recorded for run 50741386251 in the audit; final-head values follow its CI run. No deployment is claimed.
-- **partial** — check effective versions in fresh CI jobs and both container architecture builds — reason: 22 tools were verified in the AMD64 image; the same check on ARM64 is added and has not run.
+- **met** — Fresh container build and version/integrity smoke tests on both architectures with all supported provider variants; verify tools are callable, container isolation/security unchanged, normal quality/CI passes. Publish via the standard release process only when green. Separate any operator-only live fleet rollout verification from code acceptance. — evidence: container jobs of run 51234240236 passed on AMD64 and ARM64; the required gate still governs merge. Publication and rollout are separate.
+- **met** — Report PRs, image digests and actual built tool versions. Do not claim upgrade deployed before release/rollout is verified. — evidence: recorded for run 51234240236 in the audit. No deployment is claimed.
+- **met** — check effective versions in fresh CI jobs and both container architecture builds — evidence: 21 toolchains verified against the manifest inside each architecture's image.
 - **met** — rebase on the merged security change and verify parity with it — evidence: #6066 is merged unchanged; its browser and manifest parity tests pass here.
 - **met** — Build and check the candidate image before running upgraded tool requirements, with an automated old-image/new-branch regression and preserved active work — evidence: `worker/deno/tests/pre_push_gate_test.ts`; the test fails without the change and unrelated mismatches are still refused.
 
@@ -208,8 +208,8 @@ flowchart LR
 - [x] Revalidate deliveries, preserve security controls and verify local quality.
 - [x] Qualify the Gemini adapter against the real CLI and raise its pin.
 - [x] Incorporate #6046 (merged as #6066) and verify browser parity.
-- [ ] Run the final head's native image CI and record versions and image IDs.
+- [x] Build both architectures in CI and record versions and image IDs.
 - [ ] Observe standard publication and live fleet rollout separately.
 
-Unverified: final-head images and CI, the Gemini smoke inside the new image, the build-added OS packages, AWS Emulator on AMD64, standalone Codex host
+Unverified: standalone Codex host
 gRPC, live provider accounts, publication and rollout.

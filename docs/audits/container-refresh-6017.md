@@ -146,8 +146,10 @@ None of these is named by a published advisory as a fix, so none is exempt.
   5.2.37-2+b10, coreutils 9.7-3, git 1:2.47.3-0+deb13u1, curl 8.14.1-2+deb13u7,
   ca-certificates 20250419+deb13u1 and python3.13 3.13.5-2+deb13u5. The build then
   adds `sudo` at its exact pin and Chromium's runtime libraries through apt.
-  Those library versions stay **unknown** until the `provider-variants` jobs
-  upload the finished image's `dpkg` list.
+  The `provider-variants` jobs of [run 51234240236](https://github.com/stSoftwareAU/VibeCoder/actions/runs/51234240236) uploaded each
+  finished image's full `dpkg` list (526 packages on AMD64, 522 on ARM64). Both have
+  sudo 1.9.16p2-3+deb13u8, libnss3 2:3.110-1+deb13u5,
+  libgbm1 25.0.7-2+deb13u1 and xvfb 2:21.1.16-1.3+deb13u4.
 
 ## CI and worker parity
 
@@ -199,7 +201,7 @@ same YAML; both read no licence or provider credential.
   now also serves Canonical's public AMI parameter and applies
   `MetadataOptions`. The test therefore deploys the template unchanged, and the
   old `VerificationHost` exemption is removed: 30 assertions pass and all 11
-  resources are property-checked. AMD64 is left to CI.
+  resources are property-checked, on ARM64 locally and AMD64 in CI.
 - Claude / DeepSeek 2.1.353: the actual ARM64 native executable completed
   five loopback protocol runs using the registered provider argument and
   environment builders. Fable/Opus/Sonnet/Haiku resolved to
@@ -232,8 +234,8 @@ same YAML; both read no licence or provider credential.
   0.74.1 also passed on Linux ARM64 in an existing worker image: an
   allowed control call ran, denied tools and command prefixes did not, no
   unselected user or repository MCP server started, the selected one did, and
-  sessions resumed with and without MCP. CI runs it inside the image on both
-  architectures; that run is still to come.
+  sessions resumed with and without MCP. CI's run inside the new image
+  passed on both architectures.
 - Credential containment and provider selection retain their existing
   regression suites; no live credential or authentication service is used for
   those tests.
@@ -261,7 +263,18 @@ cross-repository write authority to fix their new compiler warnings.
 ## Build and delivery boundary
 
 No local build was made: on 23 December the host had 70 GB free with active
-workers, too little to stay above its 60 GB floor. The newest complete build evidence is
+workers, too little to stay above its 60 GB floor. CI built the refreshed
+container fresh in [run 51234240236](https://github.com/stSoftwareAU/VibeCoder/actions/runs/51234240236)
+at `0f00a1a34`; `container/` is unchanged since. The default and all-provider
+images passed on AMD64 and ARM64, and the worker's self-check verified 21
+toolchains against the manifest on each.
+
+| Architecture | All-provider image configuration ID | Reported provider versions |
+| --- | --- | --- |
+| AMD64 | `sha256:8201dbd7d1073cfaf5e463bbcd68f1b6f36825d99f246a4982ac1bf57a540996` | Claude/DeepSeek 2.1.354; Codex 0.179.0; Gemini 0.74.1 |
+| ARM64 | `sha256:4081491a2b16b61eaeea99cddb5bc893d76848d7b101997a7dab4d389ddc9382` | Claude/DeepSeek 2.1.354; Codex 0.179.0; Gemini 0.74.1 |
+
+An earlier complete run is
 [run 50741386251](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251)
 at `1e954c547`: the default image and the all-provider image built fresh and
 passed on AMD64 and ARM64. It predates the Gemini, `sudo`, Floci and #6066
@@ -301,8 +314,7 @@ and run the Codex host help. Existing default-image jobs verify common tools
 and isolation. This covers the default set and four-provider coexistence,
 rather than a separate build for every non-empty subset. Cache invalidation
 also retains the existing image-identity regression tests; a deliberately
-seeded stale Docker layer was not exercised. Final-head CI remains
-unverified. No image was published and no live fleet
+seeded stale Docker layer was not exercised. No image was published and no live fleet
 rollout was observed.
 
 ## Upgrading ShellCheck from an older image

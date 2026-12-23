@@ -1923,7 +1923,7 @@
     "validate-scripts.yml"
   ],
   "osPackageInventory": {
-    "status": "base image known; packages added by the build are recorded by CI",
+    "status": "known for the base image and the built images",
     "provides": [
       "bash",
       "coreutils",
@@ -1959,7 +1959,28 @@
       "tar": "1.35+dfsg-3.1",
       "xz-utils": "5.8.1-1+deb13u2"
     },
-    "remaining": "The build adds sudo at the exact pin and Chromium's runtime libraries through apt. The provider-variants jobs upload the finished image's dpkg list; that run is still to come for this head."
+    "builtImages": {
+      "run": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/51234240236",
+      "revision": "0f00a1a340fa4b4ddd07efb6c57a9d4bf5fd4dbe",
+      "amd64": {
+        "packages": 526,
+        "artifact": "provider-variants-amd64/os-packages-amd64.txt"
+      },
+      "arm64": {
+        "packages": 522,
+        "artifact": "provider-variants-arm64/os-packages-arm64.txt"
+      },
+      "addedByBuild": {
+        "sudo": "1.9.16p2-3+deb13u8",
+        "libnss3": "2:3.110-1+deb13u5",
+        "libgbm1": "25.0.7-2+deb13u1",
+        "libasound2t64": "1.2.14-1+deb13u1",
+        "libatk1.0-0t64": "2.56.2-1+deb13u2",
+        "libcups2t64": "2.4.10-3+deb13u2",
+        "fonts-liberation": "1:2.1.5-3",
+        "xvfb": "2:21.1.16-1.3+deb13u4"
+      }
+    }
   },
   "builds": {
     "amd64": "Native provider build passed on checkpoint 047068871068c4b1993bc2c1430dc81eff9adb86; current selected versions and checksums; no local build.",
@@ -2015,6 +2036,28 @@
         "deepseek": "2.1.353"
       },
       "amd64SelfCheck": "22 toolchains verified, including ShellCheck 0.12.0, Semgrep 1.190.0, Node 24.24.0 and Rust 1.99.1 (Floci 2.7.0 then, since excluded)"
+    },
+    "refreshed": {
+      "run": 51234240236,
+      "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/51234240236",
+      "revision": "0f00a1a340fa4b4ddd07efb6c57a9d4bf5fd4dbe",
+      "note": "container/ is unchanged after this revision.",
+      "status": "success: container, container-arm64, provider-variants amd64 and arm64, aws-emulator",
+      "providerImages": {
+        "amd64": {
+          "configId": "sha256:8201dbd7d1073cfaf5e463bbcd68f1b6f36825d99f246a4982ac1bf57a540996"
+        },
+        "arm64": {
+          "configId": "sha256:4081491a2b16b61eaeea99cddb5bc893d76848d7b101997a7dab4d389ddc9382"
+        }
+      },
+      "versions": {
+        "claude": "2.1.354",
+        "codex": "0.179.0",
+        "gemini": "0.74.1",
+        "deepseek": "2.1.354"
+      },
+      "selfCheck": "21 toolchains verified against the manifest on both architectures"
     }
   },
   "revalidatedAt": "2026-12-23T02:05:00Z",
