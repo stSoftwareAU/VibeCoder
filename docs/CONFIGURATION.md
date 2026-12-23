@@ -5652,6 +5652,9 @@ gates do (see that bullet):
      test refuses the push. The block names the command as
      `deno task test:unit (N files)` and lists the failed tests ahead of Deno's
      output, so the cut failure comment and log still name them (Issue #5113).
+     Deno's echo of the task command and the dot reporter's progress lines are
+     left out of that output, so its closing lines survive the cut too (Issue
+     #5729).
      Before the check runs, the gate runs the warm-up steps CI's pull-request
      job runs before `deno task test:unit` in the same directory (Issue
      #5897). A warm-up step is one earlier in the same job of a `pull_request`
