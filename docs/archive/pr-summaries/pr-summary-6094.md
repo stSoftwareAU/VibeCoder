@@ -127,7 +127,7 @@ again until a trusted login releases it. Closes #6094.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@0f921b70d95d — since
+- Intent revalidation: review — reviewed main@2d0dfa7046b2 — since
   2026-12-22T10:08:55Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE: `dependencies.length` is named without a
   directory and is not a file at the root of main, so it was not checked.
@@ -306,32 +306,27 @@ Issue numbers this diff cites as provenance:
   number, the two outside-the-listing tests failed. For the empty-pair and
   refused-comment fixes, the fourteen new tests all failed against the code
   before them and pass now.
-- **After those last two fixes**, `deno task check` and `deno lint` passed, and
-  the 122 test files that mention the changed modules or docs gave 2,982 passed
-  and 3 failed. The 3 are one test in `milestone_route_restore_test.ts` and two
-  `isRateLimitActive` tests in `run_core_production_deps_test.ts`. The same 3
-  failed in this environment at the commit before the fixes; their cause was not
-  investigated. `./quality.sh` was not re-run here after these fixes.
-- **`./quality.sh`, run to completion before those two fixes: one stage failed,
-  on a test this diff does not touch.** Every other stage passed, except
-  `config integration` and `checkov`, which the gate skipped (no `.config.json`
-  and no checkov here). The Deno test stage gave 40,369 passed and 1 failed: the
-  live probe in `worker/deno/tests/credential_isolation_5849_test.ts`,
+- **`./quality.sh`, run to completion on the final code (base branch merged at
+  `2d0dfa7046`): one stage failed, on a test this diff does not touch.** Every
+  other stage passed, except `config integration` and `checkov`, which the gate
+  skipped. The Deno test stage's parallel pass gave 40,417 passed and 1 failed:
+  the live probe in `worker/deno/tests/credential_isolation_5849_test.ts`,
   `PermissionDenied` on `lstat` of the `gh` credential directory. That directory
-  is masked inside an agent session (Issue #5879); open issue #6082 tracks it.
+  is masked inside an agent session (Issue #5879); open issue #6082 records the
+  same failure on `main` with a documentation-only diff.
 - **The serial pass**, which the gate does not reach after a parallel failure,
-  was run separately over its 47 files: 1,019 passed, 1 failed. The failure was
-  a wall-clock ratio in `worker/deno/tests/agent_transcript_growth_3826_test.ts`
-  (309 ms against a 297 ms limit). The file then passed three times out of three
-  on its own. This diff does not touch transcript redaction; #6117 tracks the
-  flake.
+  was run separately with `deno task test:unit --serial-only` on the same code:
+  1,020 passed, 0 failed. An earlier run on this branch hit a wall-clock ratio
+  in `worker/deno/tests/agent_transcript_growth_3826_test.ts`, which this diff
+  does not touch; #6117 tracks that flake.
 
 Not done or not checked:
 
-- The integration suites the unit task excludes were not run on the final head.
+- The integration suites the unit task excludes were started once on this head
+  but stopped at a 600 s limit with no result.
 - The two earlier pre-push blocks quoted only that `deno task test:unit` failed
   with exit code 1, with the failing test cut off, so their cause is not
-  confirmed. The only failures found here are the two above.
+  confirmed. The only failures found here are the two named above.
 - Release by a trusted comment or re-label was not implemented. Only release by
   a trusted edit was.
 - Between an untrusted deletion and the next closer pass that reaches the PR,
