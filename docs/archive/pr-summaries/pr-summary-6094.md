@@ -318,6 +318,8 @@ Issue numbers this diff cites as provenance:
     edited and passes.
 - **New ledger slice:** `docs/audits/lib-sweep-coverage/top-up-6094.json` claims
   `external_action_hold.ts` for `worker/deno/tests/lib_sweep_coverage_test.ts`.
+  Its `sweptAt` is the merge-base with `main` (`2d0dfa7046`). It first recorded
+  a branch commit, which failed the `sweep-drift` ancestry step in CI.
 - **Red checks.** With the base branch's `blocked_criteria_dependencies.ts`,
   `pr_issue_linking.ts`, `issue_lifecycle.ts` and `time_deferral.ts` restored in
   a scratch worktree, the three issue cases (all external, external plus
