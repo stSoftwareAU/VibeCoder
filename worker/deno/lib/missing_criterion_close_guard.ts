@@ -437,7 +437,12 @@ export function buildMissingCriteriaPrNote(
     "unmet criterion's reason starts `blocked:` or `external:`, each " +
     "`blocked: owner/repo#N` is also recorded as `Depends on owner/repo#N` " +
     "on the issue, so the dependency gate holds it until that issue closes; " +
-    "while any unmet criterion is doable, nothing is recorded.",
+    "while any unmet criterion is doable, nothing is recorded. An " +
+    "`external:` step also records an " +
+    "`Awaiting external action` hold naming this PR, so the worker does not " +
+    "claim the issue again until a trusted maintainer deletes that line; " +
+    "a post-release verification check the next claim's verification " +
+    "intake will split off is left for that intake.",
     "",
   ].join("\n");
 }

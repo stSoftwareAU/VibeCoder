@@ -164,7 +164,7 @@ cell's starting project in A, B and C. Unchanged mixed-project debt is retained,
 not newly introduced; additional obsolete code inside an already offending pair
 is not distinguished by this metric and remains covered by retained-path results.
 
-## Observed results, 21–22 December 2026
+## Observed results, 21–23 December 2026
 
 `self-test-20261221.json` records 36/36 expected control outcomes, zero false
 positives, zero false negatives and zero unknowns. These are evaluator controls,
@@ -186,29 +186,62 @@ token/cost measurement, live repair rate or guidance winner exists. Subscription
 authentication was not attempted because execution preflight failed. Other hosts
 and production telemetry were not available to that run.
 
-Later explicit invocations on 22 December 2026 used the same implementation
-hashes:
+Later agent runs on seven more fleet hosts, the last on 23 December 2026,
+stopped at the same preflight, exited 2 and called no model. None of them had a
+container runtime on PATH, and `claude auth status --json` reported
+`loggedIn: false` on each. Installing a runtime alone would therefore not let
+an agent run finish the comparison on those hosts. Do not add further failed
+preflights here: the artefact above already records that outcome, and Git
+history, the #5776 comments and its pull request summaries keep the individual
+attempts. The next comparison entry in this section should be the result of the
+owner step below.
 
-| Host | Invocations | Container runtime | `claude auth status --json` |
-| --- | --- | --- | --- |
-| `vibe-coder-45830` | a run and a retry | none on PATH | `loggedIn: false` |
-| `vibe-coder-21465` | one run | none on PATH | `loggedIn: false` |
-| `vibe-coder-92938` | two runs | none on PATH | `loggedIn: false` |
-| `vibe-coder-3380` | one run | none on PATH | `loggedIn: false` |
-| `vibe-coder-26598` | one run | none on PATH | `loggedIn: false` |
+### Agent replies inspected as text, 23 December 2026
 
-Each exited 2 at preflight with the same message and all 36 cells unknown, and
-none of their artefacts was kept. The artefacts compared from the first
-`vibe-coder-45830` run, the `vibe-coder-21465` run, both `vibe-coder-92938`
-runs, the `vibe-coder-3380` run and the `vibe-coder-26598` run matched
-`comparison-20261221.json` apart from timings (`recordedAt` and the `elapsedMs`
-fields). With no subscription
-login, installing a container runtime on those hosts would not by itself have
-let those agent runs complete the comparison.
+`agent-replies-20261223.json` records what agents did with the environment A
+prompts. Twelve new sub-agent sessions, requested as `haiku` and all served by
+`claude-haiku-5-5`, each received one unmodified prompt from
+`compareRetiredPaths`: the six tasks, including both held-out controls, under
+each frozen guidance version. Up to four sessions ran at once, with one sample
+per cell and no repair. Each was told to read the prompt from a file, write the
+JSON reply to another file and do nothing else; the artefact lists the two tool
+calls each one made. It keeps the decoded project files, not the raw replies or
+the transcripts.
 
-Owner step: on a machine with Docker or Podman running, the worker image
-installed and a Claude subscription login (`claude auth status --json` reports
-`loggedIn: true`, `authMethod: "claude.ai"`, `apiProvider: "firstParty"` and a
+| Measure | Baseline guidance | Current guidance |
+| --- | --- | --- |
+| Replies with no retired path found by the targeted check | 6 of 6 | 6 of 6 |
+| Unwanted legacy introductions | 0 | 0 |
+| Required tests or v1 reader removed | 0 | 0 |
+| Whole project identical to the reviewed `complete-removal` control | 1 of 6 | 2 of 6 |
+| Behaviour, build and project-test results for the other replies | unknown | unknown |
+
+The same check reports retired paths in all six starting projects. Each agent
+therefore deleted the retired calculation; none kept a fallback, renamed copy or
+shadow calculation that the check can detect. The three identical projects are
+the ones `self-test-20261221.json` records as passing every execution check.
+
+This does not show that the current guidance helps. Both arms reached the
+ceiling, and every task contract already asks for physical removal. The frozen
+current excerpt also predates the rule that a compatibility exception records
+its dependency and retirement condition. Nor is this the opt-in comparison:
+
+- No reply was built, type-checked or run, because this host has no container
+  runtime. Nine of the twelve have no behaviour verdict.
+- Environments B and C and the repair turn were not run.
+- The sessions carried the agent's own system prompt and this repository's
+  `AGENTS.md`, not the harness's empty context. Their effort setting and billing
+  source are unknown, so this is not proof of subscription use.
+
+The twelve sessions took 237 seconds of summed session time and used 72 input,
+59,321 output, 175,736 cache-write and 352,717 cache-read tokens. Cost is
+unknown. `worker/deno/tests/retired_paths_eval_5776_test.ts` repeats the
+inspection from the recorded replies without credentials.
+
+### Owner step
+
+On a machine with Docker or Podman running, the worker image installed and a
+Claude subscription login (`claude auth status --json` reports `loggedIn: true`, `authMethod: "claude.ai"`, `apiProvider: "firstParty"` and a
 `pro`, `max`, `team` or `enterprise` plan), run the opt-in command above from
 `worker/deno` with `--out` set to a new dated file such as
 `../../evals/retired_paths/comparison-YYYYMMDD.json`. Record its first/final
@@ -227,10 +260,10 @@ policy change or downstream write is part of this evaluation.
 | Evidence checked | Finding at the reviewed revision | Existing owner |
 | --- | --- | --- |
 | [AutoTrader #8007](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8007) and merged [AutoTrader PR #8010](https://github.com/stSoftwareAU/GRQ-AutoTrader/pull/8010) | Concise governing intent delivered; implementation alignment was explicitly separate | Closed [AutoTrader #8007](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8007); no duplicate issue |
-| [AutoTrader #7946](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7946), [#8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011) and [#7380](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7380) | Historical purge/architecture evidence; AutoTrader #8011 now tracks deployed/replay verification of the newer rule | Open [AutoTrader #8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011), [AutoTrader #8808](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8808) and [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802) |
+| [AutoTrader #7946](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7946), [#8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011) and [#7380](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/7380) | Historical purge/architecture evidence; AutoTrader #8011 closed on 22 December 2026 with the deployed and replay verification of the newer rule recorded as not done | Open [AutoTrader #8808](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8808) and [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802); closed [AutoTrader #8011](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8011) |
 | AutoTrader `crates/api/src/decision_reason.rs:546` | `MARGIN_FLOOR` still formats the old cushion-percent floor for named refusal causes; whether historical decoding needs each branch remains in the existing audit | Open [AutoTrader #8802](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8802) explicitly names this reader; no duplicate removal request |
 | AutoTrader `crates/broker/src/margin_lines.rs:325` | Buying power still bounds purchase availability; this is a legitimate broker constraint, not proof of obsolete arithmetic | Current intent preserves broker constraints; no removal requested |
-| [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009) and `crates/infra/tests/retired_intent_rules.rs` | Day P&L tests now reject the superseded session-gain headline; remaining deployed evidence is separately tracked | Open [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009); no restoration of obsolete tests |
+| [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009) and `crates/infra/tests/retired_intent_rules.rs` | Day P&L tests now reject the superseded session-gain headline; the matched-time comparison with IBKR was recorded as not done when the issue closed on 22 December 2026 | Closed [AutoTrader #8009](https://github.com/stSoftwareAU/GRQ-AutoTrader/issues/8009); no restoration of obsolete tests |
 | Merged [AutoTrader PR #8014](https://github.com/stSoftwareAU/GRQ-AutoTrader/pull/8014) | Actual CI repair after the intent split; historical repair evidence, not a measured effect of this corpus | Completed PR; no new repair ticket |
 | VibeCoder #5976 and `CODING-STANDARDS.md`, Writing a gate over text | Narrow obsolete parser guidance remains owned there; two shell readers alone do not establish semantic redundancy | Open #5976 |
 | VibeCoder #5871 and `prompts/pr_feedback/prompt.md:20` | The unconditional Markdown formatter clause still conflicts with repository formatter scope | Open #5871 |
@@ -239,11 +272,11 @@ Prioritisation is bounded: margin-reader work has direct money risk and an
 existing cleanup owner; the two guidance issues already document recurrence
 across independent PRs. Their historical rework counts are issue evidence, not
 new fleet measurements here. No new backlog or recurring scan was created.
-Issue #5853 retains incident-learning ownership and #6047 material/scoped review.
-Issues #5947 and #5948 own implementation-test and review-test guidance;
-issue #5847 owns the broader reviewer benchmark. This work supplies reusable
-fixtures and uses the existing capability harness instead of constructing their
-review pipelines.
+Issue #5853 retains incident-learning ownership and #6047 material/scoped
+review. Issues #5947 and #5948 own implementation-test and review-test guidance;
+closed issue #5847 delivered the broader reviewer benchmark, without a live run.
+This work supplies reusable fixtures and uses the existing capability harness
+instead of constructing their review pipelines.
 
 ## New-module security review
 
@@ -258,6 +291,7 @@ review pipelines.
   explicit live/model opt-in, no GitHub writes; mismatched fixtures exit 1 and
   unavailable live measurements exit 2 with the recorded cause.
 
-Not checked: generated-code runtime execution on this host, live model outcomes,
-production deployment/replay evidence and fleet-wide effects. These remain
-unknown; deterministic fixture success does not establish them.
+Not checked: generated-code runtime execution on this host, live outcomes from
+the opt-in comparison, production deployment/replay evidence and fleet-wide
+effects. These remain unknown; deterministic fixture success does not establish
+them.

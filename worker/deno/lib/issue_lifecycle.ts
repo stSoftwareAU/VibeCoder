@@ -28,6 +28,7 @@ import {
   findMissingCriteria,
 } from "./missing_criterion_close_guard.ts";
 import {
+  dependencyRecordEditedBody,
   describeDependencyRecord,
   recordBlockedCriteriaDependencies,
 } from "./blocked_criteria_dependencies.ts";
@@ -435,7 +436,30 @@ export async function ensureIssueClosedIfPrMerged(
         issueNumber,
         missing,
         ghCommandFn,
+        prNumber,
       );
+      if (dependencyRecord.externalHold?.state === "recorded") {
+        logger.info(
+          "Recorded an external-action hold for the merged PR's external criteria so discovery skips the issue until a trusted login deletes the line (Issue #6094)",
+          {
+            repo,
+            issueNumber,
+            prNumber,
+            actions: [...dependencyRecord.externalHold.actions],
+          },
+        );
+      }
+      if (dependencyRecord.externalHold?.state === "restored") {
+        logger.warn(
+          "Wrote the external-action hold line back after an untrusted deletion (Issue #6094)",
+          {
+            repo,
+            issueNumber,
+            prNumber,
+            refusal: dependencyRecord.externalHold.refusal,
+          },
+        );
+      }
       if (dependencyRecord.recorded.length > 0) {
         logger.info(
           "Recorded the merged PR's blocked criteria as dependencies so the gate holds the issue (Issue #5892)",
@@ -446,6 +470,8 @@ export async function ensureIssueClosedIfPrMerged(
             dependencies: [...dependencyRecord.recorded],
           },
         );
+      }
+      if (dependencyRecordEditedBody(dependencyRecord)) {
         await invalidatePostMutation(deps.cache, repo, issueNumber);
       }
       if (
@@ -453,8 +479,12 @@ export async function ensureIssueClosedIfPrMerged(
         dependencyRecord.unreadable.length > 0
       ) {
         // Issue #4495: warn once per failure; an unchanged repeat is DEBUG.
-        const dependencyMessage =
-          "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)";
+        // Issue #6094: an error beside a hold is the hold comment's; the body
+        // edit before it succeeded.
+        const dependencyMessage = dependencyRecord.error !== undefined &&
+            dependencyRecord.externalHold !== undefined
+          ? "Recorded the merged PR's unmet criteria on the issue, but could not post the hold comment (Issue #6094)"
+          : "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)";
         const dependencyContext = {
           repo,
           issueNumber,

@@ -518,13 +518,57 @@ bash `worker/run_core.sh` conductor. It sequences:
    #5892, `recordBlockedCriteriaDependencies`,
    [blocked_criteria_dependencies.ts](../worker/deno/lib/blocked_criteria_dependencies.ts)).
    The dependency gate then holds the issue until that dependency closes
-   instead of re-queuing it. When any unmet criterion is neither `blocked:`
-   nor `external:`, nothing is recorded and the issue stays queued for the next
-   run to finish. A `blocked:` reason with no readable issue reference is named
+   instead of re-queuing it. When any unmet criterion is neither `blocked:` nor
+   `external:`, nothing is recorded and the issue stays queued for the next run
+   to finish. When at least one of those unmet criteria is an `external:` step
+   the verification intake will not split, the same call also holds the issue
+   (Issue #6094): it writes the strict line
+   `Awaiting external action from #<PR>`
+   (the merged PR, same repository) into the worker record block and posts
+   one comment, first line `<!-- vibe-external-action-hold pr="<PR>" -->`,
+   naming the external step(s) from the PR's `external:` reasons and telling
+   a person to delete the line once the step is done. `isTimeDeferred`
+   treats the line as a deferral, so discovery, the idle census and
+   diagnostics skip the issue and it is not claimed again. A trusted login
+   releases it by deleting the line: once the PR's fleet-authored marker
+   comment exists (checked with `issueCommentsContainMarker`) and the line is
+   gone, the closer reads the body edit history with
+   `resolveLastIssueEditor` and finds the newest edit whose body still held
+   the line. The next body edit removed it, and must come from the fleet or
+   this repository's own trusted authors in the live snapshot
+   (`liveTrustedAuthorsFor`, Issue #2734); then the hold is
+   released and not added back for that PR, whoever edits the body afterwards.
+   When the history cannot single that edit out (an unreadable snapshot in
+   between, or edits in the same second), every edit that may have removed the
+   line must be trusted. Otherwise the line is written
+   back and no second comment is posted. A process that has published no live
+   snapshot, such as the standalone `pr-manager` command, does not judge a
+   deletion: it leaves the body alone and the hold unsettled, for a main-loop
+   pass to judge. A delimiter pair left empty by the
+   deletion is filled in place, not joined by a second block. If the comment
+   fails after the body edit, the closers still drop their cached issue data
+   and a later pass posts it. While a hold stands,
+   `closeIssuesForMergedPrs` does not mark its PR processed: it keeps the PR
+   number in the `held` list of `merged_reconcile_watermarks.json` and looks
+   at it again each pass, within the pass's PR and call budget, reading it by
+   number once it has left the merged-PR listing. The entry goes when the hold
+   is released or the issue closes. An unresolvable history, no readable
+   edit carrying the line, or an edit with no attributable login also keeps
+   the hold. The intake owns an `external:` entry, which is then neither
+   recorded nor held (Issue #5971), only when it will split it:
+   `assessMixedVerification` (in
+   [mixed_verification_intake.ts](../worker/deno/lib/mixed_verification_intake.ts))
+   calls the issue body mixed and the entry matches one of its evidence
+   criteria (`matchClosureEntries`), or the body is already a valid split
+   (`restoreSplitBody`) whose moved criteria include the one the entry
+   matches. A pure-evidence body, an evidence successor, a body with no
+   acceptance list, or an entry matching an executable criterion is never
+   split, so it is held. A `blocked:` reason with no readable issue reference is named
    in their diagnostic output, and a failed write in `closeIssuesForMergedPrs`
    holds the PR back for a retry next cycle. Both
    closers record the missing criteria in their diagnostic output;
-   they neither apply `needs-human` nor post repeated hand-off comments.
+   they neither apply `needs-human` nor post repeated hand-off comments (at
+   most one external-action hold comment per merged PR).
    `ensureIssueClosedIfPrMerged` (the sweep and recovery path) logs a
    did-not-land, missing-criteria or `Part of` hold at WARNING once per
    verdict; an
@@ -574,7 +618,7 @@ flowchart TD
     F -->|No| Z
     F -->|Yes| M{"PR's closure block marks<br/>a criterion partial or missing? (#3177)"}
     M -->|Yes| U{"Every unmet criterion starts<br/>blocked: or external:? (#5892)"}
-    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it"]
+    U -->|Yes| H["Left open; each blocked: reference<br/>(if any) recorded as Depends on,<br/>so the dependency gate holds it; an external: step<br/>the intake does not split is held too (#6094)"]
     U -->|No| Q["Left open and queued; nothing<br/>recorded, the next run finishes it"]
     M -->|No| G["Closed, naming the PR<br/>and the merge commit"]
     style G fill:#2d6a4f,stroke:#1b4332,color:#fff

@@ -22,7 +22,10 @@ import {
   type FindIssuesOptions,
 } from "../lib/issue_finder_common.ts";
 import {
+  _resetLiveTrustedAuthors,
   allowedAuthorsByRepoFrom,
+  liveTrustedAuthorsFor,
+  setLiveTrustedAuthors,
   trustedAuthorsFor,
 } from "../lib/trust_snapshot.ts";
 import {
@@ -208,6 +211,21 @@ Deno.test("trustedAuthorsFor - the repo's own set, case-insensitively, else the 
   );
 });
 
+Deno.test("liveTrustedAuthorsFor - the repo's own published set, else the intersection, and nobody before the first refresh (Issue #6094)", () => {
+  _resetLiveTrustedAuthors();
+  try {
+    assertEquals(liveTrustedAuthorsFor(REPO_A), []);
+    setLiveTrustedAuthors(
+      trusted("dave"),
+      allowedAuthorsByRepoFrom(new Map([[REPO_A, trusted("alice")]])),
+    );
+    assertEquals(liveTrustedAuthorsFor("ORGA/REPOA"), ["alice"]);
+    assertEquals(liveTrustedAuthorsFor(REPO_C), ["dave"]);
+  } finally {
+    _resetLiveTrustedAuthors();
+  }
+});
+
 Deno.test("formatDisjointTrustWarning - names the organisations that share no writer when the intersection is empty (Issue #2734)", () => {
   const byRepo = new Map([
     [REPO_A, trusted("alice")],
@@ -269,6 +287,9 @@ Deno.test("production deps - disjoint organisations keep working each repo with 
     assertEquals(config.allowedAuthors, [], "fleet-wide stays the floor");
     assertEquals(trustedAuthorsFor(config, REPO_A), ["alice"]);
     assertEquals(trustedAuthorsFor(config, REPO_B), ["carol"]);
+    // Issue #6094: published per repository too, for callers with no config.
+    assertEquals(liveTrustedAuthorsFor(REPO_A), ["alice"]);
+    assertEquals(liveTrustedAuthorsFor(REPO_B), ["carol"]);
 
     const warnings = lines.filter((l) =>
       l.includes("WARN") && l.includes("share no writer")

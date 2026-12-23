@@ -1,0 +1,12 @@
+{
+  "issue": 6094,
+  "chunk": "top-up-6094",
+  "title": "top-up: external_action_hold",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/6094",
+  "definition": "module added for holding an issue whose only unmet criteria are external steps (issue #6094): external_action_hold.ts",
+  "status": "claimed",
+  "sweptAt": "2d0dfa7046b2675a26e94dc82cd13b58ddda408c",
+  "paths": [
+    "worker/deno/lib/external_action_hold.ts"
+  ]
+}

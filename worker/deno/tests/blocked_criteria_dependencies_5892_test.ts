@@ -40,6 +40,7 @@ Deno.test("blockedCriteriaDependencies - parses blocked reasons in order, de-dup
       unreadable: [],
       // `not blocked: #9` names no blocked or external reason, so it is doable.
       doable: 1,
+      external: [entry("external: operator run")],
     },
   );
 });
@@ -190,6 +191,7 @@ Deno.test("recordBlockedCriteriaDependencies - a mixed blocked and doable set le
     42,
     [entry("blocked: #77 — plan"), entry("tests still to write")],
     store.gh,
+    100,
   );
   assertEquals(result.recorded, []);
   assertEquals(result.heldForDoable, 1);
@@ -205,6 +207,7 @@ Deno.test("recordBlockedCriteriaDependencies - a blocked criterion beside an ext
     42,
     [entry("blocked: #77 — plan"), entry("external: operator must run X")],
     store.gh,
+    100,
   );
   assertEquals(result.recorded, ["#77"]);
   assertEquals(result.heldForDoable, 0);
@@ -218,19 +221,29 @@ Deno.test("recordBlockedCriteriaDependencies - a blocked criterion beside an ext
     ),
     "the stored body declares Depends on #77",
   );
+  // Issue #6094: `operator must run X` is an executable external step, so the
+  // body also carries the hold for the merged PR.
+  assertStringIncludes(after.body, "Awaiting external action from #100");
   store.assertDecoysUntouched();
 });
 
 Deno.test("recordBlockedCriteriaDependencies - recording twice leaves one dependency line (Issue #5892)", async () => {
   const store = new FakeGithubIssues();
   const entries = [entry("blocked: #77 — plan")];
-  await recordBlockedCriteriaDependencies("org/repo", 42, entries, store.gh);
+  await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    entries,
+    store.gh,
+    100,
+  );
   const once = store.get().body;
   const again = await recordBlockedCriteriaDependencies(
     "org/repo",
     42,
     entries,
     store.gh,
+    100,
   );
   assertEquals(again.recorded, []);
   assertEquals(store.get().body, once);
@@ -298,8 +311,8 @@ function makeLogger(): Logger {
   };
 }
 
-function prBodyWith(reason: string): string {
-  return `## Acceptance Criteria\n\n- **missing** — the thing — reason: ${reason}\n`;
+function prBodyWith(reason: string, criterion = "the thing"): string {
+  return `## Acceptance Criteria\n\n- **missing** — ${criterion} — reason: ${reason}\n`;
 }
 
 async function run(
@@ -410,6 +423,7 @@ Deno.test("recordBlockedCriteriaDependencies - an issue view with no body field 
     42,
     [entry("blocked: #77")],
     store.gh,
+    100,
   );
   assertEquals(result.recorded, []);
   assertStringIncludes(result.error ?? "", "no body field");
@@ -423,6 +437,7 @@ Deno.test("recordBlockedCriteriaDependencies - an unreadable reason leaves the i
     42,
     [entry("blocked: GRQ-AutoTrader#8311 — plan")],
     store.gh,
+    100,
   );
   assertEquals(result.unreadable, ["blocked: GRQ-AutoTrader#8311 — plan"]);
   assertEquals(result.recorded, []);
@@ -480,22 +495,27 @@ Deno.test("ensureIssueClosedIfPrMerged - an unchanged unreadable blocked reason 
  * plan`) in both the `pr list` and `pr view` bodies. `editFails` makes
  * `issue edit` refuse.
  */
-function mergedPrGh(editFails: boolean, reason = "blocked: #77 — plan") {
-  const store = new FakeGithubIssues(ORIGINAL, (args) => {
+function mergedPrGh(
+  editFails: boolean,
+  reason = "blocked: #77 — plan",
+  criterion?: string,
+  issueBody = ORIGINAL,
+) {
+  const store = new FakeGithubIssues(issueBody, (args) => {
     if (args[0] === "pr" && args[1] === "list") {
       return Promise.resolve(JSON.stringify([{
         number: 2459,
         title: "Work (Issue #42)",
         headRefName: "issue-42-work",
         mergedAt: "2026-10-03T21:00:00Z",
-        body: prBodyWith(reason) + "\nCloses #42\n",
+        body: prBodyWith(reason, criterion) + "\nCloses #42\n",
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {
       return Promise.resolve(JSON.stringify({
         state: "MERGED",
         headRefName: "issue-42-work",
-        body: prBodyWith(reason),
+        body: prBodyWith(reason, criterion),
       }));
     }
     if (args[0] === "api" && (args[1] ?? "").includes("/comments")) {
@@ -515,8 +535,10 @@ async function sweepMergedPr(
   editFails: boolean,
   watermarkPath?: string,
   reason?: string,
+  criterion?: string,
+  issueBody?: string,
 ) {
-  const store = mergedPrGh(editFails, reason);
+  const store = mergedPrGh(editFails, reason, criterion, issueBody);
   const logs: string[] = [];
   await closeIssuesForMergedPrs(
     ["org/repo"],
@@ -593,12 +615,21 @@ Deno.test("closeIssuesForMergedPrs - a post-release check marked external is nei
   const tempDir = await Deno.makeTempDir();
   try {
     const watermarkPath = `${tempDir}/merged_reconcile_watermarks.json`;
+    // Issue #6094: the criterion is the post-release check, worded as the
+    // #5971 intake's own fixture, and the issue body is mixed, so the intake
+    // splits it and the external-action hold leaves it alone.
+    const evidence =
+      "Owner confirms the margin figure on the live IBKR account after deployment";
+    const mixedBody =
+      `## Acceptance Criteria\n\n- [ ] the thing\n- [ ] ${evidence}\n`;
     const { store, logs } = await sweepMergedPr(
       false,
       watermarkPath,
       "external: the owner reads the margin figure on the live IBKR account after the release",
+      evidence,
+      mixedBody,
     );
-    assertUntouched(store);
+    assertUntouched(store, mixedBody);
     // No dependency is recorded and no error is raised, so nothing holds PR 2459 back and it is marked processed (closeIssuesForMergedPrs `finished`).
     assertEquals(await processedFor(watermarkPath), [2459]);
     assertStringIncludes(

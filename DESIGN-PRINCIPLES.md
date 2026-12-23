@@ -3363,11 +3363,13 @@ A blocked run is now **deferred**:
   bookkeeping write no longer reads as content changed after approval
   (Issue #1631). The exemption is scoped to the **edit**, never the author: a
   block is ignored only while every line inside it matches
-  `Depends on [owner/repo]#N` or (Issue #2873) `Deferred until
-  YYYY-MM-DDTHH:MM:SSZ` — the line the time-gated deferral below writes — so
-  nothing else can be smuggled past the gate (the one other exemption, Issue
-  #5971, accepts only the exact undone evidence split of the approved body and
-  hides no text),
+  `Depends on [owner/repo]#N`, (Issue #2873)
+  `Deferred until YYYY-MM-DDTHH:MM:SSZ` (the line the time-gated deferral below
+  writes), (Issue #5725) `Requires deployment of #N` or (Issue #6094)
+  `Awaiting external action from #N` (the hold a merged-PR closer writes when no
+  doable step remains and an `external:` one does), so nothing else can be
+  smuggled past the gate (the one other exemption, Issue #5971, accepts only the
+  exact undone evidence split of the approved body and hides no text),
   and a compromised agent running as the worker's own login gains nothing;
 - the claim is released with the outcome `deferred: depends on owner/repo#N`
   (`deferred: requires deployment of #N` when the run declared a deployment
