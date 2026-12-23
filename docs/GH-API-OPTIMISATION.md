@@ -165,11 +165,16 @@ Three boundaries keep this from trading correctness for calls:
   for each connection's `totalCount`. When any PR of an author holds more
   than one page, that author's `prs_maint_<login>` and
   `prs_invited_<login>` listings for the repo are left to the per-repo
-  listing rather than served from a partial read.
+  listing rather than served from a partial read. The `prs_<login>` entry is
+  still written for the duplicate guard, but without that PR's `labels`, so
+  the auto-merge sweep re-lists it (Issue #6122).
 - **An entry without labels is re-listed.** A `prs_maint_<login>` entry
   written before the prefetch carried labels has none; `listOpenPrs` treats
   it as a miss for any caller that asks for `labels` and re-lists the repo
-  live.
+  live. The same applies to `prs_<login>`. The auto-merge sweep asks for
+  labels, for its `needs-human` skip (Issue #6122), so an entry without them
+  is a miss for the sweep and is re-listed live. The duplicate guard does not
+  read labels and is still served that entry.
 - **A warm cycle costs nothing.** A per-owner marker is written beside the
   entries and read before the next pass, so a second cycle inside the cache
   TTL issues no search at all. An entry invalidated in the meantime simply
@@ -215,8 +220,9 @@ one search per owner where every consumer would otherwise list every repo.
 Concurrent slots share one pass. The post-scan pass itself lists live only
 the repos the cycle claimed from (`EnsureAutoMergeOptions.refreshRepos`) —
 the only repos it can have raised a PR in — instead of every repo per fleet
-author. And the prefetched `prs_<login>` entry now carries `isDraft`, which
-the auto-merge sweep reads to leave a draft alone (Issue #1800), except an
+author. And the prefetched `prs_<login>` entry now carries `labels`, which
+the auto-merge sweep reads to leave a `needs-human` PR alone (Issue #6122),
+and `isDraft`, which it reads to leave a draft alone (Issue #1800), except an
 orphaned fleet draft its self-heal readies (Issue #4952). The self-heal reads
 the PR and its issue live on each pass that meets a draft, and does not use
 this cache. A draft whose body opens with the draft-continuation marker costs

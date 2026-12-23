@@ -1258,6 +1258,84 @@ Deno.test("issue_query - fetchOpenPRsForFleet - forceRefresh bypasses a stale ca
   }
 });
 
+Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels re-lists a label-less cache entry (Issue #6122)", async () => {
+  const { cache, cleanup } = await makeTempCache();
+  try {
+    const old = {
+      number: 7,
+      title: "PR 7",
+      baseRefName: "main",
+      headRefName: "issue-7",
+    };
+    await cache.write("o/r", "prs_alice", [old]);
+    let callCount = 0;
+    const fn = (_args: string[]): Promise<string> => {
+      callCount++;
+      return Promise.resolve(
+        JSON.stringify([{ ...old, labels: [{ name: "needs-human" }] }]),
+      );
+    };
+    const read = (requireLabels: boolean) =>
+      fetchOpenPRsForFleet(
+        "o/r",
+        ["alice"],
+        cache,
+        fn,
+        undefined,
+        false,
+        requireLabels,
+      );
+
+    assertEquals((await read(false))[0]?.labels, undefined);
+    assertEquals(callCount, 0, "the default is still served the old entry");
+
+    assertEquals((await read(true))[0]?.labels, [{ name: "needs-human" }]);
+    assertEquals(callCount, 1, "requireLabels re-lists live");
+
+    assertEquals((await read(true))[0]?.labels, [{ name: "needs-human" }]);
+    assertEquals(callCount, 1, "the rewritten entry is served from cache");
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels serves an empty cached listing (Issue #6122)", async () => {
+  const { cache, cleanup } = await makeTempCache();
+  try {
+    await cache.write("o/r", "prs_alice", []);
+    let callCount = 0;
+    const prs = await fetchOpenPRsForFleet(
+      "o/r",
+      ["alice"],
+      cache,
+      () => {
+        callCount++;
+        return Promise.resolve("[]");
+      },
+      undefined,
+      false,
+      true,
+    );
+    assertEquals(prs, []);
+    assertEquals(callCount, 0);
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("issue_query - parsePRListJson reads labels only when they are an array (Issue #6122)", () => {
+  const prs = parsePRListJson(JSON.stringify([
+    { number: 1, labels: [{ id: "a", name: "needs-human" }, { id: "b" }] },
+    { number: 2 },
+    { number: 3, labels: "needs-human" },
+  ]));
+  assertEquals(prs.map((pr) => pr.labels), [
+    [{ name: "needs-human" }],
+    undefined,
+    undefined,
+  ]);
+});
+
 // =============================================================================
 // fetchRecentlyClosedPRsForFleet (Issue #3151)
 // =============================================================================

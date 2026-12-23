@@ -20,18 +20,22 @@
  *    replaces; it is now covered by a test, so it cannot quietly stop being
  *    true.
  * 3. **Auto-merge follows the base** (Issue #3433) — every swept PR
- *    passes the base check before any arming or branch update (the GraphQL
- *    read is skipped only for an unarmed, non-fix PR on a milestone base); a
+ *    passes the base check before any arming or branch update (a
+ *    `needs-human` PR is skipped before it, see item 4; the GraphQL read is
+ *    skipped only for an unarmed, non-fix PR on a milestone base); a
  *    milestone-fix PR off its milestone branch, or a PR moved onto the default branch, is disarmed,
  *    so a retarget cannot land a milestone's work unreviewed. It is moved back
  *    onto the base it was opened against, or closed and its issue redone —
  *    never held for a human (Issue #4304).
  * 4. **Every PR is armed for auto-merge** (Issue #4291) — PRs do not merge
  *    until they have a review approval and CI is green, and GitHub enforces
- *    both. The sweep never withholds arming, or disarms, for a review, a
- *    finding or a label; only the routing holds in item 3 disarm. The one
- *    exception is a draft, which GitHub will not arm: it is armed only once
- *    item 5 has marked it ready.
+ *    both. The sweep never withholds arming, or disarms, for a review or a
+ *    finding, nor for any label but `needs-human`; only the routing holds in
+ *    item 3 disarm. A PR labelled `needs-human` waits on a person (owner rule
+ *    2026-11-01), so the sweep leaves it alone entirely — no base check,
+ *    arming, branch update or merge, and it does not disarm it either. The
+ *    other exception is a draft, which GitHub will not arm: it is armed only
+ *    once item 5 has marked it ready.
  * 5. **An orphaned fleet draft is readied, then armed** (Issue #4952) — a
  *    draft whose issue has no live claim and whose body does not open with a
  *    draft-continuation marker is marked ready by the

@@ -843,9 +843,11 @@ test PRs against their future head; conflicts remain on the repair path.
   and the repo supports it and the PR **is mergeable**: enable auto-merge. This
   catches PRs where auto-merge was not set due to transient failures during
   creation or where merge issues have since been fixed.
-- **No review hold** (Issue #4291) — the sweep never withholds arming, or
-  disarms, for a review, a pre-PR finding or a label. PRs do not merge until
-  they have a review approval and CI is green, and GitHub enforces both.
+- **No review hold** (Issue #4291) — the sweep never withholds arming for a
+  review or a pre-PR finding. PRs do not merge until they have a review
+  approval and CI is green, and GitHub enforces both. The one label it honours
+  is `needs-human`. It leaves that PR alone (not armed, updated or disarmed)
+  until a person removes the label (Issue #6122).
 - **Armed and behind** (Issues #2462, #4613) — before asking GitHub to update
   an armed, behind PR, the sweep re-reads its base, head, review and merge
   state. It compares the required contexts in the effective rules and classic

@@ -4154,6 +4154,8 @@ export async function createProductionRunCoreDeps(
             gh,
             undefined,
             refreshesRepoLive(opts, repo),
+            // Issue #6122: the needs-human skip reads the labels.
+            true,
           ),
         // Issue #1774: a PR closed since the cached listing receives no
         // merge attempt — and an unreadable state is never assumed open.

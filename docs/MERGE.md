@@ -1026,6 +1026,11 @@ Two changes close that window:
   meets a draft (at creation, or from a listing written before the field
   existed) returns the typed `draft` outcome, logged at info. A draft is the
   author asking for eyes — marking it ready is what puts it back in the sweep.
+- **A `needs-human` PR is left alone** (Issue #6122). It waits on a person, so
+  the sweep skips it before anything else and logs the skip. There is no base
+  check, draft self-heal, arming, branch update or merge. The sweep does not
+  disarm it either, so an already armed PR stays armed. It returns to the sweep
+  once the label is removed.
 - **Orphaned fleet drafts are readied and armed** (Issue #4952). A fleet draft
   that nothing else will ever mark ready — its issue has no live claim and its
   body does not open with the draft-continuation marker — is the one draft the
@@ -1212,11 +1217,14 @@ Conflicts, failing CI and requested changes remain actionable.
 
 Every fleet PR is armed for auto-merge and stays armed (Issue #4291). PRs do not
 merge until they have a review approval and CI is green, and GitHub enforces
-both. No review, finding or label withholds arming or disarms a PR; only the
-routing holds above (a closed milestone route, a retargeted base, a retargeted
-sync PR, an open-children summary PR) and a draft do. The only drafts the sweep
-arms are an orphaned fleet draft, which it readies first (Issue #4952), and a
-draft continuation with a promotion record for its live head (Issue #5996); see
+both. No review or finding withholds arming, and no label disarms a PR. Only
+the routing holds above (a closed milestone route, a retargeted base, a
+retargeted sync PR, an open-children summary PR) and a draft withhold arming or
+disarm a PR, apart from one label: the sweep leaves a `needs-human` PR alone
+(Issue #6122). Arming when a PR is raised (`enableAutoMerge`) reads no label.
+The only drafts the sweep arms are an orphaned fleet draft, which it readies
+first (Issue #4952), and a draft continuation with a promotion record for its
+live head (Issue #5996); see
 _Drafts are skipped, not failed_ above. When a pre-PR verifier finding or a
 Standards violation survives its recovery turn on an existing PR (Issues #3382,
 \#3796), the completion phase posts the findings on that PR and still arms it. A
