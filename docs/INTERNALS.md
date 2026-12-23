@@ -6903,23 +6903,25 @@ first file argument plus a file count (`deno task test:unit (412 files)`), not
 quoted whole. The `deno test` check lists its failed tests (name and
 `./<file>:<line>:<col>`, plus `(uncaught error)` module lines, at most 20)
 between that line and Deno's output, so the head names each failing test
-(Issue #5113). Second, only a verdict on the branch's content carries the
-marker, a
-`PrePushGateBlockedError` from `gateUnpushedCommits`: a check, a plan, an
-unsafe base ref, or any other non-infrastructure error from `runPrePushGate`
-(such as malformed hook input), which `gateUnpushedCommits` wraps in one. A git or remote lookup that failed or timed out (a
-`describeUnpushedCommits` `ls-remote`, the `git log` or `ls-files` call in
-`runPrePushGate`, a `rev-list` of
-the base range) comes back as a `PrePushGateInfrastructureError`
-with no gate marker, and `gateBeforePush()` reports it as
-`PRE_PUSH_LOOKUP_FAILED_MARKER` ("Git push failed: the pre-push gate could not
-read the branch state") followed by the cut git text. `detectFailureCategory`
-retains that prefix as a legacy adapter. New results declare `push_failure`
-from the error kind, so the quoted
-git text (`TIMEOUT: git rev-list ... timed out after 30s`, `Connection timed
-out`) cannot make it a `timeout`: it is the `push_failure` infrastructure
-category, retried in-run, as the push path's own failures are (Issue #1550). With a `baseRef` the gate reads no remote head at all, because
-the base range is local.
+(Issue #5113). For a `deno task` or `deno test` command, the block also leaves
+Deno's echo of the task command and the dot reporter's progress lines out of
+that output, so its closing lines survive the cut; the error keeps the raw
+output for the base comparison (Issue #5729). Second, only a verdict on the
+branch's content carries the marker, a `PrePushGateBlockedError` from
+`gateUnpushedCommits`: a check, a plan, an unsafe base ref, or any other
+non-infrastructure error from `runPrePushGate` (such as malformed hook input),
+which `gateUnpushedCommits` wraps in one. A git or remote lookup that failed or
+timed out (a `describeUnpushedCommits` `ls-remote`, the `git log` or `ls-files`
+call in `runPrePushGate`, a `rev-list` of the base range) comes back as a
+`PrePushGateInfrastructureError` with no gate marker, and `gateBeforePush()`
+reports it as `PRE_PUSH_LOOKUP_FAILED_MARKER` ("Git push failed: the pre-push
+gate could not read the branch state") followed by the cut git text.
+`detectFailureCategory` retains that prefix as a legacy adapter. New results
+declare `push_failure` from the error kind, so the quoted git text (`TIMEOUT:
+git rev-list ... timed out after 30s`, `Connection timed out`) cannot make it a
+`timeout`: it is the `push_failure` infrastructure category, retried in-run, as
+the push path's own failures are (Issue #1550). With a `baseRef` the gate reads
+no remote head at all, because the base range is local.
 
 The existing failure results now require their source category. The completion
 phase distinguishes the pre-push error kinds exhaustively and forwards that

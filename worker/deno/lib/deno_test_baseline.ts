@@ -100,7 +100,7 @@ const FAILURE_SUMMARY_MAX_ENTRIES = 20;
 /**
  * Names the failing tests in deno output, de-duplicated and in order of first
  * appearance, or null when none is named (Issue #5113). The pre-push BLOCK
- * message is cut to a head and tail, so this goes ahead of the raw output.
+ * message is cut to a head and tail, so this goes ahead of the check's output.
  */
 export function denoTestFailureSummary(output: string): string | null {
   const seen = new Set<string>();
