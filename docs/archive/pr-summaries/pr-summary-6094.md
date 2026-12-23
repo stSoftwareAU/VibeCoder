@@ -28,10 +28,10 @@ again until a trusted login releases it. Closes #6094.
   back, only when every body edit after the one that wrote the line came from
   the fleet or this repository's own trusted authors. Otherwise it writes the
   line back without a second comment.
-- **Deleting only the line:** the comment asks for exactly that, and it leaves an
-  empty delimiter pair in the body. `worker_record_block.ts` now fills that pair
-  on the next write, strips it from the content-approval digest, and never lets
-  a block's content run past another opening delimiter. The next hold is
+- **Deleting only the line:** the comment asks for exactly that, and it leaves
+  an empty delimiter pair in the body. `worker_record_block.ts` now fills that
+  pair on the next write, strips it from the content-approval digest, and never
+  lets a block's content run past another opening delimiter. The next hold is
   therefore readable on its first write.
 - **Re-examination:** while a hold stands, `closeIssuesForMergedPrs` does not
   mark the PR processed. It keeps the PR number in a `held` list in
@@ -254,11 +254,11 @@ Issue numbers this diff cites as provenance:
       trailing text;
     - a line outside the block does not hold;
     - the comment builder neutralises markers and caps long actions.
-- **Edited: `worker/deno/tests/worker_record_block_test.ts`:** seven new tests. An
-  empty pair (four spacings, one of them CRLF) is stripped and reused; a block
-  after an empty pair is read, extended and stripped on its own; an unclosed
-  opening delimiter does not swallow the block after it; text beside an empty
-  pair stays in the hash.
+- **Edited: `worker/deno/tests/worker_record_block_test.ts`:** seven new tests.
+  An empty pair (four spacings, one of them CRLF) is stripped and reused; a
+  block after an empty pair is read, extended and stripped on its own; an
+  unclosed opening delimiter does not swallow the block after it; text beside an
+  empty pair stays in the hash.
 - **New test in
   `worker/deno/tests/comments_no_vibecoder_numbers_4641_test.ts`:** the hold
   comment names only the target PR.
