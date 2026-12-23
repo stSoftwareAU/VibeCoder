@@ -5,7 +5,7 @@
   "ledger": "docs/audits/container-refresh-6017.md",
   "definition": "shellcheck_template.ts emits a fixed scan script and compares complete caller-bounded workflow bodies; no IO or execution in this module. The emitted Bash quotes file names, uses an owned temporary listing and propagates scan failures. workflow_tool_pins.ts holds only literal versions and checksums, with no import, IO, environment read or execution; a drift test ties each to container/tools.json. Reviewed for the ledger threat shapes in this refresh.",
   "status": "swept",
-  "sweptAt": "0f00a1a340fa4b4ddd07efb6c57a9d4bf5fd4dbe",
+  "sweptAt": "b37f111ef033d53196659428da30a0aca45437fa",
   "paths": [
     "worker/deno/lib/shellcheck_template.ts",
     "worker/deno/lib/workflow_tool_pins.ts"
