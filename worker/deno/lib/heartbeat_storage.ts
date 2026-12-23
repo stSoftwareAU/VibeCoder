@@ -408,6 +408,8 @@ export function parseAttemptBlock(body: string): ReleaseAttemptTally | null {
  * the earliest wins a tie), or null when none carries a block. A thread can
  * hold a shorter, stale tally on a later fleet comment beside the canonical
  * one (Issue #4327), so position never picks the tally — the count does.
+ * The next release merges them (Issue #5734), but a thread not released
+ * since, or a failed write, can still hold two.
  * Shared by every reader of the thread's attempts (Issue #5726).
  */
 export function parseFullestAttemptTally(
@@ -489,6 +491,80 @@ export function appendAttempt(
   return {
     total: base.total + 1,
     attempts: [...base.attempts, attempt].slice(-MAX_ATTEMPTS),
+  };
+}
+
+/** A tally to merge, and when its last attempt was at the latest. */
+export interface AttemptSource {
+  tally: ReleaseAttemptTally;
+  /** Epoch seconds. */
+  asOf: number;
+}
+
+/** Allowance for the worker clock running ahead of GitHub's. */
+const CLOCK_SKEW_SECONDS = 300;
+
+/**
+ * A tally keeps only HH:MM, so date its attempts by walking backwards from
+ * `asOf`: each gets the latest instant with its clock time that is not after
+ * its successor's. An unknown time takes the successor's instant. The
+ * instants are only for sorting.
+ */
+function dateAttempts(
+  attempts: readonly ReleaseAttempt[],
+  asOf: number,
+): { attempt: ReleaseAttempt; instant: number }[] {
+  let limit = asOf + CLOCK_SKEW_SECONDS;
+  const dated: { attempt: ReleaseAttempt; instant: number }[] = [];
+  for (let i = attempts.length - 1; i >= 0; i--) {
+    const attempt = attempts[i]!;
+    if (attempt.epoch > 0) {
+      const back = (limit - (attempt.epoch % 86400)) % 86400;
+      limit -= (back + 86400) % 86400;
+    }
+    dated.unshift({ attempt, instant: limit });
+  }
+  return dated;
+}
+
+/**
+ * Merge several tallies of one thread into one (Issue #5734), matching
+ * attempts by host and clock minute. Null when there is nothing to merge.
+ */
+export function mergeAttemptTallies(
+  sources: readonly AttemptSource[],
+): ReleaseAttemptTally | null {
+  // SIMPLE-ON-PURPOSE: ordered by clock time, so attempts over a day apart may interleave — upgrade when the tally records dates
+  const merged: { attempt: ReleaseAttempt; instant: number }[] = [];
+  for (const { tally, asOf } of sources) {
+    const earlier = merged.length;
+    const used = new Set<number>();
+    for (const entry of dateAttempts(tally.attempts, asOf)) {
+      const at = merged.findIndex((m, i) =>
+        i < earlier && !used.has(i) && isSameAttempt(m.attempt, entry.attempt)
+      );
+      if (at < 0) {
+        merged.push(entry);
+        continue;
+      }
+      used.add(at);
+      const kept = merged[at]!;
+      merged[at] = {
+        attempt: kept.attempt.text === "released"
+          ? entry.attempt
+          : kept.attempt,
+        instant: Math.min(kept.instant, entry.instant),
+      };
+    }
+  }
+  // An unmatched attempt may already be among another tally's evicted
+  // ones, so totals are never added: this never over-counts.
+  const total = Math.max(merged.length, ...sources.map((s) => s.tally.total));
+  if (total === 0) return null;
+  merged.sort((a, b) => a.instant - b.instant);
+  return {
+    total,
+    attempts: merged.map((m) => m.attempt).slice(-MAX_ATTEMPTS),
   };
 }
 
@@ -1198,7 +1274,8 @@ export async function listFleetMarkerComments(
       "api",
       `repos/${repo}/issues/${issueNumber}/comments`,
       "--jq",
-      "[.[] | {id: .id, body: .body, author: .user.login}]",
+      "[.[] | {id: .id, body: .body, author: .user.login, " +
+      "updatedAt: .updated_at}]",
     ]);
   } catch (err) {
     recordFaultEvent(
@@ -1208,7 +1285,12 @@ export async function listFleetMarkerComments(
     return null;
   }
   if (!json) return null;
-  let comments: Array<{ id?: number; body?: string; author?: string | null }>;
+  let comments: Array<{
+    id?: number;
+    body?: string;
+    author?: string | null;
+    updatedAt?: string | null;
+  }>;
   try {
     comments = JSON.parse(json);
   } catch {
@@ -1228,12 +1310,14 @@ export async function listFleetMarkerComments(
     }
     const marker = parseHeartbeatMarker(comment.body);
     if (marker === null) continue;
+    const parsed = comment.updatedAt ? Date.parse(comment.updatedAt) : NaN;
     found.push({
       commentId: comment.id,
       machineId: marker.machineId,
       epoch: marker.epoch,
       cleared: marker.cleared,
       body: comment.body,
+      updatedEpoch: isNaN(parsed) ? null : Math.floor(parsed / 1000),
     });
   }
   return found.sort((a, b) => a.commentId - b.commentId);
@@ -1245,13 +1329,14 @@ export async function listFleetMarkerComments(
  * existing sweep removes it once past the cleared-marker grace window. It
  * carries the cleared marker so no scanner sees a live claim on it.
  *
- * It repeats **this** release's reason (Issue #2388). Pointing "above" was
- * accurate and useless: the canonical summary can be a week and a dozen
- * comments up the thread, so the newest comment — the one a reader lands on —
- * said nothing about why the claim had just been dropped.
+ * It repeats a release's reason (Issue #2388): this release's for this
+ * host's own comment, else that comment's own recorded outcome. Pointing
+ * "above" was accurate and useless: the canonical summary can be a week and a
+ * dozen comments up the thread, so the newest comment — the one a reader lands
+ * on — said nothing about why the claim had just been dropped.
  *
  * @param machineId - The host whose comment is being superseded
- * @param reason - This release's one-line outcome, when there is one
+ * @param reason - The superseded release's one-line outcome, when there is one
  */
 export function renderSupersededReleaseBody(
   machineId: string,
@@ -1263,6 +1348,29 @@ export function renderSupersededReleaseBody(
     `<!-- cleared: claim released by machine ${machineId} -->\n\n` +
     `✅ **Vibe Coder released this claim**${why} — full history collapsed ` +
     `into the release summary above.`;
+}
+
+/**
+ * Reduce a comment to the superseded pointer, recording a fault event when
+ * the write fails.
+ */
+async function supersedeMarkerComment(
+  repo: string,
+  issueNumber: number,
+  commentId: number,
+  machineId: string,
+  reason: string | undefined,
+  ghFn: (args: string[]) => Promise<string>,
+): Promise<void> {
+  const failed =
+    `superseded marker patch failed for ${repo}#${issueNumber} comment ${commentId}`;
+  try {
+    const body = renderSupersededReleaseBody(machineId, reason);
+    if (await patchMarkerComment(repo, commentId, body, ghFn)) return;
+    recordFaultEvent("catch_block_warning", failed);
+  } catch (err) {
+    recordFaultEvent("catch_block_warning", `${failed}: ${err}`);
+  }
 }
 
 /**
@@ -1298,6 +1406,8 @@ export interface ExistingMarkerComment {
   cleared: boolean;
   /** Full comment body, so a CLAIM_LOCK prefix can be preserved. */
   body: string;
+  /** Comment `updated_at` as epoch seconds; absent or null when unknown. */
+  updatedEpoch?: number | null;
 }
 
 /**
@@ -1930,11 +2040,11 @@ export async function clearHeartbeat(
     // and seeds the marker state to it, so — before this — each release
     // PATCHed a fresh comment and #4174 collected four. The release now
     // lands on ONE canonical comment: the oldest fleet-authored release
-    // (cleared marker) already on the thread. This host's own comment, when
-    // it is not the canonical, is reduced to a pointer that the existing
-    // sweep removes. Local state absent (cold host) → the canonical is
-    // adopted the same way. All best-effort: a listing failure degrades to
-    // today's single-comment behaviour, never throws.
+    // (cleared marker) already on the thread. Every other released tally is
+    // merged into it (Issue #5734), and the comments it replaces are reduced
+    // to pointers that the existing sweep removes. Local state absent (cold
+    // host) → the canonical is adopted the same way. All best-effort: a
+    // listing failure degrades to single-comment behaviour, never throws.
     let canonical: ExistingMarkerComment | null = null;
     let listed: ExistingMarkerComment[] | null = null;
     try {
@@ -1948,9 +2058,9 @@ export async function clearHeartbeat(
       listed = null;
     }
     if (listed !== null) {
-      canonical = listed.find((c) =>
-        c.cleared && c.commentId !== existing?.commentId
-      ) ?? null;
+      // This host's own comment counts: skipping it moved the tally to
+      // another comment on a second clear of one release.
+      canonical = listed.find((c) => c.cleared) ?? null;
       if (canonical === null && existing === null) {
         // Nothing released yet on the thread and no local state: adopt the
         // newest fleet marker (the claim comment this host cannot see
@@ -1959,30 +2069,40 @@ export async function clearHeartbeat(
       }
     }
 
-    // The tally: this host's state (same-host revive) or the canonical body
-    // (the only source that survives a host change), plus this attempt.
-    const canonicalTally = canonical ? parseAttemptBlock(canonical.body) : null;
-    const ownBody = existing && listed
-      ? listed.find((c) => c.commentId === existing.commentId)?.body
-      : undefined;
-    const canonicalSingle = canonical && canonicalTally === null
-      ? (() => {
-        const first = parseReleaseAttemptFromBody(canonical.body);
-        return {
-          total: 1,
-          attempts: [
-            first ?? {
-              epoch: 0,
-              host: hostFromMachineId(canonical.machineId),
-              text: "released",
-            },
-          ],
-        } satisfies ReleaseAttemptTally;
-      })()
-      : null;
-    const previous = canonicalTally ?? canonicalSingle ??
-      (ownBody ? parseAttemptBlock(ownBody) : null) ??
-      existing?.attempts ?? null;
+    // The tally: every released comment on the thread (the only source that
+    // survives a host change) and this host's state, plus this attempt.
+    const sources: AttemptSource[] = [];
+    for (const c of listed ?? []) {
+      if (!c.cleared) continue;
+      let found = parseAttemptBlock(c.body);
+      // A block-less release is one attempt. This host's own is left to its
+      // state: it is the release being cleared again.
+      if (!found && c.commentId !== existing?.commentId) {
+        const single = parseReleaseAttemptFromBody(c.body);
+        if (single) found = { total: 1, attempts: [single] };
+      }
+      if (found) sources.push({ tally: found, asOf: c.updatedEpoch ?? now });
+    }
+    if (existing?.attempts) {
+      sources.push({
+        tally: existing.attempts,
+        asOf: existing.attempts.attempts.at(-1)?.epoch || now,
+      });
+    }
+    let previous = mergeAttemptTallies(sources);
+    if (
+      !previous && canonical?.cleared &&
+      canonical.commentId !== existing?.commentId
+    ) {
+      previous = {
+        total: 1,
+        attempts: [{
+          epoch: 0,
+          host: hostFromMachineId(canonical.machineId),
+          text: "released",
+        }],
+      };
+    }
     // The second clear of one release (heartbeat stop, then the claim
     // release) says the same thing: skip the write.
     const last = existing?.attempts?.attempts.at(-1);
@@ -1996,8 +2116,9 @@ export async function clearHeartbeat(
 
     const target = canonical?.commentId ?? existing?.commentId ?? null;
     if (target !== null) {
+      let written = false;
       try {
-        await invalidateMarkerComment(
+        written = await invalidateMarkerComment(
           repo,
           target,
           markerOptions.machineId,
@@ -2008,6 +2129,12 @@ export async function clearHeartbeat(
           outcome,
           tally,
         );
+        if (!written) {
+          recordFaultEvent(
+            "catch_block_warning",
+            `marker invalidate returned false for ${repo}#${issueNumber}`,
+          );
+        }
       } catch (err) {
         recordFaultEvent(
           "catch_block_warning",
@@ -2016,24 +2143,38 @@ export async function clearHeartbeat(
       }
       // This host's own comment, superseded by the canonical: a pointer
       // with the cleared marker (never deleted here — the sweep owns that).
+      // Not when the canonical write failed and it is already released: it
+      // may hold the only tally, and there is nothing left to release.
       if (
         existing !== null && canonical !== null &&
-        canonical.commentId !== existing.commentId
+        canonical.commentId !== existing.commentId &&
+        (written ||
+          !listed?.some((c) => c.commentId === existing.commentId && c.cleared))
       ) {
-        try {
-          await patchMarkerComment(
+        await supersedeMarkerComment(
+          repo,
+          issueNumber,
+          existing.commentId,
+          markerOptions.machineId,
+          releaseReasonLine(outcome),
+          ghFn,
+        );
+      }
+      // Other released tallies are now in the canonical one. Without an
+      // allow-list the comment may not be the fleet's (as the sweep requires).
+      if (written && markerOptions.allowedAuthors?.length) {
+        for (const c of listed ?? []) {
+          if (
+            !c.cleared || c.commentId === target ||
+            c.commentId === existing?.commentId || !parseAttemptBlock(c.body)
+          ) continue;
+          await supersedeMarkerComment(
             repo,
-            existing.commentId,
-            renderSupersededReleaseBody(
-              markerOptions.machineId,
-              releaseReasonLine(outcome),
-            ),
+            issueNumber,
+            c.commentId,
+            c.machineId,
+            parseReleaseAttemptFromBody(c.body)?.text,
             ghFn,
-          );
-        } catch (err) {
-          recordFaultEvent(
-            "catch_block_warning",
-            `superseded marker patch failed for ${repo}#${issueNumber}: ${err}`,
           );
         }
       }
