@@ -17,6 +17,10 @@ import {
   isGitAuthMissingFailure,
   mountedGitLogin,
 } from "./gh_credential_stage.ts";
+import {
+  CONTAINER_IMAGE_STAMP_ENV,
+  runningInContainerImage,
+} from "./container_stamp.ts";
 import { incrementCounter } from "./fault_tolerance_counters.ts";
 import { auditGitMutation, isAuditJournalEnabled } from "./audit_hook.ts";
 import {
@@ -126,13 +130,20 @@ export function resetGitAuthRepairs(): void {
  * Rebuild the credential helper, HTTPS transport and identity from the mount.
  *
  * Writes through `git config --global`, so it lands wherever
- * `GIT_CONFIG_GLOBAL` points — the staged copy the container owns.
+ * `GIT_CONFIG_GLOBAL` points — the staged copy the container owns. On a host
+ * run that file is the operator's own `~/.gitconfig`, and the rebuild would
+ * move all their SSH remotes to HTTPS and replace their identity. There, only
+ * the `gh` configuration is re-staged and the global config is left alone.
  *
- * @returns True when something was written and a retry is worth making.
+ * @returns True when something was repaired and a retry is worth making.
  */
 async function repairGitAuthEnvironment(): Promise<boolean> {
   // The helper shells out to `gh`, so its configuration has to be sound too.
+  const ghConfigDir = Deno.env.get("GH_CONFIG_DIR");
   ensureUsableGhConfigDir();
+  if (!runningInContainerImage()) {
+    return Deno.env.get("GH_CONFIG_DIR") !== ghConfigDir;
+  }
 
   const home = Deno.env.get("HOME") ?? "";
   const login = mountedGitLogin(home);
@@ -185,13 +196,17 @@ export function isDubiousOwnershipFailure(
  * (Issue #2825). Without it git refuses the clone, and `git config` refuses
  * quietly — `--add` says only "not in a git directory" — so setup died in the
  * first minute. Runs with the failed call's `env`, so it writes wherever that
- * call's `GIT_CONFIG_GLOBAL` points.
+ * call's `GIT_CONFIG_GLOBAL` points. Container runs only: on a host that file
+ * is the operator's own, and trusting every repository is not ours to decide.
  *
  * @returns True when the line was written and a retry is worth making.
  */
 async function repairSafeDirectory(
   env?: Record<string, string>,
 ): Promise<boolean> {
+  const stamp = env?.[CONTAINER_IMAGE_STAMP_ENV] ??
+    Deno.env.get(CONTAINER_IMAGE_STAMP_ENV);
+  if (!runningInContainerImage(() => stamp)) return false;
   if (safeDirectoryRepairs >= MAX_SAFE_DIRECTORY_REPAIRS) return false;
   safeDirectoryRepairs++;
   const config = (args: string[]) =>
