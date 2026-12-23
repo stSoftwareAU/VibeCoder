@@ -24,6 +24,7 @@ import type { Result } from "../types.ts";
 import { TIMEOUT_EXIT_CODE } from "./git_timeout.ts";
 import { buildUntrustedCommandEnv } from "./untrusted_command_env.ts";
 import { buildCacheEnvForCheckout } from "./ephemeral_build_cache.ts";
+import { stripAnsi } from "./github_actions_log_fetcher.ts";
 
 /**
  * Default per-command timeout in seconds (Issue #3577).
@@ -91,8 +92,8 @@ export interface PreFlightGateOptions {
   /** Command runner (defaults to the real subprocess runner). */
   runner?: PreFlightRunner;
   /**
-   * Text placed between the BLOCK line and the raw output so the head of a cut
-   * message names the failure (Issue #5113). Not used for not-started.
+   * Text placed between the BLOCK line and the displayed output so the head of
+   * a cut message names the failure (Issue #5113). Not used for not-started.
    */
   summariseFailure?: (output: string) => string | null;
 }
@@ -101,8 +102,8 @@ export interface PreFlightGateOptions {
  * Error raised when the pre-flight gate blocks a commit/push (Issue #3577).
  *
  * Carries the distinct {@link reason}, the offending {@link command}, its exit
- * {@link exitCode}, and the captured {@link output} (stdout + stderr) so the
- * failure can be surfaced verbatim to the fixer.
+ * {@link exitCode}, and the captured {@link output}: the raw stdout + stderr,
+ * uncut, for the base comparison. The message carries the displayed form.
  */
 export class PreFlightGateError extends Error {
   readonly reason: PreFlightFailureReason;
@@ -231,6 +232,42 @@ function combineOutput(result: PreFlightCommandResult): string {
     .join("\n");
 }
 
+/** A line of only dot-reporter marks: `.` passed, `,` ignored, `!` failed. */
+const DOT_PROGRESS_LINE = /^[.,!]+$/;
+
+/**
+ * The output shown in a BLOCK message (Issue #5729). For a `deno task` or
+ * `deno test` command it leaves out two things that name no cause and crowd one
+ * out of a cut message: the dot reporter's progress lines, and deno's echo of
+ * the named task (`Task <name> <command> <every file>`), whose command the BLOCK
+ * sentence already names. The error's `output` keeps both.
+ */
+function displayedOutput(
+  command: string,
+  result: PreFlightCommandResult,
+): string {
+  const [program, subcommand, task] = tokeniseCommand(command);
+  if (program !== "deno" || (subcommand !== "task" && subcommand !== "test")) {
+    return combineOutput(result);
+  }
+  const withoutProgress = (text: string) =>
+    text.split("\n").filter((line) =>
+      !DOT_PROGRESS_LINE.test(stripAnsi(line).trimEnd())
+    );
+  const stderr = withoutProgress(result.stderr);
+  if (subcommand === "task" && task) {
+    const echo = stderr.findIndex((line) =>
+      stripAnsi(line).startsWith(`Task ${task} `)
+    );
+    if (echo !== -1) stderr.splice(echo, 1);
+  }
+  return combineOutput({
+    ...result,
+    stdout: withoutProgress(result.stdout).join("\n"),
+    stderr: stderr.join("\n"),
+  });
+}
+
 /** Longest command shown verbatim in a BLOCK message (Issue #5113). */
 const COMMAND_DISPLAY_MAX_CHARS = 200;
 
@@ -286,6 +323,7 @@ export async function runPreFlightGate(
       timeoutSeconds,
     });
     const output = combineOutput(result);
+    const shown = displayedOutput(command, result);
     const summary = options.summariseFailure?.(output) ?? null;
     const summaryPart = summary ? `\n\n${summary}` : "";
 
@@ -303,7 +341,7 @@ export async function runPreFlightGate(
             }\` ` +
             `could not be started (missing, not executable, or unstartable). ` +
             `"Could not run the check" is treated as a block, never a pass.` +
-            (output ? `\n\n${output}` : ""),
+            (shown ? `\n\n${shown}` : ""),
         }),
       };
     }
@@ -321,7 +359,7 @@ export async function runPreFlightGate(
               describeCommand(command)
             }\` ` +
             `timed out after ${timeoutSeconds}s. A timeout is a block, ` +
-            `never a pass.` + summaryPart + (output ? `\n\n${output}` : ""),
+            `never a pass.` + summaryPart + (shown ? `\n\n${shown}` : ""),
         }),
       };
     }
@@ -340,7 +378,7 @@ export async function runPreFlightGate(
             }\` ` +
             `failed with exit code ${result.code}. Fix the failure and retry ` +
             `— the commit and push are blocked.` + summaryPart +
-            (output ? `\n\n${output}` : ""),
+            (shown ? `\n\n${shown}` : ""),
         }),
       };
     }

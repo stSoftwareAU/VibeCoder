@@ -1323,6 +1323,43 @@ Deno.test("a blocked message is redacted and capped at 1500 characters, keeping 
   });
 });
 
+Deno.test("a long blocked message keeps its head and its end, redacted, within 1500 characters (#5729)", async () => {
+  await fixture(async (repo, root) => {
+    await Deno.writeTextFile(`${repo}/fresh.txt`, "new\n");
+    const token = `ghp_${"x7Q".repeat(12)}`;
+    const head = "BLOCK sentence …";
+    const closing = " (Issue #2642)";
+    const { deps } = depsFor(root, async () => ({
+      ok: false,
+      error: new Error(
+        `${head}\n${
+          "x".repeat(3000)
+        }\nFAIL: every test in tests/a_test.ts ${token}${closing}`,
+      ),
+    }));
+
+    const outcome = await runBabysitterTreeGate(repo, undefined, deps);
+
+    assert(outcome.kind === "blocked");
+    assert(outcome.message.startsWith(head));
+    assert(outcome.message.endsWith(closing));
+    assertStringIncludes(outcome.message, "FAIL: every test in ");
+    assert(!outcome.message.includes(token), "token must be redacted");
+    assert(Array.from(outcome.message).length <= 1500);
+    // Bounding the message a second time changes nothing.
+    assertStringIncludes(withholdReady("tried\n", outcome), outcome.message);
+  });
+});
+
+Deno.test("a blocked message of exactly 1500 characters is kept whole (#5729)", () => {
+  const message = `start ${"x".repeat(1490)} end`;
+  assertEquals(message.length, 1500);
+  assertStringIncludes(
+    withholdReady("tried\n", { kind: "blocked", message }),
+    message,
+  );
+});
+
 Deno.test("a check that leaves a new untracked file behind turns a pass into blocked (#4930)", async () => {
   await fixture(async (repo, root) => {
     await Deno.writeTextFile(`${repo}/fresh.txt`, "new\n");

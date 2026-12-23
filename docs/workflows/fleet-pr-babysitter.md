@@ -918,8 +918,11 @@ session. The shared tally also bounds sessions on a different host. A moved
 head retains the attempt history and receives a changed-diagnosis prompt with
 fenced, redacted prior evidence. Each evidence line keeps 300 characters, except
 a reply the in-container pre-push gate withheld, whose line keeps the gate's own
-bounded message (up to 1,500 characters) without the host and gate preambles, so
-the failed-test summary reaches the next attempt and the handoff (Issue #5700).
+bounded message (up to 1,500 characters) without the host and gate preambles. A
+longer message is cut to a head and a tail, so the start of the failed-test
+summary and the end of the check's output (such as a time-budget failure that
+names no failed test) reach the next attempt and the handoff
+(Issues #5700, #5729).
 
 A fleet-authored marker deduplicates the handoff across hosts and restarts. The
 stall self-repair ladder consumes the CI cap for eligible blocking red-CI stalls

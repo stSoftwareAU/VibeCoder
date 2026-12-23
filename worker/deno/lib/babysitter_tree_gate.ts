@@ -43,6 +43,7 @@ import {
 import { isBabysitterReady } from "./babysitter_ready.ts";
 import { runGitleaksTreeCheck } from "./gitleaks_check.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { redactedHeadTail } from "./redacted_text.ts";
 
 /** Written in front of a response whose READY line was withheld. */
 export const BABYSITTER_GATE_BLOCKED_MARKER = "[BABYSITTER_GATE_BLOCKED]";
@@ -63,10 +64,13 @@ export function isGateInfrastructureResponse(response: string): boolean {
 }
 
 /**
- * The gate's own reason for withholding READY, without the marker, bounded
- * like the message `withholdReady` wrote, so a stored record keeps the cause
- * (Issue #5700). Anchored at the start of the response only, never a substring
- * match, so agent text that quotes the marker does not qualify.
+ * The gate's own reason for withholding READY, without the marker, so a stored
+ * record keeps the cause (Issue #5700). The first {@link MESSAGE_CHARS}
+ * characters are read: as long as the longest bounded message, so the whole
+ * message, tail included, is kept; after a shorter message the start of the
+ * agent's own text follows, within that bound. Anchored at the start of the
+ * response only, never a substring match, so agent text that quotes the marker
+ * does not qualify.
  */
 export function gateBlockedReason(response: string): string | null {
   const prefix = `${BABYSITTER_GATE_BLOCKED_MARKER} ${BLOCKED_HEADLINE}: `;
@@ -102,6 +106,14 @@ const SCRATCH_PATHS: ReadonlySet<string> = new Set([
 
 /** Longest message written to a response or a log. */
 const MESSAGE_CHARS = 1500;
+
+/**
+ * The head keeps the BLOCK sentence and failed-test summary, the tail the end of
+ * the check's output. With `redactedHeadTail`'s elision they add up to
+ * {@link MESSAGE_CHARS}, so a bounded message is not cut again (Issue #5729).
+ */
+const MESSAGE_TAIL_CHARS = 600;
+const MESSAGE_HEAD_CHARS = MESSAGE_CHARS - MESSAGE_TAIL_CHARS - "\n…\n".length;
 
 /** The pseudo ref the gate is asked to check, as git's pre-push stdin names it. */
 const TREE_REF = "refs/heads/babysitter-tree";
@@ -163,14 +175,15 @@ function errorMessage(error: unknown): string {
 
 /**
  * Redacts, neutralises the READY text and the gate marker (a check's output can
- * quote either), and keeps the first characters.
+ * quote either), and keeps the head and tail of a long message.
  */
 function boundedMessage(text: string): string {
   const safe = neutraliseGateMarker(redactSecrets(text)).replaceAll(
     READY_LINE,
     "ready marker",
   );
-  return Array.from(safe).slice(0, MESSAGE_CHARS).join("");
+  if (safe.length <= MESSAGE_CHARS) return safe;
+  return redactedHeadTail(safe, MESSAGE_HEAD_CHARS, MESSAGE_TAIL_CHARS);
 }
 
 function infrastructure(message: string): BabysitterTreeGateOutcome {

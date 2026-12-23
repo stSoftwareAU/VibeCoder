@@ -6903,7 +6903,12 @@ first file argument plus a file count (`deno task test:unit (412 files)`), not
 quoted whole. The `deno test` check lists its failed tests (name and
 `./<file>:<line>:<col>`, plus `(uncaught error)` module lines, at most 20)
 between that line and Deno's output, so the head names each failing test
-(Issue #5113). Second, only a verdict on the branch's content carries the
+(Issue #5113).
+For a `deno task` or `deno test` command, the block leaves Deno's echo of the
+task command and the dot reporter's progress lines out of that output, so its
+closing lines survive the cut; the error keeps the raw output for the base
+comparison (Issue #5729).
+Second, only a verdict on the branch's content carries the
 marker, a
 `PrePushGateBlockedError` from `gateUnpushedCommits`: a check, a plan, an
 unsafe base ref, or any other non-infrastructure error from `runPrePushGate`
