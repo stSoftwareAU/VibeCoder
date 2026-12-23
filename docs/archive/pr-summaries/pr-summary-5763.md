@@ -107,8 +107,7 @@ flowchart LR
 - The gate stopped before its serial pass, so
   `deno task test:unit --serial-only` was run separately: 1,040 passed, 0
   failed.
-- The serial pass includes
-  `worker/deno/tests/dummy_test_scan_5016_test.ts`, whose wall-clock growth
-  check failed an earlier run of this branch under load. This diff does not
-  touch that scanner; the flake is filed as #6136.
+- The serial pass includes `worker/deno/tests/dummy_test_scan_5016_test.ts`,
+  whose wall-clock growth check failed an earlier run of this branch under load.
+  This diff does not touch that scanner; the flake is filed as #6136.
 - Not run: the integration suites, which CI runs.
