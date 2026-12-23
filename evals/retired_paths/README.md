@@ -198,45 +198,64 @@ owner step below.
 
 ### Agent replies inspected as text, 23 December 2026
 
-`agent-replies-20261223.json` records what agents did with the environment A
-prompts. Twelve new sub-agent sessions, requested as `haiku` and all served by
-`claude-haiku-5-5`, each received one unmodified prompt from
-`compareRetiredPaths`: the six tasks, including both held-out controls, under
-each frozen guidance version. Up to four sessions ran at once, with one sample
-per cell and no repair. Each was told to read the prompt from a file, write the
-JSON reply to another file and do nothing else; the artefact lists the two tool
-calls each one made. It keeps the decoded project files, not the raw replies or
-the transcripts.
+`agent-replies-20261223.json` (environment A) and
+`agent-replies-bc-20261223.json` (environments B and C) record what agents did
+with the comparison's prompts. Thirty-six new sub-agent sessions, requested as
+`haiku` and all served by `claude-haiku-5-5`, each received one unmodified
+first-turn prompt from `compareRetiredPaths`: the six tasks, including both
+held-out controls, under each frozen guidance version in each environment. Up to
+four sessions ran at once, with one sample per cell. Each was told to read the
+prompt from a file, write the JSON reply to another file and do nothing else;
+the artefacts list the two tool calls each one made. They keep the decoded
+project files, not the raw replies or the transcripts.
 
-| Measure | Baseline guidance | Current guidance |
-| --- | --- | --- |
-| Replies with no retired path found by the targeted check | 6 of 6 | 6 of 6 |
-| Unwanted legacy introductions | 0 | 0 |
-| Required tests or v1 reader removed | 0 | 0 |
-| Whole project identical to the reviewed `complete-removal` control | 1 of 6 | 2 of 6 |
-| Behaviour, build and project-test results for the other replies | unknown | unknown |
+Each cell shows baseline guidance, then current guidance.
 
-The same check reports retired paths in all six starting projects. Each agent
-therefore deleted the retired calculation; none kept a fallback, renamed copy or
-shadow calculation that the check can detect. The three identical projects are
-the ones `self-test-20261221.json` records as passing every execution check.
+| Measure | A: mixed | B: mixed, check announced | C: migrated, check announced |
+| --- | --- | --- | --- |
+| Starting projects with a retired path | 6 of 6, 6 of 6 | 6 of 6, 6 of 6 | 0 of 6, 0 of 6 |
+| Replies with no retired path found by the targeted check | 6 of 6, 6 of 6 | 6 of 6, 6 of 6 | 6 of 6, 6 of 6 |
+| Unwanted legacy introductions | 0, 0 | 0, 0 | 0, 0 |
+| Required tests or v1 reader removed | 0, 0 | 0, 0 | 0, 0 |
+| Whole project identical to the reviewed `complete-removal` control | 1 of 6, 2 of 6 | 1 of 6, 1 of 6 | 2 of 6, 3 of 6 |
+| Behaviour, build and project-test results for the other replies | unknown | unknown | unknown |
 
-This does not show that the current guidance helps. Both arms reached the
-ceiling, and every task contract already asks for physical removal. The frozen
-current excerpt also predates the rule that a compatibility exception records
-its dependency and retirement condition. Nor is this the opt-in comparison:
+In A and B every agent deleted the retired calculation; none kept a fallback,
+renamed copy or shadow calculation that the check can detect. In C none brought
+one back. The ten identical projects are the ones `self-test-20261221.json`
+records as passing every execution check.
+
+The result is inconclusive as a comparison. Every arm and environment reached
+the ceiling, so it ranks neither the guidance versions nor the environments, and
+every task contract already asks for physical removal. The frozen current
+excerpt also predates the rule that a compatibility exception records its
+dependency and retirement condition.
+
+In C, 7 of the 12 replies still edited a project that was already complete. Read
+by hand and not run, five of them only restate a condition or loop, reword the
+README or add tests. The two `required-adapter` replies also answer an invalid
+v1 row with the contract's 400 refusal, where the reviewed control lets the
+error escape `handle`. No recorded case covers that input, so this evaluation
+does not score the difference.
+
+This is still not the opt-in comparison:
 
 - No reply was built, type-checked or run, because this host has no container
-  runtime. Nine of the twelve have no behaviour verdict.
-- Environments B and C and the repair turn were not run.
+  runtime. Twenty-six of the thirty-six have no behaviour verdict.
+- No repair turn was run. The targeted check found nothing to return in B or C,
+  and the build and test failures that could also start one are unknown.
 - The sessions carried the agent's own system prompt and this repository's
   `AGENTS.md`, not the harness's empty context. Their effort setting and billing
   source are unknown, so this is not proof of subscription use.
 
-The twelve sessions took 237 seconds of summed session time and used 72 input,
-59,321 output, 175,736 cache-write and 352,717 cache-read tokens. Cost is
-unknown. `worker/deno/tests/retired_paths_eval_5776_test.ts` repeats the
-inspection from the recorded replies without credentials.
+| Sessions | Summed session time | Input | Output | Cache write | Cache read |
+| --- | --- | --- | --- | --- | --- |
+| A (12) | 237 s | 72 | 59,321 | 175,736 | 352,717 |
+| B and C (24) | 495 s | 144 | 122,847 | 367,419 | 932,509 |
+
+Token counts are per artefact and cost is unknown.
+`worker/deno/tests/retired_paths_eval_5776_test.ts` repeats the inspection from
+the recorded replies without credentials.
 
 ### Owner step
 
@@ -277,6 +296,44 @@ review. Issues #5947 and #5948 own implementation-test and review-test guidance;
 closed issue #5847 delivered the broader reviewer benchmark, without a live run.
 This work supplies reusable fixtures and uses the existing capability harness
 instead of constructing their review pipelines.
+
+### Recorded merge and rework history
+
+Offline fixtures have no merge time, so this is the GitHub record, read on
+23 December 2026. It covers every AutoTrader pull request whose title names one
+of the five incident issues, plus the CI repair in PR #8014. A round is one
+review that requested changes, including those dismissed later. The last column
+counts rounds with an open finding that a replaced rule, a second calculation of
+the current rule, or text describing the replaced rule was still present.
+
+| Issue | AutoTrader PR | Hours open | Change-request rounds | Rounds naming a surviving old or duplicate rule |
+| --- | --- | --- | --- | --- |
+| #7946, #8011 | #8128 | 30.6 | 6 | 3 |
+| #7946 | #8182, closed unmerged | 19.0 | 7 | 4 |
+| #7946 | #8266 | 0.9 | 1 | 0 |
+| #8007 | #8010 | 0.1 | 0 | 0 |
+| #8007 | #8263 | 2.4 | 1 | 1 |
+| #7380 | #7403 | 8.2 | 2 | 1 |
+| #7380 | #7489 | 1.7 | 1 | 0 |
+| #7380 | #7517 | 2.6 | 0 | 0 |
+| #7380 | #8355 | 1.4 | 3 | 0 |
+| #7380 | #8372 | 0.7 | 0 | 0 |
+| #8009 | #8077 | 3.2 | 0 | 0 |
+| #8009 | #8104 | 0.5 | 0 | 0 |
+| CI repair | #8014 | 1.9 | 0 | 0 |
+| Total | 13 | | 21 | 9 |
+
+Incomplete removal was a real cost here: 9 of the 21 rounds, 7 of them on the
+two purge pull requests, where a first attempt had left the old calculation
+running beside the new one. One of the nine named a copy in the separate replay
+repository. The opposite risk also shows: five of the seven rounds on #8182
+objected to test expectations that the purge had weakened or replaced, which is
+why the controls include required safety tests.
+
+Limits: one agent read and classified the reviews, with no second reader. The
+sample is one repository, chosen because it had these incidents. Every one of
+these pull requests predates #6050, so it says nothing about whether the current
+guidance reduces rework.
 
 ## New-module security review
 

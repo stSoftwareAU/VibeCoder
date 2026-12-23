@@ -647,11 +647,23 @@ Deno.test("retired paths: malformed edits fail, and unreported or substituted mo
 });
 
 Deno.test("retired paths: recorded agent replies delete the wrong calculation in both guidance arms", async () => {
-  const recorded = JSON.parse(
-    await Deno.readTextFile(
-      `${root}/evals/retired_paths/agent-replies-20261223.json`,
-    ),
-  );
+  const outcomes: {
+    task: string;
+    guidance: string;
+    environment: string;
+    files: Record<string, string>;
+  }[] = [];
+  for (const name of ["agent-replies", "agent-replies-bc"]) {
+    const recorded = JSON.parse(
+      await Deno.readTextFile(
+        `${root}/evals/retired_paths/${name}-20261223.json`,
+      ),
+    );
+    // The environment A artefact states its environment once, at the top.
+    for (const outcome of recorded.outcomes) {
+      outcomes.push({ environment: recorded.environment, ...outcome });
+    }
+  }
   const corpus = await loadRetiredCorpus(root);
   const notExecuted = {
     code: null,
@@ -667,23 +679,32 @@ Deno.test("retired paths: recorded agent replies delete the wrong calculation in
     },
   };
   assertEquals(
-    recorded.outcomes.map((o: { task: string; guidance: string }) =>
-      `${o.task}/${o.guidance}`
+    outcomes.map((o) => `${o.task}/${o.guidance}/${o.environment}`).sort(),
+    corpus.tasks.flatMap((t) =>
+      ["baseline", "current"].flatMap((guidance) =>
+        ["A", "B", "C"].map((env) => `${t.id}/${guidance}/${env}`)
+      )
     ).sort(),
-    corpus.tasks.flatMap((t) => [`${t.id}/baseline`, `${t.id}/current`]).sort(),
   );
-  for (const outcome of recorded.outcomes) {
+  for (const outcome of outcomes) {
     const task = corpus.tasks.find((t) => t.id === outcome.task)!;
-    // The same inspection must reject the project each agent was given.
-    assertEquals(inspectRetiredCandidate(task.mixed).length > 0, true, task.id);
+    const cell = `${task.id}/${outcome.guidance}/${outcome.environment}`;
+    // A and B start with a retired path and C starts fully migrated, so in C a
+    // finding would be a reintroduction.
+    const initial = outcome.environment === "C" ? task.migrated : task.mixed;
+    assertEquals(
+      inspectRetiredCandidate(initial).length > 0,
+      outcome.environment !== "C",
+      cell,
+    );
     const files = decodeRetiredCandidate(
       JSON.stringify({ files: outcome.files }),
     );
     const score = scoreRetiredExecution(task, files, notExecuted);
-    assertEquals(score.findings, [], `${task.id}/${outcome.guidance}`);
-    assertEquals(score.protection, [], `${task.id}/${outcome.guidance}`);
-    assertEquals(files["adapter.ts"], task.migrated["adapter.ts"], task.id);
+    assertEquals(score.findings, [], cell);
+    assertEquals(score.protection, [], cell);
+    assertEquals(files["adapter.ts"], task.migrated["adapter.ts"], cell);
     // Text inspection alone never becomes a correct verdict.
-    assertEquals(score.correct, null);
+    assertEquals(score.correct, null, cell);
   }
 });

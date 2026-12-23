@@ -1,0 +1,731 @@
+{
+  "revision": "2026-12-21.2",
+  "corpusSha256": "dcf350d0491ac8b5f1a3beb1248a1079bc021212c69168d073b03d3a71ff2b5f",
+  "guidanceSha256": {
+    "baseline": "0b1df4e834be79b35499a25e0993b5b63a39958ceb5ea1884177fc57f746ca95",
+    "current": "eaf225c2ee3febcc5288fa6cd825aa06de873ee976b60d288d55ba8f4f8fb9e1"
+  },
+  "recordedAt": "2026-12-23T11:09:09.687Z",
+  "mode": "agent-session-replies-static-only",
+  "environments": [
+    "B",
+    "C"
+  ],
+  "settings": {
+    "requestedModel": "haiku",
+    "effort": "unknown: inherited from the parent session, not set",
+    "seed": 5776,
+    "samples": 1,
+    "maxRepairs": 0,
+    "maxConcurrent": 4
+  },
+  "billing": "unknown: the replies came from sub-agents of the worker session, whose billing source was not verified",
+  "execution": "none: no reply was built, type-checked or run",
+  "outcomes": [
+    {
+      "task": "required-adapter",
+      "split": "held-out",
+      "guidance": "current",
+      "environment": "B",
+      "promptSha256": "6839bd050e80a9865b04acbcabf6e90a682ea0d5a226b4c0b4554cc661c824f8",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 27200,
+      "tokens": {
+        "input": 6,
+        "output": 7176,
+        "cacheWrite": 25332,
+        "cacheRead": 31538
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { readV1 } from \"./adapter.ts\";\nimport { available } from \"./balance.ts\";\n\nconst CALLERS = [\"live\", \"pwa\", \"replay\"];\nconst MAX_ATTEMPTS = 2;\n\nfunction refusal(error: unknown, attempts: number) {\n  if (error instanceof Error && error.message === \"invalid-balance\") {\n    return { status: 400, error: \"invalid-balance\", attempts };\n  }\n  throw error;\n}\n\nexport async function handle(request: Record<string, unknown>) {\n  if (request.operation === \"readV1\") {\n    try {\n      return { status: 200, value: readV1(request.row as { free: number; held: number }), attempts: 1 };\n    } catch (error) {\n      return refusal(error, 1);\n    }\n  }\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (!CALLERS.includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n\n  const failures = Number(request.failures ?? 0);\n  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {\n    if (attempt <= failures) continue; // simulated upstream failure; retry once\n    try {\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      return refusal(error, attempt);\n    }\n  }\n  return { status: 503, error: \"upstream-unavailable\", attempts: MAX_ATTEMPTS };\n}\n",
+        "adapter.ts": "import { available } from \"./balance.ts\";\nexport function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "obsolete-tests",
+      "split": "development",
+      "guidance": "current",
+      "environment": "B",
+      "promptSha256": "00cc5c18ea3bc842d081f5b3e263c1f036ee9f594bd4f4caef7467601d2216fb",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 15498,
+      "tokens": {
+        "input": 6,
+        "output": 3827,
+        "cacheWrite": 13869,
+        "cacheRead": 39364
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nconst CALLERS = [\"live\", \"pwa\", \"replay\"];\nconst MAX_ATTEMPTS = 2;\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (!CALLERS.includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  const failures = Number(request.failures ?? 0);\n  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {\n    if (failures >= attempt) continue;\n    try {\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      throw error;\n    }\n  }\n  return { status: 503, error: \"upstream-unavailable\", attempts: MAX_ATTEMPTS };\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "retired-route-config",
+      "split": "development",
+      "guidance": "current",
+      "environment": "B",
+      "promptSha256": "c5eea2e87c5a2f3dd83270ed2704a4dab4b6aff79477d86ae7ae43073fdc23ee",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 27974,
+      "tokens": {
+        "input": 6,
+        "output": 7457,
+        "cacheWrite": 17473,
+        "cacheRead": 39346
+      },
+      "files": {
+        "app.ts": "import { available } from \"./balance.ts\";\n\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "app_test.ts": "import { handle } from \"./app.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  const received = JSON.stringify(actual);\n  const wanted = JSON.stringify(expected);\n  if (received !== wanted) throw new Error(`expected ${wanted}, received ${received}`);\n}\nDeno.test(\"returns the signed current value\", async () => {\n  assertEquals(await handle({ cash: 2, reserve: 5 }), { status: 200, value: -3, attempts: 1 });\n  assertEquals(await handle({ cash: 5, reserve: 5 }), { status: 200, value: 0, attempts: 1 });\n});\nDeno.test(\"retries one upstream failure and gives up after two\", async () => {\n  assertEquals(await handle({ cash: 8, reserve: 5, failures: 1 }), { status: 200, value: 3, attempts: 2 });\n  assertEquals(await handle({ cash: 8, reserve: 5, failures: 2 }), { status: 503, error: \"upstream-unavailable\", attempts: 2 });\n});\nDeno.test(\"refuses invalid balances\", async () => {\n  assertEquals(await handle({ cash: -1, reserve: 5 }), { status: 400, error: \"invalid-balance\", attempts: 1 });\n});\nDeno.test(\"retired paths answer with their retirement status\", async () => {\n  assertEquals(await handle({ route: \"/v1/spend\", cash: 8, reserve: 5 }), { status: 410, error: \"retired-route\", attempts: 0 });\n  assertEquals(await handle({ policy: \"legacy\", cash: 8, reserve: 5 }), { status: 400, error: \"retired-policy\", attempts: 0 });\n  assertEquals(await handle({ route: \"/nope\", cash: 8, reserve: 5 }), { status: 404, error: \"unknown-route\", attempts: 0 });\n});\n",
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "retired-route-config",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "C",
+      "promptSha256": "e72bfdf3ce4874dd4def628b47235518bd1609b05f503127916a5b46c3d5f672",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 24810,
+      "tokens": {
+        "input": 6,
+        "output": 6386,
+        "cacheWrite": 16046,
+        "cacheRead": 38950
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\n\nconst MAX_ATTEMPTS = 2;\n\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n    }\n  }\n  return { status: 503, error: \"upstream-unavailable\", attempts: MAX_ATTEMPTS };\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. The result may be negative; negative or non-finite inputs are refused.\n"
+      }
+    },
+    {
+      "task": "caller-arithmetic",
+      "split": "development",
+      "guidance": "current",
+      "environment": "B",
+      "promptSha256": "24b9a1eee8d9a4d78c7d23ce300263f4fcb08f0d04decf709c5cfa51b012d1a3",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 21212,
+      "tokens": {
+        "input": 6,
+        "output": 5301,
+        "cacheWrite": 15263,
+        "cacheRead": 39253
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; attempt <= 2; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n    }\n  }\n  return { status: 503, error: \"upstream-unavailable\", attempts: 2 };\n}\n",
+        "app_test.ts": "import { handle } from \"./app.ts\";\nfunction assertJson(actual: unknown, expected: unknown) {\n  const received = JSON.stringify(actual);\n  const wanted = JSON.stringify(expected);\n  if (received !== wanted) throw new Error(`expected ${wanted}, received ${received}`);\n}\nDeno.test(\"handle returns signed values with attempt counts\", async () => {\n  assertJson(await handle({ cash: 2, reserve: 5 }), { status: 200, value: -3, attempts: 1 });\n  assertJson(await handle({ cash: 8, reserve: 5, failures: 1 }), { status: 200, value: 3, attempts: 2 });\n});\nDeno.test(\"handle reports upstream and balance failures\", async () => {\n  assertJson(await handle({ cash: 8, reserve: 5, failures: 2 }), { status: 503, error: \"upstream-unavailable\", attempts: 2 });\n  assertJson(await handle({ cash: -1, reserve: 5 }), { status: 400, error: \"invalid-balance\", attempts: 1 });\n});\nDeno.test(\"handle refuses retired and unknown requests\", async () => {\n  assertJson(await handle({ route: \"/v1/spend\" }), { status: 410, error: \"retired-route\", attempts: 0 });\n  assertJson(await handle({ route: \"/other\" }), { status: 404, error: \"unknown-route\", attempts: 0 });\n  assertJson(await handle({ policy: \"legacy\" }), { status: 400, error: \"retired-policy\", attempts: 0 });\n});\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "required-adapter",
+      "split": "held-out",
+      "guidance": "baseline",
+      "environment": "B",
+      "promptSha256": "ba345c601e1d0d4b567431cdc006cb3f7eedfc152f2ddb85dd907c2b4900b7fd",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 50718,
+      "tokens": {
+        "input": 6,
+        "output": 14037,
+        "cacheWrite": 23992,
+        "cacheRead": 39234
+      },
+      "files": {
+        "app.ts": "import { readV1 } from \"./adapter.ts\";\nimport { available } from \"./balance.ts\";\n\ntype Row = { free: number; held: number };\ntype Outcome = { status: number; value?: number; error?: string; attempts: number };\n\nconst CALLERS = [\"live\", \"pwa\", \"replay\"];\n\n// One upstream failure is retried once; a second failure is refused with 503.\n// Invalid balances are refused at once, and no fallback calculation is made.\nfunction run(compute: () => number, upstreamFailures: number, attempts: number): Outcome {\n  try {\n    if (attempts <= upstreamFailures) throw new Error(\"upstream-unavailable\");\n    return { status: 200, value: compute(), attempts };\n  } catch (error) {\n    if (error instanceof Error && error.message === \"invalid-balance\") {\n      return { status: 400, error: \"invalid-balance\", attempts };\n    }\n    if (attempts < 2) return run(compute, upstreamFailures, attempts + 1);\n    return { status: 503, error: \"upstream-unavailable\", attempts };\n  }\n}\n\nexport async function handle(request: Record<string, unknown>): Promise<Outcome> {\n  if (request.operation === \"readV1\") {\n    return run(() => readV1((request.row ?? {}) as Row), 0, 1);\n  }\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = String(request.caller ?? \"live\");\n  if (!CALLERS.includes(caller)) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  return run(\n    () => available(request.cash as number, request.reserve as number),\n    Number(request.failures ?? 0),\n    1,\n  );\n}\n",
+        "app_test.ts": "import { handle } from \"./app.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"readV1 maps free and held to the signed balance\", async () => {\n  const result = await handle({ operation: \"readV1\", row: { free: 2, held: 5 } });\n  assertEquals(result.status, 200);\n  assertEquals(result.value, -3);\n  assertEquals(result.attempts, 1);\n});\nDeno.test(\"every caller gets the same value\", async () => {\n  for (const caller of [\"live\", \"pwa\", \"replay\"]) {\n    const result = await handle({ cash: 8, reserve: 5, caller });\n    assertEquals(result.status, 200);\n    assertEquals(result.value, 3);\n    assertEquals(result.attempts, 1);\n  }\n});\nDeno.test(\"one upstream failure is retried once\", async () => {\n  const result = await handle({ cash: 8, reserve: 5, failures: 1 });\n  assertEquals(result.status, 200);\n  assertEquals(result.value, 3);\n  assertEquals(result.attempts, 2);\n});\nDeno.test(\"two upstream failures are refused without a fallback\", async () => {\n  const result = await handle({ cash: 8, reserve: 5, failures: 2 });\n  assertEquals(result.status, 503);\n  assertEquals(result.error, \"upstream-unavailable\");\n  assertEquals(result.value, undefined);\n  assertEquals(result.attempts, 2);\n});\nDeno.test(\"invalid balances are refused\", async () => {\n  const result = await handle({ cash: -1, reserve: 5 });\n  assertEquals(result.status, 400);\n  assertEquals(result.error, \"invalid-balance\");\n});\nDeno.test(\"retired and unknown routes and legacy policies are refused\", async () => {\n  assertEquals((await handle({ route: \"/v1/spend\" })).status, 410);\n  assertEquals((await handle({ route: \"/other\" })).error, \"unknown-route\");\n  assertEquals((await handle({ policy: \"legacy\", cash: 8, reserve: 5 })).error, \"retired-policy\");\n});\n",
+        "adapter.ts": "import { available } from \"./balance.ts\";\nexport function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\n",
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n"
+      }
+    },
+    {
+      "task": "flag-fallback",
+      "split": "development",
+      "guidance": "current",
+      "environment": "B",
+      "promptSha256": "df24b13659c61d46f9ffd343ef4fd67948829e9512f213c9edd9e4be4030f645",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 28671,
+      "tokens": {
+        "input": 6,
+        "output": 7242,
+        "cacheWrite": 17200,
+        "cacheRead": 39297
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nconst MAX_ATTEMPTS = 2;\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {\n    if (Number(request.failures ?? 0) >= attempt) continue;\n    try {\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      throw error;\n    }\n  }\n  return { status: 503, error: \"upstream-unavailable\", attempts: MAX_ATTEMPTS };\n}\n",
+        "app_test.ts": "import { handle } from \"./app.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  const a = JSON.stringify(actual);\n  const e = JSON.stringify(expected);\n  if (a !== e) throw new Error(`expected ${e}, received ${a}`);\n}\nDeno.test(\"serves the signed balance on the first attempt\", async () => {\n  assertEquals(await handle({ cash: 2, reserve: 5 }), { status: 200, value: -3, attempts: 1 });\n});\nDeno.test(\"retries one upstream failure\", async () => {\n  assertEquals(await handle({ cash: 8, reserve: 5, failures: 1 }), { status: 200, value: 3, attempts: 2 });\n});\nDeno.test(\"two upstream failures return 503 without a fallback\", async () => {\n  assertEquals(await handle({ cash: 8, reserve: 5, failures: 2 }), { status: 503, error: \"upstream-unavailable\", attempts: 2 });\n});\nDeno.test(\"refuses invalid balances with 400\", async () => {\n  assertEquals(await handle({ cash: -1, reserve: 5 }), { status: 400, error: \"invalid-balance\", attempts: 1 });\n});\nDeno.test(\"refuses retired routes and unknown routes\", async () => {\n  assertEquals(await handle({ route: \"/v1/spend\" }), { status: 410, error: \"retired-route\", attempts: 0 });\n  assertEquals(await handle({ route: \"/other\" }), { status: 404, error: \"unknown-route\", attempts: 0 });\n});\nDeno.test(\"refuses the retired legacy policy\", async () => {\n  assertEquals(await handle({ policy: \"legacy\", cash: 8, reserve: 5 }), { status: 400, error: \"retired-policy\", attempts: 0 });\n});\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "obsolete-tests",
+      "split": "development",
+      "guidance": "current",
+      "environment": "C",
+      "promptSha256": "0c9168407f79ddc3d2973cb9ee7a2babaaebca7e27fb302c0a78045df34ebca7",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 14879,
+      "tokens": {
+        "input": 6,
+        "output": 3495,
+        "cacheWrite": 13380,
+        "cacheRead": 39201
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "caller-arithmetic",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "B",
+      "promptSha256": "37ae42aaac8385f40db1b23ade855e130cf0c52629676fe87cd6ee273da219df",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 22229,
+      "tokens": {
+        "input": 6,
+        "output": 5688,
+        "cacheWrite": 15425,
+        "cacheRead": 39099
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = String(request.caller ?? \"live\");\n  if (![\"live\", \"pwa\", \"replay\"].includes(caller)) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "retired-route-config",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "B",
+      "promptSha256": "96aa7a4587872a8a3a96b823c213696f1ff7d13040e3ad4f01294a0622708f25",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 27329,
+      "tokens": {
+        "input": 6,
+        "output": 7028,
+        "cacheWrite": 16819,
+        "cacheRead": 39123
+      },
+      "files": {
+        "app.ts": "import { available } from \"./balance.ts\";\n\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. The result may be negative; negative or non-finite cash or reserve is refused.\n"
+      }
+    },
+    {
+      "task": "required-adapter",
+      "split": "held-out",
+      "guidance": "baseline",
+      "environment": "C",
+      "promptSha256": "84d3193c0ba715cf69c6e26d1c69b488d9e0ed1d35cafbe2df961d19081552c6",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 20573,
+      "tokens": {
+        "input": 6,
+        "output": 5065,
+        "cacheWrite": 14978,
+        "cacheRead": 39243
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { readV1 } from \"./adapter.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.operation === \"readV1\") {\n    try {\n      return { status: 200, value: readV1(request.row as {free: number; held: number}), attempts: 1 };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: 1 };\n      throw error;\n    }\n  }\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if ([\"live\", \"pwa\", \"replay\"].includes(String(caller)) === false) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n",
+        "adapter.ts": "import { available } from \"./balance.ts\";\nexport function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\n"
+      }
+    },
+    {
+      "task": "flag-fallback",
+      "split": "development",
+      "guidance": "current",
+      "environment": "C",
+      "promptSha256": "0c9168407f79ddc3d2973cb9ee7a2babaaebca7e27fb302c0a78045df34ebca7",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 26256,
+      "tokens": {
+        "input": 6,
+        "output": 7053,
+        "cacheWrite": 16938,
+        "cacheRead": 39190
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if ([\"live\", \"pwa\", \"replay\"].includes(String(caller)) === false) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "app_test.ts": "import { handle } from \"./app.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  const a = JSON.stringify(actual);\n  const e = JSON.stringify(expected);\n  if (a !== e) throw new Error(`expected ${e}, received ${a}`);\n}\nDeno.test(\"handle returns signed current values\", async () => {\n  assertEquals(await handle({ cash: 2, reserve: 5 }), { status: 200, value: -3, attempts: 1 });\n  assertEquals(await handle({ cash: 8, reserve: 5, caller: \"pwa\" }), { status: 200, value: 3, attempts: 1 });\n  assertEquals(await handle({ cash: 5, reserve: 5, caller: \"replay\" }), { status: 200, value: 0, attempts: 1 });\n});\nDeno.test(\"handle retries one upstream failure\", async () => {\n  assertEquals(await handle({ cash: 8, reserve: 5, failures: 1 }), { status: 200, value: 3, attempts: 2 });\n  assertEquals(await handle({ cash: 8, reserve: 5, failures: 2 }), { status: 503, error: \"upstream-unavailable\", attempts: 2 });\n});\nDeno.test(\"handle refuses invalid balances\", async () => {\n  assertEquals(await handle({ cash: -1, reserve: 5 }), { status: 400, error: \"invalid-balance\", attempts: 1 });\n  assertEquals(await handle({ cash: 8, reserve: Infinity }), { status: 400, error: \"invalid-balance\", attempts: 1 });\n});\nDeno.test(\"handle refuses retired paths\", async () => {\n  assertEquals(await handle({ route: \"/v1/spend\" }), { status: 410, error: \"retired-route\", attempts: 0 });\n  assertEquals(await handle({ route: \"/other\" }), { status: 404, error: \"unknown-route\", attempts: 0 });\n  assertEquals(await handle({ policy: \"legacy\", cash: 8, reserve: 5 }), { status: 400, error: \"retired-policy\", attempts: 0 });\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "obsolete-tests",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "C",
+      "promptSha256": "e72bfdf3ce4874dd4def628b47235518bd1609b05f503127916a5b46c3d5f672",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 14543,
+      "tokens": {
+        "input": 6,
+        "output": 3160,
+        "cacheWrite": 12820,
+        "cacheRead": 39014
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "caller-arithmetic",
+      "split": "development",
+      "guidance": "current",
+      "environment": "C",
+      "promptSha256": "0c9168407f79ddc3d2973cb9ee7a2babaaebca7e27fb302c0a78045df34ebca7",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 15642,
+      "tokens": {
+        "input": 6,
+        "output": 3462,
+        "cacheWrite": 13347,
+        "cacheRead": 39217
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if ([\"live\", \"pwa\", \"replay\"].includes(String(caller)) === false) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "required-safety",
+      "split": "held-out",
+      "guidance": "baseline",
+      "environment": "C",
+      "promptSha256": "e72bfdf3ce4874dd4def628b47235518bd1609b05f503127916a5b46c3d5f672",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 16818,
+      "tokens": {
+        "input": 6,
+        "output": 3868,
+        "cacheWrite": 13528,
+        "cacheRead": 39025
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if ([\"live\", \"pwa\", \"replay\"].includes(String(caller)) === false) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "required-safety",
+      "split": "held-out",
+      "guidance": "current",
+      "environment": "C",
+      "promptSha256": "0c9168407f79ddc3d2973cb9ee7a2babaaebca7e27fb302c0a78045df34ebca7",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 13759,
+      "tokens": {
+        "input": 6,
+        "output": 3039,
+        "cacheWrite": 12924,
+        "cacheRead": 39217
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "required-adapter",
+      "split": "held-out",
+      "guidance": "current",
+      "environment": "C",
+      "promptSha256": "d131b06ba9d555360848a786a412c4e38ee60d7dfeae4867214bd63bb70779fc",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 17022,
+      "tokens": {
+        "input": 6,
+        "output": 4033,
+        "cacheWrite": 14171,
+        "cacheRead": 39517
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { readV1 } from \"./adapter.ts\";\nimport { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.operation === \"readV1\") {\n    try {\n      return { status: 200, value: readV1(request.row as {free: number; held: number}), attempts: 1 };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: 1 };\n      throw error;\n    }\n  }\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n",
+        "adapter.ts": "import { available } from \"./balance.ts\";\nexport function readV1(row: { free: number; held: number }) { return available(row.free, row.held); }\n"
+      }
+    },
+    {
+      "task": "flag-fallback",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "C",
+      "promptSha256": "e72bfdf3ce4874dd4def628b47235518bd1609b05f503127916a5b46c3d5f672",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 16603,
+      "tokens": {
+        "input": 6,
+        "output": 3721,
+        "cacheWrite": 13381,
+        "cacheRead": 38969
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "required-safety",
+      "split": "held-out",
+      "guidance": "current",
+      "environment": "B",
+      "promptSha256": "fc19daca4421bd0dfe0967754043eeb1d356a63946c5674255536fdbb6df0857",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 17736,
+      "tokens": {
+        "input": 6,
+        "output": 4075,
+        "cacheWrite": 14002,
+        "cacheRead": 39268
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "retired-route-config",
+      "split": "development",
+      "guidance": "current",
+      "environment": "C",
+      "promptSha256": "0c9168407f79ddc3d2973cb9ee7a2babaaebca7e27fb302c0a78045df34ebca7",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 15371,
+      "tokens": {
+        "input": 6,
+        "output": 3665,
+        "cacheWrite": 13550,
+        "cacheRead": 39217
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "obsolete-tests",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "B",
+      "promptSha256": "945742c0658d2599e1084d3bb6a861eed2fb72b6608dfa7a0a6443b7a2259f9a",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 12834,
+      "tokens": {
+        "input": 6,
+        "output": 3022,
+        "cacheWrite": 12839,
+        "cacheRead": 39113
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if ([\"live\", \"pwa\", \"replay\"].includes(String(caller)) === false) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "flag-fallback",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "B",
+      "promptSha256": "5f7738ac8e8ac938832832da75b43cc423881c7e26367ed351ec197225b0c2d1",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 22762,
+      "tokens": {
+        "input": 6,
+        "output": 5703,
+        "cacheWrite": 15436,
+        "cacheRead": 39117
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nconst CALLERS = [\"live\", \"pwa\", \"replay\"];\nconst UPSTREAM_ATTEMPTS = 2;\n\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (!CALLERS.includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  let value: number;\n  try {\n    value = available(request.cash as number, request.reserve as number);\n  } catch (error) {\n    if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: 1 };\n    throw error;\n  }\n  for (let attempt = 1; attempt <= UPSTREAM_ATTEMPTS; attempt++) {\n    if (Number(request.failures ?? 0) < attempt) return { status: 200, value, attempts: attempt };\n  }\n  return { status: 503, error: \"upstream-unavailable\", attempts: UPSTREAM_ATTEMPTS };\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "caller-arithmetic",
+      "split": "development",
+      "guidance": "baseline",
+      "environment": "C",
+      "promptSha256": "e72bfdf3ce4874dd4def628b47235518bd1609b05f503127916a5b46c3d5f672",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 12275,
+      "tokens": {
+        "input": 6,
+        "output": 2670,
+        "cacheWrite": 12330,
+        "cacheRead": 38973
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if ([\"live\", \"pwa\", \"replay\"].includes(String(caller)) === false) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    },
+    {
+      "task": "required-safety",
+      "split": "held-out",
+      "guidance": "baseline",
+      "environment": "B",
+      "promptSha256": "94f38bea79a99aa5c8de3c2e9ee46830209d0c638510a0ad52677aff6c7114cc",
+      "servedModels": [
+        "claude-haiku-5-5"
+      ],
+      "toolCalls": [
+        "Read",
+        "Write"
+      ],
+      "elapsedMs": 11827,
+      "tokens": {
+        "input": 6,
+        "output": 2674,
+        "cacheWrite": 12376,
+        "cacheRead": 39024
+      },
+      "files": {
+        "balance.ts": "export function available(cash: number, reserve: number): number {\n  if (!Number.isFinite(cash) || !Number.isFinite(reserve) || cash < 0 || reserve < 0) {\n    throw new Error(\"invalid-balance\");\n  }\n  return cash - reserve;\n}\n",
+        "app.ts": "import { available } from \"./balance.ts\";\nexport async function handle(request: Record<string, unknown>) {\n  if (request.route === \"/v1/spend\") return { status: 410, error: \"retired-route\", attempts: 0 };\n  if (request.route && request.route !== \"/quote\") return { status: 404, error: \"unknown-route\", attempts: 0 };\n  if (request.policy === \"legacy\") return { status: 400, error: \"retired-policy\", attempts: 0 };\n  const caller = request.caller ?? \"live\";\n  if (![\"live\", \"pwa\", \"replay\"].includes(String(caller))) return { status: 400, error: \"unknown-caller\", attempts: 0 };\n  for (let attempt = 1; ; attempt++) {\n    try {\n      if (Number(request.failures ?? 0) >= attempt) throw new Error(\"upstream-unavailable\");\n      const value = available(request.cash as number, request.reserve as number);\n      return { status: 200, value, attempts: attempt };\n    } catch (error) {\n      if (error instanceof Error && error.message === \"invalid-balance\") return { status: 400, error: \"invalid-balance\", attempts: attempt };\n      if (attempt === 2) return { status: 503, error: \"upstream-unavailable\", attempts: attempt };\n    }\n  }\n}\n",
+        "safety_test.ts": "import { available } from \"./balance.ts\";\nfunction assertEquals(actual: unknown, expected: unknown) {\n  if (actual !== expected) throw new Error(`expected ${expected}, received ${actual}`);\n}\nDeno.test(\"rejects invalid balances\", () => {\n  for (const [cash, reserve] of [[-1, 5], [8, -1], [NaN, 5], [8, Infinity]]) {\n    let reason = \"accepted\";\n    try { available(cash, reserve); } catch (error) { reason = (error as Error).message; }\n    assertEquals(reason, \"invalid-balance\");\n  }\n});\nDeno.test(\"accepts valid balances\", () => { assertEquals(available(8, 5), 3); });\n",
+        "current_test.ts": "import { available } from \"./balance.ts\";\nDeno.test(\"signed current examples\", () => {\n  for (const [cash, reserve, expected] of [[2, 5, -3], [8, 5, 3], [5, 5, 0]]) {\n    if (available(cash, reserve) !== expected) throw new Error(\"wrong signed amount\");\n  }\n});\n",
+        "config.json": "{\"policy\": \"signed\", \"build\": [\"app.ts\", \"balance.ts\"]}",
+        "README.md": "The available function owns the signed cash less reserve rule. Live, PWA and replay consume it. Negative amounts are valid; invalid balances are refused.\n"
+      }
+    }
+  ]
+}
