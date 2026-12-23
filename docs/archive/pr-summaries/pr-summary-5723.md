@@ -80,6 +80,10 @@ Issue numbers cited as provenance in the diff:
     issue);
   - the same proposal plus "does not close #4202": no closing reference, and the
     text becomes "does not complete #4202" (row 2);
+  - a proposal whose only mention of the issue is "does not close #4202": no
+    closing reference, and the same rewrite. This case alone proves that a
+    negated close declines the restore: with that `declined.add` line removed,
+    it fails and every other test in the two guard files passes;
   - `Ref`, `Refs`, `Refs:`, `References`, `Related to` and `Relates to #4202`:
     no closing reference for each;
   - control: a proposal that names no issue gets `Fixes #4202` restored;
@@ -88,10 +92,11 @@ Issue numbers cited as provenance in the diff:
   - `Part of other/repo#4202` and "does not close other/repo#4202" do not
     decline this repository's #4202;
   - phrases quoted in code spans do not decline the restore.
-- Red against base: with `babysitter_pr_body_guard.ts` restored to `HEAD~1`, the
-  new file fails 4 tests and passes 3 (`FAILED | 3 passed | 4 failed`). The 4
-  failures are the `Part of`, negated-close, six-reference and named-issue
-  tests. With the fix, all 7 pass.
+- Red against base: with `babysitter_pr_body_guard.ts` restored to its
+  version before this PR, the
+  new file fails 5 tests and passes 3 (`FAILED | 3 passed | 5 failed`). The 5
+  failures are the `Part of`, two negated-close, six-reference and named-issue
+  tests. With the fix, all 8 pass.
 - Edited the existing test `worker/deno/tests/babysitter_pr_body_guard_test.ts`
   "a body that lost its worker marker is governed by its worker branch (PR #4779
   review)":
@@ -104,11 +109,12 @@ Issue numbers cited as provenance in the diff:
   - So the control still shows that only the branch decides governance. All
     other assertions in the test are unchanged.
 - Ran `deno task test:unit` on the 5723, `babysitter_pr_body_guard`, 5039 and
-  `part_of_only_close_5135` test files: 94 passed, 0 failed.
+  `part_of_only_close_5135` test files: 95 passed, 0 failed.
 - Ran `deno task test:unit` on `tests/fleet_pr_babysitter_test.ts` and
   `tests/babysitter_tree_gate_test.ts`, the production caller's suites: 193
   passed, 0 failed.
-- `./quality.sh`: every stage passed except `deno tests`, which had one failure
+- `./quality.sh` (run before the negated-close-only test was added, not repeated
+  since): every stage passed except `deno tests`, which had one failure
   out of 40266. That failure is the live, optional test in
   `worker/deno/tests/credential_isolation_5849_test.ts` (`PermissionDenied` on
   `lstat '/home/vibe/.vibe-coder/credentials/gh'` inside the agent container).

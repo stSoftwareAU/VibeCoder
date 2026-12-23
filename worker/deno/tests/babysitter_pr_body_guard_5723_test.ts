@@ -61,6 +61,14 @@ Deno.test("a negated close on an ungoverned PR is rewritten, not published (Issu
   assertFalse(body.includes("does not close #4202"), body);
 });
 
+Deno.test("a negated close alone declines the restore on an ungoverned PR (Issue #5723)", () => {
+  const body = guard(
+    "Adds the activation log. This PR does not close #4202.",
+  );
+  assertFalse(closes(body, 4202), body);
+  assertStringIncludes(body, "does not complete #4202");
+});
+
 Deno.test("every explicit non-closing reference declines the restore (Issue #5723)", () => {
   for (
     const reference of [
