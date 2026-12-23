@@ -87,8 +87,10 @@ No UI files changed.
   `worker/deno/tests/retired_implementation_test.ts` — reviewer: met
 - **met** — Add a concise replacement/refactor checklist to PR execution and
   review, explicitly testing for dead code and old tests. — evidence:
-  `prompts/issue/prompt.md` (#6050), `prompts/pr_review_brief/prompt.md`
-  (#6096); `worker/deno/tests/retired_implementation_test.ts` — reviewer: met
+  execution: the "Finish replacements" item in
+  `prompts/coding_guidelines/prompt.md` (#6050, #6121), which the issue and
+  repair prompts carry; review: `prompts/pr_review_brief/prompt.md` (#6050,
+  #6096); `worker/deno/tests/retired_implementation_test.ts` — reviewer: met
 - **met** — Ensure instructions do not conflict with existing safety, migration
   or backwards-compatibility rules; require an explicit documented exception for
   genuinely necessary compatibility. — evidence: `CODING-STANDARDS.md`,
