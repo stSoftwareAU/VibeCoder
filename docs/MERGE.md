@@ -1030,7 +1030,9 @@ Two changes close that window:
   the sweep skips it before anything else and logs the skip. There is no base
   check, draft self-heal, arming, branch update or merge. The sweep does not
   disarm it either, so an already armed PR stays armed. It returns to the sweep
-  once the label is removed.
+  once the label is removed. If the sweep had already posted its branch-refresh
+  diagnostic comment, it updates that comment once to say the refresh is on
+  hold.
 - **Orphaned fleet drafts are readied and armed** (Issue #4952). A fleet draft
   that nothing else will ever mark ready — its issue has no live claim and its
   body does not open with the draft-continuation marker — is the one draft the

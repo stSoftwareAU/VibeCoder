@@ -15,6 +15,12 @@ import { createLogger } from "../lib/logger.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import { IssueCache } from "../lib/issue_cache.ts";
 import { resetAnnouncedDraftsForTest } from "../lib/auto_merge_sweep.ts";
+import {
+  BRANCH_REFRESH_REFUSAL_MARKER,
+  type BranchRefreshRefusalState,
+  readBranchRefreshRefusals,
+  updateBranchRefreshRefusals,
+} from "../lib/branch_refresh_refusal_streak.ts";
 import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 import {
   fakeGithubPrSearch,
@@ -118,6 +124,8 @@ function recordingGh(calls: string[][]): (args: string[]) => Promise<string> {
         args.includes("--slurp") ? JSON.stringify([[rule]]) : rule.type,
       );
     }
+    // No earlier diagnostic comment, so the sweep posts a new one.
+    if (args[1]?.includes("/comments?")) return Promise.resolve("[]");
     if (args[1] === `repos/${REPO}/branches/main`) {
       return Promise.resolve(JSON.stringify({ protection: null }));
     }
@@ -138,6 +146,10 @@ interface Scenario {
   seedOldShape?: boolean;
   /** Run the post-scan pass. */
   refreshOpenPrs?: boolean;
+  /** Seed an already notified branch-refresh refusal for PR 7. */
+  seedRefusal?: boolean;
+  /** Receives the persisted refusal state after the sweep. */
+  onRefusals?: (state: BranchRefreshRefusalState) => void;
 }
 
 /** Run the production `ensureAutoMerge` and return the sweep's `gh` calls. */
@@ -191,10 +203,22 @@ async function sweep(scenario: Scenario = {}): Promise<string[][]> {
         [oldShapeEntry(HELD), oldShapeEntry(CONTROL)],
       );
     }
+    if (scenario.seedRefusal) {
+      await updateBranchRefreshRefusals(workDir, (state) => {
+        state.set(`${REPO}#${HELD}`, {
+          reason: "test-merge-parents-stale",
+          streak: 2,
+          lastSeenAtMs: Date.now(),
+          notified: true,
+        });
+        return Promise.resolve();
+      });
+    }
     const result = await deps.ensureAutoMerge!(
       scenario.refreshOpenPrs ? { refreshOpenPrs: true } : undefined,
     );
     assert(result.ok, "the sweep itself must succeed");
+    scenario.onRefusals?.(await readBranchRefreshRefusals(workDir));
   } finally {
     _resetGhSpawnRunner();
     await Deno.remove(workDir, { recursive: true }).catch(() => undefined);
@@ -266,4 +290,36 @@ Deno.test("Issue #6122: a prefetched PR whose labels overflowed a page is re-lis
   });
 
   assertHeldAndControlMerged(calls);
+});
+
+Deno.test("Issue #6122: a needs-human PR's refusal comment says on hold, not recovered", async () => {
+  let refusals: BranchRefreshRefusalState | undefined;
+  const calls = await sweep({
+    seedRefusal: true,
+    onRefusals: (state) => refusals = state,
+  });
+
+  const toHeld = calls.filter((c) => addresses(c, HELD));
+  const writes = toHeld.filter((c) => c[0] === "pr" && c[1] === "comment");
+  assertEquals(writes.length, 1, JSON.stringify(toHeld));
+  const body = writes[0]![writes[0]!.indexOf("--body") + 1]!;
+  assert(body.includes("Branch refresh is on hold"), body);
+  assert(!body.includes("automatic recovery continues"), body);
+  // Besides the comment, only the marker-comment lookup names PR 7.
+  assertEquals(
+    toHeld.filter((c) =>
+      c !== writes[0] &&
+      !(c[0] === "api" && c[1]?.includes(`/issues/${HELD}/comments?`))
+    ),
+    [],
+    "PR 7 must not be viewed, merged or otherwise written",
+  );
+  assert(
+    calls.some((c) =>
+      c[0] === "pr" && c[1] === "merge" && addresses(c, CONTROL)
+    ),
+    "the unlabelled control PR must be merged",
+  );
+  assert(body.startsWith(BRANCH_REFRESH_REFUSAL_MARKER), body);
+  assertEquals(refusals?.has(`${REPO}#${HELD}`), false);
 });

@@ -22,6 +22,7 @@ import {
   fetchMergedPRsByUser,
   fetchOpenIssuesByMilestone,
   fetchOpenMilestoneClosedCounts,
+  fetchOpenPRsByUser,
   fetchOpenPRsForFleet,
   fetchRecentlyClosedPRsForFleet,
   getBlockingPRForIssue,
@@ -1268,11 +1269,15 @@ Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels re-lists a label-l
       headRefName: "issue-7",
     };
     await cache.write("o/r", "prs_alice", [old]);
-    let callCount = 0;
+    // Each live answer differs from the cache and from the one before.
+    let liveTitle = "live first";
     const fn = (_args: string[]): Promise<string> => {
-      callCount++;
+      const title = liveTitle;
+      liveTitle = "live second";
       return Promise.resolve(
-        JSON.stringify([{ ...old, labels: [{ name: "needs-human" }] }]),
+        JSON.stringify([
+          { ...old, title, labels: [{ name: "needs-human" }] },
+        ]),
       );
     };
     const read = (requireLabels: boolean) =>
@@ -1286,14 +1291,17 @@ Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels re-lists a label-l
         requireLabels,
       );
 
-    assertEquals((await read(false))[0]?.labels, undefined);
-    assertEquals(callCount, 0, "the default is still served the old entry");
+    const stale = (await read(false))[0];
+    assertEquals(stale?.title, "PR 7", "the default is served the old entry");
+    assertEquals(stale?.labels, undefined);
 
-    assertEquals((await read(true))[0]?.labels, [{ name: "needs-human" }]);
-    assertEquals(callCount, 1, "requireLabels re-lists live");
+    const relisted = (await read(true))[0];
+    assertEquals(relisted?.title, "live first", "requireLabels re-lists live");
+    assertEquals(relisted?.labels, [{ name: "needs-human" }]);
 
-    assertEquals((await read(true))[0]?.labels, [{ name: "needs-human" }]);
-    assertEquals(callCount, 1, "the rewritten entry is served from cache");
+    const served = (await read(true))[0];
+    assertEquals(served?.title, "live first", "served the rewritten entry");
+    assertEquals(served?.labels, [{ name: "needs-human" }]);
   } finally {
     await cleanup();
   }
@@ -1303,21 +1311,17 @@ Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels serves an empty ca
   const { cache, cleanup } = await makeTempCache();
   try {
     await cache.write("o/r", "prs_alice", []);
-    let callCount = 0;
+    // Live holds a PR, so `[]` can only have come from the cache.
     const prs = await fetchOpenPRsForFleet(
       "o/r",
       ["alice"],
       cache,
-      () => {
-        callCount++;
-        return Promise.resolve("[]");
-      },
+      () => Promise.resolve(JSON.stringify([{ number: 99, labels: [] }])),
       undefined,
       false,
       true,
     );
     assertEquals(prs, []);
-    assertEquals(callCount, 0);
   } finally {
     await cleanup();
   }
@@ -1328,12 +1332,34 @@ Deno.test("issue_query - parsePRListJson reads labels only when they are an arra
     { number: 1, labels: [{ id: "a", name: "needs-human" }, { id: "b" }] },
     { number: 2 },
     { number: 3, labels: "needs-human" },
+    { number: 4, labels: [{ id: "a", name: "needs-human" }] },
   ]));
   assertEquals(prs.map((pr) => pr.labels), [
+    undefined,
+    undefined,
+    undefined,
     [{ name: "needs-human" }],
-    undefined,
-    undefined,
   ]);
+});
+
+Deno.test("issue_query - fetchOpenPRsByUser - requireLabels refuses a live row without labels (Issue #6122)", async () => {
+  const row = { number: 7, title: "PR 7" };
+  const list = (rows: unknown[], requireLabels: boolean) =>
+    fetchOpenPRsByUser(
+      "o/r",
+      "alice",
+      undefined,
+      () => Promise.resolve(JSON.stringify(rows)),
+      false,
+      requireLabels,
+    );
+
+  const error = await assertRejects(() => list([row], true), Error);
+  assert(error.message.includes("o/r"), error.message);
+  assert(error.message.includes("#7"), error.message);
+  assert(error.message.includes("`labels`"), error.message);
+  assertEquals((await list([{ ...row, labels: [] }], true))[0]?.labels, []);
+  assertEquals((await list([row], false))[0]?.number, 7);
 });
 
 // =============================================================================

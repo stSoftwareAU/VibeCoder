@@ -886,7 +886,8 @@ test PRs against their future head; conflicts remain on the repair path.
   sweep updates one marked diagnostic comment on the PR and emits a
   fleet-health error log; it continues trying automatically. Recovery or loss
   of refresh eligibility clears the streak and marks an existing diagnostic
-  comment recovered.
+  comment recovered, except on a `needs-human` PR, whose comment is marked on
+  hold instead (Issue #6122).
 - **Removed from a merge queue** (Issue #4424) — a PR the queue removed at its
   current head is not armed until a new head arrives, and a queued base is
   never merged directly (`merge-queue-removed`,

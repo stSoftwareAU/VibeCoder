@@ -445,7 +445,7 @@ function stringOrEmpty(value: unknown): string {
 }
 
 /**
- * Parse raw gh pr list JSON into OpenPR array.
+ * Parse raw gh pr list JSON into an OpenPRByUser array.
  *
  * @param jsonStr - Raw JSON string from gh CLI
  * @returns Parsed PRs
@@ -484,12 +484,15 @@ export function parsePRListJson(jsonStr: string): OpenPRByUser[] {
         entry.isCrossRepository = item.isCrossRepository;
       }
       if (typeof item.isDraft === "boolean") entry.isDraft = item.isDraft;
+      // Issue #6122: one unreadable label leaves the set unset ("unknown"), as
+      // a partial set could hide `needs-human`.
       if (Array.isArray(item.labels)) {
-        entry.labels = item.labels.flatMap((label: unknown) =>
+        const labels = item.labels.flatMap((label: unknown) =>
           isRecord(label) && typeof label.name === "string"
             ? [{ name: label.name }]
             : []
         );
+        if (labels.length === item.labels.length) entry.labels = labels;
       }
       items.push(entry);
     }
@@ -1117,8 +1120,11 @@ export async function fetchIssuesByLabel(
  *   entry written at discovery cannot hide a just-opened sibling PR.
  * @param requireLabels - When true, a cached listing with any entry lacking a
  *   `labels` array is a miss: it is re-listed live and overwritten (Issue
- *   #6122). Callers that do not read labels leave it false.
+ *   #6122), and a live listing with any such PR is refused. Callers that do not
+ *   read labels leave it false.
  * @returns Array of open PRs
+ * @throws Error when `requireLabels` is true and a live PR lacks `labels`;
+ *   nothing is cached. A `gh` failure also propagates.
  */
 export async function fetchOpenPRsByUser(
   repo: string,
@@ -1162,6 +1168,15 @@ export async function fetchOpenPRsByUser(
     ...pr,
     author: githubUser,
   }));
+  // Issue #6122: unknown labels must not read as "not held".
+  const unlabelled = requireLabels
+    ? prs.find((pr) => pr.labels === undefined)
+    : undefined;
+  if (unlabelled) {
+    throw new Error(
+      `gh pr list for ${repo} returned PR #${unlabelled.number} without a readable \`labels\` field`,
+    );
+  }
   if (cache) await cache.write(repo, cacheKey, prs);
   return prs;
 }

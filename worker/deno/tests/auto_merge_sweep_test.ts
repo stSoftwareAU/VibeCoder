@@ -1336,6 +1336,7 @@ for (const [label, pr, live] of SKIPPED_PRS) {
       notified: true,
     }]]);
     const notifications: boolean[] = [];
+    const held: (boolean | undefined)[] = [];
     const { options } = harness({ [VC]: [pr] }, {
       prLiveState: () =>
         Promise.resolve({
@@ -1351,8 +1352,9 @@ for (const [label, pr, live] of SKIPPED_PRS) {
       repos: [VC],
       branchRefreshRefusals: {
         update: (change) => change(refusals),
-        notify: ({ active }) => {
+        notify: ({ active, heldForPerson }) => {
           notifications.push(active);
+          held.push(heldForPerson);
           return Promise.resolve();
         },
       },
@@ -1361,6 +1363,8 @@ for (const [label, pr, live] of SKIPPED_PRS) {
     // The streak ends and the waiting comment no longer says it will retry.
     assertEquals(refusals.size, 0);
     assertEquals(notifications, [false]);
+    // Only the needs-human skip is a hold (Issue #6122).
+    assertEquals(held, [label === "a needs-human PR" ? true : undefined]);
   });
 }
 

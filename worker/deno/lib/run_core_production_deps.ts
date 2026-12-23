@@ -4194,9 +4194,9 @@ export async function createProductionRunCoreDeps(
             }),
         branchRefreshRefusals: {
           update: (change) => updateBranchRefreshRefusals(workDir, change),
-          notify: async ({ repo, prNumber, entry, active }) => {
+          notify: async (event) => {
             await notifyBranchRefreshRefusal(
-              { repo, prNumber, entry, active },
+              event,
               gh,
               (login) => isFleetAuthor(login, maintenanceAuthors),
             );
