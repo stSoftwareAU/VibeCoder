@@ -1226,6 +1226,7 @@ Deno.test("an armed, behind PR awaiting approval waits for its review", async ()
         headRefName: "feature-42",
         baseRefName: BASE,
         isDraft: false,
+        labels: [],
       }]));
     }
     if (args[0] === "api" && args[1] === "graphql") {
