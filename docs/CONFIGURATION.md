@@ -5554,9 +5554,10 @@ formatters after Step 1 commits the round's work and before Step 1b's gate. Its
 scope is Step 1b's own: the commits on no remote-tracking ref. It runs whether
 or not the repo configures a pre-flight, so a repo with no Step 1b gate still
 has the miss fixed before CI sees it. A hook that throws is logged, and Step 1b
-still checks everything. WIP-preservation pushes pass no hook. Those rounds cite
-the issue the PR branch names (`issue-<n>-…`) in the formatter commit; a branch
-that names none keeps the plain subject (Issue #5759).
+still checks everything. WIP-preservation pushes pass no hook. The PR-feedback,
+CI-fix and spelling rounds cite the issue the PR branch names (`issue-<n>-…`) in
+the formatter commit; a branch that names none keeps the plain subject (Issue
+#5759).
 
 The gate runs two stages. The agent's own hook runs them with the CI cargo
 checks in stage 1, from the scan precomputed in its spec, as the worker's own

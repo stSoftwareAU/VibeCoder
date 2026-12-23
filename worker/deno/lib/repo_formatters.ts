@@ -64,7 +64,7 @@ import {
 
 export { outermostConfigDirs } from "./pre_push_gate.ts";
 
-/** Commit message stamped on the formatters' combined output. */
+/** Subject of the formatters' commits, before any issue reference is added. */
 export const FORMATTER_COMMIT_MESSAGE = "style: apply repository formatters";
 
 /**
