@@ -102,11 +102,11 @@ for script in "${scripts[@]+"${scripts[@]}"}"; do
     [[ -z "$arr_name" ]] && continue
 
     while IFS=: read -r lineno line; do
-      echo "$line" | grep -qE '^\s*#' && continue
-      echo "$line" | grep -qF "\${${arr_name}[@]+" && continue
-      echo "$line" | grep -qE "${arr_name}=\(" && continue
-      echo "$line" | grep -qE "${arr_name}\+=" && continue
-      if echo "$line" | grep -qE "\\\$\{#${arr_name}\[@\]\}"; then
+      grep -qE '^\s*#' <<<"$line" && continue
+      grep -qF "\${${arr_name}[@]+" <<<"$line" && continue
+      grep -qE "${arr_name}=\(" <<<"$line" && continue
+      grep -qE "${arr_name}\+=" <<<"$line" && continue
+      if grep -qE "\\\$\{#${arr_name}\[@\]\}" <<<"$line"; then
         bare="$(echo "$line" | grep -oE "\\\$\{${arr_name}\[@\]\}" | head -1 ||
           true)"
         [[ -z "$bare" ]] && continue

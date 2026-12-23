@@ -26,12 +26,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # SHA-pinned, so the toolchain can no longer be read from the ref
-      # name — it is named explicitly instead (Issue #3645).
+      # CI selects the same supported Rust as the container (Issue #6017).
+      - name: Read the manifest Rust
+        id: rust
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.toolchains[] | select(.id == "rust") | .version' container/tools.json)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: hashFiles('Cargo.toml') != ''
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust.outputs.version }}
+          components: clippy,rustfmt
+      - name: Assert the effective Rust
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          set -euo pipefail
+          expected="$(jq -er '.toolchains[] | select(.id == "rust") | .version' container/tools.json)"
+          test "$(rustc --version | cut -d ' ' -f 2)" = "$expected"
+          test "$(cargo --version | cut -d ' ' -f 2)" = "$expected"
+          cargo clippy --version
+          rustfmt --version
       # `cargo upgrade` and `cargo update` need a root Cargo.toml and stop
       # with "could not find `Cargo.toml`" without one. This repository
       # tracks no root manifest (its only Rust is the eval fixture under

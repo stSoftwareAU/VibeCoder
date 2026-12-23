@@ -13,7 +13,7 @@
 # costs this file an ARG block (Issues #1594, #4067).
 
 ARG DENO_IMAGE="docker.io/denoland/deno:bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9"
-ARG BASE_IMAGE="docker.io/library/ruby:3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7"
+ARG BASE_IMAGE="docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0"
 
 FROM ${DENO_IMAGE} AS deno
 
@@ -110,21 +110,16 @@ RUN set -eu; \
     node --version; \
     npm --version
 
-# npm is pinned in its own right (Issue #475): the Node tarball bundles npm 11,
-# so without this the image tracks whatever the runtime happened to ship. Same
-# rule as the other npm-sourced tools — verify the tarball, then install from
-# the local file. Bumping NODE_VERSION means checking npm's `engines` still
-# accepts it.
-ARG NPM_VERSION="12.2.3"
-ARG NPM_SHA256_NOARCH="fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
-
+# npm is installed before providers through the same manifest-driven fragment CI uses.
+# Glob, not a bare directory COPY: Apple container materialises the latter as
+# an EMPTY directory, exactly as it does for the provider fragments.
+COPY toolchains/*.sh /tmp/toolchains/
+COPY install-toolchains.sh /tmp/install-toolchains.sh
+COPY tools.json /tmp/toolchain-manifest.json
 RUN set -eu; \
-    tarball="/tmp/npm.tgz"; \
-    curl -fsSL ${CURL_RETRY} -o "${tarball}" "https://registry.npmjs.org/npm/-/npm-${NPM_VERSION}.tgz"; \
-    echo "${NPM_SHA256_NOARCH}  ${tarball}" | sha256sum -c -; \
-    npm install -g --ignore-scripts "${tarball}"; \
-    rm -rf /tmp/npmc "${tarball}"; \
-    npm --version | grep -qxF "${NPM_VERSION}"
+    TOOLCHAIN_MANIFEST=/tmp/toolchain-manifest.json \
+      bash /tmp/install-toolchains.sh npm; \
+    rm -rf /tmp/npmc
 
 # Coding-agent provider set (Issues #4067, #4105) — see docs/CONTAINER-IMAGE.md.
 # Defaults to the manifest's `installedProviders` (gate-checked); part of the
@@ -158,12 +153,6 @@ ENV VIBE_IMAGE_AGENT_PROVIDERS="${AGENT_PROVIDERS}"
 # so this file names ids rather than restating pins as ARG blocks — which is
 # what keeps the stripped definition under Apple container's size cap.
 # container_manifest.ts fails the gate on a pinned fragment no run installs.
-#
-# Glob, not a bare directory COPY: Apple container materialises the latter as
-# an EMPTY directory, exactly as it does for the provider fragments.
-COPY toolchains/*.sh /tmp/toolchains/
-COPY install-toolchains.sh /tmp/install-toolchains.sh
-COPY tools.json /tmp/toolchain-manifest.json
 
 # Static analysers the monitored repositories' gates invoke directly:
 # shellcheck (every repo with a committed shell gate), actionlint
@@ -229,8 +218,8 @@ RUN set -eu; \
 # and is removed once installed: CURL_RETRY carries `-C -`, which resumes from
 # an existing file, so a shared path made cspell resume from the
 # markdownlint-cli2 bytes and fail its checksum.
-ARG MARKDOWNLINT_CLI2_VERSION="0.24.2"
-ARG MARKDOWNLINT_CLI2_SHA256_NOARCH="4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b"
+ARG MARKDOWNLINT_CLI2_VERSION="0.25.0"
+ARG MARKDOWNLINT_CLI2_SHA256_NOARCH="285bb72b80822f3e15b62b4e30508b92b881105577ea2a4ecad6d6cbf9f53bd9"
 ARG CSPELL_VERSION="10.7.0"
 ARG CSPELL_SHA256_NOARCH="a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
 
@@ -246,39 +235,20 @@ RUN set -eu; \
     markdownlint-cli2 --version; \
     cspell --version
 
-# Graft is a worker RUNTIME tool, not a repo gate tool: it builds the
-# tree-sitter code graph the repo-context injection reads. Same shape as
-# markdownlint-cli2 above, plus the image's only compile — the seven native
-# modules with no usable linux prebuild are rebuilt by name, from source on
-# both architectures, against the headers the Node layer left in /usr/local,
-# and then loaded before the version is probed, because a rebuild npm blocked
-# still reports success. Why each of those is load-bearing is in
-# docs/CONTAINER-IMAGE.md, "Graft — the one layer that compiles"; the
-# invariants are enforced by findGraftRebuildViolations (Issue #2097).
-ARG GRAFT_VERSION="0.25.0"
-ARG GRAFT_SHA256_NOARCH="685f2af74ab4ded3b2af01d92f25877648e78cf00c4db99baa5c0e732f8ef35e"
-
-# No telemetry round trip from an unattended container, the same reasoning as
-# POWERSHELL_TELEMETRY_OPTOUT above: as an image-wide setting this covers the
-# start-up self-check's own `graft --version` on every fleet host too, not
-# just the build's probe below.
+# Graft's WASM parsers need no native rebuild; prove graph retrieval, not just --version.
+ARG GRAFT_VERSION="0.31.0"
+ARG GRAFT_SHA256_NOARCH="f9651ca9fd2c60eb83c6b8077e057107fe27aa97d92ee79bc9baf5930e93e02e"
 ENV DO_NOT_TRACK="1"
+COPY verify-graft.sh /tmp/verify-graft.sh
 
 RUN set -eu; \
     tarball="/tmp/graft.tgz"; \
-    native="tree-sitter tree-sitter-go tree-sitter-java tree-sitter-javascript tree-sitter-typescript tree-sitter-python tree-sitter-kotlin"; \
     curl -fsSL ${CURL_RETRY} -o "${tarball}" "https://registry.npmjs.org/@nanonets/graft/-/graft-${GRAFT_VERSION}.tgz"; \
     echo "${GRAFT_SHA256_NOARCH}  ${tarball}" | sha256sum -c -; \
     npm install -g --ignore-scripts "${tarball}"; \
-    CXXFLAGS="-std=c++20" npm_config_nodedir=/usr/local \
-      npm_config_build_from_source=true \
-      npm rebuild -g --allow-scripts="$(printf '%s' "${native}" | tr ' ' ',')" ${native}; \
     rm -rf /tmp/npmc "${tarball}"; \
-    NODE_PATH="$(npm root -g)/@nanonets/graft/node_modules" \
-      node -e 'for (const m of process.argv.slice(1)) require(m); console.log("graft native modules ok: " + process.argv.slice(1).join(" "))' ${native}; \
-    reported="$(DO_NOT_TRACK=1 graft --version)"; \
-    test "${reported}" = "${GRAFT_VERSION}" || \
-      { echo "graft reports ${reported}, expected ${GRAFT_VERSION}" >&2; exit 1; }
+    bash /tmp/verify-graft.sh "${GRAFT_VERSION}"; \
+    rm -f /tmp/verify-graft.sh
 
 # The Rust toolchain the fleet's crates build and test with — its own layer,
 # rebuilt on a Rust bump without disturbing the smaller toolchains above.
@@ -315,9 +285,9 @@ RUN set -eu; \
 # ~350 MB, nearly all of it the bundled semgrep-core — docs/CONTAINER-IMAGE.md.
 ARG PIP_VERSION="26.3.1"
 ARG PIP_SHA256_NOARCH="5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
-ARG SEMGREP_VERSION="1.182.1"
-ARG SEMGREP_SHA256_AMD64="bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40"
-ARG SEMGREP_SHA256_ARM64="3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3"
+ARG SEMGREP_VERSION="1.190.0"
+ARG SEMGREP_SHA256_AMD64="6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
+ARG SEMGREP_SHA256_ARM64="ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08"
 
 # No upgrade nag and no version round trip from an unattended container; the
 # gate reads `semgrep --version` and compares it against the CI pin itself.
@@ -330,7 +300,7 @@ RUN set -eu; \
       *) echo "Unsupported build architecture: $(uname -m)" >&2; exit 1 ;; \
     esac; \
     u=https://files.pythonhosted.org/packages; \
-    t=cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314; \
+    t=cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315; \
     pip="/tmp/pip-${PIP_VERSION}-py3-none-any.whl"; py=/opt/semgrep/bin/python; \
     curl -fsSL ${CURL_RETRY} -o "${pip}" "$u/py3/p/pip/pip-${PIP_VERSION}-py3-none-any.whl"; \
     echo "${PIP_SHA256_NOARCH}  ${pip}" | sha256sum -c -; \
@@ -462,7 +432,7 @@ RUN set -eu; \
 # #6069) live in `vibe-agent-sudoers.sh`, which also chmods and
 # visudo-validates what it writes: its comments stay out of the stripped
 # Containerfile the image builds from (Issue #4393).
-ARG SUDO_VERSION="1.9.16p2-3+deb13u5"
+ARG SUDO_VERSION="1.9.16p2-3+deb13u8"
 COPY vibe-agent-sudoers.sh /tmp/vibe-agent-sudoers.sh
 RUN set -eu; \
     apt-get update; \

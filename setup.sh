@@ -868,11 +868,10 @@ claude_credential_is_valid() {
     if [[ "$status" -eq 0 && -n "$out" ]]; then
         return 0
     fi
-    if printf '%s' "$out" |
-        grep -qiE 'invalid api key|run /login|oauth.*(expired|revoked|invalid)|authentication[_ ]?error|401 unauthorized'; then
+    if grep -qiE 'invalid api key|run /login|oauth.*(expired|revoked|invalid)|authentication[_ ]?error|401 unauthorized' <<<"$out"; then
         return 1
     fi
-    if printf '%s' "$out" | grep -qiE 'limit reached|rate.?limit|overloaded|529'; then
+    if grep -qiE 'limit reached|rate.?limit|overloaded|529' <<<"$out"; then
         print_warning "claude is rate-limited right now — the credential authenticated, keeping it (usage window resets on its own)"
         return 0
     fi

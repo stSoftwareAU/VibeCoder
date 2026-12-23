@@ -160,8 +160,8 @@ jobs:
         env:
           GITLEAKS_VERSION: "8.30.1"
           GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
-          TRUFFLEHOG_VERSION: "3.97.0"
-          TRUFFLEHOG_SHA256: "62224de2f9dd7cd418800feb953760a302ed2f82a7c547fe1146a4874fb179e4"
+          TRUFFLEHOG_VERSION: "3.100.2"
+          TRUFFLEHOG_SHA256: "95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6"
         run: |
           set -euo pipefail
           # Both CLIs are pinned by version and verified against a published

@@ -334,7 +334,7 @@ export interface SweepRunResult {
  * (Issue #4403). Keep the two in step.
  */
 export const SEMGREP_IMAGE =
-  "semgrep/semgrep:1.182.1@sha256:451b3d875c00dac7ed5db5293e584a07de11449a409c10b3c2d2652f429630b6";
+  "semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402";
 
 /** The ruleset `semgrep.yml` uses. */
 export const DEFAULT_SEMGREP_CONFIG = "p/default";

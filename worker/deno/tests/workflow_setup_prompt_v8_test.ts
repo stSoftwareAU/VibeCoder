@@ -13,7 +13,7 @@
  * The prompt now reproduces the refreshed canonical template verbatim, so the
  * two paths cannot disagree. The tests below parse the prompt's canonical
  * example as YAML and assert against the *behaviour* it declares (branch
- * matching via the fleet's own matcher, both scan paths, SHA pins) rather
+ * matching via the fleet's own matcher, both PR scan stages, SHA pins) rather
  * than grepping prose.
  *
  * Australian English throughout (behaviour, organisation, licence).
@@ -30,7 +30,9 @@ import { parse as parseYaml } from "@std/yaml/parse";
 import { loadPrompt } from "../lib/prompt_manager.ts";
 import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { anyBranchMatches } from "../lib/workflow_branch_glob.ts";
-import { PINNED_ACTIONS } from "../lib/pinned_actions.ts";
+import containerTools from "../../../container/tools.json" with {
+  type: "json",
+};
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 
@@ -147,30 +149,20 @@ Deno.test("workflow_setup - the prose forbids the bare star filter", async () =>
   assertStringIncludes(body, "milestone/*");
 });
 
-// --- Gap 2: gitleaks-action v3, pinned to this repository's SHA ---
-
-Deno.test("workflow_setup - pins the gitleaks action to the repository's v3 pin", async () => {
-  const body = await loadWorkflowSetup();
-  const example = canonicalGitleaksExample(body);
-  const pin = PINNED_ACTIONS["gitleaks/gitleaks-action"];
-  assert(pin !== undefined, "gitleaks-action is not pinned");
-  assertStringIncludes(
-    example,
-    `gitleaks/gitleaks-action@${pin.sha}`,
-    "the example must reuse the SHA pinned in pinned_actions.ts",
+Deno.test("workflow_setup - installs the container Gitleaks artefact", async () => {
+  const parsed = parseYaml(
+    canonicalGitleaksExample(await loadWorkflowSetup()),
+  ) as {
+    jobs: {
+      gitleaks: { steps: { name?: string; env?: Record<string, string> }[] };
+    };
+  };
+  const install = parsed.jobs.gitleaks.steps.find((step) =>
+    step.name === "Install gitleaks"
   );
-  assertStringIncludes(
-    body,
-    pin.version,
-    `the prose must name the pinned action version (${pin.version})`,
-  );
-});
-
-Deno.test("workflow_setup - does not teach gitleaks-action v2", async () => {
-  assertFalse(
-    (await loadWorkflowSetup()).includes("gitleaks-action@v2"),
-    "the template must not name the superseded v2 action",
-  );
+  const pin = containerTools.toolchains.find((tool) => tool.id === "gitleaks")!;
+  assertEquals(install?.env?.GITLEAKS_VERSION, pin.version);
+  assertEquals(install?.env?.GITLEAKS_SHA256, pin.sha256.amd64);
 });
 
 Deno.test("workflow_setup - every uses: in the example is SHA-pinned", async () => {
@@ -189,70 +181,25 @@ Deno.test("workflow_setup - every uses: in the example is SHA-pinned", async () 
   }
 });
 
-// --- Gap 3: the licence-less fallback is mandatory, not optional ---
-
-Deno.test("workflow_setup - the example keeps both scan paths", async () => {
-  const example = canonicalGitleaksExample(await loadWorkflowSetup());
-  const parsed = parseYaml(example);
-  assert(isRecord(parsed), "example did not parse as a YAML mapping");
-  const jobs = parsed["jobs"];
-  assert(isRecord(jobs), "example has no jobs");
-
-  let licensed = 0;
-  let fallback = 0;
-  let checkouts = 0;
-  for (const job of Object.values(jobs)) {
-    if (!isRecord(job) || !Array.isArray(job["steps"])) continue;
-    for (const step of job["steps"]) {
-      if (!isRecord(step)) continue;
-      const uses = typeof step["uses"] === "string" ? step["uses"] : "";
-      const guard = typeof step["if"] === "string" ? step["if"] : "";
-      const run = typeof step["run"] === "string" ? step["run"] : "";
-      if (uses.startsWith("actions/checkout@")) {
-        checkouts++;
-        const withBlock = step["with"];
-        assert(isRecord(withBlock), "checkout step has no `with:` block");
-        assertEquals(
-          withBlock["fetch-depth"],
-          0,
-          "checkout must use `fetch-depth: 0` so the diff range resolves",
-        );
-      }
-      if (
-        uses.startsWith("gitleaks/gitleaks-action@") &&
-        guard.includes("env.GITLEAKS_LICENSE != ''")
-      ) {
-        licensed++;
-      }
-      if (
-        guard.includes("env.GITLEAKS_LICENSE == ''") &&
-        run.includes("gitleaks git")
-      ) {
-        fallback++;
-        assertStringIncludes(
-          run,
-          "sha256sum -c -",
-          "the CLI fallback must verify the download against a published " +
-            "SHA-256 checksum",
-        );
-        const stepEnv = step["env"];
-        assert(isRecord(stepEnv), "the CLI fallback must pin its version");
-        assertEquals(
-          typeof stepEnv["GITLEAKS_VERSION"],
-          "string",
-          "the CLI fallback must pin GITLEAKS_VERSION",
-        );
-      }
-    }
-  }
-  assertNotEquals(checkouts, 0, "example has no checkout step");
-  assertEquals(licensed, 1, "example must keep the licensed action path");
-  assertEquals(
-    fallback,
-    1,
-    "example must keep the licence-less CLI fallback — Dependabot PRs " +
-      "receive no Actions secrets (Issue #2981)",
+Deno.test("workflow_setup - scans the complete PR without a licence condition", async () => {
+  const parsed = parseYaml(
+    canonicalGitleaksExample(await loadWorkflowSetup()),
+  ) as {
+    jobs: { gitleaks: { steps: Record<string, unknown>[] } };
+  };
+  const steps = parsed.jobs.gitleaks.steps;
+  const checkout = steps.find((step) =>
+    String(step.uses).startsWith("actions/checkout@")
   );
+  assertEquals((checkout?.with as Record<string, unknown>)["fetch-depth"], 0);
+  const scans = steps.filter((step) =>
+    typeof step.run === "string" && step.run.includes("gitleaks git ")
+  );
+  assertEquals(scans.map((step) => step.name), [
+    "Scan every commit in the pull request (base..head)",
+    "Scan the merged result (refs/pull/N/merge)",
+  ]);
+  assertEquals(scans.map((step) => step.if), [undefined, undefined]);
 });
 
 Deno.test("workflow_setup - never triggers on pull_request_target", async () => {

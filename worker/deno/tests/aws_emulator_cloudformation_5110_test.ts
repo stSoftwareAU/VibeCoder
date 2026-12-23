@@ -289,10 +289,10 @@ Deno.test(
 /**
  * A stateful fake `aws` that answers by its argv, so wrong wiring in the script
  * gives a wrong outcome. FAKE_DIR holds its state and call log; FAKE_MODE picks
- * the CloudFormation behaviour (gap, create_fail, stack_rollback,
- * resource_failed, resources_error, gap_gone, role_lingers, cleanup_noop, where
- * create-stack fails and the deletes of the stack and the seeded AMI parameter
- * succeed without removing anything). Reply shapes
+ * the CloudFormation behaviour (ok, create_fail, stack_rollback, host_failed,
+ * resource_failed, resource_missing, resources_error, imds_optional,
+ * role_lingers, host_lingers, cleanup_noop, where create-stack fails and the
+ * stack delete succeeds without removing anything). Reply shapes
  * mirror what the aws CLI v2 prints for the --query/--output the script passes:
  *  - `--output text` on a scalar query prints the bare value;
  *  - `--output text` on a list of lists prints one tab-separated row per item;
@@ -322,13 +322,13 @@ case "$svc $op" in
     printf '%s' "$(arg --value "$@")" > "$FAKE_DIR/ssm/$(key "$name")"
     echo '{"Version": 1, "Tier": "Standard"}' ;;
   "ssm get-parameter")
+    case "$*" in */aws/service/canonical/*) echo ami-canonical; exit 0 ;; esac
     f="$FAKE_DIR/ssm/$(key "$(arg --name "$@")")"
     [ -f "$f" ] || fail ParameterNotFound GetParameter "Parameter $(arg --name "$@") not found."
     cat "$f"; echo ;;
   "ssm delete-parameter")
     f="$FAKE_DIR/ssm/$(key "$(arg --name "$@")")"
     [ -f "$f" ] || fail ParameterNotFound DeleteParameter "Parameter not found."
-    case "$f" in *ubuntu-ami-id*) [ "$FAKE_MODE" = cleanup_noop ] && exit 0 ;; esac
     rm -f "$f" ;;
   "cloudformation create-stack")
     stack="$(arg --stack-name "$@")"
@@ -336,13 +336,12 @@ case "$svc $op" in
       fail AlreadyExistsException CreateStack "Stack [$stack] already exists"
     fi
     case "$*" in *"--on-failure DO_NOTHING"*) ;; *) fail ValidationError CreateStack "missing --on-failure DO_NOTHING" ;; esac
-    ami="$(printf '%s' "$*" | sed -n 's/.*ParameterValue=\([^ ]*\).*/\1/p')"
-    [ -f "$FAKE_DIR/ssm/$(key "$ami")" ] || fail ValidationError CreateStack "Parameter $ami not found in SSM"
+    case "$*" in *"--parameters"*) fail ValidationError CreateStack "the template must deploy with its own defaults" ;; esac
     printf '%s' "$(arg --template-body "$@")" | sed 's#^file://##' > "$FAKE_DIR/template"
     echo "{\"StackId\": \"arn:aws:cloudformation:us-east-1:000000000000:stack/$stack/1111\"}" ;;
   "cloudformation wait")
     [ "$3" = stack-delete-complete ] && exit 0
-    [ "$FAKE_MODE" = gap_gone ] && exit 0
+    case "$FAKE_MODE" in stack_rollback|host_failed|resource_failed) ;; *) exit 0 ;; esac
     echo "Waiter StackCreateComplete failed: terminal failure state" >&2
     exit 255 ;;
   "cloudformation describe-stacks")
@@ -350,9 +349,9 @@ case "$svc $op" in
       fail ValidationError DescribeStacks "Stack with id $(arg --stack-name "$@") does not exist"
     fi
     case "$FAKE_MODE" in
-      stack_rollback) echo ROLLBACK_COMPLETE ;;
-      gap_gone) echo CREATE_COMPLETE ;;
-      *) echo CREATE_FAILED ;;
+      stack_rollback) printf 'ROLLBACK_COMPLETE\tnone\n' ;;
+      host_failed|resource_failed|resource_missing) printf 'CREATE_FAILED\tfake stack reason\n' ;;
+      *) printf 'CREATE_COMPLETE\tnone\n' ;;
     esac ;;
   "cloudformation describe-stack-resources")
     [ "$FAKE_MODE" = resources_error ] &&
@@ -366,7 +365,8 @@ case "$svc $op" in
       /^    Type:/ { print id "\t" $2 }
     ' "$tpl" | while IFS=$'\t' read -r lid rtype; do
       status=CREATE_COMPLETE; reason=none
-      if [ "$lid" = VerificationHost ] && [ "$FAKE_MODE" != gap_gone ]; then
+      [ "$lid" = HostRole ] && [ "$FAKE_MODE" = resource_missing ] && continue
+      if [ "$lid" = VerificationHost ] && [ "$FAKE_MODE" = host_failed ]; then
         status=CREATE_FAILED
         reason="Resource handler returned message: this emulator does not apply the MetadataOptions property of AWS::EC2::Instance"
       fi
@@ -394,6 +394,20 @@ case "$svc $op" in
       *DestinationCidrBlock*) echo phys-InternetGateway ;;
       *) echo phys-PublicRouteTable ;;
     esac ;;
+  "ec2 describe-instances")
+    case "$*" in
+      *State.Name*)
+        if [ -f "$FAKE_DIR/deleted" ] && [ "$FAKE_MODE" != host_lingers ]; then echo terminated; else echo running; fi ;;
+      *ImageId*) echo ami-canonical ;;
+      *InstanceType*) echo t3.large ;;
+      *MetadataOptions*)
+        if [ "$FAKE_MODE" = imds_optional ]; then printf 'optional\t1\n'; else printf 'required\t1\n'; fi ;;
+      *SubnetId*) echo phys-PublicSubnet ;;
+      *SecurityGroups*) echo phys-HostSecurityGroup ;;
+      *IamInstanceProfile*) echo arn:aws:iam::000000000000:instance-profile/phys-HostInstanceProfile ;;
+    esac ;;
+  "ec2 describe-instance-attribute") echo stop ;;
+  "ec2 describe-volumes") printf 'gp3\t100\tTrue\tTrue\n' ;;
   "ec2 describe-security-groups")
     case "$*" in
       *"length("*) echo 0 ;;
@@ -441,10 +455,10 @@ async function stackDeleted(sb: Sandbox): Promise<boolean> {
   }
 }
 
-/** Asserts the run got past the SSM round trip and seeding to create-stack. */
+/** Asserts the run got past the SSM round trip to create-stack. */
 function assertReachedCloudFormation(r: RunResult) {
   assertStringIncludes(r.output, "PASS: SSM round trip value");
-  assertStringIncludes(r.output, "PASS: seeded SSM parameter");
+  assertStringIncludes(r.output, "=== linux-verification-host.yaml");
 }
 
 Deno.test(
@@ -472,9 +486,6 @@ Deno.test(
       const r = await runWithFakeCfn(sb, "cleanup_noop");
       assertEquals(r.code, 1, r.output);
       assertStringIncludes(r.output, "AlreadyExistsException");
-      const left = await ssmParametersLeft(sb);
-      assertEquals(left.length, 1, `${left}\n${r.output}`);
-      assertMatch(left[0] ?? "", /^_vibe-coder-test_ubuntu-ami-id-/);
       assert(!(await stackDeleted(sb)), "the no-op delete-stack deleted it");
     });
   },
@@ -487,25 +498,72 @@ Deno.test(
       const r = await runWithFakeCfn(sb, "stack_rollback");
       assertEquals(r.code, 1, r.output);
       assertReachedCloudFormation(r);
-      assertStringIncludes(r.output, "gap changed: update KNOWN_GAPS");
       assertStringIncludes(r.output, "is ROLLBACK_COMPLETE");
-      assertStringIncludes(r.output, "expected CREATE_FAILED");
+      assertStringIncludes(r.output, "expected CREATE_COMPLETE");
       assert(!r.output.includes("PASS: stack vc5110-"), r.output);
     });
   },
 );
 
 Deno.test(
-  "aws-emulator-cloudformation 5110: a named gap that now builds (stack and resource CREATE_COMPLETE) is reported as a changed gap",
+  "aws-emulator-cloudformation 6017: a verification host the emulator refuses fails the run; no resource is exempt",
   async () => {
     await withSandbox(async (sb) => {
-      const r = await runWithFakeCfn(sb, "gap_gone");
+      const r = await runWithFakeCfn(sb, "host_failed");
       assertEquals(r.code, 1, r.output);
       assertReachedCloudFormation(r);
-      assertStringIncludes(r.output, "gap changed: update KNOWN_GAPS");
       assertStringIncludes(
         r.output,
-        "VerificationHost (AWS::EC2::Instance) is CREATE_COMPLETE",
+        "VerificationHost (AWS::EC2::Instance) is CREATE_FAILED: Resource handler returned message",
+      );
+      assert(!r.output.includes("assertions passed"), r.output);
+      assert(await stackDeleted(sb), `the stack was not deleted:\n${r.output}`);
+    });
+  },
+);
+
+Deno.test(
+  "aws-emulator-cloudformation 6017: a declared resource the stack does not report fails the run",
+  async () => {
+    await withSandbox(async (sb) => {
+      const r = await runWithFakeCfn(sb, "resource_missing");
+      assertEquals(r.code, 1, r.output);
+      assertStringIncludes(
+        r.output,
+        "HostRole is declared in linux-verification-host.yaml but missing from stack",
+      );
+      // The stack's own reason names the cause when it built nothing.
+      assertStringIncludes(
+        r.output,
+        "which is CREATE_FAILED: fake stack reason",
+      );
+    });
+  },
+);
+
+Deno.test(
+  "aws-emulator-cloudformation 6017: a host that does not require IMDSv2 fails the run",
+  async () => {
+    await withSandbox(async (sb) => {
+      const r = await runWithFakeCfn(sb, "imds_optional");
+      assertEquals(r.code, 1, r.output);
+      assertStringIncludes(
+        r.output,
+        "VerificationHost MetadataOptions HttpTokens: expected 'required', got 'optional'",
+      );
+    });
+  },
+);
+
+Deno.test(
+  "aws-emulator-cloudformation 6017: a host still running after the stack delete fails the run",
+  async () => {
+    await withSandbox(async (sb) => {
+      const r = await runWithFakeCfn(sb, "host_lingers");
+      assertEquals(r.code, 1, r.output);
+      assertStringIncludes(
+        r.output,
+        "instance phys-VerificationHost after stack delete: expected 'terminated', got 'running'",
       );
     });
   },
@@ -543,27 +601,20 @@ Deno.test(
 );
 
 Deno.test(
-  "aws-emulator-cloudformation 5110: the expected named-gap run exits 0 and reports the gap as UNSUPPORTED, never a pass",
+  "aws-emulator-cloudformation 5110: a full run exits 0 with every declared resource created and checked",
   async () => {
     await withSandbox(async (sb) => {
-      const r = await runWithFakeCfn(sb, "gap");
+      const r = await runWithFakeCfn(sb, "ok");
       assertEquals(r.code, 0, r.output);
       assertReachedCloudFormation(r);
       assertMatch(
         r.output,
-        /PASS: stack vc5110-linux-verification-host-[0-9a-f]+ CREATE_FAILED: \d+ resources CREATE_COMPLETE, 1 named gap\(s\)/,
+        /PASS: stack vc5110-linux-verification-host-[0-9a-f]+ CREATE_COMPLETE: 11 resources CREATE_COMPLETE/,
       );
       assertStringIncludes(
         r.output,
-        "UNSUPPORTED (gap reproduced, not proven): VerificationHost CREATE_FAILED",
+        "exercised: 11 resources (properties checked)",
       );
-      assertStringIncludes(
-        r.output,
-        "exercised: 10 resources (properties checked)",
-      );
-      assertStringIncludes(r.output, "UNSUPPORTED (not proven, named gaps):");
-      assertStringIncludes(r.output, "VerificationHost (AWS::EC2::Instance)");
-      assert(!/PASS:[^\n]*VerificationHost/.test(r.output), r.output);
       assertStringIncludes(r.output, "removed: ValidationError (as expected)");
       assert(await stackDeleted(sb), `the stack was not deleted:\n${r.output}`);
       assertEquals(await ssmParametersLeft(sb), [], r.output);
@@ -617,7 +668,7 @@ Deno.test(
       const fakeEnv = (state: string) => ({
         ...insideEnv(sb, "https://127.0.0.1:45871"),
         FAKE_DIR: state,
-        FAKE_MODE: "gap",
+        FAKE_MODE: "ok",
       });
 
       const failState = `${sb.root}/state-extra`;
@@ -655,7 +706,7 @@ Deno.test(
       assertEquals(ok.code, 0, ok.output);
       assertStringIncludes(
         ok.output,
-        "exercised: 10 resources (properties checked)",
+        "exercised: 11 resources (properties checked)",
       );
     });
   },
@@ -675,7 +726,7 @@ Deno.test(
       const r = await runScript(sb, `${sb.bin}:${SYSTEM_PATH}`, {
         ...insideEnv(sb, "https://127.0.0.1:45871"),
         FAKE_DIR: state,
-        FAKE_MODE: "gap",
+        FAKE_MODE: "ok",
       }, copied);
       assertEquals(r.code, 1, r.output);
       assertStringIncludes(r.output, "::error::No CloudFormation templates");
@@ -721,25 +772,12 @@ Deno.test({
       assertStringIncludes(r.output, "all ");
       assertStringIncludes(
         r.output,
-        "PASS: SSM get-parameter after delete (seeded AMI id): ParameterNotFound (as expected)",
+        "exercised: 11 resources (properties checked)",
       );
       assertStringIncludes(
         r.output,
-        "exercised: 10 resources (properties checked)",
+        "PASS: VerificationHost MetadataOptions HttpTokens = required",
       );
-      assertStringIncludes(
-        r.output,
-        "UNSUPPORTED (gap reproduced, not proven): VerificationHost CREATE_FAILED",
-      );
-      assert(
-        !r.output.includes("PASS: gap reproduced"),
-        `a reproduced gap must not be reported as a pass:\n${r.output}`,
-      );
-      assertStringIncludes(
-        r.output,
-        "UNSUPPORTED (not proven, named gaps):",
-      );
-      assertStringIncludes(r.output, "VerificationHost");
     });
   },
 });

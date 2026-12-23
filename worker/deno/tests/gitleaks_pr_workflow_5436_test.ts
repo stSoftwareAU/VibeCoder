@@ -19,6 +19,10 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { parse as parseYaml } from "@std/yaml/parse";
+import containerTools from "../../../container/tools.json" with {
+  type: "json",
+};
+import { WORKFLOW_SPECS } from "../lib/workflow_definitions.ts";
 import { runGitleaksRangeCheck } from "../lib/gitleaks_check.ts";
 import { usesGitleaksAction } from "../lib/gitleaks_drift_scanner.ts";
 import {
@@ -62,6 +66,8 @@ const MSG_CHECKOUT =
   "the gitleaks PR job must exist and its actions/checkout step must set fetch-depth: 0";
 const MSG_INSTALL =
   `the "${INSTALL_STEP}" step must exist and verify the download with sha256sum -c`;
+const MSG_PIN =
+  "Gitleaks installation must use the container version and same-platform checksum";
 const MSG_RANGE =
   `the "${RANGE_STEP}" step must exist, be unconditional, take BASE_SHA/HEAD_SHA from the pull request and run gitleaks git over ${RANGE_LOG_OPTS}`;
 const MSG_MERGE =
@@ -111,9 +117,18 @@ function prScanViolations(workflow: unknown): string[] {
 
   const install = named(INSTALL_STEP);
   if (
-    typeof install?.run !== "string" || !install.run.includes("sha256sum -c")
+    typeof install?.run !== "string" || !install.run.includes("sha256sum -c") ||
+    install.if !== undefined || install["continue-on-error"] !== undefined
   ) {
     violations.push(MSG_INSTALL);
+  }
+
+  const pin = containerTools.toolchains.find((tool) => tool.id === "gitleaks")!;
+  if (
+    envOf(install).GITLEAKS_VERSION !== pin.version ||
+    envOf(install).GITLEAKS_SHA256 !== pin.sha256.amd64
+  ) {
+    violations.push(MSG_PIN);
   }
 
   const range = named(RANGE_STEP);
@@ -142,6 +157,14 @@ function prScanViolations(workflow: unknown): string[] {
 
 const workflowText = await Deno.readTextFile(WORKFLOW_URL);
 const workflow = parseYaml(workflowText) as Record<string, unknown>;
+
+const generatedWorkflow = parseYaml(
+  WORKFLOW_SPECS.find((spec) => spec.id === "gitleaks")!.template,
+) as Record<string, unknown>;
+
+Deno.test("generated Gitleaks uses the same verified CLI and complete PR scans", () => {
+  assertEquals(prScanViolations(generatedWorkflow), []);
+});
 
 /** Clone the real workflow, hand its PR job steps to `mutate`, and validate. */
 function mutated(mutate: (steps: Step[]) => void): string[] {
@@ -190,6 +213,22 @@ Deno.test("gitleaks.yml PR job - an unverified install is refused", () => {
     }),
     [MSG_INSTALL],
   );
+});
+
+Deno.test("Gitleaks PR parity refuses changed versions and checksums", () => {
+  for (
+    const [key, value] of [["GITLEAKS_VERSION", "0.0.0"], [
+      "GITLEAKS_SHA256",
+      "0".repeat(64),
+    ]]
+  ) {
+    assertEquals(
+      mutated((steps) => {
+        envOf(findStep(steps, INSTALL_STEP))[key!] = value;
+      }),
+      [MSG_PIN],
+    );
+  }
 });
 
 Deno.test("gitleaks.yml PR job - a conditional range scan is refused", () => {
@@ -326,8 +365,9 @@ async function runWorkflowStep(
   stepName: string,
   repoDir: string,
   ctx: StepContext,
+  selectedWorkflow = workflow,
 ): Promise<{ code: number; output: string }> {
-  const job = asRecord(asRecord(workflow.jobs).gitleaks);
+  const job = asRecord(asRecord(selectedWorkflow.jobs).gitleaks);
   const step = findStep(stepsOf(job), stepName);
   const run = String(step.run);
   if (run.includes("${{")) {
@@ -575,6 +615,33 @@ Deno.test({
       });
       assertEquals(result.code, 1, result.output);
       assertStringIncludes(result.output, "is not in the checkout");
+    });
+  },
+});
+
+Deno.test({
+  name:
+    "generated Gitleaks scans clean and leaking PRs without provider secrets",
+  ignore: !gitleaksAvailable,
+  fn: async () => {
+    await withFixture({}, async (dir, ctx) => {
+      for (const step of [RANGE_STEP, MERGE_STEP]) {
+        const result = await runWorkflowStep(step, dir, ctx, generatedWorkflow);
+        assertEquals(result.code, 0, result.output);
+        assertStringIncludes(result.output, "no leaks found");
+      }
+    });
+    await withFixture({ leakInLast: true }, async (dir, ctx) => {
+      const result = await runWorkflowStep(
+        RANGE_STEP,
+        dir,
+        ctx,
+        generatedWorkflow,
+      );
+      assertEquals(result.code, 1, result.output);
+      assertStringIncludes(result.output, "35 commits scanned");
+      assertStringIncludes(result.output, "leaks found: 1");
+      assert(!result.output.includes(FAKE_TOKEN));
     });
   },
 });

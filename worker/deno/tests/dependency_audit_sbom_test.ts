@@ -40,6 +40,59 @@ function isFullSha(uses: string): boolean {
   return /^[0-9a-f]{40}$/.test(ref);
 }
 
+function trivyPinProblems(job: { steps: Record<string, unknown>[] }): string[] {
+  const at = job.steps.findIndex((step) =>
+    typeof step.uses === "string" &&
+    step.uses.startsWith("aquasecurity/trivy-action@")
+  );
+  const install = job.steps[at];
+  const inputs = install?.with as Record<string, unknown> | undefined;
+  const check = job.steps[at + 1];
+  return inputs?.version === "v0.77.0" &&
+      inputs["skip-setup-trivy"] === undefined &&
+      check?.run ===
+        "set -euo pipefail\ntrivy --version | grep -Fx 'Version: 0.77.0'\n" &&
+      Object.keys(check).every((key) => key === "name" || key === "run")
+    ? []
+    : ["SBOM Trivy must install the eligible v0.77.0 binary explicitly"];
+}
+
+Deno.test("dependency-audit SBOM - pins the effective Trivy version independently of the action", () => {
+  const job = sbomJob();
+  assertEquals(trivyPinProblems(job), []);
+  for (
+    const inputs of [{}, { version: "latest" }, { version: "v0.70.0" }, {
+      version: "v0.77.0",
+      "skip-setup-trivy": "true",
+    }]
+  ) {
+    const altered = structuredClone(job);
+    altered.steps.find((step: Record<string, unknown>) =>
+      typeof step.uses === "string" &&
+      step.uses.startsWith("aquasecurity/trivy-action@")
+    ).with = inputs;
+    assertEquals(trivyPinProblems(altered), [
+      "SBOM Trivy must install the eligible v0.77.0 binary explicitly",
+    ]);
+  }
+  for (
+    const change of [{ if: false }, { "continue-on-error": true }, {
+      run: "trivy --version",
+    }]
+  ) {
+    const altered = structuredClone(job);
+    Object.assign(
+      altered.steps.find((step: Record<string, unknown>) =>
+        step.name === "Assert Trivy runtime"
+      ),
+      change,
+    );
+    assertEquals(trivyPinProblems(altered), [
+      "SBOM Trivy must install the eligible v0.77.0 binary explicitly",
+    ]);
+  }
+});
+
 Deno.test("dependency-audit SBOM - generate-sbom job exists", () => {
   const job = sbomJob();
   assertEquals(job["runs-on"], "ubuntu-latest");

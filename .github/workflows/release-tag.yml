@@ -129,9 +129,10 @@ jobs:
 
           # Idempotent: a release already carrying the asset is left alone, so
           # re-running the workflow publishes nothing twice.
-          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" \
-               --json assets --jq '.assets[].name' 2>/dev/null |
-               grep -qx "${ASSET}"; then
+          if grep -qx "${ASSET}" < <(
+            gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" \
+              --json assets --jq '.assets[].name' 2>/dev/null
+          ); then
             echo "${TAG} already carries ${ASSET} — nothing to publish"
             echo "publish=false" >> "${GITHUB_OUTPUT}"
             exit 0
