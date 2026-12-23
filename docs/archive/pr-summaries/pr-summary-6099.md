@@ -101,4 +101,6 @@ Issue numbers the diff cites:
   `worker/deno/tests/unit_test_passes_test.ts` cover the manifest entry. Run
   with the new suite: 97 passed, 0 failed.
 - `deno fmt --check`, `deno lint` and `deno check` pass on the changed files.
-- Not run: the full serial pass and the integration suites. CI runs both.
+- `deno task test:unit --serial-only` was stopped at a 540 s limit with 905
+  passed and 0 failed, so the serial pass was not seen to finish.
+- Not run: the integration suites, which CI runs.
