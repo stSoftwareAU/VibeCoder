@@ -192,8 +192,9 @@ container runtime on PATH, and `claude auth status --json` reported
 `loggedIn: false` on each. Installing a runtime alone would therefore not let
 an agent run finish the comparison on those hosts. Do not add further failed
 preflights here: the artefact above already records that outcome, and Git
-history keeps the individual attempts. The next entry in this section is the
-result of the owner step below.
+history, the #5776 comments and its pull request summaries keep the individual
+attempts. The next entry in this section should be the result of the owner step
+below.
 
 Owner step: on a machine with Docker or Podman running, the worker image
 installed and a Claude subscription login (`claude auth status --json` reports
