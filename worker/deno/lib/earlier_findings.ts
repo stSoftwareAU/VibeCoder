@@ -1,4 +1,6 @@
 /** Per-finding review-fix evidence shared by the worker and fleet reviewer (#3784). */
+import { escapeRegExp } from "./regexp_escape.ts";
+
 export interface EarlierVerdict {
   index: number;
   /**
@@ -200,6 +202,48 @@ function earlierFindingIdentity(
 }
 
 /**
+ * Pattern for a finding's location and what may follow it before the problem:
+ * Markdown wrapping, a `:`, `—` or line break, and a `Problem:` label. Runs on
+ * text whose whitespace is already single spaces.
+ */
+function locationHead(at: Pick<EarlierFinding, "file" | "line">): string {
+  const line = at.line > 0 ? `:${at.line}` : "(?::0)?";
+  return `^(?:\\*\\*)?\`?${escapeRegExp(at.file)}${line}\`?(?:\\*\\*)?` +
+    "(?: ?[:—])? (?:(?:\\*\\*)?Problem:(?:\\*\\*)? )?";
+}
+
+/** A copied gap record's header; the lookahead leaves any other text whole. */
+const GAP_RECORD_HEAD = new RegExp(
+  `${
+    locationHead({ file: GAP_FILE, line: 0 })
+  }(?=Earlier finding \\d+ is not )`,
+);
+
+/**
+ * Whether a reviewer's copy names this finding. The fleet reviewer reads a
+ * structured finding as a record, so it has no posted separators to copy
+ * (#6137): those are formatting, while the location, problem and Fix must
+ * match. A finding held as posted text is compared as posted.
+ */
+function copiesEarlierFinding(
+  copy: string,
+  finding: string | EarlierFinding,
+): boolean {
+  if (earlierFindingIdentity(copy) === earlierFindingIdentity(finding)) {
+    return true;
+  }
+  const original = originalOf(finding);
+  if (typeof original === "string") return false;
+  const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+  const text = originalOf(flat(copy).replace(GAP_RECORD_HEAD, "")) as string;
+  const fix = flat(original.fix ?? "");
+  return new RegExp(
+    locationHead(original) + escapeRegExp(flat(original.problem)) +
+      (fix ? ` (?:\\*\\*)?Fix:(?:\\*\\*)? ${escapeRegExp(fix)}` : "") + "$",
+  ).test(text);
+}
+
+/**
  * Validate the independent reviewer's citations against immutable git objects.
  * This checks provenance, not the semantics of a rebuttal: the existing
  * independent reviewer must judge those. Never accept the implementer's note
@@ -240,7 +284,7 @@ export async function verifiedEarlierDisproofs(
     if (
       !finding || !v.note.trim() || e.headSha !== headSha ||
       e.baseSha !== baseSha ||
-      earlierFindingIdentity(e.finding) !== earlierFindingIdentity(finding) ||
+      !copiesEarlierFinding(e.finding, finding) ||
       !await contains(baseSha, e.contract)
     ) continue;
     let valid = true;
