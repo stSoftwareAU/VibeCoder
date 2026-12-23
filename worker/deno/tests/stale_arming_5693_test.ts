@@ -23,6 +23,8 @@ interface Fake {
   /** Rule types on the base; an Error makes the rules read fail. */
   rules?: string[] | Error;
   strict?: boolean;
+  /** Checks named by strict classic protection, which the rules never show. */
+  classicStrict?: string[];
   armedBy?: string;
   /** Makes the strictness read fail. */
   strictReadFails?: boolean;
@@ -76,7 +78,18 @@ function fake(over: Fake = {}) {
       }))]));
     }
     if (args[1]?.startsWith("repos/o/r/branches/")) {
-      return reply(JSON.stringify({ protection: null }));
+      return reply(JSON.stringify({
+        protection: over.classicStrict
+          ? {
+            enabled: true,
+            required_status_checks: {
+              strict: true,
+              contexts: over.classicStrict,
+              checks: [],
+            },
+          }
+          : null,
+      }));
     }
     if (joined.includes("--json autoMergeRequest,baseRefName")) {
       if (over.view instanceof Error) return Promise.reject(over.view);
@@ -152,7 +165,13 @@ async function sweep(
 
 Deno.test("sweep disarms a fleet arming on a base that needs the gated merge, then attempts it (Issue #5693)", async () => {
   for (
-    const over of [{}, { rules: [] }, { armedBy: "Fleet-Bot" }] as Fake[]
+    const over of [
+      {},
+      { rules: [] },
+      { armedBy: "Fleet-Bot" },
+      // Strict, but no check is required, so GitHub holds nothing.
+      { rules: [], classicStrict: [] },
+    ] as Fake[]
   ) {
     const { state, gh } = fake(over);
     const { attempted } = await sweep(gh);
@@ -166,6 +185,8 @@ Deno.test("sweep keeps the arming on a strict, merge-queue or milestone base, an
     const over of [
       { strict: true },
       { rules: ["required_status_checks", "merge_queue"] },
+      { rules: ["merge_queue"] },
+      { rules: [], classicStrict: ["gate"] },
       { base: "milestone/foo" },
       { armedBy: "a-human" },
     ] as Fake[]
@@ -330,10 +351,22 @@ Deno.test("live sweep disarms a fleet arming on a non-strict base, behind or cha
   }
 });
 
-Deno.test("live sweep keeps the arming on a strict base (Issue #5693)", async () => {
-  for (const live of BLOCKED_STATES) {
-    const state = await liveSweep({ strict: true }, live);
-    assertEquals(state, { armed: true, merged: false }, JSON.stringify(live));
+Deno.test("live sweep keeps the arming on a strict or merge-queue base, whatever rules are visible (Issue #5693)", async () => {
+  for (
+    const over of [
+      { strict: true },
+      { rules: [], classicStrict: ["gate"] },
+      { rules: ["merge_queue"] },
+    ] as Fake[]
+  ) {
+    for (const live of BLOCKED_STATES) {
+      const state = await liveSweep(over, live);
+      assertEquals(
+        state,
+        { armed: true, merged: false },
+        JSON.stringify([over, live]),
+      );
+    }
   }
 });
 

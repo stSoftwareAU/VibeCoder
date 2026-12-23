@@ -1584,10 +1584,18 @@ Deno.test("pr_auto_merge - a direct merge GitHub refuses as policy-prohibited ho
   _resetBaseProtectionMemo();
 });
 
-Deno.test("pr_auto_merge - a policy refusal on a strict base arms auto-merge (Issue #1763)", async () => {
+Deno.test("pr_auto_merge - a policy refusal on a base whose strictness became readable arms auto-merge (Issues #1763, #5693)", async () => {
   _resetBaseProtectionMemo();
   const { opts, armed, warnings } = hiddenPolicyBase("Develop");
-  const strict = { ...opts, isBaseStrictFn: () => Promise.resolve(true) };
+  // The first strictness read fails, so the direct merge is tried and refused.
+  let reads = 0;
+  const strict = {
+    ...opts,
+    isBaseStrictFn: () =>
+      ++reads === 1
+        ? Promise.reject(new Error("HTTP 502"))
+        : Promise.resolve(true),
+  };
 
   const first = await enableAutoMerge({ ...strict, prNumber: 58 });
   assertEquals(first.result, AutoMergeResult.Enabled, first.message);

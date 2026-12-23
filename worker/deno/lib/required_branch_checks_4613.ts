@@ -934,7 +934,7 @@ async function requestReadyBranchUpdateInner(
  * to merge), and whether a merge queue lands its PRs. The one owner of that
  * rule: the branch-refresh lane and `enableAutoMerge` both call it (Issue
  * #5693). Reads every page of effective rules and classic protection; strict in
- * either is strict. An unreadable or malformed answer throws.
+ * either is strict, unless classic protection names no check. An unreadable or malformed answer throws.
  */
 export async function readStrictBasePolicy(
   repo: string,
@@ -1016,7 +1016,14 @@ export async function readStrictBasePolicy(
     if (typeof protection.strict !== "boolean") {
       throw new Error("classic strict up-to-date policy is unreadable");
     }
-    strict ||= protection.strict;
+    // GitHub applies the strict setting only when a check is required, so a
+    // strict policy that names none holds nothing (Issue #5693).
+    const named = [protection.contexts, protection.checks].filter(
+      Array.isArray,
+    );
+    const namesNone = named.length > 0 &&
+      named.every((list) => list.length === 0);
+    strict ||= protection.strict && !namesNone;
   }
   return { strict, mergeQueue };
 }

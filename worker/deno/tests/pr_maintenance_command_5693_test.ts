@@ -19,13 +19,14 @@ Deno.test("ensure-auto-merge-on-open-prs skips a PR whose base cannot be read (I
       labels: [],
       author: { login: "testbot" },
     }]);
+    const callsFile = `${dir}/calls`;
     await Deno.mkdir(`${dir}/bin`);
     await Deno.writeTextFile(
       `${dir}/bin/gh`,
       `#!/usr/bin/env -S ${Deno.execPath()} run --allow-write
 const call = Deno.args.join(" ");
 Deno.writeTextFileSync(${
-        JSON.stringify(`${dir}/calls`)
+        JSON.stringify(callsFile)
       }, call + "\\n", { append: true });
 if (Deno.args[0] === "pr" && Deno.args[1] === "view" && call.includes("--json baseRefName")) {
   console.error("base read refused");
@@ -70,7 +71,7 @@ console.log(Deno.args[0] === "pr" && Deno.args[1] === "list" ? ${
     const stdout = new TextDecoder().decode(out.stdout);
     const log = stdout + new TextDecoder().decode(out.stderr);
     assert(out.success, log);
-    const calls = await Deno.readTextFile(`${dir}/calls`).catch(() => "");
+    const calls = await Deno.readTextFile(callsFile).catch(() => "");
     assertStringIncludes(calls, "pr view 30 --repo o/r --json baseRefName");
     assertStringIncludes(stdout, "enabled=0 skipped=1 failed=0", log);
     // The `headRefOid` view is the first read of a branch-update attempt.

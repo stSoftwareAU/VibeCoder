@@ -900,14 +900,18 @@ async function resolveBaseStrictness(
 }
 
 /**
- * Whether a protected base must take the gated direct merge rather than native
- * `--auto` (Issue #5693): with no merge queue and no strict required checks,
- * `--auto` can land a head behind the base. A milestone base stays on `--auto`
- * (non-strict by design, Issue #2623; validated at rollup).
+ * Whether a base must take the gated direct merge rather than native `--auto`
+ * (Issue #5693): with no merge queue and no strict required checks, `--auto`
+ * can land a head behind the base. Both are asked whatever
+ * {@link isBaseProtected} said, because that sees neither classic branch
+ * protection nor a base whose only visible rule is a merge queue. A milestone
+ * base with required checks stays on `--auto` (non-strict by design, Issue
+ * #2623; validated at rollup); one without them is gated (Issue #4375).
  */
 async function needsGatedMerge(
   repo: string,
   baseRefName: string,
+  protectedBase: boolean | null,
   ghCommandFn: (args: string[]) => Promise<string>,
   options: Pick<
     EnableAutoMergeOptions,
@@ -915,7 +919,7 @@ async function needsGatedMerge(
   >,
   log: LogSink,
 ): Promise<boolean> {
-  if (isMilestoneBranch(baseRefName)) return false;
+  if (isMilestoneBranch(baseRefName)) return protectedBase !== true;
   const queued = await resolveBaseMergeQueued(
     repo,
     baseRefName,
@@ -940,8 +944,8 @@ const appLogin = (login: string) => normaliseLogin(normaliseGhAppLogin(login));
 /**
  * Disarm an arming a fleet account made wherever {@link enableAutoMerge} would
  * take the gated direct merge (Issue #5693): an older worker armed it, or
- * GitHub retargeted the PR and carried the arming with it. Unreadable
- * protection, queue or strictness is routed as it is there, so the arming comes
+ * GitHub retargeted the PR and carried the arming with it. A base not known
+ * to be queued or strict is routed as it is there, so the arming comes
  * off: a later scan can re-arm, but a stale merge cannot be undone. Anyone
  * else's arming is left in place, as is one on a PR with no base name or whose
  * arming cannot be read. Never throws.
@@ -965,8 +969,14 @@ export async function disarmStaleArming(options: {
       ghCommandFn,
     );
     if (
-      protection === true &&
-      !await needsGatedMerge(repo, baseRefName, ghCommandFn, {}, log)
+      !await needsGatedMerge(
+        repo,
+        baseRefName,
+        protection,
+        ghCommandFn,
+        {},
+        log,
+      )
     ) return false;
 
     const view = JSON.parse(
@@ -1713,14 +1723,21 @@ export async function enableAutoMerge(
       ghCommandFn,
       options.isBaseProtectedFn,
     );
-  // Issue #5693: a protected base whose checks are not known strict also
-  // takes the gated merge, whose final recheck defers a behind head. Read
-  // lazily: an unprotected base needs no strictness.
-  const nonStrictBase = protectedBase === true &&
-    await needsGatedMerge(repo, baseRefName, ghCommandFn, options, log);
+  // Issue #5693: a base not known to be strict or queued takes the gated
+  // merge, whose final recheck defers a behind head. Asked of an apparently
+  // unprotected base too: its strict checks may be in classic protection.
+  const gatedBase = await needsGatedMerge(
+    repo,
+    baseRefName,
+    protectedBase,
+    ghCommandFn,
+    options,
+    log,
+  );
+  const nonStrictBase = gatedBase && protectedBase === true;
   // Issues #1763 and #5693: protection inferred from a refusal.
   const inferredBase = policyInferredBases.has(memoKey);
-  if (protectedBase !== true || nonStrictBase) {
+  if (gatedBase) {
     const baseDescription = nonStrictBase
       ? `'${baseRefName}' (required checks not known to be strict, Issue #5693)`
       : `unprotected '${baseRefName}'`;
@@ -1814,6 +1831,7 @@ export async function enableAutoMerge(
       const held = await needsGatedMerge(
         repo,
         baseRefName,
+        true,
         ghCommandFn,
         options,
         log,

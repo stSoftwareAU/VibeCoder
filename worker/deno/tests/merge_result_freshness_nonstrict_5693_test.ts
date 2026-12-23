@@ -87,11 +87,11 @@ const NO_CLASSIC = JSON.stringify({
 });
 
 /** The same read where classic protection requires `gate`. */
-const classic = (strict: boolean) =>
+const classic = (strict: boolean, contexts = ["gate"]) =>
   JSON.stringify({
     protection: {
       enabled: true,
-      required_status_checks: { strict, contexts: ["gate"], checks: [] },
+      required_status_checks: { strict, contexts, checks: [] },
     },
   });
 
@@ -138,6 +138,12 @@ Deno.test("readStrictBasePolicy - strict when any ruleset rule, on any page, or 
   assertEquals(
     await isStrict(rulesJson(checksRule(false)), classic(false)),
     false,
+  );
+  assertEquals(await isStrict("[[]]", classic(true)), true);
+  assertEquals(
+    await isStrict("[[]]", classic(true, [])),
+    false,
+    "GitHub holds nothing where no check is required",
   );
 });
 
@@ -720,18 +726,26 @@ Deno.test("end to end: a policy-inferred default branch with no outside approval
   assertEquals(mergeCalls(calls), []);
 });
 
-Deno.test("end to end: a policy refusal on a strict base arms --auto and the refused direct merge is not repeated", async () => {
-  const { gh, calls } = e2eGh(0, classic(true), {
+Deno.test("end to end: a base whose strict checks are only in classic protection arms --auto, level or behind, and is never merged directly", async () => {
+  for (const behindBy of [0, 3]) {
+    const { gh, calls } = e2eGh(behindBy, classic(true), {
+      hiddenPolicy: true,
+      reviews: OUTSIDE_APPROVAL,
+    });
+    const res = await e2eRun(gh);
+    assertEquals(res.result, AutoMergeResult.Enabled, res.message);
+    assertEquals(mergeCalls(calls).map((a) => a.includes("--auto")), [true]);
+  }
+});
+
+Deno.test("end to end: classic protection that is strict but names no check takes the gated merge, never --auto", async () => {
+  const { gh, calls } = e2eGh(0, classic(true, []), {
     hiddenPolicy: true,
     reviews: OUTSIDE_APPROVAL,
   });
-  const first = await e2eRun(gh);
-  assertEquals(first.result, AutoMergeResult.Enabled, first.message);
-  calls.length = 0;
-
-  const second = await e2eRun(gh, { keepMemo: true });
-  assertEquals(second.result, AutoMergeResult.Enabled, second.message);
-  assertEquals(mergeCalls(calls).map((a) => a.includes("--auto")), [true]);
+  const res = await e2eRun(gh);
+  assertEquals(res.result, AutoMergeResult.Deferred, res.message);
+  assertEquals(mergeCalls(calls).some((a) => a.includes("--auto")), false);
 });
 
 // ---------------------------------------------------------------------------

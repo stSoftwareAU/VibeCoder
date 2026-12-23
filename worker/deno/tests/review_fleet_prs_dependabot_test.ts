@@ -1053,56 +1053,71 @@ Deno.test("no auto-merge without the reviewer's approval at the head, when alrea
   );
 });
 
-Deno.test("strict base arms an approved behind Dependabot PR before owned refresh", async () => {
-  const dir = await Deno.makeTempDir();
-  const fixture = strictRefreshFixture("o/r", "Develop", "nleck");
-  const candidate = pr({ mergeStateStatus: "BEHIND", reviews: approved });
-  let armed = false;
-  const calls: string[][] = [];
-  _resetBaseProtectionMemo();
-  _resetMergeQueueMemo();
-  try {
-    await pass(new Set(["o/r"]), new Set(["nleck"]), "nleck", {
-      dir,
-      gh: async (args) => {
-        calls.push(args);
-        if (args[1] === "graphql") {
-          return JSON.stringify({
-            data: {
-              search: {
-                pageInfo: { hasNextPage: false, endCursor: null },
-                nodes: [candidate],
+/** Strict classic protection, which the rules endpoint does not show. */
+const CLASSIC_STRICT = {
+  enabled: true,
+  required_status_checks: { strict: true, contexts: ["gate"], checks: [] },
+};
+
+for (const classicOnly of [false, true]) {
+  Deno.test(`strict base arms an approved behind Dependabot PR before owned refresh${classicOnly ? ", strict in classic protection only (Issue #5693)" : ""}`, async () => {
+    const dir = await Deno.makeTempDir();
+    const fixture = strictRefreshFixture("o/r", "Develop", "nleck");
+    if (classicOnly) {
+      fixture.state.rules = [];
+      fixture.state.protection = CLASSIC_STRICT;
+    }
+    const candidate = pr({ mergeStateStatus: "BEHIND", reviews: approved });
+    let armed = false;
+    const calls: string[][] = [];
+    _resetBaseProtectionMemo();
+    _resetMergeQueueMemo();
+    try {
+      await pass(new Set(["o/r"]), new Set(["nleck"]), "nleck", {
+        dir,
+        gh: async (args) => {
+          calls.push(args);
+          if (args[1] === "graphql") {
+            return JSON.stringify({
+              data: {
+                search: {
+                  pageInfo: { hasNextPage: false, endCursor: null },
+                  nodes: [candidate],
+                },
               },
-            },
-          });
-        }
-        if (args[0] === "pr" && args[1] === "merge") {
-          armed = true;
-          return "";
-        }
-        if (args[0] === "pr" && args[1] === "view") {
-          const value = JSON.parse(await fixture.gh(args));
-          value.autoMergeRequest = armed ? {} : null;
-          return JSON.stringify(value);
-        }
-        if (args[1]?.endsWith("/comments")) return "[]";
-        // The arming route lists the base's rule types.
-        if (args.includes('[.[] | .type] | join(",")')) {
-          return "required_status_checks";
-        }
-        return await fixture.gh(args);
-      },
-    });
-    const merge = calls.findIndex((args) =>
-      args[0] === "pr" && args[1] === "merge"
-    );
-    const update = calls.findIndex((args) => args.includes("PUT"));
-    assert(merge >= 0 && update > merge);
-    assert(calls.some((args) => args[0] === "issue" && args[1] === "comment"));
-  } finally {
-    await Deno.remove(dir, { recursive: true });
-  }
-});
+            });
+          }
+          if (args[0] === "pr" && args[1] === "merge") {
+            armed = true;
+            return "";
+          }
+          if (args[0] === "pr" && args[1] === "view") {
+            const value = JSON.parse(await fixture.gh(args));
+            value.autoMergeRequest = armed ? {} : null;
+            return JSON.stringify(value);
+          }
+          if (args[1]?.endsWith("/comments")) return "[]";
+          // The arming route lists the base's rule types.
+          if (args.includes('[.[] | .type] | join(",")')) {
+            return classicOnly ? "" : "required_status_checks";
+          }
+          return await fixture.gh(args);
+        },
+      });
+      const merge = calls.findIndex((args) =>
+        args[0] === "pr" && args[1] === "merge"
+      );
+      const update = calls.findIndex((args) => args.includes("PUT"));
+      assert(merge >= 0 && update > merge);
+      assert(calls[merge]!.includes("--auto"));
+      assert(
+        calls.some((args) => args[0] === "issue" && args[1] === "comment"),
+      );
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  });
+}
 
 // Issue #5693: an approved PR is routed by `enableAutoMerge`, never armed
 // blindly. These are the reads it makes of a base and a PR, in gh's shapes.
@@ -1257,6 +1272,50 @@ Deno.test("Dependabot upkeep arms native auto-merge on a strict base (Issue #569
       "--squash",
     ]]);
   }));
+
+Deno.test("Dependabot upkeep arms, and keeps armed, on a base whose only visible rule is a merge queue or whose strict checks are classic (Issue #5693)", async () => {
+  const base = baseGh();
+  const queued = (args: string[]) =>
+    args[1] === "repos/o/r/rules/branches/Develop"
+      ? Promise.resolve("merge_queue")
+      : args[1] === "graphql" &&
+          args.join(" ").includes("REMOVED_FROM_MERGE_QUEUE_EVENT")
+      ? Promise.resolve(JSON.stringify({
+        data: {
+          repository: {
+            pullRequest: { headRefOid: HEAD_SHA, timelineItems: { nodes: [] } },
+          },
+        },
+      }))
+      : base(args);
+  const classic = (args: string[]) =>
+    args[1] === "repos/o/r/branches/Develop"
+      ? Promise.resolve(JSON.stringify({
+        protection: CLASSIC_STRICT,
+        commit: { sha: "c".repeat(40) },
+      }))
+      : base(args);
+  for (const answer of [queued, classic]) {
+    await inTempDir(async (dir) => {
+      const { calls, result } = await upkeep(
+        [pr({ reviews: approved })],
+        dir,
+        undefined,
+        { answer },
+      );
+      assertEquals(result.upkeep, ["o/r#30 auto-merge armed (squash)"]);
+      assertEquals(merges(calls).map((c) => c.includes("--auto")), [true]);
+    });
+    await inTempDir(async (dir) => {
+      const armed = pr({
+        reviews: approved,
+        autoMergeRequest: { enabledBy: { login: "nleck" } } as never,
+      });
+      const { calls } = await upkeep([armed], dir, undefined, { answer });
+      assertEquals(merges(calls), []);
+    });
+  }
+});
 
 Deno.test("Dependabot upkeep merges a green, level PR directly, pinned to its head, on a base with no required checks (Issue #5693)", async () => {
   for (const squash of [true, false]) {
