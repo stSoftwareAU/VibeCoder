@@ -38,6 +38,15 @@ import {
   resetDecisionWarnings,
 } from "../lib/decision_warn_dedup.ts";
 import { IssueCache } from "../lib/issue_cache.ts";
+import {
+  heldPrs,
+  loadProcessedSweepState,
+} from "../lib/merged_sweep_watermark.ts";
+import {
+  _resetLiveTrustedAuthors,
+  allowedAuthorsByRepoFrom,
+  setLiveTrustedAuthors,
+} from "../lib/trust_snapshot.ts";
 import type { Logger } from "../types.ts";
 
 const ISSUE = "org/repo#42";
@@ -287,29 +296,37 @@ async function viaLifecycle(
   return { store, reason: result.value.reason, prNumber: PR };
 }
 
-/** `closeIssuesForMergedPrs` on PR #2459. */
-async function viaSweep(
+/** What {@link viaSweep}'s fake answers; a test may change it between passes. */
+interface SweepSetup extends ClosureSetup {
+  /** True once newer merges push PR #2459 out of the merged-PR listing. */
+  outsideWindow?: boolean;
+  watermarkPath?: string;
+}
+
+/** A fake whose merged PR #2459 names issue #42; `setup` is read per call. */
+function sweepStore(
   reasons: ClosureInput,
   body = ORIGINAL,
-  setup: ClosureSetup = {},
-): Promise<Outcome> {
+  setup: SweepSetup = {},
+): FakeGithub {
   const store = new FakeGithub(body, (args) => {
     if (args[1] === "graphql" && setup.history) return setup.history(args);
+    const pr = {
+      number: SWEEP_PR,
+      title: "Work (Issue #42)",
+      state: "MERGED",
+      headRefName: "issue-42-work",
+      mergedAt: "2026-10-03T21:00:00Z",
+      body: prBodyFor(reasons) + "\nCloses #42\n",
+    };
     if (args[0] === "pr" && args[1] === "list") {
-      return Promise.resolve(JSON.stringify([{
-        number: SWEEP_PR,
-        title: "Work (Issue #42)",
-        headRefName: "issue-42-work",
-        mergedAt: "2026-10-03T21:00:00Z",
-        body: prBodyFor(reasons) + "\nCloses #42\n",
-      }]));
+      return Promise.resolve(JSON.stringify(setup.outsideWindow ? [] : [pr]));
     }
     if (args[0] === "pr" && args[1] === "view") {
-      return Promise.resolve(JSON.stringify({
-        state: "MERGED",
-        headRefName: "issue-42-work",
-        body: prBodyFor(reasons),
-      }));
+      if (args[2] !== String(SWEEP_PR)) {
+        return Promise.reject(new Error(`HTTP 404: no PR ${args[2]}`));
+      }
+      return Promise.resolve(JSON.stringify(pr));
     }
     if (args[0] === "api" && (args[1] ?? "").includes("/comments")) {
       return Promise.resolve("[]");
@@ -317,6 +334,14 @@ async function viaSweep(
     return Promise.resolve("");
   });
   store.comments.push(...setup.comments ?? []);
+  return store;
+}
+
+/** One `closeIssuesForMergedPrs` pass over `store`; returns its log lines. */
+async function sweepOnce(
+  store: FakeGithub,
+  setup: SweepSetup = {},
+): Promise<string[]> {
   const logs: string[] = [];
   await closeIssuesForMergedPrs(
     ["org/repo"],
@@ -334,8 +359,20 @@ async function viaSweep(
         }),
       logger: makeLogger(),
       logFn: (line) => logs.push(line),
+      watermarkPath: setup.watermarkPath,
     },
   );
+  return logs;
+}
+
+/** `closeIssuesForMergedPrs` on PR #2459. */
+async function viaSweep(
+  reasons: ClosureInput,
+  body = ORIGINAL,
+  setup: SweepSetup = {},
+): Promise<Outcome> {
+  const store = sweepStore(reasons, body, setup);
+  const logs = await sweepOnce(store, setup);
   return { store, reason: logs.join("\n"), prNumber: SWEEP_PR };
 }
 
@@ -789,6 +826,146 @@ for (const [name, closer, pr] of CLOSERS) {
     });
   });
 }
+
+// ---------------------------------------------------------------------------
+// Who may release: the repository's own trusted set, through both closers
+// ---------------------------------------------------------------------------
+
+for (const [name, closer, pr] of CLOSERS) {
+  for (
+    const [label, deleter, released] of [
+      [
+        "a writer of this repository who is outside the fleet-wide intersection",
+        "owner-alice",
+        true,
+      ],
+      ["a writer of another monitored repository only", "carol", false],
+    ] as const
+  ) {
+    Deno.test(`${name} - a deletion by ${label} is ${released ? "a release" : "written back"} (Issue #6094)`, async () => {
+      await withFleetBot(async (cache) => {
+        // The two repositories share no writer, so the intersection is empty.
+        setLiveTrustedAuthors(
+          { allowedAuthors: [], authorisedCommenters: [] },
+          allowedAuthorsByRepoFrom(
+            new Map([
+              ["Org/Repo", { allowedAuthors: ["owner-alice"] }],
+              ["org/other", { allowedAuthors: ["carol"] }],
+            ]),
+          ),
+        );
+        try {
+          const { store } = await closer([EXTERNAL_REASON], ORIGINAL, {
+            cache,
+            comments: [markerComment("fleet-bot", pr)],
+            history: deletedBy(deleter, pr),
+          });
+          assertEquals(store.get().body, released ? ORIGINAL : heldBody(pr));
+          assertEquals(store.writes().length, released ? 0 : 1);
+          assertEquals(store.comments.length, 1, "no second comment");
+        } finally {
+          _resetLiveTrustedAuthors();
+        }
+      });
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Later passes with the production reconcile state file
+// ---------------------------------------------------------------------------
+
+/** Delete the hold line as `login`, as the issue and its history then read. */
+function deleteHold(store: FakeGithub, setup: SweepSetup, login: string) {
+  store.issues.get(ISSUE)!.body = ORIGINAL;
+  setup.history = deletedBy(login, SWEEP_PR);
+}
+
+for (const outsideWindow of [false, true]) {
+  const where = outsideWindow
+    ? "after its PR left the merged-PR listing"
+    : "while its PR is still listed";
+  Deno.test(`closeIssuesForMergedPrs - with a watermark, an untrusted deletion ${where} is written back by the next pass, and a trusted one settles the PR (Issue #6094)`, async () => {
+    await withFleetBot(async () => {
+      const dir = await Deno.makeTempDir({ prefix: "hold-6094-state-" });
+      setLiveTrustedAuthors({
+        allowedAuthors: ["owner-alice"],
+        authorisedCommenters: [],
+      });
+      try {
+        const setup: SweepSetup = { watermarkPath: `${dir}/state.json` };
+        const store = sweepStore([EXTERNAL_REASON], ORIGINAL, setup);
+        const state = () => loadProcessedSweepState(setup.watermarkPath!);
+
+        await sweepOnce(store, setup);
+        assertEquals(store.get().body, heldBody(SWEEP_PR));
+        assertEquals(heldPrs(await state(), "org/repo"), [SWEEP_PR]);
+
+        setup.outsideWindow = outsideWindow;
+        deleteHold(store, setup, "mallory");
+        await sweepOnce(store, setup);
+        assertEquals(store.get().body, heldBody(SWEEP_PR), "written back");
+
+        const writes = store.writes().length;
+        await sweepOnce(store, setup);
+        assertEquals(
+          store.writes().length,
+          writes,
+          "a standing hold: no write",
+        );
+        assertEquals(heldPrs(await state(), "org/repo"), [SWEEP_PR]);
+
+        deleteHold(store, setup, "owner-alice");
+        await sweepOnce(store, setup);
+        assertEquals(store.get().body, ORIGINAL, "released");
+        assertEquals(heldPrs(await state(), "org/repo"), []);
+        assertEquals(store.comments.length, 1, "one comment throughout");
+
+        const calls = store.calls.length;
+        await sweepOnce(store, setup);
+        assertEquals(
+          store.calls.slice(calls).map((c) => c.slice(0, 2)),
+          [["pr", "list"]],
+          "a released PR is settled",
+        );
+        store.assertDecoysUntouched();
+      } finally {
+        _resetLiveTrustedAuthors();
+        await Deno.remove(dir, { recursive: true });
+      }
+    });
+  });
+}
+
+Deno.test("closeIssuesForMergedPrs - a held PR outside the listing is kept when it cannot be read, and dropped once its issue is closed (Issue #6094)", async () => {
+  await withFleetBot(async () => {
+    const dir = await Deno.makeTempDir({ prefix: "hold-6094-state-" });
+    try {
+      const setup: SweepSetup = { watermarkPath: `${dir}/state.json` };
+      const state = () => loadProcessedSweepState(setup.watermarkPath!);
+      const store = sweepStore([EXTERNAL_REASON], ORIGINAL, setup);
+      await sweepOnce(store, setup);
+      setup.outsideWindow = true;
+
+      const unreadable = new FakeGithub(
+        ORIGINAL,
+        (args) =>
+          args[1] === "view"
+            ? Promise.reject(new Error("HTTP 502"))
+            : Promise.resolve("[]"),
+      );
+      await sweepOnce(unreadable, setup);
+      assertEquals(unreadable.writes(), []);
+      assertEquals(heldPrs(await state(), "org/repo"), [SWEEP_PR]);
+
+      store.issues.get(ISSUE)!.state = "CLOSED";
+      await sweepOnce(store, setup);
+      assertEquals(heldPrs(await state(), "org/repo"), []);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Unit tests

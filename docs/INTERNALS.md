@@ -534,10 +534,16 @@ bash `worker/run_core.sh` conductor. It sequences:
    comment exists (checked with `issueCommentsContainMarker`) and the line is
    gone, the closer reads the body edit history with
    `resolveLastIssueEditor` and finds the newest edit whose body still held
-   the line. Every body edit after it must come from the fleet or the live
-   trusted-author snapshot (`readLiveTrustedAuthors`); then the hold is
+   the line. Every body edit after it must come from the fleet or this
+   repository's own trusted authors in the live snapshot
+   (`liveTrustedAuthorsFor`, Issue #2734); then the hold is
    released and not added back for that PR. Otherwise the line is written
-   back and no second comment is posted. An unresolvable history, no readable
+   back and no second comment is posted. While a hold stands,
+   `closeIssuesForMergedPrs` does not mark its PR processed: it keeps the PR
+   number in the `held` list of `merged_reconcile_watermarks.json` and looks
+   at it again each pass, within the pass's PR and call budget, reading it by
+   number once it has left the merged-PR listing. The entry goes when the hold
+   is released or the issue closes. An unresolvable history, no readable
    edit carrying the line, or an edit with no attributable login also keeps
    the hold. The intake owns an `external:` entry, which is then neither
    recorded nor held (Issue #5971), only when it will split it:

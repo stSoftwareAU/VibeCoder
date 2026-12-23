@@ -52,10 +52,22 @@ export function mergedIssueSweepWatermarkPath(workDir: string): string {
 // fetched merged-PR window so the file stays bounded.
 // ---------------------------------------------------------------------------
 
-/** v2 on-disk and in-memory shape: processed PR numbers per "owner/repo". */
+/** One repo's entry in the v2 state. */
+interface RepoSweepEntry {
+  /** PRs that need no further look, pruned to the fetched window. */
+  processed: number[];
+  /**
+   * PRs whose external-action hold still stands (Issue #6094). Not pruned to
+   * the window: a hold can outlast it, and its PR must still be re-examined.
+   * Omitted when there are none; only the reconciler writes it.
+   */
+  held?: number[];
+}
+
+/** v2 on-disk and in-memory shape: PR numbers per "owner/repo". */
 export interface ProcessedSweepState {
   version: 2;
-  repos: Record<string, { processed: number[] }>;
+  repos: Record<string, RepoSweepEntry>;
 }
 
 /** A fresh, empty v2 state. */
@@ -86,7 +98,7 @@ function parseV2(
   logger: Pick<Logger, "warn">,
 ): ProcessedSweepState | undefined {
   if (!isPlainObject(parsed.repos)) return undefined;
-  const entries: [string, { processed: number[] }][] = [];
+  const entries: [string, RepoSweepEntry][] = [];
   for (const [repo, entry] of Object.entries(parsed.repos)) {
     if (!isPlainObject(entry) || !Array.isArray(entry.processed)) {
       return undefined;
@@ -97,7 +109,11 @@ function parseV2(
         `Merged-PR sweep state ${path}: dropped ${invalid.length} invalid PR number(s) for ${repo}`,
       );
     }
-    entries.push([repo, { processed: normalise(entry.processed) }]);
+    const held = Array.isArray(entry.held) ? normalise(entry.held) : [];
+    entries.push([repo, {
+      processed: normalise(entry.processed),
+      ...(held.length > 0 ? { held } : {}),
+    }]);
   }
   // fromEntries defines own properties, so a "__proto__" key cannot re-parent.
   return { version: 2, repos: Object.fromEntries(entries) };
@@ -164,14 +180,44 @@ export async function saveProcessedSweepState(
   });
 }
 
+/** `repo`'s own entry, or `undefined` when the repo has none recorded. */
+function entryFor(
+  state: ProcessedSweepState,
+  repo: string,
+): RepoSweepEntry | undefined {
+  return Object.hasOwn(state.repos, repo) ? state.repos[repo] : undefined;
+}
+
 /** `repo`'s processed numbers, or `undefined` when the repo has none recorded. */
 function processedFor(
   state: ProcessedSweepState,
   repo: string,
 ): number[] | undefined {
-  return Object.hasOwn(state.repos, repo)
-    ? state.repos[repo]?.processed
-    : undefined;
+  return entryFor(state, repo)?.processed;
+}
+
+/** `repo`'s PRs whose external-action hold still stands (Issue #6094). */
+export function heldPrs(state: ProcessedSweepState, repo: string): number[] {
+  return [...entryFor(state, repo)?.held ?? []];
+}
+
+/** Return a new state with `repo`'s held PRs replaced by `prNumbers`. */
+export function withHeldPrs(
+  state: ProcessedSweepState,
+  repo: string,
+  prNumbers: readonly number[],
+): ProcessedSweepState {
+  const held = normalise(prNumbers);
+  return {
+    version: 2,
+    repos: {
+      ...state.repos,
+      [repo]: {
+        processed: processedFor(state, repo) ?? [],
+        ...(held.length > 0 ? { held } : {}),
+      },
+    },
+  };
 }
 
 /** Whether `prNumber` has already been processed for `repo`. */
@@ -197,7 +243,10 @@ export function markProcessed(
     version: 2,
     repos: {
       ...state.repos,
-      [repo]: { processed: normalise([...current, prNumber]) },
+      [repo]: {
+        ...entryFor(state, repo),
+        processed: normalise([...current, prNumber]),
+      },
     },
   };
 }
@@ -220,6 +269,7 @@ export function pruneToWindow(
     repos: {
       ...state.repos,
       [repo]: {
+        ...entryFor(state, repo),
         processed: current.filter((n) => window.has(n)),
       },
     },

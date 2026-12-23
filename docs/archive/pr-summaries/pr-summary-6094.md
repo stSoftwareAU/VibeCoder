@@ -26,8 +26,14 @@ again until a trusted login releases it. Closes #6094.
   marker comment exists and the line is gone, the closer reads the body edit
   history (`resolveLastIssueEditor`). It releases the hold, and does not add it
   back, only when every body edit after the one that wrote the line came from
-  the fleet or the live trusted-author snapshot. Otherwise it writes the line
-  back without a second comment.
+  the fleet or this repository's own trusted authors. Otherwise it writes the
+  line back without a second comment.
+- **Re-examination:** while a hold stands, `closeIssuesForMergedPrs` does not
+  mark the PR processed. It keeps the PR number in a `held` list in
+  `merged_reconcile_watermarks.json` and looks at the PR again each pass, so an
+  untrusted deletion is written back in production. A PR that has left the
+  30-PR merged listing is read by number (`fetchMergedPrByNumber`). The entry
+  goes when the hold is released or the issue closes.
 - **Grammar:** the new line `EXTERNAL_ACTION_HOLD_LINE`
   (`worker/deno/lib/worker_record_block.ts`) is added to the strict record-block
   grammar, so the content-approval digest strips it like the other three record
@@ -37,7 +43,7 @@ again until a trusted login releases it. Closes #6094.
   (`dependencyRecordEditedBody` in `blocked_criteria_dependencies.ts` decides).
   Discovery then sees the hold on its next read.
 - **Docs:** `docs/INTERNALS.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` (C10),
-  `DESIGN-PRINCIPLES.md` and the PR note `buildMissingCriteriaPrNote` now
+  `DESIGN-PRINCIPLES.md`, `docs/GH-API-OPTIMISATION.md` and the PR note `buildMissingCriteriaPrNote` now
   describe the hold and its trusted-edit release. The hold comment now says a
   deletion by anyone outside the trusted maintainers is written back.
 
@@ -89,8 +95,12 @@ again until a trusted login releases it. Closes #6094.
     It finds the newest body edit whose snapshot still carries the line. Every
     body edit after it must come from a trusted login, so an untrusted deletion
     followed by a trusted edit is still refused.
-  - The trusted set is the fleet identity plus the live trusted-author snapshot
-    (`readLiveTrustedAuthors().allowedAuthors`). Before the first snapshot is
+  - The trusted set is the fleet identity plus this repository's own trusted
+    authors (`liveTrustedAuthorsFor(repo)`, which applies `trustedAuthorsFor` to
+    the live snapshot), not the fleet-wide intersection. The per-cycle refresh
+    now publishes the per-repository sets with that snapshot, so every caller of
+    either closer gets the same set without passing it. A repository the refresh
+    did not list falls back to the intersection. Before the first snapshot is
     published only the fleet counts, so trust never widens.
   - Fail closed: when the history cannot be resolved, no readable edit carries
     the line, or an edit has no attributable login, the deletion is not trusted.
@@ -98,6 +108,11 @@ again until a trusted login releases it. Closes #6094.
     back and no second comment is posted. The closer's log line says why.
   - The quoted agent text has comment delimiters neutralised and secrets
     redacted, and is capped at 500 characters.
+- **A standing hold stays eligible.** The hold can outlast the listing of the 30
+  most recently updated merged PRs, so holding the PR back is not enough on its
+  own; its number is stored beside the processed set. Each look counts against
+  the pass's existing limits of 20 PRs and 100 calls, and the rotation still
+  applies.
 - **Edit before comment.** The body edit runs before the comment is posted. A
   failed edit therefore never leaves a marker that would suppress the hold.
 - **Skip label unchanged.** Collectors still log a held issue under their
@@ -134,6 +149,9 @@ flowchart TD
     C -->|Yes| T{"Every body edit since the hold<br/>by a trusted login?"}
     T -->|Yes| R["Released: not added back"]
     T -->|"No, or unresolvable"| W["Write the line back,<br/>no second comment"]
+    W --> K["PR stays held: looked at again<br/>each pass until released or closed"]
+    H --> K
+    K --> C
     C -->|No| H["Write Awaiting external action from #PR<br/>(+ Depends on), post one comment"]
     H --> G["isTimeDeferred: discovery skips the issue"]
 ```
@@ -177,6 +195,14 @@ Issue numbers this diff cites as provenance:
       line already present, makes no write and keeps the cached entry. These
       four tests replace `Deno.env.get` inside their own test worker to name the
       fleet login, so the shared process environment is never written.
+    - release by the repository's own set, with two repositories whose
+      intersection is empty: a deletion by a writer of this repository is a
+      release, and one by a writer of the other repository only is written back.
+  - `closeIssuesForMergedPrs` run repeatedly with one `watermarkPath`, once with
+    the PR still listed and once after it left the listing: an untrusted deletion
+    is written back by the next pass, a standing hold makes no write, a trusted
+    deletion releases it, and the pass after that makes only the listing call. A
+    held PR that cannot be read stays held; one whose issue closed is dropped.
   - Direct calls to `recordBlockedCriteriaDependencies`, release by deletion:
     - deleted by a trusted login after the hold edit: `released`, no write;
     - deleted by `mallory`: `restored`, the line is written back, one edit and
@@ -207,6 +233,11 @@ Issue numbers this diff cites as provenance:
 - **New test in
   `worker/deno/tests/comments_no_vibecoder_numbers_4641_test.ts`:** the hold
   comment names only the target PR.
+- **Edited: `worker/deno/tests/repo_scoped_trust_test.ts`:** a new test for
+  `liveTrustedAuthorsFor`, and two assertions that the production trust refresh
+  publishes each repository's own set.
+- **Edited: `worker/deno/tests/merged_sweep_watermark_test.ts`:** a new test that
+  the `held` list survives pruning, marking and a save and load.
 - **Edited: `worker/deno/tests/blocked_criteria_dependencies_5892_test.ts`**
   - Added the new `external` field to the first test's expected object.
   - Passed the new required `prNumber` to each direct call.
@@ -233,24 +264,28 @@ Issue numbers this diff cites as provenance:
   `[{ number: 42 }]` where `null` was expected) and pass now. Against the code
   before the never-split and trusted-deletion rules, thirteen tests in the new
   file failed: the six never-split bodies, the six deletion tests, and the
-  mixed-body "reads only the body" test. All pass now.
-- **Whole unit suite on the final code**, through `deno task test:unit` in
-  batches covering all 2,612 `worker/deno/tests/*_test.ts` files (the runner
-  skips the integration suites). Every parallel pass and every serial file
+  mixed-body "reads only the body" test. All pass now. For the last change, each
+  part was undone in a scratch copy: without the hold-back, the three
+  repeated-pass tests failed; with the intersection in place of the
+  repository's set, the two release tests failed (one per closer); without the
+  read by number, the two outside-the-listing tests failed.
+- **Whole unit suite on the final code**, through `deno task test:unit` over
+  every `worker/deno/tests/*_test.ts` file except
+  `run_ps1_launcher_test.ts` (the runner skips the integration suites). All
   passed, except:
-  - `credential_isolation_5849_test.ts`: 1 failure,
-    `PermissionDenied:
-    Permission denied (os error 13): lstat
-    '/home/vibe/.vibe-coder/credentials/gh'`.
-    That directory is masked inside an agent session (Issue #5879). Open issue
-    #6082 tracks it, and this diff touches neither the test nor the mask.
-  - `doc_prose_scope_lexer_test.ts`: its wall-clock growth check failed once
-    while other work shared the host (67 ms against a 50 ms allowance), then
-    passed alone, 4 passed and 0 failed. This diff does not touch it.
+  - `credential_isolation_5849_test.ts`: 1 failure, `PermissionDenied` on
+    `lstat` of the `gh` credential directory. That directory is masked inside an
+    agent session (Issue #5879). Open issue #6082 tracks it, and this diff
+    touches neither the test nor the mask.
+  - `agent_run_credential_5879_test.ts` and
+    `capability_security_eval_container_test.ts`: one timing failure each while
+    another suite shared the host. Run again on their own, both files passed.
+    This diff does not touch them.
 
-  `run_ps1_launcher_test.ts` needed its own run because its real `pwsh` launches
-  are slow: 52 passed, 0 failed, in 9 min 46 s.
-- **`./quality.sh` did not complete.** Two runs were stopped during the Deno
+  `run_ps1_launcher_test.ts` was not repeated after the last change. On the
+  previous head it gave 52 passed, 0 failed. `deno task check`, `deno task lint`
+  and `deno fmt --check` are clean on the final code.
+- **`./quality.sh` did not complete**, on an earlier head. Two runs were stopped during the Deno
   test stage, at 1,700 and 1,780 seconds. In the first run, the stages that
   reported before that passed: the chokepoint and hygiene checks, completeness
   checks, mermaid, markdownlint, semgrep, gitleaks, the release-tag ruleset and
@@ -268,9 +303,9 @@ Not done or not checked:
   by this diff was found, so their cause is not confirmed.
 - Release by a trusted comment or re-label was not implemented. Only release by
   a trusted edit was.
-- Between an untrusted deletion and the next closer pass, discovery may claim
-  the issue once before the line is written back. `SECURITY.md` records this as
-  a residual risk.
+- Between an untrusted deletion and the next closer pass that reaches the PR,
+  discovery may claim the issue before the line is written back. `SECURITY.md`
+  records this as a residual risk.
 - The trusted-deletion check relies on GitHub's `userContentEdits.diff` carrying
   each edit's body snapshot, which is how `issue_edit_actor.ts` already reads
   it. It was tested against a faked GraphQL answer, not live GitHub.

@@ -61,7 +61,7 @@ import {
 } from "./alert_dedup_authors.ts";
 import { stripWorkerRecordBlocks } from "./worker_record_block.ts";
 import { resolveLastIssueEditor } from "./issue_edit_actor.ts";
-import { readLiveTrustedAuthors } from "./trust_snapshot.ts";
+import { liveTrustedAuthorsFor } from "./trust_snapshot.ts";
 
 /** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
 const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
@@ -214,6 +214,19 @@ export function dependencyRecordEditedBody(
 }
 
 /**
+ * Whether the external-action hold still stands, so a later pass must look at
+ * the PR again: a deletion of its line is judged, and an untrusted one written
+ * back, only when the PR is re-examined (Issue #6094). A released hold is
+ * settled.
+ */
+export function externalHoldOutstanding(
+  record: BlockedDependencyRecord,
+): boolean {
+  return record.externalHold !== undefined &&
+    record.externalHold.state !== "released";
+}
+
+/**
  * Record the unmet entries' blocked references as `Depends on` lines, and any
  * `external:` step the intake does not own as an `Awaiting external action` hold (Issue
  * #6094), in the issue body. Nothing is recorded, and no gh call is made,
@@ -221,8 +234,9 @@ export function dependencyRecordEditedBody(
  * is returned in `error`.
  *
  * @param trustedEditors - Logins whose deletion of the hold line releases it.
- *   Omitted means the fleet identity plus the process's live trusted-author
- *   snapshot (`readLiveTrustedAuthors`); tests state the set.
+ *   Omitted means the fleet identity plus this repository's own set in the
+ *   process's live trusted-author snapshot (`liveTrustedAuthorsFor`); tests
+ *   state the set.
  */
 export async function recordBlockedCriteriaDependencies(
   repo: string,
@@ -293,7 +307,8 @@ export async function recordBlockedCriteriaDependencies(
           issueNumber,
           prNumber,
           ghCommandFn,
-          trustedEditors ?? await defaultTrustedEditors(authorOptions),
+          trustedEditors ??
+            await defaultTrustedEditors(repo, authorOptions),
         )
         : undefined;
       if (deletion?.trusted === true) {
@@ -408,18 +423,22 @@ type HoldDeletion = { trusted: true } | { trusted: false; refusal: string };
 
 /**
  * The logins whose deletion of the hold line releases it, when the caller
- * states none: the fleet identity and the live trusted-author snapshot. Trust
- * never widens: with no snapshot yet only the fleet counts, so a human's
- * deletion is held until the per-cycle snapshot is published.
+ * states none: the fleet identity and `repo`'s own trusted authors in the live
+ * snapshot, not the fleet-wide intersection, which refuses a genuine
+ * maintainer of one repository (Issue #2734). Trust never widens: a repository
+ * the resolve did not list falls back to the intersection, and with no
+ * snapshot yet only the fleet counts, so a human's deletion is held until the
+ * per-cycle snapshot is published.
  */
 async function defaultTrustedEditors(
+  repo: string,
   authorOptions: AlertDedupAuthorOptions,
 ): Promise<string[]> {
   const fleet = await resolveAlertDedupAuthors(
     authorOptions,
     (message) => console.warn(message),
   );
-  return [...fleet, ...(readLiveTrustedAuthors()?.allowedAuthors ?? [])];
+  return [...fleet, ...liveTrustedAuthorsFor(repo)];
 }
 
 /**

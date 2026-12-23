@@ -11,12 +11,14 @@
 import {
   dependencyRecordEditedBody,
   describeDependencyRecord,
+  externalHoldOutstanding,
   recordBlockedCriteriaDependencies,
 } from "./blocked_criteria_dependencies.ts";
 import type { Logger, Result } from "../types.ts";
 import type { IssueCache } from "./issue_cache.ts";
 import {
   fetchClosedPRsByBranch,
+  fetchMergedPrByNumber,
   fetchMergedPRsAnyAuthor,
   fetchPRsByBranch,
   fetchPRsForIssueByTitle,
@@ -35,11 +37,14 @@ import {
   rollbackSkipReason,
 } from "./milestone_rollback_marker.ts";
 import {
+  heldPrs,
   isProcessed,
   loadProcessedSweepState,
   markProcessed,
+  type ProcessedSweepState,
   pruneToWindow,
   saveProcessedSweepState,
+  withHeldPrs,
 } from "./merged_sweep_watermark.ts";
 import { defaultLogger } from "./logger.ts";
 import { redactSecrets } from "./secret_redaction.ts";
@@ -1000,9 +1005,22 @@ export async function closeIssuesForMergedPrs(
     // issue", Issue #5075) or close, a planning issue kept
     // deliberately open, an unlanded merge — stays unmarked for a retry.
     const finished: number[] = [];
+    // Issue #6094: a PR whose external-action hold stands is looked at every
+    // cycle, so an untrusted deletion of the hold line is written back. The
+    // hold can outlast the merged-PR window, so its PR number is kept in the
+    // state and the PR is read by number once the listing drops it.
+    const held = new Set(state ? heldPrs(state, repo) : []);
+    const windowNumbers = new Set(mergedPrs.map((pr) => pr.number));
+    const candidates: (MergedPR | number)[] = [
+      ...mergedPrs,
+      ...[...held].filter((n) => !windowNumbers.has(n)),
+    ];
 
-    for (const pr of rotate(mergedPrs)) {
-      if (state && isProcessed(state, repo, pr.number)) continue;
+    for (const candidate of rotate(candidates)) {
+      const candidateNumber = typeof candidate === "number"
+        ? candidate
+        : candidate.number;
+      if (state && isProcessed(state, repo, candidateNumber)) continue;
       if (
         options?.maxPullRequests !== undefined &&
         pullRequestsAttempted >= options.maxPullRequests
@@ -1011,7 +1029,24 @@ export async function closeIssuesForMergedPrs(
         break;
       }
       pullRequestsAttempted++;
+      let pr: MergedPR;
+      if (typeof candidate === "number") {
+        try {
+          pr = await fetchMergedPrByNumber(repo, candidate, ghCommandFn);
+        } catch (err) {
+          logger.warn(
+            `[close-merged-pr] ${repo}: could not read held PR #${candidate}; retried next cycle: ${
+              redactSecrets(err instanceof Error ? err.message : String(err))
+            }`,
+          );
+          if (budgetExhausted) break;
+          continue;
+        }
+      } else {
+        pr = candidate;
+      }
       let heldBack = false;
+      let holdOutstanding = false;
 
       // The issues this PR fixes: the title's trailing `(#N)` / `(Issue #N)`
       // and, since Issue #1528, the body's closing keywords — the reference
@@ -1179,6 +1214,12 @@ export async function closeIssuesForMergedPrs(
             if (dependencyRecord.error !== undefined) {
               heldBack = true;
             }
+            // Issue #6094: a standing hold keeps the PR eligible until a
+            // trusted login releases it or the issue closes.
+            if (externalHoldOutstanding(dependencyRecord)) {
+              heldBack = true;
+              holdOutstanding = true;
+            }
             if (dependencyRecordEditedBody(dependencyRecord)) {
               mutated = true;
             }
@@ -1222,17 +1263,24 @@ export async function closeIssuesForMergedPrs(
           heldBack = true;
         }
       }
-      if (!heldBack && !budgetExhausted) finished.push(pr.number);
+      if (holdOutstanding) held.add(pr.number);
+      if (!heldBack && !budgetExhausted) {
+        finished.push(pr.number);
+        held.delete(pr.number);
+      }
       if (budgetExhausted) break;
     }
 
     if (state) {
-      const before = JSON.stringify(state.repos[repo]?.processed ?? []);
-      let next = pruneToWindow(state, repo, mergedPrs.map((pr) => pr.number));
+      const recordOf = (s: ProcessedSweepState) =>
+        JSON.stringify([s.repos[repo]?.processed ?? [], heldPrs(s, repo)]);
+      const before = recordOf(state);
+      let next = pruneToWindow(state, repo, [...windowNumbers]);
       for (const prNumber of finished) {
         next = markProcessed(next, repo, prNumber);
       }
-      if (JSON.stringify(next.repos[repo]?.processed ?? []) !== before) {
+      next = withHeldPrs(next, repo, [...held]);
+      if (recordOf(next) !== before) {
         state = next;
         stateDirty = true;
       }

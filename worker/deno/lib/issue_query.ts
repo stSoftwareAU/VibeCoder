@@ -2346,6 +2346,34 @@ export async function fetchMergedPRsAnyAuthor(
 }
 
 /**
+ * Read one merged PR by number, in the shape {@link fetchMergedPRsAnyAuthor}
+ * returns, for a PR that has left that listing's window (Issue #6094).
+ *
+ * @throws When the call fails or its answer is not a PR, so the caller retries
+ *   rather than reading a bad answer as "nothing to do".
+ */
+export async function fetchMergedPrByNumber(
+  repo: string,
+  prNumber: number,
+  ghCommandFn: (args: string[]) => Promise<string> = runGhCommand,
+): Promise<MergedPR> {
+  const output = await ghCommandFn([
+    "pr",
+    "view",
+    String(prNumber),
+    "--repo",
+    repo,
+    "--json",
+    "number,title,headRefName,mergedAt,body",
+  ]);
+  const pr = parseMergedPrListing(`[${output}]`)[0];
+  if (pr?.number !== prNumber) {
+    throw new Error(`gh pr view returned no PR #${prNumber} for ${repo}`);
+  }
+  return pr;
+}
+
+/**
  * Default number of fleet PRs that may be open at once on a repository's
  * default-branch (non-milestone) stream — `fleet_pr_slots` (Issue #2663).
  *

@@ -98,13 +98,30 @@ export function recomputeDerivedTrust(
  * `null` until a refresh has landed, which is the fail-closed state: nobody
  * may direct work and no input is accepted until GitHub has been asked.
  */
-let liveTrustedAuthors: TrustedAuthorSets | null = null;
+let liveTrustedAuthors:
+  | (TrustedAuthorSets & {
+    allowedAuthorsByRepo: ReadonlyMap<string, string[]>;
+  })
+  | null = null;
 
-/** Publish the sets a successful refresh resolved. */
-export function setLiveTrustedAuthors(sets: TrustedAuthorSets): void {
+/**
+ * Publish the sets a successful refresh resolved.
+ *
+ * @param sets - The fleet-wide sets.
+ * @param allowedAuthorsByRepo - Each repository's own axis-1 logins, keyed as
+ *   {@link allowedAuthorsByRepoFrom} keys them, for
+ *   {@link liveTrustedAuthorsFor}.
+ */
+export function setLiveTrustedAuthors(
+  sets: TrustedAuthorSets,
+  allowedAuthorsByRepo: ReadonlyMap<string, string[]> = new Map(),
+): void {
   liveTrustedAuthors = {
     allowedAuthors: [...sets.allowedAuthors],
     authorisedCommenters: [...sets.authorisedCommenters],
+    allowedAuthorsByRepo: new Map(
+      [...allowedAuthorsByRepo].map(([repo, logins]) => [repo, [...logins]]),
+    ),
   };
 }
 
@@ -139,6 +156,17 @@ export function trustedAuthorsFor(
 ): string[] {
   return config.allowedAuthorsByRepo?.get(repo.trim().toLowerCase()) ??
     config.allowedAuthors;
+}
+
+/**
+ * {@link trustedAuthorsFor} over the sets the current process has published,
+ * for a caller that holds no `WorkerConfig` (Issue #6094). Empty before the
+ * first refresh, so trust starts closed.
+ */
+export function liveTrustedAuthorsFor(repo: string): string[] {
+  return liveTrustedAuthors === null
+    ? []
+    : [...trustedAuthorsFor(liveTrustedAuthors, repo)];
 }
 
 /**

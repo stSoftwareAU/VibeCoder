@@ -640,7 +640,8 @@ unprocessed PRs and 100 calls through its GitHub command adapter. This applies
 on the first cycle too, before a previous quota reading exists. Each pass
 rotates its starting repository and PR; completed items are recorded in the
 existing processed set, while interrupted and held-back items remain eligible
-for a later pass. Other maintenance and startup traffic have separate budgets.
+for a later pass. A PR whose external-action hold stands (Issue #6094) is one of
+those held-back items, and counts against the same two limits. Other maintenance and startup traffic have separate budgets.
 
 ### The `gh-calls-by-priority:` line — which pass spent the calls
 
