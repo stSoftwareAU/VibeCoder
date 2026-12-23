@@ -1,9 +1,10 @@
 ## Summary
 
-The container's egress allowlist refused `api.jsr.io` and `api.osv.dev`, the
-two hosts that supply publish times and advisories to the dependency refresh.
-The refresh refuses a change when that evidence is unknown, so a refresh that
-needed either host was reverted. Both exact hosts are now on the built-in list.
+The container's egress allowlist refused `api.jsr.io` and `api.osv.dev`, the two
+hosts that supply publish times and advisories to the dependency refresh. The
+refresh refuses a change when that evidence is unknown, so a refresh that needed
+either host was reverted. Both exact hosts are now on the built-in list.
+
 Closes #6113.
 
 ## Spec
@@ -29,12 +30,12 @@ Closes #6113.
 - Intent revalidation: unverified — reviewed main@b2bd9f99574b — since
   2026-12-23T00:43:04Z (issue opened). Classification: **actionable**. The
   worker's check was unverified, so the commits API was queried for each code,
-  test and doc file the issue names for this change. None has a commit on
-  `main` since then, and the repository has no root `INTENT.md`.
+  test and doc file the issue names for this change. None has a commit on `main`
+  since then, and the repository has no root `INTENT.md`.
 - From inside this run's container, before the change is deployed, `curl` to
   each host ended with `CONNECT tunnel failed, response 403`.
-- The fix takes effect when a worker container is launched from the merged
-  code, because the launch plan passes the list to the proxy.
+- The fix takes effect when a worker container is launched from the merged code,
+  because the launch plan passes the list to the proxy.
 
 ## Evidence
 
