@@ -534,11 +534,17 @@ bash `worker/run_core.sh` conductor. It sequences:
    comment exists (checked with `issueCommentsContainMarker`) and the line is
    gone, the closer reads the body edit history with
    `resolveLastIssueEditor` and finds the newest edit whose body still held
-   the line. Every body edit after it must come from the fleet or this
-   repository's own trusted authors in the live snapshot
+   the line. The next body edit removed it, and must come from the fleet or
+   this repository's own trusted authors in the live snapshot
    (`liveTrustedAuthorsFor`, Issue #2734); then the hold is
-   released and not added back for that PR. Otherwise the line is written
-   back and no second comment is posted. A delimiter pair left empty by the
+   released and not added back for that PR, whoever edits the body afterwards.
+   When the history cannot single that edit out (an unreadable snapshot in
+   between, or edits in the same second), every edit that may have removed the
+   line must be trusted. Otherwise the line is written
+   back and no second comment is posted. A process that has published no live
+   snapshot, such as the standalone `pr-manager` command, does not judge a
+   deletion: it leaves the body alone and the hold unsettled, for a main-loop
+   pass to judge. A delimiter pair left empty by the
    deletion is filled in place, not joined by a second block. If the comment
    fails after the body edit, the closers still drop their cached issue data
    and a later pass posts it. While a hold stands,

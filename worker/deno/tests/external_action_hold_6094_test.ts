@@ -47,6 +47,9 @@ import {
   allowedAuthorsByRepoFrom,
   setLiveTrustedAuthors,
 } from "../lib/trust_snapshot.ts";
+import { prManagerCommand } from "../commands/pr_manager.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 import type { Logger } from "../types.ts";
 
 const ISSUE = "org/repo#42";
@@ -322,6 +325,8 @@ function sweepStore(
       number: SWEEP_PR,
       title: "Work (Issue #42)",
       state: "MERGED",
+      mergeCommit: { oid: "abc123" },
+      baseRefName: "Develop",
       headRefName: "issue-42-work",
       mergedAt: "2026-10-03T21:00:00Z",
       body: prBodyFor(reasons) + "\nCloses #42\n",
@@ -337,6 +342,11 @@ function sweepStore(
     }
     if (args[0] === "api" && (args[1] ?? "").includes("/comments")) {
       return Promise.resolve("[]");
+    }
+    const joined = args.join(" ");
+    if (joined.includes(".default_branch")) return Promise.resolve("Develop\n");
+    if (joined.includes("/compare/")) {
+      return Promise.resolve(JSON.stringify({ status: "behind" }));
     }
     return Promise.resolve("");
   });
@@ -529,10 +539,11 @@ const TRUSTED = ["fleet-bot", "owner-alice"];
 
 /**
  * The GraphQL edit-history answer: body edits newest first, each with the
- * editor and the body snapshot after the edit, and no title renames.
+ * editor and the body snapshot after the edit (null when GitHub has none), and
+ * no title renames.
  */
 function editHistory(
-  edits: { login: string; editedAt: string; body: string }[],
+  edits: readonly { login: string; editedAt: string; body: string | null }[],
 ): (args: string[]) => Promise<string> {
   return (args) => {
     if (args[0] !== "api" || args[1] !== "graphql") {
@@ -629,6 +640,73 @@ Deno.test("recordBlockedCriteriaDependencies - an untrusted deletion followed by
   assertEquals(store.get().body, HELD_BODY);
   assertEquals(store.comments.length, 1);
 });
+
+const edit = (login: string, time: string, body: string | null) => ({
+  login,
+  editedAt: `2026-12-22T${time}Z`,
+  body,
+});
+const HOLD_EDIT = edit("fleet-bot", "11:00:00", HELD_BODY);
+
+for (
+  const [label, edits, state] of [
+    [
+      "a trusted deletion followed by an untrusted unrelated edit is a release",
+      [
+        edit("reporter-bob", "13:00:00", ORIGINAL),
+        edit("owner-alice", "12:00:00", ORIGINAL),
+        HOLD_EDIT,
+      ],
+      "released",
+    ],
+    [
+      "an untrusted edit with no readable snapshot between the hold and a trusted edit is not",
+      [
+        edit("owner-alice", "13:00:00", ORIGINAL),
+        edit("mallory", "12:00:00", null),
+        HOLD_EDIT,
+      ],
+      "restored",
+    ],
+    [
+      "a trusted edit with no readable snapshot does not hide a later untrusted deletion",
+      [
+        edit("mallory", "13:00:00", ORIGINAL),
+        edit("owner-alice", "12:00:00", null),
+        HOLD_EDIT,
+      ],
+      "restored",
+    ],
+    [
+      "an untrusted edit in the same second as a trusted one is not",
+      [
+        edit("owner-alice", "12:00:00", ORIGINAL),
+        edit("aaa-mallory", "12:00:00", ORIGINAL),
+        HOLD_EDIT,
+      ],
+      "restored",
+    ],
+    [
+      "an untrusted deletion in the same second as the hold, then a trusted edit, is not",
+      [
+        edit("owner-alice", "12:00:00", ORIGINAL),
+        HOLD_EDIT,
+        edit("mallory", "11:00:00", ORIGINAL),
+      ],
+      "restored",
+    ],
+  ] as const
+) {
+  Deno.test(`recordBlockedCriteriaDependencies - ${label} (Issue #6094)`, async () => {
+    const { store, result } = await overDeletedHold(editHistory(edits));
+    assertEquals(result.error, undefined);
+    assertEquals(result.externalHold?.state, state);
+    const released = state === "released";
+    assertEquals(store.get().body, released ? ORIGINAL : HELD_BODY);
+    assertEquals(store.writes().length, released ? 0 : 1);
+    assertEquals(store.comments.length, 1, "no second comment");
+  });
+}
 
 for (
   const [label, other] of [
@@ -805,11 +883,29 @@ async function withFleetBot(
   }
 }
 
+/**
+ * {@link withFleetBot} in a process whose per-cycle trust refresh has landed,
+ * naming `owner-alice` as the trusted maintainer.
+ */
+async function withTrustPublished(
+  fn: (cache: IssueCache) => Promise<void>,
+): Promise<void> {
+  setLiveTrustedAuthors({
+    allowedAuthors: ["owner-alice"],
+    authorisedCommenters: [],
+  });
+  try {
+    await withFleetBot(fn);
+  } finally {
+    _resetLiveTrustedAuthors();
+  }
+}
+
 const CACHED_ISSUES = [{ number: 42 }];
 
 for (const [name, closer, pr] of CLOSERS) {
   Deno.test(`${name} - a hold line written back after an untrusted deletion invalidates the cached issue list (Issue #6094)`, async () => {
-    await withFleetBot(async (cache) => {
+    await withTrustPublished(async (cache) => {
       await cache.write("org/repo", "issues_all", CACHED_ISSUES);
       const { store } = await closer([EXTERNAL_REASON], ORIGINAL, {
         cache,
@@ -844,7 +940,7 @@ for (const [name, closer, pr] of CLOSERS) {
 
 for (const [name, closer, pr] of CLOSERS) {
   Deno.test(`${name} - an untrusted deletion of only the hold line is held again after one pass (Issue #6094)`, async () => {
-    await withFleetBot(async (cache) => {
+    await withTrustPublished(async (cache) => {
       const emptied = lineDeletedBody(pr);
       assertEquals(isTimeDeferred(emptied, Date.now()), false);
       const { store } = await closer([EXTERNAL_REASON], emptied, {
@@ -1013,6 +1109,108 @@ for (const [name, closer, pr] of CLOSERS) {
     });
   }
 }
+
+// ---------------------------------------------------------------------------
+// A process that has published no trust snapshot
+// ---------------------------------------------------------------------------
+
+for (const [name, closer, pr] of CLOSERS) {
+  Deno.test(`${name} - with no trust snapshot published, a deleted hold line is neither judged nor written back (Issue #6094)`, async () => {
+    await withFleetBot(async (cache) => {
+      _resetLiveTrustedAuthors();
+      await cache.write("org/repo", "issues_all", CACHED_ISSUES);
+      const { store, reason } = await closer([EXTERNAL_REASON], ORIGINAL, {
+        cache,
+        comments: [markerComment("fleet-bot", pr)],
+        history: deletedBy("owner-alice", pr),
+      });
+      assertEquals(store.get(), { body: ORIGINAL, state: "OPEN" });
+      assertEquals(store.writes(), []);
+      assertEquals(
+        store.calls.filter((c) => c[1] === "graphql"),
+        [],
+        "the edit history is not read",
+      );
+      assertStringIncludes(reason, "no trusted logins to judge the deletion");
+      assertEquals(
+        await cache.read("org/repo", "issues_all"),
+        CACHED_ISSUES,
+      );
+    });
+  });
+}
+
+Deno.test("prManagerCommand - close-issues-for-merged-prs leaves a hold line a trusted login deleted alone, and still records a new hold (Issue #6094)", async () => {
+  await withFleetBot(async () => {
+    _resetLiveTrustedAuthors();
+    const run = async (store: FakeGithub) => {
+      _setGhSpawnRunner(async (args) => ({
+        success: true,
+        code: 0,
+        stdout: await store.gh([...args]),
+        stderr: "",
+      }));
+      try {
+        const result = await prManagerCommand.execute({
+          operation: "close-issues-for-merged-prs",
+          "github-user": "fleet-bot",
+          repos: ["org/repo"],
+        }, buildDefaultWorkerConfig());
+        assertEquals(result.data, { closedCount: 0 });
+      } finally {
+        _resetGhSpawnRunner();
+      }
+    };
+
+    const deleted = sweepStore([EXTERNAL_REASON], ORIGINAL, {
+      comments: [markerComment("fleet-bot", SWEEP_PR)],
+      history: deletedBy("owner-alice", SWEEP_PR),
+    });
+    await run(deleted);
+    assert(
+      deleted.calls.some((c) => c.includes(COMMENTS_URL)),
+      "the pass reached the hold's marker comment",
+    );
+    assertEquals(deleted.writes(), []);
+    assertEquals(deleted.get(), { body: ORIGINAL, state: "OPEN" });
+
+    const fresh = sweepStore([EXTERNAL_REASON]);
+    await run(fresh);
+    assertEquals(fresh.get().body, heldBody(SWEEP_PR));
+    assertEquals(fresh.writes().map((c) => c[1]), ["edit", "comment"]);
+  });
+});
+
+Deno.test("closeIssuesForMergedPrs - with a watermark, a deletion no snapshot could judge keeps the PR held until a pass that can (Issue #6094)", async () => {
+  await withFleetBot(async () => {
+    const dir = await Deno.makeTempDir({ prefix: "hold-6094-state-" });
+    try {
+      const setup: SweepSetup = { watermarkPath: `${dir}/state.json` };
+      const store = sweepStore([EXTERNAL_REASON], ORIGINAL, setup);
+      const held = async () =>
+        heldPrs(
+          await loadProcessedSweepState(setup.watermarkPath!),
+          "org/repo",
+        );
+      await sweepOnce(store, setup);
+      deleteHold(store, setup, "mallory");
+      await sweepOnce(store, setup);
+      assertEquals(store.get().body, ORIGINAL, "not judged yet");
+      assertEquals(await held(), [SWEEP_PR]);
+
+      setLiveTrustedAuthors({
+        allowedAuthors: ["owner-alice"],
+        authorisedCommenters: [],
+      });
+      await sweepOnce(store, setup);
+      assertEquals(store.get().body, heldBody(SWEEP_PR), "written back");
+      assertEquals(await held(), [SWEEP_PR]);
+    } finally {
+      _resetLiveTrustedAuthors();
+      await Deno.remove(dir, { recursive: true });
+    }
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Later passes with the production reconcile state file

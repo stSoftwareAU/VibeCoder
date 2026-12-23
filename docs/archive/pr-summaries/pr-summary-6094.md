@@ -25,9 +25,13 @@ again until a trusted login releases it. Closes #6094.
 - **Release:** a trusted login deletes the line. When the PR's fleet-authored
   marker comment exists and the line is gone, the closer reads the body edit
   history (`resolveLastIssueEditor`). It releases the hold, and does not add it
-  back, only when every body edit after the one that wrote the line came from
-  the fleet or this repository's own trusted authors. Otherwise it writes the
-  line back without a second comment.
+  back, only when the edit that removed the line came from the fleet or this
+  repository's own trusted authors. A later unrelated edit by anyone does not
+  undo the release. Otherwise it writes the line back without a second comment.
+- **No trust snapshot:** only the main loop resolves the trusted logins. A
+  process that has not, such as the `pr-manager` command's
+  `close-issues-for-merged-prs` operation, leaves a deleted hold line as it
+  found it: it neither accepts the deletion nor writes the line back.
 - **Deleting only the line:** the comment asks for exactly that, and it leaves
   an empty delimiter pair in the body. `worker_record_block.ts` now fills that
   pair on the next write, strips it from the content-approval digest, and never
@@ -100,18 +104,28 @@ again until a trusted login releases it. Closes #6094.
     `issueCommentsContainMarker`.
   - When the marker exists and the line is gone, `judgeHoldDeletion` reads the
     body edit history with snapshots (`resolveLastIssueEditor`, `includeDiff`).
-    It finds the newest body edit whose snapshot still carries the line. Every
-    body edit after it must come from a trusted login, so an untrusted deletion
-    followed by a trusted edit is still refused.
+    It finds the newest body edit whose snapshot still carries the line. The
+    edit straight after it removed the line, and only that edit is judged. So an
+    untrusted deletion followed by a trusted edit is still refused, and a
+    trusted deletion followed by an untrusted edit is still a release.
+  - When the history cannot single that edit out, every edit that may have
+    removed the line must be trusted. This covers an edit in between with no
+    readable snapshot, and edits recorded in the same second.
   - The trusted set is the fleet identity plus this repository's own trusted
     authors (`liveTrustedAuthorsFor(repo)`, which applies `trustedAuthorsFor` to
     the live snapshot), not the fleet-wide intersection. The per-cycle refresh
-    now publishes the per-repository sets with that snapshot, so every caller of
-    either closer gets the same set without passing it. A repository the refresh
-    did not list falls back to the intersection. Before the first snapshot is
-    published only the fleet counts, so trust never widens.
+    now publishes the per-repository sets with that snapshot, so every closer
+    call in the main-loop process gets the same set without passing it. A
+    repository the refresh did not list falls back to the intersection.
+  - A process with no published snapshot cannot tell a trusted login from an
+    untrusted one, so it does not judge the deletion (state `unjudged`). It
+    reads no edit history and writes nothing for the hold. The PR stays
+    unsettled, so a main-loop pass judges it. This is the case for the
+    standalone `pr-manager` command, which still records a new hold as the main
+    loop does.
   - Fail closed: when the history cannot be resolved, no readable edit carries
-    the line, or an edit has no attributable login, the deletion is not trusted.
+    the line, or the removing edit has no attributable login, the deletion is
+    not trusted.
   - A deletion that is not trusted gets state `restored`: the line is written
     back and no second comment is posted. The closer's log line says why.
   - The quoted agent text has comment delimiters neutralised and secrets
@@ -152,7 +166,10 @@ flowchart TD
     D -->|No| E{"An external: step the intake will not split?<br/>(body not mixed and not a split,<br/>or entry matches no evidence criterion)"}
     E -->|No| B["Depends on lines only (#5892);<br/>post-release criterion left for the #5971 intake"]
     E -->|Yes| C{"Fleet marker comment for this PR<br/>exists and the line is gone?"}
-    C -->|Yes| T{"Every body edit since the hold<br/>by a trusted login?"}
+    C -->|Yes| S{"Trust snapshot published<br/>in this process?"}
+    S -->|No| U["Not judged: nothing written"]
+    U --> K
+    S -->|Yes| T{"Was the edit that removed the line<br/>by a trusted login?"}
     T -->|Yes| R["Released: not added back"]
     T -->|"No, or unresolvable"| W["Write the line back,<br/>no second comment"]
     W --> K["PR stays held: looked at again<br/>each pass until released or closed"]
@@ -216,11 +233,24 @@ Issue numbers this diff cites as provenance:
     trusted deletion releases it, and the pass after that makes only the listing
     call. A held PR that cannot be read stays held; one whose issue closed is
     dropped.
+  - No trust snapshot published:
+    - through both closers, a hold line `owner-alice` deleted: no write, no
+      edit-history read, and the cached issue list is kept;
+    - `prManagerCommand` run with `close-issues-for-merged-prs`, with only the
+      `gh` process replaced: the same deletion makes no write, and a new
+      external-only PR is still held with one comment;
+    - with a `watermarkPath`, an untrusted deletion is left alone and the PR
+      stays in the `held` list, then is written back by the first pass that has
+      a snapshot.
   - Direct calls to `recordBlockedCriteriaDependencies`, release by deletion:
     - deleted by a trusted login after the hold edit: `released`, no write;
     - deleted by `mallory`: `restored`, the line is written back, one edit and
       no second comment, and the refusal names `mallory`;
     - an untrusted deletion followed by a trusted edit: still `restored`;
+    - a trusted deletion followed by an untrusted unrelated edit: `released`, no
+      write;
+    - an edit with no readable snapshot, or an untrusted edit in the same second
+      as the trusted one or as the hold: `restored` each time (four tests);
     - the edit-history query fails, no body edit carries the line, or the
       deleting edit has no login: `restored` each time.
   - Other direct calls:
@@ -305,25 +335,31 @@ Issue numbers this diff cites as provenance:
   set, the two release tests failed (one per closer); without the read by
   number, the two outside-the-listing tests failed. For the empty-pair and
   refused-comment fixes, the fourteen new tests all failed against the code
-  before them and pass now.
-- **`./quality.sh`, run to completion on the final code (base branch merged at
-  `2d0dfa7046`): one stage failed, on a test this diff does not touch.** Every
-  other stage passed, except `config integration` and `checkov`, which the gate
-  skipped. The Deno test stage's parallel pass gave 40,417 passed and 1 failed:
-  the live probe in `worker/deno/tests/credential_isolation_5849_test.ts`,
-  `PermissionDenied` on `lstat` of the `gh` credential directory. That directory
-  is masked inside an agent session (Issue #5879); open issue #6082 records the
-  same failure on `main` with a documentation-only diff.
-- **The serial pass**, which the gate does not reach after a parallel failure,
-  was run separately with `deno task test:unit --serial-only` on the same code:
-  1,020 passed, 0 failed. An earlier run on this branch hit a wall-clock ratio
-  in `worker/deno/tests/agent_transcript_growth_3826_test.ts`, which this diff
-  does not touch; #6117 tracks that flake.
+  before them and pass now. For the last two fixes (judging only the removing
+  edit, and not judging without a snapshot), six of the nine new tests failed
+  against the code before them: the trusted-then-untrusted release, the deletion
+  in the same second as the hold, and the four with no snapshot. The other three
+  guard cases the older, stricter rule already refused. All nine pass now.
+- **Unit suite on the final code** (`deno task test:unit`, both passes run
+  separately): the parallel pass gave 40,426 passed and 1 failed, and the serial
+  pass (`--serial-only`) gave 1,020 passed and 0 failed. The one failure is the
+  live probe in `worker/deno/tests/credential_isolation_5849_test.ts`, which
+  this diff does not touch: `PermissionDenied` on `lstat` of the `gh` credential
+  directory. That directory is masked inside an agent session (Issue #5879);
+  open issue #6082 records the same failure on `main` with a documentation-only
+  diff.
+- **`./quality.sh`** was last run to completion before the final two fixes, with
+  the base branch merged at `2d0dfa7046`. Only its Deno test stage failed, on
+  that same probe; `config integration` and `checkov` were skipped by the gate.
+  It was not re-run in full after those fixes.
+- An earlier run on this branch hit a wall-clock ratio in
+  `worker/deno/tests/agent_transcript_growth_3826_test.ts`, which this diff does
+  not touch; #6117 tracks that flake.
 
 Not done or not checked:
 
-- The integration suites the unit task excludes were started once on this head
-  but stopped at a 600 s limit with no result.
+- The integration suites the unit task excludes were started once, before the
+  final two fixes, but stopped at a 600 s limit with no result.
 - The two earlier pre-push blocks quoted only that `deno task test:unit` failed
   with exit code 1, with the failing test cut off, so their cause is not
   confirmed. The only failures found here are the two named above.

@@ -24,7 +24,8 @@
  * is respected: the comment marker shows the hold was already announced, so
  * it is not added back for that PR. A deletion by an untrusted or
  * unattributable editor is not a release: the line is written back and no
- * second comment is posted.
+ * second comment is posted. A process that has published no trust snapshot
+ * cannot tell the two apart, so it leaves the deletion alone for one that has.
  *
  * The intake owns an `external:` entry only when it will actually split it
  * (Issue #5971): the issue body is mixed and the entry matches one of its
@@ -63,7 +64,10 @@ import {
   resolveAlertDedupAuthors,
 } from "./alert_dedup_authors.ts";
 import { resolveLastIssueEditor } from "./issue_edit_actor.ts";
-import { liveTrustedAuthorsFor } from "./trust_snapshot.ts";
+import {
+  liveTrustedAuthorsFor,
+  readLiveTrustedAuthors,
+} from "./trust_snapshot.ts";
 
 /** Anchored, linear: a reason that *starts* `blocked:` (emphasis allowed). */
 const BLOCKED_PREFIX_RE = /^[`*_]*blocked:[`*_]*\s*/i;
@@ -191,12 +195,14 @@ export interface BlockedDependencyRecord {
    * run added the hold line, `kept` when it was already there, `released`
    * when a trusted login deleted it (so it is not added back), `restored`
    * when an untrusted or unattributable edit deleted it and this run wrote it
-   * back (`refusal` says why the deletion was not trusted).
+   * back (`refusal` says why the deletion was not trusted), `unjudged` when
+   * the line is gone but this process has published no trust snapshot, so it
+   * neither accepts the deletion nor writes the line back.
    */
   externalHold?: {
     prNumber: number;
     actions: string[];
-    state: "recorded" | "kept" | "released" | "restored";
+    state: "recorded" | "kept" | "released" | "restored" | "unjudged";
     refusal?: string;
   };
   /**
@@ -223,10 +229,10 @@ export function dependencyRecordEditedBody(
 }
 
 /**
- * Whether the external-action hold still stands, so a later pass must look at
+ * Whether the external-action hold is unsettled, so a later pass must look at
  * the PR again: a deletion of its line is judged, and an untrusted one written
- * back, only when the PR is re-examined (Issue #6094). A released hold is
- * settled.
+ * back, only when the PR is re-examined (Issue #6094). Only a released hold is
+ * settled; an unjudged deletion still needs a pass that can judge it.
  */
 export function externalHoldOutstanding(
   record: BlockedDependencyRecord,
@@ -244,8 +250,9 @@ export function externalHoldOutstanding(
  *
  * @param trustedEditors - Logins whose deletion of the hold line releases it.
  *   Omitted means the fleet identity plus this repository's own set in the
- *   process's live trusted-author snapshot (`liveTrustedAuthorsFor`); tests
- *   state the set.
+ *   process's live trusted-author snapshot (`liveTrustedAuthorsFor`), and a
+ *   deletion is left `unjudged` while no snapshot is published; tests state
+ *   the set.
  */
 export async function recordBlockedCriteriaDependencies(
   repo: string,
@@ -310,7 +317,12 @@ export async function recordBlockedCriteriaDependencies(
         ghCommandFn,
         authorOptions,
       );
-      const deletion = !present && commented
+      const announcedButGone = !present && commented;
+      // The set is resolved per process, so "no snapshot yet" is not evidence
+      // that the deleting login is untrusted.
+      const canJudge = trustedEditors !== undefined ||
+        readLiveTrustedAuthors() !== null;
+      const deletion = announcedButGone && canJudge
         ? await judgeHoldDeletion(
           repo,
           issueNumber,
@@ -320,7 +332,9 @@ export async function recordBlockedCriteriaDependencies(
             await defaultTrustedEditors(repo, authorOptions),
         )
         : undefined;
-      if (deletion?.trusted === true) {
+      if (announcedButGone && !canJudge) {
+        externalHold = { prNumber, actions, state: "unjudged" };
+      } else if (deletion?.trusted === true) {
         // A trusted login deleted the line after the hold was announced: do
         // not add it back.
         externalHold = { prNumber, actions, state: "released" };
@@ -444,9 +458,8 @@ type HoldDeletion = { trusted: true } | { trusted: false; refusal: string };
  * states none: the fleet identity and `repo`'s own trusted authors in the live
  * snapshot, not the fleet-wide intersection, which refuses a genuine
  * maintainer of one repository (Issue #2734). Trust never widens: a repository
- * the resolve did not list falls back to the intersection, and with no
- * snapshot yet only the fleet counts, so a human's deletion is held until the
- * per-cycle snapshot is published.
+ * the resolve did not list falls back to the intersection. Called only once a
+ * snapshot is published; before that the deletion is left `unjudged`.
  */
 async function defaultTrustedEditors(
   repo: string,
@@ -461,11 +474,15 @@ async function defaultTrustedEditors(
 
 /**
  * Judge who deleted PR #`prNumber`'s hold line (Issue #6094). The edit history
- * is read newest first with each body snapshot; the newest body edit whose
- * snapshot still carries the line is the edit the hold stood in, and every
- * body edit after it must come from a trusted login. Fails closed: an
- * unresolvable history, no readable snapshot carrying the line, or an edit
- * with no attributable login is not a trusted release, so the hold is kept.
+ * is read newest first with each body snapshot. The newest body edit whose
+ * snapshot still carries the line is the edit the hold stood in, and the next
+ * edit removed it, so only that edit must come from a trusted login: a later
+ * unrelated edit, whoever made it, does not undo the release. Where the history
+ * cannot single that edit out (an unreadable snapshot in between, or edits in
+ * the same second, which have no recorded order), every edit that may have
+ * removed the line must be trusted. Fails closed: an unresolvable history, no
+ * readable snapshot carrying the line, or a removing edit with no attributable
+ * login is not a trusted release, so the hold is kept.
  */
 async function judgeHoldDeletion(
   repo: string,
@@ -495,8 +512,15 @@ async function judgeHoldDeletion(
     };
   }
   const trusted = new Set(trustedEditors.map((l) => l.toLowerCase()));
-  const untrusted = edits.slice(0, heldAt).filter((edit) =>
-    edit.login === "" || !trusted.has(edit.login.toLowerCase())
+  // The line was gone by the oldest later snapshot that can be read; edits
+  // after that moment cannot have removed it.
+  const heldFrom = edits[heldAt]!.editedAt;
+  const goneBy =
+    edits.slice(0, heldAt).findLast((edit) => typeof edit.diff === "string")
+      ?.editedAt ?? Infinity;
+  const untrusted = edits.filter((edit, at) =>
+    at !== heldAt && edit.editedAt >= heldFrom && edit.editedAt <= goneBy &&
+    (edit.login === "" || !trusted.has(edit.login.toLowerCase()))
   );
   if (untrusted.length > 0) {
     const who = [
@@ -545,6 +569,10 @@ export function describeDependencyRecord(
       : hold.state === "restored"
       ? ` — wrote PR #${hold.prNumber}'s external-action hold back, because ` +
         `${hold.refusal ?? "the deletion was not trusted"} (Issue #6094)`
+      : hold.state === "unjudged"
+      ? ` — PR #${hold.prNumber}'s external-action hold line is gone, and this ` +
+        "process has resolved no trusted logins to judge the deletion by, so " +
+        "the issue description is left as it is for a later pass (Issue #6094)"
       : ` — holding the issue for PR #${hold.prNumber}'s external step(s) ` +
         `until a trusted login deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
         `line (Issue #6094): ${hold.actions.join("; ")}`;
