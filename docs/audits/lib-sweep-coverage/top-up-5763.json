@@ -1,0 +1,12 @@
+{
+  "issue": 5763,
+  "chunk": "top-up-5763",
+  "title": "top-up: milestone_released_issues",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5763",
+  "definition": "milestone_released_issues.ts asks the claim gate's milestone rule about closed dependencies; read-only gh calls go through the existing issue fetcher and dependency_landed.ts, and issue-body text reaches them only as a parsed issue number",
+  "status": "claimed",
+  "sweptAt": "8e43a27b36ef1aa75743b8a30c4b6111bc901e5d",
+  "paths": [
+    "worker/deno/lib/milestone_released_issues.ts"
+  ]
+}
