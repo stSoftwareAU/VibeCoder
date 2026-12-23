@@ -374,6 +374,39 @@ Deno.test("strictness is memoised per repo/base: a later answer is not used unti
   assertEquals(armedCalls(), 1);
 });
 
+Deno.test("policy-inferred base: a failed mergeStateStatus read goes on to the direct merge and logs the cause", async () => {
+  reset();
+  const h = harness();
+  const logged: string[] = [];
+  const log = (message: string) => logged.push(message);
+  await h.run(
+    { isBaseProtectedFn: () => Promise.resolve(false), log },
+    {
+      ok: false,
+      error: new Error("the base branch policy prohibits the merge"),
+    },
+    { keepMemo: true },
+  );
+
+  const res = await h.run(
+    {
+      log,
+      ghCommandFn: (args) =>
+        args.includes("mergeStateStatus")
+          ? Promise.reject(new Error("HTTP 503 unavailable"))
+          : Promise.resolve(""),
+    },
+    { ok: true, value: { merged: true } },
+    { keepMemo: true },
+  );
+  assertEquals(res.result, AutoMergeResult.MergedDirectly, res.message);
+  assertEquals(
+    logged.some((m) => m.includes("HTTP 503 unavailable")),
+    true,
+    logged.join("\n"),
+  );
+});
+
 // ---------------------------------------------------------------------------
 // directMergePr on a default-branch target
 // ---------------------------------------------------------------------------
@@ -457,13 +490,37 @@ Deno.test("directMergePr - control: without the option a default-branch target i
 
 const E2E_HEAD = "b".repeat(40);
 
+/** What GitHub's refusal of a blocked PR's direct merge reads like. */
+const GH_POLICY_REFUSAL =
+  "X Pull request owner/repo#5693 is not mergeable: the base branch policy " +
+  "prohibits the merge.";
+
+/** `GET /branches/{base}` for a base with no classic protection at all. */
+const UNPROTECTED = JSON.stringify({ protection: null });
+
+/** An approval from outside the fleet, on the head. */
+const OUTSIDE_APPROVAL = JSON.stringify([{
+  author: { login: "a-human" },
+  state: "APPROVED",
+  submittedAt: "2026-12-01T00:00:00Z",
+  commit: { oid: E2E_HEAD },
+}]);
+
 /**
  * A gh fake for a default-branch PR whose base has a non-strict
- * required_status_checks rule, CI green and no reviews. Anything it does not
- * model is rejected, so a stray call fails the test.
+ * required_status_checks rule, CI green and no reviews. With `hiddenPolicy`
+ * the rules endpoint shows no rule and the first merge is refused as GitHub
+ * does. `scan` may be changed between scans. Anything it does not model is
+ * rejected, so a stray call fails the test.
  */
-function e2eGh(behindBy: number, branch = NO_CLASSIC) {
+function e2eGh(
+  behindBy: number,
+  branch = NO_CLASSIC,
+  { hiddenPolicy = false, reviews = "[]" } = {},
+) {
   const calls: string[][] = [];
+  const scan = { behindBy, reviews, mergeStateStatus: "CLEAN" };
+  let refuseMerge = hiddenPolicy;
   const gh = (args: string[]): Promise<string> => {
     calls.push(args);
     const joined = args.join(" ");
@@ -471,11 +528,15 @@ function e2eGh(behindBy: number, branch = NO_CLASSIC) {
       args[0] === "api" && args[1] === "repos/owner/repo/rules/branches/main"
     ) {
       // The protection read, filtered to a type list.
-      return Promise.resolve("deletion,pull_request,required_status_checks");
+      return Promise.resolve(
+        hiddenPolicy ? "" : "deletion,pull_request,required_status_checks",
+      );
     }
     if (args[1] === "repos/owner/repo/rules/branches/main?per_page=100") {
       return Promise.resolve(
-        rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(false)),
+        hiddenPolicy
+          ? rulesJson()
+          : rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(false)),
       );
     }
     if (args[1] === "repos/owner/repo/branches/main") {
@@ -495,7 +556,12 @@ function e2eGh(behindBy: number, branch = NO_CLASSIC) {
         }));
       }
       if (joined.includes(".baseRefName")) return Promise.resolve("main");
-      if (joined.includes("--json reviews")) return Promise.resolve("[]");
+      if (joined.includes("--json reviews")) {
+        return Promise.resolve(scan.reviews);
+      }
+      if (joined.includes("mergeStateStatus")) {
+        return Promise.resolve(scan.mergeStateStatus);
+      }
     }
     if (joined.includes("default_branch")) return Promise.resolve("main");
     if (args[0] === "api" && args[1] === "graphql") {
@@ -536,24 +602,36 @@ function e2eGh(behindBy: number, branch = NO_CLASSIC) {
             p0: {
               mergeable: "MERGEABLE",
               reviewDecision: "",
-              baseRef: { compare: { aheadBy: 1, behindBy } },
+              baseRef: {
+                compare: { aheadBy: 1, behindBy: scan.behindBy },
+              },
             },
           },
         },
       }));
     }
     if (args[0] === "api" && args[1]?.includes("/compare/")) {
-      return Promise.resolve(String(behindBy));
+      return Promise.resolve(String(scan.behindBy));
     }
-    if (args[0] === "pr" && args[1] === "merge") return Promise.resolve("");
+    if (args[0] === "pr" && args[1] === "merge") {
+      if (refuseMerge) {
+        refuseMerge = false;
+        return Promise.reject(new Error(GH_POLICY_REFUSAL));
+      }
+      return Promise.resolve("");
+    }
     return Promise.reject(new Error(`Unexpected gh command: ${joined}`));
   };
-  return { gh, calls };
+  return { gh, calls, scan };
 }
 
-function e2eRun(gh: (args: string[]) => Promise<string>) {
-  reset();
+function e2eRun(
+  gh: (args: string[]) => Promise<string>,
+  { keepMemo = false } = {},
+) {
+  if (!keepMemo) reset();
   return enableAutoMerge({
+    fleetAuthors: ["vibe-bot"],
     repo: "owner/repo",
     prNumber: 5693,
     baseRefName: "main",
@@ -593,4 +671,51 @@ Deno.test("end to end: a non-strict ruleset with strict classic protection arms 
   const merges = calls.filter((a) => a[0] === "pr" && a[1] === "merge");
   assertEquals(merges.length, 1);
   assertEquals(merges[0]!.includes("--auto"), true);
+});
+
+const mergeCalls = (calls: string[][]) =>
+  calls.filter((a) => a[0] === "pr" && a[1] === "merge");
+
+/** The first scan of a hidden-policy base: an approved PR, refused by GitHub. */
+async function inferHiddenPolicy() {
+  const fake = e2eGh(0, UNPROTECTED, {
+    hiddenPolicy: true,
+    reviews: OUTSIDE_APPROVAL,
+  });
+  const first = await e2eRun(fake.gh);
+  assertEquals(first.result, AutoMergeResult.Deferred, first.message);
+  assertEquals(first.directMergeDeferred, true);
+  assertStringIncludes(first.message, GH_POLICY_REFUSAL);
+  assertEquals(fake.calls.some((a) => a.includes("--auto")), false);
+  fake.calls.length = 0;
+  return fake;
+}
+
+Deno.test("end to end: a policy-inferred base defers a head behind the base, and merges a level one pinned to it", async () => {
+  const { gh, calls, scan } = await inferHiddenPolicy();
+
+  scan.behindBy = 3;
+  const behind = await e2eRun(gh, { keepMemo: true });
+  assertEquals(behind.result, AutoMergeResult.Deferred, behind.message);
+  assertStringIncludes(behind.message, "behind_target");
+  assertEquals(mergeCalls(calls), []);
+
+  scan.behindBy = 0;
+  const level = await e2eRun(gh, { keepMemo: true });
+  assertEquals(level.result, AutoMergeResult.MergedDirectly, level.message);
+  const merges = mergeCalls(calls);
+  assertEquals(merges.length, 1);
+  const merge = merges[0]!;
+  assertEquals(merge[merge.indexOf("--match-head-commit") + 1], E2E_HEAD);
+  assertEquals(merge.includes("--auto"), false);
+});
+
+Deno.test("end to end: a policy-inferred default branch with no outside approval is held unapproved", async () => {
+  const { gh, calls, scan } = await inferHiddenPolicy();
+
+  scan.reviews = "[]";
+  const res = await e2eRun(gh, { keepMemo: true });
+  assertEquals(res.result, AutoMergeResult.Deferred, res.message);
+  assertStringIncludes(res.message, "no approving review from outside");
+  assertEquals(mergeCalls(calls), []);
 });

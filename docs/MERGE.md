@@ -49,7 +49,10 @@ flowchart TD
     F -- "no checks at all" --> N[Blocked: unverified —<br/>branch update, retry next cycle]
     F -- passed --> H{behindBy > 0?}
     H -- yes --> I[Defer: branch-update maintenance<br/>merges target in, plain push →<br/>CI re-runs → retry next cycle]
-    H -- no --> J["gh pr merge --squash<br/>(--merge for a milestone sync, or a milestone-fix PR<br/>whose head merges the default branch)<br/>--match-head-commit &lt;checked SHA&gt;"]
+    H -- no --> CRQ{"Latest review of any<br/>reviewer requests changes?"}
+    CRQ -- yes --> CRH["Held: changes_requested"]
+    CRQ -- unreadable --> CRF["Refused — fail closed"]
+    CRQ -- no --> J["gh pr merge --squash<br/>(--merge for a milestone sync, or a milestone-fix PR<br/>whose head merges the default branch)<br/>--match-head-commit &lt;checked SHA&gt;"]
     J -- head moved --> L[Defer: re-read checks<br/>for the new head next cycle]
     D --> K[Default branch updated by verified merge only]
     J --> K
@@ -405,6 +408,8 @@ Immediately before merging, the gate:
    refuses when `behindBy > 0`, so stale CI results are never trusted.
 
 Both signals are re-fetched **at merge time**, not reused from PR-creation time.
+After the gate passes, `directMergePr()` also checks for a
+[standing change request](#a-standing-change-request-holds-every-direct-merge-issue-5693).
 
 On a default branch with a merge queue, the gate is never reached.
 `directMergePr()` returns a typed deferral, `blocked: "merge_queue"`, with no
@@ -436,6 +441,31 @@ ever performed on the exact commit the verdict was formed against.
 - **No head SHA reported** — refused outright. An unpinnable merge cannot be
   tied to the verdict that allowed it, so the worker fails closed and retries on
   the next scan rather than merging whatever the head happens to be now.
+
+### A standing change request holds every direct merge (Issue #5693)
+
+After the pre-merge gate passes, `directMergePr()` re-reads the PR's reviews, on
+every worker direct merge whatever the base: the default branch, `milestone/**`,
+`release/*`, and sync and milestone-fix heads.
+
+- **What holds.** Any reviewer's latest decisive review is `CHANGES_REQUESTED`
+  (`COMMENTED` and `PENDING` ignored, latest by `submittedAt`; the rule is
+  `latestDecisiveReviews` in `pr_feedback_supersede.ts`, which PR feedback also
+  uses, and an undated change request holds). Fleet logins count, because a
+  blocking verdict only withholds a merge. The PR is held as
+  `changes_requested`: no merge call, logged, re-read next scan, not escalated.
+- **What clears it.** The request stands whatever commit it was given on, as on
+  GitHub, until that reviewer approves later or the review is dismissed. An
+  approval, fresh or carried over a clean base sync, does not outrank it. The
+  owner's emergency merge is the owner merging by hand or dismissing the review;
+  the worker adds no override.
+- **Fail closed.** An unreadable, empty or malformed review list refuses the
+  merge with the cause. Only an explicit `[]` means no reviews.
+- **No approval is added.** A base other than the default branch still needs
+  none: an explicit `[]` merges.
+
+Native `--auto` paths read no reviews; GitHub decides there. Pinned by
+`worker/deno/tests/stale_approval_changes_requested_5693_test.ts`.
 
 ### The CI verdict is an allowlist
 
@@ -541,23 +571,8 @@ asks for the review explicitly:
   push does not. A compare that cannot be read refuses the merge with the cause
   (fail closed). A file list at GitHub's 300-file compare cap cannot prove
   carry-over, so it counts as not covered.
-- **A standing change request holds the merge** (Issue #5693). After the gate
-  passes, the worker re-reads the PR's reviews before the approval-coverage
-  check and the final recheck. If any reviewer's latest decisive review
-  (`COMMENTED` and `PENDING` ignored, latest by `submittedAt`; the rule is
-  `latestDecisiveReviews` in `pr_feedback_supersede.ts`, which PR feedback also
-  uses, and an undated change request holds) is `CHANGES_REQUESTED`, the PR is held as `changes_requested`: no merge call,
-  logged, re-read next scan, not escalated. Fleet logins count here, because
-  a blocking verdict only withholds a merge (fleet approvals still do not count
-  as review). The request stands whatever commit it was given on, as on
-  GitHub, and clears when that reviewer approves later or the review is
-  dismissed. An approval, fresh or carried over a clean base sync, does not
-  outrank it. An unreadable, empty or malformed review list refuses the merge
-  with the cause (fail closed); only an explicit `[]` means no reviews. The owner's emergency merge is the owner merging by hand or
-  dismissing the review; the worker adds no override. This hold covers
-  default-branch targets only. A worker direct merge onto any other base
-  (`milestone/**` included) reads no reviews, so a change request does not hold
-  it there.
+- **A [standing change request](#a-standing-change-request-holds-every-direct-merge-issue-5693)
+  holds the merge**, checked before the approval coverage.
 - **Then the freshness recheck**
   ([Issue #5693](#merge-result-freshness-issue-5693)). Just before the merge
   call the base comparison is read again. A moved base defers the PR as
@@ -569,12 +584,11 @@ asks for the review explicitly:
   never treated as an implied approval.
 
 A **protected** base whose required checks are strict ("require branches to be
-up to date"), that uses a merge queue, or that is a `milestone/**` branch is
-untouched: it still goes through native auto-merge, which GitHub holds until
-the required checks are green. A default branch whose required checks are not
-strict (or whose strictness cannot be read) takes the gated direct merge
-instead. It still asks for no outside approval, but it reads the reviews for a
-standing change request (`changes_requested`)
+up to date"), that uses a merge queue, or that is a `milestone/**` branch goes
+through native auto-merge, which GitHub holds until the required checks are
+green. A default branch whose required checks are not strict (or whose
+strictness cannot be read) takes the gated direct merge instead, with no outside
+approval required
 ([Issue #5693](#merge-result-freshness-issue-5693)).
 
 **GitHub's own refusal outranks the rules endpoint** (Issue #1763). "Required
@@ -583,18 +597,38 @@ lists only the rules the fleet token can see — an organisation-level ruleset
 needs `admin:org` to list. `stSoftwareAU/GRQ-FX` `Develop` answered `[]`, the
 base was judged unprotected, and the gated direct merge was refused with "the
 base branch policy prohibits the merge" on every cycle the PR stayed open. So a
-direct merge refused with that wording (or a `GH013` rule violation) now marks
-the base **protected** for the rest of the cycle, logs one line naming the repo
-and branch as policy-protected with no visible rule, and arms native auto-merge
-— which honours whatever rule exists — instead of retrying. Any other
-direct-merge failure is still reported as the failure it is.
+direct merge refused with that wording (or a `GH013` rule violation) marks the
+base **protected** for the rest of the process and logs one line naming the repo
+and branch. The worker then asks the same question as for any protected base:
+
+- **`milestone/**`, a readable merge queue, or a readable strict policy** (rules
+  or classic protection) — native `--auto`.
+- **Otherwise** — the PR is held, and lands through the gated direct merge, with
+  the head pin and the final `behind_target` recheck.
+
+To avoid a refused merge every cycle, on such a base the worker first reads the
+PR's `mergeStateStatus` and attempts nothing while it is `BLOCKED`, the state for
+which `gh` prints that refusal. Once GitHub stops reporting `BLOCKED`, the next
+scan merges it. If that read fails, the failure is logged and the gated merge
+goes ahead; GitHub still refuses it if it must.
+
+A refusal proves that some policy exists, not that it requires status checks. So
+`baseEnforcesRequiredChecks` is **not** passed, and a default-branch PR there
+still needs the outside approval of Issue #1082. Any other direct-merge failure
+is reported as the failure it is. Pinned by
+`worker/deno/tests/pr_auto_merge_test.ts` and
+`worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`.
 
 ```mermaid
 flowchart TD
     A[PR targets the default branch] --> B{Required checks on the base?}
     B -- yes --> S{"Strict, merge queue<br/>or milestone/**?"}
     S -- yes --> C["gh pr merge --auto — GitHub holds it"]
-    S -- "no (not strict)" --> G2["Pre-merge gate:<br/>green · current · settled head<br/>(no approval needed)"]
+    S -- "no (not strict or unreadable)" --> P{"Protection inferred from<br/>a policy refusal?"}
+    P -- yes --> Q{"mergeStateStatus BLOCKED?"}
+    Q -- yes --> Z["Held: nothing attempted<br/>(re-read next scan)"]
+    Q -- "no, or unreadable" --> D
+    P -- no --> G2["Pre-merge gate:<br/>green · current · settled head<br/>(no approval needed)"]
     G2 -- blocks --> Y["Deferred: gate reason<br/>(retried next scan)"]
     G2 -- passes --> R2{"Latest review of any<br/>reviewer requests changes?"}
     R2 -- yes --> CR["Held: changes_requested<br/>(logged, re-read next scan)"]
@@ -615,6 +649,8 @@ flowchart TD
     W -- behind --> X["Deferred: behind_target"]
     W -- unreadable --> F
     W -- current --> H["gh pr merge --squash<br/>(--merge for a milestone sync)<br/>--match-head-commit"]
+    H -- "refused by policy on a base read as unprotected (#1763)" --> M["Base marked protected"]
+    M --> S
 ```
 
 ### Zero checks is not "passed"
@@ -749,24 +785,15 @@ Paths checked:
   count, the head is pinned with `--match-head-commit`, and only the base
   comparison is re-read just before the merge.
 - Approved default branch (Issue #1082): on a default branch with no required
-  checks, the approval must cover the gated head commit. It does when it was
-  given on that exact commit, or on an earlier commit whose PR change is
-  provably unchanged. That means the three-dot compare against the base gives
-  the same changed files with the same blob SHAs, and the base commits taken in
-  since then touch none of those files. Otherwise the PR is held as
-  `default_branch_unapproved` until it is approved again. An unreadable compare
-  refuses the merge, and a file list at GitHub's 300-file compare cap counts as
-  not covered. A clean base-sync push carries the approval over. A repair push
-  that changes a PR file does not. A carried-over approval does not outrank a
-  change request: after the gate, the worker re-reads the reviews and holds the
-  PR as `changes_requested` when any reviewer's latest decisive review is
-  `CHANGES_REQUESTED`, fleet logins included, and an unreadable list refuses
-  the merge. The case was `stSoftwareAU/GRQ-AutoTraderBackTesting#621`
+  checks, the
+  [approval must cover the gated head](#an-unprotected-default-branch-needs-an-approval-not-a-refusal),
+  and a
+  [standing change request](#a-standing-change-request-holds-every-direct-merge-issue-5693)
+  outranks it. The case was `stSoftwareAU/GRQ-AutoTraderBackTesting#621`
   (6 Dec 2026): `Develop` unprotected, approval by `nleck` at 02:29 UTC on the
   earlier head, a base-sync push, `stsoftware-pr-reviewer` `CHANGES_REQUESTED`
   at 03:24 UTC on the exact current head, and a worker direct merge at 03:29
-  UTC. Pinned by
-  `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`.
+  UTC.
 - GitHub auto-merge (`enableAutoMerge` in `pr_auto_merge.ts`): GitHub merges
   once the required checks pass. Freshness against a moved base is GitHub's own
   job, and it holds only where the branch rule requires branches to be up to
@@ -783,20 +810,17 @@ Paths checked:
   counts as not strict for that attempt, which takes the gated merge. A
   successful answer is kept for the process per repo and base; a failed one is
   not, so the next scan can arm a strict base and the refresh lane, which
-  updates only armed PRs there, can level it. A base recorded as protected because
-  GitHub refused a direct merge as policy-prohibited (Issue #1763) is not read
-  for strictness: its rule may be one the token cannot list, so that base
-  keeps native `--auto` for the rest of the process. On that route
-  `directMergePr` is passed `baseEnforcesRequiredChecks: true`: GitHub still
-  enforces the required checks on this non-admin merge, so a
-  default-branch PR needs no outside approval (the Issue #2416 guard's
-  branch-protection condition holds). It does read the reviews after the gate
-  and holds the PR as `changes_requested` while any reviewer's latest decisive
-  review requests changes, with the same rules and the same test as above. The
-  gate, the `--match-head-commit` pin
-  and the final base recheck (`behind_target`) all apply. A GitHub policy
-  refusal on that route holds the PR (deferred, retried next scan) instead of
-  arming `--auto`. A merge-queue base is left to the queue (Issue #4424).
+  updates only armed PRs there, can level it. A base inferred protected from a
+  policy refusal is read the same way
+  ([Issue #1763](#an-unprotected-default-branch-needs-an-approval-not-a-refusal)).
+  On the non-strict route where the required checks were read, `directMergePr`
+  is passed `baseEnforcesRequiredChecks: true`: GitHub still enforces those
+  checks on this non-admin merge, so a default-branch PR needs no outside
+  approval (the Issue #2416 guard's branch-protection condition holds). The
+  gate, the change-request hold, the `--match-head-commit` pin and the final
+  base recheck (`behind_target`) all apply. A GitHub policy refusal on that
+  route holds the PR (deferred, retried next scan) instead of arming `--auto`.
+  A merge-queue base is left to the queue (Issue #4424).
   Tests pin this routing: `worker/deno/tests/pr_auto_merge_test.ts` (the
   Issue #4375 unprotected-base tests),
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` (the
@@ -820,8 +844,8 @@ Paths checked:
   validated before it reaches the default branch on native auto-merge with a
   strict or merge-queue base, and on the gated direct merge with its final
   recheck (a base with no required checks or with non-strict ones). The
-  exceptions are the residual limitations below: the one-round-trip race, a
-  base whose protection the rules endpoint cannot show, and a bypass actor.
+  exceptions are the residual limitations below: the one-round-trip race and a
+  bypass actor.
 - Milestone sync and repair (`sync/milestone-*`, `milestone-fix/*`): these
   take the direct path, so the same recheck applies whichever method lands
   them. A same-repository sync head lands with `--merge`. A milestone-fix head
@@ -843,17 +867,6 @@ Residual GitHub limitations:
 - On `milestone/**` bases native auto-merge can still land a child behind its
   milestone branch. That is by design (Issue #2623), and the rollup into the
   default branch is where the combined result is validated.
-- The rules endpoint does not show legacy branch protection or organisation
-  rulesets the token cannot list. The first PR on such a base takes the gated
-  direct merge, because the base reads as unprotected. When GitHub refuses that
-  merge as policy-prohibited, `enableAutoMerge` records the base as protected
-  for the rest of the process and arms native `--auto` (Issue #1763). Later PRs
-  on that base go straight to native `--auto` without a strictness read,
-  because the hidden rule may be one the token cannot list. Native auto-merge
-  there can land a head behind the base, because the worker does not know
-  whether the hidden required checks are strict. Only
-  the repository owner closes this, by making the checks strict ("require
-  branches to be up to date") or by using a merge queue.
 - The rules endpoint does not say whether the worker's own identity may bypass
   a rule. On a default branch whose required checks are not strict, the gated
   direct merge (`baseEnforcesRequiredChecks`) reads the reviews only for a
@@ -866,10 +879,15 @@ Residual GitHub limitations:
   Only the owner closes this, by removing the bypass or by making the checks
   strict.
 - On a base that keeps native `gh pr merge --auto` (strict required checks, a
-  merge queue, `milestone/**`, or the Issue #1763 policy-protected base),
-  GitHub decides the merge. A change request blocks it only where the base's
-  protection requires an approving review, because the worker reads no reviews
-  on that path.
+  merge queue or `milestone/**`), GitHub decides the merge. A change request
+  blocks it only where the base's protection requires an approving review,
+  because the worker reads no reviews on that path.
+- The `/review-fleet-prs` reviewer arms native auto-merge on a Dependabot PR
+  into the default branch that it approved at its head (`dependabotAction` in
+  `.claude/skills/review-fleet-prs/scripts/dependabot.ts`, called from
+  `gate.ts`), with no strictness read. Where the required checks there are not
+  strict, GitHub can land the PR behind the base. This is outside the worker's
+  own merge lanes.
 
 #### The milestone base is behind the default branch
 
@@ -1157,7 +1175,9 @@ native auto-merge is refused because the target branch is unprotected, or is
 switched off on the repository. The one exception is a protected base whose
 required checks are not strict, or whose strictness cannot be read: it takes the
 gated direct merge first, unless it has a merge queue or is a `milestone/**`
-branch ([Issue #5693](#merge-result-freshness-issue-5693)). Native auto-merge is idempotent, so a consuming repo's own
+branch ([Issue #5693](#merge-result-freshness-issue-5693)). A base found
+protected only through a policy refusal follows the same rule
+([Issue #1763](#an-unprotected-default-branch-needs-an-approval-not-a-refusal)). Native auto-merge is idempotent, so a consuming repo's own
 `auto-merge.yml` arming the same PR converges on the identical state rather than
 competing with the worker — there is no winner to determine.
 
@@ -1242,7 +1262,9 @@ flowchart TD
     B -- "not allowed (branch unprotected)<br/>or auto-merge off on the repo" --> C[directMergePr — backstop gate]
     B -- other failure --> E
     C -- merged --> L
-    C -- "pending / failed" --> W[await_checks<br/>log and wait]
+    C -- "pending / failed / changes_requested" --> W[await_checks<br/>log and wait]
+    C -- "policy refusal: strict, queue or milestone" --> B
+    C -- "policy refusal: otherwise" --> W
     C -- behind target --> R[Shared readiness and base owner]
     R -- ready and selected --> U[update-branch<br/>checks re-run]
     R -- waiting or not ready --> W

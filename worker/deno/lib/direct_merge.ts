@@ -99,7 +99,7 @@ export type MergeBlockedReason =
    */
   | "default_branch_unapproved"
   /**
-   * A default-branch direct merge held because a reviewer's latest review
+   * A direct merge, whatever its base, held because a reviewer's latest review
    * requests changes. An approval, fresh or carried over, does not outrank it.
    * A deliberate hold, not a fault: re-read next scan (Issue #5693).
    */
@@ -1102,11 +1102,12 @@ export async function enforcePreMergeRequirements(
  * approval is required, and the gate, the SHA pin and the final freshness
  * recheck apply as usual.
  *
- * Requested changes (Issue #5693): on either route a default-branch merge
- * re-reads the reviews after the gate has passed and holds the PR
+ * Requested changes (Issue #5693): every direct merge, whatever its base,
+ * reads the reviews after the gate has passed and holds the PR
  * (`blocked: "changes_requested"`) while any reviewer's latest review requests
- * changes, whatever approval exists; an unreadable re-read fails closed. The
- * approval check then uses that fresh list. Milestone targets read no reviews.
+ * changes, whatever approval exists; an unreadable read fails closed. The
+ * default-branch approval check then uses that fresh list. A non-default base
+ * needs no approval.
  *
  * Merge queue (Issue #4424): a default branch whose effective rules include a
  * merge queue is landed by that queue, never by a direct merge. Such a PR is
@@ -1166,7 +1167,6 @@ export async function directMergePr(
   // Issue #5693: a base enforcing required checks stands in for the approval.
   const enforced = guard.value && options.baseEnforcesRequiredChecks === true;
   const policy = enforced ? undefined : options.approvedDefaultBranch;
-  let reviews: PrReview[] = [];
   if (guard.value && !enforced) {
     if (!policy) {
       return {
@@ -1181,6 +1181,7 @@ export async function directMergePr(
     // There is no protection on this base, so the review has to be real —
     // an approval from a login outside the fleet. Fail closed: an unreadable
     // review list is a refusal, never an implied approval.
+    let reviews: PrReview[];
     try {
       reviews = await (policy.fetchReviewsFn ?? fetchPrReviews)(
         repo,
@@ -1286,31 +1287,31 @@ export async function directMergePr(
   }
 
   // A reviewer's outstanding request for changes outranks any approval, fresh
-  // or carried over, so the reviews are re-read now: the early read predates
+  // or carried over, so the reviews are read now: any earlier read predates
   // the gate, which can take long enough for a review to land (Issue #5693).
-  let freshReviews: PrReview[] = reviews;
-  if (guard.value) {
-    try {
-      freshReviews = await (policy?.fetchReviewsFn ?? fetchPrReviews)(
-        repo,
-        prNumber,
-        ghCommandFn,
-      );
-    } catch (error: unknown) {
-      const message = error instanceof Error ? error.message : String(error);
-      return {
-        ok: false,
-        error: new Error(
-          `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be re-read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
-        ),
-      };
-    }
-    if (outstandingChangeRequests(freshReviews).length > 0) {
-      return {
-        ok: true,
-        value: { merged: false, blocked: "changes_requested" },
-      };
-    }
+  // Every base is checked, milestone and release branches included.
+  let freshReviews: PrReview[];
+  try {
+    freshReviews = await (policy?.fetchReviewsFn ?? fetchPrReviews)(
+      repo,
+      prNumber,
+      ghCommandFn,
+    );
+  } catch (error: unknown) {
+    Deno.writeTextFileSync("/tmp/s2_hits", `HIT #${prNumber} ${repo} :: ${String(error).slice(0,80)}\n${new Error().stack}\n`, {append:true});
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      ok: false,
+      error: new Error(
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be re-read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+      ),
+    };
+  }
+  if (outstandingChangeRequests(freshReviews).length > 0) {
+    return {
+      ok: true,
+      value: { merged: false, blocked: "changes_requested" },
+    };
   }
 
   // The approval must cover the gated head: given at that commit, or at an

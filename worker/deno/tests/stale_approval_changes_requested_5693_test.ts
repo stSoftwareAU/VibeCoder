@@ -1,6 +1,6 @@
 /**
  * A reviewer's outstanding request for changes outranks any approval, fresh or
- * carried over, for the worker's default-branch direct merge (Issue #5693).
+ * carried over, for the worker's direct merge, whatever its base (Issue #5693).
  *
  * The regression fixture is stSoftwareAU/GRQ-AutoTraderBackTesting#621: an
  * unprotected default branch `Develop`; a human approval on an earlier commit
@@ -35,11 +35,12 @@ const SHA_APPROVED = pad("9ebd82e3d6");
 const SHA_HEAD = pad("f33ffd6a1f");
 const FLEET = ["stsoftware-pr-reviewer", "VibeCoderST", "stservice"];
 
-const gate: PreMergeGateFn = () =>
+const gateFor = (baseRefName: string): PreMergeGateFn => () =>
   Promise.resolve({
     ok: true,
-    value: { allowed: true, headSha: SHA_HEAD, baseRefName: BASE },
+    value: { allowed: true, headSha: SHA_HEAD, baseRefName },
   });
+const gate = gateFor(BASE);
 
 interface RawReview {
   login: string;
@@ -85,17 +86,19 @@ const FILE = { filename: "src/a.ts", status: "modified", sha: "blob1" };
 /**
  * A fake gh over real gh-shaped answers. `reads` yields the reviews JSON for
  * each successive `--json reviews` read (the last one repeats; an Error throws
- * and a string is the raw output).
+ * and a string is the raw output). `base` is the PR's base branch; the
+ * repository's default branch is always {@link BASE}.
  */
 function fakeGh(
   calls: string[][],
   reads: Array<RawReview[] | string | Error>,
+  base: string = BASE,
 ): (args: string[]) => Promise<string> {
   let read = 0;
   return (args) => {
     calls.push(args);
     const joined = args.join(" ");
-    if (joined.includes("--json baseRefName")) return Promise.resolve(BASE);
+    if (joined.includes("--json baseRefName")) return Promise.resolve(base);
     if (joined.includes("--json reviews")) {
       const next = reads[Math.min(read++, reads.length - 1)]!;
       return next instanceof Error ? Promise.reject(next) : Promise.resolve(
@@ -318,6 +321,56 @@ for (
         result.error.message,
         "could not be re-read after the gate",
       );
+    }
+    assertEquals(merged(calls), false);
+  });
+}
+
+for (const base of ["milestone/x", "release/1"]) {
+  // No options, as commands/pr_maintenance.ts calls it.
+  const runOn = (
+    calls: string[][],
+    reads: Array<RawReview[] | string | Error>,
+  ) => directMergePr(REPO, PR, fakeGh(calls, reads, base), gateFor(base));
+
+  Deno.test(`base ${base}: a change request on the head holds the merge`, async () => {
+    const calls: string[][] = [];
+    const result = await runOn(calls, [[CHANGES]]);
+    assert(result.ok);
+    assertEquals(result.value, { merged: false, blocked: "changes_requested" });
+    assertEquals(merged(calls), false);
+  });
+
+  Deno.test(`base ${base} control: an empty review list merges, pinned to the head, with no approval`, async () => {
+    const calls: string[][] = [];
+    const result = await runOn(calls, [[]]);
+    assert(result.ok);
+    assertEquals(result.value.merged, true);
+    const mergeCall = calls.find((c) => c.join(" ").includes("pr merge"))!;
+    assertEquals(mergeCall.slice(-2), ["--match-head-commit", SHA_HEAD]);
+  });
+
+  Deno.test(`base ${base} control: a change request the reviewer replaced with an approval merges`, async () => {
+    const calls: string[][] = [];
+    const result = await runOn(calls, [[
+      CHANGES,
+      { ...CHANGES, state: "APPROVED", at: "2026-12-06T03:41:00Z" },
+    ]]);
+    assert(result.ok);
+    assertEquals(result.value.merged, true);
+    assert(merged(calls));
+  });
+
+  Deno.test(`base ${base}: an unreadable review list refuses the merge`, async () => {
+    const calls: string[][] = [];
+    const result = await runOn(calls, [new Error("HTTP 502: Bad Gateway")]);
+    assertEquals(result.ok, false);
+    if (!result.ok) {
+      assertStringIncludes(
+        result.error.message,
+        "could not be re-read after the gate",
+      );
+      assertStringIncludes(result.error.message, "HTTP 502");
     }
     assertEquals(merged(calls), false);
   });

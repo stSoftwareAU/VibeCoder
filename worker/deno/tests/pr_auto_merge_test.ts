@@ -1504,53 +1504,109 @@ Deno.test("pr_auto_merge - isBasePolicyRefusal recognises the rules refusals and
   assertEquals(isBasePolicyRefusal("merge conflict"), false);
 });
 
-Deno.test("pr_auto_merge - a direct merge GitHub refuses as policy-prohibited arms auto-merge instead and marks the base protected for the cycle (Issue #1763)", async () => {
-  _resetBaseProtectionMemo();
-  const calls: string[][] = [];
-  const logged: string[] = [];
-  let ruleLookups = 0;
-  let directCalls = 0;
+/** GRQ-FX#58's shape: an apparently unprotected base that refuses the merge. */
+function hiddenPolicyBase(baseRefName: string) {
+  const seen = {
+    calls: [] as string[][],
+    logged: [] as string[],
+    ruleLookups: 0,
+    directCalls: 0,
+    refuse: true,
+    mergeStateStatus: "BLOCKED",
+  };
   const opts = {
     repo: "stSoftwareAU/GRQ-FX",
-    baseRefName: "Develop",
+    baseRefName,
     headRefName: "issue-57-fix",
     isBaseProtectedFn: async () => {
-      ruleLookups++;
+      seen.ruleLookups++;
       return false;
     },
-    // Were strictness read, the rules endpoint would report no strict rule for
-    // a hidden-policy base; once the refusal marks the base policy-inferred it
-    // is not read at all, so the second PR stays armed.
+    // The rules endpoint reports no strict rule for a hidden-policy base.
     isBaseStrictFn: () => Promise.resolve(false),
     directMergeFn: async () => {
-      directCalls++;
-      return { ok: false as const, error: new Error(POLICY_REFUSAL) };
+      seen.directCalls++;
+      return seen.refuse
+        ? { ok: false as const, error: new Error(POLICY_REFUSAL) }
+        : { ok: true as const, value: { merged: true } };
     },
     ghCommandFn: async (args: string[]) => {
-      calls.push(args);
-      return "";
+      seen.calls.push(args);
+      return args.includes("mergeStateStatus") ? seen.mergeStateStatus : "";
     },
-    log: (m: string) => logged.push(m),
+    log: (m: string) => seen.logged.push(m),
   };
+  const armed = () => seen.calls.some((a) => a.includes("--auto"));
+  const warnings = () =>
+    seen.logged.filter((m) => m.includes("policy-protected"));
+  return { seen, opts, armed, warnings };
+}
+
+Deno.test("pr_auto_merge - a direct merge GitHub refuses as policy-prohibited holds a base not known strict and marks it protected for the cycle (Issues #1763, #5693)", async () => {
+  _resetBaseProtectionMemo();
+  const { seen, opts, armed, warnings } = hiddenPolicyBase("Develop");
 
   const first = await enableAutoMerge({ ...opts, prNumber: 58 });
-  // The refusal is the authority: auto-merge is armed, which honours the
-  // rule the token could not list.
-  assertEquals(first.result, AutoMergeResult.Enabled, first.message);
-  assertEquals(calls.some((a) => a.includes("--auto")), true);
-  assertEquals(directCalls, 1);
-  const warnings = logged.filter((m) => m.includes("policy-protected"));
-  assertEquals(warnings.length, 1);
-  assertStringIncludes(warnings[0]!, "stSoftwareAU/GRQ-FX 'Develop'");
-  assertStringIncludes(warnings[0]!, "Issue #1763");
+  // Native `--auto` could land a head behind a non-strict base, so it is held.
+  assertEquals(first.result, AutoMergeResult.Deferred, first.message);
+  assertEquals(first.directMergeDeferred, true);
+  assertEquals(armed(), false);
+  assertEquals(seen.directCalls, 1);
+  assertEquals(warnings().length, 1);
+  assertStringIncludes(warnings()[0]!, "stSoftwareAU/GRQ-FX 'Develop'");
+  assertStringIncludes(warnings()[0]!, "Issue #1763");
 
-  // The same base in the same cycle takes the protected path outright: no
-  // second direct merge, no second rules lookup, no second warning.
+  // While GitHub reports the next PR blocked: no second refused direct merge,
+  // no second rules lookup, no second warning.
   const second = await enableAutoMerge({ ...opts, prNumber: 59 });
+  assertEquals(second.result, AutoMergeResult.Deferred, second.message);
+  assertEquals(second.directMergeDeferred, true);
+  assertStringIncludes(second.message, "blocked by the base's policy");
+  assertEquals(armed(), false);
+  assertEquals(seen.directCalls, 1);
+  assertEquals(seen.ruleLookups, 1);
+  assertEquals(warnings().length, 1);
+
+  // Once GitHub answers CLEAN the gated direct merge lands it.
+  seen.mergeStateStatus = "CLEAN";
+  seen.refuse = false;
+  const third = await enableAutoMerge({ ...opts, prNumber: 59 });
+  assertEquals(third.result, AutoMergeResult.MergedDirectly, third.message);
+  assertEquals(armed(), false);
+  _resetBaseProtectionMemo();
+});
+
+Deno.test("pr_auto_merge - a policy refusal on a strict base arms auto-merge and does not repeat the direct merge (Issue #1763)", async () => {
+  _resetBaseProtectionMemo();
+  const { seen, opts, armed, warnings } = hiddenPolicyBase("Develop");
+  const strict = { ...opts, isBaseStrictFn: () => Promise.resolve(true) };
+
+  const first = await enableAutoMerge({ ...strict, prNumber: 58 });
+  assertEquals(first.result, AutoMergeResult.Enabled, first.message);
+  assertEquals(armed(), true);
+  assertStringIncludes(warnings()[0]!, "arming GitHub auto-merge");
+
+  const second = await enableAutoMerge({ ...strict, prNumber: 59 });
   assertEquals(second.result, AutoMergeResult.Enabled, second.message);
-  assertEquals(directCalls, 1);
-  assertEquals(ruleLookups, 1);
-  assertEquals(logged.filter((m) => m.includes("policy-protected")).length, 1);
+  assertEquals(seen.directCalls, 1);
+  _resetBaseProtectionMemo();
+});
+
+Deno.test("pr_auto_merge - a policy refusal on a milestone base arms auto-merge (Issue #1763)", async () => {
+  _resetBaseProtectionMemo();
+  const { opts, armed } = hiddenPolicyBase("milestone/x");
+
+  const result = await enableAutoMerge({
+    ...opts,
+    prNumber: 58,
+    decideMilestoneBaseFn: () =>
+      Promise.resolve({
+        decision: "allow" as const,
+        reason: "route-open" as const,
+      }),
+  });
+  assertEquals(result.result, AutoMergeResult.Enabled, result.message);
+  assertEquals(armed(), true);
   _resetBaseProtectionMemo();
 });
 
