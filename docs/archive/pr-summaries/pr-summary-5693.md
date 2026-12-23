@@ -9,10 +9,10 @@ open. Closes #5693
 
 - **A standing change request holds every worker direct merge**, whatever the
   base (`worker/deno/lib/direct_merge.ts`). It covered default branches only.
-- **A base known protected only from a GitHub policy refusal** (Issue #1763)
-  now routes like any other protected base in `enableAutoMerge`
-  (`worker/deno/lib/pr_auto_merge.ts`). It no longer arms native `--auto`
-  unless it is strict, queued or `milestone/**`.
+- **A base known protected only from a GitHub policy refusal** (Issue #1763) now
+  routes like any other protected base in `enableAutoMerge`
+  (`worker/deno/lib/pr_auto_merge.ts`). It no longer arms native `--auto` unless
+  it is strict, queued or `milestone/**`.
 - **A PR whose base cannot be read is held** rather than armed blind.
 - **A fleet arming already in place is removed** (`disarmStaleArming`) wherever
   the routing would take the gated merge. GitHub carries an arming across a
@@ -37,9 +37,9 @@ open. Closes #5693
   not attempted again. An inferred default branch still needs the outside
   approval of Issue #1082, because a refusal does not prove required checks
   exist.
-- An unreadable protection, queue or strictness answer takes a fleet arming
-  off. The next scan re-reads the base and re-arms a strict one, while a stale
-  merge cannot be undone.
+- An unreadable protection, queue or strictness answer takes a fleet arming off.
+  The next scan re-reads the base and re-arms a strict one, while a stale merge
+  cannot be undone.
 - Only a fleet-made arming is removed. A person's, or a consuming repository
   workflow's, is that owner's decision and stays.
 - An owner's emergency merge stays distinct: merging by hand or dismissing the
@@ -90,10 +90,10 @@ Issue numbers cited:
 <!-- vibe-spec-review inputs="diff+issue-body" -->
 
 - **met** — Trace direct merge, GitHub auto-merge, milestone rollup, sync/repair
-  and retry paths. Verify required quality and review evidence corresponds to the
-  proposed merge result against current target; if already enforced, document
-  proof and pin regression tests rather than duplicate gates. — evidence:
-  `docs/MERGE.md` (Merge-result freshness),
+  and retry paths. Verify required quality and review evidence corresponds to
+  the proposed merge result against current target; if already enforced,
+  document proof and pin regression tests rather than duplicate gates. —
+  evidence: `docs/MERGE.md` (Merge-result freshness),
   `worker/deno/tests/merge_result_freshness_5693_test.ts`,
   `worker/deno/tests/review_fleet_prs_dependabot_test.ts` — reviewer: met
 - **met** — On material head/base changes invalidate stale relevant evidence and
@@ -179,10 +179,10 @@ unreadable answers are read again next pass and never enter failure memory.
 Tests:
 
 - `worker/deno/tests/stale_arming_5693_test.ts` (new): whose arming is removed
-  and on which bases, unreadable answers, and re-arming on the next scan, through
-  the command's sweep and the worker's live sweep.
-- `worker/deno/tests/pr_maintenance_command_5693_test.ts` (new): the real command
-  reports an unreadable base as skipped, not failed.
+  and on which bases, unreadable answers, and re-arming on the next scan,
+  through the command's sweep and the worker's live sweep.
+- `worker/deno/tests/pr_maintenance_command_5693_test.ts` (new): the real
+  command reports an unreadable base as skipped, not failed.
 - `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`: the hold on
   `milestone/x` and `release/1`.
 - `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`: the
@@ -215,11 +215,12 @@ Edited expectations:
 - Fixture-only edits, no assertion changed: eight tests in
   `pr_auto_merge_test.ts` declare a readable strict base;
   `auto_merge_sweep_keeps_armed_test.ts` keeps the new arming read out of its
-  scripted answers; and `direct_merge_test.ts`, `merge_gate_fail_closed_test.ts`,
-  `merge_head_pin_test.ts`, `merge_method_arming_test.ts`,
-  `merge_result_freshness_5693_test.ts`, `milestone_merge_behaviour_test.ts`,
-  `milestone_route_restore_test.ts` and `sync_points_test.ts` (all under
-  `worker/deno/tests/`) answer the review read with an empty list.
+  scripted answers; and `direct_merge_test.ts`,
+  `merge_gate_fail_closed_test.ts`, `merge_head_pin_test.ts`,
+  `merge_method_arming_test.ts`, `merge_result_freshness_5693_test.ts`,
+  `milestone_merge_behaviour_test.ts`, `milestone_route_restore_test.ts` and
+  `sync_points_test.ts` (all under `worker/deno/tests/`) answer the review read
+  with an empty list.
 
 Checks on the final code:
 
