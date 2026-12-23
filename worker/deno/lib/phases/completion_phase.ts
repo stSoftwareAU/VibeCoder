@@ -2208,7 +2208,10 @@ async function completionBody(
           // and the PR body is read from HEAD: an uncommitted archive edit is
           // set aside so it neither blocks the gate nor reaches a recovery
           // commit (Issue #5328).
-          { setAsideUncommittedArchive: true },
+          {
+            issueNumber: ctx.issueNumber,
+            setAsideUncommittedArchive: true,
+          },
         );
       }
       return await deps.git.gateUnpushedCommits(

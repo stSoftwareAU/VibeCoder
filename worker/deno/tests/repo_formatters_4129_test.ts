@@ -189,6 +189,7 @@ Deno.test("formatBeforeGate passes only worker-owned archive paths to deno fmt (
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
     assertEquals(order, ["branch", "deno"]);
     assertEquals(commands, [[
@@ -253,6 +254,7 @@ Deno.test("formatBeforeGate leaves the archive alone when the repo has no Deno f
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
     assertEquals(ran, false);
     assertStringIncludes(
@@ -301,6 +303,7 @@ Deno.test("formatBeforeGate logs a formatter that cannot write and still returns
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
     const joined = logger.lines.join("\n");
     assertStringIncludes(joined, "skipped before the gate");
@@ -337,6 +340,7 @@ Deno.test("formatBeforeGate logs a missing formatter binary and still returns (I
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
     const joined = logger.lines.join("\n");
     assertStringIncludes(joined, "deno fmt binary missing");
@@ -401,6 +405,7 @@ Deno.test("formatBeforeGate formats worker-owned archive files with the producti
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
 
     for (const path of UNTOUCHED) {
@@ -510,6 +515,7 @@ async function formatSeededSummary(
     },
     repo,
     undefined,
+    { issueNumber: null },
   );
   return { repo, logger };
 }
@@ -612,7 +618,10 @@ async function formatSeededFiles(
     },
     repo,
     undefined,
-    { setAsideUncommittedArchive: options.setAsideUncommittedArchive },
+    {
+      issueNumber: null,
+      setAsideUncommittedArchive: options.setAsideUncommittedArchive,
+    },
   );
   return { repo, logger };
 }
@@ -1070,6 +1079,7 @@ Deno.test("formatBeforeGate skips the archive step when the uncommitted-changes 
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
     assert(
       gitArgs.some((args) => args[0] === "diff" && args.includes("HEAD")),

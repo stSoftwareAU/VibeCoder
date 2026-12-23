@@ -47,7 +47,6 @@ import {
 } from "../lib/issue_worker_wiring.ts";
 import {
   formatBranchChanges,
-  FORMATTER_COMMIT_MESSAGE,
   type RepoFormatterDeps,
 } from "../lib/repo_formatters.ts";
 import type { Logger, RepoConfig } from "../types.ts";
@@ -59,7 +58,9 @@ import {
 
 const PROMPTS_DIR = new URL("../../../prompts", import.meta.url).pathname;
 const REPO = "org/repo";
-const BRANCH = "issue-2524-feedback";
+/** The branch names issue 2523; the PR number is 2524, so they cannot be mixed up. */
+const BRANCH = "issue-2523-feedback";
+const CITED_SUBJECT = "style: apply repository formatters (Issue #2523)";
 
 const UNFORMATTED_TS = "export const   x  =  1\n";
 const FORMATTED_TS = "export const x = 1;\n";
@@ -102,7 +103,7 @@ interface Fixture {
 }
 
 /** A VibeCoder-shaped PR branch, already pushed, checked out in a clone. */
-async function makeFixture(): Promise<Fixture> {
+async function makeFixture(branch = BRANCH): Promise<Fixture> {
   const tmp = await Deno.makeTempDir({ prefix: "pr_round_fmt_" });
   const upstream = `${tmp}/upstream.git`;
   const repo = `${tmp}/repo`;
@@ -115,15 +116,15 @@ async function makeFixture(): Promise<Fixture> {
   await git(["add", "."], repo);
   await git(["commit", "-m", "seed"], repo);
   await git(["push", "origin", "main"], repo);
-  await git(["checkout", "-b", BRANCH], repo);
+  await git(["checkout", "-b", branch], repo);
   await Deno.writeTextFile(
     `${repo}/worker/deno/lib/feature.ts`,
     "export const feature = true;\n",
   );
   await git(["add", "."], repo);
   await git(["commit", "-m", "Agent work"], repo);
-  await git(["push", "-u", "origin", BRANCH], repo);
-  const remoteTipBefore = (await git(["rev-parse", BRANCH], upstream)).trim();
+  await git(["push", "-u", "origin", branch], repo);
+  const remoteTipBefore = (await git(["rev-parse", branch], upstream)).trim();
   return { tmp, repo, upstream, remoteTipBefore };
 }
 
@@ -225,8 +226,13 @@ function makeDeps(
           );
         }) as GitDeps["commitAndPushPending"],
       formatBranchChanges: formatter ??
-        ((repo, baseRef) =>
-          formatBranchChanges(repo, baseRef, realFormatterDeps())),
+        ((repo, baseRef, _deps, issueNumber) =>
+          formatBranchChanges(
+            repo,
+            baseRef,
+            realFormatterDeps(),
+            issueNumber,
+          )),
     },
   });
 }
@@ -236,11 +242,12 @@ async function runFeedbackRound(
   agentFiles: Record<string, string>,
   repoConfigs: Record<string, RepoConfig> | undefined,
   formatter?: GitDeps["formatBranchChanges"],
+  branch = BRANCH,
 ) {
   const input: PrFeedbackInput = {
     repo: REPO,
     prNumber: 2524,
-    branchName: BRANCH,
+    branchName: branch,
     commentType: "review",
     commentId: "999",
     commentBody: "Please tidy the feature",
@@ -293,13 +300,43 @@ for (
           ["log", "--format=%s", `${fx.remoteTipBefore}..${BRANCH}`],
           fx.upstream,
         );
-        assertEquals(subjects.split("\n")[0], FORMATTER_COMMIT_MESSAGE);
+        assertEquals(subjects.split("\n")[0], CITED_SUBJECT);
       } finally {
         await Deno.remove(fx.tmp, { recursive: true });
       }
     },
   });
 }
+
+Deno.test({
+  name:
+    "pr feedback - a PR branch that names no issue keeps the plain formatter subject (Issue #5759)",
+  permissions: { read: true, write: true, run: true, env: true },
+  async fn() {
+    const branch = "feature/tidy";
+    const fx = await makeFixture(branch);
+    try {
+      const result = await runFeedbackRound(
+        fx,
+        { "worker/deno/lib/a.ts": UNFORMATTED_TS },
+        GATED,
+        undefined,
+        branch,
+      );
+      assert(result.ok, result.ok ? "" : result.error.message);
+      const subjects = await git(
+        ["log", "--format=%s", `${fx.remoteTipBefore}..${branch}`],
+        fx.upstream,
+      );
+      assertEquals(
+        subjects.split("\n")[0],
+        "style: apply repository formatters",
+      );
+    } finally {
+      await Deno.remove(fx.tmp, { recursive: true });
+    }
+  },
+});
 
 Deno.test({
   name:
@@ -386,6 +423,11 @@ Deno.test({
         await remoteFile(fx, "worker/deno/lib/a.ts"),
         FORMATTED_TS,
       );
+      const subjects = await git(
+        ["log", "--format=%s", `${fx.remoteTipBefore}..${BRANCH}`],
+        fx.upstream,
+      );
+      assertEquals(subjects.split("\n")[0], CITED_SUBJECT);
     } finally {
       await Deno.remove(fx.tmp, { recursive: true });
     }
@@ -486,6 +528,11 @@ Deno.test({
         await remoteFile(fx, "worker/deno/lib/a.ts"),
         FORMATTED_TS,
       );
+      const subjects = await git(
+        ["log", "--format=%s", `${fx.remoteTipBefore}..${BRANCH}`],
+        fx.upstream,
+      );
+      assertEquals(subjects.split("\n")[0], CITED_SUBJECT);
     } finally {
       await Deno.remove(fx.tmp, { recursive: true });
     }
