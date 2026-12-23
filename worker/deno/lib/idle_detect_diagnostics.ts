@@ -122,6 +122,8 @@ import { IDLE_TASK_LABEL } from "./idle_task_issue.ts";
 import { recordRepoProbeBestEffort } from "./monitored_repo_access.ts";
 import { extractDeploymentPrerequisites } from "./deployment_prerequisites.ts";
 import { collectDeployedPrerequisites } from "./dependency_landed.ts";
+import { collectMilestoneReleasedIssues } from "./milestone_released_issues.ts";
+import type { IssueCache } from "./issue_cache.ts";
 import { extractDependencyReferencesDetailed } from "./issue_dependencies.ts";
 import { isTimeDeferred } from "./time_deferral.ts";
 
@@ -556,10 +558,20 @@ export interface ClassifyOptions {
    * open milestone 32) were counted claimable, so `mis_classification` fired
    * against a scan that was right.
    *
+   * These titles say whether the hold can fire;
+   * {@link ClassifyOptions.milestoneReleasedIssues} carries the claim gate's
+   * verdict for the closed dependencies (Issue #5763).
+   *
    * Omitted or empty means "no data" and no issue is excluded by this hold —
    * the same fail-safe as `openPRs`.
    */
   openMilestones?: ReadonlySet<string>;
+  /**
+   * Issues whose closed same-repo dependencies the claim gate releases, from
+   * `collectMilestoneReleasedIssues` (Issue #5763). Omitted, or an issue not
+   * in it → the hold stays while another milestone is open.
+   */
+  milestoneReleasedIssues?: ReadonlySet<number>;
   /** Closed prerequisites with successful deployment evidence this scan. */
   deployedPrerequisites?: ReadonlySet<number>;
   /**
@@ -602,9 +614,10 @@ export interface ClassifyOptions {
  *
  * `openMilestones` models the cross-milestone hold (Issue #2533, mirroring the
  * census's Issue #2455 parameter): a same-repo dependency that is *closed*
- * still holds this issue while any **other** milestone of the repo is open,
- * because `isDependencyBlocked` (Issue #2173) refuses it until that milestone
- * merges. Empty means "no data" and no hold is applied.
+ * may still hold this issue while any **other** milestone of the repo is open
+ * (Issue #2173). `milestoneReleased` is the claim gate's own verdict that it
+ * releases every closed dependency of this issue (Issue #5763); without it the
+ * hold stays. Empty `openMilestones` means "no data" and no hold is applied.
  *
  * Deployment prerequisites remain held until positive deployment evidence,
  * independently of milestone state (Issue #5725). Missing evidence holds.
@@ -617,6 +630,7 @@ function isDependencyBlockedByOpenIssue(
   candidateMilestone: string,
   openMilestones: ReadonlySet<string> = new Set<string>(),
   deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
+  milestoneReleased = false,
 ): boolean {
   if (body === undefined) return false;
   const deploymentHeld = extractDeploymentPrerequisites(body).some(
@@ -627,12 +641,6 @@ function isDependencyBlockedByOpenIssue(
   const lowerRepo = repo.trim().toLowerCase();
   // The candidate's own milestone is never a cross-milestone blocker: an
   // issue is not held by the milestone it already sits in.
-  // SIMPLE-ON-PURPOSE: the closed dependency's own milestone is not fetched, so
-  // this models the hold's precondition — some other milestone of the repo is
-  // open — exactly as the census does (Issue #2455). It over-holds towards
-  // "not claimable", the direction that cannot manufacture a false
-  // `mis_classification` ALERT — upgrade when the audit already has each
-  // dependency's milestone to hand without an extra API call per tick.
   const otherMilestoneOpen = [...openMilestones].some(
     (title) => title !== candidateMilestone,
   );
@@ -643,7 +651,7 @@ function isDependencyBlockedByOpenIssue(
       return knownRepos.size === 0 || knownRepos.has(refRepo);
     }
     if (openIssueNumbers.has(ref.number)) return true;
-    return otherMilestoneOpen;
+    return otherMilestoneOpen && !milestoneReleased;
   });
 }
 
@@ -886,6 +894,7 @@ export function classifyIssues(
         issue.milestone,
         openMilestones,
         opts.deployedPrerequisites,
+        opts.milestoneReleasedIssues?.has(issue.number),
       )
     ) {
       result.push({
@@ -1191,12 +1200,18 @@ export interface AuditClaimableStateOptions {
    * {@link ClassifyOptions.openMilestones} (Issue #2533).
    *
    * Production wires this to the cached `fetchOpenMilestoneClosedCounts`
-   * listing, so the gate costs one cached read per repo and no extra API call
-   * per tick. Omit it — or let it reject — and the audit falls back to no
-   * cross-milestone hold, exactly as before this option existed, which is the
-   * same fail-open contract as `openPRsFn`.
+   * listing, so the milestone read itself costs one cached read per repo and
+   * no extra API call per tick. Omit it — or let it reject — and the audit
+   * falls back to no cross-milestone hold, exactly as before this option
+   * existed, which is the same fail-open contract as `openPRsFn`.
    */
   openMilestonesFn?: (repo: string) => Promise<ReadonlySet<string>>;
+  /**
+   * Iteration cache for the dependency-release lookup (Issue #5763). It only
+   * saves repeat reads of dependency states; omitted → each is read through
+   * `ghCommandFn`.
+   */
+  issueCache?: IssueCache;
   /**
    * True when this run is holding `issueNumber` in `repo` back regardless of
    * what GitHub says (Issue #655) — the same `isIssueInCooldown` predicate
@@ -1440,6 +1455,14 @@ export async function auditClaimableState(
       issues,
       ghFn,
     );
+    // Issue #5763: which closed dependencies the claim gate releases.
+    const milestoneReleasedIssues = await collectMilestoneReleasedIssues(
+      repo,
+      issues,
+      openMilestones,
+      ghFn,
+      { cache: opts.issueCache, log },
+    );
     const verdicts = classifyIssues(issues, {
       workerUser: opts.workerUser,
       pushCapableAuthors: opts.pushCapableAuthors,
@@ -1452,6 +1475,7 @@ export async function auditClaimableState(
       // Issue #2533: a dependency closed inside another open milestone is
       // held by the scan until that milestone merges.
       openMilestones,
+      milestoneReleasedIssues,
       deployedPrerequisites,
       // Issue #1249: the audit already knows which repositories the fleet
       // monitors, so a dependency on anything else is not a blocker it can
