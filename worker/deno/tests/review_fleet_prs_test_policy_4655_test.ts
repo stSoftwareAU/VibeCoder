@@ -485,6 +485,7 @@ Deno.test("governing issues: cross-repo OWNER needs an explicitly trusted login"
   const denied = await resolveGoverningIssues(FLEET, TRUST, fakeGh(fx).runGh);
   assertEquals(denied.issues, []);
   assert(denied.problems.some((p) => p.includes("not by a trusted author")));
+  assertEquals(denied.awaitingApproval, []);
   const allowed = await resolveGoverningIssues(
     FLEET,
     { trustedLogins: ["Stranger"], fleetWorkerLogins: [] },
@@ -583,7 +584,7 @@ Deno.test("governing issues: an anchored Part of line counts; prose and other re
   assertFalse(g2.calls.some((c) => (c[1] ?? "").includes("other/repo")));
 });
 
-Deno.test("governing issues: an untrusted author is rejected by a problem", async () => {
+Deno.test("governing issues: an untrusted author is listed as awaiting approval, not as a problem (Issue #6101)", async () => {
   const r = await resolveGoverningIssues(
     FLEET,
     TRUST,
@@ -598,11 +599,8 @@ Deno.test("governing issues: an untrusted author is rejected by a problem", asyn
     }).runGh,
   );
   assertEquals(r.issues, []);
-  assert(
-    r.problems.some((p) =>
-      p.includes("acme/widgets#3416 is not by a trusted author")
-    ),
-  );
+  assertEquals(r.awaitingApproval, [{ repo: "acme/widgets", number: 3416 }]);
+  assertEquals(r.problems, []);
 });
 
 Deno.test("governing issues: a pull request is rejected even with a trusted author", async () => {
@@ -869,10 +867,10 @@ Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER 
     fakeGh({ ...claimFx(fleetLabels), issues: asMember(FLEET_AUTHOR) }).runGh,
   );
   assertEquals(byAssociation.issues, []);
-  assert(
-    byAssociation.problems.some((p) => p.includes("not by a trusted author")),
-    JSON.stringify(byAssociation.problems),
-  );
+  assertEquals(byAssociation.awaitingApproval, [
+    { repo: "acme/widgets", number: 4733 },
+  ]);
+  assertEquals(byAssociation.problems, []);
 
   // (b) A fleet login in trustedLogins does not trust it either (byLogin route).
   const byLogin = await resolveGoverningIssues(
@@ -884,10 +882,10 @@ Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER 
     fakeGh({ ...claimFx(fleetLabels), issues: asMember(FLEET_AUTHOR) }).runGh,
   );
   assertEquals(byLogin.issues, []);
-  assert(
-    byLogin.problems.some((p) => p.includes("not by a trusted author")),
-    JSON.stringify(byLogin.problems),
-  );
+  assertEquals(byLogin.awaitingApproval, [
+    { repo: "acme/widgets", number: 4733 },
+  ]);
+  assertEquals(byLogin.problems, []);
 
   // (c) A non-fleet approval, a trusted login's top-priority, makes it usable.
   const approved = await resolveGoverningIssues(
@@ -940,6 +938,7 @@ Deno.test("claim rule: a fleet service account's issue is not trusted by MEMBER 
     fleetOwner.problems.some((p) => p.includes("not by a trusted author")),
     JSON.stringify(fleetOwner.problems),
   );
+  assertEquals(fleetOwner.awaitingApproval, []);
   const strangerOwner = await resolveGoverningIssues(
     FLEET,
     { trustedLogins: ["stranger"], fleetWorkerLogins: [FLEET_AUTHOR] },
@@ -997,10 +996,12 @@ Deno.test("claim rule: a label added by a fleet worker login, or by an unknown l
     });
     const r = await resolveGoverningIssues(FLEET, policy, g.runGh);
     assertEquals(r.issues, [], `adder ${adder}`);
-    assert(
-      r.problems.some((p) => p.includes("not by a trusted author")),
-      `adder ${adder}: ${JSON.stringify(r.problems)}`,
+    assertEquals(
+      r.awaitingApproval,
+      [{ repo: "acme/widgets", number: 4733 }],
+      `adder ${adder}`,
     );
+    assertEquals(r.problems, [], `adder ${adder}`);
   }
 });
 
@@ -1228,6 +1229,7 @@ Deno.test("claim rule: a cross-repo issue by an untrusted author is refused with
     0,
   );
   assertEquals(g.calls.filter((c) => c[1] === "graphql").length, 0);
+  assertEquals(r.awaitingApproval, []);
 });
 
 Deno.test("claim rule: a timeline or edit-history read failure is a fetch failed problem, and the assessment retries", async () => {
@@ -1412,10 +1414,10 @@ Deno.test("snapshot policy: a fleet bot's issue claimed by a trusted login is go
       fakeGh(botIssueFx("nleck")).runGh,
     );
     assertEquals(control.issues, []);
-    assert(
-      control.problems.some((p) => p.includes("not by a trusted author")),
-      JSON.stringify(control.problems),
-    );
+    assertEquals(control.awaitingApproval, [
+      { repo: "acme/widgets", number: 4733 },
+    ]);
+    assertEquals(control.problems, []);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -1431,10 +1433,10 @@ Deno.test("snapshot policy: work-on added by an untrusted login does not make th
       fakeGh(botIssueFx("mallory")).runGh,
     );
     assertEquals(r.issues, []);
-    assert(
-      r.problems.some((p) => p.includes("not by a trusted author")),
-      JSON.stringify(r.problems),
-    );
+    assertEquals(r.awaitingApproval, [
+      { repo: "acme/widgets", number: 4733 },
+    ]);
+    assertEquals(r.problems, []);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }
@@ -1916,6 +1918,142 @@ Deno.test("negative: no usable governing issue", async () => {
     (await assess([note({ requirementQuote: undefined, kind: "other" })]))
       .result,
   );
+  // With a quote there is no text to search: only the link finding (Issue #6101).
+  const quoted = await assess([note()], {
+    fx: {
+      pr: {
+        closingIssuesReferences: [],
+        headRefName: "feature/x",
+        body: "Nothing.",
+      },
+    },
+  });
+  assertEquals(quoted.result.findings, [{
+    file: "tests/retry_test.ts",
+    line: 7,
+    problem:
+      'no usable governing issue: link the issue this change serves with "Closes #N" or an anchored "Part of #N" line',
+    fix: "Link the issue that requires this test change",
+  }]);
+});
+
+// ----- a correctly linked issue awaiting approval (Issue #6101) -------------
+
+const APPROVAL_POLICY = effectiveTestPolicy({
+  allowed_authors: ["nleck"],
+  service_accounts: [FLEET_AUTHOR],
+});
+const ONE_AWAITING = {
+  file: "tests/retry_test.ts",
+  line: 7,
+  problem:
+    "the linked issue #4733 was filed by an account that is not a trusted author, and no trusted person has approved it",
+  fix:
+    "A trusted person must add work-on or top-priority to #4733. The link is correct: do not relink it or file another issue, and no push clears this",
+};
+const assessAwaiting = async (fx: Fx) =>
+  (await assess([note()], { fx, policy: APPROVAL_POLICY })).result;
+
+Deno.test("awaiting approval: one unapproved linked issue asks for a label, not a relink (Issue #6101)", async () => {
+  const r = await assessAwaiting(claimFx([]));
+  assertEquals(r.findings, [ONE_AWAITING]);
+  assertEquals(r.approved, []);
+  // The control: the same fixture with a trusted approval passes.
+  assertApproved(
+    await assessAwaiting(
+      claimFx([labelled("top-priority", "nleck", ADDED_AT)]),
+    ),
+  );
+});
+
+Deno.test("awaiting approval: two unapproved linked issues are both named in one finding (Issue #6101)", async () => {
+  const r = await assessAwaiting({
+    ...claimFx([]),
+    pr: { ...CLOSES_4733, body: "Closes #4733\n\nPart of #4734" },
+    issues: { [ISSUE_KEY]: ISSUE_4733, "acme/widgets#4734": ISSUE_4733 },
+  });
+  assertEquals(r.findings, [{
+    file: "tests/retry_test.ts",
+    line: 7,
+    problem:
+      "the linked issues #4733, #4734 were filed by accounts that are not trusted authors, and no trusted person has approved any of them",
+    fix:
+      "A trusted person must add work-on or top-priority to whichever of #4733, #4734 requires this test change. The links are correct: do not relink them or file another issue, and no push clears this",
+  }]);
+  assertEquals(r.approved, []);
+});
+
+Deno.test("awaiting approval: other unusable links are appended to the problem (Issue #6101)", async () => {
+  const r = await assessAwaiting({
+    ...claimFx([]),
+    pr: { ...CLOSES_4733, body: "Closes #4733\n\nPart of other/repo#9" },
+  });
+  assertEquals(r.findings, [{
+    ...ONE_AWAITING,
+    problem:
+      `${ONE_AWAITING.problem}. Other links not used: Part of other/repo#9 is ignored: a Part of line names an issue in this repo as #N`,
+  }]);
+});
+
+Deno.test("awaiting approval: a refusal a label cannot fully answer keeps the link wording and raises no quote finding (Issue #6101)", async () => {
+  const crossRepo: Fx = {
+    pr: {
+      ...PR_VIEW,
+      closingIssuesReferences: [{
+        number: 3416,
+        repository: { name: "other", owner: { login: "stranger" } },
+      }],
+    },
+    issues: {
+      "stranger/other#3416": {
+        ...ISSUE_3416,
+        user: { login: "stranger" },
+        author_association: "OWNER",
+      },
+    },
+  };
+  const editedAfterApproval = claimFx(
+    [labelled("top-priority", "nleck", ADDED_AT)],
+    [{ editedAt: AFTER_ADD, editor: "mallory" }],
+  );
+  const cases: [Fx, string][] = [
+    [crossRepo, "stranger/other#3416 is not by a trusted author"],
+    [editedAfterApproval, "edited by an untrusted account"],
+  ];
+  for (const [fx, reason] of cases) {
+    const r = await assessAwaiting(fx);
+    assertEquals(r.findings.length, 1, JSON.stringify(r.findings));
+    const [finding] = r.findings;
+    assert(
+      finding!.problem.startsWith(
+        "no usable governing issue: link the issue",
+      ),
+      finding!.problem,
+    );
+    assert(finding!.problem.includes(reason), finding!.problem);
+    assertEquals(finding!.fix, "Link the issue that requires this test change");
+  }
+});
+
+Deno.test("awaiting approval: beside a usable issue, a quote only the unapproved issue holds is not found (Issue #6101)", async () => {
+  const r = await assessAwaiting({
+    pr: { ...PR_VIEW, body: "Closes #3416\n\nPart of #4733" },
+    issues: {
+      "acme/widgets#3416": {
+        ...ISSUE_3416,
+        body: "Nothing about retries here.",
+      },
+      [ISSUE_KEY]: ISSUE_4733,
+    },
+  });
+  assertEquals(r.findings, [{
+    file: "tests/retry_test.ts",
+    line: 7,
+    problem:
+      `requirement quote is not found in a linked issue (comments never count): ${REQUIRED}`,
+    fix:
+      "Quote the acceptance text verbatim from a linked issue's title or body",
+  }]);
 });
 
 Deno.test("negative: an owner verdict is a comment-only reason, and needs a question", async () => {
