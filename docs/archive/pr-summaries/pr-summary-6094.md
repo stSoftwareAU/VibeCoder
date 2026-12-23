@@ -32,6 +32,10 @@ again until a trusted login releases it. Closes #6094.
   (`worker/deno/lib/worker_record_block.ts`) is added to the strict record-block
   grammar, so the content-approval digest strips it like the other three record
   lines.
+- **Caches:** the hold changes the issue body, so both closers drop their cached
+  issue data whenever the line is written, first time or written back
+  (`dependencyRecordEditedBody` in `blocked_criteria_dependencies.ts` decides).
+  Discovery then sees the hold on its next read.
 - **Docs:** `docs/INTERNALS.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` (C10),
   `DESIGN-PRINCIPLES.md` and the PR note `buildMissingCriteriaPrNote` now
   describe the hold and its trusted-edit release. The hold comment now says a
@@ -102,7 +106,7 @@ again until a trusted login releases it. Closes #6094.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@aaf9472ab684 — since
+- Intent revalidation: review — reviewed main@7f5e35b15281 — since
   2026-12-22T10:08:55Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE: `dependencies.length` is named without a
   directory and is not a file at the root of main, so it was not checked.
@@ -144,6 +148,8 @@ Issue numbers this diff cites as provenance:
   gated issue instead of holding the PR.
 - #5879: Isolate each LLM run with a single-repository GitHub App token and
   automatic renewal (cited in the Test Plan for the credential mask).
+- #6082: Live credential-mount probe in credential_isolation_5849_test.ts fails
+  ./quality.sh inside agent runs (PermissionDenied on lstat).
 
 ## Test Plan
 
@@ -166,6 +172,11 @@ Issue numbers this diff cites as provenance:
     - the same criterion in a pure-evidence body, an evidence-successor body
       (`Requires deployment of #5800`) and a body with no acceptance list: held,
       with one comment naming the step and `isTimeDeferred` true.
+    - an untrusted deletion written back: the line returns, no second comment, and
+      a seeded `IssueCache` entry is gone afterwards; the control, a hold line
+      already present, makes no write and keeps the cached entry. These four
+      tests replace `Deno.env.get` inside their own test worker to name the
+      fleet login, so the shared process environment is never written.
   - Direct calls to `recordBlockedCriteriaDependencies`, release by deletion:
     - deleted by a trusted login after the hold edit: `released`, no write;
     - deleted by `mallory`: `restored`, the line is written back, one edit and
@@ -217,70 +228,42 @@ Issue numbers this diff cites as provenance:
     edited and passes.
 - **New ledger slice:** `docs/audits/lib-sweep-coverage/top-up-6094.json` claims
   `external_action_hold.ts` for `worker/deno/tests/lib_sweep_coverage_test.ts`.
-- **Red check of this pass's fix.** I ran the new test file against the previous
-  head's `blocked_criteria_dependencies.ts`. Thirteen tests failed: the six
-  never-split bodies (three through each closer), all six deletion tests, and
-  the mixed-body "reads only the body" test. All 34 pass on the new head.
-- **Regression run on the final head.** I ran `deno test -A` (from
-  `worker/deno`, stdin from `/dev/null`) over the new and edited tests plus
-  every test file that names a changed file: `closing_keyword_neutralise_4783`,
-  `closure_status_spelling_5053`, `closure_verdict_recovery`,
-  `handle_no_changes_time_deferral`, `idle_decision_census`,
-  `idle_detect_diagnostics`, `issue_prompt_criteria_less_closure_4477`,
-  `missing_criteria_requeue_docs_4304`, `missing_criterion_close_guard_3177`,
-  `review_scope_partial_increment_5896`, `test_plan_recount_wrap_3356`,
-  `time_deferral`, `mixed_verification_intake_5971`, `part_of_only_close_5135`,
-  `issue_lifecycle`, `issue_lifecycle_cache`, `closure_criterion_match`,
-  `closure_met_check_3766`, `worker_record_block`, `lib_sweep_coverage`,
-  `degraded_delivery`, and the pr-issue-linking, issue-edit-actor,
-  trust-snapshot, diagnose-issue, content-approval, pickup-content-integrity and
-  docs tests. Result: 1,305 passed, 0 failed. After restoring the docs (below),
-  the docs, threat-model and core tests ran again: 613 passed, 0 failed.
-  `deno check` and `deno lint` on the changed files, `deno fmt --check` over
-  `worker/deno`, and `markdownlint-cli2` over the changed docs are clean.
-  - While editing, `deno fmt` run from `worker/deno` re-wrapped the root
-    `SECURITY.md`, `docs/INTERNALS.md` and `docs/THREAT-MODEL.md`. I restored
-    them from the branch and re-applied only the hold-release edits.
-- The `subjectOf` parameter widening from the previous pass is reverted:
-  `closure_criterion_match.ts` is identical to `main` again.
-- **Full `./quality.sh` on the previous head**, before the carve-out fix. It was
-  not re-run in this pass; the worker re-runs the gate. Every stage passed
-  except one Deno test. Passing stages: Deno type check, fmt, lint, the
-  chokepoint and hygiene checks, completeness checks, mermaid, markdownlint,
-  semgrep, gitleaks and the release-tag ruleset. In the Deno test stage, 40,271
-  tests passed, 1 failed and 8 were ignored.
-  - The failure is `credential_isolation_5849_test.ts`, a live, optional test:
-    `PermissionDenied: Permission denied (os error 13): lstat '/home/vibe/.vibe-coder/credentials/gh'`.
-    The coding agent runs in a namespace where that directory is masked with a
-    mode-000 tmpfs (Issue #5879, `worker/deno/lib/agent_credential_mask.ts`), so
-    the test cannot read it from this session.
-  - The same test, run alone on a clean `origin/main` worktree in this session,
-    fails with the same error. This diff touches neither the test nor anything
-    it imports.
-- Earlier runs on this branch fixed two gate failures:
-  `comments_no_vibecoder_numbers_4641` (issue numbers removed from posted texts)
-  and `lib_sweep_coverage` (new top-up slice).
-- **Whole unit suite on an earlier head (`f089564932`), before this pass's
-  fix.** It was not re-run on the final head. I ran `deno task test:unit` over
-  every `worker/deno/tests/*_test.ts` file in four batches, with stdin from
-  `/dev/null`: the 198 tests that name a changed file, 119 directory-scanning
-  tests, and the remaining 2,295 split into two halves. The integration suites
-  the runner skips were not run. Result: 34,317 passed in the two halves and the
-  scanning batch, with 0 failed. In the changed-file batch, 3,728 passed and 1
-  failed. The failure is the masked `credential_isolation_5849_test.ts` live
-  probe described above, tracked by open #6082 ("Live credential-mount probe in
-  credential_isolation_5849_test.ts fails ./quality.sh inside agent runs
-  (PermissionDenied on lstat)").
+- **Red checks.** The two cache tests for a written-back hold failed before
+  `dependencyRecordEditedBody` existed (the cache still returned
+  `[{ number: 42 }]` where `null` was expected) and pass now. Against the code
+  before the never-split and trusted-deletion rules, thirteen tests in the new
+  file failed: the six never-split bodies, the six deletion tests, and the
+  mixed-body "reads only the body" test. All pass now.
+- **Whole unit suite on the final code**, through `deno task test:unit` in
+  batches covering all 2,612 `worker/deno/tests/*_test.ts` files (the runner
+  skips the integration suites). Every parallel pass and every serial file
+  passed, except:
+  - `credential_isolation_5849_test.ts`: 1 failure, `PermissionDenied:
+    Permission denied (os error 13): lstat
+    '/home/vibe/.vibe-coder/credentials/gh'`. That directory is masked inside an
+    agent session (Issue #5879). Open issue #6082 tracks it, and this diff
+    touches neither the test nor the mask.
+  - `doc_prose_scope_lexer_test.ts`: its wall-clock growth check failed once
+    while other work shared the host (67 ms against a 50 ms allowance), then
+    passed alone, 4 passed and 0 failed. This diff does not touch it.
+  - `run_ps1_launcher_test.ts`: did not finish within 270 seconds in this
+    session and printed no result, so it is **not verified here**. This diff
+    does not touch it or the PowerShell launcher.
+- **`./quality.sh` did not complete.** It was stopped at a 1,700-second limit
+  during the Deno test stage, on a host shared with other runs. The stages that
+  reported before that passed: the chokepoint and hygiene checks, completeness
+  checks, mermaid, markdownlint, semgrep, gitleaks, the release-tag ruleset and
+  Deno lint. `config integration` and `checkov` were skipped by the gate. Run
+  separately: `deno fmt --check` over `worker/deno`, and `deno check` on the
+  changed files, both clean.
 
 Not done or not checked:
 
-- The credential live test could not pass inside the agent's masked namespace. I
-  did not check whether the worker's pre-push gate runs inside or outside that
-  namespace.
-- Both earlier pre-push blocks quoted only `deno task test:unit (2270 files)` /
-  `(2272 files)` `failed with exit code 1`. The failing test was cut off in the
-  worker log as well. The whole-suite run above found no failure other than the
-  masked live probe, so I could not reproduce another cause.
+- A complete `./quality.sh` pass, and `run_ps1_launcher_test.ts`, as above. The
+  worker runs its own gate before the PR is raised.
+- Both earlier pre-push blocks quoted only `deno task test:unit` `failed with
+  exit code 1`, with the failing test cut off. No failure caused by this diff was
+  found, so their cause is not confirmed.
 - Release by a trusted comment or re-label was not implemented. Only release by
   a trusted edit was.
 - Between an untrusted deletion and the next closer pass, discovery may claim
