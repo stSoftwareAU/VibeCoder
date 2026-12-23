@@ -1020,6 +1020,7 @@ other Azure accounts remain outside the built-in allowlist.
 | `productionresultssa199.blob.core.windows.net` | GitHub         | always                                     | Actions job logs and artefacts (Issue #4412)                                                    |
 | `registry.npmjs.org`                           | Registry       | always                                     | npm packages                                                                                    |
 | `jsr.io`                                       | Registry       | always                                     | JSR packages                                                                                    |
+| `api.jsr.io`                                   | Registry       | always                                     | JSR publish times for the release-age audit (Issue #6113)                                       |
 | `deno.land`                                    | Registry       | always                                     | Deno standard modules and binaries                                                              |
 | `esm.sh`                                       | Registry       | always                                     | npm packages as ES modules for Deno projects                                                    |
 | `crates.io`                                    | Registry       | always                                     | Cargo registry API                                                                              |
@@ -1031,6 +1032,7 @@ other Azure accounts remain outside the built-in allowlist.
 | `dl.deno.land`                                 | Registry       | always                                     | Deno release downloads                                                                          |
 | `cdn.playwright.dev`                           | Registry       | always                                     | Playwright browser downloads                                                                    |
 | `semgrep.dev`                                  | Registry       | always                                     | Semgrep `p/default` rules for the quality gate's SAST stage (Issue #4412)                       |
+| `api.osv.dev`                                  | Advisory       | always                                     | OSV advisory lookups for dependency refreshes (Issue #6113)                                     |
 | `releases.rs`                                  | Documentation  | always                                     | Rust release notes, which toolchain-upgrade issues link to (Issue #5146)                        |
 | `api.anthropic.com`                            | Agent provider | `claude` provider enabled                  | Messages API                                                                                    |
 | `console.anthropic.com`                        | Agent provider | `claude` provider enabled                  | OAuth token refresh                                                                             |

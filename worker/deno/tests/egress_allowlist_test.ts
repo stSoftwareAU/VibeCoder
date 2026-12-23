@@ -29,6 +29,7 @@ const GITHUB_HOSTS = [
 const REGISTRY_HOSTS = [
   "registry.npmjs.org",
   "jsr.io",
+  "api.jsr.io",
   "deno.land",
   "dl.deno.land",
   "esm.sh",
@@ -41,6 +42,10 @@ const REGISTRY_HOSTS = [
   "cdn.playwright.dev",
   "semgrep.dev",
 ];
+
+// The advisory database the dependency refresh and its security-fix exemption
+// ask before accepting a version (Issue #6113).
+const ADVISORY_HOSTS = ["api.osv.dev"];
 
 // Reference documentation an agent is asked to read, such as the Rust release
 // notes a toolchain-upgrade issue links to (Issue #5146).
@@ -69,7 +74,12 @@ const PROVIDER_HOSTS: Readonly<Record<string, string[]>> = {
 
 const ALL_PROVIDER_HOSTS = Object.values(PROVIDER_HOSTS).flat();
 
-const BASE_ONLY = [...GITHUB_HOSTS, ...REGISTRY_HOSTS, ...DOCUMENTATION_HOSTS];
+const BASE_ONLY = [
+  ...GITHUB_HOSTS,
+  ...REGISTRY_HOSTS,
+  ...ADVISORY_HOSTS,
+  ...DOCUMENTATION_HOSTS,
+];
 
 Deno.test("Actions storage allows current exact ranges and refuses gaps and lookalikes (Issue #4412)", () => {
   const hosts = resolveEgressAllowlist({
@@ -151,6 +161,7 @@ Deno.test("resolveEgressAllowlist - api.imgbb.com is present iff imgbb is config
     ...GITHUB_HOSTS,
     "api.imgbb.com",
     ...REGISTRY_HOSTS,
+    ...ADVISORY_HOSTS,
     ...DOCUMENTATION_HOSTS,
   ]);
 
@@ -169,6 +180,7 @@ Deno.test("resolveEgressAllowlist - GitHub and registry hosts are always present
   assertEquals(out, [
     ...GITHUB_HOSTS,
     ...REGISTRY_HOSTS,
+    ...ADVISORY_HOSTS,
     ...DOCUMENTATION_HOSTS,
   ]);
 
@@ -177,9 +189,26 @@ Deno.test("resolveEgressAllowlist - GitHub and registry hosts are always present
     imgbbConfigured: true,
   });
   for (
-    const host of [...GITHUB_HOSTS, ...REGISTRY_HOSTS, ...DOCUMENTATION_HOSTS]
+    const host of [
+      ...GITHUB_HOSTS,
+      ...REGISTRY_HOSTS,
+      ...ADVISORY_HOSTS,
+      ...DOCUMENTATION_HOSTS,
+    ]
   ) {
     assertEquals(all.includes(host), true, host);
+  }
+});
+
+Deno.test("resolveEgressAllowlist - the JSR and OSV API hosts are exact entries, not wildcards (Issue #6113)", () => {
+  const out = resolveEgressAllowlist({
+    enabledProviderIds: [],
+    imgbbConfigured: false,
+  });
+  assertEquals(out.includes("api.jsr.io"), true);
+  assertEquals(out.includes("api.osv.dev"), true);
+  for (const host of ["osv.dev", "*.osv.dev", "*.jsr.io"]) {
+    assertEquals(out.includes(host), false, host);
   }
 });
 
