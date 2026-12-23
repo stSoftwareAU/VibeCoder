@@ -282,13 +282,13 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    a change you report as `none` is a finding. An edited file it cannot read is
    reported as not scanned, also a finding without an entry. (b) For an
    `expected-value` note whose quote is found in a governing issue, a finding,
-   once per file for each replaced statement, when the head gives it a value
-   the quote states (a number, a whole string or a boolean) and a base commit
-   since that issue was created, which does not cite a governing issue holding
-   the quote, had changed that value to a different one (parent snapshots
-   walked newest first, renames followed), or when that walk cannot finish or
-   the file could not be scanned. Any other new expected value is yours to
-   judge in the note.
+   once per file for each replaced statement, when the head keeps its shape but
+   gives it a value the quote states (a number, a whole string or a boolean) and
+   a base commit since that issue was created, which does not cite a governing
+   issue holding the quote, had changed that value to a different one (parent
+   snapshots walked newest first, renames followed), or when that walk cannot
+   finish or the file could not be scanned. Any other new expected value is
+   yours to judge in the note.
    The pre-PR verifier runs check (a) on its local checkout; check (b) runs only in
    the fleet reviewer.
 6. {{PREVIOUS_FINDINGS}}

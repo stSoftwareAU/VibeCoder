@@ -1560,10 +1560,11 @@ limits, left to the model's review: an assertion disabled by dead code
 (`if (false)`) or an early `return`, and a removal offset by an added
 statement of the same kind in the same file. (b) For an `expected-value` note
 whose quote is found in a governing issue, a replaced statement is a finding,
-once per file, when the head gives it a value the quote states (a number, a
-whole string or a boolean) and a base commit since the issue was created, which
-does not cite a governing issue holding the quote, had changed that value to a
-different one. Parent snapshots are walked newest first, following base
+once per file, when the head keeps its shape but gives it a value the quote
+states (a number, a whole string or a boolean) and a base commit since the issue
+was created, which does not cite a governing issue holding the quote, had
+changed that value to a different one. Parent snapshots are walked newest first,
+following base
 renames; when that walk cannot finish for such a statement, or the file could
 not be scanned, it is a finding too. Commit dates alone are never a finding:
 any other new expected value, a re-measured figure included, is judged from the
