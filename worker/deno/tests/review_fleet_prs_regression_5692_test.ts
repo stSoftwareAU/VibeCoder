@@ -1763,6 +1763,183 @@ for (const { layout, parent, base, head, reported } of FEE_LAYOUTS) {
   });
 }
 
+const NEWER_COMMIT = "d00d" + "3".repeat(36);
+
+// Two base commits since the issue, the older one first: `before` precedes it,
+// `between` is what it left, and `base` is what the newer one left.
+async function assessTwoCommits(
+  texts: { before: string; between: string; base: string; head: string },
+  olderMessage = "",
+): Promise<TestChangeAssessment> {
+  const file = "tests/fee_test.ts";
+  const quote = "The fee is 5";
+  return await assess({
+    base: { [file]: texts.base },
+    head: { [file]: texts.head },
+    issueCreatedAt: "2026-01-01T00:00:00Z",
+    issueBody: quote,
+    commits: [
+      { ...FEE_COMMIT, message: olderMessage },
+      {
+        ...FEE_COMMIT,
+        sha: NEWER_COMMIT,
+        date: "2026-07-01T00:00:00Z",
+        parent: BASE_COMMIT,
+      },
+    ],
+    parentFiles: {
+      [PARENT_COMMIT]: { [file]: texts.before },
+      [BASE_COMMIT]: { [file]: texts.between },
+    },
+  }, { notes: [{ ...feeNote(), requirementQuote: quote }] });
+}
+
+const terms = (fee: number, total: number, assertion = "assertEquals") =>
+  `${assertion}(terms(), { fee: ${fee}, total: ${total} });`;
+const charged = (assertion: string) => feeTests(["fee is charged", assertion]);
+
+const TWO_COMMIT_HISTORIES: {
+  history: string;
+  before: string;
+  between: string;
+  base: string;
+  head: string;
+  olderMessage?: string;
+  // The base statement the older commit is reported for.
+  reported?: string;
+}[] = [
+  {
+    history: "the older commit changed the stated value, the newer one did not",
+    before: charged(terms(3, 100)),
+    between: charged(terms(7, 100)),
+    base: charged(terms(7, 118)),
+    head: charged(terms(5, 121)),
+    reported: terms(7, 118),
+  },
+  {
+    history: "neither commit changed the stated value",
+    before: charged(terms(7, 90)),
+    between: charged(terms(7, 100)),
+    base: charged(terms(7, 118)),
+    head: charged(terms(5, 121)),
+  },
+  {
+    history: "the newer commit only reworded the assertion",
+    before: charged(terms(3, 100)),
+    between: charged(terms(7, 100)),
+    base: charged(terms(7, 100, "assertStrictEquals")),
+    head: charged(terms(5, 100, "assertStrictEquals")),
+    reported: terms(7, 100, "assertStrictEquals"),
+  },
+  {
+    history: "a same-issue commit set the value the newer one kept",
+    before: charged(terms(3, 100)),
+    between: charged(terms(7, 100)),
+    base: charged(terms(7, 118)),
+    head: charged(terms(5, 121)),
+    olderMessage: "Fee part one (#77)",
+  },
+  {
+    history: "another test holds a different value in the same shape",
+    before: feeTests(
+      ["fee is charged", terms(7, 90)],
+      ["express fee is charged", terms(9, 40)],
+    ),
+    between: feeTests(
+      ["fee is charged", terms(7, 100)],
+      ["express fee is charged", terms(9, 50)],
+    ),
+    base: feeTests(
+      ["fee is charged", terms(7, 118)],
+      ["express fee is charged", terms(9, 60)],
+    ),
+    head: feeTests(
+      ["fee is charged", terms(5, 121)],
+      ["express fee is charged", terms(9, 60)],
+    ),
+  },
+  {
+    history: "the older commit moved the assertion as it changed the value",
+    before: feeTests(
+      ["fee is charged", terms(3, 100)],
+      ["express fee is charged", "assert(express);"],
+    ),
+    between: feeTests(
+      ["fee is charged", "assert(charged);"],
+      ["express fee is charged", "assert(express);"],
+      ["the standard fee is charged", terms(7, 100)],
+    ),
+    base: feeTests(
+      ["fee is charged", "assert(charged);"],
+      ["express fee is charged", "assert(express);"],
+      ["the standard fee is charged", terms(7, 118)],
+    ),
+    head: feeTests(
+      ["fee is charged", "assert(charged);"],
+      ["express fee is charged", "assert(express);"],
+      ["the standard fee is charged", terms(5, 121)],
+    ),
+    reported: terms(7, 118),
+  },
+  {
+    history: "the older commit added an assertion above the one it changed",
+    before: charged(terms(3, 100)),
+    between: charged(`${terms(9, 40)}\n  ${terms(7, 100)}`),
+    base: charged(`${terms(9, 40)}\n  ${terms(7, 118)}`),
+    head: charged(`${terms(9, 40)}\n  ${terms(5, 121)}`),
+    reported: terms(7, 118),
+  },
+  {
+    history: "both commits re-measured two same-shape assertions of one test",
+    before: charged(`${terms(9, 30)}\n  ${terms(7, 90)}`),
+    between: charged(`${terms(9, 40)}\n  ${terms(7, 100)}`),
+    base: charged(`${terms(9, 50)}\n  ${terms(7, 118)}`),
+    head: charged(`${terms(9, 50)}\n  ${terms(5, 121)}`),
+  },
+  {
+    history: "the older commit changed one of two tests sharing the assertion",
+    before: feeTests(
+      ["fee is charged", terms(3, 100)],
+      ["fee is shown", terms(3, 100)],
+    ),
+    between: feeTests(
+      ["fee is charged", terms(7, 100)],
+      ["fee is shown", terms(3, 100)],
+    ),
+    base: feeTests(
+      ["fee is charged", terms(7, 118)],
+      ["fee is shown", terms(3, 100)],
+    ),
+    head: feeTests(
+      ["fee is charged", terms(5, 121)],
+      ["fee is shown", terms(3, 100)],
+    ),
+    reported: terms(7, 118),
+  },
+];
+
+for (
+  const { history, olderMessage, reported, ...texts } of TWO_COMMIT_HISTORIES
+) {
+  Deno.test(`a stated value is traced past a base commit that left it alone: ${history} (Issue #5786)`, async () => {
+    const r = await assessTwoCommits(texts, olderMessage);
+    assertEquals(r.retry, undefined);
+    if (reported === undefined) {
+      assertEquals(r.findings, []);
+      assertEquals(r.approved.length, 1);
+      return;
+    }
+    assertEquals(r.findings.length, 1);
+    const { problem } = r.findings[0]!;
+    assert(problem.includes("introduced by c0ffee1"), problem);
+    assert(
+      problem.endsWith(`replacing a newer contract — \`${reported}\``),
+      problem,
+    );
+    assertEquals(r.approved, []);
+  });
+}
+
 const valueFile = (literal: string) =>
   `Deno.test("fee is charged", () => {
   assertEquals(value, ${literal});

@@ -44,7 +44,12 @@ import {
   scanRemovedProtection,
   squash,
 } from "./regression_scan.ts";
-import { changedValue, statedReplacements } from "./stated_value.ts";
+import {
+  changesStatedValue,
+  predecessorsOf,
+  type StatedReplacement,
+  statedReplacements,
+} from "./stated_value.ts";
 import {
   codeSpan,
   isTestPath,
@@ -1274,11 +1279,19 @@ async function checkSuperseded(
   );
   if (foreign.length === 0) return { problems: [] };
   // One base statement can be replaced in several tests, by different values.
-  const pending = Map.groupBy(conflicts, (c) => squash(c.statement));
-  pending.delete("");
+  // A trail is the statement being attributed, in the text `after` that holds
+  // it: a commit that left the stated value alone hands on to its predecessor.
+  const grouped = Map.groupBy(conflicts, (c) => squash(c.statement));
+  grouped.delete("");
+  let trails = [...grouped.values()].map((replaced) => ({
+    replaced,
+    statement: replaced[0]!.statement,
+    after: texts.base,
+  }));
+  const reported = new Set<StatedReplacement[]>();
   const problems: SupersededProblem[] = [];
   for (const commit of all) {
-    if (pending.size === 0) break;
+    if (trails.length === 0) break;
     let parentText = "";
     if (/^[0-9a-f]{40}$/.test(commit.parent)) {
       const before = await readAt(commit.parent, commit.beforePath);
@@ -1295,19 +1308,47 @@ async function checkSuperseded(
     const present = new Set(
       protectedStatements(parentText, commit.beforePath).map(squash),
     );
-    for (const [sq, replaced] of pending) {
-      if (present.has(sq)) continue;
-      // This is the most recent introduction of the current expectation.
+    // Keyed by statement, so duplicates cannot multiply commit after commit.
+    const older = new Map<string, (typeof trails)[number]>();
+    const follow = (trail: (typeof trails)[number]) =>
+      older.set(
+        JSON.stringify([
+          squash(trail.replaced[0]!.statement),
+          squash(trail.statement),
+        ]),
+        trail,
+      );
+    for (const trail of trails) {
+      if (present.has(squash(trail.statement))) {
+        follow(trail);
+        continue;
+      }
+      // This is the most recent introduction of the traced expectation.
       // A formatting-only commit leaves the squashed statement present.
-      pending.delete(sq);
       if (holding.some((i) => citesIssue(commit.message, i, ctx.pr.repo))) {
         continue;
       }
-      // An introduction that left the value as it was is not a newer contract.
-      const conflict = replaced.find((c) =>
-        changedValue(c, parentText, texts.base, commit.beforePath)
+      const predecessors = predecessorsOf(
+        trail.statement,
+        parentText,
+        trail.after,
+        commit.beforePath,
       );
-      if (conflict === undefined) continue;
+      const changed = (c: StatedReplacement, statement: string) =>
+        changesStatedValue(c, statement, commit.beforePath);
+      // One that holds the stated values: the commit left them alone.
+      const unchanged = predecessors.filter((p) =>
+        !trail.replaced.some((c) => changed(c, p))
+      );
+      for (const statement of unchanged) {
+        follow({ replaced: trail.replaced, statement, after: parentText });
+      }
+      // No predecessor at all is an added assertion, not a newer contract.
+      const conflict = unchanged.length > 0 ? undefined : trail.replaced.find(
+        (c) => predecessors.some((p) => changed(c, p)),
+      );
+      if (conflict === undefined || reported.has(trail.replaced)) continue;
+      reported.add(trail.replaced);
       problems.push({
         problem:
           `the test change replaces an expectation the base branch set after ${issueRef} was filed (${issueTime}), introduced by ${
@@ -1321,6 +1362,7 @@ async function checkSuperseded(
         statement: conflict.statement,
       });
     }
+    trails = [...older.values()].filter((t) => !reported.has(t.replaced));
   }
   return { problems };
 }

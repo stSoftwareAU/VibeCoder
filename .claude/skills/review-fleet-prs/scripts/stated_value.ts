@@ -4,7 +4,6 @@
 // (a conflict with a later base value) from a figure the current rules compute.
 
 import {
-  lostStatements,
   maskSource,
   squash,
   statementsByTest,
@@ -14,7 +13,6 @@ import {
 export interface StatedReplacement {
   statement: string; // at the merge base
   replacement: string; // at the head
-  skeleton: string;
   positions: number[]; // of the differing literals whose head value is stated
 }
 
@@ -185,37 +183,74 @@ export function statedReplacements(
     )
   ) {
     if (!wanted.has(squash(statement))) continue;
-    const { skeleton, values } = literalsOf(statement, path);
+    const { values } = literalsOf(statement, path);
     const after = literalsOf(replacement, path).values;
     const positions = [...values.keys()].filter((i) => {
       const head = after[i];
       return head !== undefined && values[i] !== head && states(quote, head);
     });
     if (positions.length > 0) {
-      out.push({ statement, replacement, skeleton, positions });
+      out.push({ statement, replacement, positions });
     }
   }
   return out;
 }
 
+// The statements of `was` that `now` does not hold as often, under `key`.
+function gone(was: Owned[], now: Owned[], key: (s: Owned) => string): Owned[] {
+  const left = new Map<string, number>();
+  for (const s of now) left.set(key(s), (left.get(key(s)) ?? 0) + 1);
+  return was.filter((s) => {
+    const n = left.get(key(s)) ?? 0;
+    left.set(key(s), n - 1);
+    return n <= 0;
+  });
+}
+
 /**
- * Whether the base commit really replaced another value: some statement lost
- * from `before` in `after` has the same shape and a different value at one of
- * the replaced positions. An added or reworded assertion is not a change of
- * value.
+ * What `statement`, held by `after`, may have replaced since `before`: what its
+ * own test lost, or what the file lost when `before` has no such test (renamed
+ * or moved). Of those, the statements of the same shape, or else those with the
+ * same literals (a reword). None for an added assertion. Order is not used: a
+ * base commit may add a same-shape assertion above the one it edits.
  */
-export function changedValue(
-  r: StatedReplacement,
+export function predecessorsOf(
+  statement: string,
   before: string,
   after: string,
   path: string,
+): string[] {
+  const sq = squash(statement);
+  const was = statementsByTest(before, path);
+  const now = statementsByTest(after, path);
+  const tests = new Set(
+    now.filter((s) => squash(s.text) === sq).map((s) => s.test),
+  );
+  const lost = was.some((s) => tests.has(s.test))
+    ? gone(was, now, (s) => JSON.stringify([s.test, squash(s.text)]))
+      .filter((s) => tests.has(s.test))
+    : gone(was, now, (s) => squash(s.text));
+  const wanted = literalsOf(statement, path);
+  const found = lost.map((s) => ({
+    text: s.text,
+    ...literalsOf(s.text, path),
+  }));
+  const shaped = found.filter((f) => f.skeleton === wanted.skeleton);
+  const matched = shaped.length > 0
+    ? shaped
+    : found.filter((f) =>
+      JSON.stringify(f.values) === JSON.stringify(wanted.values)
+    );
+  return matched.map((f) => f.text);
+}
+
+/** Whether the predecessor held another value at a replaced position. */
+export function changesStatedValue(
+  r: StatedReplacement,
+  predecessor: string,
+  path: string,
 ): boolean {
-  const old = literalsOf(r.statement, path).values;
-  for (const lost of lostStatements(before, [after], [], path)) {
-    const { skeleton, values } = literalsOf(lost, path);
-    if (
-      skeleton === r.skeleton && r.positions.some((i) => values[i] !== old[i])
-    ) return true;
-  }
-  return false;
+  const now = literalsOf(r.statement, path).values;
+  const old = literalsOf(predecessor, path).values;
+  return r.positions.some((i) => old[i] !== now[i]);
 }

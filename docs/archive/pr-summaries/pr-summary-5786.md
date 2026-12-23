@@ -27,13 +27,24 @@ reworded to match. Closes #5786.
 
 - Three things must hold for a finding: the head statement keeps the shape of
   the base one, its new number, whole string or boolean is stated in the note's
-  requirement quote, and the later base commit changed that value from another
+  requirement quote, and a later base commit changed that value from another
   one. Everything else is judged from the note.
-- Accepted limits: a new value inside a reworded assertion, or a stated number
-  buried in a longer string, is left to the note. A computed figure that happens
+- A base commit that left the stated values alone does not end the walk. The
+  older commits are checked against what it replaced, so a re-measure or a
+  reword on top of an override does not hide it. A commit that cites the issue
+  still ends it.
+- In base history, what a statement replaced is looked for in the test of the
+  same name, and across the file only when that test is new there. It is matched
+  on the stated values, not on order: a same-shape statement lost there that
+  holds them means the commit left them alone. An added assertion has nothing
+  before it.
+- Accepted limits: a new value inside a reworded assertion (by the head, or by
+  the base commit that set it), or a stated number buried in a longer string, is
+  left to the note. So is a base commit that moves an assertion, with a new
+  value, into another test that already existed. A computed figure that happens
   to equal a number in the quote is still a finding; its fix text says to name
   the rule that moves the figure, so the review quotes that rule.
-- A replaced statement is paired with the head statement of the same shape in
+- At the head, a replaced statement is paired with the head statement of the same shape in
   the test of the same name, so a new test above it does not take its place.
   Only when the head has no test of that name is another test's statement used,
   a new test's first. Same-shape statements within one test, tests sharing a
@@ -65,7 +76,7 @@ Backend and guidance only; no UI files.
 flowchart TD
     A[expected-value note,<br/>quote found in the issue] --> B{Head value stated<br/>in the quote?}
     B -- no --> N[Left to the review note]
-    B -- yes --> C{Later base commit that does not<br/>cite the issue changed that value?}
+    B -- yes --> C{Walking base commits newest first:<br/>one that does not cite the issue<br/>changed that value?}
     C -- no --> N
     C -- yes --> F[Finding, once per file]
     C -- history cannot be walked --> F
@@ -76,9 +87,14 @@ flowchart TD
 - Red before the pairing and every-literal fix: 89 passed, 5 failed. A new test
   above a changed one hid the fee conflict and sent back a re-measured figure,
   and a conflict on a second stated literal was approved.
-- Green on the head: 262 passed, 0 failed across the six test files below.
-- `./quality.sh`, run before the pairing and every-literal fix and not repeated
-  since (the worker re-runs it): every stage passed except `deno tests`
+- Red before the walk-past-an-unchanged-commit fix, on the final tests: 96
+  passed, 7 failed. An override was approved once a second base commit
+  re-measured or reworded the same assertion, and another test's same-shape
+  assertion made a re-measure look like an override.
+- Green on the head: 271 passed, 0 failed across the six test files below.
+  `deno fmt --check` on the changed code, `deno lint` and `deno check` passed.
+- `./quality.sh`, run before both later fixes and not repeated since (the
+  worker re-runs it): every stage passed except `deno tests`
   (`config integration` and `checkov` were skipped). A separate full unit run
   gave 40,445 passed and 1 failed: the live credential-mount test in
   `worker/deno/tests/credential_isolation_5849_test.ts`, with
@@ -116,6 +132,14 @@ No existing assertion is removed or changed. New tests in
   reported once, and one to a literal the quote does not state is approved.
   Three of the eight were green before the fix: the shared assertion, both
   literals changed, and the literal not stated.
+- Nine histories of two base commits. The override is reported, naming the
+  older commit, when the newer one re-measured another literal or reworded the
+  assertion, and when the older one moved it to a new test, added a same-shape
+  assertion above it, or changed one of two tests sharing it. It is approved
+  when neither commit changed the value, when a same-issue commit set it, when
+  only another test holds a different value, and when both commits re-measured
+  two same-shape assertions of one test. Two of the nine were green before the
+  fix: neither changed, and the same-issue commit.
 - Numbers, strings and booleans are matched; `#5`, `50` and `strictly` are not
   read as `5` or `strict`.
 - A computed figure over 100 base commits is approved; a stated value over the
