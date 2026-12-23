@@ -104,6 +104,8 @@ Deno.test("disproof copy - formatting variants of a structured finding are accep
         `adjust.ts:1\n${P}\nFix: ${F}`,
         `**\`adjust.ts:1\`**: ${P}\n\nFix: ${F}`,
         `\`adjust.ts:1\`\n\n**Problem:** ${P}\n\n**Fix:** ${F}`,
+        `adjust.ts:1\n**Problem**: ${P}\n**Fix**: ${F}`,
+        `**\`adjust.ts:1\`:** ${P}\n\n**Fix**: ${F}`,
         ARITHMETIC,
       ]
     ) await accepted(f, claim);
@@ -151,6 +153,24 @@ Deno.test("disproof copy - a carried-forward gap is matched by its own text or t
     }`;
     assert(!other.includes(P));
     await refused(f, other, gap);
+  } finally {
+    await f.cleanup();
+  }
+});
+
+Deno.test("disproof copy - a gap whose original has no Fix is matched with the gap's own Fix", async () => {
+  const f = await rebuttalFixture();
+  try {
+    const bare: EarlierFinding = { file: "adjust.ts", line: 1, problem: P };
+    const gap = earlierFindingGaps([bare], [])[0]!;
+    const copy = `(earlier review):0\n\nProblem: ${gap.problem}`;
+    await accepted(f, `${copy}\n\nFix: ${gap.fix}`, gap);
+    await accepted(f, `adjust.ts:1\n\nProblem: ${P}`, gap);
+    await refused(f, `${copy}\n\nFix: ${F}`, gap);
+    await refused(f, `${copy}\n\nFix: ${gap.fix} Then more.`, gap);
+    // The worker's own Fix never stands in for a Fix the original has.
+    const withFix = earlierFindingGaps([record], [])[0]!;
+    await refused(f, `${copy}\n\nFix: ${gap.fix}`, withFix);
   } finally {
     await f.cleanup();
   }

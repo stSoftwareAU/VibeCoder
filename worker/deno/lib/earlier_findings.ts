@@ -216,13 +216,13 @@ function afterLocation(
     : at.file;
   if (!start.startsWith(location)) return null;
   const rest = start.slice(location.length);
-  const mark = /^`?(?:\*\*)?(?: ?[:—])? /.exec(rest);
+  const mark = /^`?(?:[:—]\*\*|(?:\*\*)?(?: ?[:—])?) /.exec(rest);
   return mark ? rest.slice(mark[0].length) : null;
 }
 
-/** Drops an optional `Problem:` label. */
+/** Drops an optional `Problem:` label, with any bold closing on either side of its colon. */
 function withoutProblemLabel(text: string): string {
-  return text.replace(/^(?:\*\*)?Problem:(?:\*\*)? /, "");
+  return text.replace(/^(?:\*\*)?Problem(?::(?:\*\*)?|\*\*:) /, "");
 }
 
 /**
@@ -239,7 +239,7 @@ function copiesEarlierFinding(
     return true;
   }
   const original = originalOf(finding);
-  if (typeof original === "string") return false;
+  if (typeof finding === "string" || typeof original === "string") return false;
   const flat = (text: string) => text.replace(/\s+/g, " ").trim();
   // A copied gap record puts its own location before the text originalOf unwraps.
   const whole = flat(copy);
@@ -251,13 +251,17 @@ function copiesEarlierFinding(
   if (rest === null) return false;
   const problem = flat(original.problem);
   const fix = flat(original.fix ?? "");
+  // A gap whose original has no Fix is recorded with the worker's own.
+  const gapFix = !fix && isEarlierGap(finding) ? flat(finding.fix ?? "") : "";
   // The unstripped text too: the problem itself may open with `Problem:`.
   return [rest, withoutProblemLabel(rest)].some((body) => {
     if (!body.startsWith(problem)) return false;
     const tail = body.slice(problem.length);
-    if (!fix) return tail === "";
-    const label = /^ (?:\*\*)?Fix:(?:\*\*)? /.exec(tail);
-    return label !== null && tail.slice(label[0].length) === fix;
+    if (!fix && tail === "") return true;
+    const label = /^ (?:\*\*)?Fix(?::(?:\*\*)?|\*\*:) /.exec(tail);
+    const wanted = fix || gapFix;
+    return label !== null && wanted !== "" &&
+      tail.slice(label[0].length) === wanted;
   });
 }
 
