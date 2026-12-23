@@ -83,7 +83,9 @@ since the latest of the label going on, a trusted stand-down, a trusted
 resolution attempt or the head's own last move is its own stalled queue: the
 single owner check fixes it forward itself — a takeover while the shared
 budget remains, the guarded abandon-and-restart once it is spent
-(Issue #3001).
+(Issue #3001). A sent-back PR is the one exception: it waits up to 24 hours for
+its review repair first
+([Issue #5720](#-a-sent-back-pr-waits-for-the-review-repair)).
 
 ```mermaid
 flowchart TD
@@ -1074,7 +1076,8 @@ label went on NEAT-AI-Ockham#116 and nothing followed for hours.
 
 A PR carrying `merge-conflict` that still conflicts on the live state is the
 single owner check's responsibility, whatever caused the silence
-(Issue #3001). `worker/deno/lib/merge_conflict_stall_watchdog.ts` is now the
+(Issue #3001), bar the bounded review hold noted below.
+`worker/deno/lib/merge_conflict_stall_watchdog.ts` is now the
 one owner for every conflicted PR, not a backstop keyed on label age alone: its
 clock starts at the **latest** of four events — the `merge-conflict` label's own
 `labeled` timeline event; the latest trusted stand-down
@@ -1084,7 +1087,11 @@ or park markers, read back by their own `at="…"`); the last trusted resolution
 commit's committer date, read per PR — a future-dated or unreadable time is
 ignored, so the watchdog fails towards acting). Only fleet-authored markers
 count. Once `CONFLICT_OWNER_CHECK_HOURS` (2 hours) have passed since that
-latest event with the head unchanged, the PR trips.
+latest event with the head unchanged, the PR trips, unless GitHub reports it
+`CHANGES_REQUESTED` and the review hold applies. The watchdog then leaves it to
+its review repair for up to `CONFLICT_REVIEW_HOLD_MAX_HOURS` (24 hours) from the
+clock's start
+([Issue #5720](#-a-sent-back-pr-waits-for-the-review-repair)).
 
 ```mermaid
 flowchart TD
@@ -1257,7 +1264,9 @@ that gap, and reading the queue means reading both:
   still `CONFLICTING` and has had its head unchanged for
   `CONFLICT_OWNER_CHECK_HOURS` (2 hours) since the latest of the label, a
   trusted stand-down, a trusted resolution attempt or the head's own last move
-  is a stalled queue whatever caused it (Issue #3001, superseding #1112's
+  is a stalled queue whatever caused it, except a PR held for its review repair
+  for up to 24 hours ([Issue #5720](#-a-sent-back-pr-waits-for-the-review-repair))
+  (Issue #3001, superseding #1112's
   8-hour, two-trip design). It fixes forward itself: `runConflictTakeover`
   while the shared budget remains — which posts its own attempt marker and so
   restarts the clock — and the guarded `abandonAndRestart` once the budget is
@@ -1495,6 +1504,29 @@ This is not a deferral. Nothing is waiting on a lease and the PR is not starved,
 so no deferral streak is counted. The PR stays queued and labelled until the
 repair pushes.
 
+The stall watchdog honours the same hold (Issue #5720). Without that, it would
+take over a held PR once the head had been quiet for
+`CONFLICT_OWNER_CHECK_HOURS` (2 hours) and push the same merge-only commit the
+drain avoids:
+
+- It consults the hold only when its live label listing reports
+  `CHANGES_REQUESTED` and the PR would otherwise be reported as a stall:
+  `CONFLICTING`, labelled and quiet for 2 hours. If the hold applies, it
+  reports no stall, runs no takeover and logs that it left the PR to its review
+  repair.
+- The hold is bounded there. `CONFLICT_REVIEW_HOLD_MAX_HOURS` (24 hours) is
+  measured from the start of the stall clock: the latest of the label, a trusted
+  stand-down, a trusted resolution attempt or the head's last change. Once the
+  stall has lasted that long, the watchdog no longer consults the hold and fixes
+  the PR forward through the takeover as before, so a held PR is never left
+  conflicting indefinitely.
+- If the hold read throws, the PR stays held for that pass with a warning, and
+  the next pass reads it again.
+- The fallbacks below apply to the watchdog too, because they live inside the
+  hold read. `needs-human` PRs are never touched by the watchdog in any case.
+
+The drain applies no bound of its own; the watchdog's 24-hour bound is the backstop.
+
 The drain still resolves the conflict itself, as it always has, when the hold
 does not apply:
 
@@ -1509,9 +1541,10 @@ does not apply:
   the drain resolves that conflict as before.
 
 The reads that decide the hold (the head and labels, the reviews and the
-comments) happen
-only for a PR GitHub reports `CHANGES_REQUESTED`. A PR with no change request
-costs the drain nothing beyond the live read it already made.
+comments) happen only for a PR GitHub reports `CHANGES_REQUESTED`, and for the
+watchdog only once it would otherwise report that PR as a stall. A PR with no
+change request costs either of them nothing beyond the live read it already
+made.
 
 ## ⏳ A deferred PR leads the next pass, and says so if it keeps losing
 

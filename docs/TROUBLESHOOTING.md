@@ -1221,7 +1221,9 @@ phase, it is logged at WARNING and the run is released as `host_disk` (outcome
 branch in a `wip:` commit with a handover note, so the next claim resumes it
 (Issue #5077). A park at the quality gate below the floor, including a
 quality-fix agent stopped by the guard, is released the same way, as
-`host_disk` with the work kept (Issue #5739). Above the floor, a quality gate
+`host_disk` with the work kept (Issue #5739), and so is a completion-phase gate
+whose recovery turn the guard refuses: the handover note quotes the gate's
+output for the next claim (Issue #6086). Above the floor, a quality gate
 short only of the cargo headroom is not parked: it records a skipped
 `cargo builds` stage (`cargo builds wait for CI`) and the PR is raised. An
 externally orchestrated role call parked this way is not retried and is

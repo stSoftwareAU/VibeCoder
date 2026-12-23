@@ -830,7 +830,7 @@ Every `claude` child, on every phase, runs with Claude Code's deterministic
 sub-agent caps set in its spawn environment by
 [`worker/deno/lib/claude_env.ts`](../worker/deno/lib/claude_env.ts)
 (`CLAUDE_SUBAGENT_CAP_ENV`). The caps are honoured from Claude Code 2.1.217;
-the image pins 2.1.353 in [`container/tools.json`](../container/tools.json).
+the image pins 2.1.354 in [`container/tools.json`](../container/tools.json).
 
 | Variable | Value | CLI default | Effect |
 | --- | --- | --- | --- |
@@ -3387,6 +3387,12 @@ carries `haiku:"claude-haiku-5-5"`, and it had cleared the 24h quarantine
 **2.1.293** and the floor is **2.1.293** too — both levers move together, as
 for the two moves above — and checksums were verified against the release's
 own `manifest.json`.
+
+**Opus and Sonnet 5.6.** Claude Code 2.1.354 resolves `opus` and `sonnet` to
+5.6 on supported accounts. The worker checks both tiers against 5.6 when
+assessing model degradation. A 5.5 result may reflect account policy or
+provider routing. Report the observed ID without assuming the cause or
+retrying the task. The reviewer keeps its explicit Opus 5.6 pin.
 
 **A previous-generation Fable is now degraded.** `modelsMatch()` matches at
 tier-family level, so a run served `claude-fable-5` while `claude-fable-5-1` is

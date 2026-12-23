@@ -76,6 +76,7 @@ import {
   type PrFeedbackPromptOptions,
 } from "./prompt_builder.ts";
 import { loadRepoContextContent } from "./repo_context_reader.ts";
+import { runInSlotContext } from "./slot_context.ts";
 import {
   collectGraftContext,
   describeGraftContext,
@@ -574,7 +575,20 @@ async function collectGraftForFeedback(
  * @param processorDeps - Processor dependencies
  * @returns Result containing the processing outcome
  */
-export async function processPrFeedback(
+export function processPrFeedback(
+  input: PrFeedbackInput,
+  processorDeps: PrFeedbackProcessorDeps,
+): Promise<Result<PrFeedbackResult>> {
+  // Every line of the pass, the agent turn included, carries `[pr owner/repo#N]`
+  // so a hard kill's log tail names the PR (Issue #6090).
+  return runInSlotContext(
+    { slotId: "pr", repo: input.repo, issueNumber: input.prNumber },
+    () => processPrFeedbackInContext(input, processorDeps),
+  );
+}
+
+/** The PR-feedback pass itself, run under the PR's slot context. */
+async function processPrFeedbackInContext(
   input: PrFeedbackInput,
   processorDeps: PrFeedbackProcessorDeps,
 ): Promise<Result<PrFeedbackResult>> {

@@ -904,12 +904,9 @@ Deno.test("rollup provenance: the reviewer links the parent and the claimed chil
     governing.issues.map((i) => [i.number, i.source]),
     [[42, "part-of"], [77, "part-of"]],
   );
-  assert(
-    governing.problems.includes(
-      "acme/widgets#99 is not by a trusted author; it is ignored",
-    ),
-    `tracker #99 should be ignored: ${governing.problems.join(" | ")}`,
-  );
+  assertEquals(governing.awaitingApproval, [
+    { repo: "acme/widgets", number: 99 },
+  ]);
   // The checks ran (not a skipped or retried assessment) and found nothing.
   assertEquals(result.checked, true);
   assertEquals(result.retry, undefined);
@@ -972,12 +969,10 @@ Deno.test("rollup provenance (control): an untrusted fleet-filed child gets a Pa
     governing.issues.map((i) => [i.number, i.source]),
     [[42, "part-of"], [77, "part-of"]],
   );
-  assert(
-    governing.problems.includes(
-      "acme/widgets#55 is not by a trusted author; it is ignored",
-    ),
-    `child #55 should be ignored: ${governing.problems.join(" | ")}`,
-  );
+  assertEquals(governing.awaitingApproval, [
+    { repo: "acme/widgets", number: 99 },
+    { repo: "acme/widgets", number: 55 },
+  ]);
   assertFalse(noUsableGoverningIssue(result));
   assertFalse(quoteNotInLinkedIssue(result));
 });
@@ -1021,6 +1016,23 @@ Deno.test("rollup provenance (control): a partial rollup with no title number an
   const { result, governing } = await assessRollupBody(body, snapshot);
   assertEquals(governing.issues, []);
   assert(noUsableGoverningIssue(result), JSON.stringify(result.findings));
+  assertFalse(quoteNotInLinkedIssue(result), JSON.stringify(result.findings));
+});
+
+Deno.test("rollup provenance (control): a rollup whose only link is unapproved asks for approval, not a relink (Issue #6101)", async () => {
+  const body = buildMilestoneSummaryBody("Retry policy", "main", [], 99);
+  const { result, governing } = await assessRollupBody(body);
+  assertEquals(governing.issues, []);
+  assert(
+    result.findings.some((f) =>
+      f.problem.includes(
+        "the linked issue #99 was filed by an account that is not a trusted author",
+      )
+    ),
+    JSON.stringify(result.findings),
+  );
+  assertFalse(noUsableGoverningIssue(result), JSON.stringify(result.findings));
+  assertFalse(quoteNotInLinkedIssue(result), JSON.stringify(result.findings));
 });
 
 Deno.test("classifyClosedIssues - flags sync-pr-only and predates-reopen, claims otherwise (Issue #3476)", async () => {

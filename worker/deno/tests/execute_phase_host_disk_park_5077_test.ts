@@ -35,6 +35,7 @@ import { logIssueRunFailure } from "../lib/issue_run_failure_log.ts";
 import { classifyRunFailure } from "../lib/run_outcome_classifier.ts";
 import { detectHostFault } from "../lib/host_fault.ts";
 import { deriveRunOutcome, describeRunOutcome } from "../lib/run_outcome.ts";
+import { renderRunOutcomeClause } from "../lib/heartbeat_storage.ts";
 import { planCodingFailure } from "../lib/coding_failure_ladder.ts";
 import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import type { Logger, WorkerConfig } from "../types.ts";
@@ -274,8 +275,14 @@ Deno.test({
         reason,
         category: category as never,
         classification,
+        ...(state.preservedWip ? { preservedWip: state.preservedWip } : {}),
       });
       assertEquals(describeRunOutcome(outcome), "no_pr:host_disk:execute");
+      // The release comment tells the operator where the work is.
+      assertStringIncludes(
+        renderRunOutcomeClause(outcome),
+        `branch \`${BRANCH}\` holds the work in progress`,
+      );
       const plan = planCodingFailure({
         success: false,
         expectedSkip: false,

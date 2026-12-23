@@ -304,6 +304,8 @@ const MANIFEST_TEXT = formatReleaseManifest({
 function attestedRelease(
   downloaded = MANIFEST_TEXT,
   signer = "stSoftwareAU/Vc/.github/workflows/release-tag.yml",
+  attested = MANIFEST_TEXT,
+  served = "1.0.8",
 ): ReleaseCheckDeps {
   const repo = "stSoftwareAU/Vc";
   const path = "/fake-tmp/tool-versions.json";
@@ -327,7 +329,7 @@ function attestedRelease(
         return index < 0 ? undefined : args[index + 1];
       };
       if (
-        args[0] === "release" && args[2] === "1.0.8" &&
+        args[0] === "release" && args[2] === served &&
         flag("--repo") === repo
       ) {
         if (args[1] === "view" && flag("--json") === "assets") {
@@ -342,7 +344,7 @@ function attestedRelease(
         }
       }
       if (args[0] === "attestation" && args[1] === "verify") {
-        const verified = staged.get(args[2] ?? "") === MANIFEST_TEXT &&
+        const verified = staged.get(args[2] ?? "") === attested &&
           flag("--repo") === repo &&
           flag("--signer-workflow") === signer &&
           flag("--source-ref") === "refs/heads/main" &&
@@ -367,6 +369,46 @@ Deno.test("releaseToolVersions - returns all three recorded versions", async () 
     deno: "2.5.4",
   });
   assertEquals(result.value.tag, "1.0.8");
+  assertEquals(result.value.provenance, { verified: true });
+});
+
+const SAME_TOOLS = { claude: "2.0.76", gh: "2.62.0", deno: "2.5.4" };
+
+Deno.test("releaseToolVersions - a manifest naming a different release is refused even when attested", async () => {
+  const OTHER = formatReleaseManifest({ release: "1.0.7", tools: SAME_TOOLS });
+  const result = await releaseToolVersions(
+    "1.0.8",
+    attestedRelease(OTHER, undefined, OTHER),
+  );
+  assert(!result.ok);
+  assertStringIncludes(result.error.message, "1.0.7");
+  assertStringIncludes(result.error.message, "1.0.8");
+  assertStringIncludes(result.error.message, "describes release 1.0.7");
+});
+
+Deno.test("releaseToolVersions - a v-prefixed manifest release matches the bare tag", async () => {
+  const V = formatReleaseManifest({ release: "v1.0.8", tools: SAME_TOOLS });
+  const result = await releaseToolVersions(
+    "1.0.8",
+    attestedRelease(V, undefined, V),
+  );
+  assert(result.ok, result.ok ? "" : result.error.message);
+  assert(result.value.kind === "manifest");
+  assertEquals(result.value.tag, "1.0.8");
+  assertEquals(result.value.tools, SAME_TOOLS);
+  assertEquals(result.value.provenance, { verified: true });
+});
+
+Deno.test("releaseToolVersions - a v-prefixed tag matches a bare manifest release", async () => {
+  const BARE = formatReleaseManifest({ release: "1.0.8", tools: SAME_TOOLS });
+  const result = await releaseToolVersions(
+    "v1.0.8",
+    attestedRelease(BARE, undefined, BARE, "v1.0.8"),
+  );
+  assert(result.ok, result.ok ? "" : result.error.message);
+  assert(result.value.kind === "manifest");
+  assertEquals(result.value.tag, "v1.0.8");
+  assertEquals(result.value.tools, SAME_TOOLS);
   assertEquals(result.value.provenance, { verified: true });
 });
 
