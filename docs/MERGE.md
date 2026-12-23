@@ -24,17 +24,22 @@ caught by the other:
 | Layer        | Where                      | Mechanism                                                                                         | Covers                                                                                                                                      |
 | ------------ | -------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Wall**     | GitHub repository rulesets | Required status checks + strict "branch up to date" (strict is off when a merge queue is enabled) | The native auto-merge path (`gh pr merge --auto`) and any human/third-party merge                                                           |
-| **Backstop** | Worker pre-merge gate      | Re-fetch CI status + branch freshness immediately before merging                                  | The worker's direct-merge fallback used on unprotected branches; never lands a PR on a merge-queued default branch (`blocked: merge_queue`) |
+| **Backstop** | Worker pre-merge gate      | Re-fetch CI status + branch freshness immediately before merging                                  | The worker's gated direct merge (unprotected and non-strict bases, see below); never lands on a merge-queued default (`blocked: merge_queue`) |
 
 The two layers are deliberately redundant. The ruleset is the primary defence;
 the worker backstop closes the gap on repositories where no ruleset covers the
 default branch or one cannot be configured (for example, when the worker lacks
-admin rights on the repo).
+admin rights on the repo). It also covers a protected base whose required checks
+are not strict, or whose strictness cannot be read, because native auto-merge
+could land a head that is behind it
+([Issue #5693](#merge-result-freshness-issue-5693)).
 
 ```mermaid
 flowchart TD
     A[Worker wants to merge PR] --> B{Branch protected?}
-    B -- "Yes (wall)" --> C[gh pr merge --auto]
+    B -- Yes --> S{"Strict checks, merge queue<br/>or milestone branch?"}
+    S -- "Yes (wall)" --> C[gh pr merge --auto]
+    S -- "No, or unreadable" --> E
     C --> D["GitHub holds merge until required checks green<br/>(and branch up to date, unless a merge queue is enabled)"]
     B -- "No (fall back)" --> E[directMergePr — backstop gate]
     E --> Q{Default branch with<br/>a merge queue?}
@@ -384,8 +389,9 @@ no `merge_queue` rule is not treated as queued
 
 ## Layer 2 — the worker pre-merge "backstop"
 
-The native auto-merge path is covered by the ruleset. The **direct-merge
-fallback** (used on unprotected branches) is covered by the worker's own gate,
+The native auto-merge path is covered by the ruleset. The **gated direct
+merge** (used on unprotected branches, where auto-merge is off, and on protected
+bases that are [not strict](#merge-result-freshness-issue-5693)) is covered by the worker's own gate,
 `enforcePreMergeRequirements()` in
 [`worker/deno/lib/direct_merge.ts`](../worker/deno/lib/direct_merge.ts), called
 from inside `directMergePr()` so **every** direct-merge call site is protected
@@ -1146,9 +1152,12 @@ sequenceDiagram
 **Precedence is fixed, not a race.** The auto-merge scan
 (`ensureAutoMergeOnOpenPrs` in
 [`worker/deno/lib/pr_maintenance.ts`](../worker/deno/lib/pr_maintenance.ts))
-always tries GitHub's **native auto-merge first**, and only falls back to direct
-merge when native auto-merge is refused because the target branch is
-unprotected. Native auto-merge is idempotent, so a consuming repo's own
+tries GitHub's **native auto-merge first**, and falls back to direct merge when
+native auto-merge is refused because the target branch is unprotected, or is
+switched off on the repository. The one exception is a protected base whose
+required checks are not strict, or whose strictness cannot be read: it takes the
+gated direct merge first, unless it has a merge queue or is a `milestone/**`
+branch ([Issue #5693](#merge-result-freshness-issue-5693)). Native auto-merge is idempotent, so a consuming repo's own
 `auto-merge.yml` arming the same PR converges on the identical state rather than
 competing with the worker — there is no winner to determine.
 
@@ -1226,7 +1235,9 @@ never commented on or merged** by this path.
 
 ```mermaid
 flowchart TD
-    A[Auto-merge scan<br/>worker-authored PR] --> B[gh pr merge --auto]
+    A[Auto-merge scan<br/>worker-authored PR] --> S{"Protected base, not strict or unreadable,<br/>no merge queue, not milestone?"}
+    S -- yes --> C
+    S -- no --> B[gh pr merge --auto]
     B -- enabled --> L[landed]
     B -- "not allowed (branch unprotected)<br/>or auto-merge off on the repo" --> C[directMergePr — backstop gate]
     B -- other failure --> E
