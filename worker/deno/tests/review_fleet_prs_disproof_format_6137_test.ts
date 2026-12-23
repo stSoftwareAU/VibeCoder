@@ -124,6 +124,7 @@ Deno.test("disproof copy - a changed location, problem or Fix is refused", async
         `adjust.ts:11\n\nProblem: ${P}\n\nFix: ${F}`,
         `sync.ts:1\n\nProblem: ${P}\n\nFix: ${F}`,
         `adjust.ts:1\n\nProblem: ${P}`,
+        `adjust.ts:1\n\nProblem: ${P}\n\n${F}`,
         `adjust.ts:1\n\nProblem: ${P} Also negative totals.\n\nFix: ${F}`,
         `adjust.ts:1\n\nProblem: ${P}\n\nFix: ${F} Then drop the ledger.`,
       ]
@@ -185,6 +186,17 @@ Deno.test("disproof copy - multi-paragraph Fix and regex characters are matched 
     const literal = `adjust.ts:1\n\nProblem: ${odd.problem}\n\nFix: ${F}`;
     await accepted(f, literal, odd);
     await refused(f, literal.replace("a.b", "aXb"), odd);
+    const labelled = { ...record, problem: "Problem: totals drift." };
+    await accepted(
+      f,
+      `adjust.ts:1\n\nProblem: totals drift.\n\nFix: ${F}`,
+      labelled,
+    );
+    await accepted(
+      f,
+      `adjust.ts:1\n\nProblem: Problem: totals drift.\n\nFix: ${F}`,
+      labelled,
+    );
   } finally {
     await f.cleanup();
   }
