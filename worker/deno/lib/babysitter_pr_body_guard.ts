@@ -28,7 +28,9 @@
  * container can swallow them. No guessed closing fence is emitted. The
  * references restored are those GitHub honours in the live body (one line,
  * outside code, plain, colon or full-URL form) that the proposal does not
- * already close in such a form (Issue #5039).
+ * already close in such a form (Issue #5039). On a PR with no governing issue,
+ * an issue the proposal explicitly declines is not restored either (Issue
+ * #5723).
  *
  * Every function here is pure. The caller reads the live body and the summary
  * as committed at HEAD, never the working tree.
@@ -206,8 +208,8 @@ export function githubClosesIssue(
  * live body's markers appended. Only closing references GitHub honours in the
  * live body are restored: same line, outside code, in the plain, colon or
  * full-URL form. A reference is restored unless the proposal already closes the
- * issue in such a form; a line-wrapped or code-split close in the proposal does
- * not count as keeping one. Without a proposal, the live body is the base and
+ * issue in such a form or, on an unrelated PR, declines it; a line-wrapped or
+ * code-split close in the proposal does not count as keeping one. Without a proposal, the live body is the base and
  * only the withholding (and its `Part of #N`) applies.
  *
  * When the body contains any fence delimiter, the restored block is placed
@@ -215,7 +217,10 @@ export function githubClosesIssue(
  *
  * The governing issue is the worker marker in the live body, else the issue the
  * worker branch names ({@link governingIssueNumber}). An unrelated PR, with
- * neither, gets only the restored closing references.
+ * neither, gets the restored closing references except for an issue the
+ * proposal explicitly declines: `Part of #N`, `Ref #N`, `Refs #N`,
+ * `References #N`, `Related to #N`, `Relates to #N`, or a negated close such as
+ * "does not close #N", whose keyword becomes `complete` (Issue #5723).
  *
  * @throws When the governing issue would still close, or the body is over the
  *   GitHub limit. The caller then leaves the reviews open.
@@ -228,11 +233,22 @@ export function guardPrBodyProposal(input: PrBodyGuardInput): string {
   const appended: string[] = [];
 
   if (proposal !== undefined) {
+    // With no governing issue there is no summary to decide a close, so the
+    // proposal's explicit non-closing choice decides it: a negated close is
+    // rewritten, and an issue it declines is not restored (Issue #5723).
+    const declined = new Set<string>();
+    if (issueNumber === undefined) {
+      for (const negated of negatedCloseIssues(text, repo)) {
+        text = withholdNegatedClose(text, negated, repo);
+        declined.add(`#${negated}`);
+      }
+      for (const key of explicitNonClosingKeys(text, repo)) declined.add(key);
+    }
     const kept = new Set(effectiveCloses(text, repo).map((ref) => ref.key));
     for (const ref of effectiveCloses(liveBody, repo)) {
       const governed = issueNumber !== undefined && ref.sameRepo &&
         ref.issueNumber === issueNumber;
-      if (governed || kept.has(ref.key)) continue;
+      if (governed || kept.has(ref.key) || declined.has(ref.key)) continue;
       if (!appended.includes(ref.text)) appended.push(ref.text);
     }
   }
@@ -417,6 +433,34 @@ function closingRefs(masked: string, repo: string): ClosingRef[] {
 }
 
 /**
+ * The keys (`#N` for this repository, `owner/name#N` for another) of every
+ * issue the text names with an explicit non-closing reference outside code:
+ * `Part of #N`, `Ref #N`, `Refs #N`, `References #N`, `Related to #N` or
+ * `Relates to #N`.
+ */
+function explicitNonClosingKeys(text: string, repo: string): Set<string> {
+  const masked = maskMarkdownCode(text);
+  const repoKey = repo.toLowerCase();
+  const keys = new Set<string>();
+  for (
+    const match of [
+      ...masked.matchAll(PART_OF_RE),
+      ...masked.matchAll(NON_CLOSING_REF_RE),
+    ]
+  ) {
+    const qualifier = match[2]?.toLowerCase();
+    const issueNumber = Number(match[3]);
+    if (!Number.isSafeInteger(issueNumber)) continue;
+    keys.add(
+      qualifier === undefined || qualifier === repoKey
+        ? `#${issueNumber}`
+        : `${qualifier}#${issueNumber}`,
+    );
+  }
+  return keys;
+}
+
+/**
  * Whether the text already settles the governing issue's close: a closing
  * keyword for it, an explicit `Part of #N`, or another explicit non-closing
  * reference (`Refs #N`, `Related to #N`). The plain keyword counts only when it
@@ -432,16 +476,21 @@ function namesClosingOrPartOf(
   issueNumber: number,
   repo: string,
 ): boolean {
-  const masked = maskMarkdownCode(text);
-  const repoKey = repo.toLowerCase();
   return hasGithubClosingReference(text, issueNumber, repo) ||
     hasGithubColonOrUrlClosingReference(text, issueNumber, repo) ||
-    [...masked.matchAll(PART_OF_RE), ...masked.matchAll(NON_CLOSING_REF_RE)]
-      .some((match) => {
-        const qualifier = match[2]?.toLowerCase();
-        return Number(match[3]) === issueNumber &&
-          (qualifier === undefined || qualifier === repoKey);
-      });
+    explicitNonClosingKeys(text, repo).has(`#${issueNumber}`);
+}
+
+/** This repository's issues named in a negated close outside code, each once. */
+function negatedCloseIssues(text: string, repo: string): number[] {
+  const found = new Set<number>();
+  for (const match of maskMarkdownCode(text).matchAll(NEGATED_CLOSE_RE)) {
+    const qualifier = match[3]?.toLowerCase();
+    if (qualifier !== undefined && qualifier !== repo.toLowerCase()) continue;
+    const issueNumber = Number(match[4]);
+    if (Number.isSafeInteger(issueNumber)) found.add(issueNumber);
+  }
+  return [...found];
 }
 
 /** Whether a masked body mentions `#N` in any form. */

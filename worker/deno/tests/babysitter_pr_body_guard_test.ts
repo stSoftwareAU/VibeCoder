@@ -1145,15 +1145,17 @@ Deno.test("a body that lost its worker marker is governed by its worker branch (
     headRefName: "issue-4674-babysitter",
   });
   assertEquals(closingKeywordLine(noProposal, 4674), null);
-  // Positive control: the same body on a branch that names no issue is unrelated.
+  // Positive control: the same close on a branch that names no issue is
+  // unrelated, so it is not withheld (a `Part of #N` there is honoured
+  // instead, Issue #5723).
   const unrelated = guardPrBodyProposal({
-    proposal: "Rewritten. Part of #4674 and more.",
+    proposal: "Rewritten. Closes #4674",
     liveBody: live,
     summary: undefined,
     repo: REPO,
     headRefName: "feature",
   });
-  assertEquals(closingKeywordLine(unrelated, 4674), "Closes #4674");
+  assertEquals(closingKeywordLine(unrelated, 4674), "Rewritten. Closes #4674");
 });
 
 Deno.test("a marker-less worker branch with a fully met committed summary keeps the close (PR #4779 review)", () => {
