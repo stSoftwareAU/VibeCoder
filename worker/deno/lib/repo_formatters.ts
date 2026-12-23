@@ -17,7 +17,8 @@
  * (removed from the index but still on disk) is left out too: it is not in the
  * push, and `git add -u` cannot stage it (Issue #5410). If any tracked file
  * differs afterwards, the formatted paths, and only those, are committed as one
- * `style: apply repository formatters` commit.
+ * `style: apply repository formatters` commit, whose subject cites the run's
+ * issue when it is known (Issue #5759).
  *
  * Markdown outside the worker's own archive is never handed to `deno fmt`:
  * it re-wraps whole documents and trips markdownlint MD018, so a Markdown
@@ -65,6 +66,16 @@ export { outermostConfigDirs } from "./pre_push_gate.ts";
 
 /** Commit message stamped on the formatters' combined output. */
 export const FORMATTER_COMMIT_MESSAGE = "style: apply repository formatters";
+
+/**
+ * The formatter commit's subject, citing the run's issue when it is known, as
+ * the commit-message standard asks (Issue #5759).
+ */
+export function formatterCommitSubject(issueNumber?: number | null): string {
+  return issueNumber
+    ? `${FORMATTER_COMMIT_MESSAGE} (Issue #${issueNumber})`
+    : FORMATTER_COMMIT_MESSAGE;
+}
 
 /** Body of that commit, saying why the worker made it. */
 const FORMATTER_COMMIT_BODY =
@@ -185,6 +196,7 @@ async function commitTrackedPaths(
   repoPath: string,
   deps: RepoFormatterDeps,
   paths: readonly string[],
+  issueNumber: number | null | undefined,
 ): Promise<string | undefined> {
   const pathspecs = [...new Set(paths)].map((path) => `:(literal)${path}`);
   const add = await deps.runGitCommand(["add", "-u", "--", ...pathspecs], {
@@ -193,7 +205,7 @@ async function commitTrackedPaths(
   const addError = gitStepError("add -u", add);
   if (addError !== undefined) return addError;
   const message = appendRunIdTrailer(
-    `${FORMATTER_COMMIT_MESSAGE}\n\n${FORMATTER_COMMIT_BODY}`,
+    `${formatterCommitSubject(issueNumber)}\n\n${FORMATTER_COMMIT_BODY}`,
     deps.runId(),
   );
   const commit = await deps.runGitCommand(
@@ -426,7 +438,7 @@ export async function formatWorkerOwnedArchive(
   repoPath: string,
   baseRef: string | undefined,
   deps: RepoFormatterDeps,
-  options: { setAsideUncommitted?: boolean } = {},
+  options: { issueNumber: number | null; setAsideUncommitted?: boolean },
 ): Promise<void> {
   try {
     const git: PrePushGit = async (args, cwd) => {
@@ -605,7 +617,12 @@ export async function formatWorkerOwnedArchive(
     }
     if (changedCount === 0) return;
 
-    const gitError = await commitTrackedPaths(repoPath, deps, formatPaths);
+    const gitError = await commitTrackedPaths(
+      repoPath,
+      deps,
+      formatPaths,
+      options.issueNumber,
+    );
     if (gitError !== undefined) {
       deps.logger.warn(`repo formatters: ${gitError}`);
       return;
@@ -706,11 +723,13 @@ function withoutUntracked(
  *
  * @param changed - Repo-relative paths the run changed (as `git log
  *   --name-only` prints them).
+ * @param issueNumber - The run's issue, cited in the commit subject.
  */
 export async function runRepoFormatters(
   repoPath: string,
   changed: readonly string[],
   deps: RepoFormatterDeps = createRepoFormatterDeps(),
+  issueNumber?: number | null,
 ): Promise<RepoFormattersResult> {
   try {
     const lsFiles = await deps.runGitCommand(["ls-files", "-z"], {
@@ -801,6 +820,7 @@ export async function runRepoFormatters(
       repoPath,
       deps,
       steps.flatMap((step) => step.paths),
+      issueNumber,
     );
     if (gitError !== undefined) {
       deps.logger.warn(`repo formatters: ${gitError}`);
@@ -827,11 +847,14 @@ export async function runRepoFormatters(
  * formatters and
  * the gate that follows always agree on scope. Files a merge merely
  * brings in from the base are never reformatted. Never throws.
+ *
+ * @param issueNumber - The run's issue, cited in the commit subject.
  */
 export async function formatBranchChanges(
   repoPath: string,
   baseRef: string | undefined,
   deps: RepoFormatterDeps = createRepoFormatterDeps(),
+  issueNumber?: number | null,
 ): Promise<RepoFormattersResult> {
   try {
     const git: PrePushGit = async (args, cwd) => {
@@ -864,7 +887,12 @@ export async function formatBranchChanges(
     if (changed.value.length === 0) {
       return { runs: [], failures: [], committed: false };
     }
-    return await runRepoFormatters(repoPath, changed.value, deps);
+    return await runRepoFormatters(
+      repoPath,
+      changed.value,
+      deps,
+      issueNumber,
+    );
   } catch (error: unknown) {
     const gitError = error instanceof Error ? error.message : String(error);
     deps.logger.warn(`repo formatters: unexpected error: ${gitError}`);
@@ -884,6 +912,8 @@ export async function formatBranchChanges(
  * file with uncommitted edits is then stashed rather than left in place, with
  * or without a Deno config, and its committed copy is formatted and committed
  * like any other archive file (when a Deno config exists).
+ * Both formatter commits cite `options.issueNumber` in their subject when it is
+ * known (Issue #5759); it is required so no caller drops it silently.
  */
 export async function formatBeforeGate(
   deps: {
@@ -894,14 +924,22 @@ export async function formatBeforeGate(
   },
   repoPath: string,
   baseRef: string | undefined,
-  options: { setAsideUncommittedArchive?: boolean } = {},
+  options: {
+    issueNumber: number | null;
+    setAsideUncommittedArchive?: boolean;
+  },
 ): Promise<void> {
   try {
-    const result = await deps.git.formatBranchChanges(repoPath, baseRef);
+    const result = await deps.git.formatBranchChanges(
+      repoPath,
+      baseRef,
+      undefined,
+      options.issueNumber,
+    );
     if (result.committed) {
       deps.logger.info(
         `Formatted the branch's changed files before the gate ` +
-          `(${FORMATTER_COMMIT_MESSAGE})`,
+          `(${formatterCommitSubject(options.issueNumber)})`,
       );
     }
   } catch (error: unknown) {
@@ -916,6 +954,7 @@ export async function formatBeforeGate(
     logger: deps.logger,
   };
   await formatWorkerOwnedArchive(repoPath, baseRef, formatterDeps, {
+    issueNumber: options.issueNumber,
     setAsideUncommitted: options.setAsideUncommittedArchive,
   });
 }

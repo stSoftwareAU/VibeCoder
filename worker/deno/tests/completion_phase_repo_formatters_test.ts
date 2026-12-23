@@ -28,7 +28,6 @@ import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import {
   formatBranchChanges,
-  FORMATTER_COMMIT_MESSAGE,
   type RepoFormatterDeps,
 } from "../lib/repo_formatters.ts";
 import type { GitHubClient, Logger, Result, WorkerConfig } from "../types.ts";
@@ -240,7 +239,11 @@ interface Outcome {
 
 async function runCompletion(
   repoPath: string,
-  formatter: (repo: string, baseRef: string | undefined) => Promise<unknown>,
+  formatter: (
+    repo: string,
+    baseRef: string | undefined,
+    issueNumber?: number | null,
+  ) => Promise<unknown>,
   formatterDeps = realFormatterDeps(),
 ): Promise<Outcome> {
   let pushes = 0;
@@ -283,9 +286,9 @@ async function runCompletion(
         if (cmdArgs[0] === "rev-list") return ok("1\n");
         return ok("");
       },
-      formatBranchChanges: async (repo, baseRef) => {
+      formatBranchChanges: async (repo, baseRef, _deps, issueNumber) => {
         order.push("format");
-        return await formatter(repo, baseRef) as never;
+        return await formatter(repo, baseRef, issueNumber) as never;
       },
       // The archive commit runs its git through the shield too (Issue #5371).
       formatterDeps,
@@ -324,8 +327,11 @@ async function runCompletion(
   };
 }
 
-const real = (repo: string, baseRef: string | undefined) =>
-  formatBranchChanges(repo, baseRef, realFormatterDeps());
+const real = (
+  repo: string,
+  baseRef: string | undefined,
+  issueNumber?: number | null,
+) => formatBranchChanges(repo, baseRef, realFormatterDeps(), issueNumber);
 
 Deno.test({
   name:
@@ -362,7 +368,7 @@ Deno.test({
         "Markdown in the change must be left byte-identical",
       );
       const subject = (await git(["log", "-1", "--format=%s"], repo)).trim();
-      assertEquals(subject, FORMATTER_COMMIT_MESSAGE);
+      assertEquals(subject, "style: apply repository formatters (Issue #10)");
       const touched = (await git(
         ["show", "--name-only", "--format=", "HEAD"],
         repo,

@@ -16,6 +16,13 @@ import type { IssueContext, PhaseState } from "../lib/issue_worker_types.ts";
 import { createMockDeps } from "../lib/issue_worker_wiring.ts";
 import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
 import type { CheckResult } from "../lib/quality_helpers.ts";
+import {
+  createRepoFormatterDeps,
+  formatBranchChanges,
+  type RepoFormatterDeps,
+} from "../lib/repo_formatters.ts";
+import { gitOk, setupGitRepoFixture } from "./support/git_repo_fixture.ts";
+import { runShieldedGit } from "./support/no_host_git_config.ts";
 
 function makeContext(): IssueContext {
   return {
@@ -122,4 +129,35 @@ Deno.test("quality gate - a formatter that throws never fails the phase; the gat
     makeDeps([false, false], noChange, []),
   );
   assertEquals(failing.status, "failure");
+});
+
+Deno.test("quality gate - the formatter commit cites the run's issue (Issue #5759)", async () => {
+  const fx = await setupGitRepoFixture("quality_fmt_5759_");
+  try {
+    await gitOk(["checkout", "-b", "issue-2932"], fx.clone);
+    await Deno.writeTextFile(`${fx.clone}/deno.json`, "{}\n");
+    await Deno.writeTextFile(`${fx.clone}/a.ts`, "export const x   =  1\n");
+    await gitOk(["add", "."], fx.clone);
+    await gitOk(["commit", "-m", "Agent work"], fx.clone);
+
+    const formatterDeps: RepoFormatterDeps = {
+      ...createRepoFormatterDeps(),
+      runGitCommand: runShieldedGit,
+    };
+    const deps = makeDeps([true], noChange, []);
+    deps.git.formatBranchChanges = (path, baseRef, _deps, issueNumber) =>
+      formatBranchChanges(path, baseRef, formatterDeps, issueNumber);
+    const state = makeState();
+    state.repoPath = fx.clone;
+
+    const result = await workOnIssueQualityGate(makeContext(), state, deps);
+
+    assertEquals(result.status, "continue");
+    assertEquals(
+      (await gitOk(["log", "-1", "--format=%s"], fx.clone)).trim(),
+      "style: apply repository formatters (Issue #2932)",
+    );
+  } finally {
+    await fx.cleanup();
+  }
 });

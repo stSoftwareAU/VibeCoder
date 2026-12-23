@@ -32,6 +32,7 @@ import {
   stopHeartbeat,
 } from "./heartbeat.ts";
 import { formatBeforeGate } from "./repo_formatters.ts";
+import { issueNumberFromBranch } from "./issue_branch_candidates.ts";
 import { preparePrBranch } from "./pr_branch_preparation.ts";
 import { guardGatedHead } from "./gated_head_guard.ts";
 import {
@@ -496,8 +497,11 @@ async function _processSpellingWithHeartbeat(
   // Issue #5169: format the round's unpushed commits before the gate, as the
   // CI-fix and PR-feedback rounds do, so a re-wrapped line never reaches CI
   // failing `deno fmt --check`. Never fatal.
+  // The commit cites the issue the PR branch names.
   const formatRound = () =>
-    formatBeforeGate(deps, processorDeps.workDir ?? Deno.cwd(), undefined);
+    formatBeforeGate(deps, processorDeps.workDir ?? Deno.cwd(), undefined, {
+      issueNumber: issueNumberFromBranch(input.branchName),
+    });
   const pushOptions = {
     cwd: processorDeps.workDir,
     expectedAncestor: beforeSha,

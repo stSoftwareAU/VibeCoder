@@ -122,7 +122,8 @@ target repo's own CI.
 
 Before each gate attempt in an issue run, the quality-gate phase runs the
 repository's own formatters over the branch's changed code files and commits
-the result (`formatBeforeGate` in `worker/deno/lib/repo_formatters.ts`), so a
+the result (`formatBeforeGate` in `worker/deno/lib/repo_formatters.ts`, with
+the run's issue cited in the commit subject, Issue #5759), so a
 formatting-only failure does not spend the agent's one remediation round. It
 leaves agent-authored Markdown unformatted. The worker's own Markdown and JSON
 under `docs/archive/pr-summaries/` and `docs/archive/handover/` are formatted
