@@ -2,9 +2,9 @@
 
 A fleet reviewer's `disproved` verdict was dropped when its copy of a structured
 earlier finding used other separators than the posted em dash and bold
-`**Fix:**`. `verifiedEarlierDisproofs` now treats those separators as formatting;
-the location, problem and Fix must still match. The brief states what is
-normalised. Closes #6137.
+`**Fix:**`. `verifiedEarlierDisproofs` now treats those separators as
+formatting; the location, problem and Fix must still match. The brief states
+what is normalised. Closes #6137.
 
 ## Spec
 
@@ -41,11 +41,11 @@ normalised. Closes #6137.
 
 Backend only; no UI file changes.
 
-| Copy of `{adjust.ts, 1, P, F}` | Before | After |
-|---|---|---|
-| posted form | verified | verified |
-| `adjust.ts:1`, `Problem: P`, `Fix: F` on separate lines | refused | verified |
-| other location, problem or Fix | refused | refused |
+| Copy of `{adjust.ts, 1, P, F}`                          | Before   | After    |
+| ------------------------------------------------------- | -------- | -------- |
+| posted form                                             | verified | verified |
+| `adjust.ts:1`, `Problem: P`, `Fix: F` on separate lines | refused  | verified |
+| other location, problem or Fix                          | refused  | refused  |
 
 - With the base branch's `earlier_findings.ts`, 6 of the 7 new tests fail; the
   seventh (hostile claims) is refused before and after. All 7 pass at the head.
@@ -53,7 +53,8 @@ Backend only; no UI file changes.
   stages passed, except config integration and checkov, which were skipped
   because their inputs are not on this host.
 - The failing test is the live credential-mount case in
-  `worker/deno/tests/credential_isolation_5849_test.ts`: `PermissionDenied:
+  `worker/deno/tests/credential_isolation_5849_test.ts`:
+  `PermissionDenied:
   Permission denied (os error 13): lstat '/home/vibe/.vibe-coder/credentials/gh'`.
   The agent's sandbox denies that path, and this diff touches neither the test
   nor the mask. Filed as #6146. The other 40478 tests of that pass passed.
@@ -89,6 +90,6 @@ Existing coverage of the posted-text callers, all passing:
 Brief rule: the related rules checked are the disproof paragraph in
 `prompts/pr_review_brief/prompt.md`, the earlier-findings instruction in
 `.claude/skills/review-fleet-prs/SKILL.md`, `DESIGN-PRINCIPLES.md`,
-`docs/workflows/pr-feedback.md` and `docs/workflows/fleet-pr-babysitter.md`. None
-restates the copy format, so none needed a change. Applied to this diff, the new
-sentence agrees with the accepted and refused forms in the tests.
+`docs/workflows/pr-feedback.md` and `docs/workflows/fleet-pr-babysitter.md`.
+None restates the copy format, so none needed a change. Applied to this diff,
+the new sentence agrees with the accepted and refused forms in the tests.
