@@ -172,10 +172,10 @@ Issue numbers this diff cites as provenance:
     - the same criterion in a pure-evidence body, an evidence-successor body
       (`Requires deployment of #5800`) and a body with no acceptance list: held,
       with one comment naming the step and `isTimeDeferred` true.
-    - an untrusted deletion written back: the line returns, no second comment, and
-      a seeded `IssueCache` entry is gone afterwards; the control, a hold line
-      already present, makes no write and keeps the cached entry. These four
-      tests replace `Deno.env.get` inside their own test worker to name the
+    - an untrusted deletion written back: the line returns, no second comment,
+      and a seeded `IssueCache` entry is gone afterwards; the control, a hold
+      line already present, makes no write and keeps the cached entry. These
+      four tests replace `Deno.env.get` inside their own test worker to name the
       fleet login, so the shared process environment is never written.
   - Direct calls to `recordBlockedCriteriaDependencies`, release by deletion:
     - deleted by a trusted login after the hold edit: `released`, no write;
@@ -238,11 +238,12 @@ Issue numbers this diff cites as provenance:
   batches covering all 2,612 `worker/deno/tests/*_test.ts` files (the runner
   skips the integration suites). Every parallel pass and every serial file
   passed, except:
-  - `credential_isolation_5849_test.ts`: 1 failure, `PermissionDenied:
+  - `credential_isolation_5849_test.ts`: 1 failure,
+    `PermissionDenied:
     Permission denied (os error 13): lstat
-    '/home/vibe/.vibe-coder/credentials/gh'`. That directory is masked inside an
-    agent session (Issue #5879). Open issue #6082 tracks it, and this diff
-    touches neither the test nor the mask.
+    '/home/vibe/.vibe-coder/credentials/gh'`.
+    That directory is masked inside an agent session (Issue #5879). Open issue
+    #6082 tracks it, and this diff touches neither the test nor the mask.
   - `doc_prose_scope_lexer_test.ts`: its wall-clock growth check failed once
     while other work shared the host (67 ms against a 50 ms allowance), then
     passed alone, 4 passed and 0 failed. This diff does not touch it.
@@ -261,9 +262,10 @@ Not done or not checked:
 
 - A complete `./quality.sh` pass, as above. The worker runs its own gate before
   the PR is raised.
-- Both earlier pre-push blocks quoted only `deno task test:unit` `failed with
-  exit code 1`, with the failing test cut off. No failure caused by this diff was
-  found, so their cause is not confirmed.
+- Both earlier pre-push blocks quoted only `deno task test:unit`
+  `failed with
+  exit code 1`, with the failing test cut off. No failure caused
+  by this diff was found, so their cause is not confirmed.
 - Release by a trusted comment or re-label was not implemented. Only release by
   a trusted edit was.
 - Between an untrusted deletion and the next closer pass, discovery may claim
