@@ -853,8 +853,10 @@ Paths checked:
   fleet account made (for the gate, the reviewer) when the base takes the gated
   merge, then route the PR normally (`disarmStaleArming` in
   `pr_auto_merge.ts`). This covers an arming by an older worker, or one GitHub
-  carried across a retarget. An unreadable protection, queue, strictness or
-  arming, or a failed disarm, leaves it armed. Pinned by
+  carried across a retarget. An unreadable protection, queue or
+  strictness is treated as needing the gated merge, as arming treats it, so the
+  arming comes off and the next scan re-reads the base. An unreadable arming or
+  a failed disarm leaves it armed and is logged. Pinned by
   `worker/deno/tests/stale_arming_5693_test.ts`.
 - Milestone rollup into the default branch: the rollup PR is held to the
   default branch's protection or merge queue. The combined milestone result is
@@ -884,8 +886,10 @@ Paths checked:
   the outside approval (the PR's author is not a fleet account); sibling fleet
   approvals do not. A PR that is behind gets one branch update per head through
   the reviewer's existing guarded refresh; any other hold is logged and re-read
-  next pass. A refused merge is recorded and not retried at that head, while an
-  unreadable answer is retried next pass. Pinned by
+  next pass. Any failed merge or arming call is recorded and not retried at that
+  head, while a hold or an unreadable pre-merge answer is retried next pass. A
+  repository with auto-merge switched off is excluded: its Dependabot PRs are
+  neither armed nor merged. Pinned by
   `worker/deno/tests/review_fleet_prs_dependabot_test.ts`.
 - Retry: a deferral (`behind_target`, `head_moved`, `checks_pending`) leaves
   the PR open, and the next direct-merge attempt re-reads CI, the branch state
@@ -931,11 +935,14 @@ Residual GitHub limitations:
 
 The same defer-and-retry shape covers the _base_ as well as the head (Issue
 \#1779). A child PR whose base is a `milestone/*` branch that is behind the
-default branch is **armed anyway** (Issue #2460): the milestone ruleset's strict
-up-to-date policy holds the _merge_ until the branch is level, so arming early
-is safe and the child lands the moment the sync catches up. That safety comes
-entirely from the ruleset, so it is conditional on the base **having** one — see
-"A behind base with no required checks" below. `decideMilestoneBaseMerge` in
+default branch is **armed anyway** (Issue #2460). Only a milestone ruleset with
+the strict up-to-date policy holds the _merge_ until the branch is level. The
+fleet writes its `milestone/**` rulesets with
+`strict_required_status_checks_policy: false`, so under those a child can land
+behind once its checks pass, and the rollup into the default branch validates
+the combined result. Arming early still depends on the base **having** required
+checks — see "A behind base with no required checks" below.
+`decideMilestoneBaseMerge` in
 [`worker/deno/lib/milestone_children_gate.ts`](../worker/deno/lib/milestone_children_gate.ts)
 still returns `defer` / `milestone-behind` — that decision is what triggers the
 inline sync and the reason comment, and it rides along on the armed outcome as a
@@ -957,10 +964,11 @@ log marker rather than withholding the arming.
   cycle — at creation, on the post-scan sweep, and on priority 1.65. A
   conflicting sync is never side-picked, but it no longer holds the child back
   either: the reason is posted on the PR and `--auto` is issued regardless
-  (Issue #2460), leaving GitHub to release the merge once the periodic 1.72
-  sweep levels the branch. The armed outcome still names the behind base
-  (`deferral: "milestone-behind"`) for logging, so the PR-maintenance scan
-  treats a healthy child as landed rather than escalating it to `needs-human`.
+  (Issue #2460), leaving GitHub to release the merge when the base's ruleset
+  allows it; the periodic 1.72 sweep levels the branch. The armed outcome still
+  names the behind base (`deferral: "milestone-behind"`) for logging, so the
+  PR-maintenance scan treats a healthy child as landed rather than escalating it
+  to `needs-human`.
 - **A behind base with no required checks is still held.** Arming is only safe
   while something holds the merge, and on an unprotected base nothing does:
   `--auto` there merges immediately whatever CI says (Issue #4375), and the
@@ -1276,9 +1284,12 @@ logs that wait at info, and the babysitter leaves it for review rather than
 repeatedly acquiring a branch lock for a refresh the shared policy refuses.
 Conflicts, failing CI and requested changes remain actionable.
 
-Every fleet PR is armed for auto-merge and stays armed (Issue #4291). PRs do not
-merge until they have a review approval and CI is green, and GitHub enforces
-both. No review, finding or label withholds arming or disarms a PR; only the
+Every fleet PR is armed for auto-merge and stays armed (Issue #4291), except on
+a base that takes the gated direct merge: there any fleet arming is removed, and
+the PR lands through that merge instead ([Issue
+\#5693](#merge-result-freshness-issue-5693)). PRs do not merge until they have a
+review approval and CI is green, and GitHub enforces both. No review, finding or
+label withholds arming or disarms a PR; only the gated-merge routing, the
 routing holds above (a closed milestone route, a retargeted base, a retargeted
 sync PR, an open-children summary PR) and a draft do. The only drafts the sweep
 arms are an orphaned fleet draft, which it readies first (Issue #4952), and a
@@ -1287,9 +1298,9 @@ _Drafts are skipped, not failed_ above. When a pre-PR verifier finding or a
 Standards violation survives its recovery turn on an existing PR (Issues #3382,
 \#3796), the completion phase posts the findings on that PR and still arms it. A
 top-level findings comment whose first line is
-`<!-- vibe-pre-pr-verifier-hold -->` and whose author is a fleet login is
-actionable feedback, including when this host wrote it; a fleet eyes reaction
-prevents repeat processing (Issue #3798).
+`<!-- vibe-pre-pr-verifier-hold -->` and whose author is a fleet login is actionable feedback, including when
+this host wrote it; a fleet eyes reaction prevents repeat processing (Issue
+\#3798).
 
 A repository with auto-merge switched off is no exception (Issue #4304):
 `enableAutoMerge()` falls back to the same gated, SHA-pinned direct merge an

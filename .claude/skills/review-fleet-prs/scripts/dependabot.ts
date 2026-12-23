@@ -11,7 +11,8 @@
 //     with no push or comment, and unapproved PRs get their review first;
 //   - approved by the reviewer and not yet armed: the worker's merge routing
 //     (pr_auto_merge.ts) arms auto-merge on a strict or merge-queue base, and
-//     otherwise merges through the gated, head-pinned direct merge.
+//     otherwise merges through the gated, head-pinned direct merge. Neither
+//     happens where the repository has auto-merge switched off.
 //
 // The Fable review still decides whether a Dependabot PR is approved.
 

@@ -29,7 +29,8 @@ with no model involved (`scripts/dependabot.ts`):
   hold is logged with its reason, with no upkeep line (except a behind head,
   which yields the branch-update line), and read again on the next pass. An
   arming the reviewer made on a base that takes the gated merge is disarmed
-  first, so the PR takes this route (Issue #5693).
+  first, so the PR takes this route (Issue #5693). A repository with auto-merge
+  switched off is excluded: its Dependabot PRs are neither armed nor merged.
 
 Dependabot PRs are still reviewed like any other; this upkeep only
 gets an approved one merged. The pass reports what it did in `upkeep`. A

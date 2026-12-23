@@ -364,8 +364,8 @@ async function postBehindSyncReason(
   // Posted into the target repo, so the VibeCoder issue numbers (#2460, #2005)
   // live here, not in the text.
   const outcome = willArm
-    ? "Auto-merge is armed anyway — the base ruleset holds the " +
-      "merge until the branch is level."
+    ? "Auto-merge is armed anyway — the merge waits for the base's required " +
+      "checks, and for the branch to be level only if the base requires that."
     : "Auto-merge is not armed: the base enforces no required status checks, " +
       "so nothing would hold the merge back until the branch is level.";
   // Issue #2824: a count that git could not run at all is not a "still
@@ -583,8 +583,8 @@ export interface EnableAutoMergeResult {
    * `milestone-behind` is now a log marker, not a hold: the base was behind
    * the default branch when the PR was armed (Issue #2460). An in-cycle sync
    * is offered first (Issue #2005) and a conflicting one posts its reason on
-   * the PR, but the child is armed either way — the milestone ruleset's
-   * strict up-to-date policy holds the merge itself until the branch levels.
+   * the PR, but the child is armed either way. The merge waits for the base's
+   * required checks, and for a level branch only if the base requires that.
    *
    * `sync-base-unreadable` is the same kind of hold (Issues #1967, #3614): a
    * sync-shaped head whose base could not be read at all, or could not be
@@ -809,8 +809,8 @@ export async function isBaseProtected(
   }
 }
 
-/** Per-process memo of base protection per repo/base (one cycle is enough). */
-const baseProtectionMemo = new Map<string, boolean | null>();
+/** Per-process memo of successful (or refusal-inferred) base protection. */
+const baseProtectionMemo = new Map<string, boolean>();
 
 /** Per-process memo of successful base strictness reads (Issue #5693). */
 const baseStrictnessMemo = new Map<string, boolean>();
@@ -833,12 +833,13 @@ export function _resetBaseProtectionMemo(): void {
 }
 
 /**
- * Read a base's protection once per cycle, through the memo.
+ * Read a base's protection through the memo. A failed read (`null`) is not
+ * memoised, so the next call reads again (Issue #5693).
  *
  * Shared by the two callers that need the answer — the #2460 sync-reason
  * comment, which must state the arming outcome it is about to produce, and the
- * #4375 arming route itself — so asking early costs no extra API call and the
- * comment can never disagree with the decision taken moments later.
+ * #4375 arming route itself. {@link enableAutoMerge} keeps the comment's answer
+ * (`null` included) for the route, so the two cannot disagree within a call.
  */
 async function resolveBaseProtection(
   repo: string,
@@ -858,7 +859,7 @@ async function resolveBaseProtection(
     baseRefName,
     ghCommandFn,
   );
-  baseProtectionMemo.set(memoKey, read);
+  if (read !== null) baseProtectionMemo.set(memoKey, read);
   return read;
 }
 
@@ -937,10 +938,13 @@ async function needsGatedMerge(
 const appLogin = (login: string) => normaliseLogin(normaliseGhAppLogin(login));
 
 /**
- * Disarm an arming a fleet account made on a base that needs the gated direct
- * merge (Issue #5693): an older worker armed it, or GitHub retargeted the PR
- * and carried the arming with it. Anyone else's arming is left in place, as is
- * one whose base or state cannot be read. Never throws.
+ * Disarm an arming a fleet account made wherever {@link enableAutoMerge} would
+ * take the gated direct merge (Issue #5693): an older worker armed it, or
+ * GitHub retargeted the PR and carried the arming with it. Unreadable
+ * protection, queue or strictness is routed as it is there, so the arming comes
+ * off: a later scan can re-arm, but a stale merge cannot be undone. Anyone
+ * else's arming is left in place, as is one on a PR with no base name or whose
+ * arming cannot be read. Never throws.
  *
  * @returns true only when the PR was disarmed.
  */
@@ -960,34 +964,10 @@ export async function disarmStaleArming(options: {
       baseRefName,
       ghCommandFn,
     );
-    if (protection === null) {
-      logAt(
-        log,
-        "warn",
-        `Could not read the protection of base '${baseRefName}' for ${repo}#${prNumber}; the PR is left as it is (Issue #5693)`,
-      );
-      return false;
-    }
-    if (protection) {
-      if (
-        await resolveBaseMergeQueued(repo, baseRefName, ghCommandFn, {}) ===
-          null
-      ) {
-        logAt(
-          log,
-          "warn",
-          `Could not read whether base '${baseRefName}' has a merge queue for ${repo}#${prNumber}; the PR is left as it is (Issue #5693)`,
-        );
-        return false;
-      }
-      if (!await needsGatedMerge(repo, baseRefName, ghCommandFn, {}, log)) {
-        return false;
-      }
-      // Only a successful read is memoised, so an unreadable strictness keeps the arming.
-      if (baseStrictnessMemo.get(`${repo}#${baseRefName}`) !== false) {
-        return false;
-      }
-    }
+    if (
+      protection === true &&
+      !await needsGatedMerge(repo, baseRefName, ghCommandFn, {}, log)
+    ) return false;
 
     const view = JSON.parse(
       await ghCommandFn([
@@ -1026,7 +1006,7 @@ export async function disarmStaleArming(options: {
       logAt(
         log,
         "info",
-        `Disarmed auto-merge on ${repo}#${prNumber}: '${baseRefName}' needs the gated direct merge (Issue #5693)`,
+        `Disarmed auto-merge on ${repo}#${prNumber}: '${baseRefName}' needs the gated direct merge, or could not be shown not to (Issue #5693)`,
       );
     }
     return disarmed;
@@ -1391,10 +1371,14 @@ export async function enableAutoMerge(
   // Issue #1779: `requireSyncedBase` adds the second half — it reports a
   // milestone tip that is behind the default branch, which drives the
   // in-cycle sync below. Issue #2460: being behind no longer withholds
-  // arming, because the milestone ruleset's strict up-to-date policy blocks
-  // the merge itself; withholding `--auto` only left the child unarmed. The
-  // compare is memoised per milestone, so the N children of one milestone in
-  // a sweep cost one call, and a non-milestone base costs none.
+  // arming; withholding `--auto` only left the child unarmed. Fleet-written
+  // milestone rulesets do not require a level branch, so such a child can land
+  // behind once its checks pass. The compare is memoised per milestone, so the
+  // N children of one milestone in a sweep cost one call, and a non-milestone
+  // base costs none.
+  let commentProtection:
+    | { branch: string; value: boolean | null }
+    | undefined;
   let routeGate = await (options.decideMilestoneBaseFn ??
     decideMilestoneBaseMerge)({
       repo,
@@ -1418,8 +1402,9 @@ export async function enableAutoMerge(
   // Issue #2005: when the base is behind and the caller supplies a sync
   // hook, one in-cycle attempt runs first; a clean landing re-asks the gate.
   // A conflicting sync posts its reason on the PR and the child is armed
-  // anyway (Issue #2460) — GitHub holds the merge until the branch is level,
-  // and the periodic sync clears it without any child being side-picked.
+  // anyway (Issue #2460) — GitHub releases the merge when the base's ruleset
+  // allows it (required checks; a level branch only if it requires one), and
+  // the periodic sync levels the branch without any child being side-picked.
   if (
     routeGate.decision === "defer" &&
     routeGate.reason === "milestone-behind" &&
@@ -1483,13 +1468,18 @@ export async function enableAutoMerge(
     } else {
       // The arming route below turns on whether the base enforces required
       // checks, so settle that first and tell the PR what actually happens.
-      // The answer is memoised, so the check at the arming route is free.
+      // The answer is kept for the arming route, `null` included: a failed
+      // read is not memoised, and a second one could contradict the comment.
       const protectedBase = await resolveBaseProtection(
         repo,
         routeGate.milestoneBranch,
         ghCommandFn,
         options.isBaseProtectedFn,
       );
+      commentProtection = {
+        branch: routeGate.milestoneBranch,
+        value: protectedBase,
+      };
       await postBehindSyncReason(
         repo,
         prNumber,
@@ -1715,12 +1705,14 @@ export async function enableAutoMerge(
   // SHA-pinned direct merge instead: green, current, settled head, or deferred
   // until the next scan.
   const memoKey = `${repo}#${baseRefName}`;
-  const protectedBase = await resolveBaseProtection(
-    repo,
-    baseRefName,
-    ghCommandFn,
-    options.isBaseProtectedFn,
-  );
+  const protectedBase = commentProtection?.branch === baseRefName
+    ? commentProtection.value
+    : await resolveBaseProtection(
+      repo,
+      baseRefName,
+      ghCommandFn,
+      options.isBaseProtectedFn,
+    );
   // Issue #5693: a protected base whose checks are not known strict also
   // takes the gated merge, whose final recheck defers a behind head. Read
   // lazily: an unprotected base needs no strictness.
@@ -1738,11 +1730,11 @@ export async function enableAutoMerge(
       message:
         `PR #${prNumber} not armed on '${baseRefName}': GitHub refused the direct merge (${refusal}), and native auto-merge on a base whose required checks are not known to be strict can land a head behind the base, so it is held and re-read next scan (Issues #1763, #5693)`,
     });
-    // Issue #2460: arming over a behind base is safe *because* the milestone
-    // ruleset's strict up-to-date policy holds the merge until the branch is
-    // level. A base with no required checks — or one whose protection could
-    // not be read, which is treated as unprotected throughout — has no such
-    // policy: `--auto` there merges immediately whatever CI says
+    // Issue #2460: arming over a behind base relies on the base's required
+    // checks holding the merge (a level branch only where the base requires
+    // one). A base with no required checks — or one whose protection could
+    // not be read, which is treated as unprotected throughout — has nothing
+    // to hold it: `--auto` there merges immediately whatever CI says
     // (Issue #4375) and the gated direct merge only checks the head against
     // its own base, so either route would land the child on a stale tip, the
     // side-pick #1779 exists to prevent. Hold it for the next scan instead;

@@ -29,8 +29,10 @@
  * 4. **Every PR is armed for auto-merge** (Issue #4291) — PRs do not merge
  *    until they have a review approval and CI is green, and GitHub enforces
  *    both. The sweep never withholds arming, or disarms, for a review, a
- *    finding or a label; only the routing holds in item 3 disarm. The one
- *    exception is a draft, which GitHub will not arm: it is armed only once
+ *    finding or a label; only the routing holds in item 3 disarm, plus a
+ *    fleet arming on a base that takes the gated direct merge, which lands
+ *    such a PR instead (Issue #5693). The one exception to arming is a draft,
+ *    which GitHub will not arm: it is armed only once
  *    item 5 has marked it ready.
  * 5. **An orphaned fleet draft is readied, then armed** (Issue #4952) — a
  *    draft whose issue has no live claim and whose body does not open with a

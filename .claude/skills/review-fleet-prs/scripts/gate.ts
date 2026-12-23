@@ -1391,8 +1391,9 @@ export async function pass(
             open.delete(key);
             continue;
           } else if (
-            // A hold or an unreadable answer, whatever the result: only a
-            // real refusal enters failure memory (Issue #5693).
+            // A hold or an unreadable pre-merge answer is retried next pass;
+            // any other failed merge or arming call enters failure memory
+            // (Issue #5693).
             outcome.blocked || outcome.result === AutoMergeResult.Deferred ||
             outcome.unreadable
           ) {

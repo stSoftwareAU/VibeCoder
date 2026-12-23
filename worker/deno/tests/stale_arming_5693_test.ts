@@ -31,6 +31,8 @@ interface Fake {
   disarmFails?: boolean;
   /** Makes only the merge-queue read fail. */
   queueReadFails?: boolean;
+  /** While true, every rules read fails; flip it between scans. */
+  rulesDown?: boolean;
 }
 
 function fake(over: Fake = {}) {
@@ -61,6 +63,7 @@ function fake(over: Fake = {}) {
     }
     if (args[1]?.includes("/rules/branches/")) {
       if (rules instanceof Error) return Promise.reject(rules);
+      if (over.rulesDown) return fail("HTTP 500 rules");
       // Protection and queue send the same args; only the second is the queue.
       if (over.queueReadFails && joined.includes('join(",")') && ++reads > 1) {
         return fail("HTTP 500 queue");
@@ -91,7 +94,8 @@ function fake(over: Fake = {}) {
       return reply("");
     }
     if (args[0] === "pr" && args[1] === "merge") {
-      state.merged = true;
+      if (args.includes("--auto")) state.armed = true;
+      else state.merged = true;
       return reply("");
     }
     if (joined.includes("--json reviews")) return reply("[]");
@@ -111,6 +115,7 @@ async function sweep(
   _resetMergeQueueMemo();
   const attempted: number[] = [];
   const warnings: string[] = [];
+  const infos: string[] = [];
   const record = (message: string) => {
     warnings.push(message);
   };
@@ -118,7 +123,9 @@ async function sweep(
     githubUser: "fleet-bot",
     repos: ["o/r"],
     logger: {
-      info: () => {},
+      info: (message: string) => {
+        infos.push(message);
+      },
       warn: record,
       error: record,
       debug: () => {},
@@ -140,7 +147,7 @@ async function sweep(
       }),
   });
   assert(result.ok);
-  return { attempted, warnings };
+  return { attempted, warnings, infos };
 }
 
 Deno.test("sweep disarms a fleet arming on a base that needs the gated merge, then attempts it (Issue #5693)", async () => {
@@ -170,17 +177,8 @@ Deno.test("sweep keeps the arming on a strict, merge-queue or milestone base, an
   }
 });
 
-Deno.test("sweep keeps the arming when a read or the disarm fails, and logs the cause (Issue #5693)", async () => {
+Deno.test("sweep keeps the arming when the arming read or the disarm fails, and logs the cause (Issue #5693)", async () => {
   const cases: [Fake, string][] = [
-    [
-      { rules: new Error("HTTP 500 rules") },
-      "Could not read the protection of base 'main'",
-    ],
-    [{ strictReadFails: true }, "HTTP 500 strictness"],
-    [
-      { queueReadFails: true },
-      "Could not read whether base 'main' has a merge queue for o/r#7",
-    ],
     [{ view: new Error("HTTP 503 view") }, "HTTP 503 view"],
     [{ view: "{}" }, "lacks autoMergeRequest or baseRefName"],
     [{ view: "not json" }, "is not valid JSON"],
@@ -195,9 +193,9 @@ Deno.test("sweep keeps the arming when a read or the disarm fails, and logs the 
   }
 });
 
-Deno.test("sweep with the real enableAutoMerge leaves a retargeted behind PR unarmed and unmerged (Issue #5693)", async () => {
-  const { state, gh } = fake();
-  await sweep(gh, () =>
+/** The real `enableAutoMerge` over PR 7, its merge gate stubbed to allow. */
+function realEnable(gh: (args: string[]) => Promise<string>) {
+  return () =>
     enableAutoMerge({
       repo: "o/r",
       prNumber: 7,
@@ -221,7 +219,27 @@ Deno.test("sweep with the real enableAutoMerge leaves a retargeted behind PR una
               headIsSameRepository: true,
             },
           }), options),
-    }));
+    });
+}
+
+Deno.test("sweep disarms and does not merge when protection, queue or strictness cannot be read (Issue #5693)", async () => {
+  for (
+    const over of [
+      { rules: new Error("HTTP 500 rules") },
+      { strictReadFails: true },
+      { queueReadFails: true },
+    ] as Fake[]
+  ) {
+    const { state, gh } = fake(over);
+    const { infos } = await sweep(gh, realEnable(gh));
+    assertEquals(state, { armed: false, merged: false }, String(infos));
+    assertStringIncludes(infos.join("\n"), "could not be shown not to");
+  }
+});
+
+Deno.test("sweep with the real enableAutoMerge leaves a retargeted behind PR unarmed and unmerged (Issue #5693)", async () => {
+  const { state, gh } = fake();
+  await sweep(gh, realEnable(gh));
   assertEquals(state, { armed: false, merged: false });
 });
 
@@ -229,6 +247,7 @@ Deno.test("sweep with the real enableAutoMerge leaves a retargeted behind PR una
 async function liveSweep(
   over: Fake,
   live: Record<string, string>,
+  betweenScans?: (state: { armed: boolean; merged: boolean }) => void,
 ) {
   _resetBaseProtectionMemo();
   _resetMergeQueueMemo();
@@ -288,6 +307,10 @@ async function liveSweep(
       autoMergeGhCommandFn: gh,
     });
     assert((await deps.ensureAutoMerge!()).ok);
+    if (betweenScans) {
+      betweenScans(state);
+      assert((await deps.ensureAutoMerge!()).ok);
+    }
   } finally {
     _resetGhSpawnRunner();
     await Deno.remove(workDir, { recursive: true }).catch(() => undefined);
@@ -312,4 +335,15 @@ Deno.test("live sweep keeps the arming on a strict base (Issue #5693)", async ()
     const state = await liveSweep({ strict: true }, live);
     assertEquals(state, { armed: true, merged: false }, JSON.stringify(live));
   }
+});
+
+Deno.test("live sweep re-arms a strict base on the scan after a failed rules read (Issue #5693)", async () => {
+  const over: Fake = { strict: true, rulesDown: true };
+  let afterFirst: { armed: boolean; merged: boolean } | undefined;
+  const state = await liveSweep(over, BLOCKED_STATES[0]!, (s) => {
+    afterFirst = { ...s };
+    over.rulesDown = false;
+  });
+  assertEquals(afterFirst, { armed: false, merged: false });
+  assertEquals(state, { armed: true, merged: false });
 });

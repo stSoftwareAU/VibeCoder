@@ -1179,8 +1179,8 @@ Deno.test("pr_auto_merge - a non-fix head on the default branch is not held by t
 
 // ---------------------------------------------------------------------------
 // Issue #1779 / #2460: a milestone branch behind the default branch is
-// reported, but the child is armed anyway — the milestone ruleset's strict
-// up-to-date policy holds the merge itself until the branch is level.
+// reported, but the child is armed anyway — the merge waits for the base's
+// required checks, and for a level branch only if the base requires that.
 // ---------------------------------------------------------------------------
 
 /** gh stub for a healthy, open milestone whose branch is `behindBy` behind. */
@@ -1240,7 +1240,7 @@ Deno.test("pr_auto_merge - a milestone base behind the default branch is ARMED a
   assertEquals(
     calls.some((a) => a.includes("--auto")),
     true,
-    "GitHub auto-merge is armed; the ruleset holds the merge until level",
+    "GitHub auto-merge is armed over the behind base",
   );
   assertEquals(
     calls.some((a) => a.includes("--add-label")),
@@ -1820,6 +1820,35 @@ Deno.test("pr_auto_merge - a backtick in the unmeasured reason cannot break out 
     "a backtick in the reason must not survive into the comment raw",
   );
   assertStringIncludes(comments[0]!, "git said 'oops' and quit");
+});
+
+Deno.test("pr_auto_merge - a failed first protection read cannot tell the PR 'not armed' then arm it (Issue #5693)", async () => {
+  resetBehindSyncComments();
+  _resetBaseProtectionMemo();
+  let reads = 0;
+  const comments: string[] = [];
+  const calls: string[][] = [];
+  const result = await enableAutoMerge({
+    repo: "owner/repo",
+    prNumber: 5693,
+    headRefName: "issue-5693-child",
+    baseRefName: "milestone/1730-sync",
+    isBaseProtectedFn: () => Promise.resolve(++reads === 1 ? null : true),
+    isBaseStrictFn: () => Promise.resolve(true),
+    decideMilestoneBaseFn: () => Promise.resolve(BEHIND_ONCE),
+    syncBehindMilestone: () =>
+      Promise.resolve({ status: "deferred" as const, detail: "conflict" }),
+    commentFn: async (_r, _n, body) => {
+      comments.push(body);
+    },
+    ghCommandFn: async (args) => {
+      calls.push(args);
+      return "";
+    },
+  });
+  assertStringIncludes(comments.join("\n"), "Auto-merge is not armed");
+  assertEquals(calls.some((a) => a.includes("--auto")), false);
+  assertEquals(result.result, AutoMergeResult.Deferred);
 });
 
 Deno.test("pr_auto_merge - a behind base with no required checks is held, not armed or side-picked (Issue #2460)", async () => {
