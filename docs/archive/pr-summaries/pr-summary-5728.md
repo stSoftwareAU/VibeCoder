@@ -51,27 +51,27 @@ No UI change. The timings below were taken on a shared host and are indicative.
 "Host mount" is a read-only virtiofs checkout of the base commit, the same kind
 of mount as the repair clone on an Apple container host.
 
-| Checkout and load | Supervisor test | Watch test |
-| --- | --- | --- |
-| VM-local, suite alone | 0.6–0.7 s | 0.4 s |
-| Host mount, beside one other suite | 4.2–4.6 s | 3.9–4.1 s |
-| Host mount, full parallel pass | 8 s | 6 s |
-| Host mount, five parallel passes at once | failed at 30 s, 5 of 5 | failed at 30 s, 5 of 5 |
-| Host mount, suite alone beside four passes, 30 s limit | failed at 30 s, 3 of 3 | failed at 30 s, 3 of 3 |
-| Host mount, suite alone beside four passes, 180 s limit | passed, 4 of 4 | passed, 4 of 4 |
+| Checkout and load                                       | Supervisor test        | Watch test             |
+| ------------------------------------------------------- | ---------------------- | ---------------------- |
+| VM-local, suite alone                                   | 0.6–0.7 s              | 0.4 s                  |
+| Host mount, beside one other suite                      | 4.2–4.6 s              | 3.9–4.1 s              |
+| Host mount, full parallel pass                          | 8 s                    | 6 s                    |
+| Host mount, five parallel passes at once                | failed at 30 s, 5 of 5 | failed at 30 s, 5 of 5 |
+| Host mount, suite alone beside four passes, 30 s limit  | failed at 30 s, 3 of 3 | failed at 30 s, 3 of 3 |
+| Host mount, suite alone beside four passes, 180 s limit | passed, 4 of 4         | passed, 4 of 4         |
 
 The two "suite alone beside four passes" rows count runs made while the load
 lasted. With the 30 s limit, a fourth run passed (19 s and 3 s) as the load
-ended. With the 180 s limit, the load had started to fall by the fourth run.
-The 180 s row used a copy of the base suite with only the limits changed,
-because the mount is read-only.
+ended. With the 180 s limit, the load had started to fall by the fourth run. The
+180 s row used a copy of the base suite with only the limits changed, because
+the mount is read-only.
 
 A cold module cache was ruled out: the suite passed in 2.2 s with a cache
 holding only the image's seed.
 
 `worker/deno/tests/fleet_babysitter_app_test.ts` (the non-watch container repair
-test) also reached its existing 180 s watchdog in the five-pass run. It took
-35 s in a single full pass, and no handoff cited in the issue names it, so its
+test) also reached its existing 180 s watchdog in the five-pass run. It took 35
+s in a single full pass, and no handoff cited in the issue names it, so its
 limit is unchanged.
 
 ## Test Plan
