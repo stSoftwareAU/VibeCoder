@@ -10,7 +10,8 @@ Debian's DSA-6727-1 fix. A worker on an older image can now push a ShellCheck
 upgrade without replacing its binary.
 
 Floci is gone: #6081 removed it and nothing here restores it. Rust stays at 1.99.1 because two fleet repositories fail
-Clippy on 1.100.1. AWS Emulator's newest version cannot be read (HTTP 403).
+Clippy on 1.100.1. AWS Emulator moves to 1.0.1353, and the CloudFormation test
+no longer exempts the EC2 instance.
 
 Part of #6017
 
@@ -51,9 +52,8 @@ Part of #6017
   completed omitted path histories. #6030/#6031 delivered earlier scope; the
   audit separates it. Main still resolves to `684ce0443fd4`.
 - The worker's network failures were rechecked on the host. Semgrep, Checkov,
-  Deno and AWS CLI are now independently verified. AWS Emulator metadata
-  remains unreadable (HTTP 403). No image publication or live rollout is
-  claimed.
+  Deno, AWS CLI and AWS Emulator are now independently verified. No image
+  publication or live rollout is claimed.
 - No delegated reviews ran, as instructed; no independent verdict is claimed.
 
 ## Evidence
@@ -114,7 +114,7 @@ flowchart LR
 
 ## Acceptance Criteria
 
-- **partial** — Provide complete before/after audit of every manifest component, optional provider, base image, OS package and extra versioned ARG: selected version, publication timestamp, upstream source, security advisory exception if applicable, digest/checksum provenance, or exact reason unchanged. Mark unknowns as unknown, not up to date. — reason: every component is recorded; the OS package inventory is produced by the new CI step and has not run, and AWS Emulator's newest version is unknown (HTTP 403).
+- **partial** — Provide complete before/after audit of every manifest component, optional provider, base image, OS package and extra versioned ARG: selected version, publication timestamp, upstream source, security advisory exception if applicable, digest/checksum provenance, or exact reason unchanged. Mark unknowns as unknown, not up to date. — reason: every component is recorded with its source, and the base image's OS packages come from its published SBOMs. The Chromium libraries the build adds through apt stay unknown until the new CI step runs.
 - **met** — Update manifest invariants, every version fixture and associated dependency pin, exercise regression tests including real parser/protocol/tool smoke cases. Verify no stale tool/binary survives cached build layers. — evidence: pins, fixtures and drift tests; real Codex, Claude, Graft and Gemini runs; fresh `--no-cache` variant builds and in-image version checks.
 - **partial** — Fresh container build and version/integrity smoke tests on both architectures with all supported provider variants; verify tools are callable, container isolation/security unchanged, normal quality/CI passes. Publish via the standard release process only when green. Separate any operator-only live fleet rollout verification from code acceptance. — reason: run 50741386251 passed on both architectures at `1e954c547`; the final head has not been built.
 - **partial** — Report PRs, image digests and actual built tool versions. Do not claim upgrade deployed before release/rollout is verified. — reason: recorded for run 50741386251 in the audit; final-head values follow its CI run. No deployment is claimed.
@@ -211,5 +211,5 @@ flowchart LR
 - [ ] Run the final head's native image CI and record versions and image IDs.
 - [ ] Observe standard publication and live fleet rollout separately.
 
-Unverified: final-head images and CI, the Gemini smoke inside the new image, the OS package inventory, AWS Emulator currency, standalone Codex host
+Unverified: final-head images and CI, the Gemini smoke inside the new image, the build-added OS packages, AWS Emulator on AMD64, standalone Codex host
 gRPC, live provider accounts, publication and rollout.

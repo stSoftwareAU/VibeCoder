@@ -91,13 +91,13 @@
       "id": "deepseek",
       "binary": "deepseek",
       "fragment": "providers/deepseek.sh",
-      "version": "2.1.353",
+      "version": "2.1.354",
       "source": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases",
       "sha256": {
-        "amd64": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
-        "arm64": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c"
+        "amd64": "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5",
+        "arm64": "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef"
       },
-      "notes": "The fourth registered coding-agent provider (Issue #415, parent #396). DeepSeek serves an Anthropic-compatible API, so it is carried on the *same upstream artefact* as the claude entry — this duplication is deliberate and must not be collapsed into the claude pin. Two things depend on it: the CLI is installed as `deepseek`, because both fragments run in an AGENT_PROVIDERS=\"claude,deepseek\" image and a shared binary name would mean one provider silently overwriting the other; and the version is pinned independently, because DeepSeek's endpoint is a third party tracking Anthropic's API surface and holding `deepseek` on a known-good CLI version while `claude` moves ahead is the point of the second pin. Pinned but not in installedProviders: a default image stays Claude-only, and `--build-arg AGENT_PROVIDERS=\"claude,deepseek\"` is what puts both CLIs in one image. Raised from 2.1.223 to 2.1.306 on 2026-10-22, on the owner's instruction that every provider runs its newest version; the pin stays separate from `claude` so it can be held back again if DeepSeek's endpoint lags the newer CLI. Raised to 2.1.310 on 2026-10-25 alongside `claude` (owner: every container tool up to date); same artefact, same verified checksums. Raised to 2.1.322 on 2026-11-12 alongside `claude` (Issue #5082); same artefact, checksums verified against the 2.1.322 release manifest. Raised independently to 2.1.353 for Issue #6017. Linux native payload SHA-256 values were computed from the official @anthropic-ai/claude-code-linux-x64 and -arm64 packages after verifying npm SHA-512 integrity; both packages were published on 18 December 2026, past 24 hours. The existing direct native installer verifies its downloaded binary against those hashes. ARM64 fixture-only loopback runs using the registered provider invocation/environment builders confirm Claude fable/opus/sonnet/haiku resolve to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5; DeepSeek preserves deepseek-v4 and uses only its selected bearer credential. Native distribution cross-check and image qualification are recorded separately in docs/audits/container-refresh-6017.md."
+      "notes": "The fourth registered coding-agent provider (Issue #415, parent #396). DeepSeek serves an Anthropic-compatible API, so it is carried on the *same upstream artefact* as the claude entry — this duplication is deliberate and must not be collapsed into the claude pin. Two things depend on it: the CLI is installed as `deepseek`, because both fragments run in an AGENT_PROVIDERS=\"claude,deepseek\" image and a shared binary name would mean one provider silently overwriting the other; and the version is pinned independently, because DeepSeek's endpoint is a third party tracking Anthropic's API surface and holding `deepseek` on a known-good CLI version while `claude` moves ahead is the point of the second pin. Pinned but not in installedProviders: a default image stays Claude-only, and `--build-arg AGENT_PROVIDERS=\"claude,deepseek\"` is what puts both CLIs in one image. Raised from 2.1.223 to 2.1.306 on 2026-10-22, on the owner's instruction that every provider runs its newest version; the pin stays separate from `claude` so it can be held back again if DeepSeek's endpoint lags the newer CLI. Raised to 2.1.310 on 2026-10-25 alongside `claude` (owner: every container tool up to date); same artefact, same verified checksums. Raised to 2.1.322 on 2026-11-12 alongside `claude` (Issue #5082); same artefact, checksums verified against the 2.1.322 release manifest. Raised to 2.1.354 for Issue #6017, the newest release past 24 hours on 23 December 2026 (published 2026-12-21T18:22:09.818Z). Linux native payload SHA-256 values were computed from the official @anthropic-ai/claude-code-linux-x64 and -arm64 packages after verifying npm SHA-512 integrity, and match the native release manifest. The existing direct native installer verifies its downloaded binary against those hashes. ARM64 fixture-only loopback runs of 2.1.353 using the registered provider invocation/environment builders confirmed Claude fable/opus/sonnet/haiku resolve to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5; DeepSeek preserves deepseek-v4 and uses only its selected bearer credential. Native distribution cross-check and image qualification are recorded separately in docs/audits/container-refresh-6017.md."
     }
   ],
   "installedProviders": ["claude"],
@@ -410,32 +410,32 @@
     },
     {
       "id": "aws-cli",
-      "version": "2.44.5",
+      "version": "2.44.6",
       "fragment": "toolchains/aws-cli.sh",
       "commands": ["aws"],
       "versionCommand": "aws",
       "source": "https://awscli.amazonaws.com",
       "sha256": {
-        "amd64": "3a82acac31f98f4d89e09ac9d2ced10ec21a1092608d433f5b4949bac2688aa5",
-        "arm64": "6b06897de683ac09777eb96f8b1a5834fbf16a814f9a81dee23ba9960f43702b"
+        "amd64": "b708499fae77c88d3ba061ca06ac1b0391f2a743b5f23f1f727a78dff33b5b42",
+        "arm64": "3bcfe314760883f68a7791f9bdb1db6adc6f389f7f3c7fb5c2f0320e383983e6"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "AWS CLI v2 for the AWS Emulator workflow (Issue #5109). Both versioned Linux zip archives were downloaded from awscli.amazonaws.com and independently SHA-256 verified on 2026-12-21 for Issue #6017. Version 2.44.5 was published on 2026-12-18, past the 24-hour quarantine. The shared fragment verifies these exact bytes before installing and is used by the container and AWS CI workflow."
+      "notes": "AWS CLI v2 for the AWS Emulator workflow (Issue #5109). Both versioned Linux zip archives were downloaded from awscli.amazonaws.com and independently SHA-256 verified on 2026-12-23 for Issue #6017. Version 2.44.6 was published on 2026-12-21 (Last-Modified 19:44:31Z), past the 24-hour quarantine. The shared fragment verifies these exact bytes before installing and is used by the container and AWS CI workflow."
     },
     {
       "id": "aws-emulator",
-      "version": "1.0.385",
+      "version": "1.0.1353",
       "packageRevision": "1",
       "fragment": "toolchains/aws-emulator.sh",
       "commands": ["aws-emulator"],
       "versionCommand": "aws-emulator",
       "source": "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/",
       "sha256": {
-        "amd64": "5344b39e76089633f3cc2d8795e5554ff0a89f4c26bc316fa748b3909423d3f5",
-        "arm64": "830ba77060ce10f8337fbac78f4e724ea835ffb36fb48bd5c2d2724f316cfbee"
+        "amd64": "33185fa769b2d7dc7d482427201e18302a9e5b6ab7dcdc16b3ddeadb040e6e5e",
+        "arm64": "61add4ddfa0451789ad553741e761cb1075b6bb394ac59bfe07826b0a0722759"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci was removed from the image (Issue #6067: CVE-2026-156316, CVE-2026-156317). The sha256 pins are of aws-emulator_1.0.385-1_amd64.deb and aws-emulator_1.0.385-1_arm64.deb from the flat LTS/ path. They were computed by downloading each package on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses downloads.aws.com and awscli.amazonaws.com, so they are not copied from a vendor checksum file. The amd64 package Last-Modified is 2026-11-14T19:45:50Z, which is past the 24 hour quarantine; the arm64 binary was run on the arm runner and reported 1.0.385. The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
+      "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci was removed from the image (Issue #6067: CVE-2026-156316, CVE-2026-156317). The sha256 pins are of aws-emulator_1.0.1353-1_amd64.deb and aws-emulator_1.0.1353-1_arm64.deb from the flat LTS/ path, computed from downloads on 2026-12-23 whose AWS signatures verified against the user guide's key fingerprint (Issue #6017). LTS/versions.json lists the published builds; several ship each day, and this was the newest past the 24 hour quarantine (packages Last-Modified 2026-12-22T00:02:35Z). The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
     }
   ],
   "tools": [

@@ -851,7 +851,7 @@ The `claude` child is built by `buildClaudeChildEnv`
 ([`claude_env.ts`](../worker/deno/lib/claude_env.ts), Issue #4913). The `deepseek`
 child is built by `buildDeepSeekChildEnv`
 ([`deepseek_env.ts`](../worker/deno/lib/deepseek_env.ts), Issue #4926). The
-`deepseek` binary is the same Claude Code CLI (2.1.353, pinned in
+`deepseek` binary is the same Claude Code CLI (2.1.354, pinned in
 `container/tools.json`), so it reads the same variable. Claude Code stops a
 foreground Bash command at 600000 ms unless that variable raises the ceiling,
 so the bounded foreground gate run the prompts require can run up to 30

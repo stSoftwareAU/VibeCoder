@@ -1,10 +1,9 @@
 # Container and CI refresh — Issue #6017
 
 This record compares the refreshed branch with `main@684ce0443fd4`.
-Authoritative release metadata was re-queried on 21 December 2026. Routine
-external releases clear the 24-hour floor. One advisory exemption is used: `sudo`
-(DSA-6727-1). Gemini, `sudo`, AWS Emulator and the browser rows were re-checked
-on 22 December.
+Authoritative release metadata for every row was re-queried on 23 December 2026
+at 02:05 UTC. Routine releases clear the 24-hour floor at that time. One advisory
+exemption is used: `sudo` (DSA-6727-1).
 Publication times and download integrity are separate evidence. Unknowns remain
 unknown, and selected pins are not a deployment report.
 
@@ -37,8 +36,8 @@ Classification: **partially superseded**.
 - #6066 delivered the browser remediation for #6046 (CVE-2026-155242). Main's
   Playwright, MCP, Chromium, headless-shell and FFmpeg pins, seed and lock files
   and CI changes are merged here unchanged.
-- #6068 delivered the same Claude 2.1.353 and Codex 0.179.0 pins; they are
-  merged without duplication. #6081 (#6067) removed Floci from the image, so it has
+- #6068 delivered the Codex 0.179.0 pin and #6106 the Claude 2.1.354 pin; they
+  are merged without duplication. #6081 (#6067) removed Floci from the image, so it has
   no selected version here.
 
 ## Complete selection inventory
@@ -51,10 +50,10 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 
 | Component | Before | Selected | Selected publication (UTC) | Outcome |
 | --- | --- | --- | --- | --- |
-| claude | 2.1.322 | 2.1.353 | 2026-12-18T17:39:47.684Z (latest platform) | updated |
+| claude | 2.1.322 | 2.1.354 | 2026-12-21T18:22:09.818Z (latest platform) | delivered by #6106 |
 | codex | 0.167.2 | 0.179.0 | 2026-12-17T22:51:58Z | updated |
 | gemini | 0.68.0 | 0.74.1 | 2026-12-17T20:56:09.845Z | updated |
-| deepseek | 2.1.322 | 2.1.353 | 2026-12-18T17:39:47.684Z (latest platform) | updated |
+| deepseek | 2.1.322 | 2.1.354 | 2026-12-21T18:22:09.818Z (latest platform) | updated |
 | shellcheck | 0.11.0 | 0.12.0 | 2026-12-03T04:47:02Z | updated |
 | actionlint | 1.7.12 | 1.7.12 | 2026-03-30T17:49:21Z | current-release |
 | cargo-deny | 0.20.2 | 0.22.3 | 2026-12-03T09:23:53Z | updated |
@@ -75,13 +74,13 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | rtk | 1.4.0 | 1.4.0 | 2026-12-16T08:26:32Z | current-release |
 | floci | 2.3.0 | removed | not applicable | removed by #6081 |
 | tokeneconomizer | 0.1.0 | 0.1.0 | 2026-10-26T17:03:30Z | current-release |
-| aws-cli | 2.40.3 | 2.44.5 | 2026-12-18T22:50:24Z | updated |
-| aws-emulator | 1.0.385 | 1.0.385 | unknown | unknown |
+| aws-cli | 2.40.3 | 2.44.6 | 2026-12-21T19:44:31Z | updated |
+| aws-emulator | 1.0.385 | 1.0.1353 | 2026-12-22T00:02:35Z | updated |
 | gh | 2.108.0 | 2.108.0 | 2026-12-16T21:45:37Z | current-release |
 | pip | 26.3.1 | 26.3.1 | 2026-12-10T06:47:33.919026Z | current-release |
 | jq | 1.8.2 | 1.8.2 | 2026-06-20T14:11:27Z | current-release |
 | playwright-core | 1.61.0-alpha-1778188671000 | 1.66.1 | 2026-12-17T23:46:01.714Z | delivered by #6066 |
-| docker.io/library/ruby | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | 3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | present by 2026-12-20T01:55:50Z | updated |
+| docker.io/library/ruby | 3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | 3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0 | 2026-12-19T22:58:22Z | updated |
 | docker.io/denoland/deno | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | 2026-12-09T10:48:18.471870Z | current-release |
 | docker.io/floci/floci | 2.3.0 | removed | not applicable | removed by #6081 |
 | sudo | 1.9.16p2-3+deb13u5 | 1.9.16p2-3+deb13u8 | 2026-12-21T13:55:17Z | security-updated |
@@ -95,17 +94,25 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | CodeQL | 2.27.7 | 2.27.7 | 2026-12-14T17:56:13Z | current-release |
 | cargo-llvm-cov | floating action input | 0.9.4 | 2026-12-06T14:09:12Z | updated |
 
+### Newer releases inside the 24-hour window
+
+None of these is named by a published advisory as a fix, so none is exempt.
+
+| Component | Selected | Newer release | Published (UTC) |
+| --- | --- | --- | --- |
+| Claude / DeepSeek CLI | 2.1.354 | 2.1.355, 2.1.356 | 2026-12-22T05:49Z, 18:42Z |
+| Codex | 0.179.0 | 0.180.0 | 2026-12-23T01:47Z |
+| Deno | 2.9.9 | 2.9.10 | 2026-12-22T15:00Z |
+| AWS CLI | 2.44.6 | 2.44.7 | 2026-12-22T19:41Z |
+| AWS Emulator | 1.0.1353 | 1.0.1354 to 1.0.1364 | from 2026-12-22T02:13Z |
+| TruffleHog | 3.100.2 | 3.101.0 | 2026-12-22T21:22Z |
+| taiki-e/install-action | v2.91.6 | v2.91.7 | 2026-12-22T22:08Z |
+
 ### Explicit holds and unknowns
 
-- Claude/DeepSeek: the official platform-specific npm packages contain actual
-  Linux native ELF payloads. Both tarballs were checked against npm SHA-512
-  integrity; their raw binary SHA-256 values now pin the unchanged direct
-  native installers. AMD64 and ARM64 packages were published on 18 December,
-  17:39:47 and 17:39:05 UTC respectively, both past 24 hours. Fresh native CI
-  builds verified that the direct native downloads match those payload hashes
-  on both architectures. The native manifest host remains inaccessible
-  locally; byte identity was established independently rather than selecting
-  a version from an npm alias alone.
+- Claude/DeepSeek: both official Linux npm packages were downloaded and matched
+  their npm SHA-512 integrity. Their raw binary SHA-256 values equal the native
+  release manifest's and are the pins.
 - Gemini: raised to 0.74.1 after fixing the adapter defect that blocked it; see
   the observations below.
 - sudo: Debian DSA-6727-1 lists the earlier `deb13u5` pin as vulnerable and
@@ -121,27 +128,26 @@ for inventory completeness. `unknown` is not a currency or safety claim.
   both platform manifests were likewise verified. Exact receipts are in JSON.
 - Floci: removed by #6081 for CVE-2026-156316 and CVE-2026-156317. The manifest
   refuses to pin it again.
-- AWS CLI: both 2.44.5 versioned Linux archives are now independently downloaded
-  and hashed from the official distribution host. The last-modified timestamp
-  clears the release-age floor. No signature-verification claim is made. The
-  shared CI/container installer still verifies the exact archive and runs the
-  installed version check. AWS Emulator's official LTS endpoint returns HTTP 403
-  from two networks, so its newest version is unknown; the version, revision and
-  hashes are unchanged.
-- Ruby 3.4-trixie: the immutable Docker Official Images metadata snapshot
-  `03f0eced2dd8952d662ed464edbaf3be06614a28` records the selected OCI index
-  and separate AMD64/ARM64 manifest digests, both with Ruby 3.4.13. The snapshot
-  existed by 20 December, 01:55:50 UTC, proving more than 24 hours of age.
-  Exact registry publication time is unknown; no advisory exception is used.
-  The upstream local package list names a different image ID and is excluded.
+- AWS CLI: both 2.44.6 Linux archives were downloaded from the official host and
+  hashed. Their signatures were not checked. The shared installer verifies the
+  archive and the installed version.
+- AWS Emulator: resolved. The earlier HTTP 403 came from the wrong metadata
+  path; the user guide names `LTS/versions.json`. Upstream publishes several LTS
+  builds a day and fixes security faults only in the latest, so this pin ages
+  quickly. Both packages carry a good AWS signature from the key fingerprint the
+  user guide states.
+- Ruby 3.4-trixie: the tag still resolves to the selected index on Docker Hub.
+  Both platform manifests report Ruby 3.4.13.
 - Deno bin-2.9.9: the host verified the existing OCI index and both platform
   manifests; Docker Hub records publication on 9 December, 10:48:18 UTC. No
   change is needed.
-- Ruby 3.4.13 is recorded in both platform metadata sections. The base's
-  bash, coreutils, git, curl, ca-certificates and Python package versions, and
-  the browser apt dependency inventory, remain unknown here. The
-  `provider-variants` jobs now upload the built image's full `dpkg` inventory for
-  each architecture; no run has produced one yet.
+- OS packages: read from the SPDX attestations Docker publishes with the pinned
+  Ruby index (593 packages on AMD64, 591 on ARM64). Both platforms have bash
+  5.2.37-2+b10, coreutils 9.7-3, git 1:2.47.3-0+deb13u1, curl 8.14.1-2+deb13u7,
+  ca-certificates 20250419+deb13u1 and python3.13 3.13.5-2+deb13u5. The build then
+  adds `sudo` at its exact pin and Chromium's runtime libraries through apt.
+  Those library versions stay **unknown** until the `provider-variants` jobs
+  upload the finished image's `dpkg` list.
 
 ## CI and worker parity
 
@@ -166,12 +172,12 @@ does not qualify the later Gemini, sudo or browser changes.
 | Rust | 1.99.1 with Clippy/rustfmt | Local manifest reader and runtime assertions; generated explicit default | Existing repository MSRV/toolchain matrices are not overwritten |
 | cargo-deny | 0.22.3 | No VibeCoder CI invocation | Retained as a fleet quality tool; no local workflow match claimed |
 | Checkov | No wheel installed; local gate uses the pinned image if available | Same 3.4.15 tag and OCI index | Complete reference moves together in both consumers |
-| AWS CLI / Emulator | 2.44.5 / 1.0.385 LTS | Shared manifest installers in aws-emulator.yml | Version, revision and checksums stay single-source |
+| AWS CLI / Emulator | 2.44.6 / 1.0.1353 LTS | Shared manifest installers in aws-emulator.yml | Version, revision and checksums stay single-source |
 | cargo-audit / cargo-edit | Not installed | 0.23.0 / 0.13.14 | CI-only, `cargo install --locked`; local/template parity tests |
 | cargo-llvm-cov | Not installed | Generated exact 0.9.4 instead of floating | MSRV 1.87, compatible with retained Rust; fresh CI execution pending |
 | zizmor / TruffleHog / Trivy | Not installed | 1.33.1 / 3.100.2 / 0.77.0 | First two archives match GitHub asset digests; Trivy input and runtime assertion are explicit |
 | CodeQL | Not installed | Action 4.39.7 selects CLI/bundle 2.27.7 | Pinned Action defaults.json and official CLI/bundle releases agree |
-| Shared Actions | Fallback catalogue | Same shared local workflow SHAs | Every recorded tag re-resolved; taiki-e/install-action moves to eligible v2.91.5 |
+| Shared Actions | Fallback catalogue | Same shared local workflow SHAs | Every recorded tag re-resolved; taiki-e/install-action moves to eligible v2.91.6 |
 
 The generated ShellCheck scan retains the named shell files and executable
 extensionless scripts, skips `.git`, Go files and `mvnw`, and propagates lint
@@ -183,6 +189,17 @@ same YAML; both read no licence or provider credential.
 
 ## Real compatibility observations
 
+- DeepSeek / Claude 2.1.354: the pinned ARM64 binary completed five loopback runs
+  on Linux through the worker's own argument and environment builders. DeepSeek
+  kept `deepseek-v4` and sent only its own bearer. The Claude aliases resolved to
+  claude-fable-5-2, claude-opus-5-6, claude-sonnet-5-6 and claude-haiku-5-5.
+- AWS Emulator 1.0.1353 with AWS CLI 2.44.6: both manifest installers and the
+  smoke test passed on Linux ARM64. The CloudFormation reference test first
+  failed, because this build rejects the invented AMI ID the test supplied. It
+  now also serves Canonical's public AMI parameter and applies
+  `MetadataOptions`. The test therefore deploys the template unchanged, and the
+  old `VerificationHost` exemption is removed: 30 assertions pass and all 11
+  resources are property-checked. AMD64 is left to CI.
 - Claude / DeepSeek 2.1.353: the actual ARM64 native executable completed
   five loopback protocol runs using the registered provider argument and
   environment builders. Fable/Opus/Sonnet/Haiku resolved to
@@ -223,6 +240,10 @@ same YAML; both read no licence or provider credential.
 
 ### Rust hold reproduced against current fleet checkouts
 
+Rechecked on 23 December at each default branch's head: the same Clippy gates
+still exit 101 on 1.100.1, for the same lints, at Discovery `0c6bc92ccc4c` and
+Lamarck `3b80908a347d`. The table is the earlier two-version comparison.
+
 | Checkout | Revision | Rust 1.99.1 Clippy | Rust 1.100.1 Clippy | rustfmt, both |
 | --- | --- | --- | --- | --- |
 | NEAT-AI-Discovery | `a0ac7a87b9744ef9fef26d9788d8519208f69901` | exit 0 | exit 101: map_unwrap_or, redundant_clone, needless_bool | exit 0 |
@@ -239,7 +260,8 @@ cross-repository write authority to fix their new compiler warnings.
 
 ## Build and delivery boundary
 
-No local build was made. The newest complete build evidence is
+No local build was made: on 23 December the host had 70 GB free with active
+workers, too little to stay above its 60 GB floor. The newest complete build evidence is
 [run 50741386251](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251)
 at `1e954c547`: the default image and the all-provider image built fresh and
 passed on AMD64 and ARM64. It predates the Gemini, `sudo`, Floci and #6066
@@ -297,6 +319,12 @@ It then warns that the new version is left to CI, which builds the candidate
 image and lints with it before the required check passes. Every other mismatch
 is still refused, and nothing is installed into a running worker.
 
+ShellCheck 0.12.0 adds SC2337, which flags `command | grep -q` under `pipefail`:
+grep's early exit can fail the pipe although it matched. It fired 11 times in
+four of this repository's scripts, including the check in `loop.sh` that decides
+whether a killed container has stopped. All 11 now read from a here-string or
+process substitution; no rule was switched off.
+
 ## New-module security review
 
 `worker/deno/lib/shellcheck_template.ts` was read for the sweep ledger's threat
@@ -320,11 +348,6 @@ suite and 186-test container suite passed; the final full gate includes the
 additional conflicting-selection assertion. Three existing fixtures now report
 the generated CLI's version, retaining their script, symlink and merge-scope
 assertions. Missing, malformed and conflicting pins fail closed.
-
-The actual CloudFormation reference command ran through `aws-emulator-run` as
-`agent`: 22 assertions passed across 10 property-checked resources, including
-SSM and deletion error cases. Its documented EC2 `MetadataOptions` limitation
-reproduced and remains **unsupported**, not a security pass.
 
 Earlier checkpoint validation (recorded before this resume):
 

@@ -172,11 +172,11 @@ findings are delivered (#5112).
 
 ### What is installed
 
-- `aws-emulator` 1.0.385 is the official prebuilt Debian package, not compiled
+- `aws-emulator` 1.0.1353 is the official prebuilt Debian package, not compiled
   from source: upstream documents roughly 100 GB of build space. The fragment
   downloads the versioned package, checks its sha256, extracts it with
   `dpkg-deb -x` to `/opt/aws-emulator`, and links `/usr/local/bin/aws-emulator`.
-- `aws-cli` 2.44.5 is the pinned AWS CLI v2 that the smoke test and the helper
+- `aws-cli` 2.44.6 is the pinned AWS CLI v2 that the smoke test and the helper
   use, installed under `/usr/local/aws-cli` with `aws` in `/usr/local/bin`.
 - `EMULATOR_TELEMETRY=off` is set image-wide.
 
@@ -189,10 +189,12 @@ read them. The emulator URL is the versioned form,
 `.../aws-emulator/packages/aws-emulator/LTS/aws-emulator_<version>-<packageRevision>_<arch>.deb`;
 the image never uses `LTS/latest` or any other floating name.
 
-The checksums were computed on GitHub-hosted amd64 and arm64 runners, because
-the worker container's egress proxy refuses `downloads.aws.com` and
-`awscli.amazonaws.com`. A bump repeats that from a host that can reach them,
-and respects the 24 hour quarantine before adopting a release.
+The checksums were computed from a host that can reach `downloads.aws.com` and
+`awscli.amazonaws.com`, because the worker container's egress proxy refuses
+both. A bump repeats that and respects the 24 hour quarantine. For the emulator,
+`LTS/versions.json` lists the published builds and each package has a `.sig`
+file; verify it against the key fingerprint in the AWS Emulator user guide
+before hashing. Upstream publishes several builds a day.
 
 ### The `aws-emulator-run` contract
 
