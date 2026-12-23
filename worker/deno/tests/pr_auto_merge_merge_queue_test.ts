@@ -51,7 +51,7 @@ function removalResponse(beforeCommitOid?: string) {
 
 interface ArmOptions {
   /** Whether the base is behind a merge queue. */
-  queued: boolean;
+  queued: boolean | null;
   /** `undefined`: no removal. A string: removed when the queue built it. */
   removedAtCommit?: string;
   /** The removal read fails with a `gh` error. */

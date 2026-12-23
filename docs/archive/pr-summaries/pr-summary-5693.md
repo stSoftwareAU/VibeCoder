@@ -17,6 +17,11 @@ open. Closes #5693
 - **A fleet arming already in place is removed** (`disarmStaleArming`) wherever
   the routing would take the gated merge. GitHub carries an arming across a
   retarget, and the sweeps left it there.
+- **Strictness and the merge queue are asked whatever rules are visible.** The
+  rules endpoint does not show classic protection, so a base whose strict checks
+  are there, or whose only visible rule is a merge queue, now arms native
+  `--auto` and keeps its arming. Strict classic protection that names no check
+  does not count (`worker/deno/lib/required_branch_checks_4613.ts`).
 - **The reviewer's Dependabot upkeep** calls `enableAutoMerge` instead of a
   blind `gh pr merge --auto`, and its merge messages are now redacted.
 - `docs/MERGE.md` lists the paths checked and the limits that remain.
@@ -37,9 +42,9 @@ open. Closes #5693
   not attempted again. An inferred default branch still needs the outside
   approval of Issue #1082, because a refusal does not prove required checks
   exist.
-- An unreadable protection, queue or strictness answer takes a fleet arming off.
-  The next scan re-reads the base and re-arms a strict one, while a stale merge
-  cannot be undone.
+- A base that cannot be shown strict or queued loses a fleet arming. The next
+  scan re-reads the base and re-arms a strict one, while a stale merge cannot be
+  undone.
 - Only a fleet-made arming is removed. A person's, or a consuming repository
   workflow's, is that owner's decision and stays.
 - An owner's emergency merge stays distinct: merging by hand or dismissing the
@@ -66,7 +71,7 @@ Backend change; no UI file touched.
 flowchart TD
     A[Open PR on a base] --> U{Base name readable?}
     U -- no --> H0[Held: base-unreadable]
-    U -- yes --> M{"Known strict, merge queue,<br/>or milestone/** with checks?"}
+    U -- yes --> M{"Known strict (rules or classic), merge queue,<br/>or milestone/** with checks?"}
     M -- yes --> N["gh pr merge --auto"]
     M -- "no / unreadable" --> Z["Fleet arming removed, if any"]
     Z --> R{"Gate: green, settled, level?"}
@@ -103,7 +108,8 @@ Issue numbers cited:
   support existing squash/merge policies. Never bypass branch protection. —
   evidence: `worker/deno/lib/direct_merge.ts`,
   `worker/deno/lib/pr_auto_merge.ts`,
-  `worker/deno/tests/stale_arming_5693_test.ts` — reviewer: met
+  `worker/deno/tests/stale_arming_5693_test.ts` (strict classic protection and
+  queue-only bases included) — reviewer: met
 - **met** — Deterministic fixture tests for target advancing after green CI,
   concurrent merges, stale review/check after repair, rollup with integration
   check, and unchanged result reusing valid evidence. Any uncovered path fixed
@@ -155,7 +161,7 @@ Issue numbers cited:
   and "how" tests, one owner per rule, test-only members, edited expectations,
   refusal tests, call-site coverage, Australian English, log levels and temp
   directories. The fixes to the entries above came after this review and were
-  not reviewed again.
+  not reviewed again, nor was the later queue and strictness fix.
 
 ## Test Plan
 
@@ -186,9 +192,14 @@ Tests:
 - `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`: the hold on
   `milestone/x` and `release/1`.
 - `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`: the
-  policy-inferred route end to end.
+  policy-inferred route end to end, and a base strict in classic protection
+  only, level and behind, with and without a named check.
+- `worker/deno/tests/pr_auto_merge_merge_queue_test.ts`: a base whose only
+  visible rule is a merge queue is armed.
 - `worker/deno/tests/review_fleet_prs_dependabot_test.ts`: arming, direct merge,
-  behind, held, unreadable and refused outcomes, and redaction.
+  behind, held, unreadable and refused outcomes, and redaction; a queue-only and
+  a classic-strict base arm and keep an arming, and an approved behind PR on a
+  classic-strict base is armed, then refreshed.
 - `worker/deno/tests/pr_auto_merge_test.ts`,
   `worker/deno/tests/pr_maintenance_test.ts` and
   `worker/deno/tests/merge_block_escalation_test.ts`: the unreadable base, one
@@ -204,6 +215,12 @@ Edited expectations:
   `MergedDirectly` once GitHub reports it `CLEAN`. Arming is still covered for a
   strict and a `milestone/**` base. Its lookup and call counts are removed as
   "how" assertions.
+- Three tests pinned a refused direct merge before arming, on a base already
+  known to be strict or queued; that refused call no longer happens. The one in
+  `merge_result_freshness_nonstrict_5693_test.ts` now asserts arming with no
+  direct merge. Those in `pr_auto_merge_test.ts` and
+  `pr_auto_merge_merge_queue_test.ts` keep their assertions, reached through a
+  first strictness or queue read that fails.
 - `worker/deno/tests/default_branch_approval_test.ts`: "a non-default base never
   consults the review policy" is now "a non-default base needs no approval". The
   zero-review-reads count contradicts the owner's comment; the merge assertion
@@ -222,13 +239,20 @@ Edited expectations:
   `sync_points_test.ts` (all under `worker/deno/tests/`) answer the review read
   with an empty list.
 
-Checks on the final code:
+Checks:
 
-- `./quality.sh` **failed on one test**: 40475 passed, 1 failed. The failure is
-  `worker/deno/tests/credential_isolation_5849_test.ts`, a live check that gets
-  `PermissionDenied` on `lstat '/home/vibe/.vibe-coder/credentials/gh'` in this
-  container. It fails the same way on an export of main@a8e0e236a181, and this
-  PR does not touch it.
+- After the last full gate run, the queue and strictness fix was added. For it,
+  the affected suites were run, not the whole gate: about 1,430 tests passed and
+  one failed. The failure, "a protected not-ahead child opens a rollup on the
+  scan after auto-merge lands" in
+  `worker/deno/tests/milestone_route_restore_test.ts`, fails the same way on an
+  export of main and is not touched here. The new cases were seen failing on the
+  code without the fix.
+- Before that fix, `./quality.sh` **failed on one test**: 40475 passed, 1
+  failed. The failure is `worker/deno/tests/credential_isolation_5849_test.ts`,
+  a live check that gets `PermissionDenied` on
+  `lstat '/home/vibe/.vibe-coder/credentials/gh'` in this container. It fails
+  the same way on an export of main@a8e0e236a181, and this PR does not touch it.
 - That failure stops the gate before its serial tests, so they were run
   separately with `deno task test:unit --serial-only`: 1020 passed, 0 failed.
 - The gate's other checks passed, except `config integration` and `checkov`,

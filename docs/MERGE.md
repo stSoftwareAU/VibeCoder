@@ -36,13 +36,13 @@ could land a head that is behind it
 
 ```mermaid
 flowchart TD
-    A[Worker wants to merge PR] --> B{Branch protected?}
-    B -- Yes --> S{"Strict checks, merge queue<br/>or milestone branch?"}
+    A[Worker wants to merge PR] --> B{"Strict checks or<br/>merge queue readable?"}
+    B -- No --> S{"Milestone branch with<br/>required checks?"}
+    B -- "Yes (wall)" --> C
     S -- "Yes (wall)" --> C[gh pr merge --auto]
     S -- "No, or unreadable" --> E
     C --> D["GitHub holds merge until required checks green<br/>(and branch up to date, unless a merge queue is enabled)"]
-    B -- "No (fall back)" --> E[directMergePr — backstop gate]
-    E --> Q{Default branch with<br/>a merge queue?}
+    E[directMergePr — backstop gate] --> Q{Default branch with<br/>a merge queue?}
     Q -- yes --> R["Blocked: merge_queue<br/>the queue lands it; no merge call"]
     Q -- no --> F{CI status?}
     F -- pending/failed --> G[Blocked: leave PR open]
@@ -592,8 +592,8 @@ strictness cannot be read) takes the gated direct merge instead, with no outside
 approval required
 ([Issue #5693](#merge-result-freshness-issue-5693)).
 
-**GitHub's own refusal outranks the rules endpoint** (Issue #1763). "Required
-checks on the base?" is answered by `repos/{repo}/rules/branches/{base}`, which
+**GitHub's own refusal outranks the rules endpoint** (Issue #1763). Whether a
+base that is neither strict nor queued has required checks is answered by `repos/{repo}/rules/branches/{base}`, which
 lists only the rules the fleet token can see — an organisation-level ruleset
 needs `admin:org` to list. `stSoftwareAU/GRQ-FX` `Develop` answered `[]`, the
 base was judged unprotected, and the gated direct merge was refused with "the
@@ -624,10 +624,10 @@ is reported as the failure it is. Pinned by
 
 ```mermaid
 flowchart TD
-    A[PR targets the default branch] --> B{Required checks on the base?}
-    B -- yes --> S{"Strict, merge queue<br/>or milestone/**?"}
+    A[PR targets the default branch] --> S{"Strict (rules or classic)<br/>or merge queue?"}
     S -- yes --> C["gh pr merge --auto — GitHub holds it"]
-    S -- "no (not strict or unreadable)" --> P{"Protection inferred from<br/>a policy refusal?"}
+    S -- "no, or unreadable" --> B{Required checks on the base?}
+    B -- yes --> P{"Protection inferred from<br/>a policy refusal?"}
     P -- yes --> Q{"mergeStateStatus BLOCKED?"}
     Q -- yes --> Z["Held: nothing attempted<br/>(re-read next scan)"]
     Q -- "no, or unreadable" --> D
@@ -808,13 +808,18 @@ Paths checked:
   with no required checks is routed through the
   gated direct merge (Issue #4375). So is a base whose required checks are not
   strict (`strict_required_status_checks_policy` false), provided it has no
-  merge queue and is not a `milestone/**` branch (Issue #5693).
+  merge queue and is not a `milestone/**` branch (Issue #5693). The queue and
+  strictness are read even when the rules endpoint lists no
+  `required_status_checks`, because it does not show classic branch protection:
+  a base with strict classic protection, or whose only visible rule is a merge
+  queue, stays on native auto-merge.
   `readStrictBasePolicy` in
   `worker/deno/lib/required_branch_checks_4613.ts` answers it, for arming and
   for the branch-refresh lane alike. It reads every page of
   `repos/<repo>/rules/branches/<base>` and the branch's classic protection. The
   base is strict when any `required_status_checks` rule or the classic
-  protection is strict. A failed or malformed read is logged with its cause and
+  protection is strict. Strict classic protection that names no check does not
+  count, because GitHub holds nothing there. A failed or malformed read is logged with its cause and
   counts as not strict for that attempt, which takes the gated merge. A
   successful answer is kept for the process per repo and base; a failed one is
   not, so the next scan can arm a strict base and the refresh lane, which
@@ -853,8 +858,9 @@ Paths checked:
   fleet account made (for the gate, the reviewer) when the base takes the gated
   merge, then route the PR normally (`disarmStaleArming` in
   `pr_auto_merge.ts`). This covers an arming by an older worker, or one GitHub
-  carried across a retarget. An unreadable protection, queue or
-  strictness is treated as needing the gated merge, as arming treats it, so the
+  carried across a retarget. A base known to be strict or queued keeps
+  its arming, whatever rules the token can see. Where neither could be read the
+  base is treated as needing the gated merge, as arming treats it, so the
   arming comes off and the next scan re-reads the base. An unreadable arming or
   a failed disarm leaves it armed and is logged. Pinned by
   `worker/deno/tests/stale_arming_5693_test.ts`.

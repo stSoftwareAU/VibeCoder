@@ -617,7 +617,7 @@ function e2eGh(
       return Promise.resolve(String(scan.behindBy));
     }
     if (args[0] === "pr" && args[1] === "merge") {
-      if (refuseMerge) {
+      if (refuseMerge && !args.includes("--auto")) {
         refuseMerge = false;
         return Promise.reject(new Error(GH_POLICY_REFUSAL));
       }
