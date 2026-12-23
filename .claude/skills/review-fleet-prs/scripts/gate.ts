@@ -44,6 +44,7 @@
 // without doing it. A failed upkeep action is reported in `upkeep` too, and
 // is not retried at the same head commit.
 
+import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
 import { isEarlierGap } from "../../../../worker/deno/lib/earlier_findings.ts";
 
 // The helpers live at <checkout>/.claude/skills/review-fleet-prs/scripts/,
@@ -1359,7 +1360,7 @@ export async function pass(
           baseRefName: pr.baseRefName,
           fleetAuthors: [reviewer],
           ghCommandFn: callGh,
-          log: (message) => console.warn(message),
+          log: (message) => console.warn(redactSecrets(message)),
         })
       ) pr.autoMergeRequest = null;
       const action = dependabotAction(pr, reviewer);
@@ -1398,7 +1399,9 @@ export async function pass(
             outcome.unreadable
           ) {
             foundBehind = outcome.blocked === "behind_target";
-            console.warn(`${key} auto-merge deferred: ${outcome.message}`);
+            console.warn(
+              redactSecrets(`${key} auto-merge deferred: ${outcome.message}`),
+            );
           } else {
             throw new Error(outcome.message);
           }
@@ -1407,8 +1410,9 @@ export async function pass(
           await writeMemory(dir, FAILED_FILE, {
             [`${key} auto-merge`]: pr.headRefOid,
           });
+          // Redacted before the cut to one line (SECURITY.md).
           const line = `${key} auto-merge failed: ${
-            firstLine((e as Error).message)
+            firstLine(redactSecrets((e as Error).message))
           }`;
           upkeep.push(line);
           console.error(line);

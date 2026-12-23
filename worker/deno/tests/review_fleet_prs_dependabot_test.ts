@@ -1363,14 +1363,17 @@ Deno.test("Dependabot upkeep records no failure when a gated merge read fails cl
 
 Deno.test("Dependabot upkeep records a refused merge and does not retry that head (Issue #5693)", () =>
   inTempDir(async (dir) => {
+    // Built at run time so secret scanners do not flag the source.
+    const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
     const candidate = pr({ reviews: approved });
     const first = await upkeep([candidate], dir, undefined, {
       answer: failingGh(
         (args) => args[0] === "pr" && args[1] === "merge",
-        "Pull request is not mergeable",
+        `Pull request is not mergeable for ${token}`,
       ),
     });
     assertEquals(first.result.upkeep.length, 1);
+    assert(!first.result.upkeep[0]!.includes(token), first.result.upkeep[0]);
     assertStringIncludes(first.result.upkeep[0]!, "o/r#30 auto-merge failed:");
     assertStringIncludes(
       first.result.upkeep[0]!,
@@ -1385,6 +1388,32 @@ Deno.test("Dependabot upkeep records a refused merge and does not retry that hea
     });
     assertEquals(next.result.upkeep, []);
     assertEquals(merges(next.calls), []);
+  }));
+
+Deno.test("Dependabot upkeep logs a deferred read error with its cause and no token (Issue #5693)", () =>
+  inTempDir(async (dir) => {
+    // Built at run time so secret scanners do not flag the source.
+    const token = `ghp_${"a1B2c3D4e5".repeat(4).slice(0, 36)}`;
+    const logged: string[] = [];
+    const { warn, error } = console;
+    console.warn = console.error = (...args: unknown[]) => {
+      logged.push(args.join(" "));
+    };
+    try {
+      await upkeep([pr({ reviews: approved })], dir, undefined, {
+        answer: failingGh(
+          (args) => args.join(" ").includes("--json reviews"),
+          `HTTP 502 for ${token}`,
+        ),
+      });
+    } finally {
+      console.warn = warn;
+      console.error = error;
+    }
+    const output = logged.join("\n");
+    assertStringIncludes(output, "o/r#30 auto-merge deferred:");
+    assertStringIncludes(output, "HTTP 502 for");
+    assert(!output.includes(token), output);
   }));
 
 // run.sh runs the gate with these permissions and no others; the merge routing

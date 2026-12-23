@@ -142,8 +142,10 @@ fleet set. It logs `worker-verifier-hold` as the trust reason. This is the
 exception to skipping the host's own comments; an ordinary own-login comment,
 an inline marker or a marker merely quoted in the body does not qualify.
 A fleet eyes reaction marks the hold processed, as for other comments.
-The PR stays armed for auto-merge throughout (Issue #4291): PRs do not
-merge until they have a review approval and CI is green.
+The PR stays armed for auto-merge throughout (Issue #4291), except on a base
+that takes the [gated direct merge](../MERGE.md#merge-result-freshness-issue-5693),
+where a fleet arming comes off. On a base that arms, PRs do not merge until they
+have a review approval and CI is green.
 
 1. **Discover** — Find an open PR by this user that has unprocessed feedback
    (comment with thumbs-up or from authorised commenter, or CHANGES_REQUESTED

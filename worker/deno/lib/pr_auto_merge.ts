@@ -1126,7 +1126,7 @@ export function isBasePolicyRefusal(message: string): boolean {
 }
 
 /**
- * Message logged once per base per cycle when GitHub enforced a policy the
+ * Message logged once per base per process when GitHub enforced a policy the
  * rules endpoint did not show (Issue #1763). Exported so tests and log greps
  * share the wording.
  */
@@ -1806,7 +1806,7 @@ export async function enableAutoMerge(
       if (nonStrictBase) return refusalHold(merge.error.message);
       // Issue #1763: GitHub's own refusal outranks the rules endpoint. A
       // base it calls policy-prohibited IS protected — by a rule the
-      // token cannot list — so record that for the cycle and say so once.
+      // token cannot list — so record that for the process and say so once.
       // It then routes as any protected base does (Issue #5693): arm
       // GitHub auto-merge only where that cannot land a behind head.
       baseProtectionMemo.set(memoKey, true);

@@ -1,7 +1,7 @@
 /**
  * The production auto-merge sweep never disarms a fleet PR over labels or
  * review records (Issue #4291). For the base rule, which does disarm, see
- * `stale_arming_5693_test.ts`.
+ * `worker/deno/tests/stale_arming_5693_test.ts`.
  *
  * The CI quality gate is the only merge gate, so neither the retired
  * `standing-violation` label nor an unresolved pre-PR review record may

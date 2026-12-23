@@ -1548,7 +1548,7 @@ A run that satisfies the gate on the re-run raises its PR, or, when the run's
 branch already carried a PR from the execute phase, updates and finalises that
 same PR — no second PR is opened. A **second** block in the same run is not
 recovered again. The pull request is still raised, or the existing one
-finalised, and auto-merge stays armed. Whatever the re-run reports is one
+finalised, and the finding does not disarm auto-merge. Whatever the re-run reports is one
 comment on that pull request (Issue #4234). The same finding is not posted twice. A recovery invocation that could not launch — a rate limit, a failed spawn —
 changed nothing on the branch, and completion re-runs whatever the failure, so
 a second block still raises the pull request or finalises the existing one

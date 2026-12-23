@@ -71,7 +71,6 @@ console.log(Deno.args[0] === "pr" && Deno.args[1] === "list" ? ${
     const log = stdout + new TextDecoder().decode(out.stderr);
     assert(out.success, log);
     const calls = await Deno.readTextFile(`${dir}/calls`).catch(() => "");
-    assert(out.success, log);
     assertStringIncludes(calls, "pr view 30 --repo o/r --json baseRefName");
     assertStringIncludes(stdout, "enabled=0 skipped=1 failed=0", log);
     // The `headRefOid` view is the first read of a branch-update attempt.

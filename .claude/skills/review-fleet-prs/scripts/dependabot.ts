@@ -20,6 +20,7 @@ import {
   enableAutoMerge,
   type EnableAutoMergeResult,
 } from "../../../../worker/deno/lib/pr_auto_merge.ts";
+import { redactSecrets } from "../../../../worker/deno/lib/secret_redaction.ts";
 import type { SearchPr } from "./gate.ts";
 import { sameLogin } from "./review_log.ts";
 
@@ -76,6 +77,6 @@ export function landDependabotPr(
       "dependabot[bot]",
     ],
     maxRetries: 0,
-    log: (message) => console.warn(message),
+    log: (message) => console.warn(redactSecrets(message)),
   });
 }

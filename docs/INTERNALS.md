@@ -2990,6 +2990,9 @@ correction turn is allowed for a blocked verdict; a remaining
 block keeps the review outstanding and charges a failed attempt. The PR stays
 armed for auto-merge: GitHub holds the merge on the outstanding review, and PRs
 do not merge until they have a review approval and CI is green (Issue #4291).
+The exception is a base that takes the
+[gated direct merge](MERGE.md#merge-result-freshness-issue-5693): a fleet arming
+comes off there, and that merge holds on the change request.
 A push-recovery merge gets a
 fresh verdict before its retry push. Ordinary inline and issue comments retain
 their existing flow. The fleet reviewer applies the same verdict check before

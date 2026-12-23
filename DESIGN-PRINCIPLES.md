@@ -62,9 +62,12 @@ to complete that issue; nothing more from a person is needed or wanted.
   review and CI is green; nothing else holds it. The worker never disarms a PR
   or skips arming it because of a finding or a label. On a base with no required
   checks, or a non-milestone base with neither strict checks nor a merge queue,
-  it takes the gated direct merge instead of arming, on the same approval and
-  green CI. A PR left unarmed does not merge even after it is approved, and
-  every late merge causes more conflicts (Issue #4291).
+  it takes the gated direct merge instead of arming. That merge needs green CI
+  and is held by a standing change request on any base; it needs an approval
+  from outside the fleet only on a default branch whose required checks the
+  worker cannot read as existing (see [docs/MERGE.md](docs/MERGE.md)). On a
+  base that uses native auto-merge, a PR left unarmed does not merge even after
+  it is approved, and every late merge causes more conflicts (Issue #4291).
 - **Requirements come from the owner.** A new gate, check, evidence
   obligation or rule that can fail or hold back a run that delivered its issue
   works against this principle. Fleet tooling (review learning, idle-task

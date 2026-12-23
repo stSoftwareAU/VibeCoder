@@ -1988,8 +1988,8 @@ async function _processFeedbackWithHeartbeat(
       `Review-fix verification did not clear. The review remains outstanding.\n\n${failure.message}`;
     await chargeReviewFailure(message);
     // Issue #4291: the review stays outstanding, and GitHub holds the merge
-    // on it. Auto-merge stays armed and no label is added: PRs do not merge
-    // until they have a review approval and CI is green.
+    // on it. Nothing is disarmed here and no label is added: an armed PR, and
+    // the gated direct merge (Issue #5693), both hold on a change request.
     return {
       ok: true as const,
       value: { processed: false, changesPushed, summary: message },

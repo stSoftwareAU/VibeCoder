@@ -3527,7 +3527,8 @@ async function attemptMerge(
     // arming chokepoint has already posted the sync reason, and the
     // every-cycle milestone sync clears the rest. A deferral, never an
     // escalation. (An armed behind child returns `enabled` above and lands
-    // as soon as the branch is level — Issue #2460.)
+    // when the base's ruleset allows, which under the fleet-written
+    // non-strict one can be while behind — Issue #2460.)
     if (result.deferral === "milestone-behind") {
       return { kind: "milestone_base_behind" };
     }

@@ -951,7 +951,8 @@ async function postCompletionAdvisory(
       (stillDraft.recordError === null
         ? "The auto-merge sweep retries marking it ready from the promotion record on the PR, and the next run retries it too."
         : "The promotion record could not be written, so only the next run retries marking it ready.")
-    : "They did not block this pull request, and auto-merge stays armed.";
+    : "They did not block this pull request, and auto-merge stays armed " +
+      "wherever the base uses it.";
   const intro = `${opening} ${outcome}`;
   const body = [
     "## Notes for the reviewer",
