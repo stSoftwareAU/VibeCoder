@@ -38,7 +38,7 @@
 // Output: one line of JSON, { ready: [...], auditBlocked: [...],
 // skipped: { <reason>: count }, upkeep: [...], testPolicy: {...} } (the
 // test-change policy in force, Issue #4655). Unlike the review itself, each pass also does the
-// Dependabot upkeep in dependabot.ts (conflict waits, arming auto-merge) and
+// Dependabot upkeep in dependabot.ts (conflict waits, arming or merging) and
 // sends approved behind PRs through the shared strict-base refresh policy
 // (branch_update.ts), once per head; --dry-run reports that upkeep
 // without doing it. A failed upkeep action is reported in `upkeep` too, and
@@ -84,7 +84,8 @@ import {
   wasChangeRequestAt,
   writeSummary,
 } from "./review_log.ts";
-import { dependabotAction } from "./dependabot.ts";
+import { dependabotAction, landDependabotPr } from "./dependabot.ts";
+import { AutoMergeResult } from "../../../../worker/deno/lib/pr_auto_merge.ts";
 import {
   describeTestPolicy,
   type EffectiveTestPolicy,
@@ -1337,6 +1338,9 @@ export async function pass(
     }
     if (single && !repos.has(repo)) continue;
     open.add(prKey(repo, pr.number));
+    // Set when the merge routing found the head behind: GitHub reports
+    // mergeStateStatus BEHIND only on strict bases.
+    let foundBehind = false;
     if (
       kind === "dependabot" &&
       pr.baseRefName === pr.repository.defaultBranchRef?.name
@@ -1352,22 +1356,31 @@ export async function pass(
         upkeep.push(`${key} ${action.reason}`);
       } else if (action.kind === "auto-merge" && !alreadyFailed) {
         try {
-          if (!DRY_RUN) {
-            await callGh([
-              "pr",
-              "merge",
-              String(pr.number),
-              "-R",
-              repo,
-              "--auto",
-              `--${action.method}`,
-            ]);
-          }
-          upkeep.push(
-            `${key} auto-merge armed (${action.method})${
-              DRY_RUN ? " (dry run)" : ""
-            }`,
+          const outcome = DRY_RUN ? undefined : await landDependabotPr(
+            pr,
+            reviewer,
+            fleet,
+            action.method,
+            callGh,
           );
+          if (!outcome || outcome.result === AutoMergeResult.Enabled) {
+            upkeep.push(
+              `${key} auto-merge armed (${action.method})${
+                DRY_RUN ? " (dry run)" : ""
+              }`,
+            );
+          } else if (outcome.result === AutoMergeResult.MergedDirectly) {
+            upkeep.push(`${key} merged directly (${action.method})`);
+            // Merged: nothing left to review or update.
+            open.delete(key);
+            continue;
+          } else if (outcome.result !== AutoMergeResult.Deferred) {
+            throw new Error(outcome.message);
+          } else if (outcome.blocked === "behind_target") {
+            foundBehind = true;
+          } else {
+            console.warn(`${key} auto-merge deferred: ${outcome.message}`);
+          }
         } catch (e) {
           failed[`${key} auto-merge`] = pr.headRefOid;
           await writeMemory(dir, FAILED_FILE, {
@@ -1409,7 +1422,8 @@ export async function pass(
     // current-head required checks is refreshed; post.ts uses the same path.
     const key = prKey(repo, pr.number);
     if (
-      needsBranchUpdate(pr, kind, updateAsked[key], reviewer) &&
+      (needsBranchUpdate(pr, kind, updateAsked[key], reviewer) ||
+        (foundBehind && updateAsked[key] !== pr.headRefOid)) &&
       failed[`${key} branch-update`] !== pr.headRefOid
     ) {
       const result = DRY_RUN
