@@ -624,7 +624,9 @@ function e2eGh(
 
 function e2eRun(
   gh: (args: string[]) => Promise<string>,
-  { keepMemo = false } = {},
+  { keepMemo = false, ...over }:
+    & { keepMemo?: boolean }
+    & Partial<EnableAutoMergeOptions> = {},
 ) {
   if (!keepMemo) reset();
   return enableAutoMerge({
@@ -640,6 +642,7 @@ function e2eRun(
       }),
     isBaseMergeQueuedFn: async () => false,
     ghCommandFn: gh,
+    ...over,
   });
 }
 
@@ -715,4 +718,122 @@ Deno.test("end to end: a policy-inferred default branch with no outside approval
   assertEquals(res.result, AutoMergeResult.Deferred, res.message);
   assertStringIncludes(res.message, "no approving review from outside");
   assertEquals(mergeCalls(calls), []);
+});
+
+Deno.test("end to end: a policy refusal on a strict base arms --auto and the refused direct merge is not repeated", async () => {
+  const { gh, calls } = e2eGh(0, classic(true), {
+    hiddenPolicy: true,
+    reviews: OUTSIDE_APPROVAL,
+  });
+  const first = await e2eRun(gh);
+  assertEquals(first.result, AutoMergeResult.Enabled, first.message);
+  calls.length = 0;
+
+  const second = await e2eRun(gh, { keepMemo: true });
+  assertEquals(second.result, AutoMergeResult.Enabled, second.message);
+  assertEquals(mergeCalls(calls).map((a) => a.includes("--auto")), [true]);
+});
+
+// ---------------------------------------------------------------------------
+// The caller's merge method and the gate's reason
+// ---------------------------------------------------------------------------
+
+Deno.test("mergeMethod - the gated direct merge of an ordinary head uses it", async () => {
+  for (const mergeMethod of ["--merge", "--rebase"] as const) {
+    const { gh, calls } = e2eGh(0);
+    const res = await e2eRun(gh, { mergeMethod });
+    assertEquals(res.result, AutoMergeResult.MergedDirectly, res.message);
+    const [merge, ...others] = mergeCalls(calls);
+    assertEquals(others, []);
+    assertEquals(merge!.includes(mergeMethod), true, merge!.join(" "));
+    assertEquals(merge!.includes("--squash"), false);
+  }
+});
+
+Deno.test("mergeMethod - native --auto of an ordinary head uses it, and squashes without it", async () => {
+  for (
+    const [mergeMethod, expected] of [
+      ["--merge", "--merge"],
+      ["--rebase", "--rebase"],
+      [undefined, "--squash"],
+    ] as const
+  ) {
+    const h = harness();
+    await h.run({ strict: true, ...(mergeMethod ? { mergeMethod } : {}) });
+    const [merge] = mergeCalls(h.calls);
+    assertEquals(merge!.slice(-2), ["--auto", expected]);
+  }
+});
+
+Deno.test("mergeMethod - kept by the direct merge taken when auto-merge is off on the repo", async () => {
+  const { gh, calls } = e2eGh(0, classic(true), { reviews: OUTSIDE_APPROVAL });
+  const res = await e2eRun(
+    (args) =>
+      args.includes("--auto")
+        ? Promise.reject(new Error("Auto merge is not enabled for this repo"))
+        : gh(args),
+    { mergeMethod: "--rebase" },
+  );
+  assertEquals(res.result, AutoMergeResult.MergedDirectly, res.message);
+  const [merge] = mergeCalls(calls);
+  assertEquals(merge!.includes("--rebase"), true, merge!.join(" "));
+});
+
+Deno.test("mergeMethod - a milestone sync head keeps its merge commit on both routes", async () => {
+  const head = "sync/milestone-foo";
+  const h = harness();
+  await h.run({
+    strict: true,
+    headRefName: head,
+    baseRefName: "milestone/foo",
+    mergeMethod: "--rebase",
+    ghCommandFn: (args) => {
+      h.calls.push(args);
+      return Promise.resolve(
+        args.includes("isCrossRepository") ? "false" : "",
+      );
+    },
+  });
+  assertEquals(mergeCalls(h.calls)[0]!.slice(-2), ["--auto", "--merge"]);
+
+  const { gh } = defaultBranchGh(0);
+  const calls: string[][] = [];
+  await directMergePr(
+    "owner/repo",
+    7,
+    (args) => {
+      calls.push(args);
+      return gh(args);
+    },
+    async () => {
+      const outcome = await gate();
+      return { ...outcome, value: { ...outcome.value, headRefName: head } };
+    },
+    {
+      baseEnforcesRequiredChecks: true,
+      isBaseMergeQueuedFn: noQueue,
+      mergeMethod: "--rebase",
+    },
+  );
+  assertEquals(mergeCalls(calls)[0]!.includes("--merge"), true);
+  assertEquals(mergeCalls(calls)[0]!.includes("--rebase"), false);
+});
+
+Deno.test("blocked - the gate's reason is surfaced on the deferred outcome", async () => {
+  const h = harness();
+  for (
+    const blocked of [
+      "behind_target",
+      "default_branch_unapproved",
+      "changes_requested",
+      "merge_queue",
+    ] as const
+  ) {
+    const res = await h.run(
+      { strict: false },
+      { ok: true, value: { merged: false, blocked } },
+    );
+    assertEquals(res.result, AutoMergeResult.Deferred, res.message);
+    assertEquals(res.blocked, blocked);
+  }
 });

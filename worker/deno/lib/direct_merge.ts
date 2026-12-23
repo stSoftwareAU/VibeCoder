@@ -91,7 +91,9 @@ export type MergeBlockedReason =
   | "head_moved"
   | "head_too_recent"
   /**
-   * The PR targets an unprotected default branch and carries no approving
+   * The PR targets a default branch on which the worker can read no required
+   * checks (unprotected, or protection only inferred from a policy refusal)
+   * and carries no approving
    * review from outside the fleet that covers the gated head commit (approved
    * on it, or carried over from an earlier commit whose PR change is
    * unchanged) (Issues #1082, #5693), so the human review the blast-radius
@@ -264,6 +266,11 @@ export interface DirectMergeOptions extends PreMergeGateOptions {
    * apply (Issue #5693).
    */
   baseEnforcesRequiredChecks?: boolean;
+  /**
+   * Merge method for an ordinary head (default squash). Milestone-sync and
+   * milestone-fix heads keep their own rule (Issue #5693).
+   */
+  mergeMethod?: "--squash" | "--merge" | "--rebase";
   /**
    * Whether the PR's base requires a merge queue (Issue #4424). Defaults to
    * {@link resolveBaseMergeQueued} through the passed gh runner. `null` is
@@ -1302,7 +1309,7 @@ export async function directMergePr(
     return {
       ok: false,
       error: new Error(
-        `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be re-read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+        `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
       ),
     };
   }
@@ -1369,10 +1376,12 @@ export async function directMergePr(
     );
   }
 
-  let mergeMethod = mergeMethodFlagForHead(
-    gate.value.headRefName,
-    headIsSameRepository,
-  );
+  const ordinaryHead = !isMilestoneSyncBranch(gate.value.headRefName) &&
+    !isMilestoneFixBranch(gate.value.headRefName ?? "");
+  let mergeMethod: NonNullable<DirectMergeOptions["mergeMethod"]> =
+    ordinaryHead && options.mergeMethod
+      ? options.mergeMethod
+      : mergeMethodFlagForHead(gate.value.headRefName, headIsSameRepository);
   // A milestone-fix head that merges the default branch lands as a merge
   // commit (Issue #3596), read from the gated head SHA: the exact commit merged.
   // Unreadable, it fails closed rather than squashing.

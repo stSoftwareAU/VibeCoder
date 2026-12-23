@@ -11,7 +11,7 @@
 import type { Logger, Result } from "../types.ts";
 import { runGhOrThrow } from "./gh_spawn.ts";
 import { PRIMARY_QUOTA_SKIP_PREFIX } from "./primary_quota_latch.ts";
-import { directMergePr } from "./direct_merge.ts";
+import { directMergePr, type MergeBlockedReason } from "./direct_merge.ts";
 import { disarmAutoMerge } from "./auto_merge_disarm.ts";
 import { isMilestoneFixBranch } from "./milestone_branch_names.ts";
 import { pastRunTarget } from "./run_timeline.ts";
@@ -277,6 +277,12 @@ export interface EnableAutoMergeOptions {
   directMergeFn?: typeof directMergePr;
   /** Base branch, when the caller already knows it (saves a lookup). */
   baseRefName?: string;
+  /**
+   * Merge method for an ordinary head, on native `--auto` and the gated direct
+   * merge (default squash). Milestone-sync and milestone-fix heads keep their
+   * own rule (Issue #5693).
+   */
+  mergeMethod?: "--squash" | "--merge" | "--rebase";
   /**
    * Fleet logins, so the gated direct merge can tell a genuine review from a
    * sibling fleet account's approval (Issue #1082). Supplying them arms the
@@ -586,12 +592,23 @@ export interface EnableAutoMergeResult {
    * conflict). It is not armed and not merged. The CI-fix lane treats the
    * removal as a red check, and its push makes a new head, which re-enables
    * arming.
+   *
+   * `base-unreadable` (Issue #5693): the base branch could not be read, so
+   * how it must be merged is unknown. The PR is neither armed nor merged and
+   * is re-read next scan.
    */
   deferral?:
     | "milestone-behind"
     | "sync-base-unreadable"
     | "fix-base-unreadable"
-    | "merge-queue-removed";
+    | "merge-queue-removed"
+    | "base-unreadable";
+  /**
+   * The gate's reason when a `deferred` outcome comes from a gated direct
+   * merge it blocked, so a caller can tell `behind_target` from a wait
+   * (Issue #5693).
+   */
+  blocked?: MergeBlockedReason;
   /**
    * Whether a `deferred` outcome is the deliberate #4375/#1082 gated
    * direct-merge hold: an unprotected base has no required checks, or a base
@@ -675,14 +692,19 @@ export function isTransientError(output: string): boolean {
     .test(output);
 }
 
-/** Base branch of a PR via `gh pr view`; empty string when unknown. */
+/**
+ * Base branch of a PR via `gh pr view`; empty string when unknown, with the
+ * cause logged.
+ */
 async function fetchBaseRefName(
   repo: string,
   prNumber: number,
   ghCommandFn: (args: string[]) => Promise<string>,
+  log: LogSink,
 ): Promise<string> {
+  let cause = "gh returned an empty base branch name";
   try {
-    return (await ghCommandFn([
+    const base = (await ghCommandFn([
       "pr",
       "view",
       String(prNumber),
@@ -693,9 +715,18 @@ async function fetchBaseRefName(
       "--jq",
       ".baseRefName",
     ])).trim();
-  } catch {
-    return "";
+    if (base) return base;
+  } catch (err) {
+    cause = err instanceof Error ? err.message : String(err);
   }
+  logAt(
+    log,
+    "warn",
+    `Could not read the base branch of ${repo}#${prNumber}: ${
+      redactSecrets(cause)
+    }`,
+  );
+  return "";
 }
 
 /**
@@ -1398,7 +1429,7 @@ export async function enableAutoMerge(
   }
 
   const baseRefName = options.baseRefName ??
-    (await fetchBaseRefName(repo, prNumber, ghCommandFn));
+    (await fetchBaseRefName(repo, prNumber, ghCommandFn, log));
 
   // Issue #3433: a `milestone-fix/**` PR is raised into a milestone branch.
   // On any other base it has been moved (carrying the milestone's diff), so
@@ -1442,6 +1473,20 @@ export async function enableAutoMerge(
     };
   }
 
+  // Issue #5693: an unknown base cannot be routed, and a blind `--auto` could
+  // merge at once or land a head behind it, so fail closed.
+  if (!baseRefName) {
+    Error.stackTraceLimit = 60;
+    Deno.writeTextFileSync("/tmp/holdhits.txt", [...new Error().stack!.matchAll(/tests\/[\w.]+\.ts:\d+/g)].map((m) => m[0]).join(" ") + "\n", { append: true });
+    return {
+      result: AutoMergeResult.Deferred,
+      deferral: "base-unreadable",
+      message:
+        `PR #${prNumber}: its base branch could not be read — neither armed ` +
+        `nor merged, re-read next scan (Issue #5693)`,
+    };
+  }
+
   // Issue #1967: a milestone sync PR merges the default branch *into* a
   // milestone branch, so one whose base IS the default branch has had its
   // base deleted and been retargeted here by GitHub — approval and
@@ -1453,7 +1498,7 @@ export async function enableAutoMerge(
   // raised in, so it needs no lookup at all — which is also what keeps the
   // healthy path free of an extra API call.
   if (
-    isMilestoneSyncBranch(options.headRefName) && baseRefName &&
+    isMilestoneSyncBranch(options.headRefName) &&
     !isMilestoneBranch(baseRefName)
   ) {
     const resolved = await (options.getDefaultBranchFn ??
@@ -1527,23 +1572,21 @@ export async function enableAutoMerge(
   // Issue #4424: a PR the merge queue removed at its current head is not
   // armed or merged on a queued base. The CI-fix lane is handed the removal
   // as a red check, and its push makes a new head, which re-enables arming.
-  if (baseRefName) {
-    const removal = await mergeQueueRemovalHold(
-      repo,
-      prNumber,
-      baseRefName,
-      ghCommandFn,
-      log,
-      options.isBaseMergeQueuedFn,
-    );
-    if (removal !== null) {
-      return {
-        result: AutoMergeResult.Deferred,
-        deferral: "merge-queue-removed",
-        message:
-          `PR #${prNumber} left on ${baseRefName}: removed from the merge queue at its current head (${removal.reason}, ${removal.removedAt}) — not armed. A new head, such as the CI-fix lane's push, re-enables arming (Issue #4424)`,
-      };
-    }
+  const removal = await mergeQueueRemovalHold(
+    repo,
+    prNumber,
+    baseRefName,
+    ghCommandFn,
+    log,
+    options.isBaseMergeQueuedFn,
+  );
+  if (removal !== null) {
+    return {
+      result: AutoMergeResult.Deferred,
+      deferral: "merge-queue-removed",
+      message:
+        `PR #${prNumber} left on ${baseRefName}: removed from the merge queue at its current head (${removal.reason}, ${removal.removedAt}) — not armed. A new head, such as the CI-fix lane's push, re-enables arming (Issue #4424)`,
+    };
   }
 
   // Issue #4375 (and #5693 for required checks that are not strict): on a base
@@ -1552,167 +1595,170 @@ export async function enableAutoMerge(
   // force-push with `validate` still running. Such a base gets the gated,
   // SHA-pinned direct merge instead: green, current, settled head, or deferred
   // until the next scan.
-  if (baseRefName) {
-    const memoKey = `${repo}#${baseRefName}`;
-    const protectedBase = await resolveBaseProtection(
-      repo,
-      baseRefName,
-      ghCommandFn,
-      options.isBaseProtectedFn,
-    );
-    // Issue #5693: a protected base whose checks are not known strict also
-    // takes the gated merge, whose final recheck defers a behind head. Read
-    // lazily: an unprotected base needs no strictness.
-    const nonStrictBase = protectedBase === true &&
-      await needsGatedMerge(repo, baseRefName, ghCommandFn, options, log);
-    // Issues #1763 and #5693: protection inferred from a refusal.
-    const inferredBase = policyInferredBases.has(memoKey);
-    if (protectedBase !== true || nonStrictBase) {
-      const baseDescription = nonStrictBase
-        ? `'${baseRefName}' (required checks not known to be strict, Issue #5693)`
-        : `unprotected '${baseRefName}'`;
-      const refusalHold = (refusal: string): EnableAutoMergeResult => ({
+  const memoKey = `${repo}#${baseRefName}`;
+  const protectedBase = await resolveBaseProtection(
+    repo,
+    baseRefName,
+    ghCommandFn,
+    options.isBaseProtectedFn,
+  );
+  // Issue #5693: a protected base whose checks are not known strict also
+  // takes the gated merge, whose final recheck defers a behind head. Read
+  // lazily: an unprotected base needs no strictness.
+  const nonStrictBase = protectedBase === true &&
+    await needsGatedMerge(repo, baseRefName, ghCommandFn, options, log);
+  // Issues #1763 and #5693: protection inferred from a refusal.
+  const inferredBase = policyInferredBases.has(memoKey);
+  if (protectedBase !== true || nonStrictBase) {
+    const baseDescription = nonStrictBase
+      ? `'${baseRefName}' (required checks not known to be strict, Issue #5693)`
+      : `unprotected '${baseRefName}'`;
+    const refusalHold = (refusal: string): EnableAutoMergeResult => ({
+      result: AutoMergeResult.Deferred,
+      directMergeDeferred: true,
+      message:
+        `PR #${prNumber} not armed on '${baseRefName}': GitHub refused the direct merge (${refusal}), and native auto-merge on a base whose required checks are not known to be strict can land a head behind the base, so it is held and re-read next scan (Issues #1763, #5693)`,
+    });
+    // Issue #2460: arming over a behind base is safe *because* the milestone
+    // ruleset's strict up-to-date policy holds the merge until the branch is
+    // level. A base with no required checks — or one whose protection could
+    // not be read, which is treated as unprotected throughout — has no such
+    // policy: `--auto` there merges immediately whatever CI says
+    // (Issue #4375) and the gated direct merge only checks the head against
+    // its own base, so either route would land the child on a stale tip, the
+    // side-pick #1779 exists to prevent. Hold it for the next scan instead;
+    // the periodic sync levels the branch, and `postBehindSyncReason` has
+    // already told the PR it was held rather than armed.
+    if (behindDeferral) {
+      return {
+        result: AutoMergeResult.Deferred,
+        deferral: behindDeferral,
+        message:
+          `PR #${prNumber} held: base '${baseRefName}' is behind the default branch and enforces no required checks, so nothing would hold the merge until it is level (Issue #2460)`,
+      };
+    }
+
+    // Issues #1763 and #5693: do not repeat a direct merge GitHub would
+    // refuse again.
+    if (
+      nonStrictBase && inferredBase &&
+      await isBlockedByBasePolicy(repo, prNumber, ghCommandFn, log)
+    ) {
+      return {
         result: AutoMergeResult.Deferred,
         directMergeDeferred: true,
         message:
-          `PR #${prNumber} not armed on '${baseRefName}': GitHub refused the direct merge (${refusal}), and native auto-merge on a base whose required checks are not known to be strict can land a head behind the base, so it is held and re-read next scan (Issues #1763, #5693)`,
-      });
-      // Issue #2460: arming over a behind base is safe *because* the milestone
-      // ruleset's strict up-to-date policy holds the merge until the branch is
-      // level. A base with no required checks — or one whose protection could
-      // not be read, which is treated as unprotected throughout — has no such
-      // policy: `--auto` there merges immediately whatever CI says
-      // (Issue #4375) and the gated direct merge only checks the head against
-      // its own base, so either route would land the child on a stale tip, the
-      // side-pick #1779 exists to prevent. Hold it for the next scan instead;
-      // the periodic sync levels the branch, and `postBehindSyncReason` has
-      // already told the PR it was held rather than armed.
-      if (behindDeferral) {
+          `PR #${prNumber} held on '${baseRefName}': GitHub reports it blocked by the base's policy, so no direct merge is attempted and it is re-read next scan (Issues #1763, #5693)`,
+      };
+    }
+
+    // Issue #1082: on a base with no required checks the default-branch
+    // guard has no alternative path to offer, so hand the gated merge the
+    // fleet logins and let a genuine outside approval stand in for the
+    // branch protection that is not there. Where the required checks were
+    // read from GitHub and are not strict, `baseEnforcesRequiredChecks` tells
+    // the gate GitHub enforces them, so no approval is required; the direct
+    // merge still holds on a reviewer's request for changes (Issue #5693).
+    // An inferred base never gets it: a refusal does not prove checks.
+    const merge = await (options.directMergeFn ?? directMergePr)(
+      repo,
+      prNumber,
+      ghCommandFn,
+      undefined,
+      {
+        ...(options.fleetAuthors && options.fleetAuthors.length > 0
+          ? {
+            approvedDefaultBranch: { fleetAuthors: options.fleetAuthors },
+          }
+          : {}),
+        ...(landThroughGate
+          ? { decideMilestoneBaseFn: allowWaitingMilestoneRoute }
+          : {}),
+        ...(nonStrictBase && !inferredBase
+          ? { baseEnforcesRequiredChecks: true }
+          : {}),
+        ...(options.mergeMethod ? { mergeMethod: options.mergeMethod } : {}),
+      },
+    );
+    if (!merge.ok) {
+      if (!isBasePolicyRefusal(merge.error.message)) {
         return {
-          result: AutoMergeResult.Deferred,
-          deferral: behindDeferral,
+          result: AutoMergeResult.Failed,
           message:
-            `PR #${prNumber} held: base '${baseRefName}' is behind the default branch and enforces no required checks, so nothing would hold the merge until it is level (Issue #2460)`,
+            `Gated direct merge of PR #${prNumber} onto ${baseDescription} failed: ${merge.error.message}`,
         };
       }
-
-      // Issues #1763 and #5693: do not repeat a direct merge GitHub would
-      // refuse again.
-      if (
-        nonStrictBase && inferredBase &&
-        await isBlockedByBasePolicy(repo, prNumber, ghCommandFn, log)
-      ) {
-        return {
-          result: AutoMergeResult.Deferred,
-          directMergeDeferred: true,
-          message:
-            `PR #${prNumber} held on '${baseRefName}': GitHub reports it blocked by the base's policy, so no direct merge is attempted and it is re-read next scan (Issues #1763, #5693)`,
-        };
-      }
-
-      // Issue #1082: on a base with no required checks the default-branch
-      // guard has no alternative path to offer, so hand the gated merge the
-      // fleet logins and let a genuine outside approval stand in for the
-      // branch protection that is not there. Where the required checks were
-      // read from GitHub and are not strict, `baseEnforcesRequiredChecks` tells
-      // the gate GitHub enforces them, so no approval is required; the direct
-      // merge still holds on a reviewer's request for changes (Issue #5693).
-      // An inferred base never gets it: a refusal does not prove checks.
-      const merge = await (options.directMergeFn ?? directMergePr)(
+      // Issue #5693: already known protected, so hold rather than arm.
+      if (nonStrictBase) return refusalHold(merge.error.message);
+      // Issue #1763: GitHub's own refusal outranks the rules endpoint. A
+      // base it calls policy-prohibited IS protected — by a rule the
+      // token cannot list — so record that for the cycle and say so once.
+      // It then routes as any protected base does (Issue #5693): arm
+      // GitHub auto-merge only where that cannot land a behind head.
+      baseProtectionMemo.set(memoKey, true);
+      policyInferredBases.add(memoKey);
+      const held = await needsGatedMerge(
         repo,
-        prNumber,
+        baseRefName,
         ghCommandFn,
-        undefined,
-        {
-          ...(options.fleetAuthors && options.fleetAuthors.length > 0
-            ? {
-              approvedDefaultBranch: { fleetAuthors: options.fleetAuthors },
-            }
-            : {}),
-          ...(landThroughGate
-            ? { decideMilestoneBaseFn: allowWaitingMilestoneRoute }
-            : {}),
-          ...(nonStrictBase && !inferredBase
-            ? { baseEnforcesRequiredChecks: true }
-            : {}),
-        },
+        options,
+        log,
       );
-      if (!merge.ok) {
-        if (!isBasePolicyRefusal(merge.error.message)) {
-          return {
-            result: AutoMergeResult.Failed,
-            message:
-              `Gated direct merge of PR #${prNumber} onto ${baseDescription} failed: ${merge.error.message}`,
-          };
-        }
-        // Issue #5693: already known protected, so hold rather than arm.
-        if (nonStrictBase) return refusalHold(merge.error.message);
-        // Issue #1763: GitHub's own refusal outranks the rules endpoint. A
-        // base it calls policy-prohibited IS protected — by a rule the
-        // token cannot list — so record that for the cycle and say so once.
-        // It then routes as any protected base does (Issue #5693): arm
-        // GitHub auto-merge only where that cannot land a behind head.
-        baseProtectionMemo.set(memoKey, true);
-        policyInferredBases.add(memoKey);
-        const held = await needsGatedMerge(
+      log(
+        invisiblePolicyWarning(repo, baseRefName, merge.error.message, held),
+      );
+      if (held) return refusalHold(merge.error.message);
+    } else if (merge.value.merged) {
+      if (landThroughGate) {
+        return await rollupAfterChildLanded(
           repo,
+          prNumber,
           baseRefName,
+          landThroughGate,
           ghCommandFn,
-          options,
           log,
         );
-        log(
-          invisiblePolicyWarning(repo, baseRefName, merge.error.message, held),
-        );
-        if (held) return refusalHold(merge.error.message);
-      } else if (merge.value.merged) {
-        if (landThroughGate) {
-          return await rollupAfterChildLanded(
-            repo,
-            prNumber,
-            baseRefName,
-            landThroughGate,
-            ghCommandFn,
-            log,
-          );
-        }
-        return {
-          result: AutoMergeResult.MergedDirectly,
-          message:
-            `PR #${prNumber} merged directly onto ${baseDescription} after the pre-merge gate (Issue #4375)`,
-        };
-      } else if (merge.value.blocked === "default_branch_unapproved") {
-        return {
-          result: AutoMergeResult.Deferred,
-          directMergeDeferred: true,
-          message:
-            `PR #${prNumber} held on default branch '${baseRefName}': no approving review from outside the fleet on its current head commit, and the base has no required checks the worker can read to enforce one (Issue #1082, #5693)`,
-        };
-      } else if (merge.value.blocked === "changes_requested") {
-        return {
-          result: AutoMergeResult.Deferred,
-          directMergeDeferred: true,
-          message:
-            `PR #${prNumber} held on '${baseRefName}': a reviewer's latest review requests changes, so no approval authorises the worker's merge; it is re-read next scan and stays held until that reviewer approves or the review is dismissed (Issue #5693)`,
-        };
-      } else if (merge.value.blocked === "merge_queue") {
-        // Issue #4424: the base is behind a merge queue, which lands its PRs.
-        // The direct merge refuses to bypass it, so the PR is left for it.
-        return {
-          result: AutoMergeResult.Deferred,
-          directMergeDeferred: true,
-          message:
-            `PR #${prNumber} left for the merge queue on '${baseRefName}': the base's merge queue lands its PRs, and the worker's direct merge never bypasses it (Issue #4424)`,
-        };
-      } else {
-        return {
-          result: AutoMergeResult.Deferred,
-          directMergeDeferred: true,
-          message: `PR #${prNumber} not merged onto ${baseDescription}: ${
-            merge.value.blocked ?? "gate deferred"
-          } (Issue #4375)`,
-        };
       }
+      return {
+        result: AutoMergeResult.MergedDirectly,
+        message:
+          `PR #${prNumber} merged directly onto ${baseDescription} after the pre-merge gate (Issue #4375)`,
+      };
+    } else if (merge.value.blocked === "default_branch_unapproved") {
+      return {
+        result: AutoMergeResult.Deferred,
+        directMergeDeferred: true,
+        blocked: merge.value.blocked,
+        message:
+          `PR #${prNumber} held on default branch '${baseRefName}': no approving review from outside the fleet on its current head commit, and the base has no required checks the worker can read to enforce one (Issue #1082, #5693)`,
+      };
+    } else if (merge.value.blocked === "changes_requested") {
+      return {
+        result: AutoMergeResult.Deferred,
+        directMergeDeferred: true,
+        blocked: merge.value.blocked,
+        message:
+          `PR #${prNumber} held on '${baseRefName}': a reviewer's latest review requests changes, so no approval authorises the worker's merge; it is re-read next scan and stays held until that reviewer approves or the review is dismissed (Issue #5693)`,
+      };
+    } else if (merge.value.blocked === "merge_queue") {
+      // Issue #4424: the base is behind a merge queue, which lands its PRs.
+      // The direct merge refuses to bypass it, so the PR is left for it.
+      return {
+        result: AutoMergeResult.Deferred,
+        directMergeDeferred: true,
+        blocked: merge.value.blocked,
+        message:
+          `PR #${prNumber} left for the merge queue on '${baseRefName}': the base's merge queue lands its PRs, and the worker's direct merge never bypasses it (Issue #4424)`,
+      };
+    } else {
+      return {
+        result: AutoMergeResult.Deferred,
+        directMergeDeferred: true,
+        blocked: merge.value.blocked,
+        message: `PR #${prNumber} not merged onto ${baseDescription}: ${
+          merge.value.blocked ?? "gate deferred"
+        } (Issue #4375)`,
+      };
     }
   }
 
@@ -1753,10 +1799,10 @@ export async function enableAutoMerge(
       forkSyncDowngradeWarning(repo, prNumber, options.headRefName ?? ""),
     );
   }
-  let mergeMethod = mergeMethodFlagForHead(
-    options.headRefName,
-    headIsSameRepository,
-  );
+  let mergeMethod: NonNullable<EnableAutoMergeOptions["mergeMethod"]> =
+    !syncShaped && !fixShaped && options.mergeMethod
+      ? options.mergeMethod
+      : mergeMethodFlagForHead(options.headRefName, headIsSameRepository);
   let fixNeedsMergeCommit = false;
   if (fixShaped && headIsSameRepository) {
     const method = await milestoneFixMergeMethod(
@@ -1788,7 +1834,7 @@ export async function enableAutoMerge(
         mergeMethod,
       ]);
       if (
-        landThroughGate && baseRefName &&
+        landThroughGate &&
         await childMergeHasLanded(repo, prNumber, ghCommandFn)
       ) {
         return await rollupAfterChildLanded(
@@ -1805,7 +1851,7 @@ export async function enableAutoMerge(
         // Issue #2460: kept for logging — the base was behind when armed.
         ...(behindDeferral ? { deferral: behindDeferral } : {}),
         message: `Auto ${
-          mergeMethod === "--merge" ? "merge-commit" : "squash"
+          mergeMethod === "--merge" ? "merge-commit" : mergeMethod.slice(2)
         } merge enabled on PR #${prNumber}`,
       };
     } catch (error: unknown) {
@@ -1828,7 +1874,10 @@ export async function enableAutoMerge(
       // (Issue #1048). Downgrade to the squash it can take — loudly, naming
       // the setting — rather than leaving the branch to drift unsynced. The
       // check-resurrected-files gate is what catches the consequence.
-      if (mergeMethod === "--merge" && isMergeCommitNotAllowed(errorMsg)) {
+      if (
+        (syncShaped || fixShaped) && mergeMethod === "--merge" &&
+        isMergeCommitNotAllowed(errorMsg)
+      ) {
         // A milestone fix is refused, never squashed (Issue #3596).
         if (fixNeedsMergeCommit) {
           const refusal = milestoneFixMergeCommitRefusal(
@@ -1877,9 +1926,16 @@ export async function enableAutoMerge(
           prNumber,
           ghCommandFn,
           undefined,
-          options.fleetAuthors && options.fleetAuthors.length > 0
-            ? { approvedDefaultBranch: { fleetAuthors: options.fleetAuthors } }
-            : {},
+          {
+            ...(options.fleetAuthors && options.fleetAuthors.length > 0
+              ? {
+                approvedDefaultBranch: { fleetAuthors: options.fleetAuthors },
+              }
+              : {}),
+            ...(options.mergeMethod
+              ? { mergeMethod: options.mergeMethod }
+              : {}),
+          },
         );
         if (merge.ok && merge.value.merged) {
           return {

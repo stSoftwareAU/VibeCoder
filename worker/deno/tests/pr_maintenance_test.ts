@@ -2822,3 +2822,32 @@ Deno.test("ensureAutoMergeOnOpenPrs - the issue number falls back to the PR titl
   assertEquals(result.ok, true);
   assertEquals(closed, [42]);
 });
+
+Deno.test("ensureAutoMergeOnOpenPrs - an unreadable base is a deferral, not a merge error (Issue #5693)", async () => {
+  const handled: MergeAttemptOutcome[] = [];
+  const options: AutoMergeOptions = {
+    ...makeBaseScanOptions({ ghCommandFn: singleOpenPrGh() }),
+    getRepoConfig: () => "",
+    enableAutoMergeFn: () =>
+      Promise.resolve({
+        result: "deferred",
+        deferral: "base-unreadable",
+        message: "base branch could not be read",
+      }),
+    handleMergeAttemptFn: (opts) => {
+      handled.push(opts.outcome);
+      return Promise.resolve({
+        disposition: "await_checks",
+        branchUpdateRequested: false,
+      });
+    },
+  };
+
+  const result = await ensureAutoMergeOnOpenPrs(options);
+  assertEquals(result.ok, true);
+  assertEquals(handled, [{ kind: "milestone_route_unreadable" }]);
+  if (result.ok) {
+    assertEquals(result.value.failedCount, 0);
+    assertEquals(result.value.skippedCount, 1);
+  }
+});

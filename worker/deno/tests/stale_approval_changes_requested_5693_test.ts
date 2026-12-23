@@ -264,7 +264,7 @@ Deno.test("reviews unreadable after the gate fail closed", async () => {
   if (!result.ok) {
     assertStringIncludes(
       result.error.message,
-      "could not be re-read after the gate",
+      "could not be read after the gate",
     );
     assertStringIncludes(result.error.message, "HTTP 502");
   }
@@ -284,7 +284,7 @@ Deno.test("non-strict route: reviews unreadable after the gate fail closed", asy
   if (!result.ok) {
     assertStringIncludes(
       result.error.message,
-      "could not be re-read after the gate",
+      "could not be read after the gate",
     );
     assertStringIncludes(result.error.message, "HTTP 502");
   }
@@ -319,7 +319,7 @@ for (
     if (!result.ok) {
       assertStringIncludes(
         result.error.message,
-        "could not be re-read after the gate",
+        "could not be read after the gate",
       );
     }
     assertEquals(merged(calls), false);
@@ -368,7 +368,7 @@ for (const base of ["milestone/x", "release/1"]) {
     if (!result.ok) {
       assertStringIncludes(
         result.error.message,
-        "could not be re-read after the gate",
+        "could not be read after the gate",
       );
       assertStringIncludes(result.error.message, "HTTP 502");
     }

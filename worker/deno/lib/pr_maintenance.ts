@@ -3524,7 +3524,8 @@ async function attemptMerge(
     }
     if (
       result.deferral === "sync-base-unreadable" ||
-      result.deferral === "fix-base-unreadable"
+      result.deferral === "fix-base-unreadable" ||
+      result.deferral === "base-unreadable"
     ) {
       return { kind: "milestone_route_unreadable" };
     }

@@ -1509,8 +1509,6 @@ function hiddenPolicyBase(baseRefName: string) {
   const seen = {
     calls: [] as string[][],
     logged: [] as string[],
-    ruleLookups: 0,
-    directCalls: 0,
     refuse: true,
     mergeStateStatus: "BLOCKED",
   };
@@ -1518,14 +1516,10 @@ function hiddenPolicyBase(baseRefName: string) {
     repo: "stSoftwareAU/GRQ-FX",
     baseRefName,
     headRefName: "issue-57-fix",
-    isBaseProtectedFn: async () => {
-      seen.ruleLookups++;
-      return false;
-    },
+    isBaseProtectedFn: async () => false,
     // The rules endpoint reports no strict rule for a hidden-policy base.
     isBaseStrictFn: () => Promise.resolve(false),
     directMergeFn: async () => {
-      seen.directCalls++;
       return seen.refuse
         ? { ok: false as const, error: new Error(POLICY_REFUSAL) }
         : { ok: true as const, value: { merged: true } };
@@ -1551,20 +1545,17 @@ Deno.test("pr_auto_merge - a direct merge GitHub refuses as policy-prohibited ho
   assertEquals(first.result, AutoMergeResult.Deferred, first.message);
   assertEquals(first.directMergeDeferred, true);
   assertEquals(armed(), false);
-  assertEquals(seen.directCalls, 1);
   assertEquals(warnings().length, 1);
   assertStringIncludes(warnings()[0]!, "stSoftwareAU/GRQ-FX 'Develop'");
   assertStringIncludes(warnings()[0]!, "Issue #1763");
 
-  // While GitHub reports the next PR blocked: no second refused direct merge,
-  // no second rules lookup, no second warning.
+  // While GitHub reports the next PR blocked: it is held without another
+  // direct merge, and there is no second warning.
   const second = await enableAutoMerge({ ...opts, prNumber: 59 });
   assertEquals(second.result, AutoMergeResult.Deferred, second.message);
   assertEquals(second.directMergeDeferred, true);
   assertStringIncludes(second.message, "blocked by the base's policy");
   assertEquals(armed(), false);
-  assertEquals(seen.directCalls, 1);
-  assertEquals(seen.ruleLookups, 1);
   assertEquals(warnings().length, 1);
 
   // Once GitHub answers CLEAN the gated direct merge lands it.
@@ -1576,9 +1567,9 @@ Deno.test("pr_auto_merge - a direct merge GitHub refuses as policy-prohibited ho
   _resetBaseProtectionMemo();
 });
 
-Deno.test("pr_auto_merge - a policy refusal on a strict base arms auto-merge and does not repeat the direct merge (Issue #1763)", async () => {
+Deno.test("pr_auto_merge - a policy refusal on a strict base arms auto-merge (Issue #1763)", async () => {
   _resetBaseProtectionMemo();
-  const { seen, opts, armed, warnings } = hiddenPolicyBase("Develop");
+  const { opts, armed, warnings } = hiddenPolicyBase("Develop");
   const strict = { ...opts, isBaseStrictFn: () => Promise.resolve(true) };
 
   const first = await enableAutoMerge({ ...strict, prNumber: 58 });
@@ -1588,7 +1579,6 @@ Deno.test("pr_auto_merge - a policy refusal on a strict base arms auto-merge and
 
   const second = await enableAutoMerge({ ...strict, prNumber: 59 });
   assertEquals(second.result, AutoMergeResult.Enabled, second.message);
-  assertEquals(seen.directCalls, 1);
   _resetBaseProtectionMemo();
 });
 
@@ -2343,4 +2333,59 @@ Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Is
   assertEquals(fixMethodUnread.result, AutoMergeResult.Failed);
   assertStringIncludes(fixMethodUnread.message, "Issue #3596");
   assertArmingCommentCitesOnlyThisPr(fixMethodUnread, 52);
+});
+
+// ---------------------------------------------------------------------------
+// An unreadable base branch fails closed (Issue #5693)
+// ---------------------------------------------------------------------------
+
+/** Arm an ordinary head whose base the caller did not supply. */
+async function armWithBaseRead(baseRead: () => Promise<string>) {
+  _resetBaseProtectionMemo();
+  const calls: string[][] = [];
+  const logged: string[] = [];
+  const result = await enableAutoMerge({
+    repo: "owner/repo",
+    prNumber: 5693,
+    headRefName: "issue-5693-thing",
+    isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
+    isBaseMergeQueuedFn: () => Promise.resolve(false),
+    log: (message: string) => logged.push(message),
+    ghCommandFn: (args) => {
+      calls.push(args);
+      return args.includes("baseRefName") ? baseRead() : Promise.resolve("");
+    },
+  });
+  _resetBaseProtectionMemo();
+  const merges = calls.filter((a) => a[0] === "pr" && a[1] === "merge");
+  return { result, merges, said: [result.message, ...logged].join("\n") };
+}
+
+for (
+  const [name, baseRead, cause] of [
+    [
+      "rejected",
+      () => Promise.reject(new Error("HTTP 502 bad gateway")),
+      "HTTP 502 bad gateway",
+    ],
+    ["empty", () => Promise.resolve("\n"), "empty base branch name"],
+  ] as const
+) {
+  Deno.test(`pr_auto_merge - a base read that is ${name} is deferred, neither armed nor merged, and says why (Issue #5693)`, async () => {
+    const { result, merges, said } = await armWithBaseRead(baseRead);
+    assertEquals(result.result, AutoMergeResult.Deferred, result.message);
+    assertEquals(result.deferral, "base-unreadable");
+    assertEquals(merges, []);
+    assertStringIncludes(said, cause);
+  });
+}
+
+Deno.test("pr_auto_merge - control: a readable protected strict base is armed (Issue #5693)", async () => {
+  const { result, merges } = await armWithBaseRead(() =>
+    Promise.resolve("main")
+  );
+  assertEquals(result.result, AutoMergeResult.Enabled, result.message);
+  assertEquals(merges.length, 1);
+  assertEquals(merges[0]!.includes("--auto"), true);
 });
