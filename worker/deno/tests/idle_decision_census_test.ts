@@ -76,6 +76,7 @@ function repoInput(
     runLocalHolds: partial.runLocalHolds,
     deferredHolds: partial.deferredHolds,
     openMilestones: partial.openMilestones,
+    milestoneReleasedIssues: partial.milestoneReleasedIssues,
     deployedPrerequisites: partial.deployedPrerequisites,
     blankStreamHeld: partial.blankStreamHeld,
   };
@@ -1150,10 +1151,10 @@ Deno.test("#3314 - an issue both time-deferred and open-sub-issue counts as time
 // was built to report. On stSoftwareAU/GRQ-AutoTrader #662 that manufactured
 // `work_on=1 … inversion_signal=true` for three consecutive cycles.
 //
-// The closed dependency's own milestone is not knowable from the open-issue
-// set, so the census models the hold's *precondition*: some milestone other
-// than the candidate's is open, and the hold can therefore fire. That keeps
-// the census on its usual under-counting side.
+// `openMilestones` says whether the hold can fire (some milestone other than
+// the candidate's is open); `milestoneReleasedIssues` carries the claim gate's
+// verdict for the closed dependencies (Issue #5763). Without it the issue
+// stays held, the census's usual under-counting side.
 
 function milestoneIssue(
   number: number,
