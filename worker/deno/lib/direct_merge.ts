@@ -37,6 +37,7 @@ import {
   type ApprovedDefaultBranchPolicy,
   fetchPrReviews,
   latestApprovedCommits,
+  outstandingChangeRequests,
   type PrReview,
 } from "./default_branch_approval.ts";
 
@@ -97,6 +98,12 @@ export type MergeBlockedReason =
    * guard (Issue #2416) demands is absent. A deliberate hold, not a fault: the PR is left open and re-evaluated next scan.
    */
   | "default_branch_unapproved"
+  /**
+   * A default-branch direct merge held because a reviewer's latest review
+   * requests changes. An approval, fresh or carried over, does not outrank it.
+   * A deliberate hold, not a fault: re-read next scan (Issue #5693).
+   */
+  | "changes_requested"
   | "milestone_rollup_merged"
   /**
    * The milestone's route to the default branch could not be *read*
@@ -248,6 +255,15 @@ export interface DirectMergeOptions extends PreMergeGateOptions {
    * refusal exactly as it was for every other call site.
    */
   approvedDefaultBranch?: ApprovedDefaultBranchPolicy;
+  /**
+   * Set only by `enableAutoMerge` after reading the base's effective rules:
+   * they require status checks (not strict, no merge queue), which GitHub
+   * enforces on this non-admin merge, so a default-branch target meets the
+   * Issue #2416 guard's "branch protection" condition without an outside
+   * approval. The gate, `--match-head-commit` and the final base recheck still
+   * apply (Issue #5693).
+   */
+  baseEnforcesRequiredChecks?: boolean;
   /**
    * Whether the PR's base requires a merge queue (Issue #4424). Defaults to
    * {@link resolveBaseMergeQueued} through the passed gh runner. `null` is
@@ -1071,7 +1087,8 @@ export async function enforcePreMergeRequirements(
  *
  * Approved default branch (Issue #1082): when the caller supplies an
  * {@link ApprovedDefaultBranchPolicy} — only `enableAutoMerge` does, and only
- * for a base with no required checks, where native auto-merge is unusable — a
+ * for a base with no required checks (or, on the non-strict route below,
+ * required checks that are not strict), where native auto-merge is unusable — a
  * default-branch PR carrying an approving review from outside the fleet
  * proceeds to the same gate as any other PR; that approval must cover the head
  * commit the gate validated — given at it, or at an earlier commit whose PR
@@ -1079,7 +1096,17 @@ export async function enforcePreMergeRequirements(
  * one given before a repair push does not count (Issue #5693). Without that
  * approval it is a typed deferral (`blocked: "default_branch_unapproved"`), so
  * the PR is held and the hold is logged rather than retried as a failure
- * forever.
+ * forever. When `enableAutoMerge` sets `baseEnforcesRequiredChecks` (required
+ * checks that are not strict, Issue #5693), GitHub's own required checks stand
+ * in for that approval (replacing the no-required-checks condition above): no
+ * approval is required, and the gate, the SHA pin and the final freshness
+ * recheck apply as usual.
+ *
+ * Requested changes (Issue #5693): on either route a default-branch merge
+ * re-reads the reviews after the gate has passed and holds the PR
+ * (`blocked: "changes_requested"`) while any reviewer's latest review requests
+ * changes, whatever approval exists; an unreadable re-read fails closed. The
+ * approval check then uses that fresh list. Milestone targets read no reviews.
  *
  * Merge queue (Issue #4424): a default branch whose effective rules include a
  * merge queue is landed by that queue, never by a direct merge. Such a PR is
@@ -1136,9 +1163,11 @@ export async function directMergePr(
       ),
     };
   }
-  const policy = options.approvedDefaultBranch;
+  // Issue #5693: a base enforcing required checks stands in for the approval.
+  const enforced = guard.value && options.baseEnforcesRequiredChecks === true;
+  const policy = enforced ? undefined : options.approvedDefaultBranch;
   let reviews: PrReview[] = [];
-  if (guard.value) {
+  if (guard.value && !enforced) {
     if (!policy) {
       return {
         ok: false,
@@ -1256,6 +1285,34 @@ export async function directMergePr(
     };
   }
 
+  // A reviewer's outstanding request for changes outranks any approval, fresh
+  // or carried over, so the reviews are re-read now: the early read predates
+  // the gate, which can take long enough for a review to land (Issue #5693).
+  let freshReviews: PrReview[] = reviews;
+  if (guard.value) {
+    try {
+      freshReviews = await (policy?.fetchReviewsFn ?? fetchPrReviews)(
+        repo,
+        prNumber,
+        ghCommandFn,
+      );
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        error: new Error(
+          `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be re-read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
+        ),
+      };
+    }
+    if (outstandingChangeRequests(freshReviews).length > 0) {
+      return {
+        ok: true,
+        value: { merged: false, blocked: "changes_requested" },
+      };
+    }
+  }
+
   // The approval must cover the gated head: given at that commit, or at an
   // earlier one whose PR change is unchanged and untouched by the base commits
   // taken in since (Issue #5693).
@@ -1263,7 +1320,7 @@ export async function directMergePr(
     const covered = await approvalCoversHead(
       repo,
       freshnessBase,
-      reviews,
+      freshReviews,
       policy.fleetAuthors,
       headSha,
       ghCommandFn,

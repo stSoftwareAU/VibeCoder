@@ -32,12 +32,28 @@ jobs:
       # committed. No patch is then made, the propose job does not run and no
       # App token is requested.
       #
-      # SHA-pinned, so the toolchain can no longer be read from the ref
-      # name — it is named explicitly instead (Issue #3645).
+      # CI selects the same supported Rust as the container (Issue #6017).
+      - name: Read the manifest Rust
+        id: rust
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          set -euo pipefail
+          version="$(jq -er '.toolchains[] | select(.id == "rust") | .version' container/tools.json)"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         if: hashFiles('Cargo.toml') != ''
         with:
-          toolchain: stable
+          toolchain: ${{ steps.rust.outputs.version }}
+          components: clippy,rustfmt
+      - name: Assert the effective Rust
+        if: hashFiles('Cargo.toml') != ''
+        run: |
+          set -euo pipefail
+          expected="$(jq -er '.toolchains[] | select(.id == "rust") | .version' container/tools.json)"
+          test "$(rustc --version | cut -d ' ' -f 2)" = "$expected"
+          test "$(cargo --version | cut -d ' ' -f 2)" = "$expected"
+          cargo clippy --version
+          rustfmt --version
       - if: hashFiles('Cargo.toml') != ''
         run: cargo install --locked cargo-edit --version 0.13.14
       - if: hashFiles('Cargo.toml') != ''

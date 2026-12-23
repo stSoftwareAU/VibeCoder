@@ -7,8 +7,8 @@
  * lines were all handed on as one stream "as if it were the agent's answer".
  * This module decodes the events instead.
  *
- * The event shape, verified against the pinned CLI (Gemini CLI 0.68.0,
- * `container/tools.json`; read from the published bundle, sha256 325099dd…):
+ * The event shape, read from the published Gemini CLI 0.68.0 bundle
+ * (sha256 325099dd…) and matched by a recorded 0.74.1 stream:
  *
  * - `init` — `session_id` and `model`;
  * - `message` — `role` `user` (the echoed prompt: never answer text) or

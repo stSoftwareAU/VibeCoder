@@ -49,6 +49,12 @@ readonly IMAGE_PATHS=(
   'worker/deno/setup/playwright_fs_preload.ts'
   '.github/scripts/browser-security-smoke.sh'
   '.github/scripts/browser-security-smoke.ts'
+  # Issue #6017: the Gemini adapter is proved against the image's real CLI.
+  '.github/scripts/gemini-containment-smoke.sh'
+  '.github/scripts/gemini-containment-smoke.ts'
+  'worker/deno/lib/gemini_env.ts'
+  'worker/deno/lib/gemini_executor.ts'
+  'worker/deno/lib/gemini_settings.ts'
   # Issue #6067: the retired-tools absence probe runs against the built image.
   '.github/scripts/retired-tools-absent.sh'
   # Issues #2070–#2073: the worker's start-up self-check judges the image, so

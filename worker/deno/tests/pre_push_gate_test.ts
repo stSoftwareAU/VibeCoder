@@ -35,6 +35,7 @@ import {
   repoCiRunsCspell,
   repoShellcheckPolicy,
   runAffectedShellcheckChecks,
+  runningImageShellcheckPin,
   runPrePushGate,
   unfollowableImportRoots,
   workflowRunsCspell,
@@ -462,8 +463,20 @@ const SHELLCHECK_WORKFLOW = (
 ) =>
   `jobs:\n  lint:\n    env:\n      SHELLCHECK_VERSION: "${version}"\n    steps:\n      - run: |\n          find . -name "*.sh" -type f -exec shellcheck ${flags} {} +\n`;
 
+const LEGACY_SHELLCHECK_ACTION_WORKFLOW = `jobs:
+  lint:
+    steps:
+      - uses: ludeeus/action-shellcheck@00b27aa7cb85167568cb48a3838b75f4265f2bca
+        with:
+          scandir: .
+          severity: warning
+`;
+
 const SYNCED_SHELLCHECK_WORKFLOW =
   WORKFLOW_SPECS.find((spec) => spec.id === "shellcheck")!.template;
+const SYNCED_SHELLCHECK_VERSION = /SHELLCHECK_VERSION: "([0-9.]+)"/.exec(
+  SYNCED_SHELLCHECK_WORKFLOW,
+)![1]!;
 
 Deno.test("ShellCheck discovers continued commands and refuses indirect invocations", async () => {
   const root = await Deno.makeTempDir();
@@ -626,7 +639,7 @@ Deno.test("ShellCheck action checks its scripts and skips symlinks on change and
         cwd: clone,
         changed,
         tracked,
-        ...stubShellcheck(),
+        ...stubShellcheck(SYNCED_SHELLCHECK_VERSION),
         runner: recordingRunner(() => false, seen),
       });
       assert(result.ok, result.ok ? "" : result.error.message);
@@ -639,7 +652,7 @@ Deno.test("ShellCheck action checks its scripts and skips symlinks on change and
       cwd: clone,
       stdin: prePushInput(await git(clone, "rev-parse", "HEAD")),
       preFlightCommands: [],
-      ...stubShellcheck(),
+      ...stubShellcheck(SYNCED_SHELLCHECK_VERSION),
       runner: recordingRunner(() => false, seen),
     });
     assert(pushed.ok, pushed.ok ? "" : pushed.error.message);
@@ -738,7 +751,7 @@ Deno.test("listPushedFiles: a merge lists the paths it resolved, never the files
       stdin: prePushInput(await git(root, "rev-parse", "HEAD")),
       baseRef: "main",
       preFlightCommands: [],
-      ...stubShellcheck(),
+      ...stubShellcheck(SYNCED_SHELLCHECK_VERSION),
       runner: recordingRunner((command) => command.includes("base_bad"), seen),
     });
     assert(gate.ok, gate.ok ? "" : gate.error.message);
@@ -871,6 +884,8 @@ async function commitShellcheckFiles(
     SHELLCHECK_WORKFLOW(flags, version),
   );
   for (const [path, contents] of Object.entries(files)) {
+    const dir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    await Deno.mkdir(`${clone}/${dir}`, { recursive: true });
     await Deno.writeTextFile(`${clone}/${path}`, contents);
   }
   await git(clone, "add", "-A");
@@ -1668,6 +1683,121 @@ Deno.test("runPrePushGate: a CI and worker ShellCheck version mismatch is incomp
   } finally {
     await Deno.remove(root, { recursive: true });
   }
+});
+
+/** A container manifest pinning only ShellCheck. */
+const shellcheckManifest = (version: string) =>
+  JSON.stringify({ toolchains: [{ id: "shellcheck", version }] });
+
+Deno.test("runPrePushGate: a branch that raises the image's ShellCheck pin is pushed from the old image, for CI's candidate image to check (Issue #6017)", async () => {
+  const { root, clone } = await makeRepoWithDocCommit();
+  try {
+    const tip = await commitShellcheckFiles(clone, {
+      "changed.sh": "#!/bin/sh\ntrue\n",
+      "container/tools.json": shellcheckManifest(STUB_SHELLCHECK_VERSION),
+    });
+    const push = (
+      opts: {
+        fails?: boolean;
+        image?: string | null;
+        installed?: string;
+        seen?: string[];
+      },
+    ) =>
+      runPrePushGate({
+        cwd: clone,
+        stdin: prePushInput(tip),
+        preFlightCommands: [],
+        ...stubShellcheck(opts.installed ?? "0.11.0"),
+        imageShellcheckPin: () =>
+          Promise.resolve(opts.image === undefined ? "0.11.0" : opts.image),
+        runner: recordingRunner(
+          (command) =>
+            opts.fails === true && command.includes("/stub/shellcheck"),
+          opts.seen ?? [],
+        ),
+      });
+
+    const seen: string[] = [];
+    const moved = await push({ seen });
+    assert(moved.ok, moved.ok ? "" : moved.error.message);
+    // The old image still lints, and the outstanding version is reported.
+    assert(seen.some((command) => command.includes("/stub/shellcheck")));
+    assert(
+      moved.value.checksRun.some((check) =>
+        check.includes(`ShellCheck ${STUB_SHELLCHECK_VERSION}`) &&
+        check.includes("candidate image") && check.includes("0.11.0")
+      ),
+      moved.value.checksRun.join("\n"),
+    );
+
+    // A finding under the old version is a real lint failure, not a pass.
+    const finding = await push({ fails: true });
+    assert(!finding.ok);
+    assertInstanceOf(finding.error, PreFlightGateError);
+
+    // Anything that is not the unmodified image keeps the version check: a
+    // host run (no image pin), a binary replaced inside the image, or an
+    // unreadable version.
+    for (
+      const opts of [
+        { image: null },
+        { installed: "0.10.0" },
+        { installed: "unknown" },
+      ]
+    ) {
+      const refused = await push(opts);
+      assert(!refused.ok, JSON.stringify(opts));
+      assertInstanceOf(refused.error, PrePushGateInfrastructureError);
+      assertStringIncludes(refused.error.message, "version mismatch");
+    }
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("runPrePushGate: a CI pin the branch's own container manifest does not deliver is still a version mismatch (Issue #6017)", async () => {
+  for (
+    const manifest of [shellcheckManifest("0.11.0"), "not json", undefined]
+  ) {
+    const { root, clone } = await makeRepoWithDocCommit();
+    try {
+      const tip = await commitShellcheckFiles(clone, {
+        "changed.sh": "#!/bin/sh\ntrue\n",
+        ...(manifest === undefined ? {} : { "container/tools.json": manifest }),
+      });
+      const seen: string[] = [];
+      const result = await runPrePushGate({
+        cwd: clone,
+        stdin: prePushInput(tip),
+        preFlightCommands: [],
+        ...stubShellcheck("0.11.0"),
+        imageShellcheckPin: () => Promise.resolve("0.11.0"),
+        runner: recordingRunner(() => false, seen),
+      });
+      assert(!result.ok, String(manifest));
+      assertStringIncludes(result.error.message, "version mismatch");
+      assertEquals(seen, []);
+    } finally {
+      await Deno.remove(root, { recursive: true });
+    }
+  }
+});
+
+Deno.test("runningImageShellcheckPin: the pin is the worker checkout's inside the image and absent on a host (Issue #6017)", async () => {
+  const manifest = JSON.parse(
+    await Deno.readTextFile(
+      new URL("../../../container/tools.json", import.meta.url),
+    ),
+  ) as { toolchains: { id: string; version: string }[] };
+  const pinned = manifest.toolchains.find((t) => t.id === "shellcheck")!;
+  assertEquals(
+    await runningImageShellcheckPin((name) =>
+      name === "VIBE_IMAGE_AGENT_PROVIDERS" ? "claude" : undefined
+    ),
+    pinned.version,
+  );
+  assertEquals(await runningImageShellcheckPin(() => undefined), null);
 });
 
 Deno.test("runPrePushGate: a doc outside the repo's deno fmt include is not deno-checked", async () => {
@@ -2943,6 +3073,11 @@ Deno.test("repoShellcheckPolicy: invalid policies return explicit errors", async
   try {
     const cases: [string, string][] = [
       [
+        SYNCED_SHELLCHECK_WORKFLOW +
+        "    defaults:\n      run:\n        working-directory: scripts\n",
+        "unsupported working-directory",
+      ],
+      [
         SHELLCHECK_WORKFLOW("--rcfile /tmp/config"),
         "unsafe ShellCheck rcfile path",
       ],
@@ -2996,22 +3131,25 @@ Deno.test("repoShellcheckPolicy: invalid policies return explicit errors", async
         "unsupported ShellCheck action in workflow",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace(
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace(
           "severity: warning",
           "severity: warning\n          ignore_paths: vendor",
         ),
         "unsupported ShellCheck action option ignore_paths",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace("scandir: .", "scandir: scripts"),
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace(
+          "scandir: .",
+          "scandir: scripts",
+        ),
         "unsupported ShellCheck action option scandir",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace("warning", "loud"),
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace("warning", "loud"),
         "unsupported ShellCheck action option severity",
       ],
       [
-        SYNCED_SHELLCHECK_WORKFLOW.replace(
+        LEGACY_SHELLCHECK_ACTION_WORKFLOW.replace(
           "        with:\n          scandir: .",
           "        env:\n          SHELLCHECK_OPTS: -e SC2086\n        with:\n          scandir: .",
         ),
@@ -3065,6 +3203,7 @@ Deno.test("repoShellcheckPolicy: non-workflow paths, comments, probes and short 
       ok: true,
       value: {
         version: STUB_SHELLCHECK_VERSION,
+        fileSelection: "sh",
         flags: ["-rc", "config/rc"],
         configFiles: ["config/rc"],
         workflowFiles: [path],
@@ -3350,7 +3489,111 @@ Deno.test("runPrePushGate: a cargo probe that cannot start is infrastructure, an
   }
 });
 
-Deno.test("repoShellcheckPolicy: the worker's synced ludeeus template is a supported policy", async () => {
+Deno.test("generated ShellCheck refuses a mismatched worker and still lints extensionless scripts", async () => {
+  const root = await Deno.makeTempDir();
+  const path = ".github/workflows/shellcheck.yml";
+  try {
+    await Deno.mkdir(`${root}/.github/workflows`, { recursive: true });
+    // Use the real generated executable inputs, with a distinct fixture pin.
+    const workflow = SYNCED_SHELLCHECK_WORKFLOW.replace(
+      /SHELLCHECK_VERSION: "[0-9.]+"/,
+      `SHELLCHECK_VERSION: "${STUB_SHELLCHECK_VERSION}"`,
+    );
+    await Deno.writeTextFile(`${root}/${path}`, workflow);
+    await Deno.writeTextFile(`${root}/script`, "#!/bin/sh\necho $1\n", {
+      mode: 0o755,
+    });
+    const seen: string[] = [];
+    const check = (version: string) =>
+      runAffectedShellcheckChecks({
+        cwd: root,
+        tracked: [path, "script"],
+        changed: ["script"],
+        ...stubShellcheck(version),
+        runner: recordingRunner((command) => command.includes("script"), seen),
+      });
+    const mismatch = await check("9.9.9");
+    assert(!mismatch.ok);
+    assertInstanceOf(mismatch.error, PrePushGateInfrastructureError);
+    assertEquals(
+      mismatch.error.message,
+      `ShellCheck version mismatch: CI requires ${STUB_SHELLCHECK_VERSION}, worker has 9.9.9`,
+    );
+    assertEquals(seen, []);
+    const matched = await check(STUB_SHELLCHECK_VERSION);
+    assert(!matched.ok);
+    assertInstanceOf(matched.error, PreFlightGateError);
+    assertStringIncludes(matched.error.message, "boom");
+    assertEquals(seen.length, 1);
+    assertStringIncludes(seen[0]!, "--severity=warning");
+    assertStringIncludes(seen[0]!, "script");
+    const clean: string[] = [];
+    assertEquals(
+      await runAffectedShellcheckChecks({
+        cwd: root,
+        tracked: [path, "script"],
+        changed: ["script"],
+        ...stubShellcheck(),
+        runner: recordingRunner(() => false, clean),
+      }),
+      {
+        ok: true,
+        value: {
+          checksRun: [
+            "'/stub/shellcheck' '--severity=warning' '--norc' 'script'",
+          ],
+        },
+      },
+    );
+    assertEquals(clean.length, 1);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("generated ShellCheck refuses missing, malformed and conflicting version pins", async () => {
+  const root = await Deno.makeTempDir();
+  const path = ".github/workflows/shellcheck.yml";
+  try {
+    await Deno.mkdir(`${root}/.github/workflows`, { recursive: true });
+    const pin = /SHELLCHECK_VERSION: "[0-9.]+"/;
+    for (
+      const replacement of [
+        "REMOVED_VERSION: 1.2.3",
+        'SHELLCHECK_VERSION: "stable"',
+        'SHELLCHECK_VERSION: ""',
+        'SHELLCHECK_VERSION: "1.2.3"\n          SHELLCHECK_VERSION: "4.5.6"',
+      ]
+    ) {
+      await Deno.writeTextFile(
+        `${root}/${path}`,
+        SYNCED_SHELLCHECK_WORKFLOW.replace(pin, replacement),
+      );
+      assertEquals(await repoShellcheckPolicy(root, [path]), {
+        ok: false,
+        error:
+          `ShellCheck workflow ${path} does not declare one supported pinned version`,
+      });
+    }
+    await Deno.writeTextFile(`${root}/${path}`, SYNCED_SHELLCHECK_WORKFLOW);
+    const valid = await repoShellcheckPolicy(root, [path]);
+    assert(valid.ok && valid.value !== null);
+    assertEquals(valid.value.flags, ["--severity=warning"]);
+    await Deno.writeTextFile(
+      `${root}/${path}`,
+      SYNCED_SHELLCHECK_WORKFLOW +
+        '\n      - run: find . -name "*.sh" -type f -exec shellcheck --severity=warning {} +\n',
+    );
+    assertEquals(await repoShellcheckPolicy(root, [path]), {
+      ok: false,
+      error: "repository CI declares conflicting ShellCheck policies",
+    });
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("repoShellcheckPolicy: the worker's synced ShellCheck template is a supported policy", async () => {
   const root = await Deno.makeTempDir();
   const path = ".github/workflows/shellcheck.yml";
   await Deno.mkdir(`${root}/.github/workflows`, { recursive: true });
@@ -3359,7 +3602,8 @@ Deno.test("repoShellcheckPolicy: the worker's synced ludeeus template is a suppo
     assertEquals(await repoShellcheckPolicy(root, [path, ".shellcheckrc"]), {
       ok: true,
       value: {
-        version: null,
+        version: SYNCED_SHELLCHECK_VERSION,
+        fileSelection: "action",
         flags: ["--severity=warning"],
         configFiles: [".shellcheckrc"],
         workflowFiles: [path],
@@ -3905,7 +4149,7 @@ Deno.test("runPrePushGate: unrelated workflow changes do not trigger an unsuppor
   }
 });
 
-Deno.test("runPrePushGate: a synced ludeeus workflow plans --severity for a changed script", async () => {
+Deno.test("runPrePushGate: a synced ShellCheck workflow plans --severity for a changed script", async () => {
   const { root, clone } = await makeRepoWithDocCommit();
   try {
     await git(clone, "push", "-q", "origin", "HEAD:main");
@@ -3922,8 +4166,7 @@ Deno.test("runPrePushGate: a synced ludeeus workflow plans --severity for a chan
       cwd: clone,
       stdin: prePushInput(await git(clone, "rev-parse", "HEAD")),
       preFlightCommands: [],
-      // A host ShellCheck of any version satisfies an action-managed policy.
-      ...stubShellcheck("7.7.7"),
+      ...stubShellcheck(SYNCED_SHELLCHECK_VERSION),
       runner: recordingRunner(() => false, seen),
     });
     assert(result.ok, result.ok ? "" : result.error.message);
@@ -3940,7 +4183,7 @@ Deno.test("runPrePushGate: a synced ludeeus workflow plans --severity for a chan
 
 for (
   const [label, workflow] of [
-    ["the worker's synced ludeeus template", SYNCED_SHELLCHECK_WORKFLOW],
+    ["the worker's synced ShellCheck template", SYNCED_SHELLCHECK_WORKFLOW],
     [
       "an unsupported ShellCheck action",
       "jobs:\n  lint:\n    steps:\n      - uses: example/shellcheck-action@v1\n",

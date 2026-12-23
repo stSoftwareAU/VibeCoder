@@ -1270,7 +1270,14 @@ function emptyRepoRoutes(repo: string): Record<string, unknown> {
 
 Deno.test("hardenRepo - a workflow-sync template's third-party action joins the allow-list before any workflow uses it (Issue #4448)", async () => {
   const repo = uniqueRepo();
-  const { gh, writes } = makeGh(emptyRepoRoutes(repo));
+  const { gh, writes } = makeGh({
+    ...emptyRepoRoutes(repo),
+    [`repos/${repo}/contents/`]: [{
+      name: "deno.json",
+      path: "deno.json",
+      type: "file",
+    }],
+  });
   const report = await hardenRepo(repo, {
     apply: true,
     ghCommandFn: gh,
@@ -1281,7 +1288,7 @@ Deno.test("hardenRepo - a workflow-sync template's third-party action joins the 
   );
   const body = allowList?.body as { patterns_allowed: string[] } | undefined;
   assert(
-    body?.patterns_allowed.includes("gitleaks/gitleaks-action@*"),
+    body?.patterns_allowed.includes("codecov/codecov-action@*"),
     `allow-list written: ${JSON.stringify(allowList)}`,
   );
   assertEquals(report.unreadable, []);

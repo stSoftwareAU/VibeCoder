@@ -97,6 +97,13 @@ Deno.test("classifyMergeAttempt - a PR held for a review is a wait, not an escal
   );
 });
 
+Deno.test("classifyMergeAttempt - a PR held for requested changes is a wait, not an escalation (Issue #5693)", () => {
+  assertEquals(
+    classifyMergeAttempt({ kind: "changes_requested" }),
+    "await_checks",
+  );
+});
+
 Deno.test("classifyMergeAttempt - a green PR that will not merge is retried, never handed to a human (Issue #4304)", () => {
   assertEquals(
     classifyMergeAttempt({

@@ -415,7 +415,7 @@ Deno.test("enableAutoMerge without fleet authors hands the direct merge no appro
   assertEquals(policies, [undefined]);
 });
 
-Deno.test("a protected base still goes through native auto-merge, never the direct path", async () => {
+Deno.test("a strict protected base still goes through native auto-merge, never the direct path", async () => {
   _resetBaseProtectionMemo();
   let directCalls = 0;
   const issued: string[][] = [];
@@ -435,6 +435,7 @@ Deno.test("a protected base still goes through native auto-merge, never the dire
       throw new Error(`Unexpected gh command: ${joined}`);
     },
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     log: () => {},
     directMergeFn: () => {
       directCalls++;
@@ -506,6 +507,7 @@ Deno.test("enableAutoMerge arms a protected PR while a fleet pre-PR review recor
       throw new Error(`Unexpected gh command: ${joined}`);
     },
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     log: () => {},
   });
 

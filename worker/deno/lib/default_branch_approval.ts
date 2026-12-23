@@ -18,6 +18,7 @@
  */
 
 import { runGhCommand } from "./github.ts";
+import { latestDecisiveReviews } from "./pr_feedback_supersede.ts";
 import type { Result } from "../types.ts";
 
 /** Injectable gh command runner. */
@@ -31,10 +32,9 @@ export interface PrReview {
   state: string;
   /**
    * ISO timestamp the review was submitted. "Latest per reviewer" is decided
-   * on this, never on array order: GitHub documents no ordering, and reading
-   * a withdrawn approval as the current verdict would authorise a merge the
-   * reviewer had already revoked. A review with no usable timestamp sorts
-   * oldest, so it can never displace one that has a timestamp.
+   * on this by {@link latestDecisiveReviews}: reading a withdrawn approval as
+   * the current verdict would authorise a merge the reviewer had already
+   * revoked.
    */
   submittedAt?: string;
   /**
@@ -72,7 +72,22 @@ export interface ApprovedDefaultBranchPolicy {
   ) => Promise<PrReview[]>;
 }
 
-/** Fetch the PR's reviews via `gh pr view --json reviews`. */
+/** Every state GitHub gives a review. */
+const REVIEW_STATES = new Set([
+  "APPROVED",
+  "CHANGES_REQUESTED",
+  "COMMENTED",
+  "DISMISSED",
+  "PENDING",
+]);
+
+/**
+ * Fetch the PR's reviews via `gh pr view --json reviews`.
+ *
+ * Only an explicit `[]` means "no reviews", because an empty list lets the
+ * change-request hold pass. Empty or non-array output, or a row without an
+ * author login and a known state, throws (Issue #5693).
+ */
 export async function fetchPrReviews(
   repo: string,
   prNumber: number,
@@ -90,20 +105,27 @@ export async function fetchPrReviews(
     ".reviews",
     // `reviews` carries `submittedAt`, which decides the latest verdict.
   ]);
-  const trimmed = raw.trim();
-  if (!trimmed) return [];
-  const parsed: unknown = JSON.parse(trimmed);
-  if (!Array.isArray(parsed)) return [];
+  const parsed: unknown = JSON.parse(raw);
+  if (!Array.isArray(parsed)) {
+    throw new Error("review list is not a JSON array");
+  }
 
   const reviews: PrReview[] = [];
   for (const entry of parsed) {
-    if (typeof entry !== "object" || entry === null) continue;
+    if (typeof entry !== "object" || entry === null) {
+      throw new Error("malformed review row: not an object");
+    }
     const obj = entry as Record<string, unknown>;
     const author = typeof obj.author === "object" && obj.author !== null
       ? (obj.author as Record<string, unknown>).login
       : undefined;
     const state = obj.state;
-    if (typeof author !== "string" || typeof state !== "string") continue;
+    if (typeof author !== "string") {
+      throw new Error("malformed review row: no author login");
+    }
+    if (typeof state !== "string" || !REVIEW_STATES.has(state)) {
+      throw new Error("malformed review row: missing or unknown state");
+    }
     const commit = typeof obj.commit === "object" && obj.commit !== null
       ? (obj.commit as Record<string, unknown>).oid
       : undefined;
@@ -122,8 +144,7 @@ export async function fetchPrReviews(
 /**
  * The commits the latest non-fleet approvals were given on.
  *
- * Only the **latest** review per reviewer counts — decided by `submittedAt`,
- * not by array order — so an approval later withdrawn (`CHANGES_REQUESTED`,
+ * Only the **latest** review per reviewer counts, so an approval later withdrawn (`CHANGES_REQUESTED`,
  * `DISMISSED`) contributes nothing. `COMMENTED` reviews are ignored entirely:
  * GitHub does not let them clear or replace a verdict either. For each
  * reviewer whose latest verdict is `APPROVED` the result holds that review's
@@ -139,34 +160,43 @@ export function latestApprovedCommits(
       .map((a) => a.trim().toLowerCase())
       .filter((a) => a.length > 0),
   );
+  return [...latestVerdicts(reviews)]
+    .filter(([login, v]) => !fleet.has(login) && v.state === "APPROVED")
+    .map(([, v]) => v.oid);
+}
 
-  const latestByReviewer = new Map<
-    string,
-    { state: string; at: number; oid: string }
-  >();
-  for (const review of reviews) {
-    const login = review.author.trim().toLowerCase();
-    if (!login || fleet.has(login)) continue;
-    const state = review.state.trim().toUpperCase();
-    if (state === "COMMENTED" || state === "PENDING") continue;
+/**
+ * {@link latestDecisiveReviews} over this module's review shape. A deleted
+ * account's review has a blank login and is left out, as the PR feedback read
+ * leaves it out.
+ */
+function latestVerdicts(reviews: readonly PrReview[]) {
+  return latestDecisiveReviews(
+    reviews.map((r) => ({
+      login: r.author.trim(),
+      state: r.state.trim().toUpperCase(),
+      submitted_at: r.submittedAt,
+      oid: (r.commitOid ?? "").trim().toLowerCase(),
+    })).filter((v) => v.login !== ""),
+  );
+}
 
-    const parsed = review.submittedAt ? Date.parse(review.submittedAt) : NaN;
-    // A missing or unparseable timestamp sorts oldest, so it never displaces
-    // a verdict GitHub did date.
-    const at = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
-    const current = latestByReviewer.get(login);
-    if (current === undefined || at >= current.at) {
-      latestByReviewer.set(login, {
-        state,
-        at,
-        oid: (review.commitOid ?? "").trim().toLowerCase(),
-      });
-    }
-  }
-
-  return [...latestByReviewer.values()]
-    .filter((v) => v.state === "APPROVED")
-    .map((v) => v.oid);
+/**
+ * Logins (sorted, lower-cased) whose latest decisive review is
+ * `CHANGES_REQUESTED` (Issue #5693; GRQ-AutoTraderBackTesting#621 merged over
+ * the fleet reviewer's change request on its head after an approval carried
+ * over a base sync). Fleet logins are included: a fleet reviewer's blocking
+ * verdict only withholds a merge, never grants one. The request is outstanding
+ * whatever commit it was given on, as on GitHub: it stands until that reviewer
+ * approves later or the review is dismissed.
+ */
+export function outstandingChangeRequests(
+  reviews: readonly PrReview[],
+): string[] {
+  return [...latestVerdicts(reviews)]
+    .filter(([, v]) => v.state === "CHANGES_REQUESTED")
+    .map(([login]) => login)
+    .sort();
 }
 
 /**

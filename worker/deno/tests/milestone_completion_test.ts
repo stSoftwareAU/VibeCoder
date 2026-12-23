@@ -62,6 +62,19 @@ const VERIFICATION = { authorOptions: { fleetAuthors: ["bot"] } };
 /** A log line and the level the call site passed (Issue #4176). */
 type LoggedLine = { message: string; level: string };
 
+/** A real-shaped rules answer holding a strict required_status_checks rule (Issue #5693). */
+const STRICT_RULES_5693 = [{
+  "type": "required_status_checks",
+  "parameters": {
+    "strict_required_status_checks_policy": true,
+    "do_not_enforce_on_create": true,
+    "required_status_checks": [{ "context": "gate" }],
+  },
+  "ruleset_source_type": "Repository",
+  "ruleset_source": "o/r",
+  "ruleset_id": 1,
+}];
+
 function captureLog(
   lines: LoggedLine[],
 ): (message: string, level?: string) => void {
@@ -6438,8 +6451,19 @@ function scriptDeadlockGh(
       return Promise.resolve(`https://github.com/${DEADLOCK_REPO}/pull/501`);
     }
     // Arming path (Issue #4375 base protection, then `pr merge --auto`).
+    // The rules reads. Issue #5693: the strictness read has no `--jq` and gets
+    // one page of rules with a strict rule, so the base keeps native --auto; the
+    // `--jq` type list answers the protection read.
     if (key.includes("/rules/branches/")) {
-      return Promise.resolve("required_status_checks");
+      return Promise.resolve(
+        key.includes("--jq")
+          ? "required_status_checks"
+          : JSON.stringify([STRICT_RULES_5693]),
+      );
+    }
+    // The strictness read's other half: no classic protection.
+    if (key.endsWith("/branches/main")) {
+      return Promise.resolve('{"protection":null}');
     }
     if (key.includes("pr merge")) {
       return Promise.resolve("");
@@ -6752,8 +6776,19 @@ Deno.test("milestone deadlock rollup - the final rollup still fires after a merg
       return Promise.resolve(`https://github.com/owner/repo/pull/501`);
     }
     if (key.includes("issue close")) return Promise.resolve("");
+    // The rules reads. Issue #5693: the strictness read has no `--jq` and gets
+    // one page of rules with a strict rule, so the base keeps native --auto; the
+    // `--jq` type list answers the protection read.
     if (key.includes("/rules/branches/")) {
-      return Promise.resolve("required_status_checks");
+      return Promise.resolve(
+        key.includes("--jq")
+          ? "required_status_checks"
+          : JSON.stringify([STRICT_RULES_5693]),
+      );
+    }
+    // The strictness read's other half: no classic protection.
+    if (key.endsWith("/branches/main")) {
+      return Promise.resolve('{"protection":null}');
     }
     if (key.includes("pr merge")) return Promise.resolve("");
     if (key.includes("pr comment")) return Promise.resolve("");

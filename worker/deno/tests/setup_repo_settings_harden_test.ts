@@ -496,12 +496,9 @@ Deno.test("runRepoSettingsHarden - a drifted repo gets exactly the drifted write
       `PUT repos/${repo}/rulesets/7`,
     ],
   );
-  // The allow-list is the existing list unioned with the workflow's action
-  // and the action of the Gitleaks template workflow sync would file
-  // (Issue #4448).
+  // Keep existing patterns and add the workflow action; Gitleaks now uses the CLI.
   assertEquals(state[repo]!.selected["patterns_allowed"], [
     "acme/deploy-action@*",
-    "gitleaks/gitleaks-action@*",
     "other/thing@*",
   ]);
   assertEquals(state[repo]!.workflow, {

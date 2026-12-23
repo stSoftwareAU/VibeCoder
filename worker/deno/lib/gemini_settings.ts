@@ -1,42 +1,43 @@
 /**
- * Gemini's per-run settings file (Issue #5341).
+ * Gemini's per-run containment and MCP servers (Issue #5341).
  *
- * The Gemini CLI reads its system settings from the path named in the
- * `GEMINI_CLI_SYSTEM_SETTINGS_PATH` environment variable. Each run writes its
- * own file there, enforcing the run's denied tools, so a denial reaches the
- * CLI as a setting rather than as prompt text. An unmapped name, or a file that
- * cannot be written, refuses the spawn (see `claude_runner.ts`).
+ * The Gemini CLI skips a system settings file unless root owns it and every
+ * parent directory ("Security Warning: Skipping system settings file"), which
+ * a worker running as the agent user cannot provide. The run's controls
+ * therefore use channels the CLI accepts from an unprivileged owner (Issue
+ * #6017):
  *
- * The file also carries the run's MCP servers (Issue #5343), so the CLI can
- * start them; `--allowed-mcp-server-names` in `gemini_executor.ts` restricts
- * which of them load.
+ * - **Denied tools** are deny rules in a policy file, passed as
+ *   `--admin-policy`. That is the CLI's highest policy tier, and argv beats
+ *   every settings file, so neither `--approval-mode yolo` nor a repository's
+ *   own `.gemini/settings.json` can lift a denial. A whole-tool rule also
+ *   removes the tool from what the model is offered. A denial with no mapping,
+ *   or a file that cannot be written, refuses the spawn (`claude_runner.ts`).
+ * - **MCP servers** (Issue #5343) are user settings in a per-run
+ *   `GEMINI_CLI_HOME` whose other entries link to the real home, so the login
+ *   and the saved sessions stay where they are. `--allowed-mcp-server-names`
+ *   in `gemini_executor.ts` restricts which servers load.
  *
- * A `Bash(<prefix>:*)` denial cannot be a `tools.exclude` entry: the CLI turns
- * each entry into a whole-tool deny rule (Gemini CLI 0.68.0,
- * `packages/core/src/policy/config.ts`). It is carried as a deny rule in a
- * policy file instead, which the settings file names under `policyPaths`
- * (PR #5524 review). The Policy Engine denies a shell command whose text starts
- * with the prefix and then a space, a quote or its end, including a sub-command
- * of `a && b` and the body of `bash -c '...'`, so it reads as Claude's
- * `Bash(<prefix>:*)` does. It does not look through an environment assignment
- * before the command (`FOO=1 cargo build`): observed on the CLI's own engine,
- * 0.68.0.
+ * A `Bash(<prefix>:*)` denial becomes a `commandPrefix` rule (PR #5524 review).
+ * The Policy Engine denies a shell command whose text starts with the prefix
+ * and then a space, a quote or its end, including a sub-command of `a && b` and
+ * the body of `bash -c '...'`, so it reads as Claude's `Bash(<prefix>:*)` does.
+ * It does not look through an environment assignment before the command
+ * (`FOO=1 cargo build`).
  *
  * The builders are pure; the writer is the only part that touches the disk.
  *
  * Australian English spelling throughout (behaviour, organisation, honour).
  */
 
-import type { AgentRunSettings, ToolDenialSettings } from "./agent_provider.ts";
+import type { AgentRunSettings, ToolDenials } from "./agent_provider.ts";
 import type { EnvLookup } from "./env_lookup.ts";
+import { GEMINI_CLI_HOME_ENV_VAR } from "./gemini_auth.ts";
 import { readMcpServerEntries, SAFE_MCP_NAME } from "./mcp_server_entries.ts";
 import type { Result } from "../types.ts";
 
-/** The environment variable the Gemini CLI reads its system settings path from. */
-export const GEMINI_SYSTEM_SETTINGS_ENV_VAR = "GEMINI_CLI_SYSTEM_SETTINGS_PATH";
-
 /**
- * The Gemini CLI tool each mapped denial excludes (v0.68.0 `tool-names.ts` and
+ * The Gemini CLI tool each mapped denial denies (v0.74.1 `tool-names.ts` and
  * `definitions/base-declarations.ts`).
  *
  * `WebFetch` and `WebSearch` are mapped because the existing deny lists
@@ -56,6 +57,8 @@ const GEMINI_TOOL_FOR_DENIAL: ReadonlyMap<string, string> = new Map([
   ["WebSearch", "google_web_search"],
   ["EnterPlanMode", "enter_plan_mode"],
   ["ExitPlanMode", "exit_plan_mode"],
+  ["Task", "invoke_agent"],
+  ["Agent", "invoke_agent"],
 ]);
 
 /** The Gemini CLI's shell tool, which a command-prefix denial applies to. */
@@ -81,21 +84,34 @@ function shellPrefixOf(tool: string): string | undefined {
   return prefix;
 }
 
-/** The deny-rule file for a run's shell prefixes, in the CLI's policy syntax. */
-function buildShellPrefixPolicy(prefixes: readonly string[]): string {
-  // A JSON string is a valid TOML basic string for the allow-listed characters.
-  const list = prefixes.map((prefix) => JSON.stringify(prefix)).join(", ");
+/** One deny rule at the policy file's highest priority. */
+function denyRule(match: string): string {
   return `[[rule]]
-toolName = ${JSON.stringify(GEMINI_SHELL_TOOL)}
-commandPrefix = [${list}]
+${match}
 decision = "deny"
 priority = 999
 denyMessage = "Denied by the worker for this run."
 `;
 }
 
-/** Denials that turn off sub-agents through `experimental.enableAgents`. */
-const SUB_AGENT_DENIALS: ReadonlySet<string> = new Set(["Task", "Agent"]);
+/** The deny rules for a run's whole tools and shell prefixes, as CLI policy. */
+function buildDenyPolicy(
+  tools: readonly string[],
+  prefixes: readonly string[],
+): string {
+  // A JSON string is a valid TOML basic string for the allow-listed characters.
+  const list = (items: readonly string[]) =>
+    items.map((item) => JSON.stringify(item)).join(", ");
+  const rules: string[] = [];
+  if (tools.length > 0) rules.push(denyRule(`toolName = [${list(tools)}]`));
+  if (prefixes.length > 0) {
+    rules.push(denyRule(
+      `toolName = ${JSON.stringify(GEMINI_SHELL_TOOL)}
+commandPrefix = [${list(prefixes)}]`,
+    ));
+  }
+  return rules.join("\n");
+}
 
 /**
  * Denials Gemini has no tool for: the CLI has no notebook tool, so a notebook
@@ -104,42 +120,33 @@ const SUB_AGENT_DENIALS: ReadonlySet<string> = new Set(["Task", "Agent"]);
 const NO_TOOL_DENIALS: ReadonlySet<string> = new Set(["NotebookEdit"]);
 
 /**
- * Maps a list of denied tool names into Gemini's settings object.
+ * Maps a list of denied tool names into Gemini's deny policy.
  *
- * `tools.exclude` lists each Gemini tool once, in order of first appearance;
- * `tools` is omitted when nothing is excluded, and `experimental` when neither
- * sub-agent name is denied. A `Bash(<prefix>:*)` name becomes one deny rule in
- * `policy`, in order of first appearance; the writer names the file holding it
- * in `policyPaths`. A name with no mapping (exact match only, or a `Bash(...)`
- * that is not a plain prefix) refuses the whole list, naming every such tool.
+ * Each mapped Gemini tool is denied once, in order of first appearance, and
+ * every `Bash(<prefix>:*)` name joins one shell rule. `policy` is omitted when
+ * nothing needs a rule. A name with no mapping (exact match only, or a
+ * `Bash(...)` that is not a plain prefix) refuses the whole list, naming every
+ * such tool.
  *
  * @param disallowedTools - Tool names the run denies, as the runner names them.
- * @returns The settings object and policy rules, or the refusal naming the
- *   unmapped tools.
+ * @returns The policy rules, or the refusal naming the unmapped tools.
  */
-export function buildGeminiToolSettings(
+export function buildGeminiToolDenials(
   disallowedTools: readonly string[],
-): ToolDenialSettings {
-  const exclude: string[] = [];
+): ToolDenials {
+  const tools: string[] = [];
   const unmapped: string[] = [];
   const prefixes: string[] = [];
-  let subAgentsOff = false;
-  for (const tool of disallowedTools) {
-    if (SUB_AGENT_DENIALS.has(tool)) {
-      subAgentsOff = true;
-    } else if (NO_TOOL_DENIALS.has(tool)) {
-      continue;
-    } else {
-      const geminiTool = GEMINI_TOOL_FOR_DENIAL.get(tool);
-      const prefix = geminiTool === undefined ? shellPrefixOf(tool) : undefined;
-      if (prefix !== undefined) {
-        if (!prefixes.includes(prefix)) prefixes.push(prefix);
-      } else if (geminiTool === undefined) {
-        if (!unmapped.includes(tool)) unmapped.push(tool);
-      } else if (!exclude.includes(geminiTool)) {
-        exclude.push(geminiTool);
-      }
-    }
+  const addOnce = (list: string[], item: string) => {
+    if (!list.includes(item)) list.push(item);
+  };
+  for (const denied of disallowedTools) {
+    if (NO_TOOL_DENIALS.has(denied)) continue;
+    const geminiTool = GEMINI_TOOL_FOR_DENIAL.get(denied);
+    const prefix = geminiTool === undefined ? shellPrefixOf(denied) : undefined;
+    if (geminiTool !== undefined) addOnce(tools, geminiTool);
+    else if (prefix !== undefined) addOnce(prefixes, prefix);
+    else addOnce(unmapped, denied);
   }
   if (unmapped.length > 0) {
     return {
@@ -148,16 +155,13 @@ export function buildGeminiToolSettings(
         kind: "missing_tool_support",
         message: `gemini cannot enforce the denied tool(s) ${
           unmapped.join(", ")
-        }: no Gemini CLI setting is mapped for them, and a denial is never left as prompt text only`,
+        }: no Gemini CLI tool is mapped for them, and a denial is never left as prompt text only`,
       },
     };
   }
-  const settings: Record<string, unknown> = {};
-  if (exclude.length > 0) settings.tools = { exclude };
-  if (subAgentsOff) settings.experimental = { enableAgents: false };
-  return prefixes.length === 0
-    ? { ok: true, settings }
-    : { ok: true, settings, policy: buildShellPrefixPolicy(prefixes) };
+  return tools.length === 0 && prefixes.length === 0
+    ? { ok: true }
+    : { ok: true, policy: buildDenyPolicy(tools, prefixes) };
 }
 
 /** One stdio MCP server as the Gemini CLI's `mcpServers` setting takes it. */
@@ -259,98 +263,150 @@ async function removeDirectory(dir: string): Promise<string | undefined> {
   }
 }
 
+/** Entries of `.gemini` the run's own home holds instead of linking. */
+const RUN_OWNED_ENTRIES: ReadonlySet<string> = new Set([
+  "settings.json",
+  // The CLI renames this file into place, which would replace a link. It
+  // rebuilds it from the ownership markers under `tmp` and `history`.
+  "projects.json",
+]);
+
+/** The real home's user settings, or none when it has no settings file. */
+async function readUserSettings(
+  path: string,
+): Promise<Record<string, unknown>> {
+  try {
+    const parsed: unknown = JSON.parse(await Deno.readTextFile(path));
+    if (
+      typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+    ) return parsed as Record<string, unknown>;
+    throw new Error("not a JSON object");
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return {};
+    throw new Error(`${path}: ${causeOf(error)}`);
+  }
+}
+
 /**
- * Writes this run's settings file into a fresh, owner-only directory.
+ * Builds the run's private `GEMINI_CLI_HOME` under `dir` (Issue #6017).
+ *
+ * Its `.gemini/settings.json` is the real home's settings with `mcpServers`
+ * replaced by the run's. Everything else in the real `.gemini` is linked, and
+ * `tmp` and `history` are made first, so the login and the sessions a later
+ * phase resumes live in the real home.
+ */
+async function writeRunHome(
+  dir: string,
+  realHome: string | undefined,
+  mcpServers: Record<string, GeminiMcpServer>,
+): Promise<string> {
+  const home = `${dir}/home`;
+  const runGemini = `${home}/.gemini`;
+  await Deno.mkdir(runGemini, { recursive: true, mode: 0o700 });
+  let settings: Record<string, unknown> = {};
+  if (realHome) {
+    const realGemini = `${realHome}/.gemini`;
+    for (const name of ["tmp", "history"]) {
+      await Deno.mkdir(`${realGemini}/${name}`, {
+        recursive: true,
+        mode: 0o700,
+      });
+    }
+    for await (const entry of Deno.readDir(realGemini)) {
+      if (RUN_OWNED_ENTRIES.has(entry.name)) continue;
+      await Deno.symlink(
+        `${realGemini}/${entry.name}`,
+        `${runGemini}/${entry.name}`,
+      );
+    }
+    settings = await readUserSettings(`${realGemini}/settings.json`);
+  }
+  await Deno.writeTextFile(
+    `${runGemini}/settings.json`,
+    `${JSON.stringify({ ...settings, mcpServers }, null, 2)}\n`,
+    { mode: 0o600, createNew: true },
+  );
+  return home;
+}
+
+/**
+ * Writes this run's policy and home into a fresh, owner-only directory.
  *
  * The directory is made under `TMPDIR` as the run's own environment lookup
  * reads it, or under the system temporary directory when that is absent or
- * empty. The file is `settings.json`, created new with mode 0600 and chmodded
- * explicitly so the umask cannot widen it. Any failure names the path and the
- * cause, and removes the directory it made.
+ * empty. Any failure names the path and the cause, removes the directory and
+ * refuses the spawn; so does an MCP config that cannot be read or yields no
+ * usable server, as Codex's does.
  *
- * With `mcpConfigPath`, the run's MCP servers are written under `mcpServers`
- * (Issue #5343). A config that cannot be read, or yields no usable server,
- * refuses the spawn, as Codex's does.
- *
- * With command-prefix denials, the rules are written to `policy/deny.toml` in
- * the same directory and the settings name that directory under `policyPaths`.
- * Both files are removed by `cleanup`; a failure to write either refuses the
- * spawn.
- *
- * @param request - The denials to enforce, the environment lookup and the
- *   run's MCP config path, when it has one.
- * @returns The environment that points the CLI at the file (its path is the
- *   value of `GEMINI_CLI_SYSTEM_SETTINGS_PATH`), and a `cleanup` that removes
- *   the directory (safe to call twice).
+ * @param request - The denials to enforce, the environment lookup, the run's
+ *   MCP config path, when it has one, and the child's environment, which names
+ *   the real Gemini home.
+ * @returns The arguments and environment that point the CLI at what was
+ *   written, and a `cleanup` that removes it (safe to call twice).
  */
 export async function writeGeminiRunSettings(request: {
   disallowedTools: readonly string[];
   env?: EnvLookup;
   mcpConfigPath?: string;
+  childEnv?: Readonly<Record<string, string>>;
 }): Promise<Result<AgentRunSettings>> {
-  const built = buildGeminiToolSettings(request.disallowedTools);
-  if (!built.ok) return { ok: false, error: new Error(built.refusal.message) };
-
+  const denials = buildGeminiToolDenials(request.disallowedTools);
+  if (!denials.ok) {
+    return { ok: false, error: new Error(denials.refusal.message) };
+  }
+  let mcpServers: Record<string, GeminiMcpServer> | undefined;
   if (request.mcpConfigPath) {
     const servers = readGeminiMcpServers(request.mcpConfigPath);
     if (!servers.ok) return servers;
-    built.settings.mcpServers = servers.value;
+    mcpServers = servers.value;
   }
 
   const configuredRoot = (request.env?.("TMPDIR") ?? "").trim();
   const root = configuredRoot === "" ? undefined : configuredRoot;
-  const rootLabel = root ?? "the system temporary directory";
-  const consequence =
-    "so the spawn is refused rather than leave its denied tools as prompt text only";
+  const refused = (where: string, cause: string): Result<never> => ({
+    ok: false,
+    error: new Error(
+      `the Gemini run settings could not be written to ${where}: ${cause}; so the spawn is refused rather than leave its denied tools as prompt text only`,
+    ),
+  });
 
   let dir: string;
   try {
+    // makeTempDir creates the directory owner-only (0700).
     dir = await Deno.makeTempDir({
       dir: root,
       prefix: "vibe-gemini-settings-",
     });
   } catch (error) {
-    return {
-      ok: false,
-      error: new Error(
-        `the Gemini settings file could not be written to ${rootLabel}: ${
-          causeOf(error)
-        }; ${consequence}`,
-      ),
-    };
+    return refused(root ?? "the system temporary directory", causeOf(error));
   }
 
-  const filePath = `${dir}/settings.json`;
-  const policyDir = `${dir}/policy`;
+  const args: string[] = [];
+  const env: Record<string, string> = {};
   try {
-    await Deno.chmod(dir, 0o700);
-    if (built.policy !== undefined) {
-      await Deno.mkdir(policyDir, { mode: 0o700 });
-      await Deno.writeTextFile(`${policyDir}/deny.toml`, built.policy, {
+    if (denials.policy !== undefined) {
+      const policyPath = `${dir}/deny.toml`;
+      // The CLI splits the option's value on commas.
+      if (policyPath.includes(",")) throw new Error("the path has a comma");
+      await Deno.writeTextFile(policyPath, denials.policy, {
         mode: 0o600,
         createNew: true,
       });
-      built.settings.policyPaths = [policyDir];
+      args.push("--admin-policy", policyPath);
     }
-    await Deno.writeTextFile(
-      filePath,
-      `${JSON.stringify(built.settings, null, 2)}\n`,
-      { mode: 0o600, createNew: true },
-    );
-    await Deno.chmod(filePath, 0o600);
+    if (mcpServers !== undefined) {
+      env[GEMINI_CLI_HOME_ENV_VAR] = await writeRunHome(
+        dir,
+        request.childEnv?.[GEMINI_CLI_HOME_ENV_VAR] ?? request.childEnv?.HOME,
+        mcpServers,
+      );
+    }
   } catch (error) {
     const removalFailure = await removeDirectory(dir);
     const removalNote = removalFailure === undefined
       ? ""
       : `; the directory ${dir} could not be removed either: ${removalFailure}`;
-    return {
-      ok: false,
-      error: new Error(
-        `the Gemini settings file could not be written to ${filePath}: ${
-          causeOf(error)
-        }${removalNote}; ${consequence}`,
-      ),
-    };
+    return refused(dir, `${causeOf(error)}${removalNote}`);
   }
 
   const cleanup = async (): Promise<void> => {
@@ -360,11 +416,5 @@ export async function writeGeminiRunSettings(request: {
       if (!(error instanceof Deno.errors.NotFound)) throw error;
     }
   };
-  return {
-    ok: true,
-    value: {
-      env: { [GEMINI_SYSTEM_SETTINGS_ENV_VAR]: filePath },
-      cleanup,
-    },
-  };
+  return { ok: true, value: { args, env, cleanup } };
 }

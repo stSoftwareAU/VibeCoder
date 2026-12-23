@@ -307,7 +307,7 @@ run_core_window() {
 launcher_running() { kill -0 "${LAUNCH_PID}" 2>/dev/null; }
 
 container_listed() {
-  podman ps --format '{{.Names}}' 2>/dev/null | grep -q '^vibe-coder'
+  grep -q '^vibe-coder' < <(podman ps --format '{{.Names}}' 2>/dev/null)
 }
 
 # Report the exit status run.sh finished with, and say so in the log.

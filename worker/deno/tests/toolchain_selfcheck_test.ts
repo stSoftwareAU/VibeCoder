@@ -293,9 +293,9 @@ const REAL_IMAGE_OUTPUT: Record<
     command: "1.7.12\ninstalled by downloading from release page\n" +
       "built with go1.26.1 compiler for linux/arm64\n",
   },
-  "cargo-deny": { command: "cargo-deny 0.20.2\n" },
+  "cargo-deny": { command: "cargo-deny 0.22.3\n" },
   gitleaks: { command: "gitleaks version 8.30.1\n" },
-  pwsh: { command: "PowerShell 7.6.11\n" },
+  pwsh: { command: "PowerShell 7.7.1\n" },
   "bats-core": { command: "Bats 1.14.0\n" },
   codespell: { command: "2.4.3\n" },
   // `uv --version` prints "uv <version> (<commit> <date>)" (Deno migration
@@ -309,16 +309,16 @@ const REAL_IMAGE_OUTPUT: Record<
   node: { command: `v${String(committedToolchain("node")["version"])}\n` },
   npm: { command: "12.2.3\n" },
   "markdownlint-cli2": {
-    command: "markdownlint-cli2 v0.24.2 (markdownlint v0.42.2)\n" +
+    command: "markdownlint-cli2 v0.25.0 (markdownlint v0.42.2)\n" +
       "Finding: --version\nLinting: 0 files\nSummary: 0 issues in 0 files\n",
   },
   // `cspell --version` prints the bare version (Issue #3689).
   cspell: { command: "10.7.0\n" },
-  // Captured from the image's own binary (Issue #2097): `graft --version`
+  // The CLI reports the bare version (also observed in the 0.31.0 smoke):
   // prints the bare version, so the manifest entry needs no versionArgs.
-  graft: { command: "0.25.0\n" },
+  graft: { command: "0.31.0\n" },
   rust: { command: "cargo 1.99.1 (5f94df478 2026-08-27)\n" },
-  semgrep: { command: "1.182.1\n" },
+  semgrep: { command: "1.190.0\n" },
   pyyaml: { module: "6.0.5\n" },
   // The bare-version shape was captured by running the 1.6.2 tarball
   // (Issue #2153); the version token follows the 1.6.7 pin (Issue #6017),

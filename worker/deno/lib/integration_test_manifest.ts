@@ -177,6 +177,14 @@ export const INTEGRATION_TEST_FILES: readonly string[] = [
  */
 export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
+    "tests/graft_smoke_6017_test.ts",
+    "runs the build-time Graft verifier against a local CLI fixture; keeps version, graph, retrieval and failure propagation checks in the gate (Issue #6017)",
+  ],
+  [
+    "tests/npm_install_6017_test.ts",
+    "runs the shared npm installer with a private prefix, real npm and an offline package fixture; keeps checksum and effective-version failures in the gate (Issue #6017)",
+  ],
+  [
     "tests/container_sudoers_cargo_jobs_test.ts",
     "runs vibe-agent-sudoers.sh's own writes against a scratch file, in " +
     "about 0.1s, so a wrong or wider sudo grant fails the gate without an " +
@@ -197,7 +205,7 @@ export const IN_GATE_SCRIPT_SUITES: ReadonlyMap<string, string> = new Map([
   [
     "tests/run_ps1_launcher_test.ts",
     "drives run.ps1, the Windows containment boundary, against a stub " +
-    "PATH; the image ships pwsh 7.6.11 (Issue #1596) so the gate can run " +
+    "PATH; the image ships pwsh 7.7.1 (Issue #1596) so the gate can run " +
     "it — 76s, plus about 11s for Issue #4119's three release-notice " +
     "cases, in the serial pass because it times a launcher watchdog",
   ],

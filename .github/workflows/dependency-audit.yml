@@ -268,8 +268,15 @@ jobs:
         with:
           scan-type: fs
           scan-ref: .
+          # The action's own default is 0.70.0; pin the binary separately.
+          version: v0.77.0
           format: cyclonedx
           output: sbom.cdx.json
+
+      - name: Assert Trivy runtime
+        run: |
+          set -euo pipefail
+          trivy --version | grep -Fx 'Version: 0.77.0'
 
       # Upload the SBOM so an incident responder can download a stable
       # snapshot of what shipped at this commit and grep it for a

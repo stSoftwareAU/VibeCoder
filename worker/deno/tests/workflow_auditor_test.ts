@@ -1935,8 +1935,9 @@ async function auditNpmUpdates(
 }
 
 Deno.test("workflow_auditor - the rendered gitleaks template alone leaves npm-dependency-updates missing (Issue #4903)", async () => {
-  const template = templateOf("gitleaks");
-  // Positive control: the fixture really carries the old false-positive text.
+  const template = "# Dependabot pull requests also run this scan.\n" +
+    templateOf("gitleaks");
+  // Keep the old false-positive text even after the template's comments change.
   assertEquals(/concurrency/i.test(template), true);
   assertEquals(/dependabot/i.test(template), true);
 

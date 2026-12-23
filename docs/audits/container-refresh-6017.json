@@ -1,0 +1,2232 @@
+{
+  "base": "cbb4bcd24fc2",
+  "verifiedOn": "2026-12-23",
+  "policy": "24-hour minimum routine release age, measured at 2026-12-23T02:05Z; one advisory exception, sudo (DSA-6727-1)",
+  "components": [
+    {
+      "section": "providers",
+      "component": "claude",
+      "before": "2.1.322",
+      "after": "2.1.354",
+      "latestObserved": "2.1.356",
+      "publishedAt": "2026-12-21T18:22:09.818Z",
+      "source": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.354",
+      "status": "updated",
+      "reason": "Delivered by #6106. Newest release past 24 hours.",
+      "withdrawal": "Neither official Linux platform package is deprecated; registry withdrawal was not indicated.",
+      "integrity": "Both native packages were downloaded and matched npm SHA-512 integrity; their payload SHA-256 values equal the native release manifest for linux-x64 and linux-arm64.",
+      "beforeSha256": {
+        "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
+        "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
+      },
+      "afterSha256": {
+        "amd64": "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5",
+        "arm64": "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/@anthropic-ai/claude-code",
+        "latestObserved": "2.1.356",
+        "publishedAt": "2026-12-22T18:39:24.378Z",
+        "newestPast24Hours": "2.1.354",
+        "withinQuarantine": [
+          {
+            "version": "2.1.356",
+            "publishedAt": "2026-12-22T18:39:24.378Z"
+          },
+          {
+            "version": "2.1.355",
+            "publishedAt": "2026-12-22T05:44:20.272Z"
+          }
+        ],
+        "advisoryException": "none: no published advisory names these releases as a fix"
+      },
+      "nativePackages": [
+        {
+          "architecture": "x64",
+          "package": "@anthropic-ai/claude-code-linux-x64",
+          "version": "2.1.354",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/2.1.354",
+          "integrity": "sha512-+e00FMo3DM/JLED7xUdhsT7DGKgzGuCuFQ4TsRxb0OqI2YJUKj2t6T4xUln5WAm3LEb9EMXOGCgA2hiUfhMDzQ==",
+          "binarySha256": "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5",
+          "checkedAt": "2026-12-23T02:05:00Z",
+          "publishedAt": "2026-12-21T18:22:09.818Z"
+        },
+        {
+          "architecture": "arm64",
+          "package": "@anthropic-ai/claude-code-linux-arm64",
+          "version": "2.1.354",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/2.1.354",
+          "integrity": "sha512-7NuhmtpsLy/A4SAg7MU1StPMSjnu20Ax1tB3Y22a1rinZR9bh2xl58eqotU8hltbcrQfrhvHkeUa0tfPl0TL4A==",
+          "binarySha256": "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef",
+          "checkedAt": "2026-12-23T02:05:00Z",
+          "publishedAt": "2026-12-21T18:19:11.352Z"
+        }
+      ]
+    },
+    {
+      "section": "providers",
+      "component": "codex",
+      "before": "0.167.2",
+      "after": "0.179.0",
+      "latestObserved": "rust-v0.180.0",
+      "publishedAt": "2026-12-17T22:51:58Z",
+      "source": "https://github.com/openai/codex/releases/tag/rust-v0.179.0",
+      "status": "updated",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: codex-aarch64-unknown-linux-musl.tar.gz, codex-x86_64-unknown-linux-musl.tar.gz",
+      "beforeSha256": {
+        "amd64": "8246e846c550ea21197fcc4067bc270dca895e94ea42ed6a282e6f4e0125b15f",
+        "arm64": "ed81fa2c7d209689af061b6f305ed554218de92a1c2c4019142b28f66fa64add"
+      },
+      "afterSha256": {
+        "amd64": "8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74",
+        "arm64": "822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04"
+      },
+      "hostSha256": {
+        "darwin-amd64": "f5fc19594f8154963cb3f38eb9fd1f98c2f5288a6c7f2b3a6ae5b76aab0011ff",
+        "darwin-arm64": "284f2bc9c57035c21502ccbec64ffee0f3b10f869f84c639b2cfaf636c9bfb60"
+      },
+      "codeModeHost": {
+        "sha256": {
+          "amd64": "38d6eed0a9bd7c7aad9d038c9a9c3bad36edf669b9523aec4723abef11b3763a",
+          "arm64": "7dd644f82480a0b45ea7e0591b2a5153d3052d8493d952ef2dbd4d8562b20d35"
+        },
+        "hostSha256": {
+          "darwin-amd64": "3efffce96a5bfdea532ded936b0d626e82b999a6f51a9dd13e6cc7d8a5b6763d",
+          "darwin-arm64": "46ae079ac2362fe08aa1d9b54fc14e72c90f7986a7933665a67f1b1f963b7839"
+        }
+      },
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/openai/codex/releases",
+        "latestObserved": "rust-v0.180.0",
+        "publishedAt": "2026-12-23T01:47:07Z",
+        "newestPast24Hours": "rust-v0.179.0",
+        "withinQuarantine": [
+          {
+            "version": "rust-v0.180.0",
+            "publishedAt": "2026-12-23T01:47:07Z"
+          }
+        ],
+        "advisoryException": "none: no published advisory names these releases as a fix"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "codex-x86_64-unknown-linux-musl.tar.gz"
+        ],
+        "arm64": [
+          "codex-aarch64-unknown-linux-musl.tar.gz"
+        ]
+      },
+      "smoke": "Integrity-verified ARM64 npm distribution: version and code-mode-host --help exit 0. Worker buildCodexArgs (executor role, hook configuration and trust flag) completes a loopback Responses exchange and exec_command tool call; tool output reaches the second request. Raw recordings replayed through production decoder. Standalone host gRPC and fresh containers unverified."
+    },
+    {
+      "section": "providers",
+      "component": "gemini",
+      "before": "0.68.0",
+      "after": "0.74.1",
+      "latestObserved": "0.74.1",
+      "publishedAt": "2026-12-17T20:56:09.845Z",
+      "source": "https://registry.npmjs.org/@google%2Fgemini-cli/0.74.1",
+      "status": "updated",
+      "reason": "The adapter defect that held the upgrade is fixed. Both 0.68.0 and 0.74.1 reject an empty --allowed-mcp-server-names value and skip a system settings file root does not own, so tool denials now travel as an --admin-policy file, MCP servers as a per-run GEMINI_CLI_HOME, and a run without MCP names one unguessable server.",
+      "integrity": "Both baseline 0.68.0 and candidate 0.74.1 were re-downloaded. Their SHA-512 values match npm dist.integrity; SHA-256 matches the respective manifest/candidate pins.",
+      "beforeSha256": {
+        "noarch": "325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006"
+      },
+      "afterSha256": {
+        "noarch": "12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/@google/gemini-cli",
+        "latestObserved": "0.74.1",
+        "publishedAt": "2026-12-17T20:56:09.845Z",
+        "newestPast24Hours": "0.74.1"
+      },
+      "smoke": "The worker's adapter ran the real 0.74.1 and 0.68.0 CLIs against a loopback server on macOS ARM64 / Node 25.6.1: allowed control, whole-tool and command-prefix denials, no unselected user or repository MCP server started, selected MCP server offered, session resume with and without MCP. 0.74.1 also passed on Linux ARM64 / Node 24.24.0 in an existing worker image. CI repeats it inside the image on both architectures; that run is still to come.",
+      "withdrawal": "No npm deprecation marker; npm latest at the recheck."
+    },
+    {
+      "section": "providers",
+      "component": "deepseek",
+      "before": "2.1.322",
+      "after": "2.1.354",
+      "latestObserved": "2.1.356",
+      "publishedAt": "2026-12-21T18:22:09.818Z",
+      "source": "https://registry.npmjs.org/@anthropic-ai/claude-code/2.1.354",
+      "status": "updated",
+      "reason": "Raised with the claude pin to the newest release past 24 hours. The real ARM64 binary passed a loopback run through the worker's DeepSeek argument and environment builders.",
+      "withdrawal": "Neither official Linux platform package is deprecated; registry withdrawal was not indicated.",
+      "integrity": "Both native packages were downloaded and matched npm SHA-512 integrity; their payload SHA-256 values equal the native release manifest for linux-x64 and linux-arm64.",
+      "beforeSha256": {
+        "amd64": "bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478",
+        "arm64": "f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd"
+      },
+      "afterSha256": {
+        "amd64": "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5",
+        "arm64": "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/@anthropic-ai/claude-code",
+        "latestObserved": "2.1.356",
+        "publishedAt": "2026-12-22T18:39:24.378Z",
+        "newestPast24Hours": "2.1.354",
+        "withinQuarantine": [
+          {
+            "version": "2.1.356",
+            "publishedAt": "2026-12-22T18:39:24.378Z"
+          },
+          {
+            "version": "2.1.355",
+            "publishedAt": "2026-12-22T05:44:20.272Z"
+          }
+        ],
+        "advisoryException": "none: no published advisory names these releases as a fix"
+      },
+      "nativePackages": [
+        {
+          "architecture": "x64",
+          "package": "@anthropic-ai/claude-code-linux-x64",
+          "version": "2.1.354",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/2.1.354",
+          "integrity": "sha512-+e00FMo3DM/JLED7xUdhsT7DGKgzGuCuFQ4TsRxb0OqI2YJUKj2t6T4xUln5WAm3LEb9EMXOGCgA2hiUfhMDzQ==",
+          "binarySha256": "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5",
+          "checkedAt": "2026-12-23T02:05:00Z",
+          "publishedAt": "2026-12-21T18:22:09.818Z"
+        },
+        {
+          "architecture": "arm64",
+          "package": "@anthropic-ai/claude-code-linux-arm64",
+          "version": "2.1.354",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/2.1.354",
+          "integrity": "sha512-7NuhmtpsLy/A4SAg7MU1StPMSjnu20Ax1tB3Y22a1rinZR9bh2xl58eqotU8hltbcrQfrhvHkeUa0tfPl0TL4A==",
+          "binarySha256": "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef",
+          "checkedAt": "2026-12-23T02:05:00Z",
+          "publishedAt": "2026-12-21T18:19:11.352Z"
+        }
+      ]
+    },
+    {
+      "section": "toolchains",
+      "component": "shellcheck",
+      "before": "0.11.0",
+      "after": "0.11.0",
+      "latestObserved": "v0.12.0",
+      "publishedAt": "2026-12-03T04:47:02Z",
+      "source": "https://github.com/koalaman/shellcheck/releases/tag/v0.12.0",
+      "status": "held",
+      "reason": "0.12.0 adds SC2337, which fails untouched scripts in 10 public and 2 private fleet repositories, and 6 fleet repositories pin 0.11.0 in their own CI, which the pre-push gate must match exactly. Retain 0.11.0 without switching the rule off.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "Retained baseline pin. The digests under assetDigestMatches are of the 0.12.0 candidate, checked before it was held.",
+      "beforeSha256": {
+        "amd64": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
+        "arm64": "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
+      },
+      "afterSha256": {
+        "amd64": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
+        "arm64": "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/koalaman/shellcheck/releases",
+        "latestObserved": "v0.12.0",
+        "publishedAt": "2026-12-03T04:47:02Z",
+        "newestPast24Hours": "v0.12.0"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "shellcheck-v0.12.0.linux.x86_64.tar.xz"
+        ],
+        "arm64": [
+          "shellcheck-v0.12.0.linux.aarch64.tar.xz"
+        ]
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "actionlint",
+      "before": "1.7.12",
+      "after": "1.7.12",
+      "latestObserved": "v1.7.12",
+      "publishedAt": "2026-03-30T17:49:21Z",
+      "source": "https://github.com/rhysd/actionlint/releases/tag/v1.7.12",
+      "status": "current-release",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: actionlint_1.7.12_linux_amd64.tar.gz, actionlint_1.7.12_linux_arm64.tar.gz",
+      "beforeSha256": {
+        "amd64": "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
+        "arm64": "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
+      },
+      "afterSha256": {
+        "amd64": "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8",
+        "arm64": "325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/rhysd/actionlint/releases",
+        "latestObserved": "v1.7.12",
+        "publishedAt": "2026-03-30T17:49:21Z",
+        "newestPast24Hours": "v1.7.12"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "actionlint_1.7.12_linux_amd64.tar.gz"
+        ],
+        "arm64": [
+          "actionlint_1.7.12_linux_arm64.tar.gz"
+        ]
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "cargo-deny",
+      "before": "0.20.2",
+      "after": "0.22.3",
+      "latestObserved": "0.22.3",
+      "publishedAt": "2026-12-03T09:23:53Z",
+      "source": "https://github.com/EmbarkStudios/cargo-deny/releases/tag/0.22.3",
+      "status": "updated",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: cargo-deny-0.22.3-aarch64-unknown-linux-musl.tar.gz, cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz",
+      "beforeSha256": {
+        "amd64": "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f",
+        "arm64": "995c82be0defc7a025cae49a2aa2644ce8245c9a3318fc4103907c6a285e8c7d"
+      },
+      "afterSha256": {
+        "amd64": "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c",
+        "arm64": "7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/EmbarkStudios/cargo-deny/releases",
+        "latestObserved": "0.22.3",
+        "publishedAt": "2026-12-03T09:23:53Z",
+        "newestPast24Hours": "0.22.3"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz"
+        ],
+        "arm64": [
+          "cargo-deny-0.22.3-aarch64-unknown-linux-musl.tar.gz"
+        ]
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "gitleaks",
+      "before": "8.30.1",
+      "after": "8.30.1",
+      "latestObserved": "v8.30.1",
+      "publishedAt": "2026-03-21T02:17:58Z",
+      "source": "https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1",
+      "status": "current-release",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: gitleaks_8.30.1_linux_arm64.tar.gz, gitleaks_8.30.1_linux_x64.tar.gz",
+      "beforeSha256": {
+        "amd64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+        "arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+      },
+      "afterSha256": {
+        "amd64": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+        "arm64": "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/gitleaks/gitleaks/releases",
+        "latestObserved": "v8.30.1",
+        "publishedAt": "2026-03-21T02:17:58Z",
+        "newestPast24Hours": "v8.30.1"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "gitleaks_8.30.1_linux_x64.tar.gz"
+        ],
+        "arm64": [
+          "gitleaks_8.30.1_linux_arm64.tar.gz"
+        ]
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "pwsh",
+      "before": "7.6.11",
+      "after": "7.7.1",
+      "latestObserved": "v7.7.1",
+      "publishedAt": "2026-12-08T19:29:32Z",
+      "source": "https://github.com/PowerShell/PowerShell/releases/tag/v7.7.1",
+      "status": "updated",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: powershell-7.7.1-linux-arm64.tar.gz, powershell-7.7.1-linux-x64.tar.gz",
+      "beforeSha256": {
+        "amd64": "8c0150127a24e1d2058b725d205fde9c64217934f9ff7bb1b5e14ccc68a2d798",
+        "arm64": "92e565d57588b625d3f086b94101bc5b1250cc22d07f50b02b1f7313fee7ebb0"
+      },
+      "afterSha256": {
+        "amd64": "a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb",
+        "arm64": "e406d329edfec0a7c14b97acfce69c58365a4c709c8b682f1b4f71c0988d8ea1"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/PowerShell/PowerShell/releases",
+        "latestObserved": "v7.7.1",
+        "publishedAt": "2026-12-08T19:29:32Z",
+        "newestPast24Hours": "v7.7.1"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "powershell-7.7.1-linux-x64.tar.gz"
+        ],
+        "arm64": [
+          "powershell-7.7.1-linux-arm64.tar.gz"
+        ]
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "bats-core",
+      "before": "1.14.0",
+      "after": "1.14.0",
+      "latestObserved": "v1.14.0",
+      "publishedAt": "2026-07-21T19:55:47Z",
+      "source": "https://github.com/bats-core/bats-core/releases/tag/v1.14.0",
+      "status": "current-release",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "Retained baseline pin; artefact was not downloaded again in this run.",
+      "beforeSha256": {
+        "noarch": "bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177"
+      },
+      "afterSha256": {
+        "noarch": "bb537b70b15b732f6d8827dd6578e3d8ce166636ce1f18ea9a074184fcce9177"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/bats-core/bats-core/releases",
+        "latestObserved": "v1.14.0",
+        "publishedAt": "2026-07-21T19:55:47Z",
+        "newestPast24Hours": "v1.14.0"
+      },
+      "assetDigestMatches": {
+        "noarch": []
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "codespell",
+      "before": "2.4.3",
+      "after": "2.4.3",
+      "latestObserved": "2.4.3",
+      "publishedAt": "2026-07-15T11:51:52.925076Z",
+      "source": "https://pypi.org/pypi/codespell/2.4.3/json",
+      "status": "current-release",
+      "reason": "Newest eligible non-yanked stable release in PyPI metadata.",
+      "withdrawal": "Selected release files are not yanked.",
+      "integrity": "PyPI SHA-256 matches: codespell-2.4.3-py3-none-any.whl",
+      "beforeSha256": {
+        "noarch": "af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a"
+      },
+      "afterSha256": {
+        "noarch": "af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://pypi.org/pypi/codespell/json",
+        "latestObserved": "2.4.3",
+        "publishedAt": "2026-07-15T11:51:52.925076Z",
+        "newestPast24Hours": "2.4.3"
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "uv",
+      "before": "0.13.14",
+      "after": "0.14.0",
+      "latestObserved": "0.14.0",
+      "publishedAt": "2026-12-17T22:56:35.296922Z",
+      "source": "https://pypi.org/pypi/uv/0.14.0/json",
+      "status": "updated",
+      "reason": "Newest eligible non-yanked stable release in PyPI metadata.",
+      "withdrawal": "Selected release files are not yanked.",
+      "integrity": "PyPI SHA-256 matches: uv-0.14.0-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.musllinux_1_1_aarch64.whl, uv-0.14.0-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+      "beforeSha256": {
+        "amd64": "85c4e2d5f0523ada5960ac12795462083e0b5a28a32498637563704d7bff4632",
+        "arm64": "98ca7cfb83b47c85dd565ff4f208d35abdfaca98c62ed71a49262108ee51b63d"
+      },
+      "afterSha256": {
+        "amd64": "db600d1278ae358b79cad74f956e1e147a9d234303dbf67c2749bb9f0446bb66",
+        "arm64": "8e0f49f43a6b8dffa1101e53543e751f8ef2b89e2554b820dfd556bc4a4ae3c3"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://pypi.org/pypi/uv/json",
+        "latestObserved": "0.14.0",
+        "publishedAt": "2026-12-17T22:56:35.296922Z",
+        "newestPast24Hours": "0.14.0"
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "node",
+      "before": "24.24.0",
+      "after": "24.24.0",
+      "latestObserved": "24.24.0",
+      "publishedAt": "2026-12-09T08:56:39Z",
+      "source": "https://nodejs.org/dist",
+      "status": "security-delivered",
+      "reason": "Newest Node 24 LTS release; remediation delivered by #6027/#6029.",
+      "withdrawal": "none indicated",
+      "integrity": "Signed SHASUMS provenance is retained from #6016; this run did not re-download the Node archive.",
+      "beforeSha256": {
+        "amd64": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+        "arm64": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
+      },
+      "afterSha256": {
+        "amd64": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17",
+        "arm64": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [
+        {
+          "id": "nodejs-security-release-2026-12-09",
+          "url": "https://nodejs.org/en/blog/vulnerability/december-2026-security-releases",
+          "cves": [
+            "CVE-2026-143941",
+            "CVE-2026-143942",
+            "CVE-2026-143943",
+            "CVE-2026-143948"
+          ],
+          "affected": "<24.24.0",
+          "fixed": "24.24.0"
+        }
+      ],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://nodejs.org/dist/index.json",
+        "latestObserved": "24.24.0",
+        "publishedAt": "2026-12-07 (index date)"
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "npm",
+      "before": "12.2.3",
+      "after": "12.2.3",
+      "latestObserved": "12.2.3",
+      "publishedAt": "2026-11-18T00:32:29.486Z",
+      "source": "https://registry.npmjs.org/npm/12.2.3",
+      "status": "current-release",
+      "reason": "Newest eligible stable release; engines.node accepts Node 24.24.0.",
+      "withdrawal": "Selected version has no npm deprecation marker.",
+      "integrity": "Re-downloaded the selected tarball; SHA-512 matches npm dist.integrity and SHA-256 matches the manifest. Real shared installer downloaded and SHA-256-verified npm 12.2.3, then reported the exact version from an isolated prefix.",
+      "beforeSha256": {
+        "noarch": "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
+      },
+      "afterSha256": {
+        "noarch": "fa0711dd513fa1386bbad3962a292cb813461cb57dedf07d6eb7efe76dffe897"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/npm",
+        "latestObserved": "12.2.3",
+        "publishedAt": "2026-11-18T00:32:29.486Z",
+        "newestPast24Hours": "12.2.3"
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "markdownlint-cli2",
+      "before": "0.24.2",
+      "after": "0.25.0",
+      "latestObserved": "0.25.0",
+      "publishedAt": "2026-12-18T05:35:50.450Z",
+      "source": "https://registry.npmjs.org/markdownlint-cli2/0.25.0",
+      "status": "updated",
+      "reason": "Newest eligible stable release; engines.node accepts Node 24.24.0.",
+      "withdrawal": "Selected version has no npm deprecation marker.",
+      "integrity": "Re-downloaded the selected tarball; SHA-512 matches npm dist.integrity and SHA-256 matches the manifest. Downloaded npm tarball SHA-512 matched registry integrity; SHA-256 recorded below.",
+      "beforeSha256": {
+        "noarch": "4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b"
+      },
+      "afterSha256": {
+        "noarch": "285bb72b80822f3e15b62b4e30508b92b881105577ea2a4ecad6d6cbf9f53bd9"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/markdownlint-cli2",
+        "latestObserved": "0.25.0",
+        "publishedAt": "2026-12-18T05:35:50.450Z",
+        "newestPast24Hours": "0.25.0"
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "cspell",
+      "before": "10.7.0",
+      "after": "10.7.0",
+      "latestObserved": "10.7.0",
+      "publishedAt": "2026-12-02T07:49:20.047Z",
+      "source": "https://registry.npmjs.org/cspell/10.7.0",
+      "status": "current-release",
+      "reason": "Newest eligible stable release; engines.node accepts Node 24.24.0.",
+      "withdrawal": "Selected version has no npm deprecation marker.",
+      "integrity": "Re-downloaded the selected tarball; SHA-512 matches npm dist.integrity and SHA-256 matches the manifest. Retained baseline pin; artefact was not downloaded again in this run.",
+      "beforeSha256": {
+        "noarch": "a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
+      },
+      "afterSha256": {
+        "noarch": "a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/cspell",
+        "latestObserved": "10.7.0",
+        "publishedAt": "2026-12-02T07:49:20.047Z",
+        "newestPast24Hours": "10.7.0"
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "graft",
+      "before": "0.25.0",
+      "after": "0.31.0",
+      "latestObserved": "0.31.0",
+      "publishedAt": "2026-12-17T00:22:03.026Z",
+      "source": "https://registry.npmjs.org/@nanonets%2Fgraft/0.31.0",
+      "status": "updated",
+      "reason": "Newest eligible stable release; engines.node accepts Node 24.24.0.",
+      "withdrawal": "Selected version has no npm deprecation marker.",
+      "integrity": "Re-downloaded the selected tarball; SHA-512 matches npm dist.integrity and SHA-256 matches the manifest. Downloaded npm tarball SHA-512 matched registry integrity; SHA-256 recorded below.",
+      "beforeSha256": {
+        "noarch": "685f2af74ab4ded3b2af01d92f25877648e78cf00c4db99baa5c0e732f8ef35e"
+      },
+      "afterSha256": {
+        "noarch": "f9651ca9fd2c60eb83c6b8077e057107fe27aa97d92ee79bc9baf5930e93e02e"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/@nanonets%2Fgraft",
+        "latestObserved": "0.31.0",
+        "publishedAt": "2026-12-17T00:22:03.026Z",
+        "engines": {
+          "node": "^20.16.0 || >=22.3.0"
+        }
+      },
+      "smoke": "Integrity-verified npm 0.31.0 installed with --ignore-scripts in a private prefix. container/verify-graft.sh passed on Linux ARM64 / Node 24.24.0: 2 nodes, one edge, returned exact TypeScript definition."
+    },
+    {
+      "section": "toolchains",
+      "component": "rust",
+      "before": "1.99.1",
+      "after": "1.99.1",
+      "latestObserved": "1.100.1",
+      "publishedAt": "2026-10-15",
+      "source": "https://static.rust-lang.org/dist/channel-rust-1.99.1.toml",
+      "status": "held",
+      "reason": "Rust stable 1.100.1 (2026-11-27) was downloaded, SHA-256 verified against the channel metadata and installed in a private prefix. Current NEAT-AI-Discovery and NEAT-AI-Lamarck Clippy gates fail on 1.100.1 and pass on 1.99.1. Rustfmt passes both checkouts on both versions. The newer compiler is incompatible with those required gates; retain 1.99.1 without dropping warnings.",
+      "withdrawal": "unknown",
+      "integrity": "Retained baseline pin; artefact was not downloaded again in this run.",
+      "beforeSha256": {
+        "amd64": "aded4e6c1d580415e7b594a3080d8e23e9cbe06f159f97e300aa6875211f71bf",
+        "arm64": "703b190f0d723ae68985797f3bb5f62f01b1723f138464c6f30f32b766eb0abf",
+        "rustfmt_amd64": "e3a88008061f485126fe24569c4d3e5a0f49462a06ee6339920f8f202124b13a",
+        "rustfmt_arm64": "b61cf040e386c53732522066da16d2ba88d5766a743b3b411f1c66f3d0cb97e2",
+        "clippy_amd64": "3c6d008544b6e456cc785c86f8ce3713f0d845b94be3a6c8a34662b8504561b5",
+        "clippy_arm64": "e1082c9d61ce461d2f5cd1878c9efe8c3faf6a5b896e0807481e0301791de848"
+      },
+      "afterSha256": {
+        "amd64": "aded4e6c1d580415e7b594a3080d8e23e9cbe06f159f97e300aa6875211f71bf",
+        "arm64": "703b190f0d723ae68985797f3bb5f62f01b1723f138464c6f30f32b766eb0abf",
+        "rustfmt_amd64": "e3a88008061f485126fe24569c4d3e5a0f49462a06ee6339920f8f202124b13a",
+        "rustfmt_arm64": "b61cf040e386c53732522066da16d2ba88d5766a743b3b411f1c66f3d0cb97e2",
+        "clippy_amd64": "3c6d008544b6e456cc785c86f8ce3713f0d845b94be3a6c8a34662b8504561b5",
+        "clippy_arm64": "e1082c9d61ce461d2f5cd1878c9efe8c3faf6a5b896e0807481e0301791de848"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://static.rust-lang.org/dist/channel-rust-stable.toml",
+        "latestObserved": "1.100.1",
+        "publishedAt": "2026-11-27",
+        "channelSha256": "5b7037aed7436905b9c8ebc5af92554df9e045408a294a8f08f216ff7687d273",
+        "currentChannelVersion": "version = \"1.100.1 (20ddd0171 2026-11-25)\"",
+        "currentChannelDate": "date = \"2026-11-27\""
+      },
+      "compatibilityRuns": [
+        {
+          "repo": "stSoftwareAU/NEAT-AI-Discovery",
+          "revision": "a0ac7a87b9744ef9fef26d9788d8519208f69901",
+          "clippy_1_100_1": 101,
+          "clippy_1_99_1": 0,
+          "cause": "map_unwrap_or, redundant_clone, needless_bool",
+          "rustfmtBoth": 0
+        },
+        {
+          "repo": "stSoftwareAU/NEAT-AI-Lamarck",
+          "revision": "33205fbf41b39ac003670c0eed606d48a702b217",
+          "clippy_1_100_1": 101,
+          "clippy_1_99_1": 0,
+          "cause": "needless_range_loop in lamarck/tests/bench_support.rs:49",
+          "rustfmtBoth": 0
+        },
+        {
+          "repo": "stSoftwareAU/NEAT-AI-Discovery",
+          "revision": "0c6bc92ccc4c8b7e0c59060aa705e150236570a2",
+          "checkedAt": "2026-12-23",
+          "platform": "macOS ARM64",
+          "clippy_1_100_1": 101,
+          "cause": "map_unwrap_or, redundant_clone, needless_bool",
+          "rustfmt_1_100_1": 0
+        },
+        {
+          "repo": "stSoftwareAU/NEAT-AI-Lamarck",
+          "revision": "3b80908a347d9acde697da11eafa62ce9c02286b",
+          "checkedAt": "2026-12-23",
+          "platform": "macOS ARM64",
+          "clippy_1_100_1": 101,
+          "cause": "needless_range_loop in lamarck/tests/bench_support.rs",
+          "rustfmt_1_100_1": 0
+        }
+      ],
+      "publicationPrecision": "Official channel date only; exact publication time unknown.",
+      "selectedChannelSha256": "fb152be80975c194aa5fc684b2aec3a6e14e2b855efe2faa4e5f8ae6e590f463"
+    },
+    {
+      "section": "toolchains",
+      "component": "semgrep",
+      "before": "1.182.1",
+      "after": "1.190.0",
+      "latestObserved": "1.190.0",
+      "publishedAt": "2026-12-17T19:22:18.405783Z",
+      "source": "https://pypi.org/pypi/semgrep/1.182.1/json",
+      "status": "updated",
+      "reason": "Official Docker Hub tag metadata and OCI index were fetched on the host; the downloaded index and each selected architecture manifest match their content digests. Both AMD64 and ARM64 are present. The worker egress failure is no longer an integrity blocker.",
+      "withdrawal": "Selected release files are not yanked.",
+      "integrity": "PyPI SHA-256 matches: semgrep-1.182.1-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_aarch64.whl, semgrep-1.182.1-cp310.cp311.cp312.cp313.cp314.py310.py311.py312.py313.py314-none-manylinux_2_34_x86_64.whl",
+      "beforeSha256": {
+        "amd64": "bba25e5a38db5061d725c0920699ecee3e8137026427e722a271bd9bb8d25a40",
+        "arm64": "3fdfbd68ac5eeead60983dbcd539428bbc40d01f805e0569301068d06be7eaa3"
+      },
+      "afterSha256": {
+        "arm64": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08",
+        "amd64": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://pypi.org/pypi/semgrep/json",
+        "latestObserved": "1.190.0",
+        "publishedAt": "2026-12-17T19:22:45.169486Z",
+        "newestPast24Hours": "1.190.0"
+      },
+      "registryVerification": {
+        "version": "1.190.0",
+        "digest": "sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402",
+        "publishedAt": "2026-12-17T19:22:18.405783Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:0c0fe9fef107f51e1f5b14be4214f6763da376af817efef17e30a859671dbdf9"
+          },
+          "arm64": {
+            "digest": "sha256:82f057d07952bcd966c988de398c4547159d3a8efe368affd6c47b2c9277d567"
+          }
+        }
+      },
+      "wheelVerification": {
+        "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_aarch64.whl": {
+          "url": "https://files.pythonhosted.org/packages/ff/3f/aa8a96b3e3b8f92fea02c4539eb684f8860359fc17b1799006f2a121741e/semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_aarch64.whl",
+          "digests": {
+            "blake2b_256": "ff3faa8a96b3e3b8f92fea02c4539eb684f8860359fc17b1799006f2a121741e",
+            "md5": "b6dc221a929bf48e086be85606a0ba48",
+            "sha256": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08"
+          },
+          "upload_time_iso_8601": "2026-12-17T19:22:48.901094Z",
+          "yanked": false
+        },
+        "semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl": {
+          "url": "https://files.pythonhosted.org/packages/3f/42/7f8434f18c4a915ef59b444d074ad8a57cbec65d45df284f21654f94789d/semgrep-1.190.0-cp310.cp311.cp312.cp313.cp314.cp315.py310.py311.py312.py313.py314.py315-none-manylinux_2_34_x86_64.whl",
+          "digests": {
+            "blake2b_256": "3f427f8434f18c4a915ef59b444d074ad8a57cbec65d45df284f21654f94789d",
+            "md5": "a8321d44686ad882646b7d657bfe41bf",
+            "sha256": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
+          },
+          "upload_time_iso_8601": "2026-12-17T19:22:52.522892Z",
+          "yanked": false
+        }
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "pyyaml",
+      "before": "6.0.5",
+      "after": "6.0.5",
+      "latestObserved": "6.0.5",
+      "publishedAt": "2026-12-15T00:31:17.357270Z",
+      "source": "https://pypi.org/pypi/PyYAML/6.0.5/json",
+      "status": "current-release",
+      "reason": "Newest eligible non-yanked stable release in PyPI metadata.",
+      "withdrawal": "Selected release files are not yanked.",
+      "integrity": "PyPI SHA-256 matches: pyyaml-6.0.5-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl, pyyaml-6.0.5-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl",
+      "beforeSha256": {
+        "amd64": "7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e",
+        "arm64": "3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36"
+      },
+      "afterSha256": {
+        "amd64": "7ff4001d34d9ff63ad938638843db68848258d6c7f5d3590b2fd95ace847002e",
+        "arm64": "3979ce0c178aac8e75a6b4f03df9a6fe9d1f0a69b641b820c096ac0c19d96a36"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://pypi.org/pypi/pyyaml/json",
+        "latestObserved": "6.0.5",
+        "publishedAt": "2026-12-15T00:31:17.357270Z",
+        "newestPast24Hours": "6.0.5"
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "codegraph",
+      "before": "1.6.7",
+      "after": "1.6.7",
+      "latestObserved": "v1.6.7",
+      "publishedAt": "2026-11-30T15:13:17Z",
+      "source": "https://github.com/colbymchenry/codegraph/releases/tag/v1.6.7",
+      "status": "current-release",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: codegraph-linux-arm64.tar.gz, codegraph-linux-x64.tar.gz",
+      "beforeSha256": {
+        "amd64": "55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16",
+        "arm64": "bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec"
+      },
+      "afterSha256": {
+        "amd64": "55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16",
+        "arm64": "bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/colbymchenry/codegraph/releases",
+        "latestObserved": "v1.6.7",
+        "publishedAt": "2026-11-30T15:13:17Z",
+        "newestPast24Hours": "v1.6.7"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "codegraph-linux-x64.tar.gz"
+        ],
+        "arm64": [
+          "codegraph-linux-arm64.tar.gz"
+        ]
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "rtk",
+      "before": "1.4.0",
+      "after": "1.4.0",
+      "latestObserved": "v1.4.0",
+      "publishedAt": "2026-12-16T08:26:32Z",
+      "source": "https://github.com/rtk-ai/rtk/releases/tag/v1.4.0",
+      "status": "current-release",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: rtk-aarch64-unknown-linux-gnu.tar.gz, rtk-x86_64-unknown-linux-musl.tar.gz",
+      "beforeSha256": {
+        "amd64": "de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9",
+        "arm64": "cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6"
+      },
+      "afterSha256": {
+        "amd64": "de84bd34266d0bcf78b7a33c94e603611ad29df3eacf8cc24cec411466d141c9",
+        "arm64": "cc57c1abe7d087bbcc161143d77551f1040ca07012d94d934d13f9db4f5c09f6"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/rtk-ai/rtk/releases",
+        "latestObserved": "v1.4.0",
+        "publishedAt": "2026-12-16T08:26:32Z",
+        "newestPast24Hours": "v1.4.0"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "rtk-x86_64-unknown-linux-musl.tar.gz"
+        ],
+        "arm64": [
+          "rtk-aarch64-unknown-linux-gnu.tar.gz"
+        ]
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "floci",
+      "before": "2.3.0",
+      "after": null,
+      "source": "https://hub.docker.com/r/floci/floci",
+      "status": "removed",
+      "reason": "Removed from the image by #6081 (#6067: CVE-2026-156316, CVE-2026-156317).",
+      "withdrawal": "unknown",
+      "integrity": "Not applicable: no artefact is installed.",
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-22T05:35:00Z"
+    },
+    {
+      "section": "toolchains",
+      "component": "tokeneconomizer",
+      "before": "0.1.0",
+      "after": "0.1.0",
+      "latestObserved": "v0.1.0",
+      "publishedAt": "2026-10-26T17:03:30Z",
+      "source": "https://github.com/microsoft/TokenEconomizer/releases/tag/v0.1.0",
+      "status": "current-release",
+      "reason": "Only published stable release remains v0.1.0; immutable source commit retained.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "Source archive checksum and commit retained from baseline; archive not re-downloaded.",
+      "beforeSha256": {
+        "noarch": "4ace6dc1c945e79841163279d0d54a58fab71cbcab08569e6941b63c26154f9a"
+      },
+      "afterSha256": {
+        "noarch": "4ace6dc1c945e79841163279d0d54a58fab71cbcab08569e6941b63c26154f9a"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/microsoft/TokenEconomizer/releases?per_page=30",
+        "latestObserved": "v0.1.0",
+        "publishedAt": "2026-10-26T17:03:30Z"
+      },
+      "assetDigestMatches": {
+        "noarch": []
+      }
+    },
+    {
+      "section": "toolchains",
+      "component": "aws-cli",
+      "before": "2.40.3",
+      "after": "2.44.6",
+      "latestObserved": "2.44.7",
+      "publishedAt": "2026-12-21T19:44:31Z",
+      "source": "https://awscli.amazonaws.com",
+      "status": "updated",
+      "reason": "Newest release past 24 hours by the archives' Last-Modified. 2.44.7 (2026-12-22T19:41:22Z) is inside the window. The manifest fragment installed it on ARM64 and the reference test passed.",
+      "withdrawal": "unknown",
+      "integrity": "Both archives downloaded from the official host and hashed.",
+      "beforeSha256": {
+        "amd64": "4770c06c4ecfc8ba94b60d89e6c7018ab7ea2cf5341b1ef05f6f93c5d6e8b705",
+        "arm64": "4c5f080c6c294eb0da77734c4520f5b5089cf45a4ee757ca34ddf7f9e512e66a"
+      },
+      "afterSha256": {
+        "amd64": "b708499fae77c88d3ba061ca06ac1b0391f2a743b5f23f1f727a78dff33b5b42",
+        "arm64": "3bcfe314760883f68a7791f9bdb1db6adc6f389f7f3c7fb5c2f0320e383983e6"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://raw.githubusercontent.com/aws/aws-cli/v2/CHANGELOG.rst",
+        "latestObserved": "2.44.7",
+        "publishedAt": "2026-12-22T19:41:22Z",
+        "newestPast24Hours": "2.44.6"
+      },
+      "distributionVerification": [
+        {
+          "source": "https://awscli.amazonaws.com/awscli-exe-linux-x86_64-2.44.6.zip",
+          "sha256": "b708499fae77c88d3ba061ca06ac1b0391f2a743b5f23f1f727a78dff33b5b42",
+          "size": 80804437
+        },
+        {
+          "source": "https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.6.zip",
+          "sha256": "3bcfe314760883f68a7791f9bdb1db6adc6f389f7f3c7fb5c2f0320e383983e6",
+          "size": 78257911
+        }
+      ]
+    },
+    {
+      "section": "toolchains",
+      "component": "aws-emulator",
+      "before": "1.0.385",
+      "after": "1.0.1353",
+      "latestObserved": "1.0.1364",
+      "publishedAt": "2026-12-22T00:02:35Z",
+      "source": "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/",
+      "status": "updated",
+      "reason": "The earlier 403 came from the wrong metadata path; the user guide names LTS/versions.json. Upstream ships several LTS builds a day, and this is the newest whose packages are past 24 hours. The CloudFormation reference test passed on ARM64 with every resource created.",
+      "withdrawal": "none indicated: listed in LTS/versions.json",
+      "integrity": "Both packages downloaded; each AWS signature is good, from key 98BCF336A3BE53B734E967C52E5BF49BD940F624, the fingerprint the user guide states.",
+      "beforeSha256": {
+        "amd64": "5344b39e76089633f3cc2d8795e5554ff0a89f4c26bc316fa748b3909423d3f5",
+        "arm64": "830ba77060ce10f8337fbac78f4e724ea835ffb36fb48bd5c2d2724f316cfbee"
+      },
+      "afterSha256": {
+        "amd64": "33185fa769b2d7dc7d482427201e18302a9e5b6ab7dcdc16b3ddeadb040e6e5e",
+        "arm64": "61add4ddfa0451789ad553741e761cb1075b6bb394ac59bfe07826b0a0722759"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://downloads.aws.com/aws-emulator/packages/aws-emulator/LTS/versions.json",
+        "latestObserved": "1.0.1364",
+        "publishedAt": "2026-12-23T00:23:19Z",
+        "newestPast24Hours": "1.0.1353"
+      }
+    },
+    {
+      "section": "tools",
+      "component": "gh",
+      "before": "2.108.0",
+      "after": "2.108.0",
+      "latestObserved": "v2.108.0",
+      "publishedAt": "2026-12-16T21:45:37Z",
+      "source": "https://github.com/cli/cli/releases/tag/v2.108.0",
+      "status": "current-release",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: gh_2.108.0_linux_amd64.tar.gz, gh_2.108.0_linux_arm64.tar.gz",
+      "beforeSha256": {
+        "amd64": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+        "arm64": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+      },
+      "afterSha256": {
+        "amd64": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e",
+        "arm64": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/cli/cli/releases",
+        "latestObserved": "v2.108.0",
+        "publishedAt": "2026-12-16T21:45:37Z",
+        "newestPast24Hours": "v2.108.0"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "gh_2.108.0_linux_amd64.tar.gz"
+        ],
+        "arm64": [
+          "gh_2.108.0_linux_arm64.tar.gz"
+        ]
+      }
+    },
+    {
+      "section": "tools",
+      "component": "pip",
+      "before": "26.3.1",
+      "after": "26.3.1",
+      "latestObserved": "26.3.1",
+      "publishedAt": "2026-12-10T06:47:33.919026Z",
+      "source": "https://pypi.org/pypi/pip/26.3.1/json",
+      "status": "current-release",
+      "reason": "Newest eligible non-yanked stable release in PyPI metadata.",
+      "withdrawal": "Selected release files are not yanked.",
+      "integrity": "PyPI SHA-256 matches: pip-26.3.1-py3-none-any.whl",
+      "beforeSha256": {
+        "noarch": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+      },
+      "afterSha256": {
+        "noarch": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://pypi.org/pypi/pip/json",
+        "latestObserved": "26.3.1",
+        "publishedAt": "2026-12-10T06:47:33.919026Z",
+        "newestPast24Hours": "26.3.1"
+      }
+    },
+    {
+      "section": "tools",
+      "component": "jq",
+      "before": "1.8.2",
+      "after": "1.8.2",
+      "latestObserved": "jq-1.8.2",
+      "publishedAt": "2026-06-20T14:11:27Z",
+      "source": "https://github.com/jqlang/jq/releases/tag/jq-1.8.2",
+      "status": "current-release",
+      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "withdrawal": "Published non-draft, non-prerelease release remains available.",
+      "integrity": "GitHub release asset digest matches: jq-linux-amd64, jq-linux-arm64, jq-linux64",
+      "beforeSha256": {
+        "amd64": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+        "arm64": "8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309"
+      },
+      "afterSha256": {
+        "amd64": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f",
+        "arm64": "8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://api.github.com/repos/jqlang/jq/releases",
+        "latestObserved": "jq-1.8.2",
+        "publishedAt": "2026-06-20T14:11:27Z",
+        "newestPast24Hours": "jq-1.8.2"
+      },
+      "assetDigestMatches": {
+        "amd64": [
+          "jq-linux-amd64",
+          "jq-linux64"
+        ],
+        "arm64": [
+          "jq-linux-arm64"
+        ]
+      }
+    },
+    {
+      "section": "tools",
+      "component": "playwright-core",
+      "before": "1.61.0-alpha-1778188671000",
+      "after": "1.66.1",
+      "latestObserved": "1.66.1",
+      "publishedAt": "2026-12-17T23:46:01.714Z",
+      "source": "https://registry.npmjs.org/playwright-core",
+      "status": "delivered-elsewhere",
+      "reason": "Delivered by #6066 for #6046 (CVE-2026-155242) and merged here unchanged, with its Chromium, headless shell, FFmpeg, seed, lock and CI changes.",
+      "withdrawal": "unknown",
+      "integrity": "Checksums are main's; see docs/security/chromium-6046-provenance.md.",
+      "beforeSha256": {
+        "noarch": "d714ab4fb6571698e01ebac8a14c7c448b5fa072eaf99398fa24cf34ce54c516",
+        "chromium_amd64": "4f5dfbb09cc103573be201e870573fe53f36b1de076ac649049c421bb5b31e69",
+        "chromium_arm64": "549844a1f15687f91486645079ec0e495a880687e6813e2d42ef4d044782d589",
+        "headless_shell_amd64": "1f56c33a82881212d708748b9975292d40ab403b7caee16451e32eabec94c0cb",
+        "headless_shell_arm64": "4cd3d333c78771a29ae56506f26c54a225d4e3d8fc716165c012e8922e10bb61",
+        "ffmpeg_amd64": "ebc74fc5b94830176a3c2914ae96bd8bc7f6a91f4f33890230f84a172ee61ccc",
+        "ffmpeg_arm64": "2628c03f05318ff812c8c9baaf207dea2ddf53e818c0dc936714b0fbe3afb009"
+      },
+      "afterSha256": {
+        "noarch": "278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743",
+        "chromium_amd64": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859",
+        "chromium_arm64": "bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174",
+        "headless_shell_amd64": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430",
+        "headless_shell_arm64": "92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9",
+        "ffmpeg_amd64": "ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679",
+        "ffmpeg_arm64": "457360e803a7d8d5f8f7f5ecf562b2d338f6b4f7f86339d0c31938a451e8878b"
+      },
+      "hostSha256": null,
+      "codeModeHost": null,
+      "advisories": [],
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/playwright-core",
+        "latestObserved": "1.66.1",
+        "publishedAt": "2026-12-17T23:46:01.714Z",
+        "newestPast24Hours": "1.66.1"
+      }
+    },
+    {
+      "section": "images",
+      "component": "docker.io/library/ruby",
+      "before": "3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
+      "after": "3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+      "latestObserved": "3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+      "publishedAt": "2026-12-19T22:58:22.81685Z",
+      "source": "https://github.com/docker-library/repo-info/blob/03f0eced2dd8952d662ed464edbaf3be06614a28/repos/ruby/remote/3.4-trixie.md",
+      "status": "updated",
+      "reason": "Newest index in the Docker Official Images snapshot. Snapshot commit proves availability more than 24 hours before selection. Retains Ruby 3.4 / Debian trixie; both supported architectures report Ruby 3.4.13.",
+      "withdrawal": "none indicated: the 3.4-trixie tag still resolves to this index",
+      "integrity": "Docker Hub and the registry serve this index; its AMD64 and ARM64 manifests and SBOM attestations were read from the registry.",
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://hub.docker.com/v2/repositories/library/ruby/tags/3.4-trixie",
+        "indexDigest": "sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+        "lastUpdated": "2026-12-19T22:58:22.81685Z",
+        "platforms": {
+          "amd64": {
+            "manifest": "sha256:83f677f09c38ac7c01d6beb2ceb229737f906a75956122bbf37e66c47d9cfc95",
+            "rubyVersion": "3.4.13",
+            "lastLayerModified": "2026-12-19T05:38:50Z"
+          },
+          "arm64": {
+            "manifest": "sha256:86c8b58de8bcf7dd28875820a03adf531fa2349463ce6db91589f1c6b4dccc18",
+            "rubyVersion": "3.4.13",
+            "lastLayerModified": "2026-12-19T05:41:35Z"
+          }
+        }
+      }
+    },
+    {
+      "section": "images",
+      "component": "docker.io/denoland/deno",
+      "before": "bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9",
+      "after": "bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9",
+      "latestObserved": "bin-2.9.10",
+      "publishedAt": "2026-12-09T10:48:18.47187Z",
+      "source": "https://hub.docker.com/v2/repositories/denoland/deno/tags/bin-2.9.9",
+      "status": "current-release",
+      "reason": "Newest image past 24 hours. bin-2.9.10 was pushed 2026-12-22T15:06:13Z, inside the window, and no advisory names it as a fix.",
+      "withdrawal": "unknown",
+      "integrity": "Existing multi-architecture index digest retained; not independently re-resolved here.",
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://hub.docker.com/v2/repositories/denoland/deno/tags",
+        "latestObserved": "bin-2.9.10",
+        "publishedAt": "2026-12-22T15:06:13.75282Z",
+        "newestPast24Hours": "bin-2.9.9"
+      },
+      "registryVerification": {
+        "version": "bin-2.9.9",
+        "digest": "sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9",
+        "publishedAt": "2026-12-09T10:48:18.47187Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:b3923363c61f9243213f6a5d904b15779cc60949b5aff80931fa54ffea48ee52"
+          },
+          "arm64": {
+            "digest": "sha256:bf237d65b067bc061036cafebfca138b5f034a2e2f9433d4e73cb1df008d3614"
+          }
+        }
+      }
+    },
+    {
+      "section": "images",
+      "component": "docker.io/floci/floci",
+      "before": "2.3.0",
+      "after": null,
+      "source": "https://hub.docker.com/v2/repositories/floci/floci/tags/2.3.0",
+      "status": "removed",
+      "reason": "Removed from the image by #6081 (#6067: CVE-2026-156316, CVE-2026-156317).",
+      "withdrawal": "unknown",
+      "integrity": "Not applicable: no artefact is installed.",
+      "ageException": null,
+      "recheckedAt": "2026-12-22T05:35:00Z"
+    },
+    {
+      "section": "extra-arg",
+      "component": "sudo",
+      "before": "1.9.16p2-3+deb13u5",
+      "after": "1.9.16p2-3+deb13u8",
+      "latestObserved": "1.9.16p2-3+deb13u8",
+      "publishedAt": "2026-12-21T13:55:17Z",
+      "source": "https://security.debian.org/debian-security/dists/trixie-security/main/",
+      "status": "security-updated",
+      "reason": "Debian DSA-6727-1 names deb13u8 as the fixed version for trixie; the earlier deb13u5 pin is listed as vulnerable.",
+      "ageException": "DSA-6727-1: a published advisory names the minimum fixed version, so the 24-hour window does not apply. The package was about 12 hours old when selected.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://security-tracker.debian.org/tracker/DSA-6727-1",
+        "changelog": "deb13u8 is the first version to reach the archive with the fixes"
+      },
+      "advisories": [
+        "DSA-6727-1",
+        "CVE-2026-149763",
+        "CVE-2026-150135",
+        "CVE-2026-155025",
+        "CVE-2026-155918"
+      ],
+      "integrity": "APT verifies the signed Debian index at build time. The AMD64 package was downloaded and matched the index SHA-256.",
+      "afterSha256": {
+        "amd64": "9836e36eaee41a8cee59eb9c5e22665864d54681ecec6df099d89690d9cf7caf",
+        "arm64": "8cef534e3c69a1511fd226f49b47787122aaab257aed34bb925d82008431f763"
+      }
+    },
+    {
+      "section": "extra-arg",
+      "component": "playwright-mcp",
+      "before": "0.0.75",
+      "after": "0.0.88",
+      "publishedAt": "2026-12-17T23:32:35.159Z",
+      "source": "https://registry.npmjs.org/@playwright%2Fmcp",
+      "status": "delivered-elsewhere",
+      "reason": "Delivered by #6066 for #6046 and merged here unchanged.",
+      "ageException": null,
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "recheck": {
+        "source": "https://registry.npmjs.org/@playwright/mcp",
+        "latestObserved": "0.0.88",
+        "publishedAt": "2026-12-17T23:32:35.159Z",
+        "newestPast24Hours": "0.0.88"
+      },
+      "latestObserved": "0.0.88"
+    },
+    {
+      "section": "ci-only",
+      "component": "zizmor",
+      "before": "1.29.0",
+      "after": "1.33.1",
+      "latestObserved": "v1.33.1",
+      "publishedAt": "2026-11-22T22:36:57Z",
+      "source": "https://github.com/zizmorcore/zizmor/releases/tag/v1.33.1",
+      "status": "updated",
+      "integrity": "Linux AMD64 SHA-256 3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43 matches the release asset digest.",
+      "reason": "Newest eligible stable release; validate-scripts.yml verifies its archive before execution.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/zizmorcore/zizmor/releases",
+        "latestObserved": "v1.33.1",
+        "publishedAt": "2026-11-22T22:36:57Z",
+        "newestPast24Hours": "v1.33.1"
+      }
+    },
+    {
+      "section": "ci-only",
+      "component": "TruffleHog",
+      "before": "3.97.0",
+      "after": "3.100.2",
+      "latestObserved": "v3.101.0",
+      "publishedAt": "2026-12-17T15:52:12Z",
+      "source": "https://github.com/trufflesecurity/trufflehog/releases/tag/v3.100.2",
+      "status": "updated",
+      "integrity": "Linux AMD64 SHA-256 95768c11ecada399e88df145e9ea00fee3a83f473a63498892b492b168b06ee6 matches the release asset digest.",
+      "reason": "Newest eligible stable release; full-history secret scan remains unchanged.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/trufflesecurity/trufflehog/releases",
+        "latestObserved": "v3.101.0",
+        "publishedAt": "2026-12-22T21:22:59Z",
+        "newestPast24Hours": "v3.100.2",
+        "withinQuarantine": [
+          {
+            "version": "v3.101.0",
+            "publishedAt": "2026-12-22T21:22:59Z"
+          }
+        ],
+        "advisoryException": "none: no published advisory names these releases as a fix"
+      }
+    },
+    {
+      "section": "ci-only",
+      "component": "Trivy",
+      "before": "0.70.0 (Action default)",
+      "after": "0.77.0",
+      "latestObserved": "v0.77.0",
+      "publishedAt": "2026-12-01T10:54:41Z",
+      "source": "https://github.com/aquasecurity/trivy/releases/tag/v0.77.0",
+      "status": "updated",
+      "integrity": "Immutable trivy-action SHA ed142fd0673e97e23eac54620cfb913e5ce36c25 forwards the exact version to setup-trivy SHA 3fb12ec12f41e471780db15c232d5dd185dcb514.",
+      "reason": "The action definition was read in this run: its default is v0.70.0, independent of its own action version. Workflow now passes v0.77.0 and asserts the actual binary version; CI execution pending.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/aquasecurity/trivy/releases",
+        "latestObserved": "v0.77.0",
+        "publishedAt": "2026-12-01T10:54:41Z",
+        "newestPast24Hours": "v0.77.0"
+      }
+    },
+    {
+      "section": "ci-only",
+      "component": "cargo-audit",
+      "before": "0.22.2",
+      "after": "0.23.0",
+      "latestObserved": "0.23.0",
+      "publishedAt": "2026-11-10T13:59:23Z",
+      "source": "https://github.com/rustsec/rustsec/releases/tag/cargo-audit/v0.23.0",
+      "status": "updated",
+      "integrity": "cargo install --locked; no prebuilt checksum is declared.",
+      "reason": "GitHub release metadata confirms the selected version. crates.io returns HTTP 403 in this run; the earlier crate/build assertions in PR #6034 were not repeated here.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/rustsec/rustsec/releases?per_page=30",
+        "latestObserved": "cargo-audit/v0.23.0",
+        "publishedAt": "2026-11-10T13:59:23Z"
+      }
+    },
+    {
+      "section": "ci-only",
+      "component": "cargo-edit",
+      "before": "0.13.14",
+      "after": "0.13.14",
+      "latestObserved": "v0.13.14",
+      "publishedAt": "2026-10-21T21:59:24Z",
+      "source": "https://github.com/killercup/cargo-edit/releases/tag/v0.13.14",
+      "status": "current-release",
+      "integrity": "cargo install --locked; no prebuilt checksum is declared.",
+      "reason": "Newest eligible GitHub stable release; crates.io inaccessible.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/killercup/cargo-edit/releases",
+        "latestObserved": "v0.13.14",
+        "publishedAt": "2026-10-21T21:59:24Z",
+        "newestPast24Hours": "v0.13.14"
+      }
+    },
+    {
+      "section": "ci-only",
+      "component": "Checkov",
+      "before": "3.3.29",
+      "after": "3.4.15",
+      "latestObserved": "3.4.15",
+      "publishedAt": "2026-12-13T09:58:51.320924Z",
+      "source": "https://pypi.org/pypi/checkov/json",
+      "status": "updated",
+      "integrity": "Retain bridgecrew/checkov:3.3.29@sha256:3cc125b5337717b7303dbddd4e79374c120687b5ff6a24f9abdad56b562469f3 in CI and the local gate.",
+      "reason": "Official Docker Hub tag metadata and OCI index were fetched on the host; the downloaded index and each selected architecture manifest match their content digests. Both AMD64 and ARM64 are present. The worker egress failure is no longer an integrity blocker.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://pypi.org/pypi/checkov/json",
+        "latestObserved": "3.4.15",
+        "publishedAt": "2026-12-13T09:47:04.303369Z",
+        "newestPast24Hours": "3.4.15"
+      },
+      "registryVerification": {
+        "version": "3.4.15",
+        "digest": "sha256:acd111fb24e3d81856817aa2fbd113f39f0d40fcc895fb7670e5421731a053bc",
+        "publishedAt": "2026-12-13T09:58:51.320924Z",
+        "platforms": {
+          "amd64": {
+            "digest": "sha256:9aa854e6872c2007aa6e626bfb34e0b56e4fbe5787f4360730b6f7c030d86f41"
+          },
+          "arm64": {
+            "digest": "sha256:d3fbe0c5f63290ef0f12199f8037b022f199676d4881b1d400f0d88bf0203d41"
+          }
+        }
+      }
+    },
+    {
+      "section": "ci-only",
+      "component": "CodeQL",
+      "before": "2.27.7",
+      "after": "2.27.7",
+      "latestObserved": "2.27.7",
+      "publishedAt": "2026-12-14T17:56:13Z",
+      "source": "https://github.com/github/codeql-action/releases/tag/codeql-bundle-v2.27.7",
+      "status": "current-release",
+      "integrity": "CodeQL action SHA 536ab0cf61cdc964bbc218ac93b5274e7c297b2c, defaults.json: bundleVersion=codeql-bundle-v2.27.7; cliVersion=2.27.7.",
+      "reason": "Action default and CLI release metadata agree. CLI execution in the CI job is not observed here.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/github/codeql-action/releases?per_page=30",
+        "latestObserved": "codeql-bundle-v2.27.7",
+        "publishedAt": "2026-12-14T17:56:13Z"
+      }
+    },
+    {
+      "section": "ci-only",
+      "component": "cargo-llvm-cov",
+      "before": "floating action input",
+      "after": "0.9.4",
+      "latestObserved": "v0.9.4",
+      "publishedAt": "2026-12-06T14:09:12Z",
+      "source": "https://github.com/taiki-e/cargo-llvm-cov/releases/tag/v0.9.4",
+      "status": "updated",
+      "integrity": "taiki-e/install-action immutable SHA 8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 installs cargo-llvm-cov@0.9.4.",
+      "reason": "Newest eligible stable release; Cargo.toml at v0.9.4 declares rust-version 1.87, compatible with retained 1.99.1. Fresh CI execution pending.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "ageException": null,
+      "recheck": {
+        "source": "https://api.github.com/repos/taiki-e/cargo-llvm-cov/releases",
+        "latestObserved": "v0.9.4",
+        "publishedAt": "2026-12-06T14:09:12Z",
+        "newestPast24Hours": "v0.9.4"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "repo": "actions/checkout",
+      "ref": "v7.0.1",
+      "before": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "resolved": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+      "date": "2026-07-17T18:45:11Z",
+      "publishedAt": "2026-07-20T15:10:05Z",
+      "source": "https://api.github.com/repos/actions/checkout/commits/v7.0.1",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "actions/setup-node",
+      "ref": "v7.2.0",
+      "before": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+      "resolved": "8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
+      "date": "2026-12-02T02:44:01Z",
+      "publishedAt": "2026-12-02T02:48:31Z",
+      "source": "https://api.github.com/repos/actions/setup-node/commits/v7.2.0",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "actions/upload-artifact",
+      "ref": "v7.0.2",
+      "before": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "resolved": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+      "date": "2026-10-07T10:00:52Z",
+      "publishedAt": "2026-10-07T10:08:14Z",
+      "source": "https://api.github.com/repos/actions/upload-artifact/commits/v7.0.2",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "denoland/setup-deno",
+      "ref": "v2.0.5",
+      "before": "22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
+      "resolved": "22d081ff2d3a40755e97629de92e3bcbfa7cf2ed",
+      "date": "2026-07-03T09:27:31Z",
+      "publishedAt": "2026-07-03T09:28:53Z",
+      "source": "https://api.github.com/repos/denoland/setup-deno/commits/v2.0.5",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "gitleaks/gitleaks-action",
+      "ref": "v3.0.0",
+      "before": "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e",
+      "resolved": "e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e",
+      "date": "2026-05-30T21:39:34Z",
+      "publishedAt": "2026-05-30T21:42:15Z",
+      "source": "https://api.github.com/repos/gitleaks/gitleaks-action/commits/v3.0.0",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "actions/setup-java",
+      "ref": "v6.3.0",
+      "before": "d1374f8ac74474200d16ef8ecee22c7ae7a51880",
+      "resolved": "d1374f8ac74474200d16ef8ecee22c7ae7a51880",
+      "date": "2026-11-14T04:47:17Z",
+      "publishedAt": "2026-11-14T04:53:09Z",
+      "source": "https://api.github.com/repos/actions/setup-java/commits/v6.3.0",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "actions/dependency-review-action",
+      "ref": "v5.0.1",
+      "before": "bbc44d14a204704ccc493733616cd1e93a0321ec",
+      "resolved": "bbc44d14a204704ccc493733616cd1e93a0321ec",
+      "date": "2026-11-17T22:02:12Z",
+      "publishedAt": "2026-11-17T22:04:02Z",
+      "source": "https://api.github.com/repos/actions/dependency-review-action/commits/v5.0.1",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "dtolnay/rust-toolchain",
+      "ref": "v1",
+      "before": "d915a31d3cb64096b97269d1c7dd6373c82e7d31",
+      "resolved": "d915a31d3cb64096b97269d1c7dd6373c82e7d31",
+      "date": "2026-12-10T02:04:27Z",
+      "publishedAt": "2022-07-15T18:16:27Z",
+      "source": "https://api.github.com/repos/dtolnay/rust-toolchain/commits/v1",
+      "reason": "Rolling v1 tag resolves to this immutable 2026-12-10 commit; the 2022 release timestamp is not its current commit age.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "taiki-e/install-action",
+      "ref": "v2.91.6",
+      "before": "501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c",
+      "resolved": "cb21635faa06ceaf680d847699fdb2eecaf38b39",
+      "date": "2026-12-21T19:11:10Z",
+      "publishedAt": "2026-12-21T19:13:54Z",
+      "source": "https://api.github.com/repos/taiki-e/install-action/commits/v2.91.6",
+      "reason": "Newest release past 24 hours; v2.91.7 (2026-12-22T22:08:39Z) is inside the window.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "codecov/codecov-action",
+      "ref": "v7.1.1",
+      "before": "303a32d7a59b442fa8d48b6a1cc6825c09c847a5",
+      "resolved": "303a32d7a59b442fa8d48b6a1cc6825c09c847a5",
+      "date": "2026-09-17T00:46:28Z",
+      "publishedAt": "2026-09-17T00:48:02Z",
+      "source": "https://api.github.com/repos/codecov/codecov-action/commits/v7.1.1",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "peter-evans/create-pull-request",
+      "ref": "v8.1.4",
+      "before": "197560e40247a4a511e4a792e6dbcfbcabd37b03",
+      "resolved": "197560e40247a4a511e4a792e6dbcfbcabd37b03",
+      "date": "2026-12-14T14:34:16Z",
+      "publishedAt": "2026-12-14T15:59:31Z",
+      "source": "https://api.github.com/repos/peter-evans/create-pull-request/commits/v8.1.4",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "dependency-check/Dependency-Check_Action",
+      "ref": "main",
+      "before": "1e54355a8b4c8abaa8cc7d0b70aa655a3bb15a6c",
+      "resolved": "1e54355a8b4c8abaa8cc7d0b70aa655a3bb15a6c",
+      "date": "2025-12-10T09:53:43Z",
+      "publishedAt": null,
+      "source": "https://api.github.com/repos/dependency-check/Dependency-Check_Action/commits/main",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "ludeeus/action-shellcheck",
+      "ref": "master",
+      "before": "00b27aa7cb85167568cb48a3838b75f4265f2bca",
+      "resolved": "00b27aa7cb85167568cb48a3838b75f4265f2bca",
+      "date": "2024-06-20T07:15:00Z",
+      "publishedAt": null,
+      "source": "https://api.github.com/repos/ludeeus/action-shellcheck/commits/master",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "actions/cache",
+      "ref": "v6.1.0",
+      "before": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+      "resolved": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+      "date": "2026-06-23T20:30:28Z",
+      "publishedAt": "2026-06-26T19:17:06Z",
+      "source": "https://api.github.com/repos/actions/cache/commits/v6.1.0",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "aquasecurity/trivy-action",
+      "ref": "v0.36.0",
+      "before": "ed142fd0673e97e23eac54620cfb913e5ce36c25",
+      "resolved": "ed142fd0673e97e23eac54620cfb913e5ce36c25",
+      "date": "2026-04-22T09:20:48Z",
+      "publishedAt": "2026-04-22T09:39:33Z",
+      "source": "https://api.github.com/repos/aquasecurity/trivy-action/commits/v0.36.0",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "actions/attest-build-provenance",
+      "ref": "v4.2.2",
+      "before": "4d101475d8b20a2381f78447822ac1eab6504dd8",
+      "resolved": "4d101475d8b20a2381f78447822ac1eab6504dd8",
+      "date": "2026-08-06T19:54:05Z",
+      "publishedAt": "2026-08-06T19:59:04Z",
+      "source": "https://api.github.com/repos/actions/attest-build-provenance/commits/v4.2.2",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "github/codeql-action",
+      "ref": "v4.39.7",
+      "before": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+      "resolved": "536ab0cf61cdc964bbc218ac93b5274e7c297b2c",
+      "date": "2026-12-14T16:25:13Z",
+      "publishedAt": "2026-12-14T18:03:27Z",
+      "source": "https://api.github.com/repos/github/codeql-action/commits/v4.39.7",
+      "reason": "Resolved in this run; existing supported reference retained.",
+      "recheckedAt": "2026-12-23T02:05:00Z",
+      "resolutionVerified": true
+    },
+    {
+      "repo": "actions/download-artifact",
+      "ref": "v8.0.2",
+      "before": "absent (added by #5861)",
+      "resolved": "9000827ccba6bdab643e8b6fd33ac0654aef8333",
+      "date": "2026-10-07T10:00:57Z",
+      "publishedAt": "2026-10-07T10:09:51Z",
+      "source": "https://api.github.com/repos/actions/download-artifact/commits/v8.0.2",
+      "reason": "Catalogue entry added by #5861; newest release past 24 hours.",
+      "resolutionVerified": true,
+      "recheckedAt": "2026-12-23T02:05:00Z"
+    },
+    {
+      "repo": "actions/create-github-app-token",
+      "ref": "v3.5.0",
+      "before": "absent (added by #5861)",
+      "resolved": "acaece7d8da19e4b5d04e168913c70a76932682e",
+      "date": "2026-12-18T16:06:47Z",
+      "publishedAt": "2026-12-18T16:07:11Z",
+      "source": "https://api.github.com/repos/actions/create-github-app-token/commits/v3.5.0",
+      "reason": "Catalogue entry added by #5861; newest release past 24 hours.",
+      "resolutionVerified": true,
+      "recheckedAt": "2026-12-23T02:05:00Z"
+    }
+  ],
+  "containerArgs": [
+    {
+      "name": "DENO_IMAGE",
+      "value": "docker.io/denoland/deno:bin-2.9.9@sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9"
+    },
+    {
+      "name": "BASE_IMAGE",
+      "value": "docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0"
+    },
+    {
+      "name": "CURL_RETRY",
+      "value": "--retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20 -C -"
+    },
+    {
+      "name": "PIP_RETRY",
+      "value": "--retries 8 --resume-retries 20 --timeout 60"
+    },
+    {
+      "name": "GH_VERSION",
+      "value": "2.108.0"
+    },
+    {
+      "name": "GH_SHA256_AMD64",
+      "value": "09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e"
+    },
+    {
+      "name": "GH_SHA256_ARM64",
+      "value": "46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02"
+    },
+    {
+      "name": "JQ_VERSION",
+      "value": "1.8.2"
+    },
+    {
+      "name": "JQ_SHA256_AMD64",
+      "value": "b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f"
+    },
+    {
+      "name": "JQ_SHA256_ARM64",
+      "value": "8b85c817833814ddca00a144c33705546355afccf0cf39b188f3cdb48b852309"
+    },
+    {
+      "name": "NODE_VERSION",
+      "value": "24.24.0"
+    },
+    {
+      "name": "NODE_SHA256_AMD64",
+      "value": "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17"
+    },
+    {
+      "name": "NODE_SHA256_ARM64",
+      "value": "1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31"
+    },
+    {
+      "name": "AGENT_PROVIDERS",
+      "value": "claude"
+    },
+    {
+      "name": "MARKDOWNLINT_CLI2_VERSION",
+      "value": "0.25.0"
+    },
+    {
+      "name": "MARKDOWNLINT_CLI2_SHA256_NOARCH",
+      "value": "285bb72b80822f3e15b62b4e30508b92b881105577ea2a4ecad6d6cbf9f53bd9"
+    },
+    {
+      "name": "CSPELL_VERSION",
+      "value": "10.7.0"
+    },
+    {
+      "name": "CSPELL_SHA256_NOARCH",
+      "value": "a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac"
+    },
+    {
+      "name": "GRAFT_VERSION",
+      "value": "0.31.0"
+    },
+    {
+      "name": "GRAFT_SHA256_NOARCH",
+      "value": "f9651ca9fd2c60eb83c6b8077e057107fe27aa97d92ee79bc9baf5930e93e02e"
+    },
+    {
+      "name": "PIP_VERSION",
+      "value": "26.3.1"
+    },
+    {
+      "name": "PIP_SHA256_NOARCH",
+      "value": "5a08f47025d7d2502ca1434017098ba9ad26ab253cbfde8065aa4accc0d22afb"
+    },
+    {
+      "name": "SEMGREP_VERSION",
+      "value": "1.190.0"
+    },
+    {
+      "name": "SEMGREP_SHA256_AMD64",
+      "value": "6a93bd55b979c9bbb9297bc30d6df287e38ddb77fc4102ea03247075d751cadb"
+    },
+    {
+      "name": "SEMGREP_SHA256_ARM64",
+      "value": "ac42234b282d395bee8799512b1ef96c1b7b336a10875b915bae41aad9e36a08"
+    },
+    {
+      "name": "PLAYWRIGHT_VERSION",
+      "value": "1.66.1"
+    },
+    {
+      "name": "PLAYWRIGHT_SHA256_NOARCH",
+      "value": "278b23535e0c0047aba3e773dc6733320afcc029d045664ee56b6e0d272ec743"
+    },
+    {
+      "name": "PLAYWRIGHT_SHA256_CHROMIUM_AMD64",
+      "value": "bab3d35844e4db61a3393fef2347fb6c8f41d2e8a5eaafb2aa87e4696684d859"
+    },
+    {
+      "name": "PLAYWRIGHT_SHA256_CHROMIUM_ARM64",
+      "value": "bf01cb7c4e50570e919d53017cd5f546c65879fe7c68ff84698ef836b2944174"
+    },
+    {
+      "name": "PLAYWRIGHT_SHA256_HEADLESS_SHELL_AMD64",
+      "value": "5a72bbd73f9031eaca95a604d8e0c2a88286bf35109f2036928ca28c0152a430"
+    },
+    {
+      "name": "PLAYWRIGHT_SHA256_HEADLESS_SHELL_ARM64",
+      "value": "92677b97e77ff53aea4b4711b03521179adb880d199b90ba0b838e17273ec5e9"
+    },
+    {
+      "name": "PLAYWRIGHT_SHA256_FFMPEG_AMD64",
+      "value": "ee986434d158f74fb5d9c5ff1092026ceedb63f324fe90b5be89460926b7b679"
+    },
+    {
+      "name": "PLAYWRIGHT_SHA256_FFMPEG_ARM64",
+      "value": "457360e803a7d8d5f8f7f5ecf562b2d338f6b4f7f86339d0c31938a451e8878b"
+    },
+    {
+      "name": "SUDO_VERSION",
+      "value": "1.9.16p2-3+deb13u8"
+    },
+    {
+      "name": "PLAYWRIGHT_MCP_VERSION",
+      "value": "0.0.88"
+    },
+    {
+      "name": "VIBE_CONTAINER_TOOLS",
+      "value": ""
+    }
+  ],
+  "workflows": [
+    "advisory-qualification.yml",
+    "aws-emulator.yml",
+    "cargo-audit.yml",
+    "cargo-upgrade.yml",
+    "checkov.yml",
+    "container-build.yml",
+    "dependency-audit.yml",
+    "dependency-review.yml",
+    "gitleaks.yml",
+    "markdown-lint.yml",
+    "quality.yml",
+    "release-tag.yml",
+    "security-tabletop.yml",
+    "security-tree-sweep.yml",
+    "semgrep.yml",
+    "validate-scripts.yml"
+  ],
+  "osPackageInventory": {
+    "status": "known for the base image and the built images",
+    "provides": [
+      "bash",
+      "coreutils",
+      "git",
+      "curl",
+      "ca-certificates",
+      "ruby",
+      "python3"
+    ],
+    "source": "SPDX attestations Docker publishes with the pinned Ruby index",
+    "attestations": {
+      "amd64": {
+        "manifest": "sha256:371f5eecf0c99fff404ef005848e77583bf63f1336a0f8543b5b20307547e084",
+        "spdx": "sha256:7a05251f4198ad5155bf35b6cd8db22456b30eba36adcfd03b2d8591b535bdff",
+        "packages": 593
+      },
+      "arm64": {
+        "manifest": "sha256:48714250ffa9922d2fca77cd15f5c2dac38a534e19283d8fa7933d1e5cf8a3b2",
+        "spdx": "sha256:fd3329c62f6b9028e8eb61fa40fd0ae94452e15f440e122c6922bb2ea4cc6c95",
+        "packages": 591
+      }
+    },
+    "baseVersions": {
+      "bash": "5.2.37-2+b10",
+      "coreutils": "9.7-3",
+      "git": "1:2.47.3-0+deb13u1",
+      "curl": "8.14.1-2+deb13u7",
+      "ca-certificates": "20250419+deb13u1",
+      "python3": "3.13.5-1",
+      "python3.13": "3.13.5-2+deb13u5",
+      "openssl": "3.5.10-1~deb13u1",
+      "perl": "5.40.1-6+deb13u1",
+      "tar": "1.35+dfsg-3.1",
+      "xz-utils": "5.8.1-1+deb13u2"
+    },
+    "builtImages": {
+      "run": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/51234240236",
+      "revision": "0f00a1a340fa4b4ddd07efb6c57a9d4bf5fd4dbe",
+      "amd64": {
+        "packages": 526,
+        "artifact": "provider-variants-amd64/os-packages-amd64.txt"
+      },
+      "arm64": {
+        "packages": 522,
+        "artifact": "provider-variants-arm64/os-packages-arm64.txt"
+      },
+      "addedByBuild": {
+        "sudo": "1.9.16p2-3+deb13u8",
+        "libnss3": "2:3.110-1+deb13u5",
+        "libgbm1": "25.0.7-2+deb13u1",
+        "libasound2t64": "1.2.14-1+deb13u1",
+        "libatk1.0-0t64": "2.56.2-1+deb13u2",
+        "libcups2t64": "2.4.10-3+deb13u2",
+        "fonts-liberation": "1:2.1.5-3",
+        "xvfb": "2:21.1.16-1.3+deb13u4"
+      }
+    }
+  },
+  "builds": {
+    "amd64": "Native provider build passed on checkpoint 047068871068c4b1993bc2c1430dc81eff9adb86; current selected versions and checksums; no local build.",
+    "arm64": "Native provider build passed on checkpoint 047068871068c4b1993bc2c1430dc81eff9adb86; current selected versions and checksums; no local build.",
+    "imageDigests": [],
+    "published": false,
+    "rolledOut": false,
+    "diskBeforeBuildAttempt": "494 GiB available at resume; Docker/Podman unavailable locally",
+    "probe": "docker --host=unix:///var/run/docker.sock info: docker: command not found; stat: both /var/run/docker.sock and /run/codex-docker/docker.sock do not exist",
+    "ciPrepared": {
+      "workflow": ".github/workflows/container-build.yml",
+      "job": "provider-variants",
+      "architectures": [
+        "amd64",
+        "arm64"
+      ],
+      "providerSets": [
+        "manifest default (existing jobs)",
+        "all registered providers together (new jobs)"
+      ],
+      "freshBuildFlags": [
+        "--pull",
+        "--no-cache"
+      ],
+      "evidence": [
+        "provider-versions-<arch>.txt",
+        "image-id-<arch>.txt"
+      ],
+      "result": "Executed successfully for both native provider matrices in run 50737723570; configuration IDs are recorded separately from unpublished OCI digests."
+    },
+    "imageConfigIds": {
+      "amd64": "sha256:c2f822b5b4c211fd061151cdd2f7006b163eebe921718557e3723674bd24c7b7",
+      "arm64": "sha256:4f4f26575d21c95fe79fad82c7e976fe7a042345ae2dc75bd7e8f9944ad70c58"
+    },
+    "adapterEra": {
+      "note": "Runs before the Gemini, sudo and #6066 changes; not evidence for them.",
+      "run": 50741386251,
+      "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50741386251",
+      "revision": "1e954c547",
+      "status": "success: container, container-arm64, provider-variants amd64 and arm64",
+      "providerImages": {
+        "amd64": {
+          "configId": "sha256:6a1d281f153e7d6ec82a07faddcc138656c1ae2d185a74ebc30d9cea13488915"
+        },
+        "arm64": {
+          "configId": "sha256:f9a4940e1b950b678da5e1488193fd9a9d479ec26f598941acfdff5f7010eb2a"
+        }
+      },
+      "versions": {
+        "claude": "2.1.353",
+        "codex": "0.179.0",
+        "gemini": "0.68.0",
+        "deepseek": "2.1.353"
+      },
+      "amd64SelfCheck": "22 toolchains verified, including ShellCheck 0.12.0, Semgrep 1.190.0, Node 24.24.0 and Rust 1.99.1 (Floci 2.7.0 then, since excluded)"
+    },
+    "refreshed": {
+      "run": 51234240236,
+      "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/51234240236",
+      "revision": "0f00a1a340fa4b4ddd07efb6c57a9d4bf5fd4dbe",
+      "note": "container/ is unchanged after this revision.",
+      "status": "success: container, container-arm64, provider-variants amd64 and arm64, aws-emulator",
+      "providerImages": {
+        "amd64": {
+          "configId": "sha256:8201dbd7d1073cfaf5e463bbcd68f1b6f36825d99f246a4982ac1bf57a540996"
+        },
+        "arm64": {
+          "configId": "sha256:4081491a2b16b61eaeea99cddb5bc893d76848d7b101997a7dab4d389ddc9382"
+        }
+      },
+      "versions": {
+        "claude": "2.1.354",
+        "codex": "0.179.0",
+        "gemini": "0.74.1",
+        "deepseek": "2.1.354"
+      },
+      "selfCheck": "21 toolchains verified against the manifest on both architectures"
+    }
+  },
+  "revalidatedAt": "2026-12-23T02:05:00Z",
+  "comparisonBase": "684ce0443fd4344344282814a1e1a7e96851926b",
+  "generatedRuntimeParity": {
+    "node": "FLEET_NODE_VERSION, retaining #6015/#6016 controls",
+    "deno": "Exact version derived from the bin image tag; no floating v2.x in the two generated jobs",
+    "npm": "Manifest version and noarch checksum",
+    "shellcheck": "Manifest version and AMD64 archive checksum; publication gate enforces the generated CLI version independently of its shell-file selection",
+    "gitleaks": "Manifest version and AMD64 archive checksum; full-range and merged-result scans; prompt example matches template",
+    "rust": "Manifest version as default; existing owner-controlled matrices are not overwritten"
+  },
+  "validation": {
+    "coreAndParity": "318 focused tests passed on the final functional state; the full gate also passed both unit passes.",
+    "providerAndCredentialSuites": "200 parallel + 36 serial tests passed",
+    "actionlint": "passed on the 7 changed workflows",
+    "supplyChain": "no findings: 16 workflows, 81 Action uses, 59 scripts, 99 Deno invocations; inventory regenerated",
+    "fullQuality": "PASSED (with skipped checks): parallel and serial unit passes, lint, type check, formatter, Semgrep, Gitleaks, workflow hygiene, completeness and documentation checks. Config integration skipped (no worker config); Checkov skipped (no pinned executable/image/runtime).",
+    "manifestGate": "PASSED: 945 tests, 0 failures, 1 ignored",
+    "gateRepairs": "370 focused tests passed after adapting the matrix to required-context expansion, preserving third-party allow-list coverage through Deno/codecov, retaining the Dependabot regression fixture and regenerating inventory.",
+    "awsReference": "exit 0 on aws-emulator 1.0.1353 and AWS CLI 2.44.6 (ARM64): 30 assertions, 11 resources, no exempt resource"
+  },
+  "resumeVerification": {
+    "checkedAt": "2026-12-21T05:24:38.002627+00:00",
+    "main": "684ce0443fd4344344282814a1e1a7e96851926b",
+    "classification": "partially superseded",
+    "awsReference": {
+      "command": "sudo -n -u agent -- bash infra/cloudformation/test-aws-emulator.sh",
+      "result": "exit 0; 22 assertions passed; 10 resources property-checked",
+      "unsupported": "AWS::EC2::Instance MetadataOptions is not applied by the emulator; existing documented gap reproduced."
+    },
+    "shellcheck": {
+      "hostVersion": "0.11.0",
+      "selectedVersion": "0.12.0",
+      "releaseAssetDownload": "GitHub release-asset API redirect was forbidden; no version-check bypass used."
+    },
+    "ci": {
+      "run": 50734749852,
+      "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50734749852",
+      "revision": "b730a4feb9ad1d6df904a636c94290123b91a5c8",
+      "status": "completed successfully: changes, default AMD64, default ARM64, provider-variants AMD64 and ARM64",
+      "providerImages": {
+        "amd64": {
+          "configId": "sha256:d5826ac9da953b6434568b0e4e50406d5af35257c2c8ac4a68f58719555324f5",
+          "versions": {
+            "claude": "2.1.322 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.322 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
+          "scope": "Earlier checkpoint container definition, before the Ruby base refresh; config ID, not a registry manifest digest."
+        },
+        "arm64": {
+          "configId": "sha256:ffbaec62de741736434690205ba52228923bdf11d627fdb02fd986b549b30626",
+          "versions": {
+            "claude": "2.1.322 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.322 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7",
+          "scope": "Earlier checkpoint container definition, before the Ruby base refresh; config ID, not a registry manifest digest."
+        }
+      },
+      "logs": "The GitHub results-receiver log host returned Forbidden; uploaded provider-version/image-ID artefacts were retrieved successfully."
+    },
+    "releaseRecheck": {
+      "checkedAt": "2026-12-21T05:21:33.751528+00:00",
+      "components": 43,
+      "browserEntriesLeftWithOwner": 2,
+      "actionRefsVerified": 17,
+      "source": "Current authoritative source URLs and results are stored in each component/action recheck field."
+    },
+    "validation": {
+      "fullQuality": "PASSED with skipped config integration and Checkov; unit stage took 555.2s",
+      "shellcheckTargeted": "227 passed, 0 failed before adding the final conflicting-selection assertion; the final full gate passed with that assertion",
+      "containerTargeted": "186 passed, 0 failed",
+      "awsReference": "exit 0: 22 assertions, 10 resources; MetadataOptions documented unsupported gap"
+    },
+    "nativeProviderQualification": {
+      "version": "2.1.353",
+      "platforms": [
+        {
+          "architecture": "x64",
+          "package": "@anthropic-ai/claude-code-linux-x64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.353.tgz",
+          "tarballSha256": "5f988c55cc8cd6f5bfaa8158ab31c46cfacb715d1123f068c1eccfb7c79e7e87",
+          "integrity": "sha512-LLVrbo5J4D4//6I7dIgjByiWa11cKTS4Urj61LyE454PR8oa4jnp9xmDXqTihZ9qd6tvGhVaxwHvUBsM2htqcg==",
+          "binarySha256": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
+          "checkedAt": "2026-12-21T05:39:19.881021+00:00",
+          "publishedAt": "2026-12-18T17:39:47.684Z"
+        },
+        {
+          "architecture": "arm64",
+          "package": "@anthropic-ai/claude-code-linux-arm64",
+          "version": "2.1.353",
+          "source": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/2.1.353",
+          "tarball": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.353.tgz",
+          "tarballSha256": "123ec2e9629686ea53223cd3e7d0f98bab3745ed08989022b06af3bd18852e2a",
+          "integrity": "sha512-iMeS4NTdjNypoqMUR+m/trI72QFVaFtNxKO6WsOHksDU3K+YLNBc759A3dxiz5qfIAxsplElfzlqMQc+GU7qnQ==",
+          "binarySha256": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c",
+          "checkedAt": "2026-12-21T05:39:20.858389+00:00",
+          "publishedAt": "2026-12-18T17:39:05.037Z"
+        }
+      ],
+      "protocol": [
+        {
+          "provider": "claude",
+          "requested": "fable",
+          "served": "claude-fable-5-2"
+        },
+        {
+          "provider": "claude",
+          "requested": "opus",
+          "served": "claude-opus-5-5"
+        },
+        {
+          "provider": "claude",
+          "requested": "sonnet",
+          "served": "claude-sonnet-5-5"
+        },
+        {
+          "provider": "claude",
+          "requested": "haiku",
+          "served": "claude-haiku-5-5"
+        },
+        {
+          "provider": "deepseek",
+          "requested": "deepseek-v4",
+          "served": "deepseek-v4"
+        }
+      ],
+      "credentials": "Fixture-only loopback headers asserted: Claude API key; DeepSeek selected bearer and no Anthropic API key. Registered provider invocation/environment builders used. No live provider contacted.",
+      "directDistributionCrossCheck": "Both native CI provider builds passed the unchanged installer checksum checks and reported 2.1.353; run 50737723570."
+    },
+    "semgrepMirror": "GitHub Packages version metadata refused this credential with HTTP 403 (read:packages required); no credential scope was expanded.",
+    "sudoTracker": "Debian security tracker also returned HTTP 403; no currency claim added.",
+    "nativeProviderCi": {
+      "run": 50737723570,
+      "url": "https://github.com/stSoftwareAU/VibeCoder/actions/runs/50737723570",
+      "revision": "047068871068c4b1993bc2c1430dc81eff9adb86",
+      "status": "Both native provider-variants jobs passed; default AMD64 job still running.",
+      "providerImages": {
+        "amd64": {
+          "configId": "sha256:c2f822b5b4c211fd061151cdd2f7006b163eebe921718557e3723674bd24c7b7",
+          "versions": {
+            "claude": "2.1.353 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.353 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+          "scope": "Current selected runtime pins. Manifest notes changed subsequently; this is the named checkpoint build, not a publication digest."
+        },
+        "arm64": {
+          "configId": "sha256:4f4f26575d21c95fe79fad82c7e976fe7a042345ae2dc75bd7e8f9944ad70c58",
+          "versions": {
+            "claude": "2.1.353 (Claude Code)",
+            "codex": "codex-cli 0.179.0",
+            "gemini": "0.68.0",
+            "deepseek": "2.1.353 (Claude Code)"
+          },
+          "baseImage": "docker.io/library/ruby:3.4-trixie@sha256:91a3d72825fc895c2dc4a3216a5c354e67a6989ae1d009229bb6904d25ac9bf0",
+          "scope": "Current selected runtime pins. Manifest notes changed subsequently; this is the named checkpoint build, not a publication digest."
+        }
+      }
+    }
+  }
+}

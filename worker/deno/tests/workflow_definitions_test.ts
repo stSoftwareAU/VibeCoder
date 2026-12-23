@@ -1011,30 +1011,11 @@ Deno.test("workflow_definitions - has specs in all three categories", () => {
 // Org-level secret wiring (Issue #1636)
 // ---------------------------------------------------------------------------
 //
-// The organisation provides three standard secrets that the standard
+// The organisation provides standard secrets that the standard
 // workflow templates must wire up where applicable:
-// - GITLEAKS_LICENSE  — required by gitleaks/gitleaks-action for org licensing.
 // - ACTIONS_PUSH      — PAT used by PR-creation actions so downstream
 //                       workflows fire on the resulting PR.
 // - CODECOV_TOKEN     — uploads coverage reports to Codecov.
-
-Deno.test(
-  "workflow_definitions - gitleaks template wires GITLEAKS_LICENSE secret",
-  () => {
-    const spec = WORKFLOW_SPECS.find((s) => s.id === "gitleaks");
-    assertNotEquals(spec, undefined, "gitleaks spec missing");
-    assertEquals(
-      spec!.template.includes("GITLEAKS_LICENSE"),
-      true,
-      "gitleaks template should reference GITLEAKS_LICENSE",
-    );
-    assertEquals(
-      spec!.template.includes("secrets.GITLEAKS_LICENSE"),
-      true,
-      "gitleaks template should pull GITLEAKS_LICENSE from secrets",
-    );
-  },
-);
 
 Deno.test(
   "workflow_definitions - cargo-upgrade template uses ACTIONS_PUSH for PR creation",
@@ -1270,43 +1251,8 @@ Deno.test(
 );
 
 // ---------------------------------------------------------------------------
-// Issue #1756 — gitleaks-action's computed `<base_sha>^..<head_sha>` rev-range
-// fails on the runner unless the PR base branch is explicitly fetched
-// before the action runs. Mirror the private-repo-14 quality.yml pattern.
-// ---------------------------------------------------------------------------
-
-Deno.test(
-  "workflow_definitions - gitleaks template fetches PR base branch before action",
-  () => {
-    const spec = WORKFLOW_SPECS.find((s) => s.id === "gitleaks");
-    assertNotEquals(spec, undefined, "gitleaks spec missing");
-    const t = spec!.template;
-    assertEquals(
-      t.includes("Fetch base branch"),
-      true,
-      "gitleaks template must include 'Fetch base branch' step (Issue #1756)",
-    );
-    assertEquals(
-      t.includes("github.base_ref"),
-      true,
-      "gitleaks template must use github.base_ref to fetch base branch",
-    );
-    assertEquals(
-      t.includes("github.event_name == 'pull_request'"),
-      true,
-      "gitleaks fetch-base step must be guarded by pull_request event",
-    );
-    // The fetch must happen BEFORE the gitleaks-action invocation,
-    // otherwise the rev-range still fails.
-    const fetchIdx = t.indexOf("Fetch base branch");
-    const actionIdx = t.indexOf("gitleaks/gitleaks-action");
-    assertEquals(
-      fetchIdx >= 0 && actionIdx >= 0 && fetchIdx < actionIdx,
-      true,
-      "Fetch base branch step must precede gitleaks-action invocation",
-    );
-  },
-);
+// The full-history checkout and range scans are exercised in
+// gitleaks_pr_workflow_5436_test.ts for both local and generated workflows.
 
 Deno.test(
   "workflow_definitions - gitleaks template parses as valid YAML",
@@ -1342,59 +1288,6 @@ Deno.test(
 );
 
 // ---------------------------------------------------------------------------
-// Gitleaks licence-less CLI fallback (Issue #2981)
-// ---------------------------------------------------------------------------
-//
-// gitleaks-action@v2 requires an org licence on org-owned repos, but
-// Dependabot-authored PRs never receive Actions secrets, so the licence
-// is empty and the action fails. The workflow must keep the licensed
-// action for normal PRs (licence present) AND fall back to the free,
-// open-source gitleaks CLI when the licence is absent.
-
-Deno.test(
-  "workflow_definitions - gitleaks template falls back to the open-source CLI when unlicensed",
-  () => {
-    const spec = WORKFLOW_SPECS.find((s) => s.id === "gitleaks");
-    assertNotEquals(spec, undefined, "gitleaks spec missing");
-    const t = spec!.template;
-    // Both branches must be present and mutually exclusive.
-    assertEquals(
-      t.includes("env.GITLEAKS_LICENSE != ''"),
-      true,
-      "licensed action must be gated on a present licence",
-    );
-    assertEquals(
-      t.includes("env.GITLEAKS_LICENSE == ''"),
-      true,
-      "CLI fallback must be gated on an absent licence",
-    );
-    // The fallback uses the gitleaks CLI binary, not the action.
-    assertEquals(
-      t.includes("gitleaks git"),
-      true,
-      "fallback must invoke the gitleaks CLI",
-    );
-    // Pinned version + checksum verification (supply-chain hardening).
-    assertEquals(
-      t.includes("GITLEAKS_VERSION"),
-      true,
-      "fallback must pin a gitleaks version",
-    );
-    assertEquals(
-      t.includes("sha256sum -c"),
-      true,
-      "fallback must verify the downloaded binary against a checksum",
-    );
-    // Job-level env exposes the licence so step `if:` can read it.
-    assertEquals(
-      /env:\s*\n\s*GITLEAKS_LICENSE:/.test(t),
-      true,
-      "GITLEAKS_LICENSE must be exposed at job level for the if: guard",
-    );
-  },
-);
-
-// ---------------------------------------------------------------------------
 // Gitleaks supply-chain hardening (Issue #1756)
 // ---------------------------------------------------------------------------
 //
@@ -1424,21 +1317,6 @@ Deno.test(
         `gitleaks template uses: line not pinned to 40-char SHA: "${line}"`,
       );
     }
-  },
-);
-
-Deno.test(
-  "workflow_definitions - gitleaks template references private-repo-14 canonical pattern",
-  () => {
-    const spec = WORKFLOW_SPECS.find((s) => s.id === "gitleaks");
-    assertNotEquals(spec, undefined, "gitleaks spec missing");
-    // The template must point reviewers at the canonical reference so a
-    // future regression is easy to diagnose.
-    assertEquals(
-      spec!.template.includes("private-repo-14"),
-      true,
-      "gitleaks template should reference the canonical private-repo-14 pattern",
-    );
   },
 );
 

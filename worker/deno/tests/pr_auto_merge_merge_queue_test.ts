@@ -113,6 +113,7 @@ async function arm(options: ArmOptions): Promise<ArmRun> {
     ghCommandFn,
     isBaseMergeQueuedFn: () => Promise.resolve(options.queued),
     isBaseProtectedFn: () => Promise.resolve(options.protectedBase ?? true),
+    isBaseStrictFn: () => Promise.resolve(true),
     directMergeFn: () => {
       directMergeCalls++;
       return Promise.resolve({

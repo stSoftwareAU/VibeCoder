@@ -102,6 +102,12 @@ export type MergeAttemptOutcome =
    */
   | { kind: "default_branch_unapproved" }
   /**
+   * A reviewer's latest review on the PR requests changes (Issue #5693). A
+   * deliberate hold, not a fault: the review flow answers it, and escalating
+   * would hand a healthy PR to a human.
+   */
+  | { kind: "changes_requested" }
+  /**
    * The PR's default-branch base requires a merge queue (Issue #4424). The
    * queue, not the worker, lands the PR, so the direct merge is withheld — a
    * deliberate hold, not a fault, and nothing to escalate.
@@ -222,6 +228,10 @@ export function classifyMergeAttempt(
     case "default_branch_unapproved":
       // The guard is holding the PR for a review (Issue #1082). The
       // blocking-PR stall watchdog reports the repo if the hold lasts.
+      return "await_checks";
+    case "changes_requested":
+      // A reviewer's request for changes is outstanding (Issue #5693); the
+      // review flow answers it and the next scan re-reads it.
       return "await_checks";
     case "merge_queue":
       // The base's merge queue lands the PR (Issue #4424). Nothing for the

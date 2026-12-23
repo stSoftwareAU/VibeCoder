@@ -28,9 +28,9 @@ import {
   type GateSkipDriftValue,
   gateSkipFindingId,
   type GateToolSkip,
-  ownManifestPath,
   scanGateSkipDrift,
 } from "../lib/gate_skip_drift_scanner.ts";
+import { ownManifestPath } from "../lib/guard_module_path.ts";
 import { parseContainerManifest } from "../lib/container_manifest.ts";
 import {
   _resetSuppressionAuthorAllowlist,

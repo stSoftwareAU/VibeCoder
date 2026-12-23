@@ -211,8 +211,8 @@ export function assertRoleSupported(
     };
   }
   const descriptor = agentProviderById(provider)!;
-  if (descriptor.toolDenialSettings) {
-    const built = descriptor.toolDenialSettings(requiredTools);
+  if (descriptor.toolDenials) {
+    const built = descriptor.toolDenials(requiredTools);
     return built.ok ? undefined : {
       kind: "missing_tool_support",
       message: `${built.refusal.message}, so it cannot carry the ${role} role`,

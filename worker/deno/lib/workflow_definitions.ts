@@ -8,6 +8,7 @@
  * Issue #1392: Define expected GitHub Actions workflow specifications per language.
  */
 
+import { SHELLCHECK_TEMPLATE_SCAN } from "./shellcheck_template.ts";
 import type { RepoVisibility } from "./repo_visibility.ts";
 import {
   CANONICAL_MINIMUM_DEPENDENCY_AGE,
@@ -16,6 +17,14 @@ import {
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
 import { FLEET_NODE_VERSION } from "./node_runtime_policy.ts";
 import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
+import {
+  CONTAINER_DENO_VERSION,
+  CONTAINER_RUST_VERSION,
+  GITLEAKS_PIN,
+  MARKDOWNLINT_CLI2_VERSION,
+  NPM_PIN,
+  SHELLCHECK_PIN,
+} from "./workflow_tool_pins.ts";
 
 // ---------------------------------------------------------------------------
 // Shared hardening fragments (Issue #1639)
@@ -97,16 +106,6 @@ const CHECKOUT_NO_CREDENTIALS = `        with:
           persist-credentials: false`;
 
 /**
- * Exact `markdownlint-cli2` version installed by the Markdown lint template.
- *
- * A `run:` install is not a manifest, so no dependency manager governs it —
- * an unpinned install resolves to whatever the registry serves at run time,
- * outside the 24h supply-chain quarantine. Bump this in lock-step with
- * `container/tools.json` and `.github/workflows/markdown-lint.yml`.
- */
-const MARKDOWNLINT_CLI2_VERSION = "0.24.2";
-
-/**
  * Exact `cargo-audit` version installed by the cargo-audit template.
  *
  * A `run:` install is not a manifest, so no dependency manager governs it.
@@ -116,7 +115,7 @@ const MARKDOWNLINT_CLI2_VERSION = "0.24.2";
  * Bump in lock-step with `.github/workflows/cargo-audit.yml`, which tests keep
  * equal to this constant, so bumps stay deliberate.
  */
-const CARGO_AUDIT_VERSION = "0.22.2";
+const CARGO_AUDIT_VERSION = "0.23.0";
 
 /**
  * setup-node pinned to the fleet's patched Node, then the effective runtime
@@ -126,7 +125,19 @@ const SETUP_NODE_STEPS = `      - uses: ${pinnedAction("actions/setup-node")}
         with:
           node-version: "${FLEET_NODE_VERSION}"
       - name: Assert Node runtime
-        run: test "$(node --version)" = "v${FLEET_NODE_VERSION}"`;
+        run: test "$(node --version)" = "v${FLEET_NODE_VERSION}"
+      - name: Install the fleet npm
+        run: |
+          set -euo pipefail
+          workdir="$(mktemp -d)"
+          trap 'rm -rf "$workdir"' EXIT
+          archive="$workdir/npm.tgz"
+          curl -fsSL --retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20 \\
+            -o "$archive" "https://registry.npmjs.org/npm/-/npm-${NPM_PIN.version}.tgz"
+          echo "${NPM_PIN.sha256.noarch}  $archive" | sha256sum -c -
+          npm install -g --ignore-scripts "$archive"
+          hash -r
+          test "$(npm --version)" = "${NPM_PIN.version}"`;
 
 /**
  * Exact `cargo-edit` version installed by the cargo-upgrade template.
@@ -139,6 +150,7 @@ const SETUP_NODE_STEPS = `      - uses: ${pinnedAction("actions/setup-node")}
  * equal to this constant, so bumps stay deliberate.
  */
 const CARGO_EDIT_VERSION = "0.13.14";
+const CARGO_LLVM_COV_VERSION = "0.9.4";
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -258,120 +270,85 @@ const gitleaks: WorkflowSpec = {
   capabilities: ["Secret scanning"],
   suggestedFilename: "gitleaks.yml",
   category: "security",
-  // Mirrors the canonical pattern in stSoftwareAU/private-repo-14
-  // (.github/workflows/quality.yml). gitleaks-action@v3 fails with
-  // ErrLicense on organisation-owned repos when GITLEAKS_LICENSE is
-  // unset (Issue #1636), so the licence env var is wired through.
-  // Dependabot-authored PRs never receive Actions secrets, so the
-  // licence is empty for them and the action would always fail
-  // (Issue #2981) — for those licence-less runs we fall back to the
-  // free, open-source gitleaks CLI, pinned by version and verified
-  // against a published SHA-256 checksum. Third-party actions are
-  // pinned to 40-character commit SHAs per the supply-chain hardening
-  // policy (Issue #1756) — tag hijack on actions/checkout or
-  // gitleaks-action would otherwise give an attacker access to every
-  // secret available to CI. Issue #594 refreshed the template against
-  // this repository's own gitleaks.yml: milestone-aware branch filter,
-  // credential persistence disabled on checkout, and a cancelling
-  // concurrency group. `worker/deno/tests/gitleaks_template_conformance_test.ts`
-  // locks those invariants.
+  // Use the container's verified CLI for licensed and licence-less PRs alike.
+  // The full-range and merged-result scans mirror our local PR job.
   template: `name: Gitleaks
 
-# Detect secrets in pull request diffs.
-#
-# Mirrors the canonical private-repo-14 pattern at
-# stSoftwareAU/private-repo-14/.github/workflows/quality.yml. Third-party
-# actions are pinned to 40-character commit SHAs (Issue #1756) so a
-# hijacked tag cannot exfiltrate CI secrets.
-#
-# gitleaks-action@v3 requires an organisation licence (GITLEAKS_LICENSE)
-# on org-owned repos (v2 behaved the same way). Dependabot-authored PRs
-# do not receive Actions secrets, so the licence is empty for them and
-# the action exits with ErrLicense before scanning (Issue #2981). For
-# those licence-less runs we fall back to the free, open-source gitleaks
-# CLI, which needs no licence.
-#
-# Deliberately omitted (Issue #594) so the template runs unmodified on a
-# freshly set-up repository, which has neither of them yet:
-#   - the \`environment: scanning-secrets\` gate that scopes the licence
-#     secret — add it once the GitHub
-#     Environment exists;
-#   - \`GITLEAKS_CONFIG: .github/gitleaks.toml\` — add it once the repo
-#     commits an allowlist config, and pass \`--config\` to the CLI
-#     fallback so both scanners share it.
-
+# No scanning-secrets environment or GITLEAKS_CONFIG is assumed in a new repo.
+# The open-source CLI needs no licence and uses the container's verified pin.
 on:
   pull_request:
-    # A GitHub branch filter \`*\` never matches a \`/\`, so the former
-    # \`["*"]\` read as "every branch" while silently skipping every
-    # \`milestone/<slug>\` PR (Issue #1300) — the dominant merge path. The
-    # targets are listed explicitly instead (Issues #3360, #594).
-    branches: [Develop, main, milestone/*]
+    branches: ${PULL_REQUEST_BRANCHES}
 
 permissions:
   contents: read
   pull-requests: read
 
-# Only the latest commit's result matters for a PR check, so a per-ref
-# group with cancellation stops rapid pushes spawning parallel,
-# redundant runs (Issue #2972).
-concurrency:
-  group: \${{ github.workflow }}-\${{ github.ref }}
-  cancel-in-progress: true
+${CONCURRENCY_BLOCK}
 
 jobs:
   gitleaks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Exposed at job level so step-level \`if:\` can branch on whether the
-    # org licence secret is present — the \`secrets\` context is not
-    # available in \`if:\` conditions, but \`env\` is.
-    env:
-      GITLEAKS_LICENSE: \${{ secrets.GITLEAKS_LICENSE }}
     steps:
       - uses: ${pinnedAction("actions/checkout")}
         with:
-          # Nothing here pushes, so the job token must not be left behind
-          # in .git/config where a later step could read it.
           persist-credentials: false
+          # Full history, so both ends of base..head resolve. On a pull
+          # request checkout leaves HEAD at refs/pull/N/merge, the merged
+          # result the last step scans.
           fetch-depth: 0
-      # Fetch the PR base branch so the computed commit range
-      # (\`<base_sha>..<head_sha>\`) resolves on the runner. Without this
-      # step gitleaks fails with "fatal: Invalid revision range" because
-      # the base ref is not in the shallow checkout (Issue #1756).
-      # Mirrors the private-repo-14 quality.yml pattern.
-      - name: Fetch base branch
-        if: github.event_name == 'pull_request'
+      - name: Install gitleaks
         env:
-          BASE_REF: \${{ github.base_ref }}
-        run: git fetch origin "$BASE_REF:$BASE_REF" || true
-      # Licensed path: when the org Gitleaks Pro licence (Issue #1636) is
-      # available, use the upstream action so the licence is applied.
-      - name: Gitleaks (licensed action)
-        if: env.GITLEAKS_LICENSE != ''
-        uses: ${pinnedAction("gitleaks/gitleaks-action")}
+          GITLEAKS_VERSION: "${GITLEAKS_PIN.version}"
+          GITLEAKS_SHA256: "${GITLEAKS_PIN.sha256.amd64}"
+        run: |
+          set -euo pipefail
+          # Pinned by version and verified against a published SHA-256
+          # checksum so a tampered release cannot run in CI.
+          mkdir -p "$RUNNER_TEMP/bin"
+          gl="gitleaks_\${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$gl" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v\${GITLEAKS_VERSION}/\${gl}"
+          echo "\${GITLEAKS_SHA256}  \${gl}" | sha256sum -c -
+          tar -xzf "$gl" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan every commit in the pull request (base..head)
         env:
-          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: \${{ secrets.GITLEAKS_LICENSE }}
-      # Licence-less fallback (e.g. Dependabot PRs, Issue #2981): the free
-      # open-source gitleaks CLI needs no licence. It scans the PR commit
-      # range, mirroring the action's diff scan.
-      - name: Gitleaks (open-source CLI fallback)
-        if: env.GITLEAKS_LICENSE == ''
-        env:
-          GITLEAKS_VERSION: "8.30.1"
-          GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
           BASE_SHA: \${{ github.event.pull_request.base.sha }}
           HEAD_SHA: \${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          archive="gitleaks_\${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          url="https://github.com/gitleaks/gitleaks/releases/download/v\${GITLEAKS_VERSION}/\${archive}"
-          curl -sSfL "$url" -o "$archive"
-          echo "\${GITLEAKS_SHA256}  \${archive}" | sha256sum -c -
-          tar -xzf "$archive" gitleaks
-          ./gitleaks git --redact --no-banner --exit-code 1 \\
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            if ! git cat-file -e "\${sha}^{commit}" 2>/dev/null; then
+              echo "::error::commit \${sha} is not in the checkout, so \${BASE_SHA}..\${HEAD_SHA} cannot be scanned"
+              exit 1
+            fi
+          done
+          count="$(git rev-list --count "\${BASE_SHA}..\${HEAD_SHA}")"
+          echo "Scanning \${count} commit(s): \${BASE_SHA}..\${HEAD_SHA}"
+          gitleaks git \
+            --redact --no-banner --exit-code 1 \
             --log-opts="--diff-merges=first-parent \${BASE_SHA}..\${HEAD_SHA}" .
+      - name: Scan the merged result (refs/pull/N/merge)
+        env:
+          HEAD_SHA: \${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          merge_sha="$(git rev-parse HEAD)"
+          if ! second_parent="$(git rev-parse --verify --quiet "\${merge_sha}^2")" \
+            || [ "$second_parent" != "$HEAD_SHA" ]; then
+            echo "::error::HEAD \${merge_sha} is not the merge of the PR head \${HEAD_SHA}, so the merged result cannot be scanned"
+            exit 1
+          fi
+          base_tip="$(git rev-parse "\${merge_sha}^1")"
+          echo "Scanning the merged result: \${base_tip}..\${merge_sha}"
+          # --first-parent diffs the merge against the base tip, the diff a
+          # squash merge lands. \`-1 -p <merge>\` alone shows no diff for a
+          # merge commit and scans nothing.
+          gitleaks git \
+            --redact --no-banner --exit-code 1 \
+            --log-opts="--first-parent --diff-merges=first-parent -1 \${merge_sha}" .
 `,
 };
 
@@ -691,7 +668,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # A pull request fails only on advisory exposure the base branch does
       # not already have, at every severity: a new advisory, crate version,
@@ -901,7 +878,7 @@ ${
 ${CHECKOUT_NO_CREDENTIALS}
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-audit --version ${CARGO_AUDIT_VERSION}
       # An advisory is tracked by marker "vibe-advisory-track" on the first
       # line of one open issue per advisory and crate. A repeated run updates
@@ -1203,7 +1180,7 @@ const cargoUpgradeUpdate: DependencyUpdate = {
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
       - run: cargo install --locked cargo-edit --version ${CARGO_EDIT_VERSION}
       - run: cargo upgrade
       - run: cargo update
@@ -1265,7 +1242,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       # name — it is named explicitly instead (Issue #3645).
       - uses: ${pinnedAction("dtolnay/rust-toolchain")}
         with:
-          toolchain: stable
+          toolchain: "${CONTAINER_RUST_VERSION}"
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy -- -D warnings
@@ -1274,7 +1251,7 @@ ${CHECKOUT_NO_CREDENTIALS}
       # the ref name (Issue #3645).
       - uses: ${pinnedAction("taiki-e/install-action")}
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov@${CARGO_LLVM_COV_VERSION}
       - run: cargo llvm-cov --lcov --output-path lcov.info
       - uses: ${pinnedAction("codecov/codecov-action")}
         with:
@@ -1293,7 +1270,7 @@ const denoOutdatedUpdate: DependencyUpdate = {
   jobId: "outdated",
   steps: `      - uses: ${pinnedAction("denoland/setup-deno")}
         with:
-          deno-version: v2.x
+          deno-version: "${CONTAINER_DENO_VERSION}"
       # Supply-chain quarantine via native Deno tooling (Issues #2540, #2539):
       # external Deno deps must be at least 24h old (${CANONICAL_MINIMUM_DEPENDENCY_AGE} floor),
       # but the floor is passed only where the repo configures no age of its own.
@@ -1383,7 +1360,7 @@ jobs:
 ${CHECKOUT_NO_CREDENTIALS}
       - uses: ${pinnedAction("denoland/setup-deno")}
         with:
-          deno-version: v2.x
+          deno-version: "${CONTAINER_DENO_VERSION}"
       - run: deno lint
       - run: deno fmt --check
       - run: deno check .
@@ -2039,11 +2016,26 @@ jobs:
     steps:
       - uses: ${pinnedAction("actions/checkout")}
 ${CHECKOUT_NO_CREDENTIALS}
+      - name: Install ShellCheck
+        env:
+          SHELLCHECK_VERSION: "${SHELLCHECK_PIN.version}"
+          SHELLCHECK_SHA256: "${SHELLCHECK_PIN.sha256.amd64}"
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/shellcheck.tar.xz"
+          curl -fsSL --retry 8 -o "$archive" \\
+            "https://github.com/koalaman/shellcheck/releases/download/v\${SHELLCHECK_VERSION}/shellcheck-v\${SHELLCHECK_VERSION}.linux.x86_64.tar.xz"
+          echo "\${SHELLCHECK_SHA256}  \${archive}" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xJf "$archive" -C "$RUNNER_TEMP/bin" --strip-components=1 "shellcheck-v\${SHELLCHECK_VERSION}/shellcheck"
+          "$RUNNER_TEMP/bin/shellcheck" --version | grep -Fx "version: \${SHELLCHECK_VERSION}"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
       - name: Run ShellCheck
-        uses: ${pinnedAction("ludeeus/action-shellcheck")}
-        with:
-          scandir: .
-          severity: warning
+        run: |
+${
+    SHELLCHECK_TEMPLATE_SCAN.split("\n").map((line) => `          ${line}`)
+      .join("\n")
+  }
 `,
 };
 

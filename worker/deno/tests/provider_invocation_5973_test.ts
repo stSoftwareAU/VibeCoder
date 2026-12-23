@@ -33,6 +33,7 @@ import {
 import { resolveOwnUid } from "../lib/private_cache_dir.ts";
 import { runClaudeWithTimeout } from "../lib/claude_runner.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
+import { writeGeminiRunSettings } from "../lib/gemini_settings.ts";
 
 const SESSION = "12345678-1234-4234-8234-123456789abc";
 
@@ -280,6 +281,68 @@ Deno.test("Issue #5973: Gemini login and conversation survive a private invocati
     await retry.invocation.finish();
   } finally {
     await fixture.cleanup();
+  }
+});
+
+Deno.test("Issue #6017: Gemini's MCP home sits on the private invocation, for an API key and a login alike", async () => {
+  for (const login of [false, true]) {
+    const fixture = await providerInvocationFixture();
+    try {
+      if (login) {
+        const seed = `${fixture.dir}/seed`;
+        await Deno.mkdir(seed);
+        await Deno.writeTextFile(
+          `${seed}/oauth_creds.json`,
+          JSON.stringify({ refresh_token: "synthetic-google-refresh" }),
+          { mode: 0o600 },
+        );
+        fixture.parent.GEMINI_CLI_HOME = `${fixture.dir}/google-login`;
+        await initialiseGeminiHome(seed, fixture.env);
+      }
+      const mcpConfigPath = `${fixture.dir}/mcp.json`;
+      await Deno.writeTextFile(
+        mcpConfigPath,
+        JSON.stringify({ mcpServers: { graft: { command: "graft" } } }),
+      );
+      const run = await fixture.prepare("gemini", SESSION);
+      const settings = await writeGeminiRunSettings({
+        disallowedTools: [],
+        env: (name) => name === "TMPDIR" ? fixture.dir : undefined,
+        mcpConfigPath,
+        childEnv: run.child,
+      });
+      assert(settings.ok, settings.ok ? "" : settings.error.message);
+      const home = `${settings.value.env.GEMINI_CLI_HOME}/.gemini`;
+      assertEquals(
+        JSON.parse(await Deno.readTextFile(`${home}/settings.json`)).mcpServers,
+        { graft: { command: "graft" } },
+      );
+      if (login) {
+        assertEquals(
+          await Deno.realPath(`${home}/oauth_creds.json`),
+          `${run.config}/.gemini/oauth_creds.json`,
+        );
+      }
+      await run.invocation.started();
+      await Deno.mkdir(`${home}/tmp/repo/chats`, { recursive: true });
+      await Deno.writeTextFile(
+        `${home}/tmp/repo/chats/session.json`,
+        "mcp-conversation",
+      );
+      await run.invocation.finish(SESSION);
+      await settings.value.cleanup();
+
+      const retry = await fixture.prepare("gemini", SESSION);
+      assertEquals(
+        await Deno.readTextFile(
+          `${retry.config}/.gemini/tmp/repo/chats/session.json`,
+        ),
+        "mcp-conversation",
+      );
+      await retry.invocation.finish();
+    } finally {
+      await fixture.cleanup();
+    }
   }
 });
 
@@ -846,6 +909,29 @@ Deno.test("Issue #5973: private namespaces hide unselected providers, concurrent
             assert(result.ok);
             assertEquals(result.value.exitCode, 0);
             assertEquals(result.value.output, "harmless-runner-operation");
+          },
+        );
+        // Issue #6017: the runner isolates Gemini before it writes the MCP home.
+        await withAgentStub(
+          'cp "$GEMINI_CLI_HOME/.gemini/settings.json" "$(dirname "$0")/settings.json"; printf \'{"type":"message","role":"assistant","content":"ok"}\\n{"type":"result","status":"success"}\\n\'',
+          async (stub) => {
+            const result = await runClaudeWithTimeout({
+              clock: fakeClock(),
+              prompt: "harmless operation",
+              agentProvider: "gemini",
+              agentBinaryPath: stub.path,
+              parentEnv: fixture.parent,
+              env: fixture.env,
+              workDir: fixture.parent.WORK_DIR,
+              cwd: fixture.parent.WORK_DIR,
+              mcpConfig: true,
+              timeoutSeconds: 60,
+            });
+            assert(result.ok, result.ok ? "" : result.error.message);
+            const settings = JSON.parse(
+              await Deno.readTextFile(`${stub.dir}/settings.json`),
+            );
+            assert(Object.keys(settings.mcpServers).length > 0);
           },
         );
       },

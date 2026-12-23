@@ -2275,8 +2275,8 @@ before it can use it, and it greps instead (Issue #2435). The exemption is per
 server, so nothing else the run carries is loaded up front, and Codex — which
 reads only `command`, `args` and `env` — never sees it. The server is rooted at the checkout the graph was built in,
 named in its arguments rather than a `cwd`, for the same reason CodeGraph's is
-(Issue #2200). Gemini takes MCP servers too (Issue #5343): its per-run settings
-file (`GEMINI_CLI_SYSTEM_SETTINGS_PATH`) carries the `graft` entry, restricted
+(Issue #2200). Gemini takes MCP servers too (Issue #5343): its per-run
+user settings (`GEMINI_CLI_HOME`) carry the `graft` entry, restricted
 by `--allowed-mcp-server-names`, so a Gemini run gets the same `command`,
 `args` and `env` Codex does (it does not read `alwaysLoad` either). A run whose
 tools were not handed over reports no query figure at all, so "could not ask" is
@@ -5939,9 +5939,11 @@ gates do (see that bullet):
    - `shellcheck` on changed `.sh` files when a tracked workflow contains the
      supported `find . -name "*.sh" -type f -exec shellcheck … {} +` form, or on
      the action's named shell files and executable extensionless shell scripts for a
-     `ludeeus/action-shellcheck` step (the shape the worker syncs into Bash
-     repositories) that sets only `scandir: .` and `severity`, which the gate
-     runs as `--severity=<level>`. The gate carries the
+     `ludeeus/action-shellcheck` step that sets only `scandir: .` and
+     `severity`, which the gate runs as `--severity=<level>`. The generated
+     ShellCheck template now installs the manifest CLI and emits a shared
+     scan script; the gate recognises that complete script and applies the
+     same shell-file selection with `--severity=warning`. The gate carries the
      workflow's options (including exclusions, an explicit shell dialect and
      value-taking options such as `-S warning` or `--enable all`) and runs from
      the repository root. It selects the nearest tracked `.shellcheckrc` or
@@ -5952,9 +5954,12 @@ gates do (see that bullet):
      remaining tracked files in the policy's scope; deleted scripts and symlinks
      are omitted. A symlinked config or delegated script is refused; symlinked
      workflows are ignored. Workflow, configuration and delegated-script reads
-     are capped at 1 MiB and refused above it. For a `find` policy the
-     gate checks the available binary against the version declared by CI
-     before running it (an action-managed ShellCheck declares none). A CI step
+     are capped at 1 MiB and refused above it. For a `find` policy or the
+     generated shared scan, the gate checks the available binary against the
+     version declared by CI before running it (a legacy action-managed
+     ShellCheck declares none). File selection is independent of that pin,
+     so a generated scan still checks named shell files and executable
+     extensionless shell scripts. A CI step
      that runs ShellCheck through a repository script, or inline in any other
      shape, is run as GitHub runs it (`bash --noprofile --norc -eo pipefail`,
      from the repository root), so the repository's own baseline and
@@ -6267,7 +6272,8 @@ non-fleet-approval policy), and its answer decides what happens:
 - **mergeable** — any other green PR goes through the pre-merge gate and is
   merged.
 - **merge refused** for any other reason (behind its base, head too recent, a
-  protection rule, a lookup failure) — a loud warning naming the PR and the
+  protection rule, a review requesting changes (`changes_requested`), a lookup
+  failure) — a loud warning naming the PR and the
   reason, and a retry next cycle. A green PR is never closed and never handed
   to abandon-and-redo.
 

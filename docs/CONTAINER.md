@@ -57,7 +57,7 @@ setting and [Containment](CONTAINMENT.md) for the boundary.
 | `jq`                             | GitHub release binary                               | Version + SHA-256 per architecture |
 | the coding-agent binaries (`claude`, …) | one `container/providers/<id>.sh` per id in `AGENT_PROVIDERS` | Version + SHA-256 per architecture |
 | the monitored-repository toolchains (below) | `toolchains` layers            | Version + SHA-256 per architecture |
-| `graft` (`@nanonets/graft`, worker runtime — the repo-context code graph) | npm tarball, then a rebuild of its seven native modules in the image | Version + SHA-256 (noarch tarball; the native modules are compiled, not downloaded) |
+| `graft` (`@nanonets/graft`, worker runtime — the repo-context code graph) | npm tarball with WASM grammars, then a graph retrieval smoke | Version + SHA-256 (noarch tarball) |
 | `playwright-core` + headless Chromium | npm tarball, then checksum-verified Chromium, headless-shell and ffmpeg zips, then `install --with-deps` | Version + SHA-256 (noarch tarball + chromium_* / headless_shell_* / ffmpeg_*); apt deps residual |
 
 Every version lives in [`container/tools.json`](../container/tools.json);
@@ -106,25 +106,25 @@ calls it. Its row says so, and it is deliberately absent from
 | `shellcheck`                                        | `shellcheck`                              | Every repo with a committed shell gate (`quality/shellcheck.sh`)                                |
 | `actionlint`                                        | `actionlint`                              | NEAT-AI-scorer                                                                                  |
 | `gitleaks` 8.30.1                                   | `gitleaks`                                | GRQ-AutoTrader and NEAT-AI-Explore, whose CI enforces a secret scan on every PR; this repo's own `quality.sh` gate (gitleaks stage, Issue #5121) |
-| `pwsh` 7.6.11 (PowerShell 7, tarball in `/opt/microsoft/powershell/7`) | `pwsh`                  | This repo's `.ps1` launcher suites — the gate runs the `run.ps1` ones and fails loud without it  |
+| `pwsh` 7.7.1 (PowerShell 7, tarball in `/opt/microsoft/powershell/7`) | `pwsh`                  | This repo's `.ps1` launcher suites — the gate runs the `run.ps1` ones and fails loud without it  |
 | `bats-core` 1.14.0                                  | `bats`                                    | NEAT-AI-core and NEAT-AI-scorer, whose gates run `bats tests/scripts` — skipped without it       |
 | `codespell` 2.4.3 (wheel in a `/opt/codespell` venv) | `codespell`                              | NEAT-AI-core's spelling check, and NEAT-AI-scorer's `scripts/spell-check.sh`, which exits 1 without it |
-| `uv` 0.13.14 (`uv` and `uvx` unpacked from the release wheel into `/usr/local/bin`) | `uv`, `uvx` | The Deno migration (phase 0): the Python runner for scripts moved off Deno and bash; no monitored repository's gate invokes it yet |
+| `uv` 0.14.0 (`uv` and `uvx` unpacked from the release wheel into `/usr/local/bin`) | `uv`, `uvx` | The Deno migration (phase 0): the Python runner for scripts moved off Deno and bash; no monitored repository's gate invokes it yet |
 | `pyyaml` 6.0.5 (wheel in the system interpreter's `purelib`) | *module* `yaml` — no command | NEAT-AI-core's workflow-assertion BATS suites, which parse workflow YAML with `python3 -c "import yaml"` |
 | `codegraph` 1.6.7 (bundle in `/opt/codegraph`, symlinked onto the PATH) | `codegraph` | The CodeGraph repo-context trial (Issue #2145) — the worker's own runs, not a monitored repository's gate |
 | `rtk` 1.4.0 (bare binary  in `/usr/local/bin`)      | `rtk`                                     | The RTK trial (Issue #2328) — the worker's own runs, not a monitored repository's gate           |
 | `tokeneconomizer` 0.1.0 (Apache-2.0, commit `264e7a7f32f0112a06aa83a97b9c2c4681563968`, `plugin/` and `tokeneconomizer/` under `/opt/tokeneconomizer`) | `tokeneconomizer` | The TokenEconomizer trial (Issue #4955, parent #4953) — the worker's own runs, not a monitored repository's gate; off by default: a host that sets `token_economizer.enabled` makes the worker load the plugin into its implementation, PR-feedback and CI-fix Claude runs; the image itself does not run it |
-| `aws-cli` 2.40.3 (official AWS CLI v2 zip, installed under `/usr/local/aws-cli`) | `aws` | The pinned client the AWS Emulator smoke test and the `aws-emulator-run` helper use (Issue #5109); not a monitored repository's gate. Its checksums were computed on GitHub-hosted runners because the worker container's egress proxy refuses `awscli.amazonaws.com` |
-| `aws-emulator` 1.0.385-1 (official prebuilt Debian package, extracted to `/opt/aws-emulator`) | `aws-emulator` | The AWS Emulator for isolated test runs (Issue #5109), run through the `aws-emulator-run` helper rather than started by hand or by the entrypoint; this repo's user of it is `infra/cloudformation/test-aws-emulator.sh` (Issue #5110). See [AWS Emulator and `aws-emulator-run`](CONTAINER-IMAGE.md#aws-emulator-and-aws-emulator-run) |
+| `aws-cli` 2.44.6 (official AWS CLI v2 zip, installed under `/usr/local/aws-cli`) | `aws` | The pinned client the AWS Emulator smoke test and the `aws-emulator-run` helper use (Issue #5109); not a monitored repository's gate. Its checksums were computed on another host because the worker container's egress proxy refuses `awscli.amazonaws.com` |
+| `aws-emulator` 1.0.1353-1 (official prebuilt Debian package, extracted to `/opt/aws-emulator`) | `aws-emulator` | The AWS Emulator for isolated test runs (Issue #5109), run through the `aws-emulator-run` helper rather than started by hand or by the entrypoint; this repo's user of it is `infra/cloudformation/test-aws-emulator.sh` (Issue #5110). See [AWS Emulator and `aws-emulator-run`](CONTAINER-IMAGE.md#aws-emulator-and-aws-emulator-run) |
 | `node` (LTS) + `markdownlint-cli2`                  | `node`, `npm`, `markdownlint-cli2`        | This repo's `check-markdownlint` stage, configured by `.markdownlint-cli2.jsonc`                |
 | `cspell` 10.7.0 (npm tarball, checksum-verified)    | `cspell`                                  | The pre-push gate's spelling stage for a repository that tracks a cspell config and whose CI runs cspell, e.g. GRQ's `docs/cspell.json` (Issue #3689) |
-| `semgrep` 1.182.1 (wheel in a `/opt/semgrep` venv)  | `semgrep`                                 | This repo's `semgrep` gate stage — without it that stage `SKIP`ped on every fleet run           |
-| `graft` 0.25.0 (npm tarball, then seven native modules compiled in the image) | `graft`                 | This repo's worker **runtime**, not a gate: Graft builds the tree-sitter code graph the repo-context injection reads |
+| `semgrep` 1.190.0 (wheel in a `/opt/semgrep` venv)  | `semgrep`                                 | This repo's `semgrep` gate stage — without it that stage `SKIP`ped on every fleet run           |
+| `graft` 0.31.0 (npm tarball and WASM grammars) | `graft`                 | This repo's worker **runtime**, not a gate: Graft builds the tree-sitter code graph the repo-context injection reads |
 
 `cargo-mutants` is no longer installed: the automatic mutation check it backed was retired from the completion and review-fix workflows (Issue #5095).
 
 `rust`, `cargo-deny`, `shellcheck`, `actionlint`, `gitleaks`, `pwsh`,
-`bats-core`, `codespell`, `uv`, `pyyaml`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
+`npm`, `bats-core`, `codespell`, `uv`, `pyyaml`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `brief` are installed by per-toolchain **fragments** — `container/toolchains/<id>.sh`, run by
 `container/install-toolchains.sh` with the ids the Containerfile names
 (Issue #1594). Each fragment reads its own version and per-architecture
 SHA-256 out of `container/tools.json` with `jq`, so the Containerfile carries
@@ -133,6 +133,15 @@ ids rather than `ARG` blocks; see
 that exemption honest. Adding one is a fragment, a `container/tools.json`
 entry carrying `fragment`, its path in `CONTAINER_IMAGE_INPUTS`, and the id
 added to one of the Containerfile's `install-toolchains.sh` runs.
+
+The remaining refresh and its verification gaps are recorded in
+[the #6017 audit](audits/container-refresh-6017.md). CI's markdown job installs
+npm through `container/toolchains/npm.sh`, just as the image does, and checks
+its effective version. Generated Node workflows embed the same manifest
+version and tarball checksum. The two local Cargo workflows read the Rust
+version from the manifest and assert `rustc`/`cargo` after installation;
+generated Rust workflows use that version as their default. This change does
+not overwrite existing repositories' MSRV or compiler-matrix workflows.
 
 Ten consequences worth knowing:
 
@@ -423,9 +432,9 @@ restate the pin as `ARG`s; `fragment` means `container/toolchains/<id>.sh`
 installs it and reads the pin from `container/tools.json` with `jq`, so the
 Containerfile states no version at all. `shellcheck`, `actionlint`,
 `cargo-deny`, `gitleaks`, `pwsh`, `bats-core`, `codespell`, `pyyaml`,
-`codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `rust` are fragments (Issues #1594, #1595, #1596, #1628, #2153, #2381, #4955 and #5109) —
+`npm`, `codegraph`, `rtk`, `tokeneconomizer`, `aws-cli`, `aws-emulator` and `rust` are fragments (Issues #1594, #1595, #1596, #1628, #2153, #2381, #4955 and #5109) —
 they are the fetch-verify-extract toolchains, whose `ARG` blocks
-and `RUN` bodies were the bulk of the Containerfile's size. `node`, `npm`,
+and `RUN` bodies were the bulk of the Containerfile's size. `node`,
 `markdownlint-cli2`, `graft` and `semgrep` keep `versionArg`: Node's layer must precede the provider layer, and
 the npm- and pip-installed tools have their own steps.
 
