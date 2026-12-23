@@ -538,7 +538,10 @@ bash `worker/run_core.sh` conductor. It sequences:
    repository's own trusted authors in the live snapshot
    (`liveTrustedAuthorsFor`, Issue #2734); then the hold is
    released and not added back for that PR. Otherwise the line is written
-   back and no second comment is posted. While a hold stands,
+   back and no second comment is posted. A delimiter pair left empty by the
+   deletion is filled in place, not joined by a second block. If the comment
+   fails after the body edit, the closers still drop their cached issue data
+   and a later pass posts it. While a hold stands,
    `closeIssuesForMergedPrs` does not mark its PR processed: it keeps the PR
    number in the `held` list of `merged_reconcile_watermarks.json` and looks
    at it again each pass, within the pass's PR and call budget, reading it by

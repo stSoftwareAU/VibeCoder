@@ -479,8 +479,12 @@ export async function ensureIssueClosedIfPrMerged(
         dependencyRecord.unreadable.length > 0
       ) {
         // Issue #4495: warn once per failure; an unchanged repeat is DEBUG.
-        const dependencyMessage =
-          "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)";
+        // Issue #6094: an error beside a hold is the hold comment's; the body
+        // edit before it succeeded.
+        const dependencyMessage = dependencyRecord.error !== undefined &&
+            dependencyRecord.externalHold !== undefined
+          ? "Recorded the merged PR's unmet criteria on the issue, but could not post the hold comment (Issue #6094)"
+          : "Could not record all of the merged PR's blocked criteria as dependencies (Issue #5892)";
         const dependencyContext = {
           repo,
           issueNumber,

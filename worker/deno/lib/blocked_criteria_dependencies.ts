@@ -199,13 +199,20 @@ export interface BlockedDependencyRecord {
     state: "recorded" | "kept" | "released" | "restored";
     refusal?: string;
   };
+  /**
+   * Why the attempt did not finish, so the closer retries it. When only the
+   * hold comment failed, `recorded` and `externalHold` still state what the
+   * body edit before it wrote (Issue #6094); on any other failure they are
+   * empty.
+   */
   error?: string;
 }
 
 /**
  * Whether the record attempt edited the issue body, so cached issue data is
  * stale: a `Depends on` line was added, or the external-action hold line was
- * added or written back after an untrusted deletion (Issue #6094).
+ * added or written back after an untrusted deletion (Issue #6094). True even
+ * when the hold comment after the edit failed.
  */
 export function dependencyRecordEditedBody(
   record: BlockedDependencyRecord,
@@ -364,23 +371,32 @@ export async function recordBlockedCriteriaDependencies(
         body,
       ]);
     }
-    if (commentToPost !== undefined) {
-      await ghCommandFn([
-        "issue",
-        "comment",
-        String(issueNumber),
-        "--repo",
-        repo,
-        "--body",
-        commentToPost,
-      ]);
-    }
-    return {
+    const record: BlockedDependencyRecord = {
       recorded: next.added.map(formatDependencyRef),
       unreadable,
       heldForDoable: 0,
       ...(externalHold ? { externalHold } : {}),
     };
+    if (commentToPost !== undefined) {
+      try {
+        await ghCommandFn([
+          "issue",
+          "comment",
+          String(issueNumber),
+          "--repo",
+          repo,
+          "--body",
+          commentToPost,
+        ]);
+      } catch (error) {
+        // The body is already edited: keep that fact, so the closers drop
+        // their cached issue data, and report the failure for a retry.
+        record.error = `could not post the hold comment: ${
+          error instanceof Error ? error.message : String(error)
+        }`;
+      }
+    }
+    return record;
   } catch (error) {
     return {
       recorded: [],
@@ -506,7 +522,9 @@ export function describeDependencyRecord(
   result: BlockedDependencyRecord,
 ): string {
   let note = "";
-  if (result.error !== undefined) {
+  const hold = result.externalHold;
+  // An error beside a hold is the hold comment's: the body edit succeeded.
+  if (result.error !== undefined && hold === undefined) {
     note += ` — could not record Depends on …: ${result.error}`;
   } else if (result.recorded.length > 0) {
     note += ` — recorded Depends on ${
@@ -520,8 +538,7 @@ export function describeDependencyRecord(
       one ? "it" : "them"
     }`;
   }
-  const hold = result.externalHold;
-  if (result.error === undefined && hold !== undefined) {
+  if (hold !== undefined) {
     note += hold.state === "released"
       ? ` — a trusted login removed PR #${hold.prNumber}'s external-action hold, so ` +
         "the issue stays queued and the hold is not added back (Issue #6094)"
@@ -531,6 +548,9 @@ export function describeDependencyRecord(
       : ` — holding the issue for PR #${hold.prNumber}'s external step(s) ` +
         `until a trusted login deletes the \`Awaiting external action from #${hold.prNumber}\` ` +
         `line (Issue #6094): ${hold.actions.join("; ")}`;
+    if (result.error !== undefined) {
+      note += ` — ${result.error}; a later pass retries it`;
+    }
   }
   if (result.unreadable.length > 0) {
     note += ` — blocked reason(s) name no readable issue reference: ${

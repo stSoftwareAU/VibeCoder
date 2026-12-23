@@ -114,6 +114,7 @@ class FakeGithub {
   readonly comments: FakeComment[] = [];
   readonly calls: string[][] = [];
   rejectEdits = false;
+  rejectComments = false;
   private static readonly DECOYS = {
     "org/repo#43": "Decoy in the same repository",
     "org/other#42": "Decoy with the same number in another repository",
@@ -165,6 +166,9 @@ class FakeGithub {
     }
     if (args[1] === "comment" && flag("--body") !== undefined) {
       if (key !== ISSUE) return Promise.reject(new Error("wrong target"));
+      if (this.rejectComments) {
+        return Promise.reject(new Error("HTTP 502 comment refused"));
+      }
       this.comments.push({
         body: flag("--body")!,
         user: { login: "fleet-bot" },
@@ -251,6 +255,8 @@ type ClosureInput = Parameters<typeof prBodyFor>[0];
 
 /** What a closer finds beyond the PR's closure block and the issue body. */
 interface ClosureSetup {
+  /** The first pass's `issue comment` is refused with an HTTP 502. */
+  rejectComments?: boolean;
   cache?: IssueCache;
   comments?: FakeComment[];
   history?: (args: string[]) => Promise<string>;
@@ -283,6 +289,7 @@ async function viaLifecycle(
     return Promise.resolve("");
   });
   store.comments.push(...setup.comments ?? []);
+  store.rejectComments = setup.rejectComments ?? false;
   const result = await ensureIssueClosedIfPrMerged(
     "org/repo",
     42,
@@ -334,6 +341,7 @@ function sweepStore(
     return Promise.resolve("");
   });
   store.comments.push(...setup.comments ?? []);
+  store.rejectComments = setup.rejectComments ?? false;
   return store;
 }
 
@@ -513,6 +521,9 @@ const markerComment = (login: string, pr = PR): FakeComment => ({
 const heldBody = (pr: number) =>
   `${ORIGINAL}\n\n${buildWorkerRecordBlock([buildExternalActionHoldLine(pr)])}`;
 const HELD_BODY = heldBody(PR);
+/** That body after someone deletes only the hold line, newline included. */
+const lineDeletedBody = (pr: number) =>
+  heldBody(pr).replace(`${buildExternalActionHoldLine(pr)}\n`, "");
 /** Logins a test trusts to release the hold. */
 const TRUSTED = ["fleet-bot", "owner-alice"];
 
@@ -548,9 +559,9 @@ function editHistory(
 }
 
 /** The history of a hold the worker wrote and then `deleter` removed. */
-const deletedBy = (deleter: string, pr = PR) =>
+const deletedBy = (deleter: string, pr = PR, left = ORIGINAL) =>
   editHistory([
-    { login: deleter, editedAt: "2026-12-22T12:00:00Z", body: ORIGINAL },
+    { login: deleter, editedAt: "2026-12-22T12:00:00Z", body: left },
     {
       login: "fleet-bot",
       editedAt: "2026-12-22T11:00:00Z",
@@ -826,6 +837,138 @@ for (const [name, closer, pr] of CLOSERS) {
     });
   });
 }
+
+// ---------------------------------------------------------------------------
+// Only the hold line is deleted, as the hold comment instructs
+// ---------------------------------------------------------------------------
+
+for (const [name, closer, pr] of CLOSERS) {
+  Deno.test(`${name} - an untrusted deletion of only the hold line is held again after one pass (Issue #6094)`, async () => {
+    await withFleetBot(async (cache) => {
+      const emptied = lineDeletedBody(pr);
+      assertEquals(isTimeDeferred(emptied, Date.now()), false);
+      const { store } = await closer([EXTERNAL_REASON], emptied, {
+        cache,
+        comments: [markerComment("fleet-bot", pr)],
+        history: deletedBy("mallory", pr, emptied),
+      });
+      assertEquals(store.get().body, heldBody(pr), "the empty pair is reused");
+      assert(isTimeDeferred(store.get().body, Date.now()));
+      assertEquals(store.writes().map((c) => c[1]), ["edit"]);
+    });
+  });
+}
+
+Deno.test("recordBlockedCriteriaDependencies - after a trusted login deletes only the hold line, a later PR's hold defers the issue on its first write (Issue #6094)", async () => {
+  const emptied = lineDeletedBody(PR);
+  const store = new FakeGithub(emptied, deletedBy("owner-alice", PR, emptied));
+  store.comments.push(markerComment("fleet-bot"));
+  const record = (pr: number) =>
+    recordBlockedCriteriaDependencies(
+      "org/repo",
+      42,
+      [entry(EXTERNAL_REASON)],
+      store.gh,
+      pr,
+      FLEET,
+      TRUSTED,
+    );
+  assertEquals((await record(PR)).externalHold?.state, "released");
+  assertEquals(store.get().body, emptied);
+
+  const later = PR + 1;
+  assertEquals((await record(later)).externalHold?.state, "recorded");
+  assertEquals(store.get().body, heldBody(later));
+  assert(isTimeDeferred(store.get().body, Date.now()));
+  assertEquals(store.writes().map((c) => c[1]), ["edit", "comment"]);
+});
+
+// ---------------------------------------------------------------------------
+// The body edit succeeds and the comment is refused
+// ---------------------------------------------------------------------------
+
+for (const [name, closer, pr] of CLOSERS) {
+  Deno.test(`${name} - a refused hold comment still invalidates the cached issue list, and the next pass posts it once (Issue #6094)`, async () => {
+    await withFleetBot(async (cache) => {
+      await cache.write("org/repo", "issues_all", CACHED_ISSUES);
+      const first = await closer([EXTERNAL_REASON], ORIGINAL, {
+        cache,
+        rejectComments: true,
+      });
+      assertEquals(first.store.get().body, heldBody(pr));
+      assertEquals(first.store.comments, []);
+      assertEquals(await cache.read("org/repo", "issues_all"), null);
+      assertStringIncludes(first.reason, "HTTP 502 comment refused");
+      assert(!first.reason.includes("could not record Depends on"));
+
+      const next = await closer([EXTERNAL_REASON], first.store.get().body, {
+        cache,
+        comments: first.store.comments,
+      });
+      assertEquals(next.store.writes().map((c) => c[1]), ["comment"]);
+      const last = await closer([EXTERNAL_REASON], next.store.get().body, {
+        cache,
+        comments: next.store.comments,
+      });
+      assertEquals(last.store.writes(), []);
+      assertEquals(last.store.comments.length, 1);
+    });
+  });
+}
+
+Deno.test("closeIssuesForMergedPrs - with a watermark, a refused hold comment keeps the PR held and the next pass posts it once (Issue #6094)", async () => {
+  await withFleetBot(async (cache) => {
+    const dir = await Deno.makeTempDir({ prefix: "hold-6094-state-" });
+    try {
+      const setup: SweepSetup = { watermarkPath: `${dir}/state.json`, cache };
+      const store = sweepStore([EXTERNAL_REASON], ORIGINAL, setup);
+      const held = async () =>
+        heldPrs(
+          await loadProcessedSweepState(setup.watermarkPath!),
+          "org/repo",
+        );
+      await cache.write("org/repo", "issues_all", CACHED_ISSUES);
+
+      store.rejectComments = true;
+      await sweepOnce(store, setup);
+      assertEquals(store.comments, []);
+      assertEquals(await cache.read("org/repo", "issues_all"), null);
+      assertEquals(await held(), [SWEEP_PR]);
+
+      store.rejectComments = false;
+      await sweepOnce(store, setup);
+      await sweepOnce(store, setup);
+      assertEquals(store.get().body, heldBody(SWEEP_PR));
+      assertEquals(store.comments.length, 1);
+      assertEquals(await held(), [SWEEP_PR]);
+    } finally {
+      await Deno.remove(dir, { recursive: true });
+    }
+  });
+});
+
+Deno.test("recordBlockedCriteriaDependencies - a refused hold comment reports the recorded dependency and hold beside the error (Issue #6094)", async () => {
+  const store = new FakeGithub();
+  store.rejectComments = true;
+  const result = await recordBlockedCriteriaDependencies(
+    "org/repo",
+    42,
+    [entry(EXTERNAL_REASON), `another — reason: blocked: #77`],
+    store.gh,
+    PR,
+    FLEET,
+  );
+  assertEquals(result.recorded, ["#77"]);
+  assertEquals(result.externalHold?.state, "recorded");
+  assertStringIncludes(result.error ?? "", "HTTP 502 comment refused");
+  const note = describeDependencyRecord(result);
+  assertStringIncludes(note, "recorded Depends on #77");
+  assertStringIncludes(
+    note,
+    "holding the issue for PR #100's external step(s)",
+  );
+  assertStringIncludes(note, "could not post the hold comment");
+});
 
 // ---------------------------------------------------------------------------
 // Who may release: the repository's own trusted set, through both closers

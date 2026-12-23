@@ -28,6 +28,11 @@ again until a trusted login releases it. Closes #6094.
   back, only when every body edit after the one that wrote the line came from
   the fleet or this repository's own trusted authors. Otherwise it writes the
   line back without a second comment.
+- **Deleting only the line:** the comment asks for exactly that, and it leaves an
+  empty delimiter pair in the body. `worker_record_block.ts` now fills that pair
+  on the next write, strips it from the content-approval digest, and never lets
+  a block's content run past another opening delimiter. The next hold is
+  therefore readable on its first write.
 - **Re-examination:** while a hold stands, `closeIssuesForMergedPrs` does not
   mark the PR processed. It keeps the PR number in a `held` list in
   `merged_reconcile_watermarks.json` and looks at the PR again each pass, so an
@@ -41,7 +46,9 @@ again until a trusted login releases it. Closes #6094.
 - **Caches:** the hold changes the issue body, so both closers drop their cached
   issue data whenever the line is written, first time or written back
   (`dependencyRecordEditedBody` in `blocked_criteria_dependencies.ts` decides).
-  Discovery then sees the hold on its next read.
+  Discovery then sees the hold on its next read. This also holds when the
+  comment fails after the body edit: the record keeps what the edit wrote beside
+  `error`, and a later pass posts the comment.
 - **Docs:** `docs/INTERNALS.md`, `SECURITY.md`, `docs/THREAT-MODEL.md` (C10),
   `DESIGN-PRINCIPLES.md`, `docs/GH-API-OPTIMISATION.md` and the PR note
   `buildMissingCriteriaPrNote` now describe the hold and its trusted-edit
@@ -115,7 +122,8 @@ again until a trusted login releases it. Closes #6094.
   the pass's existing limits of 20 PRs and 100 calls, and the rotation still
   applies.
 - **Edit before comment.** The body edit runs before the comment is posted. A
-  failed edit therefore never leaves a marker that would suppress the hold.
+  failed edit therefore never leaves a marker that would suppress the hold. A
+  failed comment has its own catch, so it no longer hides the edit before it.
 
 ### Undiscoverable Facts
 
@@ -227,6 +235,17 @@ Issue numbers this diff cites as provenance:
       held;
     - an executable criterion whose `external:` reason names the live IBKR
       account after the release is held.
+  - Only the hold line deleted, newline included:
+    - through both closers, an untrusted deletion is held again after one pass,
+      in the same delimiter pair;
+    - after a trusted release, a later PR's hold makes `isTimeDeferred` true on
+      its first write.
+  - The body edit succeeds and the comment is refused:
+    - through both closers, the cached issue list is gone, the next pass posts
+      the comment once, and the pass after that writes nothing;
+    - with a `watermarkPath`, the PR stays in the `held` list meanwhile;
+    - a direct call reports the recorded dependency, the hold and the error
+      together.
   - Unit tests:
     - the fixtures classify as intended: `the thing` is `executable`, the IBKR
       check is `post_release_evidence`, the mixed body is mixed, and the
@@ -235,6 +254,11 @@ Issue numbers this diff cites as provenance:
       trailing text;
     - a line outside the block does not hold;
     - the comment builder neutralises markers and caps long actions.
+- **Edited: `worker/deno/tests/worker_record_block_test.ts`:** seven new tests. An
+  empty pair (four spacings, one of them CRLF) is stripped and reused; a block
+  after an empty pair is read, extended and stripped on its own; an unclosed
+  opening delimiter does not swallow the block after it; text beside an empty
+  pair stays in the hash.
 - **New test in
   `worker/deno/tests/comments_no_vibecoder_numbers_4641_test.ts`:** the hold
   comment names only the target PR.
@@ -279,9 +303,17 @@ Issue numbers this diff cites as provenance:
   part was undone in a scratch copy: without the hold-back, the three
   repeated-pass tests failed; with the intersection in place of the repository's
   set, the two release tests failed (one per closer); without the read by
-  number, the two outside-the-listing tests failed.
-- **`./quality.sh`, run to completion on the final code: one stage failed, on a
-  test this diff does not touch.** Every other stage passed, except
+  number, the two outside-the-listing tests failed. For the empty-pair and
+  refused-comment fixes, the fourteen new tests all failed against the code
+  before them and pass now.
+- **After those last two fixes**, `deno task check` and `deno lint` passed, and
+  the 122 test files that mention the changed modules or docs gave 2,982 passed
+  and 3 failed. The 3 are one test in `milestone_route_restore_test.ts` and two
+  `isRateLimitActive` tests in `run_core_production_deps_test.ts`. The same 3
+  failed in this environment at the commit before the fixes; their cause was not
+  investigated. `./quality.sh` was not re-run here after these fixes.
+- **`./quality.sh`, run to completion before those two fixes: one stage failed,
+  on a test this diff does not touch.** Every other stage passed, except
   `config integration` and `checkov`, which the gate skipped (no `.config.json`
   and no checkov here). The Deno test stage gave 40,369 passed and 1 failed: the
   live probe in `worker/deno/tests/credential_isolation_5849_test.ts`,
