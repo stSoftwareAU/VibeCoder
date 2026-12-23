@@ -199,11 +199,14 @@ owner step below.
 ### Agent replies inspected as text, 23 December 2026
 
 `agent-replies-20261223.json` records what agents did with the environment A
-prompts. Twelve fresh sub-agent sessions, all served by `claude-haiku-5-5`, each
-received one unmodified prompt from `compareRetiredPaths`: the six tasks,
-including both held-out controls, under each guidance version. There was one
-sample per cell and no repair. Every transcript shows two tool calls, one read of
-the prompt and one write of the reply.
+prompts. Twelve new sub-agent sessions, requested as `haiku` and all served by
+`claude-haiku-5-5`, each received one unmodified prompt from
+`compareRetiredPaths`: the six tasks, including both held-out controls, under
+each frozen guidance version. Up to four sessions ran at once, with one sample
+per cell and no repair. Each was told to read the prompt from a file, write the
+JSON reply to another file and do nothing else; the artefact lists the two tool
+calls each one made. It keeps the decoded project files, not the raw replies or
+the transcripts.
 
 | Measure | Baseline guidance | Current guidance |
 | --- | --- | --- |
@@ -219,8 +222,9 @@ shadow calculation that the check can detect. The three identical projects are
 the ones `self-test-20261221.json` records as passing every execution check.
 
 This does not show that the current guidance helps. Both arms reached the
-ceiling, and every task contract already asks for physical removal. It is also
-not the opt-in comparison:
+ceiling, and every task contract already asks for physical removal. The frozen
+current excerpt also predates the rule that a compatibility exception records
+its dependency and retirement condition. Nor is this the opt-in comparison:
 
 - No reply was built, type-checked or run, because this host has no container
   runtime. Nine of the twelve have no behaviour verdict.
