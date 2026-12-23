@@ -476,8 +476,8 @@ stay on the host. See the
 
 The App needs **Pull requests**, **Issues**, **Contents** and **Workflows**
 read and write, plus **Checks** and **Commit statuses** read. Contents write
-lets the gate's Dependabot upkeep merge an already-clean PR with
-`gh pr merge --auto` and arm auto-merge, and lets the skill bring an approved
+lets the gate's Dependabot upkeep arm auto-merge or merge a clean PR through
+the gated direct merge, and lets the skill bring an approved
 fleet PR's branch up to date (`update-branch`); Workflows write lets it merge
 Dependabot's GitHub Actions bumps, which change `.github/workflows/*`. See
 [the skill doc](../.claude/skills/review-fleet-prs/references/running-unattended.md#as-a-github-app)

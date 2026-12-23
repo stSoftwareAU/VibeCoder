@@ -203,6 +203,7 @@ function strictBase(args: string[]): string | undefined {
   if (args[1] === "repos/acme/app/branches/main") {
     return JSON.stringify({ protection: null });
   }
+  return undefined;
 }
 
 // Records every call; `pr merge` throws the GitHub error the issue reports.
@@ -248,7 +249,8 @@ Deno.test("a failing Dependabot auto-merge is reported and does not stop the pas
     assertEquals(result.ready.length, 1);
     assertEquals(result.ready[0]!.number, 41);
     assertEquals(result.upkeep, [
-      "acme/app#30 auto-merge failed: gh pr merge: GraphQL: " +
+      "acme/app#30 auto-merge failed: Could not enable auto-merge on PR #30 " +
+      "(attempt 1/1): gh pr merge: GraphQL: " +
       "Resource not accessible by integration (mergePullRequest)",
     ]);
   } finally {

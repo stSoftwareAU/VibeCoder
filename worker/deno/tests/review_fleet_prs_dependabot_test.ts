@@ -1327,6 +1327,61 @@ Deno.test("Dependabot upkeep holds a PR with a change request, records no failur
     assertEquals(next.result.upkeep, ["o/r#30 merged directly (squash)"]);
   }));
 
+// Fails the reads `failing` picks; everything else answers as `baseGh`.
+const failingGh = (failing: (args: string[]) => boolean, message: string) => {
+  const gh = baseGh();
+  return (args: string[]) =>
+    failing(args) ? Promise.reject(new Error(message)) : gh(args);
+};
+
+Deno.test("Dependabot upkeep records no failure when a gated merge read fails closed, and merges on the next pass (Issue #5693)", async () => {
+  const reads: [string, (args: string[]) => boolean][] = [
+    ["reviews", (args) => args.join(" ").includes("--json reviews")],
+    ["compare", (args) => args.includes(".behind_by")],
+  ];
+  for (const [name, failing] of reads) {
+    await inTempDir(async (dir) => {
+      const candidate = pr({ reviews: approved });
+      const first = await upkeep([candidate], dir, undefined, {
+        answer: failingGh(failing, "HTTP 502"),
+      });
+      assert(first.calls.some(failing), `${name} was not read`);
+      assertEquals(first.result.upkeep, [], name);
+      assertEquals(merges(first.calls), [], name);
+      await assertRejects(
+        () => Deno.readTextFile(`${dir}/dependabot-failed.json`),
+        Deno.errors.NotFound,
+      );
+      const next = await upkeep([candidate], dir, undefined, {
+        answer: baseGh(),
+      });
+      assertEquals(next.result.upkeep, ["o/r#30 merged directly (squash)"]);
+    });
+  }
+});
+
+Deno.test("Dependabot upkeep records a refused merge and does not retry that head (Issue #5693)", () =>
+  inTempDir(async (dir) => {
+    const candidate = pr({ reviews: approved });
+    const first = await upkeep([candidate], dir, undefined, {
+      answer: failingGh(
+        (args) => args[0] === "pr" && args[1] === "merge",
+        "Pull request is not mergeable",
+      ),
+    });
+    assertEquals(first.result.upkeep.length, 1);
+    assertStringIncludes(first.result.upkeep[0]!, "o/r#30 auto-merge failed:");
+    assertEquals(
+      JSON.parse(await Deno.readTextFile(`${dir}/dependabot-failed.json`)),
+      { "o/r#30 auto-merge": HEAD_SHA },
+    );
+    const next = await upkeep([candidate], dir, undefined, {
+      answer: baseGh(),
+    });
+    assertEquals(next.result.upkeep, []);
+    assertEquals(merges(next.calls), []);
+  }));
+
 // run.sh runs the gate with these permissions and no others; the merge routing
 // must work inside them.
 Deno.test("the gate merges a Dependabot PR under run.sh's permissions (Issue #5693)", () =>

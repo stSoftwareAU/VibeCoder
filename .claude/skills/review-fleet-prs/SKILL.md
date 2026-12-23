@@ -446,7 +446,7 @@ a fleet account has had a PR in the last 30 days.
 Read
 [references/edge-cases.md#dependabot-prs](references/edge-cases.md#dependabot-prs)
 when a gate pass reports Dependabot upkeep (branch updates, conflict waits,
-auto-merge arming or their failures).
+auto-merge arming, direct merges or their failures).
 
 Read
 [references/edge-cases.md#approved-fleet-prs-that-are-behind](references/edge-cases.md#approved-fleet-prs-that-are-behind)
@@ -645,7 +645,7 @@ The script does the rest, so do not post anything yourself:
   are findings, so they are sent back, not held (rule 4).
 - After an approval, when a fleet or Dependabot PR is behind its base and is
   neither a draft nor conflicting, it asks GitHub to update the reviewed head
-  (rule 9), so the armed auto-merge can complete once CI re-runs. The result
+  (rule 9), so the merge can complete once CI re-runs. The result
   is `branchUpdated: true` or `branchUpdateError: <first line>`; a refusal
   leaves the approval posted. Both paths read and write the same update and
   failure memory, so a successful request or GitHub refusal is not repeated at

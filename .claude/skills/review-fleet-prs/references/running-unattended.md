@@ -312,8 +312,8 @@ Configure the required `pr_reviewer_app` in `.config.json` (see
 one lasts an hour. When minting fails, the pass is skipped; it never falls back
 to posting as the `gh` user. The App needs **Pull requests**, **Issues**,
 **Contents** and **Workflows** read and write, plus **Checks** and **Commit
-statuses** read: Contents write lets the Dependabot upkeep merge an
-already-clean PR with `gh pr merge --auto` and arm auto-merge, and lets the
+statuses** read: Contents write lets the Dependabot upkeep arm auto-merge
+or merge a clean PR through the gated direct merge, and lets the
 skill request a branch refresh for an approved PR that passes the shared
 strict-base readiness and ownership policy (`update-branch`);
 Workflows write lets it merge Dependabot's GitHub Actions bumps, which change
