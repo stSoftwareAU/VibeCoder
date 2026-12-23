@@ -11,6 +11,10 @@ import {
 } from "../lib/pr_auto_merge.ts";
 import { _resetMergeQueueMemo } from "../lib/merge_queue_runtime.ts";
 import { directMergePr } from "../lib/direct_merge.ts";
+import { createProductionRunCoreDeps } from "../lib/run_core_production_deps.ts";
+import { createLogger } from "../lib/logger.ts";
+import { buildDefaultWorkerConfig } from "../lib/config_defaults.ts";
+import { _resetGhSpawnRunner, _setGhSpawnRunner } from "../lib/gh_spawn.ts";
 
 const HEAD = "a".repeat(40);
 
@@ -20,6 +24,8 @@ interface Fake {
   rules?: string[] | Error;
   strict?: boolean;
   armedBy?: string;
+  /** Makes the strictness read fail. */
+  strictReadFails?: boolean;
   /** Replaces the answer to the arming read. */
   view?: string | Error;
   disarmFails?: boolean;
@@ -53,6 +59,7 @@ function fake(over: Fake = {}) {
     if (args[1]?.includes("/rules/branches/")) {
       if (rules instanceof Error) return Promise.reject(rules);
       if (!args[1].includes("per_page")) return reply(rules.join(","));
+      if (over.strictReadFails) return fail("HTTP 500 strictness");
       return reply(JSON.stringify([rules.map((type) => ({
         type,
         parameters: { strict_required_status_checks_policy: strict },
@@ -157,11 +164,15 @@ Deno.test("sweep keeps the arming on a strict, merge-queue or milestone base, an
 });
 
 Deno.test("sweep keeps the arming when a read or the disarm fails, and logs the cause (Issue #5693)", async () => {
-  const cases: [Fake, string | null][] = [
-    [{ rules: new Error("HTTP 500 rules") }, null],
+  const cases: [Fake, string][] = [
+    [
+      { rules: new Error("HTTP 500 rules") },
+      "Could not read the protection of base 'main'",
+    ],
+    [{ strictReadFails: true }, "HTTP 500 strictness"],
     [{ view: new Error("HTTP 503 view") }, "HTTP 503 view"],
-    [{ view: "{}" }, "o/r#7"],
-    [{ view: "not json" }, "o/r#7"],
+    [{ view: "{}" }, "lacks autoMergeRequest or baseRefName"],
+    [{ view: "not json" }, "is not valid JSON"],
     [{ disarmFails: true }, "HTTP 502 on disarm"],
   ];
   for (const [over, cause] of cases) {
@@ -169,7 +180,7 @@ Deno.test("sweep keeps the arming when a read or the disarm fails, and logs the 
     const { attempted, warnings } = await sweep(gh);
     assertEquals(state.armed, true);
     assertEquals(attempted, []);
-    if (cause) assertStringIncludes(warnings.join("\n"), cause);
+    assertStringIncludes(warnings.join("\n"), cause);
   }
 });
 
@@ -201,4 +212,90 @@ Deno.test("sweep with the real enableAutoMerge leaves a retargeted behind PR una
           }), options),
     }));
   assertEquals(state, { armed: false, merged: false });
+});
+
+/** Run the production `ensureAutoMerge` over one fleet-armed PR. */
+async function liveSweep(over: Fake, live: Record<string, string>) {
+  _resetBaseProtectionMemo();
+  _resetMergeQueueMemo();
+  const { state, gh: inner } = fake(over);
+  const gh = (args: string[]): Promise<string> => {
+    const joined = args.join(" ");
+    if (joined.includes("mergeStateStatus")) {
+      return Promise.resolve(JSON.stringify({
+        state: "OPEN",
+        isDraft: false,
+        baseRefName: "main",
+        headRefName: "feature/x",
+        headRefOid: HEAD,
+        mergeable: "MERGEABLE",
+        autoMergeRequest: state.armed ? { mergeMethod: "SQUASH" } : null,
+        labels: [],
+        ...live,
+      }));
+    }
+    if (args[0] === "api" && args[1] === "graphql") {
+      return Promise.resolve(JSON.stringify({
+        data: {
+          repository: {
+            defaultBranchRef: { name: "Develop" },
+            pullRequest: {
+              headRefName: "feature/x",
+              baseRefName: "main",
+              autoMergeRequest: null,
+              timelineItems: { nodes: [] },
+            },
+          },
+        },
+      }));
+    }
+    return inner(args);
+  };
+  const workDir = await Deno.makeTempDir({ prefix: "stale-arming-" });
+  _setGhSpawnRunner(async (args) => ({
+    code: 0,
+    success: true,
+    stdout: await gh([...args]),
+    stderr: "",
+  }));
+  try {
+    const { deps } = await createProductionRunCoreDeps({
+      repoDir: workDir,
+      workDir,
+      githubUser: "fleet-bot",
+      logger: createLogger({ write: () => {} }),
+      config: {
+        ...buildDefaultWorkerConfig(),
+        workDir,
+        repos: ["o/r"],
+        allowedAuthors: ["fleet-bot"],
+        fleetPrAuthors: [],
+      },
+      autoMergeGhCommandFn: gh,
+    });
+    assert((await deps.ensureAutoMerge!()).ok);
+  } finally {
+    _resetGhSpawnRunner();
+    await Deno.remove(workDir, { recursive: true }).catch(() => undefined);
+  }
+  return state;
+}
+
+const BLOCKED_STATES: Record<string, string>[] = [
+  { mergeStateStatus: "BEHIND", reviewDecision: "" },
+  { mergeStateStatus: "BLOCKED", reviewDecision: "CHANGES_REQUESTED" },
+];
+
+Deno.test("live sweep disarms a fleet arming on a non-strict base, behind or changes-requested (Issue #5693)", async () => {
+  for (const live of BLOCKED_STATES) {
+    const state = await liveSweep({}, live);
+    assertEquals(state, { armed: false, merged: false }, JSON.stringify(live));
+  }
+});
+
+Deno.test("live sweep keeps the arming on a strict base (Issue #5693)", async () => {
+  for (const live of BLOCKED_STATES) {
+    const state = await liveSweep({ strict: true }, live);
+    assertEquals(state, { armed: true, merged: false }, JSON.stringify(live));
+  }
 });

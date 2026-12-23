@@ -134,6 +134,7 @@ import {
   resolveFleetPrSlots,
 } from "./issue_query.ts";
 import { sweepAutoMerge } from "./auto_merge_sweep.ts";
+import { isMilestoneSyncBranch } from "./milestone_sync_branch.ts";
 import { readyOrphanedDraftPr } from "./draft_pr_self_heal.ts";
 import {
   notifyBranchRefreshRefusal,
@@ -561,6 +562,7 @@ import {
   softwareUpdateOptionsFromEnv,
 } from "./software_updates.ts";
 import {
+  disarmStaleArming,
   enableAutoMerge,
   logAutoMergeOutcome,
   resetBehindSyncComments,
@@ -4201,14 +4203,29 @@ export async function createProductionRunCoreDeps(
         // queue tests it against its future head and lands it.
         isMergeQueueBase: makeIsMergeQueueBase(gh),
         // Issue #3433: auto-merge follows the base — re-read it first.
-        checkBaseIntegrity: (repo, pr, armed) =>
-          checkPrBaseIntegrity({
+        checkBaseIntegrity: async (repo, pr, armed) => {
+          const integrity = await checkPrBaseIntegrity({
             repo,
             pr,
             armed,
             gh,
             log: (m: string) => logger.warn(m),
-          }),
+          });
+          // Issue #5693: a fleet arming on a base needing the gated merge is removed first.
+          if (
+            integrity.action === "proceed" && !integrity.disarmed && armed &&
+            !isMilestoneSyncBranch(pr.headRefName) &&
+            await disarmStaleArming({
+              repo,
+              prNumber: pr.number,
+              baseRefName: pr.baseRefName ?? "",
+              fleetAuthors: maintenanceAuthors,
+              ghCommandFn: gh,
+              log: bindLogger(logger),
+            })
+          ) return { action: "proceed", disarmed: true };
+          return integrity;
+        },
         attemptMerge: (repo, pr) =>
           enableAutoMerge({
             repo,

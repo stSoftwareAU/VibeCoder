@@ -67,10 +67,11 @@ async function sweepOnePr(
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {
-      // Issue #5691: the delivered-fix check's branch-name read is not a
-      // mergeability reading and must not consume one.
+      // Issues #5691, #5693: the branch-name and arming reads are not
+      // mergeability readings and must not consume one.
       const mergeable = mergeabilityReadings.length &&
-          args.at(-1) !== "baseRefName,headRefName,headRefOid"
+          args.at(-1) !== "baseRefName,headRefName,headRefOid" &&
+          args.at(-1) !== "autoMergeRequest,baseRefName"
         ? mergeabilityReadings.shift()
         : "MERGEABLE";
       return Promise.resolve(JSON.stringify({

@@ -11,7 +11,11 @@
 import type { Logger, Result } from "../types.ts";
 import { runGhOrThrow } from "./gh_spawn.ts";
 import { PRIMARY_QUOTA_SKIP_PREFIX } from "./primary_quota_latch.ts";
-import { directMergePr, type MergeBlockedReason } from "./direct_merge.ts";
+import {
+  directMergePr,
+  type MergeBlockedReason,
+  MergeStateUnreadableError,
+} from "./direct_merge.ts";
 import { disarmAutoMerge } from "./auto_merge_disarm.ts";
 import { isMilestoneFixBranch } from "./milestone_branch_names.ts";
 import { pastRunTarget } from "./run_timeline.ts";
@@ -568,6 +572,8 @@ async function postOpenChildrenLookupReason(
 export interface EnableAutoMergeResult {
   /** Outcome of the attempt */
   result: AutoMergeResult;
+  /** The merge was refused because an answer could not be read, not refused outright. */
+  unreadable?: boolean;
   /** Human-readable message */
   message: string;
   /**
@@ -954,11 +960,23 @@ export async function disarmStaleArming(options: {
       baseRefName,
       ghCommandFn,
     );
-    if (protection === null) return false;
-    if (
-      protection &&
-      !await needsGatedMerge(repo, baseRefName, ghCommandFn, {}, log)
-    ) return false;
+    if (protection === null) {
+      logAt(
+        log,
+        "warn",
+        `Could not read the protection of base '${baseRefName}' for ${repo}#${prNumber}; the PR is left as it is (Issue #5693)`,
+      );
+      return false;
+    }
+    if (protection) {
+      if (!await needsGatedMerge(repo, baseRefName, ghCommandFn, {}, log)) {
+        return false;
+      }
+      // Only a successful read is memoised, so an unreadable strictness keeps the arming.
+      if (baseStrictnessMemo.get(`${repo}#${baseRefName}`) !== false) {
+        return false;
+      }
+    }
 
     const view = JSON.parse(
       await ghCommandFn([
@@ -1774,6 +1792,9 @@ export async function enableAutoMerge(
       if (!isBasePolicyRefusal(merge.error.message)) {
         return {
           result: AutoMergeResult.Failed,
+          ...(merge.error instanceof MergeStateUnreadableError
+            ? { unreadable: true }
+            : {}),
           message:
             `Gated direct merge of PR #${prNumber} onto ${baseDescription} failed: ${merge.error.message}`,
         };
@@ -2048,6 +2069,9 @@ export async function enableAutoMerge(
           result: AutoMergeResult.NotEnabledOnRepo,
           ...(merge.ok && merge.value.blocked
             ? { blocked: merge.value.blocked }
+            : {}),
+          ...(!merge.ok && merge.error instanceof MergeStateUnreadableError
+            ? { unreadable: true }
             : {}),
           message:
             `Auto-merge is not enabled on ${repo} — PR #${prNumber} takes the gated direct merge, which did not merge it yet (${

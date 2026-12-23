@@ -1338,6 +1338,7 @@ Deno.test("Dependabot upkeep records no failure when a gated merge read fails cl
   const reads: [string, (args: string[]) => boolean][] = [
     ["reviews", (args) => args.join(" ").includes("--json reviews")],
     ["compare", (args) => args.includes(".behind_by")],
+    ["default branch", (args) => args.join(" ").includes(".default_branch")],
   ];
   for (const [name, failing] of reads) {
     await inTempDir(async (dir) => {
@@ -1371,6 +1372,10 @@ Deno.test("Dependabot upkeep records a refused merge and does not retry that hea
     });
     assertEquals(first.result.upkeep.length, 1);
     assertStringIncludes(first.result.upkeep[0]!, "o/r#30 auto-merge failed:");
+    assertStringIncludes(
+      first.result.upkeep[0]!,
+      "Pull request is not mergeable",
+    );
     assertEquals(
       JSON.parse(await Deno.readTextFile(`${dir}/dependabot-failed.json`)),
       { "o/r#30 auto-merge": HEAD_SHA },
@@ -1608,4 +1613,5 @@ Deno.test("Dependabot upkeep records a refused merge after auto-merge is refused
       { answer },
     );
     assertStringIncludes(result.upkeep[0]!, "o/r#30 auto-merge failed:");
+    assertStringIncludes(result.upkeep[0]!, "Pull request is not mergeable");
   }));

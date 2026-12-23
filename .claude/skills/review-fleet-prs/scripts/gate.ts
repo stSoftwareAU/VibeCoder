@@ -164,13 +164,6 @@ const DEPENDABOT_LOGINS = new Set([
   "dependabot",
 ]);
 
-// A direct-merge refusal for an unreadable answer, not a refused merge: it is
-// retried on the next pass, so it never enters failure memory (Issue #5693).
-const UNREADABLE_MERGE_MARKERS = [
-  "will retry on the next maintenance scan",
-  "could not confirm its target is not the default branch",
-];
-
 // A watch that cannot reach GitHub for this many polls in a row exits, so the
 // session hears about it instead of polling silently for ever.
 const MAX_CONSECUTIVE_FAILURES = 12;
@@ -1401,7 +1394,7 @@ export async function pass(
             // A hold or an unreadable answer, whatever the result: only a
             // real refusal enters failure memory (Issue #5693).
             outcome.blocked || outcome.result === AutoMergeResult.Deferred ||
-            UNREADABLE_MERGE_MARKERS.some((m) => outcome.message.includes(m))
+            outcome.unreadable
           ) {
             foundBehind = outcome.blocked === "behind_target";
             console.warn(`${key} auto-merge deferred: ${outcome.message}`);

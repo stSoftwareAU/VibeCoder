@@ -3224,9 +3224,9 @@ export async function findFailedCiChecks(
  * Respects skip_auto_merge config and needs-screenshot label.
  *
  * Merge-path precedence is deterministic, not a race (Issue #3584):
- * GitHub's native auto-merge is always tried first, and direct merge is
- * only the fallback when native auto-merge is *not allowed* (an
- * unprotected target branch). Native auto-merge is idempotent, so a
+ * inside `enableAutoMerge` a base that is not strict, queued or milestone takes
+ * the gated direct merge first; otherwise native auto-merge is tried first,
+ * with direct merge as the fallback when it is *not allowed*. Native auto-merge is idempotent, so a
  * consuming repo's own `auto-merge.yml` arming the same PR converges on
  * the identical state rather than competing with the worker.
  *
@@ -3481,9 +3481,10 @@ async function closeIssueForMergedPr(
 /**
  * Try to arrange for a PR to merge, and report what happened (Issue #3584).
  *
- * Precedence: native auto-merge first; direct merge only when native
- * auto-merge is refused because the target branch is unprotected, or because
- * the repository has auto-merge switched off (Issue #4304). Any other
+ * Precedence, inside `enableAutoMerge`: a base that is not strict, queued or
+ * milestone takes the gated direct merge first; otherwise native auto-merge,
+ * with direct merge only when it is refused because the target branch is
+ * unprotected or auto-merge is switched off (Issue #4304). Any other
  * result — including a thrown gh error — is a merge error, so the caller
  * retries it instead of counting a silent success.
  */

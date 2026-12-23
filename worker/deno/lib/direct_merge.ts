@@ -129,6 +129,9 @@ export type MergeBlockedReason =
  */
 export const MIN_HEAD_AGE_SECONDS = 180;
 
+/** A direct-merge refusal because an answer could not be read, retried next scan. */
+export class MergeStateUnreadableError extends Error {}
+
 /** Result from directMergePr. */
 export interface MergeResult {
   merged: boolean;
@@ -1094,8 +1097,9 @@ export async function enforcePreMergeRequirements(
  *
  * Approved default branch (Issue #1082): when the caller supplies an
  * {@link ApprovedDefaultBranchPolicy} — only `enableAutoMerge` does, and only
- * for a base with no required checks (or, on the non-strict route below,
- * required checks that are not strict), where native auto-merge is unusable — a
+ * for a base with no required checks, one whose protection is only inferred
+ * because it could not be read, or (on the non-strict route below) required
+ * checks that are not strict, where native auto-merge is unusable — a
  * default-branch PR carrying an approving review from outside the fleet
  * proceeds to the same gate as any other PR; that approval must cover the head
  * commit the gate validated — given at it, or at an earlier commit whose PR
@@ -1166,7 +1170,7 @@ export async function directMergePr(
   if (!guard.ok) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm its target is not the default branch (${guard.error.message}). Direct merge is only permitted for non-default branches (Issue #2416).`,
       ),
     };
@@ -1185,7 +1189,7 @@ export async function directMergePr(
     }
 
     // Issue #1082: the guard asks for "branch protection or a human review".
-    // There is no protection on this base, so the review has to be real —
+    // The base has no usable protection (none, not strict, or inferred because unreadable), so the review has to be real —
     // an approval from a login outside the fleet. Fail closed: an unreadable
     // review list is a refusal, never an implied approval.
     let reviews: PrReview[];
@@ -1199,7 +1203,7 @@ export async function directMergePr(
       const message = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be read (${message}), so the approval the default-branch guard requires cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #1082).`,
         ),
       };
@@ -1236,7 +1240,7 @@ export async function directMergePr(
       const message = error instanceof Error ? error.message : String(error);
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge PR #${prNumber} in ${repo}: its base branch could not be read to check for a merge queue (${message}). Failing closed; will retry on the next maintenance scan (Issue #4424).`,
         ),
       };
@@ -1258,7 +1262,7 @@ export async function directMergePr(
   if (!gate.ok) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: pre-merge gate could not confirm CI/branch state (${gate.error.message}). Failing closed; will retry on the next maintenance scan (Issue #2582).`,
       ),
     };
@@ -1275,7 +1279,7 @@ export async function directMergePr(
   if (!headSha) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the head SHA its checks were read for, so the merge cannot be pinned to it. Failing closed; will retry on the next maintenance scan (Issue #3946).`,
       ),
     };
@@ -1287,7 +1291,7 @@ export async function directMergePr(
   if (!freshnessBase) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: the pre-merge gate did not report the base branch, so the head's freshness cannot be confirmed. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
       ),
     };
@@ -1308,7 +1312,7 @@ export async function directMergePr(
     const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: its reviews could not be read after the gate (${message}), so a request for changes cannot be ruled out. Failing closed; will retry on the next maintenance scan (Issue #5693).`,
       ),
     };
@@ -1335,7 +1339,7 @@ export async function directMergePr(
     if (!covered.ok) {
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm the approval still covers head ${headSha} (${covered.error.message}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
         ),
       };
@@ -1398,7 +1402,7 @@ export async function directMergePr(
     if (!method.ok) {
       return {
         ok: false,
-        error: new Error(
+        error: new MergeStateUnreadableError(
           `Refusing to direct-merge milestone fix PR #${prNumber} in ${repo}: ${method.error.message}. Failing closed so a default-branch merge is never squashed; will retry on the next maintenance scan (Issue #3596).`,
         ),
       };
@@ -1420,7 +1424,7 @@ export async function directMergePr(
   if (!freshness.ok) {
     return {
       ok: false,
-      error: new Error(
+      error: new MergeStateUnreadableError(
         `Refusing to direct-merge PR #${prNumber} in ${repo}: could not confirm head ${headSha} still contains the tip of ${freshnessBase} (${freshness.detail}). Failing closed; will retry on the next maintenance scan (Issue #5693).`,
       ),
     };

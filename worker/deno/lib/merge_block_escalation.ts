@@ -79,8 +79,8 @@ export type MergeAttemptOutcome =
    */
   | { kind: "milestone_rollup_merged" }
   /**
-   * The milestone's route to the default branch could not be *read*
-   * (Issue #477) — a rate limit, a network blip. Nothing is known, so
+   * The milestone's route to the default branch, or the PR's base, could not
+   * be *read* (Issue #477) — a rate limit, a network blip. Nothing is known, so
    * nothing is done: the PR is left exactly as it is and re-read next
    * scan. Never a fault, and never grounds to escalate: escalating here
    * would hand a healthy PR to a human because GitHub was busy.
