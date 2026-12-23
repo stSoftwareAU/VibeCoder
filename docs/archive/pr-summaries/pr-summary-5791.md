@@ -58,3 +58,6 @@ Added to `worker/deno/tests/review_fleet_prs_test_policy_wiring_4655_test.ts`; n
 Results:
 
 - That file and the five related review and earlier-findings test files: 278 passed, 0 failed.
+- `./quality.sh`: one stage failed, the parallel deno tests, with 40448 passed and 1 failed: `worker/deno/tests/credential_isolation_5849_test.ts` (`PermissionDenied … lstat` on this container's own credential path). It fails the same way on unmodified `origin/main` in this container. Config integration and checkov were skipped; every other stage passed.
+- The gate stops before the serial tests when the parallel pass fails, so they were run on their own: 1040 passed, 0 failed.
+- Not run: a live re-review posted to GitHub.
