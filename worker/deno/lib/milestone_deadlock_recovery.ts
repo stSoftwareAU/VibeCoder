@@ -628,7 +628,11 @@ export function renderCycleOrderRecord(
   ].join("\n");
 }
 
-/** The comment posted when the worker detaches the verification issue. */
+/**
+ * The comment posted when the worker detaches the verification issue
+ * (Issue #5725). No VibeCoder issue number: it is posted in the target repo
+ * (Issue #5792).
+ */
 export function renderDetachComment(
   d: MilestoneDeadlock,
   fingerprint: string,
@@ -641,7 +645,7 @@ export function renderDetachComment(
     `deployment of #${d.closedDependency}, which is merged into ` +
     `'${d.milestone}' but not yet deployed. The milestone could not complete ` +
     `while it waited on this issue, so #${d.closedDependency} could never ` +
-    `be deployed (Issue #5725).`,
+    `be deployed.`,
     "",
     `- The issue body, including its dependencies and acceptance criteria, is unchanged.`,
     `- The deployment gate keeps #${d.heldIssue} held, without agent runs, ` +
@@ -655,7 +659,11 @@ export function renderDetachComment(
   ].join("\n");
 }
 
-/** The single owner question posted for a stalled deployment loop. */
+/**
+ * The single owner question posted for a stalled deployment loop
+ * (Issue #5725). No VibeCoder issue number: it is posted in the target repo
+ * (Issue #5792).
+ */
 export function renderOwnerQuestion(
   c: StalledCycle,
   fingerprint: string,
@@ -683,6 +691,6 @@ export function renderOwnerQuestion(
     "",
     `The worker removes no prerequisite itself. The issues stay open and ` +
     `held without agent runs, other work continues, and the worker re-checks ` +
-    `every scan and resumes once the loop is gone (Issue #5725).`,
+    `every scan and resumes once the loop is gone.`,
   ].join("\n");
 }
