@@ -5654,12 +5654,13 @@ gates do (see that bullet):
      output, so the cut failure comment and log still name them (Issue #5113).
      Deno's echo of the task command and the dot reporter's progress lines are
      left out of that output, so its closing lines survive the cut too (Issue
-     #5729). Before the check runs, the gate runs the warm-up steps CI's
-     pull-request job runs before `deno task test:unit` in the same directory
-     (Issue #5897). A warm-up step is one earlier in the same job of a
-     `pull_request` workflow, whose working directory is the same as the `deno
-     task test:unit` step's, and whose whole run line is `deno task <name>`. A
-     job or warm-up step with an `if:` condition counts only when the condition
+     #5729).
+     Before the check runs, the gate runs the warm-up steps CI's pull-request
+     job runs before `deno task test:unit` in the same directory (Issue
+     #5897). A warm-up step is one earlier in the same job of a `pull_request`
+     workflow, whose working directory is the same as the `deno task
+     test:unit` step's, and whose whole run line is `deno task <name>`. A job
+     or warm-up step with an `if:` condition counts only when the condition
      plainly holds for a pull request (`true`, `always()`, `success()`,
      `!cancelled()`, or a single `github.event_name` test that admits
      `pull_request`); any other condition leaves it out, so the gate never runs

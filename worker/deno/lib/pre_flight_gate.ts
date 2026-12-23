@@ -322,10 +322,6 @@ export async function runPreFlightGate(
       env: options.env,
       timeoutSeconds,
     });
-    if (
-      result.started && !result.timedOut && result.code === 0
-    ) continue;
-
     const output = combineOutput(result);
     const shown = displayedOutput(command, result);
     const summary = options.summariseFailure?.(output) ?? null;

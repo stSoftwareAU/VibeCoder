@@ -313,6 +313,8 @@ Deno.test("runPreFlightGate - a deno task block leaves out dot progress and the 
     ...Array.from({ length: 50 }, () => PASSED_DOT),
     IGNORED_DOT,
     FAILED_DOT,
+    "..,!....",
+    ".\r",
     "=== parallel pass: PASSED in 312.4s",
     failLine,
   ].join("\n");
@@ -327,8 +329,11 @@ Deno.test("runPreFlightGate - a deno task block leaves out dot progress and the 
       return null;
     },
   });
-  assertStringIncludes(error.message, failLine);
-  assertStringIncludes(error.message, heading);
+  assert(
+    error.message.endsWith(
+      `are blocked.\n\n${heading}\n=== parallel pass: PASSED in 312.4s\n${failLine}`,
+    ),
+  );
   for (const dot of [PASSED_DOT, IGNORED_DOT, FAILED_DOT]) {
     assertFalse(error.message.includes(dot));
   }
