@@ -11,6 +11,7 @@ import { fenceUntrustedIssueText } from "../lib/prompt_delimiter.ts";
 import { neutraliseAgentMarkers } from "../lib/agent_marker_neutralisation.ts";
 import { isFleetAuthor } from "../lib/fleet_authors.ts";
 import { BABYSITTER_HANDOFF_MARKER } from "../lib/babysitter_retry_state.ts";
+import { resolveBabysitterStateDir } from "../lib/babysitter_image_wait.ts";
 import { isBabysitterReady } from "../lib/babysitter_ready.ts";
 import {
   gateBlockedReason,
@@ -127,6 +128,7 @@ import {
   babysitterCheckoutDir,
   type BabysitterContainerDeps,
   BabysitterDiskPark,
+  BabysitterImagePark,
   BabysitterQuotaPark,
   BabysitterTaskFailure,
   checkBabysitterContainerChromium,
@@ -1532,11 +1534,117 @@ export async function applyPrBody(
 }
 
 /**
+ * The paths among `candidates` whose executable bit the base being merged in
+ * dropped itself: 100755 at the merge base, 100644 at `MERGE_HEAD`. After a
+ * conflicted base merge the commit baseline is `HEAD`, while the index already
+ * holds the base's changes, so without this the base's own `chmod -x` would
+ * look like a repair's edit dropping the bit (Issue #5715). Empty when no merge
+ * is in progress.
+ */
+async function pathsTheMergingBaseMadeNonExecutable(
+  dir: string,
+  candidates: string[],
+): Promise<Set<string>> {
+  if (candidates.length === 0) return new Set();
+  let mergeHead: string;
+  try {
+    mergeHead = (await Deno.readTextFile(`${dir}/.git/MERGE_HEAD`)).trim();
+  } catch (error) {
+    if (error instanceof Deno.errors.NotFound) return new Set();
+    throw error;
+  }
+  if (!/^[0-9a-f]{40,64}$/.test(mergeHead)) {
+    throw new Error("Refusing host git operations: invalid MERGE_HEAD");
+  }
+  const mergeBase = (await run("git", ["merge-base", "HEAD", mergeHead], dir))
+    .trim();
+  const modes = async (rev: string): Promise<Map<string, string>> => {
+    const out = await run("git", ["ls-tree", "-rz", "--full-tree", rev], dir);
+    const map = new Map<string, string>();
+    for (const entry of out.split("\0")) {
+      const tab = entry.indexOf("\t");
+      if (tab > 0) {
+        map.set(entry.slice(tab + 1), entry.slice(0, entry.indexOf(" ")));
+      }
+    }
+    return map;
+  };
+  const [atBase, atMergeHead] = [
+    await modes(mergeBase),
+    await modes(mergeHead),
+  ];
+  return new Set(
+    candidates.filter((path) =>
+      atBase.get(path) === "100755" && atMergeHead.get(path) === "100644"
+    ),
+  );
+}
+
+/**
+ * Restore the executable bit a repair's edit dropped (Issue #5715). An agent's
+ * edit tool can replace a script with a new file at the default mode, and the
+ * host stages with `core.filemode = true`, so `git add -A` would commit
+ * 100755 → 100644 and a CI step that runs the script fails with "Permission
+ * denied". Only a file whose content the repair also changed is restored, so a
+ * deliberate `chmod -x` with no edit stands. Returns the restored paths.
+ */
+async function restoreDroppedExecutableBits(
+  dir: string,
+  baseline: string,
+): Promise<string[]> {
+  const raw = await run("git", [
+    "diff",
+    "--cached",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "--no-abbrev",
+    baseline,
+  ], dir);
+  const tokens = raw.split("\0");
+  if (tokens[tokens.length - 1] === "") tokens.pop();
+  const dropped: string[] = [];
+  for (let i = 0; i < tokens.length; i += 2) {
+    const meta = tokens[i] ?? "";
+    const fields = meta.split(" ");
+    if (!meta.startsWith(":") || fields.length !== 5) {
+      throw new Error(`Unexpected git diff --raw record: ${meta}`);
+    }
+    const path = tokens[i + 1];
+    if (!path) {
+      throw new Error(`git diff --raw record has no path: ${meta}`);
+    }
+    const [oldMode, newMode, oldSha, newSha, status] = fields;
+    if (
+      oldMode === ":100755" && newMode === "100644" && status === "M" &&
+      oldSha !== newSha
+    ) {
+      dropped.push(path);
+    }
+  }
+  const baseDropped = await pathsTheMergingBaseMadeNonExecutable(dir, dropped);
+  const paths = dropped.filter((path) => !baseDropped.has(path));
+  for (const path of paths) {
+    const info = await Deno.lstat(`${dir}/${path}`);
+    if (!info.isFile) {
+      throw new Error(`Cannot restore executable bit: ${path} is not a file`);
+    }
+    await Deno.chmod(
+      `${dir}/${path}`,
+      ((info.mode ?? 0o644) & 0o7777) | 0o111,
+    );
+  }
+  if (paths.length > 0) await run("git", ["add", "--", ...paths], dir);
+  return paths;
+}
+
+/**
  * Stage and check the isolated fix; the repository's CI runs after the push.
  * `checkBaseline` is what the whitespace and conflict-marker check compares
  * against: `HEAD` by default, or the cleanly merged tree when the base was
  * merged in first, so the base's own changes are not judged as the fix's.
- * `mergedBase` names that base in the commit message.
+ * `mergedBase` names that base in the commit message. A script whose edit
+ * dropped its executable bit has the bit restored first (Issue #5715).
  */
 export async function validateAndCommit(
   dir: string,
@@ -1545,6 +1653,17 @@ export async function validateAndCommit(
   options: { checkBaseline?: string; mergedBase?: string } = {},
 ): Promise<void> {
   await run("git", ["add", "-A", "--", "."], dir);
+  const restored = await restoreDroppedExecutableBits(
+    dir,
+    options.checkBaseline ?? "HEAD",
+  );
+  if (restored.length > 0) {
+    console.log(
+      `PR #${number}: restored the executable bit the repair's edit dropped on ${
+        restored.join(", ")
+      }`,
+    );
+  }
   await run("git", [
     "diff",
     "--cached",
@@ -2826,15 +2945,17 @@ export function repairFailureClass(message: string) {
 
 /**
  * The {@link BabysitterFailure} a failed repair container raises. A spent
- * provider quota (Issue #5072) or a refused host-disk admission (Issue #5242)
- * is a {@link BabysitterParked}: normal, quiet.
+ * provider quota (Issue #5072), a refused host-disk admission (Issue #5242) or
+ * an image the launcher has yet to build (Issue #6085) is a
+ * {@link BabysitterParked}: normal, quiet.
  */
 export function startBabysitterFailure(error: unknown): BabysitterFailure {
   const message = redactSecrets(
     error instanceof Error ? error.message : String(error),
   );
   if (
-    error instanceof BabysitterQuotaPark || error instanceof BabysitterDiskPark
+    error instanceof BabysitterQuotaPark ||
+    error instanceof BabysitterDiskPark || error instanceof BabysitterImagePark
   ) {
     return new BabysitterParked(message);
   }
@@ -2849,8 +2970,10 @@ export function startBabysitterFailure(error: unknown): BabysitterFailure {
 /**
  * Runs the pass's Chromium self-check. A host-disk admission refusal is a
  * wait, not a fault (Issue #5242): the check is skipped with one warning, the
- * pass carries on, and the next pass retries it. Returns whether it ran; any
- * other failure is rethrown and fails the pass.
+ * pass carries on, and the next pass retries it. An image the launcher has yet
+ * to build is the same wait, and needs nobody to act, so it is an ordinary log
+ * line (Issue #6085). Returns whether it ran; any other failure is rethrown and
+ * fails the pass.
  */
 export async function babysitterChromiumSelfCheck(
   check: () => Promise<void> = () =>
@@ -2860,8 +2983,9 @@ export async function babysitterChromiumSelfCheck(
     await check();
     return true;
   } catch (error) {
-    if (!(error instanceof BabysitterDiskPark)) throw error;
-    console.warn(
+    const imageWait = error instanceof BabysitterImagePark;
+    if (!imageWait && !(error instanceof BabysitterDiskPark)) throw error;
+    (imageWait ? console.log : console.warn)(
       `Babysitter Chromium self-check skipped this pass; retried next pass: ${
         redactSecrets(error.message)
       }`,
@@ -4266,9 +4390,9 @@ export async function removeRepairDirs(
 }
 /** Per-host babysitter state: attempt records and the shift-left ledger. */
 function babysitterStateDir(): string {
-  return `${
-    Deno.env.get("XDG_STATE_HOME") ?? `${Deno.env.get("HOME")}/.local/state`
-  }/vibe-coder/fleet-pr-babysitter`;
+  const dir = resolveBabysitterStateDir(processEnvLookup);
+  if (dir === undefined) throw new Error("HOME is not set");
+  return dir;
 }
 
 /** Give the babysitter a durable audit location when WORK_DIR is absent. */

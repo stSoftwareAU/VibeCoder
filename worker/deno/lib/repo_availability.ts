@@ -11,6 +11,8 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
+import { claimAssigneeFor } from "./github_app_identity.ts";
+
 /**
  * Minimal issue data needed for the availability check.
  */
@@ -77,7 +79,7 @@ export function checkRepoAvailability(
     }
   }
 
-  const lowerUser = githubUser.toLowerCase();
+  const lowerUser = claimAssigneeFor(githubUser).toLowerCase();
   const availableStreams: string[] = [];
   const occupiedStreams: string[] = [];
 

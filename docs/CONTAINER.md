@@ -1421,9 +1421,14 @@ and charges no attempt. As with the park described above, it keeps the
 cooldown. A quality-gate park below the floor, or a quality-fix agent the
 host-disk guard stops, is released the same way (Issue #5739): the agent has
 already produced the work, so it is kept on the issue branch rather than lost
-to an `internal_error` failure. Other steps that park (security-fix
-discrimination, merge fast checks) still report `internal_error` with the
-park note. The
+to an `internal_error` failure. The completion phase does the same (Issue #6086)
+when the guard refuses or stops the pre-push gate's or the security-fix gate's
+recovery turn, or the security-fix discrimination. The commits the gate held
+back are pushed to the issue branch as work in progress, and the handover note's
+`Known blockers` section quotes the gate's output, so the next claim fixes it
+and the gate runs again. Commits the pre-push gate's secret scan blocked are the
+one exception: they stay in the local clone, and the release comment says so.
+Merge fast checks that park still report `internal_error` with the park note. The
 exception is a PR merge-conflict agent run, the resolution run or a gate-repair
 round inside the merge fast checks: its attempt is withdrawn without being
 charged and the conflict drain stops for that pass (Issue #5626).

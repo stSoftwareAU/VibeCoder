@@ -127,7 +127,7 @@ checks the rendered heading, then requests and verifies the PNG. It also records
 the MCP server's reported driver version and explicitly signals shutdown after
 closing stdin; EOF alone left the Deno server alive until the probe's deadline.
 
-The latest observed [native run 50875458430](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430)
+The earlier [native run 50875458430](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50875458430)
 passed on implementation commit `167695ba639c9ef3fda0a0fc196612511afe9f66`.
 Both generated Deno commands require cached dependencies for a baked browser.
 Each probe starts with a fresh Deno cache copied from the image seed and runs
@@ -135,8 +135,22 @@ under `--network none`. The head additionally refreshes seeded npm registry
 metadata on existing volumes and includes the launcher/probe paths in the
 image-change filter. Its extended offline probe starts with previous-release
 MCP metadata, runs production entrypoint seeding, launches the generated MCP
-command, and refuses a genuinely missing dependency. Native execution of this
-revised probe remains pending; the image IDs below describe the earlier run.
+command, and refuses a genuinely missing dependency. The final pre-merge native
+[Container Build run 50891244495](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50891244495)
+on PR #6066 head `d053c5fc84035872575238f2984b9cfed9c866a1` (built from that
+head merged with main) passed the revised probe on both architectures
+([AMD64](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50891244495/job/157088443630),
+[ARM64](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50891244495/job/157088443642)).
+Both logged "Previous-release registry metadata upgraded: generated offline MCP
+launch passed", "Genuinely missing MCP dependency refused offline", "Old
+CHROMIUM_PATH refused by the runtime version guard", explicit and default
+headless-shell probes reporting `161.0.8219.4` revision `1260`, and "Browser
+security smoke passed: 161.0.8219.4, revision 1260". AMD64 also logged "MCP
+navigation + PNG" for both the explicit Chromium and the stable-installer
+default, and captured 11310 bytes of PNG. Every required check on that head
+passed, and PR #6066 merged at 2026-12-22T01:25:44Z as
+`c0c8f03e4aaa2f28eb031501db5763c2243fdd65`. The measurements in the table
+below and its prose are from the earlier run 50875458430.
 
 | Native runner | Observed browser and shell | Observed MCP driver | Result |
 | --- | --- | --- | --- |
@@ -150,13 +164,15 @@ the driver version above. AMD64's existing screenshot probe also captured
 passed 16 tests with 49 steps. The Podman build passed. ARM64's existing Node,
 npm and Gemini checks passed too.
 
-These are the tested Docker image IDs (configuration digests), **not published
-registry manifest digests**:
+These are the tested local identifiers, **not published registry manifest
+digests**; neither run pushed an image to a registry:
 
-| Architecture | Candidate image ID |
-| --- | --- |
-| AMD64 | `sha256:fab665e5f4bf2c1b0b651d35118bd25b79121332cc437968b6233006f6a54746` |
-| ARM64 | `sha256:f964f8cf4ff9efa47fdbd91fb61e55582ec2246a0b050b6d5a8d1cf18244cb07` |
+| Run | Architecture | Identifier kind | Value |
+| --- | --- | --- | --- |
+| 50875458430 | AMD64 | Docker image ID (configuration digest) | `sha256:fab665e5f4bf2c1b0b651d35118bd25b79121332cc437968b6233006f6a54746` |
+| 50875458430 | ARM64 | Docker image ID (configuration digest) | `sha256:f964f8cf4ff9efa47fdbd91fb61e55582ec2246a0b050b6d5a8d1cf18244cb07` |
+| 50891244495 | AMD64 | Local buildx manifest list | `sha256:1799127406dd5031eecaaae209fdb3121e74f5880e08ad5dc87647114d651ed6` |
+| 50891244495 | ARM64 | Image ID | `sha256:e27459d6a55643115fa3e45120721415a130fab4d0ebd5f898ab3255c3fa1850` |
 
 ## Installation and cache map
 
@@ -191,9 +207,7 @@ review, not a runtime inventory or proof of coverage outside GitHub's index.
 | [NEAT-AI-Explore a11y](https://github.com/stSoftwareAU/NEAT-AI-Explore/blob/Develop/.github/workflows/a11y.yml) | Installs system Chrome from Google's apt repository and selects `/usr/bin/google-chrome-stable`; no effective browser version is asserted; [remediation target](#neat-ai-explore-remediation-target) |
 
 The three accessibility workflows need the repository-specific remediations
-below. Their current binary versions were not measured; a missing version guard
-alone does not establish that their current runner is vulnerable. No
-cross-repository branch or issue was written: these repositories are not declared
+below. No cross-repository branch or issue was written: these repositories are not declared
 dependencies of this checkout, and this run's writes are confined to VibeCoder.
 The browser work
 remains independent of the routine refresh [VibeCoder #6017](https://github.com/stSoftwareAU/VibeCoder/issues/6017),
@@ -220,42 +234,103 @@ is linked to #9282; no matching PR was returned by the organisation's CVE
 PR search at readback. The receipt's local download refusal remains a
 limitation of that run, rather than evidence that its PWA suite passed.
 
-No applicable open browser remediation issue or PR was found for the three
-accessibility repositories. Their targets below remain unimplemented routing
-records. The fleet criterion therefore remains incomplete; the AutoTrader
-receipt closes the coordination-evidence gap only. No new follow-up issue was
-filed in this completion pass.
+### Measured runner browsers
+
+Read-only readback of real CI logs measured the browsers below or, where
+marked, inferred them. The fixed version is `159.0.8154.112`.
+
+| Repository | Run | Observed browser | Status |
+| --- | --- | --- | --- |
+| GRQ-validation | [50880839479](https://github.com/stSoftwareAU/GRQ-validation/actions/runs/50880839479) (21 Dec 2026) | Runner `ubuntu-26.04` image version `20261214.36.1`, `PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome`, `pa11y-ci@4.1.1`. The log does not print the Chrome version. **Inferred** `159.0.8154.58`: the NEAT-AI-Explore run below, on the same image version, unpacked `159.0.8154.112` over a preinstalled `159.0.8154.58` | Below the fix: exposed (inferred) |
+| GRQ-FX-validation | [50630728416](https://github.com/stSoftwareAU/GRQ-FX-validation/actions/runs/50630728416) (20 Dec 2026) | `npm install -g pa11y-ci@3.1.0` pulled `puppeteer@9.1.1`; its registry tarball (sha256 `ad1df96555a60d80656a349c82d3e8de4e3047e3ff9e08a3a063b6b76a17b1c4`) `lib/cjs/puppeteer/revisions.js` pins chromium `869685`. The executable pa11y launched is not logged | Pinned revision predates the fix; launched executable unmeasured |
+| NEAT-AI-Explore | [50855158889](https://github.com/stSoftwareAU/NEAT-AI-Explore/actions/runs/50855158889) (21 Dec 2026) | apt unpacked `google-chrome-stable` `159.0.8154.112-1` over `159.0.8154.58-1` | Patched on that run, but unguarded: it floats with the apt repository and asserts no floor |
+
+NEAT-AI-Explore's open
+[PR #687](https://github.com/stSoftwareAU/NEAT-AI-Explore/pull/687) bumps
+`npm:playwright` to 1.66.1 in `deno.json`/`deno.lock` only; it does not change
+the a11y workflow's system Chrome.
+
+### Routing the remediations
+
+Rechecked on 22 December 2026: there is still no browser remediation issue or
+PR in those three repositories, and AutoTrader #9282 is still open. Route-ready
+issue drafts are committed at
+[`GRQ-validation.md`](routing-6046/GRQ-validation.md),
+[`GRQ-FX-validation.md`](routing-6046/GRQ-FX-validation.md) and
+[`NEAT-AI-Explore.md`](routing-6046/NEAT-AI-Explore.md) under
+`docs/security/routing-6046/`. Filing them in the owning repositories is an
+operator step through the worker's `route-issue` command, because this run's
+GitHub writes are confined to VibeCoder. The test
+`worker/deno/tests/browser_security_6046_test.ts::fleet browser remediation drafts route to their owning repositories`
+runs the production classifier over each draft and proves it routes to its
+owning repository, with those three repositories and GRQ-AutoTrader configured
+as product repositories; the live outcome also depends on the operator's
+`.config.json` `repos`. Each draft's first line is its title and its body starts
+at line 3. The drafts' acceptance refuses builds not verified to contain the
+fix, not just versions below `159.0.8154.112`, because `160.0.8195.19` is above
+that floor yet lacks the fix (its ancestry `diverged`, above). To preview the
+routing:
+
+```bash
+cd worker/deno
+for name in GRQ-validation GRQ-FX-validation NEAT-AI-Explore; do
+  draft="../../docs/security/routing-6046/${name}.md"
+  body="$(mktemp)"
+  tail -n +3 "${draft}" > "${body}"
+  deno run --allow-all mod.ts route-issue --repo stSoftwareAU/VibeCoder \
+    --title "$(sed -n '1s/^# //p' "${draft}")" --body-file "${body}" \
+    --dry-run --json
+  rm -f "${body}"
+done
+```
+
+Re-run without `--dry-run` to file. `route-issue` requires each owner
+repository in `.config.json` `repos` and write access (its permission step),
+deduplicates by title, and applies no label in another repository. The fleet
+criterion therefore remains incomplete until they are filed; the AutoTrader
+receipt closes the coordination-evidence gap only.
 
 ### GRQ-validation remediation target
 
 Owner: `stSoftwareAU/GRQ-validation`, `.github/workflows/a11y.yml`, currently
-`ab0ab28d3af916df31fd5a1b5d07ccd054b93ced`. Replace the unchecked PATH selection
+`ab0ab28d3af916df31fd5a1b5d07ccd054b93ced`. Inferred exposed: the job
+log does not print the version, but its runner image version ships
+`159.0.8154.58`, below the fix. Replace the unchecked PATH selection
 with an integrity-verified patched browser or verify the selected system
 browser against an ancestry-verified fixed release before exporting
 `PUPPETEER_EXECUTABLE_PATH`. Run the existing pa11y dashboard check against that
 executable; test an unsafe selected version and an accepted patched control.
 No matching open issue was returned by the current issue list or browser search.
 
+Route-ready draft: [`docs/security/routing-6046/GRQ-validation.md`](routing-6046/GRQ-validation.md).
+
 ### GRQ-FX-validation remediation target
 
 Owner: `stSoftwareAU/GRQ-FX-validation`,
 `.github/workflows/accessibility.yml`, currently
-`8f3306efb9bd035192e37621120450256db17c66`. Resolve the browser pa11y actually
+`8f3306efb9bd035192e37621120450256db17c66`. Measured: its pinned pa11y
+pulls a Puppeteer revision that predates the fix, though the launched
+executable is unlogged. Resolve the browser pa11y actually
 launches, select an integrity-verified patched executable explicitly and assert
 its version before running the existing accessibility scan. Cover stale
 Puppeteer cache selection and an unsafe-version refusal with a patched control.
 The repository's current open issue list is empty.
 
+Route-ready draft: [`docs/security/routing-6046/GRQ-FX-validation.md`](routing-6046/GRQ-FX-validation.md).
+
 ### NEAT-AI-Explore remediation target
 
 Owner: `stSoftwareAU/NEAT-AI-Explore`, `.github/workflows/a11y.yml`, currently
-`82f334086b2e1627f0cfab2e0173222393eb5f81`. Assert the installed system Chrome's
+`82f334086b2e1627f0cfab2e0173222393eb5f81`. Measured patched on its latest
+run but unguarded. Assert the installed system Chrome's
 effective version and verified fix ancestry before pa11y uses
 `PUPPETEER_EXECUTABLE_PATH`; an apt install alone does not record those facts.
 Keep its existing served-docs scan and add unsafe-version refusal with a patched
 control. No applicable open browser issue was returned.
 
-These targets are ready routing records under `docs/ISSUE-ROUTING.md`, not
+Route-ready draft: [`docs/security/routing-6046/NEAT-AI-Explore.md`](routing-6046/NEAT-AI-Explore.md).
+
+These targets and drafts are routing records under `docs/ISSUE-ROUTING.md`, not
 claims of changes in those repositories. AutoTrader's existing #9282 remains
 the single PWA remediation and needs no competing fix here.
 
@@ -266,30 +341,44 @@ the single PWA remediation and needs no competing fix here.
 - [x] Update exact pins, installer, independent driver graph and seed locks.
 - [x] Add version/revision/checksum and workflow regressions; preserve cache fixes.
 - [x] Observe patched native AMD64 and ARM64 browser/MCP probe results.
-- [ ] Record the standard release's publication status and image digests.
-- [ ] Link additional owning-repository browser remediations beyond AutoTrader.
+- [x] Record the standard release's publication status and the image
+      identifiers it yields.
+- [ ] Registry image digests — the standard pipeline publishes no OCI image; a
+      registry destination and credentials need owner approval.
+- [ ] Link additional owning-repository browser remediations beyond AutoTrader
+      — route-ready drafts committed; filing is an operator step.
 
-Publication status: **not published**; registry digests: **none**. The committed
-release workflow, `.github/workflows/release-tag.yml`, creates a source tag,
-attests a tool-version manifest and publishes that manifest. It does not publish
-OCI images. The launcher builds content-derived images locally
-(`worker/deno/lib/container_launch.ts`). No approved OCI publication target or
-credentials were supplied. Publication after approval remains external to this
-run; later fleet rollout is separate and has not been checked.
+Release status, read back on 22 December 2026: the standard pipeline
+`.github/workflows/release-tag.yml` tags each main push and mints, attests and
+publishes `tool-versions.json`. It performs no image build and no registry
+push; hosts build locally under a content-derived reference
+(`worker/deno/lib/container_launch.ts`, `worker/deno/lib/container_image_hash.ts`).
+`container/tools.json` at each tag below pins `browserVersion` 161.0.8219.4 and
+`browserRevision` 1260.
 
-Live release readback on 21 December 2026 at 19:50 UTC found
-[source release 2.20.9](https://github.com/stSoftwareAU/VibeCoder/releases/tag/2.20.9),
-published at `2026-12-21T02:16:21Z`, and its successful
-[Release Tag run](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50713044399)
-at main `684ce0443fd4344344282814a1e1a7e96851926b`. Its sole attached asset is
-`tool-versions.json`; its asset digest is
-`sha256:6602018fa885c0df08f54d045e3bcc0c51d72dda8629b279c346c13507e60430`,
-which is **not an image digest**. This unmerged remediation is absent from
-that release. The release workflow has no dispatch trigger, image build or
-registry push. Adding an invented registry destination would not be running
-the standard release pipeline. The publication criterion remains incomplete;
-fleet rollout verification is an independent later operational task and does
-not hold code delivery.
+| Release | Tag commit | Release Tag run | Published | Asset digest |
+| --- | --- | --- | --- | --- |
+| 2.21.0 | `c0c8f03e4aaa` (PR #6066) | [50944506852](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50944506852) success | 2026-12-22T01:26:29Z | `sha256:4e0bccca6fd569b9efc299404ead887ecf30d31fa82abd3feacfc1cddd328259` |
+| 2.22.0 | `15afa394bccf` | [50947373710](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50947373710) success | 2026-12-22T01:44:38Z | `sha256:d83756946c19973a465ac17f5cd8e2cfc5b657080d4624ec64545dd98fd97099` |
+| 2.22.1 | `e09f11563abd` | [50952927424](https://github.com/stSoftwareAU/VibeCoder/actions/runs/50952927424) success | 2026-12-22T02:20:41Z | `sha256:7c641d22b76edc179765ce5c7d6a7ae1144cf430bc8c62ad47f5b0eeeb7e7f93` |
+
+The asset digests are tool-manifest digests, **not image digests**. The last
+release before the fix was 2.20.13 (tag commit `d06b743e418d`).
+
+Image identifiers: the definition reference at 2.22.1, with no
+deployment-selected container tools, agent providers or extension, is
+`vibe-coder:edf6d8c30f0b` (from `deno run --allow-env --allow-read mod.ts
+container-image-hash --base-dir ../.. --config <empty {} config>`). Hosts
+selecting tools, providers or an extension get a different reference. The
+tested run 50891244495 identifiers are listed under "Compatibility and
+execution". No published image digest exists, because the standard pipeline
+publishes no image and no registry manifest digest.
+
+Rollout: dynamic-mode hosts follow the default branch and rebuild because the
+definition changed. Frozen hosts stay on their `pinned_ref` until
+`./run.sh upgrade`, so a frozen host pinned before 2.21.0 still builds the old
+Chromium 149 bundle. Fleet rollout verification is a separate operational check
+and was not performed.
 
 The FileAPI exploit was not reproduced. Immutable archive hashes and fix ancestry
 establish the selected patched browser; the version guard and forced executable

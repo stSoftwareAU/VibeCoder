@@ -465,9 +465,11 @@ flowchart TD
   last-log times, the silence before capture, the guest-probe state, the guest
   memory and pressure figures, the last liveness tick (the guest's last-known
   memory and pressure from the newest `[liveness] run-pressure` or
-  `[liveness] tick=` line in the worker log tail; an issue run logs the first
-  when it starts and every minute while it is in flight, and the figure reads
-  `not in the log tail` when neither line is in the tail; Issue #4815), the
+  `[liveness] tick=` line in the worker log tail; an issue run, or an
+  agent-backed priority pass such as PR feedback or a CI fix (Issue #6090),
+  logs the first when it starts and every minute while it is in flight, and
+  the figure reads `not in the log tail` when neither line is in the tail;
+  Issue #4815), the
   memory guards (from the worker log tail: a guest memory floor stop, Issue
   #4815, or the early-OOM guards' kill or failure to act, Issue #5529 and the
   worker-wide guard, Issue #5634; reads `none logged in the log tail` when
@@ -511,7 +513,8 @@ flowchart TD
   `fleetSummary.failures`, and under `hard_kill` in the fleet summary's failure
   classes. The `always` callback then fires, exactly as it does for any failed
   run: `invokeRunCallbacks` in `worker/deno/lib/run_callbacks.ts` runs `failure`
-  and then `always`.
+  and then `always`. A PR-feedback pass tags each log line `[pr owner/repo#N]`
+  with its PR, so a kill during one names that PR (Issue #6090).
 
 | Field                       | Value for a hard kill                                                                            |
 | --------------------------- | ------------------------------------------------------------------------------------------------ |

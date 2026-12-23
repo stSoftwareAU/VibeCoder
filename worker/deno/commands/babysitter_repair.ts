@@ -352,9 +352,28 @@ async function repairResponse(
     agentProvider: choice.providerId,
     ...(choice.overflow ? { parentEnv: choice.env } : {}),
   };
-  const result: Result<ClaudeExecutionResult> = await deps.runClaude(
-    runOptions,
-  );
+  // The worker loop names a work directory in WORK_DIR; a repair container has
+  // none, and its root filesystem may be read-only. The agent's private state
+  // (Issue #5973) goes beside a directory only this run has (Issue #6085).
+  const stateParent = await Deno.makeTempDir({
+    prefix: "vibe-babysitter-repair-",
+  });
+  let result: Result<ClaudeExecutionResult>;
+  try {
+    const workDir = `${stateParent}/work`;
+    await Deno.mkdir(workDir, { mode: 0o700 });
+    result = await deps.runClaude({ ...runOptions, workDir });
+  } finally {
+    // The container's own exit discards anything left, so the run's result
+    // stands; the message says what stayed.
+    await Deno.remove(stateParent, { recursive: true }).catch((error) =>
+      deps.log(
+        `[babysitter-repair] could not remove the private agent state: ${
+          errorMessage(error)
+        }`,
+      )
+    );
+  }
   if (!result.ok) {
     return fail(`agent run failed: ${errorMessage(result.error)}`);
   }

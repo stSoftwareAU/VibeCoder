@@ -19,6 +19,7 @@ import {
 } from "@std/assert";
 import type { Logger } from "../types.ts";
 import {
+  CONFLICT_REVIEW_HOLD_MAX_HOURS,
   conflictStallClockStart,
   type ConflictStallObservation,
   detectConflictQueueStall,
@@ -46,10 +47,13 @@ import {
   runConflictTakeover,
 } from "../lib/conflict_takeover.ts";
 import {
+  type ConflictReviewHold,
   DEFAULT_CONFLICT_ATTEMPT_OVERHEAD_MS,
   DEFAULT_MIN_MS_PER_CONFLICT_ATTEMPT,
 } from "../lib/merge_conflict_drain.ts";
 import type { RepoLease } from "../lib/maintenance_lane.ts";
+import { readConflictReviewHold } from "../lib/merge_conflict_review_hold.ts";
+import type { PrReview } from "../lib/pr_feedback_supersede.ts";
 
 const HOUR = 3600_000;
 const NOW = Date.parse("2026-09-05T09:00:00Z");
@@ -676,6 +680,7 @@ Deno.test("repairConflictQueueStall - a parked PR with budget spent reaches aban
   const takeover = fakeTakeover();
 
   const scan = await scanConflictQueueStalls({
+    reviewHold: notHeld,
     repos: [REPO],
     ghCommandFn: (args: string[]) => {
       if (args[0] === "pr" && args[1] === "list") {
@@ -960,6 +965,9 @@ Deno.test("repairConflictQueueStall - a reused fix PR restarts the clock so the 
 // Scan (Issue #1112, #1515, #2409)
 // ---------------------------------------------------------------------------
 
+/** A review hold that never holds: the pre-#5720 scan behaviour. */
+const notHeld = () => Promise.resolve<ConflictReviewHold>({ held: false });
+
 const scanOptions = (
   github: ReturnType<typeof fakeGitHub>,
   abandon: ReturnType<typeof fakeAbandon>,
@@ -975,6 +983,7 @@ const scanOptions = (
   isTrustedAuthor,
   nowMs: () => NOW,
   logger,
+  reviewHold: notHeld,
 });
 
 Deno.test("scanConflictQueueStalls - reads headRefOid from the listing and the commit date, trips on takeover", async () => {
@@ -1053,6 +1062,7 @@ Deno.test("scanConflictQueueStalls - a later takeover reads the clock again and 
 
   const outcomes: string[] = [];
   const scan = await scanConflictQueueStalls({
+    reviewHold: notHeld,
     repos: [REPO],
     ghCommandFn: gh,
     isTrustedAuthor,
@@ -1275,6 +1285,7 @@ Deno.test("scanConflictQueueStalls - an exhausted quota costs one call and one l
   const repos = Array.from({ length: 19 }, (_, i) => `org/repo-${i}`);
 
   const stalls = await scanConflictQueueStalls({
+    reviewHold: notHeld,
     repos,
     ghCommandFn: (args: string[]) => {
       if (args[0] === "pr" && args[1] === "list") {
@@ -1302,6 +1313,7 @@ Deno.test("scanConflictQueueStalls - an ordinary listing failure is still report
   const listed: string[] = [];
 
   await scanConflictQueueStalls({
+    reviewHold: notHeld,
     repos: ["org/a", "org/b"],
     ghCommandFn: (args: string[]) => {
       if (args[0] === "pr" && args[1] === "list") {
@@ -1492,4 +1504,262 @@ Deno.test("repairConflictQueueStall - a sync failure that lands after the due re
     postedComments(calls).filter((body) => body.includes('pass="takeover"')),
     [],
   );
+});
+
+// ---------------------------------------------------------------------------
+// Review hold (Issue #5720)
+// ---------------------------------------------------------------------------
+
+interface LoggedLine {
+  message: string;
+  fields?: Record<string, unknown>;
+}
+
+/** A logger that keeps the info and warn lines, for assertions on them. */
+function holdCapturingLogger(): {
+  logger: Logger;
+  infos: LoggedLine[];
+  warns: LoggedLine[];
+} {
+  const infos: LoggedLine[] = [];
+  const warns: LoggedLine[] = [];
+  return {
+    infos,
+    warns,
+    logger: {
+      ...logger,
+      info: (message: string, fields?: Record<string, unknown>) =>
+        infos.push({ message, fields }),
+      warn: (message: string, fields?: Record<string, unknown>) =>
+        warns.push({ message, fields }),
+    },
+  };
+}
+
+/** A hold answer that holds the PR at HEAD_SHA on review 9. */
+const heldAtHead = (): Promise<ConflictReviewHold> =>
+  Promise.resolve({ held: true, headSha: HEAD_SHA, reviewIds: [9] });
+
+/**
+ * A fixture GitHub whose label listing carries `reviewDecision` and whose
+ * label and head commit are both `agoHours` old.
+ */
+function holdFixture(
+  agoHours: number,
+  reviewDecision: string | undefined,
+  extra: (args: string[]) => string | undefined = () => undefined,
+) {
+  const github = fakeGitHub();
+  const gh = (args: string[]): Promise<string> => {
+    const handled = extra(args);
+    if (handled !== undefined) {
+      github.calls.push(args);
+      return Promise.resolve(handled);
+    }
+    if (args[0] === "pr" && args[1] === "list") {
+      github.calls.push(args);
+      return Promise.resolve(JSON.stringify([{
+        number: PR,
+        labels: [{ name: MERGE_CONFLICT_LABEL }],
+        mergeable: "CONFLICTING",
+        headRefOid: HEAD_SHA,
+        ...(reviewDecision !== undefined ? { reviewDecision } : {}),
+      }]));
+    }
+    if (args[0] === "api" && args[1]?.includes("/commits/")) {
+      github.calls.push(args);
+      return Promise.resolve(
+        new Date(NOW - agoHours * HOUR).toISOString(),
+      );
+    }
+    if (args[0] === "api" && args[1]?.includes("/timeline")) {
+      github.calls.push(args);
+      return Promise.resolve(
+        args[1].includes("page=1")
+          ? JSON.stringify([{
+            event: "labeled",
+            label: { name: MERGE_CONFLICT_LABEL },
+            actor: { login: FLEET },
+            created_at: new Date(NOW - agoHours * HOUR).toISOString(),
+          }])
+          : "[]",
+      );
+    }
+    return github.gh(args);
+  };
+  return { ...github, gh };
+}
+
+function holdScan(
+  github: { gh: (args: string[]) => Promise<string> },
+  takeover: ReturnType<typeof fakeTakeover>,
+  reviewHold: (repo: string, prNumber: number) => Promise<ConflictReviewHold>,
+  log: Logger = logger,
+) {
+  return scanConflictQueueStalls({
+    repos: [REPO],
+    ghCommandFn: github.gh,
+    acquireLease: () => ({ release: noop }),
+    takeover: takeover.takeover,
+    takeoverResolvers,
+    trustedAuthors: [FLEET],
+    isTrustedAuthor,
+    nowMs: () => NOW,
+    logger: log,
+    reviewHold,
+  });
+}
+
+Deno.test("scanConflictQueueStalls - a held CHANGES_REQUESTED PR is left to its review repair (Issue #5720)", async () => {
+  const github = holdFixture(3, "CHANGES_REQUESTED");
+  const takeover = fakeTakeover();
+  const holdCalls: [string, number][] = [];
+  const captured = holdCapturingLogger();
+
+  const scan = await holdScan(github, takeover, (repo, prNumber) => {
+    holdCalls.push([repo, prNumber]);
+    return heldAtHead();
+  }, captured.logger);
+
+  assertEquals(scan, []);
+  assertEquals(takeover.calls.length, 0);
+  assertEquals(holdCalls, [[REPO, PR]]);
+  assertEquals(postedComments(github.calls), []);
+  const line = captured.infos.find((entry) => entry.message.includes("#5720"));
+  assert(line !== undefined, "the hold is logged at info");
+  assertEquals(line.fields?.repo, REPO);
+  assertEquals(line.fields?.prNumber, PR);
+  assertEquals(line.fields?.headSha, HEAD_SHA);
+  assertEquals(line.fields?.reviewIds, "9");
+  assert(typeof line.fields?.stalledMs === "number");
+  assertEquals(
+    line.fields?.maxHoldMs,
+    CONFLICT_REVIEW_HOLD_MAX_HOURS * HOUR,
+  );
+});
+
+Deno.test("scanConflictQueueStalls - the same PR is reported and taken over when the hold answers not held (Issue #5720)", async () => {
+  const github = holdFixture(3, "CHANGES_REQUESTED");
+  const takeover = fakeTakeover();
+  let holdCalls = 0;
+
+  const scan = await holdScan(github, takeover, () => {
+    holdCalls++;
+    return notHeld();
+  });
+
+  assertEquals(holdCalls, 1);
+  assertEquals(scan.length, 1);
+  assertEquals(takeover.calls.length, 1);
+});
+
+Deno.test("scanConflictQueueStalls - the hold is not consulted unless GitHub reports CHANGES_REQUESTED (Issue #5720)", async () => {
+  for (const decision of ["APPROVED", undefined]) {
+    const github = holdFixture(3, decision);
+    const takeover = fakeTakeover();
+    let holdCalls = 0;
+
+    const scan = await holdScan(github, takeover, () => {
+      holdCalls++;
+      return heldAtHead();
+    });
+
+    assertEquals(holdCalls, 0, `decision ${decision}: hold not consulted`);
+    assertEquals(scan.length, 1, `decision ${decision}: stall reported`);
+    assertEquals(takeover.calls.length, 1, `decision ${decision}: repaired`);
+  }
+});
+
+Deno.test("scanConflictQueueStalls - the hold ends once the PR has stalled for the bound (Issue #5720)", async () => {
+  assertEquals(CONFLICT_REVIEW_HOLD_MAX_HOURS, 24);
+  const github = holdFixture(25, "CHANGES_REQUESTED");
+  const takeover = fakeTakeover();
+  let holdCalls = 0;
+
+  const scan = await holdScan(github, takeover, () => {
+    holdCalls++;
+    return heldAtHead();
+  });
+
+  assertEquals(holdCalls, 0, "past the bound the hold is not consulted");
+  assertEquals(scan.length, 1);
+  assertEquals(takeover.calls.length, 1);
+});
+
+Deno.test("scanConflictQueueStalls - a throwing hold leaves the PR held for the pass and warns (Issue #5720)", async () => {
+  const github = holdFixture(3, "CHANGES_REQUESTED");
+  const takeover = fakeTakeover();
+  const captured = holdCapturingLogger();
+
+  const scan = await holdScan(
+    github,
+    takeover,
+    () => Promise.reject(new Error("review read exploded")),
+    captured.logger,
+  );
+
+  assertEquals(scan, []);
+  assertEquals(takeover.calls.length, 0);
+  const warn = captured.warns.find((entry) =>
+    JSON.stringify(entry).includes("review read exploded")
+  );
+  assert(warn !== undefined, "the failure is warned, never silent");
+  assertStringIncludes(warn.message, "#5720");
+});
+
+/** gh answers for the REAL hold: live head, reviews and comments. */
+function realHoldReads(reviewCommitId: string) {
+  return (args: string[]): string | undefined => {
+    const path = args.find((arg) => arg.startsWith("repos/")) ?? "";
+    if (path === `repos/${REPO}/pulls/${PR}`) {
+      return `${
+        JSON.stringify({ sha: HEAD_SHA, labels: [MERGE_CONFLICT_LABEL] })
+      }\n`;
+    }
+    if (path.includes("/reviews?")) {
+      const reviews: PrReview[] = [{
+        id: 31,
+        login: "alice",
+        body: "Please handle the edge case.",
+        state: "CHANGES_REQUESTED",
+        submitted_at: "2026-09-05T05:00:00Z",
+        commit_id: reviewCommitId,
+      }];
+      return `${JSON.stringify(reviews)}\n`;
+    }
+    if (args.includes("--paginate") && path.includes("/issues/")) {
+      return "[]\n";
+    }
+    return undefined;
+  };
+}
+
+/** The REAL hold, reading through the fixture's gh. */
+function realHoldOver(github: { gh: (args: string[]) => Promise<string> }) {
+  return (repo: string, prNumber: number) =>
+    readConflictReviewHold(repo, prNumber, {
+      githubUser: "vibe-host",
+      isAuthorisedCommenter: (login) => login === "alice",
+      trustedReviewBots: [],
+      gh: github.gh,
+      logger,
+    });
+}
+
+Deno.test("scanConflictQueueStalls - wired to the real hold, a change request on the live head blocks the takeover (Issue #5720)", async () => {
+  const github = holdFixture(3, "CHANGES_REQUESTED", realHoldReads(HEAD_SHA));
+  const takeover = fakeTakeover();
+  assertEquals(await holdScan(github, takeover, realHoldOver(github)), []);
+  assertEquals(takeover.calls.length, 0);
+
+  // Control: the review sits on an older head, so it has been answered.
+  const older = holdFixture(
+    3,
+    "CHANGES_REQUESTED",
+    realHoldReads(OTHER_HEAD_SHA),
+  );
+  const olderTakeover = fakeTakeover();
+  const scan = await holdScan(older, olderTakeover, realHoldOver(older));
+  assertEquals(scan.length, 1);
+  assertEquals(olderTakeover.calls.length, 1);
 });

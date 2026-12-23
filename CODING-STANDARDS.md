@@ -2188,8 +2188,10 @@ does not depend on the agent noticing:
     to a host outside the package hosts (loopback aside, as above), unless every
     command on the row is `echo` or `printf` (a row naming no command, such as
     a bare `HOST="x"` assignment, is still judged). Separators (`;`, `&&`, `|`)
-    inside quoted print arguments are text; actual command separators and
-    commands in substitutions are still judged. So are a `printf` whose first
+    inside quoted print arguments are text, but only on a row known to start
+    outside quotes: a one-row `run:` value, or a line of a visible `run: |`
+    block whose earlier lines close their own quotes. Actual command separators
+    and commands in substitutions are still judged. So are a `printf` whose first
     argument is or may be an option (`-v` can run a quoted substitution) and a
     print redirected to `/dev/tcp` or `/dev/udp`. Value rows (`name:`, an
     `env:` or `with:` value) are not judged. A line of a block scalar under another key

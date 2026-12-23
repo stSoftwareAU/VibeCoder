@@ -413,7 +413,8 @@ export function pinValueErrors(field: string, value: string): string[] {
  * - If any GitHub App field is set, all three must be set (partial = warning)
  * - App ID and Installation ID must be numeric strings
  * - Private key path existence is checked (warning, not error)
- * - `github_app_required` with any field missing is an error (Issue #5861)
+ * - `github_app_required` with any field missing is an error, and so is a
+ *   `github_app_claim_assignee` that cannot hold claims (Issue #5861)
  *
  * @param rawFile - Raw config file contents
  * @returns Object with errors and warnings arrays
@@ -437,6 +438,24 @@ export function validateGitHubAppConfig(
         "github_app_private_key_path must all be set; every GitHub call is refused until they are",
     );
     return { errors, warnings };
+  }
+  if (rawFile.github_app_required) {
+    const holder = (rawFile.github_app_claim_assignee ?? "").trim();
+    const fleet = [
+      ...(rawFile.service_accounts ?? []),
+      ...(rawFile.fleet_pr_authors ?? []),
+    ].map((login) => login.trim().toLowerCase());
+    if (holder === "" || holder.endsWith("[bot]")) {
+      errors.push(
+        "github_app_required is true, so github_app_claim_assignee must name a user account: " +
+          "GitHub does not accept an App as an issue assignee, and no issue can be claimed without one",
+      );
+    } else if (!fleet.includes(holder.toLowerCase())) {
+      errors.push(
+        `github_app_claim_assignee "${holder}" must also be in service_accounts, ` +
+          "or other hosts would not treat its assignments as claims",
+      );
+    }
   }
 
   // No fields set — nothing to validate

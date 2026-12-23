@@ -29,6 +29,7 @@ import { LABEL_DEFAULTS } from "./config_defaults.ts";
 import { incrementCounter } from "./fault_tolerance_counters.ts";
 import { isFleetAuthor } from "./fleet_authors.ts";
 import { runGhCommand } from "./github.ts";
+import { claimAssigneeFor } from "./github_app_identity.ts";
 import {
   DEFAULT_MARKER_REFRESH_SECONDS,
   formatHeartbeatMarker,
@@ -1430,6 +1431,10 @@ export async function claimIssue(
     fleetAuthors,
   );
 
+  // Issue #5861: every host of one App shares the account that holds claims.
+  const claimHolder = claimAssigneeFor(githubUser);
+  const sharedHolder = claimHolder !== githubUser;
+
   // Pre-claim freshness re-check (Issue #1086): Re-fetch assignees and
   // recent claim comments to narrow the race window between scan and claim.
   const freshnessCheck = await preClaimFreshnessCheck(
@@ -1616,6 +1621,50 @@ export async function claimIssue(
     };
   }
 
+  // Issue #5861: GitHub ignores an assignee it will not accept, and the claim
+  // is held through another account here, so confirm that it is really there.
+  if (sharedHolder) {
+    let detail: string | undefined;
+    try {
+      const assignees: unknown = JSON.parse(
+        await ghCommandFn([
+          "issue",
+          "view",
+          String(issueNumber),
+          "--repo",
+          repo,
+          "--json",
+          "assignees",
+          "--jq",
+          "[.assignees[].login]",
+        ]),
+      );
+      // Exact: recovery looks for this spelling among the assignees later.
+      if (!Array.isArray(assignees) || !assignees.includes(claimHolder)) {
+        detail = `GitHub did not assign the issue to ${claimHolder} ` +
+          "(github_app_claim_assignee, spelt as GitHub shows it)";
+      }
+    } catch (err) {
+      detail = `could not confirm that ${claimHolder} holds the claim: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+    }
+    if (detail) {
+      console.warn(
+        `[claim_issue] claim_not_held repo=${repo} issue=#${issueNumber} ${detail}`,
+      );
+      await removeOwnClaimComment(repo, issueNumber, workerId, ghCommandFn);
+      return {
+        ok: true,
+        value: {
+          claimed: false,
+          reason: "not_assignable",
+          reasonDetail: detail,
+        },
+      };
+    }
+  }
+
   // Common finalisation for a won claim: run the live fleet-PR re-check
   // (Issue #3150) then either abort (fleet PR exists) or seed the marker
   // state and return success.
@@ -1678,18 +1727,24 @@ export async function claimIssue(
     `[claim_issue] repo=${repo} issue=#${issueNumber} claim_race=lost competing_workers=${competingWorkerCount} worker=${workerId} winner=${winnerId}`,
   );
   await removeOwnClaimComment(repo, issueNumber, workerId, ghCommandFn);
-  try {
-    await ghCommandFn([
-      "issue",
-      "edit",
-      String(issueNumber),
-      "--repo",
-      repo,
-      "--remove-assignee",
-      githubUser,
-    ]);
-  } catch {
-    // Best-effort
+  // Issue #5861: when the winner holds its claim through the same account, the
+  // assignment is now the winner's.
+  const winnerHoldsIt = sharedHolder &&
+    [githubUser, claimHolder].includes(earliest?.author ?? "");
+  if (!winnerHoldsIt) {
+    try {
+      await ghCommandFn([
+        "issue",
+        "edit",
+        String(issueNumber),
+        "--repo",
+        repo,
+        "--remove-assignee",
+        githubUser,
+      ]);
+    } catch {
+      // Best-effort
+    }
   }
 
   return {
@@ -1762,7 +1817,7 @@ export async function checkClaimChurn(
     const recentEvents = (events as Array<Record<string, unknown>>)
       .filter((e) => {
         const assignee = e.assignee as Record<string, unknown> | undefined;
-        if (assignee?.login !== githubUser) return false;
+        if (assignee?.login !== claimAssigneeFor(githubUser)) return false;
         const createdAt = String(e.created_at ?? "");
         return createdAt >= windowStart && createdAt <= windowEnd;
       })

@@ -823,7 +823,7 @@ export function classifyRunFailure(
         fixability: "not_code_fixable",
         failureClass: "disk-full",
         rationale:
-          "The host-disk guard parked the agent in the execute phase because the host disk was below its floor — a protective stop for host infrastructure, not a worker defect.",
+          "The host-disk guard parked the run because the host disk was below its floor — a protective stop for host infrastructure, not a worker defect.",
       };
     case "push_failure":
       // A rejected push is usually permissions/protection or a race — not

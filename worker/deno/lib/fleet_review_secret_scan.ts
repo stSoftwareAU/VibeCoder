@@ -1199,20 +1199,133 @@ function printsOnly(raw: string | undefined): boolean {
   return first === "--" || !/^[-$`\\{]/.test(first);
 }
 
+/** A word that is only a command name or its path, with no blank or expansion. */
+const PLAIN_COMMAND_WORD = /^[\w./-]+$/;
+/** A separator after which the next command does not read this one's output. */
+const UNPIPED_SEPARATORS: ReadonlySet<string> = new Set([
+  "\n",
+  ";",
+  "&&",
+  "||",
+]);
+
+/**
+ * The commands of a shell text that starts outside quotes, read by the shared
+ * quote-aware reader, or null when the text ends inside a quote. A `:` added
+ * on its own line must read back as a command of its own; `unpiped` is whether
+ * the separator before it leaves the last command's output unread. A `#` after
+ * a blank beside a `${` or `$[` may belong to the expansion rather than start
+ * a comment, so that text is not judged either.
+ */
+function closedCommands(
+  text: string,
+): { commands: { words: string[] }[]; unpiped: boolean } | null {
+  if (/\$[{[]/.test(text) && /\s#/.test(text)) return null;
+  const commands = shellCommands(`${text}\n:`);
+  const end = commands.pop();
+  if (end?.words.length !== 1 || end.words[0] !== ":") return null;
+  return { commands, unpiped: UNPIPED_SEPARATORS.has(end.sep) };
+}
+
+/**
+ * The shell text a `run:` or `script:` value holds once YAML has read it, or
+ * null for a quoted scalar that does not close on the row or uses an escape
+ * other than `\"` and `\\` (fail closed).
+ */
+function yamlScalarText(value: string): string | null {
+  const v = value.trim();
+  if (v.startsWith("'")) {
+    return /^'(?:[^']|'')*'$/.test(v)
+      ? v.slice(1, -1).replaceAll("''", "'")
+      : null;
+  }
+  if (v.startsWith('"')) {
+    return /^"(?:[^"\\]|\\["\\])*"$/.test(v)
+      ? v.slice(1, -1).replace(/\\(["\\])/g, "$1")
+      : null;
+  }
+  return v;
+}
+
+/**
+ * The rows (by line) whose shell text is known to start outside quotes and to
+ * be a whole command line. A quoted separator is text only on such a row:
+ * elsewhere the row's first quote may close a string opened above it, or the
+ * row may be the arguments of the command above it. A one-row `run:` value
+ * qualifies unless it sits inside another key's quoted scalar or continues on
+ * a deeper row. A line of a `run: |` block does when its opener is visible,
+ * every line between them closes its own quotes and the line above does not
+ * continue onto it. A folded block (`>`) joins its lines, a `script` body may
+ * be another language, and a block whose opener is not visible has an unknown
+ * state, so none of their lines is listed. One pass.
+ */
+function rowsOutsideQuotes(
+  rows: Row[],
+  owners: Map<number, BlockOwner>,
+): Set<number> {
+  const out = new Set<number>();
+  const filled = rows.filter((r) => r.text.trim() !== "");
+  let closed = false;
+  let continued = false;
+  // The key column of a quoted scalar that did not close on its own row.
+  let scalarAt = Infinity;
+  for (const [i, { text, line }] of filled.entries()) {
+    if (owners.get(line) === "shell") {
+      if (closed && !continued) {
+        // A comment line's quotes open nothing.
+        if (text.trimStart().startsWith("#")) continue;
+        out.add(line);
+      }
+      const shell = text.trimEnd();
+      continued = shell.endsWith("\\");
+      // A `$` before the line break may open `$'…'` on the next line, so that
+      // backslash is kept and the line does not read as closed.
+      closed &&= closedCommands(
+        continued && !shell.endsWith("$\\") ? shell.slice(0, -1) : shell,
+      ) !== null;
+      continue;
+    }
+    closed = false;
+    continued = false;
+    if (indentOf(text) > scalarAt) continue;
+    scalarAt = Infinity;
+    const at = (YAML_PREFIX.exec(text) as RegExpExecArray)[0].length;
+    const key = YAML_KEY.exec(text.slice(at));
+    if (!key) continue;
+    const value = text.slice(at + key[0].length).trim();
+    if (yamlScalarText(value) === null) scalarAt = at;
+    else if (key[1] === "run") {
+      closed = value.startsWith("|");
+      const next = filled[i + 1];
+      if (next === undefined || indentOf(next.text) <= at) out.add(line);
+    }
+  }
+  return out;
+}
+
 /**
  * Preserve the existing print-only cases, then use the shared quote-aware
- * command reader when the segment walk split quoted argument text. The command
- * word tokeniser identifies nested executable constructs that this reader does
- * not visit; those keep the segment walk's verdict. This exemption never
- * changes how network targets are read.
+ * command reader when the segment walk split quoted argument text. `quoted` is
+ * the row's shell text when it can be read that way (`rowsOutsideQuotes`), else
+ * null, and the segment walk's verdict stands. The command word tokeniser
+ * identifies nested executable constructs that this reader does not visit;
+ * those keep the segment walk's verdict too. This exemption never changes how
+ * network targets are read.
  */
-function onlyPrintCommands(body: string, commands: ShellCommand[]): boolean {
+function onlyPrintCommands(
+  quoted: string | null,
+  commands: ShellCommand[],
+): boolean {
   if (commands.length > 0 && commands.every((c) => ECHO_COMMANDS.has(c.name))) {
     return true;
   }
-  const quoted = shellCommands(body);
-  return quoted.length > 0 && quoted.every(({ words }) => {
+  const read = quoted === null ? null : closedCommands(quoted);
+  if (read === null || !read.unpiped || read.commands.length === 0) {
+    return false;
+  }
+  return read.commands.every(({ words }) => {
     const word = removeQuotes(words[commandIndex(words)] ?? "");
+    if (!PLAIN_COMMAND_WORD.test(word)) return false;
     const name = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
     if (name === "printf" && !printsOnly(words[commandIndex(words) + 1])) {
       return false;
@@ -2613,6 +2726,7 @@ function scanWorkflowHunk(
     const rows = newSideRows(hunk);
     const owners = blockOwners(rows);
     const openCalls = openCallsAtRowStarts(rows, owners);
+    const outsideQuotes = rowsOutsideQuotes(rows, owners);
     const added = rows.filter((r) => r.added);
     for (const row of added) {
       if (moved(row)) continue;
@@ -2641,7 +2755,12 @@ function scanWorkflowHunk(
       const owner = owners.get(row.line) ?? "unseen";
       const shell = shellBodyOf(row.text, owner);
       const commands = shell === null ? [] : shellCommandsIn(shell);
-      const printOnly = shell !== null && onlyPrintCommands(shell, commands);
+      const quoted = shell === null || !outsideQuotes.has(row.line)
+        ? null
+        : owner === "shell"
+        ? shell
+        : yamlScalarText(shell);
+      const printOnly = shell !== null && onlyPrintCommands(quoted, commands);
       const codeShell = isCodeRow(row.text, owner) && shell !== null &&
         !printOnly;
       const named = urlHosts.length > 0 && codeShell;

@@ -64,6 +64,14 @@ import {
   removeStagedProviderCredentials,
 } from "./provider_credential_stage.ts";
 import { startEgressSidecar, stopEgressSidecar } from "./egress_sidecar.ts";
+import {
+  assessMissingImage,
+  babysitterImageWaitFile,
+  endImageWait,
+  type ListImages,
+  listRuntimeImages,
+} from "./babysitter_image_wait.ts";
+import { PROVIDER_ISOLATION_FAILED_MARKER } from "./failure_diagnosis.ts";
 import { runGitCommand } from "./git_timeout.ts";
 import { assertSafeGitRef } from "./git_ref_args.ts";
 import {
@@ -144,6 +152,12 @@ export class BabysitterQuotaPark extends Error {}
  */
 export class BabysitterDiskPark extends Error {}
 
+/**
+ * The image for this checkout is not built yet, but the worker's launcher will
+ * build it (Issue #6085): a wait that clears by itself, so it is parked.
+ */
+export class BabysitterImagePark extends Error {}
+
 /** What one runtime process did. */
 export interface BabysitterSpawnResult {
   success: boolean;
@@ -190,6 +204,8 @@ export interface BabysitterContainerDeps {
     args: string[],
     env: Record<string, string>,
   ) => Promise<boolean>;
+  /** Lists the local images when the needed one is missing (Issue #6085). */
+  listImages?: ListImages;
   /**
    * The only way a runtime process is started, for the repair and for the
    * kill (default: babysitterSpawn, which starts from an empty environment).
@@ -1323,6 +1339,10 @@ async function runRepairProcess(run: RepairRun): Promise<void> {
     if (result.code === BABYSITTER_TASK_FAILURE_EXIT_CODE) {
       throw new BabysitterTaskFailure(cause);
     }
+    // A rebuild does not cure an isolation refusal (Issue #6085).
+    if (result.stderr.includes(PROVIDER_ISOLATION_FAILED_MARKER)) {
+      throw new Error(cause);
+    }
     throw new Error(
       `${cause}; if the worker image predates the babysitter-repair mode, relaunch with ./run.sh to rebuild it`,
     );
@@ -1342,6 +1362,9 @@ export function babysitterCheckoutDir(): string {
  * The runtime and image checks shared by repair, setup preflight and the
  * Chromium self-check (Issue #4770). All three entry points use this helper so
  * their runtime and image refusals cannot drift.
+ *
+ * With `imageWait` (a repair or the self-check, not setup), an image the
+ * launcher is about to build is a {@link BabysitterImagePark} (Issue #6085).
  */
 async function checkRuntimeAndImage(
   plan: ContainerLaunchPlan,
@@ -1349,6 +1372,7 @@ async function checkRuntimeAndImage(
     onPath: BabysitterContainerDeps["onPath"];
     imageExists: BabysitterContainerDeps["imageExists"];
     baseEnv: Record<string, string>;
+    imageWait?: { env: BabysitterEnvReader; listImages?: ListImages };
   },
 ): Promise<void> {
   if (!await checks.onPath(plan.runtime)) {
@@ -1363,9 +1387,22 @@ async function checkRuntimeAndImage(
       checks.baseEnv,
     )
   ) {
-    throw new Error(
-      "the worker image is not built; start the Vibe Coder (./run.sh) once to build it",
-    );
+    const notBuilt =
+      "the worker image is not built; start the Vibe Coder (./run.sh) once to build it";
+    if (!checks.imageWait) throw new Error(notBuilt);
+    const { wait, reason } = await assessMissingImage({
+      runtime: plan.runtime,
+      image: plan.image,
+      runtimeEnv: checks.baseEnv,
+      stateFile: babysitterImageWaitFile(checks.imageWait.env),
+      now: Date.now(),
+      listImages: checks.imageWait.listImages ?? listRuntimeImages,
+    });
+    if (wait) throw new BabysitterImagePark(reason);
+    throw new Error(`${notBuilt} (${redactSecrets(reason)})`);
+  }
+  if (checks.imageWait) {
+    await endImageWait(babysitterImageWaitFile(checks.imageWait.env));
   }
 }
 
@@ -1495,7 +1532,12 @@ export async function checkBabysitterContainerChromium(
   const plan = await buildPlan(input.baseDir, containerName);
   try {
     const baseEnv = baseEnvironment(env);
-    await checkRuntimeAndImage(plan, { onPath, imageExists, baseEnv });
+    await checkRuntimeAndImage(plan, {
+      onPath,
+      imageExists,
+      baseEnv,
+      imageWait: { env, listImages: deps.listImages },
+    });
     // Before any egress starts: a refusal starts no proxy and no container. The
     // check runs before every babysitter pass and costs the same launch
     // footprint as a repair, so its dip is credited like a repair's.
@@ -1851,7 +1893,12 @@ export async function runBabysitterRepairContainer(
     await assertBabysitterKeyOutOfRunArgs(planArgs, input.privateKeyPath);
 
     const baseEnv = baseEnvironment(env);
-    await checkRuntimeAndImage(plan, { onPath, imageExists, baseEnv });
+    await checkRuntimeAndImage(plan, {
+      onPath,
+      imageExists,
+      baseEnv,
+      imageWait: { env, listImages: deps.listImages },
+    });
     // Refused before any egress starts; runRepairProcess checks again before the spawn.
     refuseIfAborted(input.signal);
     // Before any egress starts: a refusal starts no proxy and no container.

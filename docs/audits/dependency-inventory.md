@@ -32,7 +32,7 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 
 | Tool | Kind | Version | SHA-256 | Verdict |
 | --- | --- | --- | --- | --- |
-| claude | provider | 2.1.353 | amd64: 6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399<br>arm64: c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c | exact version + SHA-256 verified |
+| claude | provider | 2.1.354 | amd64: 90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5<br>arm64: 55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef | exact version + SHA-256 verified |
 | codex | provider | 0.179.0 | amd64: 8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74<br>arm64: 822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04 | exact version + SHA-256 verified |
 | deepseek | provider | 2.1.353 | amd64: 6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399<br>arm64: c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c | exact version + SHA-256 verified |
 | gemini | provider | 0.74.1 | noarch: 12d15ca4ec5e94022ef7a82ea18328beb3c785d3cdb5fc1c42504f84bf2ae412 | exact version + SHA-256 verified |
