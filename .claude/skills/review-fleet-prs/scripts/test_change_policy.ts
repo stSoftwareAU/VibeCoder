@@ -1320,7 +1320,9 @@ async function checkSuperseded(
       );
     for (const trail of trails) {
       if (present.has(squash(trail.statement))) {
-        follow(trail);
+        // Older commits are compared with what they left, not with this one's
+        // other edits.
+        follow({ ...trail, after: parentText });
         continue;
       }
       // This is the most recent introduction of the traced expectation.
@@ -1333,6 +1335,7 @@ async function checkSuperseded(
         parentText,
         trail.after,
         commit.beforePath,
+        new Set(trail.replaced.flatMap((c) => c.positions)),
       );
       const changed = (c: StatedReplacement, statement: string) =>
         changesStatedValue(c, statement, commit.beforePath);

@@ -211,14 +211,17 @@ function gone(was: Owned[], now: Owned[], key: (s: Owned) => string): Owned[] {
  * What `statement`, held by `after`, may have replaced since `before`: what its
  * own test lost, or what the file lost when `before` has no such test (renamed
  * or moved). Of those, the statements of the same shape, or else those with the
- * same literals (a reword). None for an added assertion. Order is not used: a
- * base commit may add a same-shape assertion above the one it edits.
+ * same literals (a reword). Several are narrowed to those that agree best on the
+ * literals outside `positions`, so `fee("express")` is not taken for
+ * `fee("standard")`. None for an added assertion. Order is not used: a base
+ * commit may add a same-shape assertion above the one it edits.
  */
 export function predecessorsOf(
   statement: string,
   before: string,
   after: string,
   path: string,
+  positions: ReadonlySet<number>,
 ): string[] {
   const sq = squash(statement);
   const was = statementsByTest(before, path);
@@ -241,7 +244,11 @@ export function predecessorsOf(
     : found.filter((f) =>
       JSON.stringify(f.values) === JSON.stringify(wanted.values)
     );
-  return matched.map((f) => f.text);
+  const agreement = (values: Value[]) =>
+    values.filter((v, i) => !positions.has(i) && v === wanted.values[i]).length;
+  const best = Math.max(...matched.map((f) => agreement(f.values)));
+  return matched.filter((f) => agreement(f.values) === best)
+    .map((f) => f.text);
 }
 
 /** Whether the predecessor held another value at a replaced position. */

@@ -1605,6 +1605,9 @@ const feeTests = (...tests: [name: string, assertion: string][]) =>
 `
   ).join("");
 
+const feeOf = (kind: string, fee: number) =>
+  `assertEquals(fee("${kind}"), ${fee});`;
+
 // Every head keeps the test name the note's coverage cites.
 const FEE_LAYOUTS: {
   layout: string;
@@ -1716,6 +1719,22 @@ const FEE_LAYOUTS: {
       "assertEquals(terms(), { fee: 7, cap: 700 });",
       "assertEquals(terms(), { fee: 5, cap: 1000 });",
     ],
+  },
+  {
+    layout: "conflict beside a same-shape assertion that held the value",
+    parent: feeTests([
+      "fee is charged",
+      `${feeOf("standard", 3)}\n  ${feeOf("express", 7)}`,
+    ]),
+    base: feeTests([
+      "fee is charged",
+      `${feeOf("standard", 7)}\n  ${feeOf("express", 9)}`,
+    ]),
+    head: feeTests([
+      "fee is charged",
+      `${feeOf("standard", 5)}\n  ${feeOf("express", 9)}`,
+    ]),
+    reported: [feeOf("standard", 7), feeOf("standard", 5)],
   },
   {
     layout: "one stated literal, the later base commit changed the other",
@@ -1895,6 +1914,14 @@ const TWO_COMMIT_HISTORIES: {
     between: charged(`${terms(9, 40)}\n  ${terms(7, 100)}`),
     base: charged(`${terms(9, 50)}\n  ${terms(7, 118)}`),
     head: charged(`${terms(9, 50)}\n  ${terms(5, 121)}`),
+  },
+  {
+    history: "the newer commit changed only another assertion of the test",
+    before: charged(`${terms(7, 40)}\n  ${terms(3, 90)}`),
+    between: charged(`${terms(7, 40)}\n  ${terms(7, 100)}`),
+    base: charged(`${terms(7, 50)}\n  ${terms(7, 100)}`),
+    head: charged(`${terms(7, 50)}\n  ${terms(5, 100)}`),
+    reported: terms(7, 100),
   },
   {
     history: "the older commit changed one of two tests sharing the assertion",
