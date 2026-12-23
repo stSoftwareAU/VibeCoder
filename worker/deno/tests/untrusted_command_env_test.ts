@@ -101,6 +101,13 @@ Deno.test("buildUntrustedCommandEnv - an absent allowlisted name is simply absen
   assertEquals(Object.keys(env), ["PATH"]);
 });
 
+Deno.test("buildUntrustedCommandEnv - the parent's __CF_USER_TEXT_ENCODING is never forwarded (Issue #5741)", () => {
+  const env = buildUntrustedCommandEnv({
+    source: { PATH: "/usr/bin", __CF_USER_TEXT_ENCODING: "0x1F5:0x0:0x0" },
+  });
+  assertEquals(env, { PATH: "/usr/bin" });
+});
+
 Deno.test("ALLOWED_ENV_NAMES - the allowlist itself carries no credential name", () => {
   // A guard on the guard: adding a name here is a decision about what
   // repository-controlled code may see, and this catches the careless one.
