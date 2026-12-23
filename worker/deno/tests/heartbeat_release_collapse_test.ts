@@ -502,6 +502,7 @@ Deno.test("clearHeartbeat - the superseded comment carries the deferral reason o
 const HOST_DISK_TEXT = "no PR (`host-disk`, phase `execute`)";
 const TIMEOUT_TEXT = "no PR (`timeout`, phase `execute`)";
 const POINTER_TEXT = "collapsed into the release summary above";
+const MIDNIGHT = Date.parse("2026-11-25T00:00:00Z") / 1000;
 
 /** A released comment carrying a tally of `[epoch, host, text]` attempts. */
 function tallyBody(
@@ -888,3 +889,80 @@ Deno.test("mergeAttemptTallies - one attempt keeps the informative text in eithe
     assertEquals(merged?.attempts.map((a) => a.text), [TIMEOUT_TEXT]);
   }
 });
+
+Deno.test("release collapse - a parsed 00:00 attempt renders as 00:00, and --:-- stays unknown (Issue #5734)", () => {
+  const block = formatAttemptBlock({
+    total: 3,
+    attempts: [
+      { epoch: 0, host: "h", text: "released" },
+      { epoch: MIDNIGHT, host: "h", text: "a" },
+      { epoch: MIDNIGHT + 60, host: "h", text: "b" },
+    ],
+  });
+  const parsed = parseAttemptBlock(block)!;
+  assertEquals(formatAttemptBlock(parsed), block);
+  assertEquals(attemptLines(block), [
+    "--:-- h released",
+    "00:00 h a",
+    "00:01 h b",
+  ]);
+  assertEquals(parsed.attempts[0]!.epoch, 0);
+});
+
+Deno.test("mergeAttemptTallies - a 00:00 attempt matches its rendered-and-parsed copy (Issue #5734)", () => {
+  const tally = {
+    total: 2,
+    attempts: [
+      { epoch: MIDNIGHT - 3600, host: "h", text: "a" },
+      { epoch: MIDNIGHT + 5, host: "h", text: "b" },
+    ],
+  };
+  const full = { tally, asOf: MIDNIGHT + 5 };
+  const copy = {
+    tally: parseAttemptBlock(formatAttemptBlock(tally))!,
+    asOf: MIDNIGHT + 5,
+  };
+  for (const sources of [[full, copy], [copy, full]]) {
+    const merged = mergeAttemptTallies(sources)!;
+    assertEquals(merged.total, 2);
+    assertEquals(attemptLines(formatAttemptBlock(merged)), [
+      "23:00 h a",
+      "00:00 h b",
+    ]);
+  }
+});
+
+Deno.test("release collapse - a 00:00 release cleared twice is one attempt (Issue #5734)", () =>
+  withDir(async (dir) => {
+    const gh = fakeIssue();
+    await claim(gh, dir, HOST_A, 100, MIDNIGHT - 7200);
+    await release(gh, dir, HOST_A, MIDNIGHT - 3600);
+    await claim(gh, dir, HOST_A, 200, MIDNIGHT - 1800);
+    await release(gh, dir, HOST_A, MIDNIGHT + 5);
+    await release(gh, dir, HOST_A, MIDNIGHT + 20, {
+      kind: "pr",
+      prUrl: "u",
+      prNumber: 12,
+    });
+
+    assertEquals(parseAttemptBlock(bodyOf(gh, 100))?.total, 2);
+    assertEquals(attemptLines(bodyOf(gh, 100)), [
+      `23:00 vibe-coder-27384 ${TIMEOUT_TEXT}`,
+      "00:00 vibe-coder-27384 raised #12",
+    ]);
+  }));
+
+Deno.test("release collapse - a block-less 00:00 release keeps its time when merged (Issue #5734)", () =>
+  withDir(async (dir) => {
+    const gh = fakeIssue();
+    await claim(gh, dir, HOST_A, 100, MIDNIGHT - 1800);
+    await release(gh, dir, HOST_A, MIDNIGHT + 5);
+    await claim(gh, dir, HOST_B, 200, MIDNIGHT + 600);
+    await release(gh, dir, HOST_B, MIDNIGHT + 1200);
+
+    assertEquals(parseAttemptBlock(bodyOf(gh, 100))?.total, 2);
+    assertEquals(attemptLines(bodyOf(gh, 100)), [
+      `00:00 vibe-coder-27384 ${TIMEOUT_TEXT}`,
+      `00:20 vibe-coder-50110 ${TIMEOUT_TEXT}`,
+    ]);
+  }));

@@ -253,7 +253,10 @@ export function formatMilestoneLog(milestones: HeartbeatMilestone[]): string {
 
 /** One prior attempt on an issue, as rendered in the collapsed release. */
 export interface ReleaseAttempt {
-  /** Epoch seconds the attempt was released (0 when unknown). */
+  /**
+   * Epoch seconds the attempt was released (0 when unknown). Parsed from a
+   * comment, only its clock time is meaningful.
+   */
   epoch: number;
   /** Host that ran it. */
   host: string;
@@ -364,11 +367,19 @@ export function formatAttemptBlock(tally: ReleaseAttemptTally): string {
 }
 
 /**
+ * Epoch of a parsed `HH:MM`, on epoch day 0. Midnight is taken from day 1:
+ * epoch 0 means an unknown time and renders as `--:--` (Issue #5734).
+ */
+function parsedClockEpoch(hours: number, minutes: number): number {
+  return hours * 3600 + minutes * 60 || 86400;
+}
+
+/**
  * Parse the attempt block back out of a comment body — the only source of
  * the tally that survives a host change. Returns null when the body carries
  * no block. Round-trips with {@link formatAttemptBlock}: the rendered epoch
- * keeps only HH:MM, so a parsed attempt's epoch is that clock time on the
- * epoch day 0 (rendering it again yields the same HH:MM).
+ * keeps only HH:MM, so a parsed attempt's epoch is that clock time from
+ * {@link parsedClockEpoch} (rendering it again yields the same HH:MM).
  */
 export function parseAttemptBlock(body: string): ReleaseAttemptTally | null {
   const heading = new RegExp(
@@ -394,7 +405,7 @@ export function parseAttemptBlock(body: string): ReleaseAttemptTally | null {
     const mm = a[2] === "--" ? NaN : parseInt(a[2]!, 10);
     attempts.push({
       epoch: Number.isFinite(hh) && Number.isFinite(mm)
-        ? hh * 3600 + mm * 60
+        ? parsedClockEpoch(hh, mm)
         : 0,
       host: a[3]!,
       text: a[4]!.trimEnd(),
@@ -439,7 +450,10 @@ export function parseReleaseAttemptFromBody(
       .exec(body ?? "");
   if (!line) return null;
   const host = line[2]!;
-  const epoch = parseInt(line[3]!, 10) * 3600 + parseInt(line[4]!, 10) * 60;
+  const epoch = parsedClockEpoch(
+    parseInt(line[3]!, 10),
+    parseInt(line[4]!, 10),
+  );
   const rest = line[5] ?? "";
   let text = "released";
   const raised = /Raised #(\d+)/.exec(rest);

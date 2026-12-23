@@ -31,6 +31,12 @@ confirmed, it reduces the other tally carriers to pointers. Closes #5734.
   comment's `updated_at`. Attempts more than a day apart may interleave. The
   total is the larger of the biggest recorded total and the distinct attempts
   seen, so it can under-count but not double-count.
+- A parsed `00:00` is held as 86400, not 0. Epoch 0 means an unknown time and
+  renders as `--:--`, so an attempt released in the 00:00 UTC minute did not
+  match its own copy read from a comment and was counted twice. The same change
+  stops a release from rewriting an earlier `00:00` as `--:--`. A `00:00` that
+  older code already rewrote that way stays unknown, so it can still count
+  beside a surviving `00:00` copy.
 
 ### Undiscoverable Facts
 
@@ -97,6 +103,15 @@ Red on the unfixed production code, green after the fix:
 - this host's own released comment keeps its tally when the canonical PATCH
   fails, and is reduced when it succeeds
 
+Red before the two parsers kept `00:00` apart from an unknown time, green after:
+
+- a `00:00` attempt survives render, parse and render, and `--:--` stays unknown
+- a tally with a `00:00` attempt merges with its own parsed copy, in either
+  order, without raising the total
+- a `00:00` release cleared twice with different outcomes is one attempt (it
+  recorded 4 attempts instead of 2)
+- a release without a tally block keeps its `00:00` when merged
+
 Green on the unfixed code too, because it never wrote to other comments:
 
 - a failed canonical PATCH leaves the other tally in place
@@ -105,7 +120,11 @@ Unit tests of the new `mergeAttemptTallies`: no sources, evicted attempts not
 counted twice, disjoint tallies, the informative text kept in either order, and
 an unreadable tally keeping its total.
 
-Results on the final code:
+Results on the final code: the 30 heartbeat, self-heal, token-scope, fingerprint
+and release test files pass (407 passed, 0 failed), as do `deno check` and
+`deno lint` on the changed files.
+
+The full gate was last run before the `00:00` fix and was not repeated after it:
 
 - `./quality.sh`: FAILED on one unit test, with 40444 passed. Every other stage
   passed, except config integration and checkov, which were skipped.
