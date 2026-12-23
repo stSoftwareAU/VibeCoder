@@ -228,21 +228,21 @@
       "section": "toolchains",
       "component": "shellcheck",
       "before": "0.11.0",
-      "after": "0.12.0",
+      "after": "0.11.0",
       "latestObserved": "v0.12.0",
       "publishedAt": "2026-12-03T04:47:02Z",
       "source": "https://github.com/koalaman/shellcheck/releases/tag/v0.12.0",
-      "status": "updated",
-      "reason": "Newest eligible stable upstream release in the queried history; platform binaries not executed unless noted below.",
+      "status": "held",
+      "reason": "0.12.0 adds SC2337, which fails untouched scripts in 10 public and 2 private fleet repositories, and 6 fleet repositories pin 0.11.0 in their own CI, which the pre-push gate must match exactly. Retain 0.11.0 without switching the rule off.",
       "withdrawal": "Published non-draft, non-prerelease release remains available.",
-      "integrity": "GitHub release asset digest matches: shellcheck-v0.12.0.linux.aarch64.tar.xz, shellcheck-v0.12.0.linux.x86_64.tar.xz",
+      "integrity": "Retained baseline pin. The digests under assetDigestMatches are of the 0.12.0 candidate, checked before it was held.",
       "beforeSha256": {
         "amd64": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
         "arm64": "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
       },
       "afterSha256": {
-        "amd64": "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754",
-        "arm64": "ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491"
+        "amd64": "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
+        "arm64": "12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588"
       },
       "hostSha256": null,
       "codeModeHost": null,

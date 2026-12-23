@@ -54,7 +54,7 @@ for inventory completeness. `unknown` is not a currency or safety claim.
 | codex | 0.167.2 | 0.179.0 | 2026-12-17T22:51:58Z | updated |
 | gemini | 0.68.0 | 0.74.1 | 2026-12-17T20:56:09.845Z | updated |
 | deepseek | 2.1.322 | 2.1.354 | 2026-12-21T18:22:09.818Z (latest platform) | updated |
-| shellcheck | 0.11.0 | 0.12.0 | 2026-12-03T04:47:02Z | updated |
+| shellcheck | 0.11.0 | 0.11.0 | not re-queried | held (0.12.0 published 2026-12-03T04:47:02Z) |
 | actionlint | 1.7.12 | 1.7.12 | 2026-03-30T17:49:21Z | current-release |
 | cargo-deny | 0.20.2 | 0.22.3 | 2026-12-03T09:23:53Z | updated |
 | gitleaks | 8.30.1 | 8.30.1 | 2026-03-21T02:17:58Z | current-release |
@@ -121,6 +121,8 @@ None of these is named by a published advisory as a fix, so none is exempt.
   version to reach the archive with the fixes.
 - Rust: retain 1.99.1 for the compatibility evidence below, rather than suppress
   warnings or overwrite other repositories' toolchain policies.
+- ShellCheck: retain 0.11.0. 0.12.0 fails untouched scripts in other fleet
+  repositories; see the ShellCheck hold below.
 - Semgrep and Checkov: host-side verification resolved the earlier worker-egress
   failures. Semgrep 1.190.0's non-yanked Linux wheels were downloaded and matched
   to their PyPI hashes. Its OCI index and both platform manifests were verified,
@@ -164,7 +166,7 @@ does not qualify the later Gemini, sudo or browser changes.
 | Node | 24.24.0 | Local `.node-version`; generated patched fleet pin | Existing #6015/#6016 assertions and advisory floor preserved |
 | Deno | bin-2.9.9, digest unchanged | Local `.deno-version`; generated exact manifest version | Floating generated `v2.x` retired; positive and negative drift checks |
 | npm | 12.2.3, noarch SHA-256 | Local shared installer; generated manifest version and checksum | `ci_npm_parity_6017_test.ts`, real installer tests |
-| ShellCheck | 0.12.0, both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Generated scan tests used host 0.11.0; 0.12.0 download was forbidden; publication gate recognises the shared body and enforces its version |
+| ShellCheck | 0.11.0 (held), both architecture hashes | Local AMD64 hash; generated verified AMD64 installer | Generated scan tests used host 0.11.0; publication gate recognises the shared body and enforces its version |
 | actionlint | 1.7.12 | Same local AMD64 archive | Existing CI/container parity checks |
 | PowerShell | 7.7.1 | Linux test jobs use the shared fragment | Existing pwsh drift tests; no silent runner-provided version or new OS matrix |
 | markdownlint-cli2 | 0.25.0 | Local exact npm install; generated manifest pin | Existing parity test and manifest-derived template |
@@ -240,6 +242,33 @@ same YAML; both read no licence or provider credential.
   regression suites; no live credential or authentication service is used for
   those tests.
 
+### ShellCheck hold: 0.12.0 fails other fleet repositories
+
+Checked on 23 December with the real 0.11.0 and 0.12.0 binaries at
+`--severity=warning` over each default branch's tracked `.sh` and `.bash` files.
+Private repositories are counted, not named.
+
+| Checkout | Revision | SC2337 on 0.11.0 | SC2337 on 0.12.0 |
+| --- | --- | --- | --- |
+| NEAT-AI-Backpropagation | `d91f4f7bba6d11b9e634123300f93bea5ed84fb2` | 0 | 43 |
+| NEAT-AI-Discovery | `0c6bc92ccc4c8b7e0c59060aa705e150236570a2` | 0 | 3 |
+| NEAT-AI-Examples | `5542c90c2b39d783e15928c4a0fecb39eba30946` | 0 | 1 |
+| NEAT-AI-Forests | `3323659fe953271e3810a481d7c9ce098df34e68` | 0 | 1 |
+| NEAT-AI-Lamarck | `3b80908a347d9acde697da11eafa62ce9c02286b` | 0 | 5 |
+| NEAT-AI-Ockham | `5aa0cca495662b10d1a970cae75e68ee99066885` | 0 | 1 |
+| NEAT-AI-Rebase | `9849f70bb693769586d6ab551170415327a13da5` | 0 | 2 |
+| NEAT-AI-Refinery | `f545fc127bab93cc7c352f03f3d0e305768db6a6` | 0 | 3 |
+| NEAT-AI-core | `75fff32ac5325e67fa64ea82dd19e14845abecdc` | 0 | 6 |
+| NEAT-AI-scorer | `58b862742598064fe7000468e71d9df3a65f9cbf` | 0 | 33 |
+
+- 2 private repositories gain SC2337 findings too. A worker would be refused
+  over old lines it never touched.
+- 6 fleet repositories pin 0.11.0 in their own CI. The pre-push gate needs an
+  exact match, so a worker with 0.12.0 could not push any shell change there.
+
+Remaining upgrade work: fix the SC2337 findings, which 0.11.0 also accepts, then
+raise the pins in those repositories together with this one.
+
 ### Rust hold reproduced against current fleet checkouts
 
 Rechecked on 23 December at each default branch's head: the same Clippy gates
@@ -268,6 +297,10 @@ container fresh in [run 51234240236](https://github.com/stSoftwareAU/VibeCoder/a
 at `0f00a1a34`; `container/` is unchanged since. The default and all-provider
 images passed on AMD64 and ARM64, and the worker's self-check verified 21
 toolchains against the manifest on each.
+
+Those images carried ShellCheck 0.12.0. It has since returned to 0.11.0, the only
+image input changed after that build, so the IDs above describe that build and not
+the merged one. CI on the pull request rebuilds and checks the final pins.
 
 | Architecture | All-provider image configuration ID | Reported provider versions |
 | --- | --- | --- |
@@ -331,9 +364,10 @@ It then warns that the new version is left to CI, which builds the candidate
 image and lints with it before the required check passes. Every other mismatch
 is still refused, and nothing is installed into a running worker.
 
-ShellCheck 0.12.0 adds SC2337, which flags `command | grep -q` under `pipefail`:
-grep's early exit can fail the pipe although it matched. It fired 11 times in
-four of this repository's scripts and once in `release-tag.yml`, including the check in `loop.sh` that decides
+ShellCheck 0.12.0 was tried and is held (see above). Its new SC2337 rule flags
+`command | grep -q` under `pipefail`: grep's early exit can fail the pipe
+although it matched. It fired 11 times in four of this repository's scripts and
+once in `release-tag.yml`, including the check in `loop.sh` that decides
 whether a killed container has stopped. All 12 now read from a here-string or
 process substitution; no rule was switched off.
 

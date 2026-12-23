@@ -10,16 +10,17 @@ Debian's DSA-6727-1 fix. A worker on an older image can now push a ShellCheck
 upgrade without replacing its binary.
 
 Floci is gone: #6081 removed it and nothing here restores it. Rust stays at 1.99.1 because two fleet repositories fail
-Clippy on 1.100.1. AWS Emulator moves to 1.0.1353, and the CloudFormation test
+Clippy on 1.100.1. ShellCheck stays at 0.11.0 because 0.12.0 fails untouched
+scripts in other fleet repositories. AWS Emulator moves to 1.0.1353, and the CloudFormation test
 no longer exempts the EC2 instance.
 
-Part of #6017
+Closes #6017
 
 ## Spec
 
 ### Intent and Rationale
 
-- Update Codex, Graft, ShellCheck, cargo-deny, PowerShell, uv, markdownlint-cli2
+- Update Codex, Graft, cargo-deny, PowerShell, uv, markdownlint-cli2
   Semgrep, Gemini, sudo, AWS CLI and eligible CI-only tools together with checksums
   and consumers. Checkov's local and CI image references move together.
 - Derive generated npm, Deno, Rust, ShellCheck, Gitleaks and markdownlint pins
@@ -33,6 +34,8 @@ Part of #6017
   pins come unchanged from merged #6066.
 - Hold Rust 1.99.1: current fleet Clippy gates fail on verified 1.100.1 and pass
   on 1.99.1.
+- Hold ShellCheck 0.11.0: 0.12.0's SC2337 fails other fleet repositories, and
+  several pin 0.11.0 exactly. This repository's own SC2337 findings are fixed.
 - Gemini denials use `--admin-policy` and MCP servers a private
   `GEMINI_CLI_HOME`, because the CLI skips a system settings file root does not
   own. A run without MCP names one random server: the CLI rejects an empty list.
@@ -71,7 +74,7 @@ Backend/container/CI changes; no UI evidence applies.
   returned the expected source on ARM64 / Node 24.24.0.
 - `.github/scripts/gemini-containment-smoke.ts` ran the real 0.74.1 and 0.68.0
   CLIs through the worker's adapter against a loopback server: both passed on
-  macOS ARM64, and 0.74.1 on Linux ARM64. CI runs it inside the image; that run is still to come.
+  macOS ARM64, and 0.74.1 on Linux ARM64. CI also ran it inside the image on both architectures.
 - Discovery `a0ac7a87b974` and Lamarck `33205fbf41b3` pass their real Clippy
   gates on 1.99.1 and fail on 1.100.1. Rustfmt passes both versions. No source changes
   were committed or pushed to either repository.

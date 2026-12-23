@@ -9,9 +9,9 @@
  */
 
 export const SHELLCHECK_PIN = {
-  version: "0.12.0",
+  version: "0.11.0",
   sha256: {
-    amd64: "28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754",
+    amd64: "8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198",
   },
 };
 export const GITLEAKS_PIN = {
