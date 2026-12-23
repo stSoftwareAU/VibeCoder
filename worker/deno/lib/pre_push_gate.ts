@@ -25,11 +25,9 @@
  * 1. Always runs a fast check over just the files the push introduces
  *    (`deno fmt --check`, `deno lint`, `deno test` (Issue #4930),
  *    `cargo fmt --check`, `markdownlint-cli2`, `cspell` and ShellCheck when the
- *    repo's CI runs them, and the Floci CloudFormation deploy test
- *    when the push changes `infra/cloudformation/` and the repo tracks its
- *    script), whatever the repo's own pre-flight list says and whatever the
- *    run budget — these checks are never skipped for budget; all but the Floci
- *    deploy test and the `deno test` run are cheap. The `deno test` check runs
+ *    repo's CI runs them), whatever the repo's own pre-flight list says and
+ *    whatever the run budget — these checks are never skipped for budget; all
+ *    but the `deno test` run are cheap. The `deno test` check runs
  *    the changed test files, the same-named and co-located tests of changed
  *    sources and the tests whose text names a changed file or that import such
  *    a file; a push that adds, deletes or renames a file under a root also runs
@@ -171,6 +169,18 @@ export class PrePushGateInfrastructureError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = "PrePushGateInfrastructureError";
+  }
+}
+
+/**
+ * The gitleaks scan found a secret in the pushed range. A verdict like any
+ * other, but one whose commits must not be preserved by pushing them
+ * (Issue #6086).
+ */
+export class PrePushSecretFindingError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PrePushSecretFindingError";
   }
 }
 
@@ -1105,23 +1115,6 @@ const MARKDOWNLINT_CONFIGS = [
   ".markdownlint.yml",
 ];
 
-/**
- * The Floci CloudFormation deploy test the repository's Floci CI workflow runs
- * (Issue #3727). VibeCoder no longer tracks the script (Issue #5110: its
- * CloudFormation test runs in CI via `.github/workflows/aws-emulator.yml`), so
- * this planner serves repositories that still track `test-floci.sh`. The AWS
- * Emulator test is not planned: the gate runs as the worker account `vibe`,
- * which `aws-emulator-run` refuses (Issue #5109). A push that changes a file
- * under its directory runs it, so a deterministic deploy error is caught before
- * the push. The script fails closed when Floci cannot be started, when the
- * `aws` CLI is missing or when a stack misses `CREATE_COMPLETE`; with no Docker
- * socket (the worker container) it prints `SKIPPED (needs Docker): <template>`
- * for a template that creates an `AWS::EC2::Instance` and leaves that template
- * to CI.
- */
-const FLOCI_TEST_SCRIPT = "infra/cloudformation/test-floci.sh";
-const FLOCI_TEST_DIR = "infra/cloudformation/";
-
 function hasExtension(path: string, extensions: readonly string[]): boolean {
   const lower = path.toLowerCase();
   return extensions.some((ext) => lower.endsWith(ext));
@@ -1568,17 +1561,6 @@ export function planChangedFileChecks(
       cwd: opts.repoRoot,
       command:
         `${binary} --no-progress --no-summary --no-must-find-files ${config}${quoted.value}`,
-    });
-  }
-
-  if (
-    tracked.includes(FLOCI_TEST_SCRIPT) &&
-    changed.some((p) => p.startsWith(FLOCI_TEST_DIR))
-  ) {
-    checks.push({
-      label: "floci cloudformation",
-      cwd: opts.repoRoot,
-      command: `bash ${FLOCI_TEST_SCRIPT}`,
     });
   }
 
@@ -2291,7 +2273,10 @@ async function scanPushedRanges(args: {
     if (outcome.kind === "passed") {
       checksRun.push(`gitleaks (${range})`);
     } else if (outcome.kind === "blocked") {
-      return { ok: false, error: new Error(outcome.message) };
+      return {
+        ok: false,
+        error: new PrePushSecretFindingError(outcome.message),
+      };
     } else if (outcome.kind === "infrastructure") {
       return {
         ok: false,
@@ -3182,9 +3167,9 @@ async function failsOnBaseToo(args: {
  * pre-flight commands. `checksRun` lists the changed-file, CI cargo and
  * cargo-deny commands run.
  * The changed-file checks run whatever the run
- * budget — they are never skipped; all but the Floci deploy test and the
- * `deno test` run are fast. Any git, parse or planning error is an `Err`, never
- * a pass. A `deno test` run that could not fetch a module is a
+ * budget — they are never skipped; all but the `deno test` run are fast.
+ * Any git, parse or planning error is an `Err`, never a pass. A `deno test`
+ * run that could not fetch a module is a
  * {@link PrePushGateInfrastructureError}. A `deno test` failure that the push's
  * fork commit shares (same test, same file) is a `[PRE_PUSH_WARNING]` line, not
  * an `Err`, when every failure of the run is accounted for (see
@@ -3234,7 +3219,7 @@ async function failsOnBaseToo(args: {
  * the `deno test` check and markdownlint for the pushed paths (Issue #4930),
  * and the changed-file `deno fmt --check` (Issue #5169): the changed files are
  * still listed and the CI cargo scan still read, but the other changed-file
- * checks (deno lint, cargo fmt, cspell, Floci), the cspell lookup and the repo's
+ * checks (deno lint, cargo fmt, cspell), the cspell lookup and the repo's
  * pre-flight commands are skipped. Only the Rust-relevant changed files and the
  * files `deno fmt` covers are planned for those. With no
  * `findCiCargo`, `repairChecksWithCiCargo` plans and runs no cargo check. It is
@@ -3365,7 +3350,7 @@ export async function runPrePushGate(opts: {
   // markdownlint and the changed unit-test selection (Issue #5538).
   const trackedSet = new Set(tracked);
   const formatterCandidates = contained.value.filter((p) => trackedSet.has(p));
-  // The selection the formatter, lint, cspell and Floci planner sees. In
+  // The selection the formatter, lint and cspell planner sees. In
   // `repairChecksWithCiCargo` mode just the Rust-relevant files and the files
   // `deno fmt --check` covers are selected (Issue #5169: CI's `deno fmt
   // --check` failed fleet repairs), and cspell is never looked up, so no

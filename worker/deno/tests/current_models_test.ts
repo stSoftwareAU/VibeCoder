@@ -61,29 +61,27 @@ Deno.test("previousGenerationOf - a newer generation than the reference is not s
   assertEquals(previousGenerationOf("claude-fable-5-3"), undefined);
 });
 
-Deno.test("previousGenerationOf - untracked tiers are never flagged (Issue #1362)", () => {
-  assertEquals(previousGenerationOf("claude-sonnet-4-6"), undefined);
-});
-
-Deno.test("previousGenerationOf - an earlier Opus is a previous generation of Opus 5.5 (Issue #2560)", () => {
-  // Every substantive phase now requests the `opus` alias, so a container whose
-  // CLI still resolves it to Opus 5 must be reported degraded rather than
-  // healthy — the same silent downgrade Issue #1362 caught for Fable.
-  assertEquals(previousGenerationOf("claude-opus-5"), {
-    tier: "opus",
-    current: "claude-opus-5-5",
+for (const tier of ["opus", "sonnet"] as const) {
+  Deno.test(`previousGenerationOf - ${tier} 5.6 marks older models but accepts current, future and alias IDs`, () => {
+    const current = `claude-${tier}-5-6`;
+    for (const suffix of ["4-6", "4-8", "5", "5-5", "5-5-20260920"]) {
+      assertEquals(previousGenerationOf(`claude-${tier}-${suffix}`), {
+        tier,
+        current,
+      });
+    }
+    for (
+      const model of [
+        tier,
+        current,
+        `${current}-20261221`,
+        `claude-${tier}-5-7`,
+      ]
+    ) {
+      assertEquals(previousGenerationOf(model), undefined);
+    }
   });
-  assertEquals(
-    previousGenerationOf("claude-opus-4-8")?.current,
-    "claude-opus-5-5",
-  );
-});
-
-Deno.test("previousGenerationOf - Opus 5.5 itself and a newer Opus are not stale (Issue #2560)", () => {
-  assertEquals(previousGenerationOf("claude-opus-5-5"), undefined);
-  assertEquals(previousGenerationOf("claude-opus-5-6"), undefined);
-  assertEquals(previousGenerationOf("opus"), undefined);
-});
+}
 
 Deno.test("previousGenerationOf - Haiku 4.5 is a previous generation of Haiku 5.5 (Issue #3400)", () => {
   assertEquals(previousGenerationOf("claude-haiku-4-5"), {
@@ -110,12 +108,13 @@ Deno.test("previousGenerationOf - unparseable and empty ids are not flagged (Iss
 // CURRENT_TIER_MODELS — the worker-maintained reference itself
 // ---------------------------------------------------------------------------
 
-Deno.test("CURRENT_TIER_MODELS - Fable's current model is Fable 5.2, the fable alias on CLI 2.1.322 (Issues #1362, #747, #5082)", () => {
+Deno.test("CURRENT_TIER_MODELS - Fable's current model is Fable 5.2 (Issues #1362, #747, #5082)", () => {
   assertEquals(CURRENT_TIER_MODELS.get("fable"), "claude-fable-5-2");
 });
 
-Deno.test("CURRENT_TIER_MODELS - Opus's current model is Opus 5.5 (Issues #1362, #2560)", () => {
-  assertEquals(CURRENT_TIER_MODELS.get("opus"), "claude-opus-5-5");
+Deno.test("CURRENT_TIER_MODELS - Opus and Sonnet use 5.6 (Issues #1362, #2560)", () => {
+  assertEquals(CURRENT_TIER_MODELS.get("opus"), "claude-opus-5-6");
+  assertEquals(CURRENT_TIER_MODELS.get("sonnet"), "claude-sonnet-5-6");
 });
 
 Deno.test("CURRENT_TIER_MODELS - Haiku's current model is Haiku 5.5 (Issue #3400)", () => {

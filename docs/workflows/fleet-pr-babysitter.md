@@ -312,7 +312,13 @@ at the unchanged head, the description steps run in order:
 4. It decides closing or non-closing for the governing issue: the worker marker
    in the live body, else the issue the worker branch (`issue-N-...`) names, so
    a body that lost its marker is still governed. A PR with neither is unrelated
-   and only gets its dropped closing references restored. Closing (`Closes #N`)
+   (for example a dependency PR the worker opens for a run) and gets its
+   dropped closing references restored, except for an issue the proposal
+   explicitly declines: one it names with `Part of`, `Ref`, `Refs`,
+   `References`, `Related to` or `Relates to` outside code, or in a negated
+   closing phrase such as "does not close #N", whose keyword the guard
+   rewrites to `complete`. A reference the proposal drops without naming the
+   issue is still restored. Closing (`Closes #N`)
    is kept only when the summary committed at the pushed head has no `partial`
    or `missing` criterion and the proposal, if any, has no `partial` or
    `missing` criterion of its own. The summary's own wording does not decide it:
@@ -781,7 +787,8 @@ this would drop any hooks, filters, fsmonitor, `diff.external` or
 
 ## Failure behaviour
 
-There is no host fallback. A missing container runtime, a missing image, an
+There is no host fallback. A missing container runtime, a missing image (unless
+the launcher is about to build it, see "Image waits" below), an
 egress failure or a non-zero container exit throws with its cause, and the pass
 is recorded as failed. The messages are
 `cannot run <runtime>: the container
@@ -792,7 +799,9 @@ runtime is not on PATH`,
 `babysitter
 repair container <name> exited with code <N>` followed by the
 redacted stderr and, because the image may predate the babysitter-repair mode, a
-hint to relaunch with `./run.sh` to rebuild it. A timeout reports
+hint to relaunch with `./run.sh` to rebuild it. The hint is left off a refused
+provider boundary (`[PROVIDER_ISOLATION_UNAVAILABLE]`), which a rebuild does not
+cure. A timeout reports
 `babysitter repair timed out after <N> minutes; container
 <name> killed`, where
 `<N>` is that session's own timeout, and a timeout that is not restarted (see
@@ -808,6 +817,18 @@ retry-after time is no longer read from the container's stderr; the Codex stderr
 parsing is removed from the babysitter path. Richer retry handling stays with
 the retry-state work tracked in #4656, which is closed; this change does not add
 it.
+
+**Image waits (Issue #6085).** The image tag is derived from the checkout, so
+after a merge changes an image input the needed image does not exist until the
+worker's launcher next starts and builds it. While an earlier worker image is
+on the host, the Chromium self-check is skipped for the pass with one log line,
+and a repair is parked (`BabysitterParked`) like a refused host-disk admission.
+A host with no worker image at all, or one whose image has been missing for
+6 hours (twice the worker's run cap), still fails with `the worker image is not
+built` and the reason. The wait is timed from the first pass that missed any
+image, in `image-wait.json` in the babysitter's state directory, so further
+image changes do not extend it; the file is removed once the image is present.
+Setup never waits.
 
 ## Scans, retries and failure classification
 

@@ -58,6 +58,7 @@ config fleet_pr_slots
 config fleet_run_archive
 config gemini_phase_model_overrides
 config gh_config_dir
+config github_app_claim_assignee
 config github_app_id
 config github_app_installation_id
 config github_app_private_key_path

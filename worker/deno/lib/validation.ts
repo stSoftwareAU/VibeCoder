@@ -206,6 +206,7 @@ export interface ConfigFileJson {
   github_app_installation_id?: string;
   github_app_private_key_path?: string;
   github_app_required?: boolean;
+  github_app_claim_assignee?: string;
   app_token_workflows?: Record<string, unknown>;
   min_disk_space_mb?: number;
   host_disk_low_floor_gb?: number;
@@ -634,6 +635,7 @@ export function validateConfigFileJson(
     "github_app_id",
     "github_app_installation_id",
     "github_app_private_key_path",
+    "github_app_claim_assignee",
     "verbosity",
     "exclusion_team",
   ] as const;

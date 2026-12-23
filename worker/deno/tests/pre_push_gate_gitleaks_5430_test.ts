@@ -28,6 +28,7 @@ import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { commitFile, gitOk } from "./support/git_repo_fixture.ts";
 import {
   PrePushGateInfrastructureError,
+  PrePushSecretFindingError,
   runPrePushGate,
 } from "../lib/pre_push_gate.ts";
 import type { GitleaksRangeOutcome } from "../lib/gitleaks_check.ts";
@@ -339,6 +340,10 @@ Deno.test("pre-push gate - a blocked scan is a verdict carrying the scan's messa
     assert(
       !(result.error instanceof PrePushGateInfrastructureError),
       "a finding is a verdict, not an infrastructure fault",
+    );
+    assert(
+      result.error instanceof PrePushSecretFindingError,
+      "a caller that preserves the branch must know not to push it (Issue #6086)",
     );
     assertEquals(result.error.message, message);
   } finally {

@@ -251,6 +251,18 @@ is an infrastructure failure in the fleet image, which bakes it in, and a
 stage off (`secretScan: "off"`), because `runGitleaksTreeCheck` already scans the
 range and the uncommitted files.
 
+When the host commits a repair (`validateAndCommit`, `fleet_pr_babysitter.ts`),
+it restores the executable bit on each file whose content the repair changed and
+whose mode went from `100755` to `100644` against the commit's baseline: `HEAD`,
+or the merged tree when the base was merged in (Issue #5715). An agent's edit
+tool can replace a script with a new file at the default mode, and the host
+stages with `core.filemode = true`, so without this step a CI step that runs the
+script directly fails with `Permission denied`. After a conflicted base merge
+the baseline is `HEAD`, so a path the base itself took from `100755` at the
+merge base to `100644` at `MERGE_HEAD` is left as the base made it. A mode
+change with no content change, and a new file, are committed as the repair left
+them.
+
 Progress is **streamed**: every check emits one `✓ / ✗ / - name: STATUS (1.2s)`
 line to stdout the moment it settles (Issue #399), ahead of the detailed output
 and the summary table that are still printed at the end. Progress goes to stdout
@@ -6821,7 +6833,11 @@ category quoting the latest gate output. The catch-up gate before
 `gh pr create` never offers a recovery turn, even on its first block, because
 new fixes must pass the verifier and summary gates on a later run. An
 invocation error or timeout of an earlier turn fails the run with the original
-gate output. The gate is never bypassed.
+gate output. A turn the host-disk guard refuses or stops is a park instead
+(`host_disk`, Issue #6086): `releaseHostDiskPark` in `run_wip_preservation.ts`,
+shared with the quality gate, keeps the commits and the gate output on the issue
+branch. The gate is never bypassed: no pull request is raised, and the next run
+is gated over the whole branch.
 The label-release sweeps skip that comment too (`isWorkerGateFailureRecord`).
 A message that merely quotes the marker later keeps its own category. The final
 mile of `commitAndPushPending` (Step 1b) returns the same unmarked

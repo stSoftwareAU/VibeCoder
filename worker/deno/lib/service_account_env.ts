@@ -37,7 +37,11 @@ import { type EnvLookup, processEnvLookup } from "./env_lookup.ts";
 import { runningInContainerImage } from "./container_stamp.ts";
 import { mintRunScopedGhToken } from "./gh_spawn.ts";
 import { setRequiredGitToken } from "./git_timeout.ts";
-import { GITHUB_APP_REQUIRED_ENV } from "./github_app_auth.ts";
+import {
+  getGitHubAppBotLogin,
+  GITHUB_APP_REQUIRED_ENV,
+} from "./github_app_auth.ts";
+import { setAppWorkerIdentity } from "./github_app_identity.ts";
 
 /** Resolved env entries; absent when the operator did not configure them. */
 export interface ServiceAccountEnv {
@@ -261,8 +265,20 @@ export function applyServiceAccountEnv(
   ) {
     Deno.env.set(name, value);
   }
-  // Issue #5861: git reaches GitHub through its own chokepoint.
-  if (config.requiredGithubApp) setRequiredGitToken(mintRunScopedGhToken);
+  if (config.requiredGithubApp) {
+    // Issue #5861: git reaches GitHub through its own chokepoint.
+    setRequiredGitToken(mintRunScopedGhToken);
+    const app = config.requiredGithubApp;
+    const homeDir = home ?? env("HOME") ?? "";
+    setAppWorkerIdentity({
+      claimAssignee: app.claimAssignee,
+      login: () =>
+        getGitHubAppBotLogin({
+          ...app,
+          privateKeyPath: expandHome(app.privateKeyPath, homeDir),
+        }),
+    });
+  }
 }
 
 /**

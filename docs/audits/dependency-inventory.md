@@ -25,15 +25,14 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 
 | Image | Digest | Declared in | Verdict |
 | --- | --- | --- | --- |
-| docker.io/denoland/deno:bin-2.9.9 | sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | container/Containerfile:19 (ARG DENO_IMAGE) | digest-pinned |
-| docker.io/floci/floci:2.3.0 | sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9 | container/Containerfile:21 (ARG FLOCI_IMAGE) | digest-pinned |
-| docker.io/library/ruby:3.4-trixie | sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | container/Containerfile:23 (ARG BASE_IMAGE) | digest-pinned |
+| docker.io/denoland/deno:bin-2.9.9 | sha256:74bca2de49326b26819757c96ba4f88a1dc38e4e63e02793a34891a5f5e704b9 | container/Containerfile:18 (ARG DENO_IMAGE) | digest-pinned |
+| docker.io/library/ruby:3.4-trixie | sha256:48ecc7a76bacf6fc0da5f6c7a5b43f96461bac68fa571213a8afcf79c461c7b7 | container/Containerfile:20 (ARG BASE_IMAGE) | digest-pinned |
 
 ## Container tools (container/tools.json)
 
 | Tool | Kind | Version | SHA-256 | Verdict |
 | --- | --- | --- | --- | --- |
-| claude | provider | 2.1.353 | amd64: 6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399<br>arm64: c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c | exact version + SHA-256 verified |
+| claude | provider | 2.1.354 | amd64: 90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5<br>arm64: 55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef | exact version + SHA-256 verified |
 | codex | provider | 0.179.0 | amd64: 8b465d21c85547983e2b4c789f5c05075b746fcff7cd67455b65481c78c93e74<br>arm64: 822d7addc8c196cb61a6e34a6f5f95bbd8a60932c348784e70d6535582097a04 | exact version + SHA-256 verified |
 | deepseek | provider | 2.1.322 | amd64: bfb3703ad5380242328459bc62ada4bde8ae7ba57c6e1eeadb9c00e08874c478<br>arm64: f220ca50ea4f3222043ff83cc224a1262e0196e9897acc0871efa94235b0c1fd | exact version + SHA-256 verified |
 | gemini | provider | 0.68.0 | noarch: 325099ddcb56937c27d119e7297bfa8a5e29b529bae3c92fdf3b71a36d5fa006 | exact version + SHA-256 verified |
@@ -49,7 +48,6 @@ Every third-party action and reusable workflow referenced under `.github/`, keye
 | codegraph | toolchain | 1.6.7 | amd64: 55910bef8053997c5ffd0224e87d6543a498f0ad7ac320458fb33df662217a16<br>arm64: bc1628a1c1aed58db08976fcbf7f297c9a166b6a112c09ca08c588549c4e4dec | exact version + SHA-256 verified |
 | codespell | toolchain | 2.4.3 | noarch: af2505b335e8573dbd2d384d1c4ef498f4006f4ba2d6fceca01e55b91f52628a | exact version + SHA-256 verified |
 | cspell | toolchain | 10.7.0 | noarch: a951529ef6f455f557d419989c190a65ca39e9428e542e4bc7cd580a38ccb2ac | exact version + SHA-256 verified |
-| floci | toolchain | 2.3.0 | amd64: bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514<br>arm64: ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600 | exact version + SHA-256 verified |
 | gitleaks | toolchain | 8.30.1 | amd64: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb<br>arm64: e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 | exact version + SHA-256 verified |
 | graft | toolchain | 0.25.0 | noarch: 685f2af74ab4ded3b2af01d92f25877648e78cf00c4db99baa5c0e732f8ef35e | exact version + SHA-256 verified |
 | markdownlint-cli2 | toolchain | 0.24.2 | noarch: 4a18029af95ff232e08b8c0b4ba20ef521a7e45cc6216e26cbe4a14ddce3a24b | exact version + SHA-256 verified |

@@ -643,6 +643,7 @@ explicitly overridden.
 | `agent_provider_fallback` | `[]` | Opt-in ordered alternatives when the preferred provider has a classified outage (subscription exhausted, transient rate limit, or model unavailable). With Claude preferred, the health gate first rotates to another Claude credential in the pool that still has budget, and switches to an alternative only once **every** credential is exhausted on its five-hour window or its weekly limit, switching back when one reopens; the weekly pace projection never moves work to an alternative (Issue #2637). Once the list is set, every other enabled subscription provider (Claude, Codex, Gemini — Gemini counts even on an API key) is tried **before** the listed ids, so one subscription never falls straight through to a pay-per-call provider such as DeepSeek while another still has quota. The health gate also probes `agent_provider` first when auto mode's failing provider is a different one (Issue #5079). Omitted or `[]` pins `agent_provider` — no substitution. Every id must already be in `agent_providers`; an unconfigured or uninstalled provider fails loudly at startup. Ordinary task failures and authentication/configuration errors never trigger a switch. This list is **not** restricted to fixed-price subscriptions: an alternative that bills per token is honoured as written, and the health gate logs `billing=<mode>` plus a loud line naming the metered credential variable before switching (Issue #1923). Leave it empty to keep the never-metered guarantee end to end. **Not enabled on the production fleet by default** (Issue #1700). See [Provider parity](PROVIDER-PARITY.md). |
 | `egress_allow_hosts` | `[]` | Extra hosts the worker container may reach, beyond the built-in list (GitHub, the package registries and each enabled provider's API hosts). Each entry is a hostname or `*.hostname`, port 443 only (e.g. `"llm-gateway.example.com"`, `"*.example.org"`). Validated at config load — a bad entry fails startup, naming the entry. Not enforced for the container until the container is routed through the egress proxy (Issue #4047). See [CONTAINMENT.md — egress allowlist](CONTAINMENT.md#egress-allowlist). |
 | `github_app_required` | `false` | Authenticate only as the GitHub App named by `github_app_id`, `github_app_installation_id` and `github_app_private_key_path`, all three of which are then required. A missing or refused App token refuses the call instead of using the ambient `gh` login. Not yet proven on a production host: see [GitHub App Identity](GITHUB-APP-IDENTITY.md#the-workers-own-identity) (Issue #5861) |
+| `github_app_claim_assignee` | _(none)_ | User account that holds issue claims when `github_app_required` is set, because GitHub does not accept an App as an assignee. Required with it, and must also be in `service_accounts`. Ignored otherwise. See [GitHub App Identity](GITHUB-APP-IDENTITY.md#claims) (Issue #5861) |
 | `app_token_workflows` | `{}` | Dependency-update workflows that get a GitHub App token instead of the `ACTIONS_PUSH` PAT. Maps an exact path such as `owner/repo/.github/workflows/cargo-upgrade.yml` to `federated` or `environment`. At most 10 `federated` entries. It changes only what setup recommends: see [GitHub App Identity](GITHUB-APP-IDENTITY.md#opting-a-workflow-in) (Issue #5861) |
 | `container_tools` | `[]` | Extra build-time tools this deployment's image bakes in. Each entry is a declarative archive install: `id`, `version`, per-architecture `url` and **mandatory** `sha256` (`amd64` / `arm64` / `noarch`), `stripComponents`, `bin` and `env`. The install prefix is fixed at `/opt/vibe-tools/<id>` and every `bin`/`env` value is relative to it — absolute, `~`-anchored, newline-bearing and `..`-escaping values are all refused — so no selection can point PATH or an environment variable at an arbitrary host path. A malformed spec, or a `url` without a matching `sha256`, fails loudly at config load. The default empty selection installs nothing — the fleet image is unchanged. Changing it needs an image rebuild; see [the worked example](CONTAINER.md#deployer-supplied-build-time-tools) and [Private Extensions](PRIVATE-EXTENSIONS.md). |
 | `container_extension` | _(none)_ | A private image layer this deployment builds on top of the standard one — for services and toolchains a declarative archive install cannot express. An object of `path` (absolute host directory holding the extension, never the home directory or an ancestor of it), optional `containerfile` (default `Containerfile`) and optional `start`, the last two **relative to `path`**. The operator syncs their own private repository into `path`; the Vibe Coder clones nothing. The Containerfile must derive `FROM ${VIBE_BASE_IMAGE}`, the extension is copied to the fixed in-image prefix `/opt/vibe-extension/`, and the image tag is a content hash of the whole directory, so changing any file rebuilds. A declared `start` runs before the worker and aborts the sandbox start with exit 76 if it fails. A malformed block fails loudly at config load, naming the field. See [Container Extension](CONTAINER-EXTENSION.md). |
@@ -5460,8 +5461,8 @@ the changed-file checks (listed under the first stage below: deno fmt/lint,
 `deno test` of the changed, referencing and, when the push adds, deletes or
 renames a file, directory-listing tests (the whole `test:unit` suite
 when a `prompts/` file or a root's `deno.json`, `deno.jsonc` or `deno.lock`
-changes), cargo fmt, markdownlint, cspell, ShellCheck and the Floci
-CloudFormation deploy test), the CI cargo clippy and test-target compile (which
+changes), cargo fmt, markdownlint, cspell and ShellCheck), the CI cargo clippy
+and test-target compile (which
 the agent's hook also runs from its checkout-specific inputs), cargo deny and the
 gitleaks range scan still run and can fail the run. Unlike Step 1b, the completion gate checks every commit
 the branch has ahead of the PR base, not only commits on no remote-tracking ref;
@@ -5565,9 +5566,7 @@ gates do (see that bullet):
    are excluded from execution; the issue completion phase widens the range to every commit ahead of the PR
    base, see above), then runs
    the repo's own tools on just those files (deno gets only the files its own
-   config would check, see below). The one exception is the Floci deploy test
-   below: a changed file only triggers it, and it is passed no files, so it
-   deploys every template in `infra/cloudformation/`, changed or not:
+   config would check, see below):
    - `deno fmt --check --permit-no-files` (ts, tsx, js, jsx, mjs, cjs, mts,
      cts, json, jsonc, md, markdown) and `deno lint --permit-no-files` (the
      ts/js family), per outermost `deno.json` / `deno.jsonc` directory. Only
@@ -5982,27 +5981,7 @@ gates do (see that bullet):
      inside the worker container (#4768, #4770), never beside the host App key,
      so babysitter repairs are ShellCheck-validated there. WIP checkpoint,
      timeout-preservation and declared hand-off pushes pass no pre-flight spec
-     and stay ungated;
-   - **Floci CloudFormation deploy test** (Issue #3727), only when the push
-     adds or modifies a file whose path starts with `infra/cloudformation/` and
-     the repo tracks `infra/cloudformation/test-floci.sh`: it runs
-     `bash infra/cloudformation/test-floci.sh` from the repo root, after the
-     other changed-file checks. That is the same script
-     the repository's Floci CI workflow runs. VibeCoder itself no longer
-     tracks that script (Issue #5110 moved its CloudFormation test to the AWS
-     Emulator, run in CI by `.github/workflows/aws-emulator.yml`), so this
-     check applies to a repository that does. The gate does not plan the AWS
-     Emulator test: it runs as the worker account `vibe`, which
-     `aws-emulator-run` refuses (Issue #5109). Outside CI, a template that
-     creates an `AWS::EC2::Instance` when there is no Docker socket is printed
-     `SKIPPED (needs Docker): <template>` and left to CI. When every template
-     is skipped the script exits 0 there, before it checks for the `aws` CLI
-     or starts anything. Otherwise it exits 1 when the `aws` CLI is missing,
-     and only then starts the baked `floci` on `127.0.0.1:4566` if nothing
-     answers there. The worker container has no Docker socket and no `aws`
-     CLI, and where the repository's only template creates an
-     `AWS::EC2::Instance`, inside the container this check skips it, exits 0 and never starts `floci`; only
-     a host with Docker and the `aws` CLI exercises it.
+     and stay ungated.
 2. **Configured `pre-flight` commands.** The commands are resolved by the
    run's repo from `repo_config`, so every agent run that names its repo gets
    that repo's `pre-flight` commands in the hook; a run that names no repo gets
@@ -6016,9 +5995,7 @@ the repo's CI but `cspell` not found refuses the push (a cspell config alone
 does not); a ShellCheck CI policy with a missing or mismatched binary, an
 unreadable config, or an unsupported workflow shape is incomplete and refuses
 a push that changes a script, a ShellCheck config or a ShellCheck workflow; a
-Floci deploy test that exits non-zero, including when Floci cannot be started
-or the `aws` CLI is missing for a deployable template, refuses the push; a CI
-cargo check that fails refuses the push with its output, unless the PR base
+CI cargo check that fails refuses the push with its output, unless the PR base
 fails with every diagnostic the push shows, when it is a `[PRE_PUSH_WARNING]`
 (in the worker's own gates, and in the agent's hook when its spec carries a
 `compareRef`, the PR base the CI-fix, PR-feedback, spelling and merge-conflict

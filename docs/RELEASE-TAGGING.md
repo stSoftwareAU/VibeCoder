@@ -242,7 +242,11 @@ flowchart LR
 - **"No manifest" is not a failure.** A release minted before the asset existed
   returns a distinguishable `no-manifest` outcome naming the tag, so a caller
   can tell it apart from an unreachable GitHub. A manifest that is present but
-  partial or malformed is an error naming the offending field.
+  partial or malformed is an error naming the offending field. So is one whose
+  `release` names a different release than the tag it was read from (an
+  optional `v` prefix aside): the error names both and is raised before the
+  provenance check, because an attestation binds the file to `release-tag.yml`
+  on `main`, not to a tag (Issue #5699).
 - **The manifest is verified, and an unverified one only warns** (Issue #5677).
   `releaseToolVersions` also checks the downloaded file with `gh attestation
   verify <file> --repo <repo> --signer-workflow

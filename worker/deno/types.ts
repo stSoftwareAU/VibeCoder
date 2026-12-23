@@ -192,6 +192,8 @@ export interface WorkerConfig {
     appId: string;
     installationId: string;
     privateKeyPath: string;
+    /** User account that holds claims, as an App cannot; blank when unset. */
+    claimAssignee: string;
   };
   /**
    * GitHub bot accounts whose PR review comments are auto-trusted (Issue #1856).
@@ -1182,9 +1184,9 @@ export interface RepoConfig {
    * and the issue completion phase's gate (Issue #3689). Optional — omit or
    * use an empty array to configure no repo commands. That does NOT switch the
    * changed-file checks off: Step 1b (for callers that pass a pre-flight spec)
-   * and the completion phase's gate still run deno/cargo fmt, markdownlint,
-   * cspell and the Floci deploy test over the files the branch changes, and can
-   * fail the run, for a repo with no entry too.
+   * and the completion phase's gate still run deno/cargo fmt, markdownlint and
+   * cspell over the files the branch changes, and can fail the run, for a repo
+   * with no entry too.
    *
    * When set, every command runs in listed order at the same chokepoint as
    * `assertSafeToCommit()`; the **first non-zero exit blocks BOTH the commit
@@ -1607,6 +1609,8 @@ export interface ConfigFile {
   github_app_private_key_path?: string;
   /** Authenticate only as the GitHub App, with no fallback (Issue #5861) */
   github_app_required?: boolean;
+  /** User account that holds the App's issue claims (Issue #5861) */
+  github_app_claim_assignee?: string;
   /** Exact workflow path to its App credential path (Issue #5861) */
   app_token_workflows?: Record<string, unknown>;
   /** Whether to attempt cheaper model fallback on rate limit (Issue #1113) */

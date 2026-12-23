@@ -16,6 +16,7 @@
 
 import { withGraphQLSource } from "./gh_call_metrics.ts";
 import { runGhCommand } from "./github.ts";
+import { graphqlActorLogin } from "./trust_exclusions.ts";
 import type { TimelineLabelEventJson } from "./validation.ts";
 
 /**
@@ -89,7 +90,7 @@ export function buildBatchQuery(
               ... on LabeledEvent {
                 createdAt
                 label { name }
-                actor { login }
+                actor { __typename login }
               }
             }
           }
@@ -116,7 +117,7 @@ interface BatchLabeledEventNode {
   __typename?: string;
   createdAt?: string | null;
   label?: { name?: string | null } | null;
-  actor?: { login?: string | null } | null;
+  actor?: { __typename?: string; login?: string | null } | null;
 }
 
 /**
@@ -150,7 +151,7 @@ function convertBatch(
         label: { name: labelName },
       };
       if (typeof actorLogin === "string") {
-        event.actor = { login: actorLogin };
+        event.actor = { login: graphqlActorLogin(ev.actor) };
       }
       if (typeof ev.createdAt === "string") {
         event.created_at = ev.createdAt;

@@ -44,7 +44,10 @@ import {
   releaseMilestoneSyncClaim,
 } from "./milestone_sync_claim.ts";
 import { drainConflictingPrs } from "./merge_conflict_drain.ts";
-import { readConflictReviewHold } from "./merge_conflict_review_hold.ts";
+import {
+  type ConflictReviewHoldDeps,
+  readConflictReviewHold,
+} from "./merge_conflict_review_hold.ts";
 import {
   announceDeferralStreak,
   readConflictDeferrals,
@@ -3589,6 +3592,16 @@ export async function createProductionRunCoreDeps(
       // Issue #1112: every decision this cycle's scans reached, so the stall
       // watchdog can name the skip reasons recorded for a stalled PR (#1109).
       const scanDecisions: ConflictPrDecision[] = [];
+      // Issue #5697, #5720: one owner for the review hold's deps, shared by the
+      // drain and the stall watchdog.
+      const conflictReviewHoldDeps: ConflictReviewHoldDeps = {
+        githubUser,
+        isAuthorisedCommenter: (author) =>
+          isAuthorisedCommenter(author, authorisedCommenters),
+        trustedReviewBots: config.trustedReviewBots ?? [],
+        gh: runGhCommand,
+        logger,
+      };
       // Issue #3001/#3031: the conflict takeover's two resolvers, shared by
       // the drain (a `milestone/**` head goes straight to a milestone-fix PR)
       // and the stall watchdog below.
@@ -3706,14 +3719,11 @@ export async function createProductionRunCoreDeps(
         // Issue #5697: a sent-back PR waits for the review repair, which merges
         // the base and answers the findings in one push.
         reviewHold: (conflict) =>
-          readConflictReviewHold(conflict.repo, conflict.prNumber, {
-            githubUser,
-            isAuthorisedCommenter: (author) =>
-              isAuthorisedCommenter(author, authorisedCommenters),
-            trustedReviewBots: config.trustedReviewBots ?? [],
-            gh: runGhCommand,
-            logger,
-          }),
+          readConflictReviewHold(
+            conflict.repo,
+            conflict.prNumber,
+            conflictReviewHoldDeps,
+          ),
         resolve: async (conflict, budget) => {
           const repoSetupResult = await setupRepo(conflict.repo, workDir);
           if (!repoSetupResult.success) {
@@ -3817,6 +3827,10 @@ export async function createProductionRunCoreDeps(
           timelineCache,
           needsHumanLabel: config.needsHumanLabel,
           decisions: [...scanDecisions, ...drain.decisions],
+          // Issue #5720: the same hold the drain uses, so the watchdog does not
+          // push a merge over an unanswered change request.
+          reviewHold: (repo, prNumber) =>
+            readConflictReviewHold(repo, prNumber, conflictReviewHoldDeps),
           // Issue #2409: gate the per-repository label listing on the
           // open-PR listing the scan has already cached (same limit, so a
           // warm cache serves it). `listedOpenPrs` refuses a cache entry
@@ -7392,12 +7406,16 @@ export async function createProductionRunCoreDeps(
   // guest that freezes mid-run left no reading taken after the claim. Each
   // run logs its own pressure line every minute until it settles, and the
   // hard-kill facts read the newest one back from the worker log tail.
+  // Issue #6090: agent-backed priority handlers (PR feedback, CI fix and the
+  // other agent passes) log the same line too.
+  const runPressure = <T>(work: () => Promise<T>) =>
+    withRunPressureTicks(work, { log: (message) => logger.info(message) });
   const processIssueUnticked = deps.processIssue;
   deps.processIssue = (issue, cycleDeadlineEpochMs, laneId) =>
-    withRunPressureTicks(
-      () => processIssueUnticked(issue, cycleDeadlineEpochMs, laneId),
-      { log: (message) => logger.info(message) },
+    runPressure(() =>
+      processIssueUnticked(issue, cycleDeadlineEpochMs, laneId)
     );
+  deps.withRunPressureTicks = runPressure;
 
   return { deps, config: coreConfig, cleanup };
 }

@@ -27,7 +27,12 @@ import {
   PRE_PUSH_LOOKUP_FAILED_MARKER,
   SUMMARY_RULE_GATE_MARKER,
 } from "../failure_diagnosis.ts";
-import { hostDiskInfrastructureFailure } from "../host_fault.ts";
+import {
+  hostDiskInfrastructureFailure,
+  isHostDiskProtectiveStopText,
+} from "../host_fault.ts";
+import { HostDiskParkError } from "../heavy_build_gate.ts";
+import { PrePushSecretFindingError } from "../pre_push_gate.ts";
 import { HeadDivergedError } from "../git_branch.ts";
 import {
   type IssueContext,
@@ -165,6 +170,7 @@ import {
 import { collectSecurityFixDiff } from "../security_fix_diff.ts";
 import {
   preserveRunWip,
+  releaseHostDiskPark,
   releaseRunAtFinishDeadline,
 } from "./run_wip_preservation.ts";
 import {
@@ -2232,8 +2238,31 @@ async function completionBody(
         return await releaseRunAtFinishDeadline(ctx, state, deps);
       }
       // A turn the host-disk floor refused never saw the block, so the block
-      // is no verdict the issue can be charged for: park it as infrastructure
-      // and let a later run, on a host with headroom, take the turn.
+      // is no verdict the issue can be charged for: park the run as the
+      // quality gate does, with the commits and the gate's output on the issue
+      // branch, and let the next claim fix it (Issue #6086). The push is the
+      // same ungated preservation the WIP checkpoints make, so a secret the
+      // gate found stays local.
+      if (!turn.ran && turn.hostDiskPark) {
+        return await releaseHostDiskPark(ctx, state, deps, turn.hostDiskPark, {
+          at: "the pre-push gate's recovery turn",
+          blockedGate: {
+            name: "pre-push gate",
+            output: redactedHeadTail(
+              gate.error.message,
+              PRE_PUSH_GATE_REASON_HEAD_CHARS,
+              PRE_PUSH_GATE_REASON_TAIL_CHARS,
+            ),
+          },
+          ...(gate.error.cause instanceof PrePushSecretFindingError
+            ? {
+              withholdPush: "the unpushed commits remain only in the local " +
+                "clone, because the gate's secret scan blocked them",
+            }
+            : {}),
+        });
+      }
+      // An untyped disk-full failure stays an infrastructure failure.
       if (!turn.ran) {
         const parked = hostDiskInfrastructureFailure(
           `Pre-push gate blocked the push and its recovery turn could not run: ${turn.detail}`,
@@ -2848,6 +2877,16 @@ async function completionBody(
       // discrimination. Returning here writes no gate verdict and charges
       // no blocked run (Issue #4360).
       if (discrimination.kind === "not_checked") {
+        // The disk guard's own stop is a park, not a fault (Issue #6086).
+        if (isHostDiskProtectiveStopText(discrimination.reason)) {
+          return await releaseHostDiskPark(
+            ctx,
+            state,
+            deps,
+            new HostDiskParkError(discrimination.reason, true),
+            { at: "the security-fix discrimination" },
+          );
+        }
         const fault = hostDiskInfrastructureFailure(discrimination.reason);
         if (fault) return fault;
       }

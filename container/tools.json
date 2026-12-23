@@ -35,14 +35,6 @@
       "arg": "DENO_IMAGE",
       "provides": ["deno"],
       "notes": "Scratch image containing only the deno binary; copied in via a build stage so no archive extractor is needed."
-    },
-    {
-      "name": "docker.io/floci/floci",
-      "tag": "2.3.0",
-      "digest": "sha256:e0b292df4dc9559b7b1bf4f51bdda4bb8e269276236438cd03cae661260ea8a9",
-      "arg": "FLOCI_IMAGE",
-      "provides": [],
-      "notes": "The multi-arch floci image (OCI index digest) whose /app/application Quarkus native binary the floci fragment copies out via a COPY --from=floci stage; nothing from the image's own runtime is used (Issue #3367)."
     }
   ],
   "providers": [
@@ -50,13 +42,13 @@
       "id": "claude",
       "binary": "claude",
       "fragment": "providers/claude.sh",
-      "version": "2.1.353",
+      "version": "2.1.354",
       "source": "https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases",
       "sha256": {
-        "amd64": "6c8bbf41f69362e84ab62bfc261cd6d191de8c8c004fe4c4a93774e4c08df399",
-        "arm64": "c0a351036fc325af165946ea617f801764388bfa24adf211f778fcbcefb5b75c"
+        "amd64": "90de4f327e39b750d9592f5c5254b398f43b5dbc6faa91dc688b7006966ed7e5",
+        "arm64": "55193c39ec51dd1c4629b69717761f1ce4ff2fa1f119f8d9d99e5a23c27546ef"
       },
-      "notes": "Coding-agent provider layer (Issue #4067). container/providers/claude.sh reads these pins with jq and verifies the download before installing it; the base Containerfile only selects the fragments via the set-valued AGENT_PROVIDERS build argument (Issue #4105), so a second provider adds a fragment and an entry here. Raised from 2.1.223 to 2.1.261 by Issue #1362: the CLI resolves the `fable` alias from its own bundled table, 2.1.223 resolved it to claude-fable-5, and in-container the image IS the update mechanism (skipSoftwareUpdateFromEnv) so softwareMinVersions cannot pull a running container forward. 2.1.261 carries Fable 5.1 as the default fable model (2.1.257) plus its prompt-cache fixes (2.1.260), and cleared the 24h dependency quarantine; checksums verified against the pinned artefacts and the arm64 binary run to confirm it reports 2.1.261. Raised to 2.1.281 by Issue #2560: 2.1.280 added Claude Opus 5.5 (`claude-opus-5-5`) as the default `opus` model, which every substantive phase now requests by alias; 2.1.281 was the newest release past the 24h quarantine (2.1.282 was 5 hours old), and both checksums match the release manifest.json and the bundle carries the `claude-opus-5-5` id. Raised to 2.1.293 by PR #3432 review (Issue #3400): #3400 set `MODEL_CONTEXT_WINDOWS.haiku` to 1M on the premise that the `haiku` alias is served by Haiku 5.5, but 2.1.281's bundled table still had `haiku:\"claude-haiku-4-5\"` — no `claude-haiku-5-5` string anywhere in that binary — so a container on it kept serving the 200k Haiku 4.5 for a 1M-windowed alias, defeating the large-input escalation guard (Issue #2393). 2.1.292 still resolves `haiku:\"claude-haiku-4-5\"`; 2.1.293 is the first release whose bundled table carries `haiku:\"claude-haiku-5-5\"` (`strings` on the downloaded arm64 and amd64 binaries) and was 30.1h past publish (2.1.294 was 19.6h old, inside the 24h quarantine); both checksums match the release's own manifest.json and the installed arm64 binary reports 2.1.293. Raised to 2.1.306 on 2026-10-22 (owner: the container runs the newest version of each provider): the newest release past the 24h quarantine (2.1.307 and 2.1.308 were under 24h old). Both checksums match the release's manifest.json, and both binaries' bundled tables still resolve haiku/sonnet/opus to claude-haiku-5-5 / claude-sonnet-5-5 / claude-opus-5-5. Raised to 2.1.310 on 2026-10-25 (owner: every container tool up to date): the newest release past the 24h quarantine, published 2026-10-23 21:20 UTC (the stable channel then pointed at 2.1.308). Both checksums match the release's manifest.json and the downloaded binaries, and both bundled tables still resolve haiku/sonnet/opus/fable to claude-haiku-5-5 / claude-sonnet-5-5 / claude-opus-5-5 / claude-fable-5-1. Raised to 2.1.322 on 2026-11-12 by Issue #5082 (owner model policy #5081: Fable 5.2 reviews and plans): published 2026-11-10T00:53Z, past the 24h quarantine and the newest release (latest channel). Both checksums match the release manifest.json and the downloaded binaries, and both bundled tables resolve fable/opus/sonnet/haiku to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5 (`strings` on the linux-x64 and linux-arm64 binaries). Raised independently to 2.1.353 for Issue #6017. Linux native payload SHA-256 values were computed from the official @anthropic-ai/claude-code-linux-x64 and -arm64 packages after verifying npm SHA-512 integrity; both packages were published on 18 December 2026, past 24 hours. The existing direct native installer verifies its downloaded binary against those hashes. ARM64 fixture-only loopback runs using the registered provider invocation/environment builders confirm Claude fable/opus/sonnet/haiku resolve to claude-fable-5-2 / claude-opus-5-5 / claude-sonnet-5-5 / claude-haiku-5-5; DeepSeek preserves deepseek-v4 and uses only its selected bearer credential. Native distribution cross-check and image qualification are recorded separately in docs/audits/container-refresh-6017.md."
+      "notes": "Claude Code resolves tier aliases locally. Release 2.1.354 adds Opus 5.6 and Sonnet 5.6 on supported accounts. Both native GNU/Linux payloads match the Anthropic release manifest. Latest Linux package publication was 2026-12-21T18:22:09.818Z. Keep the DeepSeek pin independent. See docs/MODEL-AND-CACHING.md for review defaults, account restrictions and generation reporting."
     },
     {
       "id": "codex",
@@ -402,20 +394,6 @@
       "notes": "The RTK CLI trialled by the worker itself (Issue #2381, parent #2328). Like codegraph — and unlike every other entry here — this toolchain exists for the worker's own trial, not for a monitored repository's quality gate: nothing in the fleet's gates invokes it, so it is absent from REQUIRED_REPO_TOOLCHAIN_COMMANDS; `repos` names this repository because parseContainerManifest rejects an empty list, not because a gate here needs the binary. Both digests are the GitHub release API's asset `digest` for the v1.4.0 rtk-x86_64-unknown-linux-musl.tar.gz and rtk-aarch64-unknown-linux-gnu.tar.gz assets (Issue #6017), copied rather than computed from a download; the stable release is pinned, never a daily pre-release, and never built with cargo install. Each tarball carries a bare rtk binary at its top level (since 1.0.0 beside LICENSE and LICENSE-ENGINE), so the fragment installs it straight to /usr/local/bin/rtk and aborts if that layout ever changes. Since 1.0.0 the default rtk-<target> binary links the BUSL-1.1 rtk-engine, whose Additional Use Grant covers running rtk in production; the Apache-2.0-only rtk-oss-<target> edition ships alongside if that ever matters. The 1.0 CLI keeps everything rtk_output.ts drives — `rtk hook claude`, `rtk gain --all --format json` with summary.total_saved, `rtk recall` and the `rtk <version>` banner — verified against the 1.0.1 binary and, for 1.4.0, against the v1.4.0 source tag (src/hooks/constants.rs, src/analytics/gain.rs, tests/recall_accounting_test.rs); the 1.4.0 binary itself was not run before pinning (Issue #6017). `rtk --version` prints \"rtk <version>\", so the manifest needs no versionArgs and the start-up self-check probes it unchanged. The image also sets RTK_TELEMETRY_DISABLED and RTK_SUPPRESS_HOOK_WARNING: RTK does not honour DO_NOT_TRACK, so telemetry needs its own switch, which the binary honours. The second asks for RTK's daily missing-hook warning to stay off stderr — noise where the hook reaches the agent CLI through an explicit --settings path rather than the CLI's own user settings file — v0.49.0 read no such variable (the warning was throttled by a stamp file under RTK's data dir); the 1.0.1 binary does reference RTK_SUPPRESS_HOOK_WARNING, and the v1.4.0 source still reads it (src/core/config.rs) and RTK_TELEMETRY_DISABLED (src/core/telemetry_cmd.rs)."
     },
     {
-      "id": "floci",
-      "version": "2.3.0",
-      "fragment": "toolchains/floci.sh",
-      "commands": ["floci"],
-      "versionCommand": "floci",
-      "source": "https://hub.docker.com/r/floci/floci",
-      "sha256": {
-        "amd64": "bb4be0860e3b2394c1822ed98450f9432d8054d867e072b5e66901b93adfa514",
-        "arm64": "ab62c17a4f81234b1ab646415137d0fbbe36750451774d6db3a9fb0b513bf600"
-      },
-      "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "Floci, the MIT-licensed LocalStack drop-in on port 4566 that the worker's own runs use (Issue #3367, parent #3346). The sha256 pins are of /app/application inside each architecture's image under the pinned digest; the binary has no version flag, so the fragment installs a /usr/local/bin/floci wrapper that answers --version with \"floci <version>\" and execs the native binary otherwise. Not started by the entrypoint."
-    },
-    {
       "id": "tokeneconomizer",
       "version": "0.1.0",
       "fragment": "toolchains/tokeneconomizer.sh",
@@ -457,7 +435,7 @@
         "arm64": "830ba77060ce10f8337fbac78f4e724ea835ffb36fb48bd5c2d2724f316cfbee"
       },
       "repos": ["stSoftwareAU/VibeCoder"],
-      "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci stays installed during the migration. The sha256 pins are of aws-emulator_1.0.385-1_amd64.deb and aws-emulator_1.0.385-1_arm64.deb from the flat LTS/ path. They were computed by downloading each package on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses downloads.aws.com and awscli.amazonaws.com, so they are not copied from a vendor checksum file. The amd64 package Last-Modified is 2026-11-14T19:45:50Z, which is past the 24 hour quarantine; the arm64 binary was run on the arm runner and reported 1.0.385. The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
+      "notes": "The AWS Emulator, the local AWS endpoint that repository tests use through the aws-emulator-run helper (Issue #5109). Floci was removed from the image (Issue #6067: CVE-2026-156316, CVE-2026-156317). The sha256 pins are of aws-emulator_1.0.385-1_amd64.deb and aws-emulator_1.0.385-1_arm64.deb from the flat LTS/ path. They were computed by downloading each package on GitHub-hosted runners (ubuntu-24.04 and ubuntu-24.04-arm) in a temporary scratch workflow on 2026-11-16, because this worker container's egress proxy refuses downloads.aws.com and awscli.amazonaws.com, so they are not copied from a vendor checksum file. The amd64 package Last-Modified is 2026-11-14T19:45:50Z, which is past the 24 hour quarantine; the arm64 binary was run on the arm runner and reported 1.0.385. The deb installs only /opt/aws-emulator, so the fragment extracts it with dpkg-deb -x and symlinks the binary into /usr/local/bin. No latest URL is ever fetched. Repository tests use the emulator through aws-emulator-run, which starts a per-run instance with generated credentials, and the Containerfile smokes it as the agent account at build time."
     }
   ],
   "tools": [
