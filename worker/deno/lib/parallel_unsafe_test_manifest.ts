@@ -471,6 +471,17 @@ const ELAPSED_BOUND =
 export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
   new Map([
     [
+      "tests/fleet_babysitter_chromium_check_4738_test.ts",
+      "Issue #5728: two tests start the real babysitter CLI (`deno run` of " +
+      "the supervisor, which starts a second `deno run`, and of the watch " +
+      "loop), so their cost is Deno loading the worker graph from the " +
+      "checkout. From a host-mounted checkout, as the babysitter repair " +
+      "clone is, they took about 4s each beside one other suite, 8s and 6s " +
+      "in the full --parallel pass, and hit their 30s limit in five of five " +
+      "passes when five passes shared the mount; from a VM-local checkout " +
+      "they take under 1s. Keep every assertion in the serial pass.",
+    ],
+    [
       "tests/claude_runner_guest_memory_floor_grace_5634_test.ts",
       "Issue #5634: spawns a real agent stub subprocess and makes short " +
       "real waits around a fake-clock 1 s guest-memory poll; under " +
