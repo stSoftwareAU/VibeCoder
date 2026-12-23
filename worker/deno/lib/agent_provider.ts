@@ -140,7 +140,7 @@ import {
 import type { RepoConfig, Result } from "../types.ts";
 import type { OrchestrationRefusal } from "./orchestration/types.ts";
 import {
-  buildGeminiToolSettings,
+  buildGeminiToolDenials,
   readGeminiMcpServers,
   writeGeminiRunSettings,
 } from "./gemini_settings.ts";
@@ -488,14 +488,12 @@ export interface AgentInvocationRequest {
 export type PromptTransport = "stdin" | "argv";
 
 /**
- * What a provider's settings builder makes of a list of denied tools (Issue
- * #5341). `ok: false` names the denial the provider's settings cannot enforce.
- * `policy`, when present, is a rules file the provider's CLI loads from a
- * directory the writer names in its settings (Gemini's command-prefix denials,
- * PR #5524 review); a provider with no such rules omits it.
+ * What a provider makes of a list of denied tools (Issue #5341). `ok: false`
+ * names the denial the provider cannot enforce. `policy` is the rules file its
+ * CLI loads; it is omitted when the list needs no rule.
  */
-export type ToolDenialSettings =
-  | { ok: true; settings: Record<string, unknown>; policy?: string }
+export type ToolDenials =
+  | { ok: true; policy?: string }
   | { ok: false; refusal: OrchestrationRefusal };
 
 /**
@@ -503,6 +501,8 @@ export type ToolDenialSettings =
  * removed after it (Issue #5341).
  */
 export interface AgentRunSettings {
+  /** Arguments that point the child at its settings, added to the argv. */
+  args: readonly string[];
   /** Environment variables that point the child at its settings. */
   env: Readonly<Record<string, string>>;
   /** Removes what was written. Safe to call more than once. */
@@ -633,14 +633,15 @@ export interface AgentProviderDescriptor {
   /** Operator-facing message for an authentication failure. */
   authActionableMessage(): string;
   /**
-   * Maps the denied tools into this provider's per-run settings (Issue #5341).
-   * Pure. Absent means the provider has no settings-file enforcement; its
+   * Maps the denied tools into this provider's deny rules (Issue #5341).
+   * Pure. Absent means the provider has no per-run rules file; its
    * denials then ride the argv, or the role is refused by `capabilities.ts`.
    */
-  toolDenialSettings?(disallowedTools: readonly string[]): ToolDenialSettings;
+  toolDenials?(disallowedTools: readonly string[]): ToolDenials;
   /**
    * Writes this run's settings file (Issue #5341). `claude_runner.ts` calls it
-   * after `buildChildEnv`, and merges the returned environment into the child.
+   * after `buildChildEnv`, and adds the returned arguments and environment to
+   * the child's. `childEnv` is that environment, which names the real home.
    * An error refuses the spawn: enforcement is a safety control, so it fails
    * closed. `mcpConfigPath`, when the run has one, lets a provider put the
    * run's MCP servers in that file (Gemini, Issue #5343).
@@ -649,6 +650,7 @@ export interface AgentProviderDescriptor {
     disallowedTools: readonly string[];
     env?: EnvLookup;
     mcpConfigPath?: string;
+    childEnv?: Readonly<Record<string, string>>;
   }): Promise<Result<AgentRunSettings>>;
 }
 
@@ -1209,16 +1211,17 @@ const GEMINI_PROVIDER: AgentProviderDescriptor = {
     return geminiAuthActionableMessage();
   },
 
-  // Denials reach Gemini through the per-run settings file (Issue #5341), not
-  // the argv: the CLI reads `GEMINI_CLI_SYSTEM_SETTINGS_PATH` at start-up.
-  toolDenialSettings(disallowedTools: readonly string[]): ToolDenialSettings {
-    return buildGeminiToolSettings(disallowedTools);
+  // Denials reach Gemini as a per-run admin policy file (Issue #5341), whose
+  // path `prepareRunSettings` adds to the argv.
+  toolDenials(disallowedTools: readonly string[]): ToolDenials {
+    return buildGeminiToolDenials(disallowedTools);
   },
 
   prepareRunSettings(request: {
     disallowedTools: readonly string[];
     env?: EnvLookup;
     mcpConfigPath?: string;
+    childEnv?: Readonly<Record<string, string>>;
   }): Promise<Result<AgentRunSettings>> {
     return writeGeminiRunSettings(request);
   },

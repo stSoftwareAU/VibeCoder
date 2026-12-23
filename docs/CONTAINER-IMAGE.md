@@ -113,8 +113,10 @@ Node and npm are pinned as two separate toolchains. The Node tarball bundles
 an npm of its own — 11.17.0 for Node 24.19.0 — so before Issue #475 the image
 carried whatever the runtime shipped and every build logged npm's
 "New major version available" notice. `container/tools.json` now gives `npm`
-its own entry, and the build installs that tarball over the bundled copy after
-verifying its checksum, so exactly one pin owns the `npm` command.
+its own entry. `container/toolchains/npm.sh` installs that tarball over the
+bundled copy after verifying its checksum and checks the effective version on
+PATH. CI reuses that fragment; generated Node workflows embed the same
+manifest pin and checksum.
 
 Every layer that runs `npm install -g` points `npm_config_cache` at
 `/tmp/npmc` and deletes that directory in the same `RUN` (Issue #1015). The
@@ -130,85 +132,31 @@ build and in the degraded no-durable-root path.
 The two are still coupled: npm 12 declares
 `engines.node: ^22.22.2 || ^24.15.0 || >=26.0.0`, so a `NODE_VERSION` bump has
 to land a Node that npm's `engines` still accepts. The build fails loud on
-either half — the install step asserts `npm --version` reports `NPM_VERSION`,
+either half — the shared `container/toolchains/npm.sh` installer asserts `npm --version`
+reports the manifest version,
 and `.github/workflows/container-build.yml` re-checks every toolchain's pinned
 version against the built image.
 
-## Graft — the one layer that compiles
+## Graft — WASM graph retrieval
 
-Graft (`@nanonets/graft`, Issue #2097) is a worker **runtime** tool rather than
-a repo gate tool: it builds the tree-sitter code graph the repo-context
-injection reads, so no monitored repository's `quality.sh` calls it and it is
-deliberately absent from `REQUIRED_REPO_TOOLCHAIN_COMMANDS`.
+Graft 0.31.0 (`@nanonets/graft`) builds the worker's code graph through
+`web-tree-sitter` and WASM grammars. It no longer depends on the seven native
+addons the 0.25.0 layer rebuilt. The image verifies the npm tarball before
+`npm install -g --ignore-scripts`; no native rebuild or script allow-list is
+needed. The top-level checksum covers the tarball, while its transitive
+packages still resolve from npm at build time.
 
-Its install follows the `markdownlint-cli2` shape — fetch the registry tarball,
-`sha256sum -c` it, then `npm install -g --ignore-scripts` from the local file —
-and the checksum covers that tarball only; its dependencies resolve from the
-registry at build time, exactly as they do for the other npm-sourced tools. The
-tarball is pure JavaScript, so one `noarch` digest covers both architectures:
-what differs per architecture is **compiled here, not downloaded**.
+The layer runs `container/verify-graft.sh`, which checks `graft --version`
+against `GRAFT_VERSION`, then builds a
+synthetic TypeScript graph and requires `graft ask --source greeting` to return
+the source definition. This exercises grammar loading and retrieval on each
+built architecture. The normal start-up self-check also checks the version.
+`DO_NOT_TRACK=1` remains image-wide for the build and worker invocations.
 
-That compile is the part no other layer has. `--ignore-scripts` suppressed the
-lifecycle scripts that would have built the native modules, so the layer
-rebuilds by name the seven with no usable linux prebuild — tree-sitter core
-and the `go`, `java`, `javascript`, `typescript`, `python` and `kotlin`
-grammars — with `CXXFLAGS=-std=c++20`. Graft's remaining grammars ship working
-prebuilds and are deliberately left alone. Naming the seven is what keeps the
-rest of the tree's scripts suppressed: npm 12 blocks install scripts unless
-`--allow-scripts` names the package, and the allow-list is derived from the
-same shell variable the rebuild list comes from, so the two cannot drift.
-
-That naming is also the change's one new build-time exposure, and it is
-deliberate. The `sha256` pins the Graft tarball; its dependencies resolve from
-the registry, so `--allow-scripts` grants those resolved packages code
-execution as root during the build — something `markdownlint-cli2`'s layer,
-which stops at `--ignore-scripts`, never does. Seven named packages is the
-smallest list that compiles what Graft needs, which is why the allow-list names
-them rather than being dropped altogether.
-
-Three properties make that step trustworthy:
-
-- **One code path, no `uname` branch — and it really compiles on both.** The
-  rebuild is load-bearing on arm64: tree-sitter core, `python` and `kotlin`
-  ship no linux-arm64 prebuild, and `go`, `java`, `javascript` and
-  `typescript` ship x86-64 binaries mislabelled linux-arm64 (upstream
-  trailhq/Graft#119). Running the same step on amd64 is not by itself enough:
-  each grammar's install script is `node-gyp-build`, which compiles only when
-  the prebuild it finds will not load, and six of the seven ship a **valid**
-  linux-x64 prebuild — so an amd64 build would prove nothing about the C++20
-  compile. `node-gyp-build`'s own `bin.js` skips that check outright when
-  `npm_config_build_from_source` is `true`, which is what makes the compile
-  unconditional, so a C++20 or header regression fails **every** build rather
-  than only the Mac M-series one. Measured on linux/arm64 (Node 24.19.0, g++
-  14.2): the install is about 5 s and the seven forced compiles about 16 s.
-  Without the rebuild all seven fail to load on that architecture: core,
-  `python` and `kotlin` report `No native build was found`, and each of the
-  other four has a `linux-arm64` prebuild that `file` reports as an
-  `ELF 64-bit LSB shared object, x86-64`.
-- **Nothing is fetched.** `npm_config_nodedir=/usr/local` points node-gyp at
-  the headers the Node layer already extracted, so no header tarball is
-  downloaded and no `~/.cache/node-gyp` is created. npm 12 knows neither
-  `nodedir` nor `build-from-source` as one of its own settings and prints an
-  `Unknown env config` warning for each; node-gyp and node-gyp-build read both
-  from the environment regardless, and stating them explicitly is what makes
-  the offline compile a guarantee rather than a side-effect of node-gyp's
-  header discovery.
-- **The rebuild is proven, not assumed.** A no-op rebuild is silent: npm
-  reports `rebuilt dependencies successfully` for a run whose scripts it
-  blocked, and `graft --version` is pure JavaScript that loads no grammar, so
-  both would pass over an image whose grammars cannot load. The layer therefore
-  `require`s all seven modules through the image's own Node before it probes
-  the version, which turns that case into a failed build.
-
-`DO_NOT_TRACK=1` is set image-wide, as `POWERSHELL_TELEMETRY_OPTOUT` is, so
-neither the build's probe nor the start-up self-check's own `graft --version`
-on a fleet host sends a usage ping. The probe reads the version into a variable
-and compares it to the pin rather than piping into `grep`: without `pipefail` a
-pipeline reports only the last command's status, so a `graft` that printed the
-right version and then failed would have been swallowed into a green layer.
-
-`graft --version` prints the bare version, so the manifest-derived start-up
-self-check probes it with no `versionArgs` and no code change.
+The refresh also exercised `collectGraftContext` with the actual 0.31.0
+package on Linux ARM64 / Node 24.24.0: it returned an `ok` result, two graph
+nodes and the expected source bundle. This host check does not replace the
+container builds; see [the refresh audit](audits/container-refresh-6017.md).
 
 ## AWS Emulator and `aws-emulator-run`
 
@@ -224,11 +172,11 @@ findings are delivered (#5112).
 
 ### What is installed
 
-- `aws-emulator` 1.0.385 is the official prebuilt Debian package, not compiled
+- `aws-emulator` 1.0.1353 is the official prebuilt Debian package, not compiled
   from source: upstream documents roughly 100 GB of build space. The fragment
   downloads the versioned package, checks its sha256, extracts it with
   `dpkg-deb -x` to `/opt/aws-emulator`, and links `/usr/local/bin/aws-emulator`.
-- `aws-cli` 2.40.3 is the pinned AWS CLI v2 that the smoke test and the helper
+- `aws-cli` 2.44.6 is the pinned AWS CLI v2 that the smoke test and the helper
   use, installed under `/usr/local/aws-cli` with `aws` in `/usr/local/bin`.
 - `EMULATOR_TELEMETRY=off` is set image-wide.
 
@@ -241,10 +189,12 @@ read them. The emulator URL is the versioned form,
 `.../aws-emulator/packages/aws-emulator/LTS/aws-emulator_<version>-<packageRevision>_<arch>.deb`;
 the image never uses `LTS/latest` or any other floating name.
 
-The checksums were computed on GitHub-hosted amd64 and arm64 runners, because
-the worker container's egress proxy refuses `downloads.aws.com` and
-`awscli.amazonaws.com`. A bump repeats that from a host that can reach them,
-and respects the 24 hour quarantine before adopting a release.
+The checksums were computed from a host that can reach `downloads.aws.com` and
+`awscli.amazonaws.com`, because the worker container's egress proxy refuses
+both. A bump repeats that and respects the 24 hour quarantine. For the emulator,
+`LTS/versions.json` lists the published builds and each package has a `.sig`
+file; verify it against the key fingerprint in the AWS Emulator user guide
+before hashing. Upstream publishes several builds a day.
 
 ### The `aws-emulator-run` contract
 
@@ -384,6 +334,16 @@ TLS-verified write-read-delete does not exist.
   tmpfs, so a fresh launch starts clean; otherwise remove it by hand.
 - A failed readiness prints the emulator's own cause line.
 
+## Upgrading a pinned tool from an older image
+
+A worker never replaces a binary in its running image. When a branch raises the
+ShellCheck pin in `container/tools.json` together with the CI requirement, the
+pre-push gate lints with the installed version and logs a `[PRE_PUSH_WARNING]`
+that CI checks the new one in the candidate image. This applies only when the
+installed version is the one the running image was built with and the branch's
+manifest pins exactly the version CI requires. Any other difference is still a
+`ShellCheck version mismatch` and stops the push (Issue #6017).
+
 ## Coding-agent providers
 
 The providers are a separable layer selected as a comma-separated *set*
@@ -512,7 +472,7 @@ covers both architectures (nothing compiled is bundled), and the install is
 — so unlike semgrep it leaves no unverified wheel coming from the index. Its
 cost is a few megabytes rather than 350.
 
-`uv` 0.13.14 (with `uvx`) is baked in for the Deno migration's phase 0: the
+`uv` 0.14.0 (with `uvx`) is baked in for the Deno migration's phase 0: the
 plan moves the fleet's small scripts off Deno and bash onto Python, run with
 uv. `container/toolchains/uv.sh` fetches uv's official release wheel for the
 build architecture from `files.pythonhosted.org`, verifies it against the

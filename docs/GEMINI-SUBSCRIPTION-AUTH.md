@@ -17,7 +17,7 @@ enables it in `agent_providers`.
 The Gemini CLI resolves its home from `GEMINI_CLI_HOME` (else the OS home) and
 keeps the login at `<GEMINI_CLI_HOME>/.gemini/oauth_creds.json` and user
 settings at `<GEMINI_CLI_HOME>/.gemini/settings.json`. This was verified against
-the pinned Gemini CLI 0.68.0, recorded in `worker/deno/lib/gemini_auth.ts`. The
+the pinned Gemini CLI 0.74.1, recorded in `worker/deno/lib/gemini_auth.ts`. The
 CLI refreshes the access token with the stored `refresh_token`, so the directory
 must be writable and survive replacement of the disposable worker container.
 
@@ -52,7 +52,7 @@ With no browser on the machine, set `NO_BROWSER=true` too. The CLI then prints a
 sign-in URL and asks for the authorisation code ("Enter the authorization
 code:") instead of opening a browser (upstream
 `packages/core/src/code_assist/oauth2.ts`, `authWithUserCode`; read from the
-upstream main branch, not re-checked against the 0.68.0 pin).
+upstream main branch, not re-checked against the 0.74.1 pin).
 
 Keep the login in plain-file storage: do not set
 `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`, because the worker's probe does not

@@ -111,18 +111,17 @@ accepts **both** envelope generations, which is why one fixture is the legacy
 These older derived cases retain coverage for errors and the legacy envelope;
 the 0.179.0 success recording above adds current CLI compatibility evidence.
 
-## Recorded — rejected Gemini CLI 0.74.1 candidate
+## Recorded — Gemini CLI 0.74.1
 
 `gemini-0.74.1-recorded.jsonl` is unedited stdout from the integrity-verified
 noarch npm bundle, run on Node 24.24.0 / Linux ARM64 with a private HOME and
 synthetic API key. `GOOGLE_GEMINI_BASE_URL` pointed to a loopback server, which
 answered one `streamGenerateContent` request with `gemini fixture success` and
 usage of 12 input / 3 output tokens. The CLI exited 0. This checks the stream
-protocol and parser without a live model or container build. The reduced
-arguments used for this recording omit the worker's empty MCP allow-list. The
-actual worker invocation is incompatible, and the candidate skips worker-owned
-system settings; the shipping pin remains 0.68.0. This recording is parser
-evidence, not provider containment or upgrade qualification.
+protocol and parser without a live model or container build. The arguments used
+for this recording omit the worker's MCP allow-list, so it is parser evidence
+only. `.github/scripts/gemini-containment-smoke.ts` covers the worker's own
+invocation, its tool denials and its MCP selection.
 
 ## Derived — Gemini CLI 0.68.0 (`--output-format stream-json`)
 
@@ -131,8 +130,8 @@ Claude alone — `installedProviders` in `container/tools.json`), and no Gemini
 credential is present, so these are written to the event shape the pinned CLI
 emits rather than recorded. That shape was read from the published 0.68.0 bundle
 (`bundle/gemini-Q2FNZWQG.js` and `chunk-2OHBIZ5H.js`), whose sha256
-(`325099dd…`) matches the pin in `container/tools.json`. Every `result` line
-carries a `stats` object shaped as `gemini_token_usage.ts` documents.
+(`325099dd…`) matched the pin at the time. Every `result` line carries a `stats`
+object shaped as `gemini_token_usage.ts` documents.
 
 | Fixture                              | Exit | What it shows                                                                                                                                                                                                                   |
 | ------------------------------------ | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

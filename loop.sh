@@ -442,7 +442,7 @@ force_stop_container() {
     sleep 3
     # Verify, never trust the exit code: `container stop` returned 0 on
     # 2026-08-22 while the container kept running.
-    if ! bounded 30 container ls 2>/dev/null | grep -q "${name}.*running"; then
+    if ! grep -q "${name}.*running" < <(bounded 30 container ls 2>/dev/null); then
         echo "loop.sh: ${name} stopped by the runtime"
         return 0
     fi
@@ -455,12 +455,12 @@ force_stop_container() {
         client_start="$(ps -p "${client}" -o lstart= 2>/dev/null | awk '{$1=$1; print}')"
         current_start="$(ps -p "${client}" -o lstart= 2>/dev/null | awk '{$1=$1; print}')"
         if [[ -n "${client_start}" && "${current_start}" == "${client_start}" ]] && \
-           pgrep -f "${client_pattern}" 2>/dev/null | grep -Fxq "${client}"; then
+           grep -Fxq "${client}" < <(pgrep -f "${client_pattern}" 2>/dev/null); then
             kill -TERM "${client}" 2>/dev/null || true
             sleep 5
             current_start="$(ps -p "${client}" -o lstart= 2>/dev/null | awk '{$1=$1; print}')"
             if [[ "${current_start}" == "${client_start}" ]] && \
-               pgrep -f "${client_pattern}" 2>/dev/null | grep -Fxq "${client}"; then
+               grep -Fxq "${client}" < <(pgrep -f "${client_pattern}" 2>/dev/null); then
                 kill -KILL "${client}" 2>/dev/null || true
             fi
         fi

@@ -3,7 +3,7 @@
  *
  * Every expected value here is a literal read from the fixtures or written
  * out by hand; nothing is computed by calling the implementation. The
- * fixtures are derived to the Gemini CLI 0.68.0 `stream-json` shape (see
+ * fixtures include derived 0.68.0 cases and a recorded 0.74.1 stream (see
  * `fixtures/agent_output/README.md`). The last group runs the real runner
  * against a stub that replays a fixture, and asserts the outage window and
  * the provider status it leaves behind.
@@ -100,6 +100,22 @@ function classifyRun(
   };
   return adapter.classify(streams, adapter.decode(stdout));
 }
+
+Deno.test("gemini output adapter - recorded 0.74.1 stream preserves the assistant answer and usage", () => {
+  const decoded = geminiAdapter().decode(
+    fixture("gemini-0.74.1-recorded.jsonl"),
+  );
+  assertEquals(decoded.text, "gemini fixture success");
+  assertEquals(decoded.textSource, "final");
+  assertEquals(decoded.status, "completed");
+  assertEquals(decoded.sessionId, "a9e94923-5e99-40ff-956b-19382c888044");
+  assertEquals(decoded.usage, {
+    inputTokens: 12,
+    outputTokens: 3,
+    cacheCreationTokens: 0,
+    cacheReadTokens: 0,
+  });
+});
 
 Deno.test("gemini output adapter - the success fixture decodes to the final turn, session, usage and progress (Issue #5340)", () => {
   const adapter = geminiAdapter();

@@ -1707,7 +1707,7 @@ async function runClaudeWithTimeoutBody(
   // Assigned once the finish clamp has settled the final prompt (below).
   let stdinPayload: string;
 
-  let timeoutMs = sessionTimeoutSeconds * 1000;
+  let timeoutMs: number;
   const noOutputMs = noOutputTimeout > 0 ? noOutputTimeout * 1000 : 0;
 
   let timedOut = false;
@@ -1809,34 +1809,6 @@ async function runClaudeWithTimeoutBody(
     // explicit copy with the GitHub App private-key material dropped, so a
     // prompt-injected model running unrestricted bash cannot read the PEM.
     const sanitisedEnv = provider.buildChildEnv(options.parentEnv);
-    // A provider that enforces denials through a settings file writes it here
-    // (Issue #5341), and gets the run's MCP config path so Gemini can carry the
-    // servers in that file (Issue #5343). Enforcement is a safety control, so it
-    // fails closed: the MCP config is written best-effort (ensureAgentMcpConfig
-    // logs `config not written` and the run goes on without servers, so the
-    // path may be absent), but a settings file that cannot be written, or a
-    // written MCP config the provider cannot read, refuses the spawn.
-    if (provider.prepareRunSettings) {
-      const prepared = await provider.prepareRunSettings({
-        disallowedTools: invocationRequest.disallowedTools ?? [],
-        ...(options.env ? { env: options.env } : {}),
-        ...(invocationRequest.mcpConfigPath
-          ? { mcpConfigPath: invocationRequest.mcpConfigPath }
-          : {}),
-      });
-      if (!prepared.ok) {
-        return {
-          ok: false,
-          error: new Error(
-            `Refused to start the agent: ${provider.displayName} could not prepare its run settings: ${prepared.error.message}`,
-          ),
-        };
-      }
-      runSettings = prepared.value;
-      for (const [name, value] of Object.entries(prepared.value.env)) {
-        sanitisedEnv[name] = value;
-      }
-    }
     // Scope the agent's own credential to this run (Issue #1423). The
     // write-repo allowlist's second layer — a token GitHub itself refuses to
     // use outside the run's scope (Issue #1391) — reached only the worker's
@@ -1882,6 +1854,37 @@ async function runClaudeWithTimeoutBody(
             }`,
           ),
         };
+      }
+    }
+    // Runs after provider isolation, which replaces the provider's home: Gemini's
+    // MCP home links into that private home, never the real one (Issue #6017).
+    // A provider that enforces denials through a settings file writes it here
+    // (Issue #5341), and gets the run's MCP config path so Gemini can carry the
+    // servers in that file (Issue #5343). Enforcement is a safety control, so it
+    // fails closed: the MCP config is written best-effort (ensureAgentMcpConfig
+    // logs `config not written` and the run goes on without servers, so the
+    // path may be absent), but a settings file that cannot be written, or a
+    // written MCP config the provider cannot read, refuses the spawn.
+    if (provider.prepareRunSettings) {
+      const prepared = await provider.prepareRunSettings({
+        disallowedTools: invocationRequest.disallowedTools ?? [],
+        childEnv: sanitisedEnv,
+        ...(options.env ? { env: options.env } : {}),
+        ...(invocationRequest.mcpConfigPath
+          ? { mcpConfigPath: invocationRequest.mcpConfigPath }
+          : {}),
+      });
+      if (!prepared.ok) {
+        return {
+          ok: false,
+          error: new Error(
+            `Refused to start the agent: ${provider.displayName} could not prepare its run settings: ${prepared.error.message}`,
+          ),
+        };
+      }
+      runSettings = prepared.value;
+      for (const [name, value] of Object.entries(prepared.value.env)) {
+        sanitisedEnv[name] = value;
       }
     }
     const credentialOutcome = await provisionAgentGhCredential({
@@ -2079,7 +2082,10 @@ async function runClaudeWithTimeoutBody(
       ? appendFinishDeadlinePrompt(prompt, finishClamp)
       : prompt;
     invocationRequest.prompt = userPrompt;
-    args = provider.buildInvocation({ ...invocationRequest, promptViaStdin });
+    args = [
+      ...provider.buildInvocation({ ...invocationRequest, promptViaStdin }),
+      ...(runSettings?.args ?? []),
+    ];
     stdinPayload = promptViaStdin
       ? (provider.stdinBody?.(invocationRequest) ?? userPrompt)
       : userPrompt;

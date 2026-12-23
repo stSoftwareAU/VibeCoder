@@ -109,8 +109,10 @@ function editJob(
  */
 function stepRange(lines: string[], name: string): [number, number] {
   const start = stepIndex(lines, name);
+  const indent = lines[start]!.length - lines[start]!.trimStart().length;
   let end = lines.findIndex((line, i) =>
-    i > start && /^ {6}(- name:|#)/.test(line)
+    i > start && line.trim() !== "" &&
+    line.length - line.trimStart().length <= indent
   );
   if (end === -1) end = lines.length;
   return [start, end];

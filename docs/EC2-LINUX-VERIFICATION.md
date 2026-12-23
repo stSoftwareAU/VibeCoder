@@ -28,7 +28,7 @@ so the pre-push gate cannot run this check and CI is the enforcing gate.
 CI runs the same script in
 [`.github/workflows/aws-emulator.yml`](../.github/workflows/aws-emulator.yml)
 ("AWS Emulator CloudFormation"). The workflow installs the pinned aws-emulator
-1.0.385 through
+1.0.1353 through
 [`container/toolchains/aws-emulator.sh`](../container/toolchains/aws-emulator.sh),
 with its sha256 pins from [`container/tools.json`](../container/tools.json), and
 installs the helper too. It also replaces the runner's own aws-cli with the
@@ -127,24 +127,23 @@ flowchart LR
     R --> M["SSM round trip<br/>write, read, delete, ParameterNotFound"]
     M --> D["Deploy every template<br/>--on-failure DO_NOTHING"]
     D --> P["Property checks<br/>per created resource"]
-    P --> G["UNSUPPORTED gap report<br/>not proven"]
-    G --> C["Delete stack<br/>cleanup check"]
+    P --> C["Delete stack<br/>cleanup check"]
 ```
 
 ### What is proven
 
 - An SSM parameter write, read and delete round trip, plus the negative case:
   reading the deleted parameter must fail with `ParameterNotFound`.
-- Every template in `infra/cloudformation/` is deployed with
-  `--on-failure DO_NOTHING`, so resources that do create are kept and checked
-  even when a named gap fails.
+- Every template in `infra/cloudformation/` is deployed unchanged with its own
+  parameter defaults, and every declared resource must reach
+  `CREATE_COMPLETE`. `--on-failure DO_NOTHING` keeps a failed stack so the
+  failure names its resource.
 - The material properties of each created resource are checked (see the
   coverage table).
 - The stack is deleted and cleanup is checked.
-- The script exits non-zero on any failure, on a missing runner or CLI, or when
-  a named gap's observed failure changes.
+- The script exits non-zero on any failure and on a missing runner or CLI.
 
-### Coverage on aws-emulator 1.0.385
+### Coverage on aws-emulator 1.0.1353
 
 | Resource type | Result | Notes |
 | --- | --- | --- |
@@ -153,30 +152,20 @@ flowchart LR
 | `AWS::EC2::Subnet`, `AWS::EC2::RouteTable`, `AWS::EC2::Route`, `AWS::EC2::SubnetRouteTableAssociation` | Created, properties checked | |
 | `AWS::EC2::SecurityGroup` | Created, properties checked | Egress descriptions must not contain em dashes (see below) |
 | `AWS::IAM::Role`, `AWS::IAM::InstanceProfile` | Created, properties checked | Permissions are not proven (real AWS only) |
-| `AWS::EC2::Instance` (`VerificationHost`) | Named gap, fails | Not proven; see the next section |
+| `AWS::EC2::Instance` (`VerificationHost`) | Created, properties checked | AMI, type, IMDSv2 required, network, instance profile, shutdown behaviour and encrypted gp3 root volume. Its `UserData` does not run |
 
 | Behaviour | Status |
 | --- | --- |
 | SSM write, read, delete and `ParameterNotFound` | Proven |
-| Public `/aws/service/...` SSM parameter | Not proven: it cannot be seeded (`ParameterPatternMismatchException`), so the test supplies the AMI parameter value itself |
+| Public `/aws/service/...` SSM parameter | The template's default Ubuntu parameter resolves to the emulator's own AMI, not a real one |
 | IAM and KMS permissions | Real AWS only |
 | Real deployment and runtime compatibility | Real AWS only |
 | Cross-account and cross-Region behaviour | Real AWS only |
 
-### Named gap: `VerificationHost`
-
-`VerificationHost` (`AWS::EC2::Instance`) fails on this emulator with
-`this emulator does not apply the MetadataOptions property of AWS::EC2::Instance`.
-The script reports it in the separate `UNSUPPORTED (not proven, named gaps)`
-block and does not count it as a pass. Validate the instance another way:
-
-- the checkov static scan in `.github/workflows/checkov.yml`;
-- the repo's template tests;
-- a real-AWS deployment by the manual route in [Launch](#launch).
-
-Recheck the gap whenever the aws-emulator pin in `container/tools.json`
-changes. The script fails if the observed failure changes, so a pin that fixes
-or alters the gap is caught and the gap entry must then be re-assessed.
+On 1.0.385 the instance failed because the emulator did not apply
+`MetadataOptions`, so the script exempted it. The current pin applies them, and
+the exemption is gone (Issue #6017). The instance bootstrap still needs a
+real-AWS deployment by the manual route in [Launch](#launch).
 
 ### Defect the emulator caught
 

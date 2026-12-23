@@ -856,7 +856,7 @@ export function detectModelUnavailable(
  *   None of the arms above matched it, so the recorded refusal was reaching
  *   the ordinary failure path instead of dropping the flags.
  *
- * Gemini's two start-up refusals (Gemini CLI 0.68.0, Issue #5342):
+ * Gemini's two start-up refusals (Gemini CLI 0.74.1, Issue #5342):
  *
  * - `Error starting session: Session ID "<id>" already exists. Use --resume
  *   to resume it, or provide a different ID.` — `--session-id` naming a

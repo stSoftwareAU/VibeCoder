@@ -56,13 +56,19 @@ jobs:
       # installed exactly the .node-version pin (no runner-cache fallback).
       - name: Assert Node runtime
         run: test "$(node --version)" = "v$(cat .node-version)"
+      - name: Install the manifest npm
+        run: |
+          set -euo pipefail
+          TOOLCHAIN_MANIFEST="${GITHUB_WORKSPACE}/container/tools.json" \
+            CURL_RETRY="--retry 8 --retry-delay 3 --retry-all-errors --connect-timeout 20" \
+            bash container/toolchains/npm.sh
       # Issue #3642: pinned to an exact version so the install sits inside
       # the 24h dependency quarantine (the `renovate.json` custom manager
       # bumps this pin under `minimumReleaseAge`), and `--ignore-scripts`
       # keeps install-time lifecycle scripts from the dependency tree off
       # the runner.
       - name: Install markdownlint-cli2
-        run: npm install -g --ignore-scripts markdownlint-cli2@0.24.2
+        run: npm install -g --ignore-scripts markdownlint-cli2@0.25.0
       - name: Run markdownlint-cli2
         run: markdownlint-cli2
       # Optional: mirror the local check-mermaid quality gate when Deno

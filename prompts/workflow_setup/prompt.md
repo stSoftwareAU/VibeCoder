@@ -239,114 +239,46 @@ reference in someone else's CI. So:
 
 ### Gitleaks Reference Implementation
 
-The canonical Gitleaks setup for this organisation is the workflow reproduced
-below — the same YAML the fleet's deterministic template emits, itself derived
-from
-[stSoftwareAU/private-repo-14](https://github.com/stSoftwareAU/private-repo-14/blob/Develop/.github/workflows/quality.yml).
-Every Gitleaks workflow you generate **must** follow it exactly; it is the
-source of truth, and if these notes ever disagree with the workflow below, the
-workflow wins. Organisation-owned repositories silently fail without it.
+The reference below matches the deterministic `gitleaks` template in
+`worker/deno/lib/workflow_definitions.ts`. Both provisioning paths use the
+container manifest's version and Linux AMD64 archive checksum (Issue #6017).
 
-`gitleaks/gitleaks-action` computes a commit range between the PR base and head
-and shells out to `git` to scan it. On a default PR runner the base ref is
-**not** in the local clone — even with a SHA-pinned `actions/checkout` and
-`fetch-depth: 0` — so the scan fails with:
+1. List `branches: [Develop, main, milestone/*]`. Never write
+   `["*"]` as the branch filter: GitHub's `*` does not match `/`.
+2. Install the pinned open-source CLI after verifying its SHA-256. Run the
+   full PR commit range and merged-result scans unconditionally, with
+   redaction. The CLI needs no licence or provider secret; do not add a
+   licensed Action that installs a separate tool version.
+3. Pin `actions/checkout` to an immutable SHA with its version comment, use
+   `fetch-depth: 0`, and set `persist-credentials: false`.
+4. Check the base/head commits and PR merge parents before scanning. A missing
+   ref or wrong merge is an error, never a skipped scan.
+5. Trigger on `pull_request`, never `pull_request_target`. Keep read-only
+   permissions and the cancelling concurrency group.
+6. A new repository need not have a `scanning-secrets` environment or a
+   `.github/gitleaks.toml`; the reference uses Gitleaks' default rules.
 
-```text
-ERR [git] fatal: Invalid revision range <sha>..<sha>
-```
-
-Non-negotiable requirements derived from that canonical workflow:
-
-1. **List the PR target branches explicitly:
-   `branches: [Develop, main, milestone/*]`.** Never write `branches: ["*"]`
-   and never omit the filter and rely on a default. A GitHub branch filter `*`
-   does not match a `/`, so `["*"]` reads as "every branch" while silently
-   skipping every `milestone/<slug>` sub-issue PR — the dominant merge path in
-   this fleet, which would leave those PRs entirely unscanned.
-2. **Wire `GITLEAKS_LICENSE` from `secrets.GITLEAKS_LICENSE`, at job level.**
-   Without it, `gitleaks/gitleaks-action` v3.0.0 exits with `ErrLicense` on any
-   repository under `stSoftwareAU/*` before the scan even starts. Expose it as
-   a job-level `env:` value, not only on the step: the `secrets` context is
-   unavailable in an `if:` condition, but `env` is, and requirement 3 branches
-   on whether the licence is present.
-3. **Provide the licence-less fallback — it is mandatory, not optional.**
-   Dependabot-authored PRs receive no Actions secrets, so `GITLEAKS_LICENSE` is
-   empty for them and the licensed action always fails. Guard the action with
-   `if: env.GITLEAKS_LICENSE != ''` and add a second step guarded by
-   `if: env.GITLEAKS_LICENSE == ''` that scans with the free, open-source
-   gitleaks CLI. Pin the CLI to an explicit version and verify the downloaded
-   archive against its published SHA-256 checksum with `sha256sum -c -` before
-   executing it — an unverified download is a supply-chain hole, and a scan
-   that is skipped because the licence is missing is a silent security failure.
-4. **Wire `GITHUB_TOKEN` from `secrets.GITHUB_TOKEN`.** The action needs this
-   to read PR metadata and post check-run results.
-5. **Pin both `actions/checkout` and `gitleaks/gitleaks-action` to a
-   40-character commit SHA.** Tag pins (`@v4`, `@v3`) are not acceptable for
-   security-sensitive workflows — a hijacked tag can exfiltrate every secret in
-   CI. Record the tag in a trailing comment so future audits can match exactly;
-   the pin below is `gitleaks/gitleaks-action` v3.0.0.
-6. **Fetch the PR base branch before invoking the action**, with an `if:`
-   guard for `pull_request` events. This populates the missing ref so the
-   rev-range resolves and the `Invalid revision range` failure is avoided.
-7. **Trigger on `pull_request`.** The action detects PR events and scans only
-   the diff — no `--log-opts` flag is needed on that path. Avoid
-   `pull_request_target`; the elevated permissions are not required and would
-   widen the supply-chain blast radius.
-8. **Use `fetch-depth: 0`, with `persist-credentials: false`.** The scan needs
-   full history to compute the diff range; a shallow checkout produces
-   inconsistent results. Nothing in the job pushes, so the job token must not
-   be left behind in `.git/config` where a later step could read it.
-
-The full canonical workflow follows. Reproduce it verbatim when generating
-gitleaks YAML — do not invent alternatives, do not drop the branch filter, and
-do not drop the licence-less fallback. Reuse the two SHAs below exactly as
-printed unless you have resolved newer ones in this run per *Resolving action
-SHAs* above.
+Reuse this workflow when generating Gitleaks YAML. Keep its tool version,
+archive checksum and Action SHA aligned with the manifest and catalogue.
 
 <example name="gitleaks-canonical">
 
 ```yaml
 name: Gitleaks
 
-# Detect secrets in pull request diffs.
-#
-# Mirrors the canonical private-repo-14 pattern at
-# stSoftwareAU/private-repo-14/.github/workflows/quality.yml. Third-party
-# actions are pinned to 40-character commit SHAs (Issue #1756) so a
-# hijacked tag cannot exfiltrate CI secrets.
-#
-# gitleaks-action@v3 requires an organisation licence (GITLEAKS_LICENSE)
-# on org-owned repos (v2 behaved the same way). Dependabot-authored PRs
-# do not receive Actions secrets, so the licence is empty for them and
-# the action exits with ErrLicense before scanning (Issue #2981). For
-# those licence-less runs we fall back to the free, open-source gitleaks
-# CLI, which needs no licence.
-#
-# Deliberately omitted (Issue #594) so the template runs unmodified on a
-# freshly set-up repository, which has neither of them yet:
-#   - the `environment: scanning-secrets` gate that scopes the licence
-#     secret — add it once the GitHub
-#     Environment exists;
-#   - `GITLEAKS_CONFIG: .github/gitleaks.toml` — add it once the repo
-#     commits an allowlist config, and pass `--config` to the CLI
-#     fallback so both scanners share it.
-
+# No scanning-secrets environment or GITLEAKS_CONFIG is assumed in a new repo.
+# The open-source CLI needs no licence and uses the container's verified pin.
 on:
   pull_request:
-    # A GitHub branch filter `*` never matches a `/`, so the former
-    # `["*"]` read as "every branch" while silently skipping every
-    # `milestone/<slug>` PR (Issue #1300) — the dominant merge path. The
-    # targets are listed explicitly instead (Issues #3360, #594).
     branches: [Develop, main, milestone/*]
 
 permissions:
   contents: read
   pull-requests: read
 
-# Only the latest commit's result matters for a PR check, so a per-ref
-# group with cancellation stops rapid pushes spawning parallel,
-# redundant runs (Issue #2972).
+# Only the latest run for a given ref matters, so a per-ref group with
+# cancellation stops rapid pushes (or overlapping scheduled runs)
+# spawning parallel, redundant work.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -355,55 +287,59 @@ jobs:
   gitleaks:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # Exposed at job level so step-level `if:` can branch on whether the
-    # org licence secret is present — the `secrets` context is not
-    # available in `if:` conditions, but `env` is.
-    env:
-      GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Nothing here pushes, so the job token must not be left behind
-          # in .git/config where a later step could read it.
           persist-credentials: false
+          # Full history, so both ends of base..head resolve. On a pull
+          # request checkout leaves HEAD at refs/pull/N/merge, the merged
+          # result the last step scans.
           fetch-depth: 0
-      # Fetch the PR base branch so the computed commit range
-      # (`<base_sha>..<head_sha>`) resolves on the runner. Without this
-      # step gitleaks fails with "fatal: Invalid revision range" because
-      # the base ref is not in the shallow checkout (Issue #1756).
-      # Mirrors the private-repo-14 quality.yml pattern.
-      - name: Fetch base branch
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: git fetch origin "$BASE_REF:$BASE_REF" || true
-      # Licensed path: when the org Gitleaks Pro licence (Issue #1636) is
-      # available, use the upstream action so the licence is applied.
-      - name: Gitleaks (licensed action)
-        if: env.GITLEAKS_LICENSE != ''
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
-      # Licence-less fallback (e.g. Dependabot PRs, Issue #2981): the free
-      # open-source gitleaks CLI needs no licence. It scans the PR commit
-      # range, mirroring the action's diff scan.
-      - name: Gitleaks (open-source CLI fallback)
-        if: env.GITLEAKS_LICENSE == ''
+      - name: Install gitleaks
         env:
           GITLEAKS_VERSION: "8.30.1"
           GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+        run: |
+          set -euo pipefail
+          # Pinned by version and verified against a published SHA-256
+          # checksum so a tampered release cannot run in CI.
+          mkdir -p "$RUNNER_TEMP/bin"
+          gl="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$gl"             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${gl}"
+          echo "${GITLEAKS_SHA256}  ${gl}" | sha256sum -c -
+          tar -xzf "$gl" -C "$RUNNER_TEMP/bin" gitleaks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan every commit in the pull request (base..head)
+        env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          url="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${archive}"
-          curl -sSfL "$url" -o "$archive"
-          echo "${GITLEAKS_SHA256}  ${archive}" | sha256sum -c -
-          tar -xzf "$archive" gitleaks
-          ./gitleaks git --redact --no-banner --exit-code 1 \
-            --log-opts="--diff-merges=first-parent ${BASE_SHA}..${HEAD_SHA}" .
+          for sha in "$BASE_SHA" "$HEAD_SHA"; do
+            if ! git cat-file -e "${sha}^{commit}" 2>/dev/null; then
+              echo "::error::commit ${sha} is not in the checkout, so ${BASE_SHA}..${HEAD_SHA} cannot be scanned"
+              exit 1
+            fi
+          done
+          count="$(git rev-list --count "${BASE_SHA}..${HEAD_SHA}")"
+          echo "Scanning ${count} commit(s): ${BASE_SHA}..${HEAD_SHA}"
+          gitleaks git             --redact --no-banner --exit-code 1             --log-opts="--diff-merges=first-parent ${BASE_SHA}..${HEAD_SHA}" .
+      - name: Scan the merged result (refs/pull/N/merge)
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          merge_sha="$(git rev-parse HEAD)"
+          if ! second_parent="$(git rev-parse --verify --quiet "${merge_sha}^2")"             || [ "$second_parent" != "$HEAD_SHA" ]; then
+            echo "::error::HEAD ${merge_sha} is not the merge of the PR head ${HEAD_SHA}, so the merged result cannot be scanned"
+            exit 1
+          fi
+          base_tip="$(git rev-parse "${merge_sha}^1")"
+          echo "Scanning the merged result: ${base_tip}..${merge_sha}"
+          # --first-parent diffs the merge against the base tip, the diff a
+          # squash merge lands. `-1 -p <merge>` alone shows no diff for a
+          # merge commit and scans nothing.
+          gitleaks git             --redact --no-banner --exit-code 1             --log-opts="--first-parent --diff-merges=first-parent -1 ${merge_sha}" .
 ```
 
 </example>
