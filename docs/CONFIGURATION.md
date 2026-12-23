@@ -6272,7 +6272,8 @@ non-fleet-approval policy), and its answer decides what happens:
 - **mergeable** — any other green PR goes through the pre-merge gate and is
   merged.
 - **merge refused** for any other reason (behind its base, head too recent, a
-  protection rule, a lookup failure) — a loud warning naming the PR and the
+  protection rule, a review requesting changes (`changes_requested`), a lookup
+  failure) — a loud warning naming the PR and the
   reason, and a retry next cycle. A green PR is never closed and never handed
   to abandon-and-redo.
 

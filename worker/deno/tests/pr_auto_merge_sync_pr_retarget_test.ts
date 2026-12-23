@@ -47,6 +47,7 @@ function optionsFor(
     // A protected base keeps the ordinary path on `gh pr merge --auto`
     // rather than the gated direct merge.
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     getDefaultBranchFn: () => Promise.resolve({ ok: true, value: "main" }),
     ghCommandFn: (args: string[]) => {
       const key = args.join(" ");
@@ -178,6 +179,7 @@ Deno.test("enableAutoMerge - a sync head whose base cannot be read is deferred, 
     headRefName: "sync/milestone-clean-up",
     log: () => {},
     isBaseProtectedFn: () => Promise.resolve(true),
+    isBaseStrictFn: () => Promise.resolve(true),
     decideMilestoneBaseFn: () =>
       Promise.resolve({ decision: "allow" } as never),
     directMergeFn: () => {

@@ -929,7 +929,14 @@ async function requestReadyBranchUpdateInner(
   }
 }
 
-async function readStrictBasePolicy(
+/**
+ * Whether a base's required checks are strict (a PR must be level with the base
+ * to merge), and whether a merge queue lands its PRs. The one owner of that
+ * rule: the branch-refresh lane and `enableAutoMerge` both call it (Issue
+ * #5693). Reads every page of effective rules and classic protection; strict in
+ * either is strict. An unreadable or malformed answer throws.
+ */
+export async function readStrictBasePolicy(
   repo: string,
   base: string,
   gh: (args: string[]) => Promise<string>,
