@@ -16,6 +16,16 @@ import {
   NO_HOST_HOOKS_ARGS,
 } from "../support/no_host_git_config.ts";
 
+/**
+ * Hang watchdog for the real babysitter CLI children the tests spawn. It only
+ * tells a hang from an exit, so it sits far above any normal pass: a hung child
+ * never finishes, however long it waits. A tighter budget measures the host
+ * instead. A 25 s one failed a run in the gate's parallel pass (GRQ-23,
+ * 2026-11-19), and a 30 s one ran out when several test passes shared one
+ * host-mounted checkout (Issue #5728).
+ */
+export const CLI_HANG_WATCHDOG_MS = 180_000;
+
 /** A PKCS#8 RSA key, generated for the test. */
 export async function generateTestKeyPem(): Promise<string> {
   const pair = await crypto.subtle.generateKey(
