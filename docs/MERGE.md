@@ -875,7 +875,8 @@ Paths checked:
   the outside approval (the PR's author is not a fleet account); sibling fleet
   approvals do not. A PR that is behind gets one branch update per head through
   the reviewer's existing guarded refresh; any other hold is logged and re-read
-  next pass. Pinned by
+  next pass. A refused merge is recorded and not retried at that head, while an
+  unreadable answer is retried next pass. Pinned by
   `worker/deno/tests/review_fleet_prs_dependabot_test.ts`.
 - Retry: a deferral (`behind_target`, `head_moved`, `checks_pending`) leaves
   the PR open, and the next direct-merge attempt re-reads CI, the branch state
@@ -892,7 +893,11 @@ Residual GitHub limitations:
   side.
 - On `milestone/**` bases native auto-merge can still land a child behind its
   milestone branch. That is by design (Issue #2623), and the rollup into the
-  default branch is where the combined result is validated.
+  default branch is where the combined result is validated. Sync and
+  milestone-fix PRs are armed with `--auto` when raised, so on a milestone base
+  with no required checks GitHub merges them at once (Issue #4375); the rollup's
+  own checks on the combined result remain the validation before the default
+  branch.
 - The rules endpoint does not say whether the worker's own identity may bypass
   a rule. On a default branch whose required checks are not strict, the gated
   direct merge (`baseEnforcesRequiredChecks`) reads the reviews only for a
