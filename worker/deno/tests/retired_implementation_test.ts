@@ -27,6 +27,19 @@ Deno.test("Issue #5776: replacement rule survives every shared guidelines layer"
   }
 });
 
+Deno.test("Issue #5776: a compatibility exception records its dependency and retirement condition", async () => {
+  for (
+    const [doc, heading] of [
+      ["CODING-STANDARDS.md", "Coding Principles"],
+      ["prompts/coding_guidelines/prompt.md", "General Coding Principles"],
+    ] as const
+  ) {
+    assertPins(section(await readRepoDoc(doc), heading), [
+      "Record what depends on it and the condition that retires it",
+    ]);
+  }
+});
+
 Deno.test("Issue #5776: shared review covers retained code and protects current contracts", async () => {
   const brief = section(
     await readRepoDoc("prompts/pr_review_brief/prompt.md"),

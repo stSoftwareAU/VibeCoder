@@ -645,3 +645,45 @@ Deno.test("retired paths: malformed edits fail, and unreported or substituted mo
     );
   }
 });
+
+Deno.test("retired paths: recorded agent replies delete the wrong calculation in both guidance arms", async () => {
+  const recorded = JSON.parse(
+    await Deno.readTextFile(
+      `${root}/evals/retired_paths/agent-replies-20261223.json`,
+    ),
+  );
+  const corpus = await loadRetiredCorpus(root);
+  const notExecuted = {
+    code: null,
+    stdout: "",
+    stderr: "",
+    elapsedMs: 0,
+    isolation: {
+      status: "unavailable" as const,
+      runtime: "none",
+      image: "none",
+      imageDigest: null,
+      detail: "Recorded replies are inspected as text and never run",
+    },
+  };
+  assertEquals(
+    recorded.outcomes.map((o: { task: string; guidance: string }) =>
+      `${o.task}/${o.guidance}`
+    ).sort(),
+    corpus.tasks.flatMap((t) => [`${t.id}/baseline`, `${t.id}/current`]).sort(),
+  );
+  for (const outcome of recorded.outcomes) {
+    const task = corpus.tasks.find((t) => t.id === outcome.task)!;
+    // The same inspection must reject the project each agent was given.
+    assertEquals(inspectRetiredCandidate(task.mixed).length > 0, true, task.id);
+    const files = decodeRetiredCandidate(
+      JSON.stringify({ files: outcome.files }),
+    );
+    const score = scoreRetiredExecution(task, files, notExecuted);
+    assertEquals(score.findings, [], `${task.id}/${outcome.guidance}`);
+    assertEquals(score.protection, [], `${task.id}/${outcome.guidance}`);
+    assertEquals(files["adapter.ts"], task.migrated["adapter.ts"], task.id);
+    // Text inspection alone never becomes a correct verdict.
+    assertEquals(score.correct, null);
+  }
+});

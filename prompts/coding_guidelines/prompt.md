@@ -174,9 +174,10 @@ progress survives.
   one implementation. Delete retired paths, including disabled, commented-out
   or renamed copies, flags, obsolete tests, settings and misleading examples.
   Git preserves history. Keep required safety tests and only compatibility
-  that a current contract requires. Test the replacement through its callers,
-  including failure paths. Track any unfinished cross-repository removal
-  explicitly and leave unrelated clean-up outside the change.
+  that a current contract requires. Record what depends on it and the condition
+  that retires it. Test the replacement through its callers, including failure
+  paths. Track any unfinished cross-repository removal explicitly and leave
+  unrelated clean-up outside the change.
 
 - **KISS** — Favour simplicity. When choosing between two approaches, prefer the
   one with fewer moving parts and less indirection, even if it requires a few
