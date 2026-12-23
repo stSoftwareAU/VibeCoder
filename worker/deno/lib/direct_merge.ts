@@ -93,11 +93,11 @@ export type MergeBlockedReason =
   /**
    * The PR targets a default branch on which the worker can read no required
    * checks (unprotected, or protection only inferred from a policy refusal)
-   * and carries no approving
-   * review from outside the fleet that covers the gated head commit (approved
-   * on it, or carried over from an earlier commit whose PR change is
-   * unchanged) (Issues #1082, #5693), so the human review the blast-radius
-   * guard (Issue #2416) demands is absent. A deliberate hold, not a fault: the PR is left open and re-evaluated next scan.
+   * and carries no approving review from outside the fleet that covers the
+   * gated head commit (approved on it, or carried over from an earlier commit
+   * whose PR change is unchanged) (Issues #1082, #5693), so the human review
+   * the blast-radius guard (Issue #2416) demands is absent. A deliberate hold,
+   * not a fault: the PR is left open and re-evaluated next scan.
    */
   | "default_branch_unapproved"
   /**

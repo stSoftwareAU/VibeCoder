@@ -1476,8 +1476,6 @@ export async function enableAutoMerge(
   // Issue #5693: an unknown base cannot be routed, and a blind `--auto` could
   // merge at once or land a head behind it, so fail closed.
   if (!baseRefName) {
-    Error.stackTraceLimit = 60;
-    Deno.writeTextFileSync("/tmp/holdhits.txt", [...new Error().stack!.matchAll(/tests\/[\w.]+\.ts:\d+/g)].map((m) => m[0]).join(" ") + "\n", { append: true });
     return {
       result: AutoMergeResult.Deferred,
       deferral: "base-unreadable",

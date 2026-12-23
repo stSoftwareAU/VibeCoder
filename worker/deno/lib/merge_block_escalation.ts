@@ -97,9 +97,9 @@ export type MergeAttemptOutcome =
   /**
    * The PR targets a default branch on which the worker can read no required
    * checks (unprotected, or protection only inferred from a policy refusal)
-   * and carries no approving review from outside the fleet (Issue #1082). A deliberate hold, not a
-   * fault: the review may still arrive, and escalating would hand a healthy
-   * PR to a human for doing exactly what the guard asked.
+   * and carries no approving review from outside the fleet (Issue #1082). A
+   * deliberate hold, not a fault: the review may still arrive, and escalating
+   * would hand a healthy PR to a human for doing exactly what the guard asked.
    */
   | { kind: "default_branch_unapproved" }
   /**

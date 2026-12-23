@@ -116,10 +116,22 @@ Deno.test("pr_auto_merge - enableAutoMerge returns Enabled on success", async ()
   assertEquals(result.result, AutoMergeResult.Enabled);
 });
 
+/**
+ * A readable, protected, strict, unqueued base: what native `--auto` needs.
+ * Its own name keeps the per-base memos away from other tests.
+ */
+const ARMABLE_BASE = {
+  baseRefName: "armable",
+  isBaseProtectedFn: () => Promise.resolve(true),
+  isBaseStrictFn: () => Promise.resolve(true),
+  isBaseMergeQueuedFn: () => Promise.resolve(false),
+};
+
 Deno.test("pr_auto_merge - auto-merge switched off on the repo takes the gated direct merge, and asks nobody to merge by hand (Issue #4304)", async () => {
   const comments: string[] = [];
   let directCalls = 0;
   const result = await enableAutoMerge({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 1,
     ghCommandFn: async () => {
@@ -141,6 +153,7 @@ Deno.test("pr_auto_merge - auto-merge switched off on the repo takes the gated d
 Deno.test("pr_auto_merge - auto-merge switched off and the gate defers: retried next scan, no manual-merge note (Issue #4304)", async () => {
   const comments: string[] = [];
   const result = await enableAutoMerge({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 1,
     ghCommandFn: async () => {
@@ -162,6 +175,7 @@ Deno.test("pr_auto_merge - auto-merge switched off and the gate defers: retried 
 
 Deno.test("pr_auto_merge - enableAutoMerge returns NotAllowed for unprotected branch", async () => {
   const result = await enableAutoMerge({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 1,
     ghCommandFn: async () => {
@@ -174,6 +188,7 @@ Deno.test("pr_auto_merge - enableAutoMerge returns NotAllowed for unprotected br
 Deno.test("pr_auto_merge - enableAutoMerge retries on transient errors", async () => {
   let attempts = 0;
   const result = await enableAutoMerge({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 1,
     // Issue #4396: the milestone-base gate is exercised in its own tests; here
@@ -182,6 +197,7 @@ Deno.test("pr_auto_merge - enableAutoMerge retries on transient errors", async (
       decision: "allow" as const,
       reason: "not-milestone-base" as const,
     }),
+    headRefName: "issue-1-fix",
     maxRetries: 2,
     retryDelay: 0, // No delay for tests
     ghCommandFn: async () => {
@@ -198,6 +214,7 @@ Deno.test("pr_auto_merge - enableAutoMerge retries on transient errors", async (
 
 Deno.test("pr_auto_merge - enableAutoMerge returns Failed after max retries", async () => {
   const result = await enableAutoMerge({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 1,
     maxRetries: 1,
@@ -2006,6 +2023,7 @@ for (
 
 Deno.test("pr_auto_merge - finalisePr returns the real outcome, not a constant ok:true (Issue #2457)", async () => {
   const result = await finalisePr({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 1,
     maxRetries: 1,
@@ -2051,6 +2069,7 @@ Deno.test("pr_auto_merge - finalisePr reports Enabled on success (Issue #2457)",
 Deno.test("pr_auto_merge - a latched gh refusal never retries and is marked latched (Issue #2457)", async () => {
   let mergeCalls = 0;
   const result = await enableAutoMerge({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 1,
     maxRetries: 3,
@@ -2177,6 +2196,7 @@ function assertArmingCommentCitesOnlyThisPr(
 
 Deno.test("pr_auto_merge - an arming-reason comment cites no VibeCoder issue (Issue #4183)", async () => {
   const notAllowed = await enableAutoMerge({
+    ...ARMABLE_BASE,
     repo: "owner/repo",
     prNumber: 12,
     ghCommandFn: () =>
