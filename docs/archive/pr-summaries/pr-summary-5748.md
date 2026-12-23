@@ -61,5 +61,8 @@ sequenceDiagram
 - Checked that the replacement still guards the rule: with the early check's budget temporarily fixed at 300s in `run.sh`, the new test failed because the guest was reaped early. `run.sh` was then restored and matches the base commit.
 - Edited `worker/deno/tests/fixtures/launcher_harness.ts`: added the `exec.stall` file, and removed `STUB_EXEC_SLEEP` and the `.started` records, which only the old test used.
 - `worker/deno/tests/run_sh_launcher_test.ts` and `worker/deno/tests/launcher_signal_readiness_test.ts` in full: 140 passed, 0 failed, 1 ignored (the macOS-only `caffeinate` test).
-- The other watchdog tests selected from the same file (Issues #4173, #5161 and #5544) also use real deadlines. They passed all 4 rounds under CPU load, so they are left alone.
+- The three other Issue #5161 tests and five Issue #5544 tests in the same file also use real deadlines. They passed all 4 parallel rounds under CPU load, so they are left alone.
+- `./quality.sh` did not finish: it was stopped at a 900s limit. Every stage it had reported passed (config integration and checkov were skipped); the Deno stages had not reported. Run separately, `deno fmt --check` and `deno lint` passed over the worker, and `deno check` passed on `mod.ts` and the test files that import the harness here. The unit tests that scan these files passed too (`worker/deno/tests/integration_test_manifest_test.ts`, `worker/deno/tests/integration_source_classifier_test.ts`, `worker/deno/tests/launcher_harness_reclaim_stub_test.ts` and four more). The whole-repository unit suite was not completed.
 - Not checked: macOS. The clock relies on `unset SECONDS`, which the bash manual documents as dropping its special meaning, but it was run here only on Linux.
+
+<!-- vibe-quality-gate-skipped reason="budget: the full gate was stopped at 900s during the Deno stages; format, lint, type check and the related tests were run separately" -->
