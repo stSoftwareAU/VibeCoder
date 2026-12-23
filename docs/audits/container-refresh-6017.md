@@ -294,7 +294,7 @@ cross-repository write authority to fix their new compiler warnings.
 No local build was made: on 23 December the host had 70 GB free with active
 workers, too little to stay above its 60 GB floor. CI built the refreshed
 container fresh in [run 51234240236](https://github.com/stSoftwareAU/VibeCoder/actions/runs/51234240236)
-at `0f00a1a34`; `container/` is unchanged since. The default and all-provider
+at `0f00a1a34`. The default and all-provider
 images passed on AMD64 and ARM64, and the worker's self-check verified 21
 toolchains against the manifest on each.
 
