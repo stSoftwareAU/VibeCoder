@@ -149,7 +149,6 @@ printf '%s\\0' "\$@" > "\${record_dir}/\${sub}.args"
 # Which step ran before which is behaviour too (Issue #492): the per-command
 # .args files cannot answer it, so keep an ordered log beside them.
 printf '%s\\n' "\${sub}" >> "\${record_dir}/order.log"
-date +%s > "\${record_dir}/\${sub}.started"
 # Stall one sub-command (\`run\` unless \`STUB_READY_DELAY_SUB\` names another)
 # between its readiness record and the work it gates (Issue #668). A CI runner
 # carrying four shards deschedules this stub for exactly this long, so a test
@@ -275,7 +274,12 @@ case "\${sub}" in
         fi
         ;;
     esac
-    sleep "\${STUB_EXEC_SLEEP:-0}"
+    # A guest that stops answering part-way through a run (Issue #5748): while
+    # the test keeps \`exec.stall\` in the record directory, a probe outlasts the
+    # reaper's own 30s bound on it.
+    if [[ -f "\${record_dir}/exec.stall" ]]; then
+      sleep 60 >/dev/null 2>&1
+    fi
     if [[ -n "\${STUB_GUEST_UPTIME:-}" ]]; then
       case " \$* " in
         *" /proc/uptime "*) printf '%s 0.00\\n' "\${STUB_GUEST_UPTIME}" ;;
