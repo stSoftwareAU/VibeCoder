@@ -17,13 +17,16 @@ import {
   main as setupMain,
   runChromiumCheck,
 } from "../commands/fleet_pr_babysitter_setup.ts";
-import { withTestKey } from "./fixtures/babysitter_container_fakes_4770.ts";
+import {
+  CLI_HANG_WATCHDOG_MS,
+  withTestKey,
+} from "./fixtures/babysitter_container_fakes_4770.ts";
 import { writeBabysitterAppConfig } from "../lib/fleet_babysitter_app.ts";
 import { runWithTimeout } from "../lib/subprocess_timeout.ts";
 
 async function denoCacheDir(): Promise<string> {
   const info = await runWithTimeout(Deno.execPath(), ["info", "--json"], {
-    timeoutMs: 10_000,
+    timeoutMs: CLI_HANG_WATCHDOG_MS,
   });
   assert(info.ok);
   assertEquals(info.value.success, true, info.value.stderr);
@@ -623,7 +626,7 @@ esac
           CONFIG_PATH: `${root}/config.json`,
           VIBE_CREDENTIAL_DIR: `${home}/.vibe-coder/credentials`,
         },
-        timeoutMs: 30_000,
+        timeoutMs: CLI_HANG_WATCHDOG_MS,
       });
       assert(result.ok);
       assertEquals(result.value.timedOut, false, result.value.stderr);
@@ -701,7 +704,7 @@ Deno.test("watch announces its App identity once across two successful browser p
           BABYSITTER_WATCH_PROBES: "1",
           VIBE_CREDENTIAL_DIR: `${root}/.vibe-coder/credentials`,
         },
-        timeoutMs: 30_000,
+        timeoutMs: CLI_HANG_WATCHDOG_MS,
       });
       assert(result.ok);
       assertEquals(result.value.code, 0, result.value.stderr);
