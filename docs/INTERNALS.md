@@ -855,7 +855,7 @@ work that raises PRs, so it can never see a PR its own cycle created; the
 post-scan pass does, and lists live rather than from the cache 1.65 filled.
 It is skipped, with a logged reason, on a cycle that did no work — see
 [Merge Enforcement — hands-off landing](MERGE.md#hands-off-landing--precedence-and-loud-failure)
-(Issue #1136). A PR labelled `needs-human` is skipped before the base check (Issue #6122). Every other swept PR passes the base check before any arming or branch update (the GraphQL read is skipped only for an unarmed, non-fix PR on a milestone base), and a mistargeted or retargeted PR is disarmed, then moved back onto the base it was opened against, or closed and its issue redone — never held for a human ([Milestones](workflows/milestones.md), Issues #3433, #4304).
+(Issue #1136). A PR labelled `needs-human` is skipped before the base check (Issue #6122). No other swept PR is armed or branch-updated before it passes the base check (the GraphQL read is skipped only for an unarmed, non-fix PR on a milestone base), and a mistargeted or retargeted PR is disarmed, then moved back onto the base it was opened against, or closed and its issue redone — never held for a human ([Milestones](workflows/milestones.md), Issues #3433, #4304).
 
 #### 🚦 Primary GraphQL quota exhaustion
 

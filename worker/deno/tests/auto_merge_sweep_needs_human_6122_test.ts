@@ -57,12 +57,13 @@ function ghPr(n: number): Record<string, unknown> {
 
 /** Whether a `gh` argv names PR `n`, by number or head branch. */
 function addresses(args: string[], n: number): boolean {
-  const pattern = new RegExp(
-    `^${n}$|=${n}$|/(pulls?|issues)/${n}(?![0-9])|number:\\s*${n}(?![0-9])|${
-      headOf(n)
-    }`,
+  const num = String(n);
+  return args.some((arg) =>
+    arg === num || arg.endsWith(`=${n}`) || arg.includes(headOf(n)) ||
+    [...arg.matchAll(/\/(?:pulls?|issues)\/(\d+)|number:\s*(\d+)/g)].some(
+      (match) => (match[1] ?? match[2]) === num,
+    )
   );
-  return args.some((arg) => pattern.test(arg));
 }
 
 /** A recording `gh` over the two open PRs, both unarmed and mergeable. */

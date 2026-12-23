@@ -1329,7 +1329,7 @@ const SKIPPED_PRS: Array<
   ["a PR with changes requested", { number: 44 }, { changesRequested: true }],
 ];
 for (const [label, pr, live] of SKIPPED_PRS) {
-  Deno.test(`a skipped PR (${label}) ends an escalated stale-parent refusal and marks its comment recovered (PR #5059 review)`, async () => {
+  Deno.test(`a skipped PR (${label}) ends an escalated stale-parent refusal and marks its comment recovered, or on hold for needs-human (PR #5059 review, Issue #6122)`, async () => {
     const refusals: BranchRefreshRefusalState = new Map([[`${VC}#44`, {
       reason: "test-merge-parents-stale" as const,
       streak: 2,
