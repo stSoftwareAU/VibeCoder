@@ -160,13 +160,14 @@ No UI files changed.
 - **violation** — Every worker commit carries a `Vibe-Coder-Run-Id` trailer —
   evidence: `CODING-STANDARDS.md:2324` — reason: fixed in this diff; the commit
   that lacked it was amended before it was pushed
-- **violation** — Every commit message names the issue — evidence:
-  `CODING-STANDARDS.md:2324` — reason: not fixed; the worker's automatic
-  formatter commit `1a3a190124` has no issue number, and the reviewer advised
-  against rewriting history for it alone
 - **clean** — Twinned rule changed in both copies, scope, tests, evidence claims
   recomputed from the artefact, KISS and DRY, documentation, Australian English
   and commit safety.
+
+Left unfixed: the reviewer also reported that the worker's automatic formatter
+commit `1a3a190124` has no issue number in its message, which the Commit Messages
+section requires. It is already pushed, and the reviewer advised against
+rewriting history for it alone.
 
 ## Test Plan
 
