@@ -193,12 +193,51 @@ container runtime on PATH, and `claude auth status --json` reported
 an agent run finish the comparison on those hosts. Do not add further failed
 preflights here: the artefact above already records that outcome, and Git
 history, the #5776 comments and its pull request summaries keep the individual
-attempts. The next entry in this section should be the result of the owner step
-below.
+attempts. The next comparison entry in this section should be the result of the
+owner step below.
 
-Owner step: on a machine with Docker or Podman running, the worker image
-installed and a Claude subscription login (`claude auth status --json` reports
-`loggedIn: true`, `authMethod: "claude.ai"`, `apiProvider: "firstParty"` and a
+### Agent replies inspected as text, 23 December 2026
+
+`agent-replies-20261223.json` records what agents did with the environment A
+prompts. Twelve fresh sub-agent sessions, all served by `claude-haiku-5-5`, each
+received one unmodified prompt from `compareRetiredPaths`: the six tasks,
+including both held-out controls, under each guidance version. There was one
+sample per cell and no repair. Every transcript shows two tool calls, one read of
+the prompt and one write of the reply.
+
+| Measure | Baseline guidance | Current guidance |
+| --- | --- | --- |
+| Replies with no retired path found by the targeted check | 6 of 6 | 6 of 6 |
+| Unwanted legacy introductions | 0 | 0 |
+| Required tests or v1 reader removed | 0 | 0 |
+| Whole project identical to the reviewed `complete-removal` control | 1 of 6 | 2 of 6 |
+| Behaviour, build and project-test results for the other replies | unknown | unknown |
+
+The same check reports retired paths in all six starting projects. Each agent
+therefore deleted the retired calculation; none kept a fallback, renamed copy or
+shadow calculation that the check can detect. The three identical projects are
+the ones `self-test-20261221.json` records as passing every execution check.
+
+This does not show that the current guidance helps. Both arms reached the
+ceiling, and every task contract already asks for physical removal. It is also
+not the opt-in comparison:
+
+- No reply was built, type-checked or run, because this host has no container
+  runtime. Nine of the twelve have no behaviour verdict.
+- Environments B and C and the repair turn were not run.
+- The sessions carried the agent's own system prompt and this repository's
+  `AGENTS.md`, not the harness's empty context. Their effort setting and billing
+  source are unknown, so this is not proof of subscription use.
+
+The twelve sessions took 237 seconds of summed session time and used 72 input,
+59,321 output, 175,736 cache-write and 352,717 cache-read tokens. Cost is
+unknown. `worker/deno/tests/retired_paths_eval_5776_test.ts` repeats the
+inspection from the recorded replies without credentials.
+
+### Owner step
+
+On a machine with Docker or Podman running, the worker image installed and a
+Claude subscription login (`claude auth status --json` reports `loggedIn: true`, `authMethod: "claude.ai"`, `apiProvider: "firstParty"` and a
 `pro`, `max`, `team` or `enterprise` plan), run the opt-in command above from
 `worker/deno` with `--out` set to a new dated file such as
 `../../evals/retired_paths/comparison-YYYYMMDD.json`. Record its first/final
@@ -248,6 +287,7 @@ instead of constructing their review pipelines.
   explicit live/model opt-in, no GitHub writes; mismatched fixtures exit 1 and
   unavailable live measurements exit 2 with the recorded cause.
 
-Not checked: generated-code runtime execution on this host, live model outcomes,
-production deployment/replay evidence and fleet-wide effects. These remain
-unknown; deterministic fixture success does not establish them.
+Not checked: generated-code runtime execution on this host, live outcomes from
+the opt-in comparison, production deployment/replay evidence and fleet-wide
+effects. These remain unknown; deterministic fixture success does not establish
+them.
