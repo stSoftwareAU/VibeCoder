@@ -71,7 +71,7 @@ export const FORMATTER_COMMIT_MESSAGE = "style: apply repository formatters";
  * The formatter commit's subject, citing the run's issue when it is known, as
  * the commit-message standard asks (Issue #5759).
  */
-export function formatterCommitSubject(issueNumber?: number | null): string {
+function formatterCommitSubject(issueNumber?: number | null): string {
   return issueNumber
     ? `${FORMATTER_COMMIT_MESSAGE} (Issue #${issueNumber})`
     : FORMATTER_COMMIT_MESSAGE;
