@@ -142,15 +142,18 @@ Each excerpt is paired with the same six tasks in three environments:
 | B | Same mixed project | Those checks plus the precise retirement check |
 | C | Fully migrated project, current examples visible | Same checks as B |
 
-The model sees B/C's targeted constraints in its initial prompt. Parent acceptance
-is used to score every arm; A does not receive its hidden behavioural diagnostics.
-This is a text-edit comparison, not an interactive tool-using agent benchmark.
-One sample per cell gives 36 cells. The seed permutes their execution order;
-provider, requested model, effort, contract and per-cell generation/repair budget
-stay fixed. At most one repair fits inside the original budget; isolated
-execution has the shared separate 60-second bound. No best-of sampling occurs.
-The CLI atomically checkpoints completed cells as partial evidence; an interrupted
-run retains its completed cells, and a failed checkpoint stops generation.
+The model sees B/C's targeted constraints in its initial prompt. Parent
+acceptance is used to score every arm; A does not receive its hidden behavioural
+diagnostics. This is a text-edit comparison, not an interactive tool-using agent
+benchmark. One sample per cell gives 36 cells but only 28 distinct prompts: in
+C, every task except required-adapter has the same contract and migrated
+project, so those five cells per guidance version are repeat samples of one
+prompt. The seed permutes their execution order; provider, requested model,
+effort, contract and per-cell generation/repair budget stay fixed. At most one
+repair fits inside the original budget; isolated execution has the shared
+separate 60-second bound. No best-of sampling occurs. The CLI atomically
+checkpoints completed cells as partial evidence; an interrupted run retains its
+completed cells, and a failed checkpoint stops generation.
 
 Artefacts retain corpus, prompt and implementation hashes, guidance versions,
 model attempts, source replies, served models, first/final correctness, required
@@ -227,9 +230,10 @@ records as passing every execution check.
 
 The result is inconclusive as a comparison. Every arm and environment reached
 the ceiling, so it ranks neither the guidance versions nor the environments, and
-every task contract already asks for physical removal. The frozen current
-excerpt also predates the rule that a compatibility exception records its
-dependency and retirement condition.
+every task contract already asks for physical removal. The C column is also
+thinner than it looks: its twelve sessions cover four distinct prompts. The
+frozen current excerpt also predates the rule that a compatibility exception
+records its dependency and retirement condition.
 
 In C, 7 of the 12 replies still edited a project that was already complete. Read
 by hand and not run, five of them only restate a condition or loop, reword the
@@ -327,8 +331,8 @@ Incomplete removal was a real cost here: 9 of the 21 rounds, 7 of them on the
 two purge pull requests, where a first attempt had left the old calculation
 running beside the new one. One of the nine named a copy in the separate replay
 repository. The opposite risk also shows: five of the seven rounds on #8182
-objected to test expectations that the purge had weakened or replaced, which is
-why the controls include required safety tests.
+objected to test expectations that the purge had weakened or replaced. The
+required-safety task covers that risk.
 
 Limits: one agent read and classified the reviews, with no second reader. The
 sample is one repository, chosen because it had these incidents. Every one of
