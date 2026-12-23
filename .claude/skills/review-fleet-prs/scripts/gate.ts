@@ -85,7 +85,10 @@ import {
   writeSummary,
 } from "./review_log.ts";
 import { dependabotAction, landDependabotPr } from "./dependabot.ts";
-import { AutoMergeResult } from "../../../../worker/deno/lib/pr_auto_merge.ts";
+import {
+  AutoMergeResult,
+  disarmStaleArming,
+} from "../../../../worker/deno/lib/pr_auto_merge.ts";
 import {
   describeTestPolicy,
   type EffectiveTestPolicy,
@@ -1353,6 +1356,19 @@ export async function pass(
       pr.baseRefName === pr.repository.defaultBranchRef?.name
     ) {
       const key = prKey(repo, pr.number);
+      // Issue #5693: the reviewer's own arming on a base that needs the gated
+      // merge is taken off, so the PR takes the normal route.
+      if (
+        pr.autoMergeRequest && !DRY_RUN &&
+        await disarmStaleArming({
+          repo,
+          prNumber: pr.number,
+          baseRefName: pr.baseRefName,
+          fleetAuthors: [reviewer],
+          ghCommandFn: callGh,
+          log: (message) => console.warn(message),
+        })
+      ) pr.autoMergeRequest = null;
       const action = dependabotAction(pr, reviewer);
       const alreadyFailed = action.kind === "auto-merge" &&
         failed[`${key} auto-merge`] === pr.headRefOid;
@@ -1370,28 +1386,27 @@ export async function pass(
             action.method,
             callGh,
           );
-          if (!outcome || outcome.result === AutoMergeResult.Enabled) {
+          if (!outcome) {
             upkeep.push(
-              `${key} auto-merge armed (${action.method})${
-                DRY_RUN ? " (dry run)" : ""
-              }`,
+              `${key} would arm or merge (${action.method}) (dry run)`,
             );
+          } else if (outcome.result === AutoMergeResult.Enabled) {
+            upkeep.push(`${key} auto-merge armed (${action.method})`);
           } else if (outcome.result === AutoMergeResult.MergedDirectly) {
             upkeep.push(`${key} merged directly (${action.method})`);
             // Merged: nothing left to review or update.
             open.delete(key);
             continue;
           } else if (
-            outcome.result === AutoMergeResult.Failed &&
+            // A hold or an unreadable answer, whatever the result: only a
+            // real refusal enters failure memory (Issue #5693).
+            outcome.blocked || outcome.result === AutoMergeResult.Deferred ||
             UNREADABLE_MERGE_MARKERS.some((m) => outcome.message.includes(m))
           ) {
+            foundBehind = outcome.blocked === "behind_target";
             console.warn(`${key} auto-merge deferred: ${outcome.message}`);
-          } else if (outcome.result !== AutoMergeResult.Deferred) {
-            throw new Error(outcome.message);
-          } else if (outcome.blocked === "behind_target") {
-            foundBehind = true;
           } else {
-            console.warn(`${key} auto-merge deferred: ${outcome.message}`);
+            throw new Error(outcome.message);
           }
         } catch (e) {
           failed[`${key} auto-merge`] = pr.headRefOid;

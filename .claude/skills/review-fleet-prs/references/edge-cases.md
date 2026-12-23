@@ -26,8 +26,10 @@ with no model involved (`scripts/dependabot.ts`):
   base and with no standing request for changes
   (`<repo>#<n> merged directly (<method>)`). The reviewer's approval counts
   there as the approval from outside the fleet; other fleet logins' do not. A
-  hold is logged with its reason, with no upkeep line, and read again on the
-  next pass.
+  hold is logged with its reason, with no upkeep line (except a behind head,
+  which yields the branch-update line), and read again on the next pass. An
+  arming the reviewer made on a base that takes the gated merge is disarmed
+  first, so the PR takes this route (Issue #5693).
 
 Dependabot PRs are still reviewed like any other; this upkeep only
 gets an approved one merged. The pass reports what it did in `upkeep`. A

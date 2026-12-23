@@ -19,6 +19,8 @@
  */
 
 import type { Logger, Result } from "../types.ts";
+import { disarmStaleArming } from "./pr_auto_merge.ts";
+import { bindLogger } from "./log_sink.ts";
 import type { CheckAnnotation } from "./pr_spelling_processor.ts";
 import { recordLifecyclePrFromGithub } from "./lifecycle_pr_observation.ts";
 import type { PrRollup } from "./check_runs_batch.ts";
@@ -3292,7 +3294,7 @@ export async function ensureAutoMergeOnOpenPrs(
     const prs = await listActionablePrs(
       repo,
       scanAuthors,
-      "number,title,headRefName,autoMergeRequest",
+      "number,title,headRefName,baseRefName,autoMergeRequest",
       options,
     );
 
@@ -3318,8 +3320,20 @@ export async function ensureAutoMergeOnOpenPrs(
       // armed" is precisely the state the retargeted sync PR is found in.
       // Skipping it here is how it stayed open long enough to be approved.
       // It goes through to `enableAutoMergeFn`, which closes it.
+      //
+      // Issue #5693: so is a fleet arming on a base that needs the gated
+      // merge, once disarmed.
       if (
-        pr.autoMergeRequest?.mergeMethod && !isMilestoneSyncBranch(branchName)
+        pr.autoMergeRequest?.mergeMethod &&
+        !isMilestoneSyncBranch(branchName) &&
+        !await disarmStaleArming({
+          repo,
+          prNumber,
+          baseRefName: pr.baseRefName ?? "",
+          fleetAuthors: scanAuthors,
+          ghCommandFn,
+          log: bindLogger(logger),
+        })
       ) {
         skippedCount++;
         continue;

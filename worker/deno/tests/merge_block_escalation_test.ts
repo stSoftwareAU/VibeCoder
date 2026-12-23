@@ -401,3 +401,21 @@ Deno.test("handleMergeAttempt default updater - a behind PR that no reviewer has
     "no update-branch write for an unreviewed PR",
   );
 });
+
+Deno.test("handleMergeAttempt - a change request is named as the reason for the deferral (Issue #5693)", async () => {
+  const infos: string[] = [];
+  await handleMergeAttempt({
+    repo: "o/r",
+    prNumber: 1,
+    outcome: { kind: "changes_requested" },
+    logger: {
+      info: (message: string) => infos.push(message),
+      warn: () => {},
+      error: () => {},
+    } as unknown as Logger,
+    ghFn: () => Promise.resolve(""),
+  });
+  assertEquals(infos, [
+    "Merge deferred — a reviewer's latest review requests changes (Issue #5693)",
+  ]);
+});

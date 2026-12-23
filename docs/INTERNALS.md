@@ -5815,8 +5815,9 @@ flowchart TD
   the one whose base could not be compared with it.
 
   Two details make that reachable and make it stick. `ensureAutoMergeOnOpenPrs`
-  skips a PR that already has auto-merge armed — except a `sync/milestone-*`
-  head, because carried-over arming is precisely the state a retargeted sync
+  skips a PR that already has auto-merge armed — except a fleet arming it
+  [disarms on a base that takes the gated merge](MERGE.md#merge-result-freshness-issue-5693),
+  and a `sync/milestone-*` head, because carried-over arming is precisely the state a retargeted sync
   PR is found in. And every close here **disarms first**
   (`gh pr merge --disable-auto`), so a close GitHub refuses leaves a PR that
   can no longer land rather than one that still can.

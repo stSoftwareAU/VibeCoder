@@ -847,6 +847,13 @@ Paths checked:
   Issue #2623). A child armed with native `--auto` can therefore land behind
   its milestone branch. The combined result is validated when the rollup PR
   goes to the default branch.
+- Arming already in place: both sweeps (the auto-merge scan, and the
+  `/review-fleet-prs` gate for Dependabot PRs) disarm an arming a fleet account
+  made (for the gate, the reviewer) when the base takes the gated merge, then
+  route the PR normally (`disarmStaleArming` in `pr_auto_merge.ts`). This
+  covers an arming by an older worker, or one GitHub carried across a retarget.
+  An unreadable base or arming, or a failed disarm, leaves it armed. Pinned by
+  `worker/deno/tests/stale_arming_5693_test.ts`.
 - Milestone rollup into the default branch: the rollup PR is held to the
   default branch's protection or merge queue. The combined milestone result is
   validated before it reaches the default branch on native auto-merge with a
@@ -913,6 +920,10 @@ Residual GitHub limitations:
   merge queue or `milestone/**`), GitHub decides the merge. A change request
   blocks it only where the base's protection requires an approving review,
   because the worker reads no reviews on that path.
+- An arming made outside the fleet (a person, or a consuming repo's workflow)
+  is never disarmed. On a base that takes the gated merge, GitHub can still
+  land a behind head, or one with a change request, through it. Only strict
+  required checks or a merge queue close this.
 
 #### The milestone base is behind the default branch
 
@@ -1203,9 +1214,12 @@ protected one whose required checks are not strict, or whose strictness cannot
 be read, unless it has a merge queue or is a `milestone/**` branch
 ([Issue #5693](#merge-result-freshness-issue-5693)). A base found
 protected only through a policy refusal follows the same rule
-([Issue #1763](#an-unprotected-default-branch-needs-an-approval-not-a-refusal)). Native auto-merge is idempotent, so a consuming repo's own
-`auto-merge.yml` arming the same PR converges on the identical state rather than
-competing with the worker — there is no winner to determine.
+([Issue #1763](#an-unprotected-default-branch-needs-an-approval-not-a-refusal)).
+Where the worker arms, native auto-merge is idempotent, so a consuming repo's
+own `auto-merge.yml` arming the same PR converges on the identical state. On a
+base that takes the gated merge the worker does not arm; an arming made by a
+consuming repo's workflow or a person stays in place and lands when GitHub
+allows. Strict required checks or a merge queue close that.
 
 **A sweep that does nothing says so.** Every repository the sweep visits
 produces a line: the candidate PR numbers it found, or `no candidates` when the

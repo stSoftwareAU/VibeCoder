@@ -344,6 +344,8 @@ export async function handleMergeAttempt(
         ? "Merge deferred — the head moved after its checks were read (Issue #3946)"
         : outcome.kind === "milestone_route_unreadable"
         ? "Merge deferred — the PR's base or milestone route could not be read (Issues #477, #5693)"
+        : outcome.kind === "changes_requested"
+        ? "Merge deferred — a reviewer's latest review requests changes (Issue #5693)"
         : "Merge deferred — PR is not green",
       { repo, prNumber, reason: outcome.kind },
     );

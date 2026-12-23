@@ -52,6 +52,8 @@ import {
 } from "./milestone_sync_pr_retirement.ts";
 import { scrubUntrustedText } from "./prompt_delimiter.ts";
 import { redactSecrets } from "./secret_redaction.ts";
+import { normaliseLogin } from "./identity_guard.ts";
+import { normaliseGhAppLogin } from "./trust_exclusions.ts";
 import { logAt, type LogSink } from "./log_sink.ts";
 import { type QueueRemoval, readQueueRemoval } from "./merge_queue_removal.ts";
 import { resolveBaseMergeQueued } from "./merge_queue_runtime.ts";
@@ -900,7 +902,10 @@ async function needsGatedMerge(
   repo: string,
   baseRefName: string,
   ghCommandFn: (args: string[]) => Promise<string>,
-  options: EnableAutoMergeOptions,
+  options: Pick<
+    EnableAutoMergeOptions,
+    "isBaseMergeQueuedFn" | "isBaseStrictFn"
+  >,
   log: LogSink,
 ): Promise<boolean> {
   if (isMilestoneBranch(baseRefName)) return false;
@@ -920,6 +925,93 @@ async function needsGatedMerge(
     options.isBaseStrictFn,
     log,
   );
+}
+
+/** A login for comparison, `app/x` and `x[bot]` being the same App. */
+const appLogin = (login: string) => normaliseLogin(normaliseGhAppLogin(login));
+
+/**
+ * Disarm an arming a fleet account made on a base that needs the gated direct
+ * merge (Issue #5693): an older worker armed it, or GitHub retargeted the PR
+ * and carried the arming with it. Anyone else's arming is left in place, as is
+ * one whose base or state cannot be read. Never throws.
+ *
+ * @returns true only when the PR was disarmed.
+ */
+export async function disarmStaleArming(options: {
+  repo: string;
+  prNumber: number;
+  baseRefName: string;
+  fleetAuthors: readonly string[];
+  ghCommandFn: (args: string[]) => Promise<string>;
+  log: LogSink;
+}): Promise<boolean> {
+  const { repo, prNumber, baseRefName, ghCommandFn, log } = options;
+  if (!baseRefName || isMilestoneBranch(baseRefName)) return false;
+  try {
+    const protection = await resolveBaseProtection(
+      repo,
+      baseRefName,
+      ghCommandFn,
+    );
+    if (protection === null) return false;
+    if (
+      protection &&
+      !await needsGatedMerge(repo, baseRefName, ghCommandFn, {}, log)
+    ) return false;
+
+    const view = JSON.parse(
+      await ghCommandFn([
+        "pr",
+        "view",
+        String(prNumber),
+        "--repo",
+        repo,
+        "--json",
+        "autoMergeRequest,baseRefName",
+      ]),
+    );
+    if (!("autoMergeRequest" in view) || !("baseRefName" in view)) {
+      throw new Error("the answer lacks autoMergeRequest or baseRefName");
+    }
+    if (!view.autoMergeRequest || view.baseRefName !== baseRefName) {
+      return false;
+    }
+    const armedBy = String(view.autoMergeRequest.enabledBy?.login ?? "");
+    const fleet = options.fleetAuthors.map(appLogin);
+    if (!armedBy || !fleet.includes(appLogin(armedBy))) {
+      logAt(
+        log,
+        "info",
+        `Auto-merge on ${repo}#${prNumber} was armed by '${armedBy}', not a fleet account, so it is left armed (Issue #5693)`,
+      );
+      return false;
+    }
+    const disarmed = await disarmAutoMerge(
+      repo,
+      prNumber,
+      ghCommandFn,
+      (message) => logAt(log, "warn", redactSecrets(message)),
+    );
+    if (disarmed) {
+      logAt(
+        log,
+        "info",
+        `Disarmed auto-merge on ${repo}#${prNumber}: '${baseRefName}' needs the gated direct merge (Issue #5693)`,
+      );
+    }
+    return disarmed;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    logAt(
+      log,
+      "warn",
+      `Could not check the arming of ${repo}#${prNumber} (${
+        redactSecrets(message)
+      }); left as it is (Issue #5693)`,
+    );
+    return false;
+  }
 }
 
 /**
@@ -1947,12 +2039,16 @@ export async function enableAutoMerge(
         if (merge.ok && merge.value.blocked === "merge_queue") {
           return {
             result: AutoMergeResult.NotEnabledOnRepo,
+            blocked: merge.value.blocked,
             message:
               `Auto-merge is not enabled on ${repo} — PR #${prNumber} is on a base whose merge queue lands its PRs, and the worker's direct merge never bypasses it, so it is left for the merge queue (Issue #4424)`,
           };
         }
         return {
           result: AutoMergeResult.NotEnabledOnRepo,
+          ...(merge.ok && merge.value.blocked
+            ? { blocked: merge.value.blocked }
+            : {}),
           message:
             `Auto-merge is not enabled on ${repo} — PR #${prNumber} takes the gated direct merge, which did not merge it yet (${
               merge.ok

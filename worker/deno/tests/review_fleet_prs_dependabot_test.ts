@@ -1455,3 +1455,157 @@ else console.log("[]");
       `"--match-head-commit","${HEAD_SHA}"`,
     );
   }));
+
+Deno.test("the gate's dry run claims neither an arming nor a merge (Issue #5693)", () =>
+  inTempDir(async (dir) => {
+    const search = JSON.stringify({
+      data: {
+        search: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [pr({ reviews: approved })],
+        },
+      },
+    });
+    await Deno.mkdir(`${dir}/bin`);
+    await Deno.writeTextFile(
+      `${dir}/bin/gh`,
+      `#!/usr/bin/env -S ${Deno.execPath()} run
+console.log(Deno.args[1] === "graphql" ? ${JSON.stringify(search)} : "[]");
+`,
+      { mode: 0o755 },
+    );
+    await Deno.writeTextFile(
+      `${dir}/config.json`,
+      JSON.stringify({ repos: ["o/r"], service_accounts: ["nleck"] }),
+    );
+    const out = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "--allow-all",
+        "--no-prompt",
+        new URL(
+          "../../../.claude/skills/review-fleet-prs/scripts/gate.ts",
+          import.meta.url,
+        ).pathname,
+        `--config=${dir}/config.json`,
+        "--repo=o/r",
+        "--reviewer=nleck",
+        "--dry-run",
+      ],
+      env: { PATH: `${dir}/bin:${Deno.env.get("PATH")}`, HOME: dir },
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    const stderr = new TextDecoder().decode(out.stderr);
+    assert(out.success, stderr);
+    assertEquals(
+      JSON.parse(new TextDecoder().decode(out.stdout).trim()).upkeep,
+      ["o/r#30 would arm or merge (squash) (dry run)"],
+      stderr,
+    );
+  }));
+
+// An armed listing entry, and gh's answer to the arming read.
+const armedBy = (login: string) => {
+  const state = { armed: true };
+  const gh = baseGh();
+  return {
+    state,
+    answer: (args: string[]) => {
+      if (args.includes("autoMergeRequest,baseRefName")) {
+        return Promise.resolve(JSON.stringify({
+          autoMergeRequest: state.armed ? { enabledBy: { login } } : null,
+          baseRefName: "Develop",
+        }));
+      }
+      if (args.includes("--disable-auto")) {
+        state.armed = false;
+        return Promise.resolve("");
+      }
+      return gh(args);
+    },
+  };
+};
+
+Deno.test("Dependabot upkeep disarms the reviewer's own arming on a non-strict base and lands through the gate (Issue #5693)", () =>
+  inTempDir(async (dir) => {
+    const fake = armedBy("nleck");
+    const candidate = pr({
+      reviews: approved,
+      autoMergeRequest: { enabledAt: "t" },
+    });
+    const { result } = await upkeep([candidate], dir, undefined, fake);
+    assertEquals(fake.state.armed, false);
+    assertEquals(result.upkeep, ["o/r#30 merged directly (squash)"]);
+  }));
+
+Deno.test("Dependabot upkeep leaves another account's arming alone (Issue #5693)", () =>
+  inTempDir(async (dir) => {
+    const fake = armedBy("a-human");
+    const candidate = pr({
+      reviews: approved,
+      autoMergeRequest: { enabledAt: "t" },
+    });
+    const { calls, result } = await upkeep([candidate], dir, undefined, fake);
+    assertEquals(fake.state.armed, true);
+    assertEquals(result.upkeep, []);
+    assertEquals(merges(calls), []);
+  }));
+
+// A strict base where `--auto` answers that the repo has auto-merge off, so
+// the gated direct merge is taken.
+const notEnabledGh = (
+  opts: Parameters<typeof baseGh>[0],
+  merge: () => Promise<string> = () => Promise.resolve(""),
+) => {
+  const gh = baseGh({ strict: true, ...opts });
+  return (args: string[]) => {
+    if (args[0] === "pr" && args[1] === "merge") {
+      return args.includes("--auto")
+        ? Promise.reject(new Error("Auto merge is not enabled on this repo"))
+        : merge();
+    }
+    return gh(args);
+  };
+};
+
+Deno.test("Dependabot upkeep records no failure for a held or unreadable gate after auto-merge is refused as not enabled (Issue #5693)", async () => {
+  const level = notEnabledGh({});
+  const cases = [
+    notEnabledGh({ changesRequested: true }),
+    (args: string[]) =>
+      args.join(" ").includes("--json reviews")
+        ? Promise.reject(new Error("HTTP 502"))
+        : level(args),
+  ];
+  for (const answer of cases) {
+    await inTempDir(async (dir) => {
+      const { result } = await upkeep(
+        [pr({ reviews: approved })],
+        dir,
+        undefined,
+        { answer },
+      );
+      assertEquals(result.upkeep, []);
+      await assertRejects(
+        () => Deno.readTextFile(`${dir}/dependabot-failed.json`),
+        Deno.errors.NotFound,
+      );
+    });
+  }
+});
+
+Deno.test("Dependabot upkeep records a refused merge after auto-merge is refused as not enabled (Issue #5693)", () =>
+  inTempDir(async (dir) => {
+    const answer = notEnabledGh(
+      {},
+      () => Promise.reject(new Error("Pull request is not mergeable")),
+    );
+    const { result } = await upkeep(
+      [pr({ reviews: approved })],
+      dir,
+      undefined,
+      { answer },
+    );
+    assertStringIncludes(result.upkeep[0]!, "o/r#30 auto-merge failed:");
+  }));
