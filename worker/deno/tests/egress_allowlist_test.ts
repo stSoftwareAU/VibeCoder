@@ -205,8 +205,9 @@ Deno.test("resolveEgressAllowlist - the JSR and OSV API hosts are exact entries,
     enabledProviderIds: [],
     imgbbConfigured: false,
   });
-  assertEquals(out.includes("api.jsr.io"), true);
-  assertEquals(out.includes("api.osv.dev"), true);
+  for (const host of ["api.jsr.io", "api.osv.dev"]) {
+    assertEquals(out.includes(host), true, host);
+  }
   for (const host of ["osv.dev", "*.osv.dev", "*.jsr.io"]) {
     assertEquals(out.includes(host), false, host);
   }
