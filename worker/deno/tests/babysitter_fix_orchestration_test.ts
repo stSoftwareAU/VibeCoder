@@ -1042,16 +1042,20 @@ const FAILING_DENO_OUTPUT =
  * The reply the in-container gate writes when a deno test fails: the real
  * pre-flight message from `runPreFlightGate`, through `withholdReady` (Issue #5700).
  */
-async function gateWithheldReply(): Promise<string> {
+async function gateWithheldReply(
+  command = "deno task test:unit tests/budget_5700_test.ts",
+  stdout = FAILING_DENO_OUTPUT,
+  stderr = "",
+): Promise<string> {
   const result = await runPreFlightGate(
-    ["deno task test:unit tests/budget_5700_test.ts"],
+    [command],
     {
       runner: () =>
         Promise.resolve({
           started: true,
           code: 1,
-          stdout: FAILING_DENO_OUTPUT,
-          stderr: "",
+          stdout,
+          stderr,
         }),
       summariseFailure: denoTestFailureSummary,
     },
@@ -1062,6 +1066,69 @@ async function gateWithheldReply(): Promise<string> {
     message: result.error.message,
   });
 }
+
+// The ANSI lines were copied from real deno 2.9.9 output under FORCE_COLOR=1.
+const BUDGET_FAIL_LINE =
+  "FAIL: every test in tests/f7_test.ts (2, 2.69s) is over the 1.00s unit-test budget — find what the mocks miss and make it fast, or list the file in INTEGRATION_TEST_FILES or SLOW_UNIT_TEST_KEEP_FILES with a reason (Issue #2642)";
+
+/** A withheld reply whose failed run names no test (Issue #5729). */
+function unnamedFailureReply(): Promise<string> {
+  const files = Array.from({ length: 400 }, (_, i) => `'tests/f${i}_test.ts'`)
+    .join(" ");
+  const stdout = [
+    "\n=== deno test: parallel pass — 400 requested parallel-safe unit test file(s)",
+    ...Array.from({ length: 3000 }, () => "\x1b[0m\x1b[38;5;245m.\x1b[0m"),
+    "ok | 3000 passed | 0 failed (9s)",
+    "=== parallel pass: PASSED in 9.1s",
+    ...Array.from(
+      { length: 150 },
+      (_, i) =>
+        `slow unit test (1.03s > 1.00s): tests/f${i}_test.ts — case ${i}`,
+    ),
+    BUDGET_FAIL_LINE,
+  ].join("\n");
+  const stderr =
+    `\x1b[0m\x1b[32mTask\x1b[0m \x1b[0m\x1b[36mtest:unit\x1b[0m deno run --frozen --lock=deno.lock --allow-env --allow-read --allow-write --allow-run unit_test_runner.ts ${files}`;
+  return gateWithheldReply(`deno task test:unit ${files}`, stdout, stderr);
+}
+
+/** The text holds the BLOCK sentence and the closing FAIL line (Issue #5729). */
+function assertNamesBudgetFailure(text: string): void {
+  assertStringIncludes(text, "(400 files)");
+  assertStringIncludes(text, BUDGET_FAIL_LINE);
+  assert(!text.includes("Failed tests ("));
+}
+
+Deno.test("a gate-withheld reply that names no test keeps the closing FAIL line in evidence (Issue #5729)", async () => {
+  const line = appendEvidence(
+    undefined,
+    HEAD,
+    NO_READY_EXPLANATION_PREFIX + await unnamedFailureReply(),
+  )[0]!;
+  assertNamesBudgetFailure(line);
+  assert(line.length < 1600);
+});
+
+Deno.test("a gate-withheld reply's closing FAIL line reaches the stored evidence and the next repair prompt (Issue #5729)", async () => {
+  await withState(async (stateDir) => {
+    const h = harness(stateDir);
+    h.state.changes = true;
+    h.state.agents.push({ response: await unnamedFailureReply() });
+
+    await assertRejects(() => h.attempt(), BabysitterFailure, "refusing");
+
+    const [record] = await records(stateDir);
+    assertNamesBudgetFailure(record!.evidence![0]!);
+    assert(record!.evidence![0]!.length < 1600);
+
+    await elapse(stateDir);
+    h.state.changes = true;
+    h.state.agents.push({ response: await unnamedFailureReply() });
+    await assertRejects(() => h.attempt(), BabysitterFailure, "refusing");
+
+    assertNamesBudgetFailure(h.state.prompts.at(-1)!);
+  });
+});
 
 Deno.test("evidence is redacted, bounded and keeps the newest lines", async () => {
   let lines: string[] | undefined;

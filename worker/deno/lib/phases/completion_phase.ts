@@ -2319,7 +2319,7 @@ async function completionBody(
         }`,
       };
     }
-    // The gate message ends in the checks' raw output (diff hunks, test
+    // The gate message ends in the checks' own output (diff hunks, test
     // names), so the worker's own marker leads and decides the category. The
     // output is redacted whole, then cut to a head (names the failing check)
     // and a tail: the reason becomes a GitHub comment, which is refused over
