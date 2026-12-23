@@ -27,7 +27,8 @@ Part of #5776.
 ### Intent and Rationale
 
 - #6121 recorded environments B and C and the historical rework evidence as
-  outstanding, and neither needs the owner step. This leaves only work that does.
+  outstanding, and neither needs the owner step. This leaves only work that
+  does.
 - The rework history shows whether incomplete removal cost anything in practice,
   which offline fixtures cannot show.
 
@@ -40,8 +41,8 @@ Part of #5776.
 - Generated code still never runs outside the container boundary. The replies
   are inspected as text, and the test asserts that their correctness verdict
   stays unknown.
-- The history publishes counts and pull request numbers only, because
-  AutoTrader is a private repository. No review text or source is copied.
+- The history publishes counts and pull request numbers only, because AutoTrader
+  is a private repository. No review text or source is copied.
 
 ### Undiscoverable Facts
 
@@ -139,8 +140,8 @@ prompt. The README now says so in both places.
 - **violation** — The PR summary must describe the final state of the branch —
   evidence: `docs/archive/pr-summaries/pr-summary-5776.md:6` — reason: fixed in
   this diff; the reviewer read #6121's summary, and this file replaces it
-- **clean** — Edited test expectations (each still fails without the behaviour it
-  names), dummy and "how" tests, documentation-drift rules, insertion points,
+- **clean** — Edited test expectations (each still fails without the behaviour
+  it names), dummy and "how" tests, documentation-drift rules, insertion points,
   host-state isolation, test-only members, KISS and DRY, commit safety and
   Australian English. Two optional notes were taken up: the repeated environment
   C prompts, and an unsupported causal claim about the safety controls.
