@@ -21,9 +21,9 @@ For the ruleset **setup note** see
 Enforcement lives in **two independent places**, so a gap in either one is
 caught by the other:
 
-| Layer        | Where                      | Mechanism                                                                                         | Covers                                                                                                                                        |
-| ------------ | -------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Wall**     | GitHub repository rulesets | Required status checks + strict "branch up to date" (strict is off when a merge queue is enabled) | The native auto-merge path (`gh pr merge --auto`) and any human/third-party merge                                                             |
+| Layer        | Where                      | Mechanism                                                                                         | Covers                                                                                                                                      |
+| ------------ | -------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Wall**     | GitHub repository rulesets | Required status checks + strict "branch up to date" (strict is off when a merge queue is enabled) | The native auto-merge path (`gh pr merge --auto`) and any human/third-party merge                                                           |
 | **Backstop** | Worker pre-merge gate      | Re-fetch CI status + branch freshness immediately before merging                                  | The worker's gated direct merge (unprotected and non-strict bases, see below); never lands on a merge-queued default (`blocked: merge_queue`) |
 
 The two layers are deliberately redundant. The ruleset is the primary defence;
@@ -392,10 +392,10 @@ no `merge_queue` rule is not treated as queued
 
 ## Layer 2 — the worker pre-merge "backstop"
 
-The native auto-merge path is covered by the ruleset. The **gated direct merge**
-(used on unprotected branches, where auto-merge is off, and on protected bases
-that are [not strict](#merge-result-freshness-issue-5693)) is covered by the
-worker's own gate, `enforcePreMergeRequirements()` in
+The native auto-merge path is covered by the ruleset. The **gated direct
+merge** (used on unprotected branches, where auto-merge is off, and on protected
+bases that are [not strict](#merge-result-freshness-issue-5693)) is covered by the worker's own gate,
+`enforcePreMergeRequirements()` in
 [`worker/deno/lib/direct_merge.ts`](../worker/deno/lib/direct_merge.ts), called
 from inside `directMergePr()` so **every** direct-merge call site is protected
 by construction.
@@ -415,10 +415,10 @@ On a default branch with a merge queue, the gate is never reached.
 `directMergePr()` returns a typed deferral, `blocked: "merge_queue"`, with no
 gate and no merge call: it checks for the queue and returns before it calls
 `enforcePreMergeRequirements()`
-([`direct_merge.ts`](../worker/deno/lib/direct_merge.ts)). If the base cannot be
-read to decide, the merge fails closed with an error and is retried on the next
-scan. The escalation layer treats `merge_queue` as "await checks", since the
-queue lands the PR
+([`direct_merge.ts`](../worker/deno/lib/direct_merge.ts)). If the base
+cannot be read to decide, the merge fails closed with an error and is retried on
+the next scan. The escalation layer treats `merge_queue` as "await checks",
+since the queue lands the PR
 ([`merge_block_escalation.ts`](../worker/deno/lib/merge_block_escalation.ts)).
 
 ### The merge is pinned to the SHA its checks were read for
@@ -572,8 +572,7 @@ asks for the review explicitly:
   push does not. A compare that cannot be read refuses the merge with the cause
   (fail closed). A file list at GitHub's 300-file compare cap cannot prove
   carry-over, so it counts as not covered.
-- **A
-  [standing change request](#a-standing-change-request-holds-every-direct-merge-issue-5693)
+- **A [standing change request](#a-standing-change-request-holds-every-direct-merge-issue-5693)
   holds the merge**, checked before the approval coverage.
 - **Then the freshness recheck**
   ([Issue #5693](#merge-result-freshness-issue-5693)). Just before the merge
@@ -590,7 +589,8 @@ up to date"), that uses a merge queue, or that is a `milestone/**` branch goes
 through native auto-merge, which GitHub holds until the required checks are
 green. A default branch whose required checks are not strict (or whose
 strictness cannot be read) takes the gated direct merge instead, with no outside
-approval required ([Issue #5693](#merge-result-freshness-issue-5693)).
+approval required
+([Issue #5693](#merge-result-freshness-issue-5693)).
 
 **GitHub's own refusal outranks the rules endpoint** (Issue #1763). "Required
 checks on the base?" is answered by `repos/{repo}/rules/branches/{base}`, which
@@ -608,12 +608,12 @@ and branch. The worker then asks the same question as for any protected base:
   the head pin and the final `behind_target` recheck.
 
 To avoid a refused merge every cycle, on such a base the worker first reads the
-PR's `mergeStateStatus` and attempts nothing while it is `BLOCKED`, the state
-for which `gh` prints that refusal. Once GitHub stops reporting `BLOCKED`, the
-next scan attempts the gated direct merge, which lands the PR only if the gate,
-any approval the base needs, the change-request check and the freshness recheck
-all pass. If that read fails, the failure is logged and the gated merge goes
-ahead; GitHub still refuses it if it must.
+PR's `mergeStateStatus` and attempts nothing while it is `BLOCKED`, the state for
+which `gh` prints that refusal. Once GitHub stops reporting `BLOCKED`, the next
+scan attempts the gated direct merge, which lands the PR only if the gate, any
+approval the base needs, the change-request check and the freshness recheck all
+pass. If that read fails, the failure is logged and the gated merge
+goes ahead; GitHub still refuses it if it must.
 
 A refusal proves that some policy exists, not that it requires status checks. So
 `baseEnforcesRequiredChecks` is **not** passed, and a default-branch PR there
@@ -794,20 +794,22 @@ Paths checked:
   [approval must cover the gated head](#an-unprotected-default-branch-needs-an-approval-not-a-refusal),
   and a
   [standing change request](#a-standing-change-request-holds-every-direct-merge-issue-5693)
-  outranks it. The case was `stSoftwareAU/GRQ-AutoTraderBackTesting#621` (6 Dec
-  2026): `Develop` unprotected, approval by `nleck` at 02:29 UTC on the earlier
-  head, a base-sync push, `stsoftware-pr-reviewer` `CHANGES_REQUESTED` at 03:24
-  UTC on the exact current head, and a worker direct merge at 03:29 UTC.
+  outranks it. The case was `stSoftwareAU/GRQ-AutoTraderBackTesting#621`
+  (6 Dec 2026): `Develop` unprotected, approval by `nleck` at 02:29 UTC on the
+  earlier head, a base-sync push, `stsoftware-pr-reviewer` `CHANGES_REQUESTED`
+  at 03:24 UTC on the exact current head, and a worker direct merge at 03:29
+  UTC.
 - GitHub auto-merge (`enableAutoMerge` in `pr_auto_merge.ts`): GitHub merges
   once the required checks pass. Freshness against a moved base is GitHub's own
   job, and it holds only where the branch rule requires branches to be up to
-  date (strict) or a merge queue is used, so those bases keep native auto-merge
-  or the queue. A PR whose base branch cannot be read is neither armed nor
-  merged; it is held (`base-unreadable`) and re-read next scan. A base with no
-  required checks is routed through the gated direct merge (Issue #4375). So is
-  a base whose required checks are not strict
-  (`strict_required_status_checks_policy` false), provided it has no merge queue
-  and is not a `milestone/**` branch (Issue #5693). `readStrictBasePolicy` in
+  date (strict) or a merge queue is used, so those bases keep native
+  auto-merge or the queue. A PR whose base branch cannot be read is neither
+  armed nor merged; it is held (`base-unreadable`) and re-read next scan. A base
+  with no required checks is routed through the
+  gated direct merge (Issue #4375). So is a base whose required checks are not
+  strict (`strict_required_status_checks_policy` false), provided it has no
+  merge queue and is not a `milestone/**` branch (Issue #5693).
+  `readStrictBasePolicy` in
   `worker/deno/lib/required_branch_checks_4613.ts` answers it, for arming and
   for the branch-refresh lane alike. It reads every page of
   `repos/<repo>/rules/branches/<base>` and the branch's classic protection. The
@@ -825,53 +827,56 @@ Paths checked:
   approval (the Issue #2416 guard's branch-protection condition holds). The
   gate, the change-request hold, the `--match-head-commit` pin and the final
   base recheck (`behind_target`) all apply. A GitHub policy refusal on that
-  route holds the PR (deferred, retried next scan) instead of arming `--auto`. A
-  merge-queue base is left to the queue (Issue #4424). Tests pin this routing:
-  `worker/deno/tests/pr_auto_merge_test.ts` (the Issue #4375 unprotected-base
-  tests), `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` (the
+  route holds the PR (deferred, retried next scan) instead of arming `--auto`.
+  A merge-queue base is left to the queue (Issue #4424).
+  Tests pin this routing: `worker/deno/tests/pr_auto_merge_test.ts` (the
+  Issue #4375 unprotected-base tests),
+  `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` (the
   non-strict routing) and `worker/deno/tests/pr_auto_merge_merge_queue_test.ts`.
-  The default-branch ruleset the fleet writes itself is strict unless it uses a
-  merge queue (`buildDefaultBranchRulesetBody` in
+  The default-branch ruleset the fleet writes itself is strict unless it uses
+  a merge queue (`buildDefaultBranchRulesetBody` in
   `worker/deno/lib/repo_rulesets.ts`, pinned by
-  `worker/deno/tests/repo_rulesets_test.ts`). A non-strict default branch arises
-  only where a ruleset or protection the fleet did not write governs the branch,
-  since the fleet defers to such rules (`planDefaultBranchRuleset` in
+  `worker/deno/tests/repo_rulesets_test.ts`). A non-strict default branch
+  arises only where a ruleset or protection the fleet did not write governs the
+  branch, since the fleet defers to such rules (`planDefaultBranchRuleset` in
   `worker/deno/lib/default_branch_ruleset.ts`), and it now takes the gated
-  direct merge. Milestone children stay on native `--auto` against a non-strict
-  base by design: the fleet writes the `milestone/**` rulesets with
+  direct merge. Milestone children stay on native `--auto` against a
+  non-strict base by design: the fleet writes the `milestone/**` rulesets with
   `strict_required_status_checks_policy: false` itself
-  (`buildMilestoneRulesetBody` in `worker/deno/lib/repo_rulesets.ts`, Issue
-  #2623). A child armed with native `--auto` can therefore land behind its
-  milestone branch. The combined result is validated when the rollup PR goes to
-  the default branch.
+  (`buildMilestoneRulesetBody` in `worker/deno/lib/repo_rulesets.ts`,
+  Issue #2623). A child armed with native `--auto` can therefore land behind
+  its milestone branch. The combined result is validated when the rollup PR
+  goes to the default branch.
 - Arming already in place: the worker's live sweep (`sweepAutoMerge`, through
   its base check), the `ensure-auto-merge-on-open-prs` command and the
   `/review-fleet-prs` reviewer gate (for Dependabot PRs) disarm an arming a
   fleet account made (for the gate, the reviewer) when the base takes the gated
-  merge, then route the PR normally (`disarmStaleArming` in `pr_auto_merge.ts`).
-  This covers an arming by an older worker, or one GitHub carried across a
-  retarget. An unreadable protection, strictness or arming, or a failed disarm,
-  leaves it armed. Pinned by `worker/deno/tests/stale_arming_5693_test.ts`.
-- Milestone rollup into the default branch: the rollup PR is held to the default
-  branch's protection or merge queue. The combined milestone result is validated
-  before it reaches the default branch on native auto-merge with a strict or
-  merge-queue base, and on the gated direct merge with its final recheck (a base
-  with no required checks or with non-strict ones). The exceptions are the
-  residual limitations below: the one-round-trip race and a bypass actor.
-- Milestone sync and repair (`sync/milestone-*`, `milestone-fix/**`): a sync PR
-  is raised only when a repository rule refuses a direct push into the milestone
-  branch (sync, roll-back or conflict rebuild). A fix PR is raised into a
-  milestone branch by the CI-fix, review-feedback and conflict-takeover lanes.
-  Both are armed with `gh pr merge --auto` when raised, and the auto-merge sweep
-  keeps a protected `milestone/**` base on native `--auto`, so neither path
-  rechecks freshness there. The gated direct merge (recheck, head pin,
-  change-request hold) applies only where the sweep finds no required checks on
-  the milestone base, or as the fallback when `--auto` is refused. A head that
-  lands behind its milestone branch is by design (Issue #2623), and is validated
-  at the rollup into the default branch. On either path a same-repository sync
-  head lands with `--merge`. A milestone-fix head lands with `--merge` only when
-  its head merges the default branch, and otherwise squashes, as a fork head
-  does.
+  merge, then route the PR normally (`disarmStaleArming` in
+  `pr_auto_merge.ts`). This covers an arming by an older worker, or one GitHub
+  carried across a retarget. An unreadable protection, strictness or arming, or
+  a failed disarm, leaves it armed. Pinned by
+  `worker/deno/tests/stale_arming_5693_test.ts`.
+- Milestone rollup into the default branch: the rollup PR is held to the
+  default branch's protection or merge queue. The combined milestone result is
+  validated before it reaches the default branch on native auto-merge with a
+  strict or merge-queue base, and on the gated direct merge with its final
+  recheck (a base with no required checks or with non-strict ones). The
+  exceptions are the residual limitations below: the one-round-trip race and a
+  bypass actor.
+- Milestone sync and repair (`sync/milestone-*`, `milestone-fix/**`): a sync
+  PR is raised only when a repository rule refuses a direct push into the
+  milestone branch (sync, roll-back or conflict rebuild). A fix PR is raised
+  into a milestone branch by the CI-fix, review-feedback and conflict-takeover
+  lanes. Both are armed with `gh pr merge --auto` when raised, and the
+  auto-merge sweep keeps a protected `milestone/**` base on native `--auto`, so
+  neither path rechecks freshness there. The gated direct merge (recheck, head
+  pin, change-request hold) applies only where the sweep finds no required
+  checks on the milestone base, or as the fallback when `--auto` is refused. A
+  head that lands behind its milestone branch is by design (Issue #2623), and is
+  validated at the rollup into the default branch. On either path a
+  same-repository sync head lands with `--merge`. A milestone-fix head lands
+  with `--merge` only when its head merges the default branch, and otherwise
+  squashes, as a fork head does.
 - Dependabot upkeep (`/review-fleet-prs`): an approved Dependabot PR into the
   default branch goes through the same `enableAutoMerge` routing: native
   `--auto` on a strict or merge-queue base, otherwise the gated direct merge
@@ -882,18 +887,19 @@ Paths checked:
   next pass. A refused merge is recorded and not retried at that head, while an
   unreadable answer is retried next pass. Pinned by
   `worker/deno/tests/review_fleet_prs_dependabot_test.ts`.
-- Retry: a deferral (`behind_target`, `head_moved`, `checks_pending`) leaves the
-  PR open, and the next direct-merge attempt re-reads CI, the branch state and
-  the final comparison, which `directMergePr` reads uncached. The milestone
-  route gate's own comparison keeps a short in-process memo (`behindMemo` in
-  `milestone_children_gate.ts`).
+- Retry: a deferral (`behind_target`, `head_moved`, `checks_pending`) leaves
+  the PR open, and the next direct-merge attempt re-reads CI, the branch state
+  and the final comparison, which `directMergePr` reads uncached. The
+  milestone route gate's own comparison keeps a short in-process memo
+  (`behindMemo` in `milestone_children_gate.ts`).
 
 Residual GitHub limitations:
 
 - GitHub's merge API takes an expected head SHA but no expected base. On the
-  gated direct-merge path (bases with no required checks or non-strict ones) the
-  final recheck narrows the window to one API round trip but cannot close it.
-  Only strict up-to-date protection or a merge queue closes it on GitHub's side.
+  gated direct-merge path (bases with no required checks or non-strict ones)
+  the final recheck narrows the window to one API round trip but cannot close
+  it. Only strict up-to-date protection or a merge queue closes it on GitHub's
+  side.
 - On `milestone/**` bases native auto-merge can still land a child behind its
   milestone branch. That is by design (Issue #2623), and the rollup into the
   default branch is where the combined result is validated. Sync and
@@ -901,24 +907,25 @@ Residual GitHub limitations:
   with no required checks GitHub merges them at once (Issue #4375); the rollup's
   own checks on the combined result remain the validation before the default
   branch.
-- The rules endpoint does not say whether the worker's own identity may bypass a
-  rule. On a default branch whose required checks are not strict, the gated
+- The rules endpoint does not say whether the worker's own identity may bypass
+  a rule. On a default branch whose required checks are not strict, the gated
   direct merge (`baseEnforcesRequiredChecks`) reads the reviews only for a
   standing change request and relies on GitHub to enforce the rule's other
-  requirements, such as required reviews. The worker never passes `--admin`, but
-  where a repository owner has made the worker's identity a bypass actor of that
-  rule, the worker cannot tell whether GitHub applies the bypass to its direct
-  merge. The gate still requires green checks on the pinned head and a head
-  level with the base. Only the owner closes this, by removing the bypass or by
-  making the checks strict.
+  requirements, such as required reviews.
+  The worker never passes `--admin`, but where a repository owner has made the
+  worker's identity a bypass actor of that rule, the worker cannot tell
+  whether GitHub applies the bypass to its direct merge. The gate still
+  requires green checks on the pinned head and a head level with the base.
+  Only the owner closes this, by removing the bypass or by making the checks
+  strict.
 - On a base that keeps native `gh pr merge --auto` (strict required checks, a
   merge queue or `milestone/**`), GitHub decides the merge. A change request
   blocks it only where the base's protection requires an approving review,
   because the worker reads no reviews on that path.
-- An arming made outside the fleet (a person, or a consuming repo's workflow) is
-  never disarmed. On a base that takes the gated merge, GitHub can still land a
-  behind head, or one with a change request, through it. Only strict required
-  checks or a merge queue close this.
+- An arming made outside the fleet (a person, or a consuming repo's workflow)
+  is never disarmed. On a base that takes the gated merge, GitHub can still
+  land a behind head, or one with a change request, through it. Only strict
+  required checks or a merge queue close this.
 
 #### The milestone base is behind the default branch
 
@@ -1102,35 +1109,33 @@ Two changes close that window:
   head, else stale head and no change), the backoff (`next-after`: 30 minutes
   doubling per attempt, capped at 6 hours), the attempt bound (after 6 attempts
   the record becomes `exhausted`, the sweep stops and the next completion run
-  retries) and the issue (open, with no fleet-author assignee). Only once all of
-  those pass are the PR's review decision and live labels read, last and
+  retries) and the issue (open, with no fleet-author assignee). Only once all
+  of those pass are the PR's review decision and live labels read, last and
   immediately before marking ready (`gh pr view --json reviewDecision,labels`).
-  A due record (live head matches, backoff passed, attempts below the bound)
-  whose issue is closed, or whose head branch names no issue, is logged and
-  reported as a `draft_promotion` / `ready_retry` event whose next action is
-  `none: its issue #N is closed, so no completion run will
-  retry the promotion`
-  or
-  `none: its head branch names no issue, so no
-  completion run can retry the promotion`.
-  It is not readied, its review decision is not read, no attempt is counted and
-  the record is unchanged. An open issue a fleet author holds still returns
-  silently, since that run is working on it. A live `needs-human` label (any
-  case) keeps the draft held, counts no attempt and logs a `draft_promotion` /
-  `ready_retry` event whose next action is for a person to remove the label;
-  this re-reads the explicit hold at decision time, since the sweep's listing
-  may predate the label. `CHANGES_REQUESTED` keeps the draft held, counts no
-  attempt and leaves the record unchanged, because a person resolves it; it logs
-  a `draft_promotion` / `ready_retry` event on every pass, whose reason says the
-  review requests changes and whose next action is to address them. An
-  unreadable decision (a failed read, or a response without a string
-  `reviewDecision` or without a `labels` array) also keeps the draft held, but
-  counts as a failed ready attempt through the same failure path, once the
-  record write succeeds: the attempts go up, `next-after` backs off (30 minutes
-  doubling, capped at 6 hours), the cause is classified from the read's error
-  text (for a malformed response, from a worker-written text, so `other`), and
-  after 6 attempts the record becomes `exhausted` and the sweep stops (the next
-  completion run retries). The write first re-reads the PR's comments (one
+  A due record (live head matches, backoff passed,
+  attempts below the bound) whose issue is closed, or whose head branch names no
+  issue, is logged and reported as a `draft_promotion` / `ready_retry` event
+  whose next action is `none: its issue #N is closed, so no completion run will
+  retry the promotion` or `none: its head branch names no issue, so no
+  completion run can retry the promotion`. It is not readied, its review
+  decision is not read, no attempt is counted and the record is unchanged. An
+  open issue a fleet author holds still returns silently, since that run is
+  working on it.
+  A live `needs-human` label (any case) keeps the draft held, counts no attempt
+  and logs a `draft_promotion` / `ready_retry` event whose next action is for a
+  person to remove the label; this re-reads the explicit hold at decision time,
+  since the sweep's listing may predate the label. `CHANGES_REQUESTED` keeps the
+  draft held, counts no attempt and leaves the record unchanged, because a
+  person resolves it; it logs a `draft_promotion` / `ready_retry` event on every
+  pass, whose reason says the review requests changes and whose next action is
+  to address them. An unreadable decision (a failed read, or a response without
+  a string `reviewDecision` or without a `labels` array) also keeps the draft
+  held, but counts as a failed ready attempt through the same failure path, once
+  the record write succeeds: the attempts go up, `next-after` backs off (30
+  minutes doubling, capped at 6 hours), the cause is classified from the read's
+  error text (for a malformed response, from a worker-written text, so `other`),
+  and after 6 attempts the record becomes `exhausted` and the sweep stops (the
+  next completion run retries). The write first re-reads the PR's comments (one
   paginated REST read) and then PATCHes the existing record comment (or POSTs
   one). If that write fails, no attempt is counted and `next-after` does not
   move: the failure is logged ("could not record the unreadable review read
@@ -1161,30 +1166,29 @@ Two changes close that window:
   open, unclaimed issue (only that path) each declared blocker's state is read
   with one `gh issue view <N> --repo <repo> --json state` (GraphQL) per blocker
   per pass. A closed (or merged) blocker is listed in `closedBlockers` and
-  dropped from the resume condition. An open blocker, or one whose read fails,
-  lacks a `state` or reports a state other than open, closed or merged, stays in
-  `blockers` (fail closed) and the read failure is logged. The resume condition
-  is that the remaining blockers close (when any remain), then a completion run
-  of its issue records a ready promotion for its head; for a closed issue or a
-  branch that names no issue it is "none", because no completion run will record
-  one, and no blocker state is read there (`blockers` stays the declared list
-  and `closedBlockers` is empty). It also logs a `draft_promotion` /
-  `held_no_record` event (result `skipped`) carrying that age, the `Part of`
-  issue, the `blockers` and `closedBlockers` lists and the resume condition as
-  its next action. An open issue a fleet author holds is not reported (that run
-  is still working on the draft); a failed, assignee-less or state-less issue
-  read is only logged, and the next pass re-reads. Each attempt logs a
-  `draft_promotion` / `ready_retry` event to `logs/self-heal.jsonl` (reported by
-  `self-heal-summary`). A stranded stale-head or exhausted record logs the same
-  event on every pass, and a waiting record logs its age, cause and next action.
-  `self-heal-summary` lists under "Stranded drafts" each PR whose latest
-  `draft_promotion` event in the window is not a successful promotion and is
-  from the last 24 hours, with its age, reason and next action, once per PR
-  however many passes logged it. A still-stranded draft is re-reported every
-  pass, so one not reported for 24 hours (readied by its completion run, merged
-  or closed) drops off. Marking ready never approves or merges, review and
-  required checks are unchanged, and a stale draft-state CI run is never re-run
-  (Issues #4160, #5966).
+  dropped from the resume condition. An open blocker, or one whose read fails, lacks
+  a `state` or reports a state other than open, closed or merged, stays in
+  `blockers` (fail closed) and the read failure is logged. The resume condition is that the remaining blockers close (when any
+  remain), then a completion run of its issue records a ready promotion for its
+  head; for a closed issue or a branch that names no issue it is "none", because
+  no completion run will record one, and no blocker state is read there
+  (`blockers` stays the declared list and `closedBlockers` is empty). It also
+  logs a `draft_promotion` / `held_no_record` event (result `skipped`) carrying
+  that age, the `Part of` issue, the `blockers` and `closedBlockers` lists and
+  the resume condition as its next action. An open issue a fleet author holds is
+  not reported (that run is still working on the draft); a failed, assignee-less
+  or state-less issue read is only logged, and the next pass re-reads. Each
+  attempt logs a `draft_promotion` / `ready_retry` event to
+  `logs/self-heal.jsonl` (reported by `self-heal-summary`). A stranded
+  stale-head or exhausted record logs the same event on every pass, and a
+  waiting record logs its age, cause and next action. `self-heal-summary` lists
+  under "Stranded drafts" each PR whose latest `draft_promotion` event in the
+  window is not a successful promotion and is from the last 24 hours, with its
+  age, reason and next action, once per PR however many passes logged it. A
+  still-stranded draft is re-reported every pass, so one not reported for 24
+  hours (readied by its completion run, merged or closed) drops off. Marking
+  ready never approves or merges, review and required checks are unchanged, and
+  a stale draft-state CI run is never re-run (Issues #4160, #5966).
 
 ```mermaid
 sequenceDiagram
@@ -1210,8 +1214,8 @@ switched off on the repository. Two bases take the gated direct merge first,
 inside `enableAutoMerge`: one with no required checks (Issue #4375), and a
 protected one whose required checks are not strict, or whose strictness cannot
 be read, unless it has a merge queue or is a `milestone/**` branch
-([Issue #5693](#merge-result-freshness-issue-5693)). A base found protected only
-through a policy refusal follows the same rule
+([Issue #5693](#merge-result-freshness-issue-5693)). A base found
+protected only through a policy refusal follows the same rule
 ([Issue #1763](#an-unprotected-default-branch-needs-an-approval-not-a-refusal)).
 Where the worker arms, native auto-merge is idempotent, so a consuming repo's
 own `auto-merge.yml` arming the same PR converges on the identical state. On a
@@ -1243,9 +1247,9 @@ worker keeps working it until it does.
 | Head moved after its checks were read                  | `await_checks`  | Log and wait; the new head's checks are on their way and the next cycle re-evaluates                               |
 | Merge refused (protection rule, conflict, unmergeable) | `retry`         | Guarded refresh is requested when eligible; conflict resolution stays on the merge-conflict ladder                 |
 
-A hold or refusal from `enableAutoMerge`'s own gated merge, whatever its reason,
-reaches the sweep as `merge_error` and so is a `retry`, unless it is a milestone
-deferral (a behind milestone base is `await_checks`).
+A hold or refusal from `enableAutoMerge`'s own gated merge, whatever its
+reason, reaches the sweep as `merge_error` and so is a `retry`, unless it is a
+milestone deferral (a behind milestone base is `await_checks`).
 
 A failed branch update is retried the same way. A PR that conflicts with its
 base is the merge-conflict ladder's, which finds it by its mergeable state; that
