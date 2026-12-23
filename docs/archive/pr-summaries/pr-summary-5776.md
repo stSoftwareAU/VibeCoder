@@ -120,9 +120,9 @@ No UI files changed.
   `worker/deno/tests/retired_paths_eval_5776_test.ts::retired paths: recorded agent replies delete the wrong calculation in both guidance arms`
   — reviewer: met
 - **met** — Keep the policy concise; do not create another lengthy intent
-  document. — evidence: one sentence added to each of two existing
-  files, `CODING-STANDARDS.md` and `prompts/coding_guidelines/prompt.md` —
-  reviewer: met
+  document. — evidence: one sentence added to each of two existing files,
+  `CODING-STANDARDS.md` and `prompts/coding_guidelines/prompt.md` — reviewer:
+  met
 - **met** — Build a small fixed, versioned corpus of sanitised/minimal examples
   derived from the incidents above. — evidence:
   `evals/retired_paths/v1/corpus.json` (#6059) — reviewer: met
@@ -165,19 +165,22 @@ No UI files changed.
   and commit safety.
 
 Left unfixed: the reviewer also reported that the worker's automatic formatter
-commit `1a3a190124` has no issue number in its message, which the Commit Messages
-section requires. It is already pushed, and the reviewer advised against
-rewriting history for it alone.
+commit `1a3a190124` has no issue number in its message, which the Commit
+Messages section requires. It is already pushed, and the reviewer advised
+against rewriting history for it alone.
 
 ## Test Plan
 
-- Added `retired paths: recorded agent replies delete the wrong calculation in
-  both guidance arms` to `worker/deno/tests/retired_paths_eval_5776_test.ts`. It
-  also requires the same check to reject each starting project.
-- Added `Issue #5776: a compatibility exception records its dependency and
-  retirement condition` to `worker/deno/tests/retired_implementation_test.ts`.
-  Red-checked: it failed with the old `CODING-STANDARDS.md` and with the old
-  prompt.
+- Added
+  `retired paths: recorded agent replies delete the wrong calculation in
+  both guidance arms`
+  to `worker/deno/tests/retired_paths_eval_5776_test.ts`. It also requires the
+  same check to reject each starting project.
+- Added
+  `Issue #5776: a compatibility exception records its dependency and
+  retirement condition`
+  to `worker/deno/tests/retired_implementation_test.ts`. Red-checked: it failed
+  with the old `CODING-STANDARDS.md` and with the old prompt.
 - Those two files: 24 passed, 0 failed.
 - `evals/retired_paths/retired_paths_test.ts`: 13 passed, 0 failed.
 - The 177 test files that mention the coding guidelines or standards: 2103
@@ -195,8 +198,8 @@ Existing rules checked before adding the sentence: **Dead code and dead tests**,
 **Replacing a rule deletes the old one** and the API versioning rule in
 `CODING-STANDARDS.md`, **Finish replacements** in the guidelines prompt, and the
 replacement check in `prompts/pr_review_brief/prompt.md`. None asked for a
-retirement condition and none conflicts. Applied to this diff, the new rule finds
-nothing to record: the diff keeps no compatibility path.
+retirement condition and none conflicts. Applied to this diff, the new rule
+finds nothing to record: the diff keeps no compatibility path.
 
 Copies of the changed rule found and updated together: `CODING-STANDARDS.md` and
 `prompts/coding_guidelines/prompt.md`. The frozen excerpt
@@ -204,5 +207,5 @@ Copies of the changed rule found and updated together: `CODING-STANDARDS.md` and
 wording.
 
 Not checked: executed behaviour of the nine non-identical replies, environments
-B and C, cost, historical merge or rework records, and any effect of the guidance
-on agent behaviour across the fleet.
+B and C, cost, historical merge or rework records, and any effect of the
+guidance on agent behaviour across the fleet.
