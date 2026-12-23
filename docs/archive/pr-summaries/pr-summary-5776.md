@@ -5,8 +5,8 @@ The growing per-host table of failed live runs is replaced by one conclusion,
 and three ownership statements that had become false are updated. No code,
 prompt, test or corpus file changes.
 
-This pull request does not produce the live comparison. Both unmet criteria
-wait on one owner step, so they are marked `external:` below.
+This pull request does not produce the live comparison. Both unmet criteria wait
+on one owner step, so they are marked `external:` below.
 
 Part of #5776.
 
@@ -14,9 +14,9 @@ Part of #5776.
 
 ### Intent and Rationale
 
-- The attempt table gained rows from run after run without adding evidence.
-  The owner's rule is that Git history is the archive, so the README now states
-  the conclusion once and asks for no more failed-preflight entries.
+- The attempt table gained rows from run after run without adding evidence. The
+  owner's rule is that Git history is the archive, so the README now states the
+  conclusion once and asks for no more failed-preflight entries.
 - The incident review named AutoTrader #8011 and #8009 as open owners and
   VibeCoder #5847 as owning ongoing work. All three have closed. A reader would
   have looked for the outstanding verification in the wrong place.
@@ -155,8 +155,8 @@ No test was added or edited; the change is to one Markdown record.
   `worker/deno/tests/credential_isolation_5849_test.ts`, which raised
   `PermissionDenied: Permission denied (os error 13): lstat '/home/vibe/.vibe-coder/credentials/gh'`
   inside the agent sandbox. Open #6082 (Live credential-mount probe in
-  credential_isolation_5849_test.ts fails ./quality.sh inside agent runs)
-  tracks it, and this diff touches no code.
+  credential_isolation_5849_test.ts fails ./quality.sh inside agent runs) tracks
+  it, and this diff touches no code.
 
 Not checked: live model outcomes, token and cost figures, and any effect of the
 guidance on agent behaviour. All wait on the owner step.
