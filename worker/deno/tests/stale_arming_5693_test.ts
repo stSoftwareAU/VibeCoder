@@ -29,6 +29,8 @@ interface Fake {
   /** Replaces the answer to the arming read. */
   view?: string | Error;
   disarmFails?: boolean;
+  /** Makes only the merge-queue read fail. */
+  queueReadFails?: boolean;
 }
 
 function fake(over: Fake = {}) {
@@ -39,6 +41,7 @@ function fake(over: Fake = {}) {
     armedBy = "fleet-bot",
   } = over;
   const state = { armed: true, merged: false };
+  let reads = 0;
   const arming = () =>
     state.armed
       ? { mergeMethod: "SQUASH", enabledBy: { login: armedBy } }
@@ -58,6 +61,10 @@ function fake(over: Fake = {}) {
     }
     if (args[1]?.includes("/rules/branches/")) {
       if (rules instanceof Error) return Promise.reject(rules);
+      // Protection and queue send the same args; only the second is the queue.
+      if (over.queueReadFails && joined.includes('join(",")') && ++reads > 1) {
+        return fail("HTTP 500 queue");
+      }
       if (!args[1].includes("per_page")) return reply(rules.join(","));
       if (over.strictReadFails) return fail("HTTP 500 strictness");
       return reply(JSON.stringify([rules.map((type) => ({
@@ -170,6 +177,10 @@ Deno.test("sweep keeps the arming when a read or the disarm fails, and logs the 
       "Could not read the protection of base 'main'",
     ],
     [{ strictReadFails: true }, "HTTP 500 strictness"],
+    [
+      { queueReadFails: true },
+      "Could not read whether base 'main' has a merge queue for o/r#7",
+    ],
     [{ view: new Error("HTTP 503 view") }, "HTTP 503 view"],
     [{ view: "{}" }, "lacks autoMergeRequest or baseRefName"],
     [{ view: "not json" }, "is not valid JSON"],
@@ -215,7 +226,10 @@ Deno.test("sweep with the real enableAutoMerge leaves a retargeted behind PR una
 });
 
 /** Run the production `ensureAutoMerge` over one fleet-armed PR. */
-async function liveSweep(over: Fake, live: Record<string, string>) {
+async function liveSweep(
+  over: Fake,
+  live: Record<string, string>,
+) {
   _resetBaseProtectionMemo();
   _resetMergeQueueMemo();
   const { state, gh: inner } = fake(over);

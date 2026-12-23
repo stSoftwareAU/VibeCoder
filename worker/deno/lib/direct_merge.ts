@@ -1189,7 +1189,8 @@ export async function directMergePr(
     }
 
     // Issue #1082: the guard asks for "branch protection or a human review".
-    // The base has no usable protection (none, not strict, or inferred because unreadable), so the review has to be real —
+    // The base has no usable protection (none, not strict, or inferred because
+    // unreadable), so the review has to be real —
     // an approval from a login outside the fleet. Fail closed: an unreadable
     // review list is a refusal, never an implied approval.
     let reviews: PrReview[];

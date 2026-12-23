@@ -969,6 +969,17 @@ export async function disarmStaleArming(options: {
       return false;
     }
     if (protection) {
+      if (
+        await resolveBaseMergeQueued(repo, baseRefName, ghCommandFn, {}) ===
+          null
+      ) {
+        logAt(
+          log,
+          "warn",
+          `Could not read whether base '${baseRefName}' has a merge queue for ${repo}#${prNumber}; the PR is left as it is (Issue #5693)`,
+        );
+        return false;
+      }
       if (!await needsGatedMerge(repo, baseRefName, ghCommandFn, {}, log)) {
         return false;
       }

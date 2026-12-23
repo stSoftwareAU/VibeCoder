@@ -853,8 +853,8 @@ Paths checked:
   fleet account made (for the gate, the reviewer) when the base takes the gated
   merge, then route the PR normally (`disarmStaleArming` in
   `pr_auto_merge.ts`). This covers an arming by an older worker, or one GitHub
-  carried across a retarget. An unreadable protection, strictness or arming, or
-  a failed disarm, leaves it armed. Pinned by
+  carried across a retarget. An unreadable protection, queue, strictness or
+  arming, or a failed disarm, leaves it armed. Pinned by
   `worker/deno/tests/stale_arming_5693_test.ts`.
 - Milestone rollup into the default branch: the rollup PR is held to the
   default branch's protection or merge queue. The combined milestone result is
