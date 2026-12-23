@@ -42,7 +42,7 @@ landed. Closes #5763.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@8e43a27b36ef — since
+- Intent revalidation: review — reviewed main@0d55237d300c — since
   2026-12-03T08:30:13Z (issue opened) — 2 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE: `unblocked.workOn` is named without a
   directory and is not a file at the root of main, so it was not checked.
@@ -96,17 +96,19 @@ flowchart LR
 - Registered the new module in the sweep ledger:
   `docs/audits/lib-sweep-coverage/top-up-5763.json`, written by
   `deno task lib-sweep-record`.
-- `./quality.sh`: failed, on two unit tests out of 40,456 run in the parallel
-  pass. Lint, format, type check, semgrep, gitleaks, markdownlint and mermaid
-  passed.
-  - `worker/deno/tests/lib_sweep_coverage_test.ts` (also the "completeness
-    checks" stage) failed because the new module was not in the ledger. After
-    the ledger entry was added, that file and `deno task check:manifests` pass.
-  - `worker/deno/tests/credential_isolation_5849_test.ts` failed in its live,
-    optional test: `PermissionDenied` on `lstat` of the container's masked
-    credential mount. It fails the same way on an unmodified copy of `main` in
-    this container, and it skips where no such mount exists.
+- `./quality.sh`: failed on one unit test out of 40,460 in the parallel pass.
+  Every other stage that ran passed (lint, format, type check, semgrep,
+  gitleaks, markdownlint, mermaid, completeness checks); `config integration`
+  and `checkov` were skipped by the gate.
+  - The failure is the live, optional test in
+    `worker/deno/tests/credential_isolation_5849_test.ts`: `PermissionDenied` on
+    `lstat` of the container's masked credential mount. It fails the same way on
+    an unmodified copy of `main` in this container.
 - The gate stopped before its serial pass, so
-  `deno task test:unit --serial-only` was run separately and passed.
-- Not run: the full gate again after the ledger entry, and the integration
-  suites, which CI runs.
+  `deno task test:unit --serial-only` was run separately: 1,040 passed, 0
+  failed.
+- The serial pass includes
+  `worker/deno/tests/dummy_test_scan_5016_test.ts`, whose wall-clock growth
+  check failed an earlier run of this branch under load. This diff does not
+  touch that scanner; the flake is filed as #6136.
+- Not run: the integration suites, which CI runs.
