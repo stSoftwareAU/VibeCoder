@@ -17,9 +17,14 @@ import {
 import { pinnedAction, SEMGREP_IMAGE } from "./pinned_actions.ts";
 import { FLEET_NODE_VERSION } from "./node_runtime_policy.ts";
 import { DEFAULT_REVIEW_INTERVAL_HOURS } from "./advisory_lifecycle.ts";
-import containerTools from "../../../container/tools.json" with {
-  type: "json",
-};
+import {
+  CONTAINER_DENO_VERSION,
+  CONTAINER_RUST_VERSION,
+  GITLEAKS_PIN,
+  MARKDOWNLINT_CLI2_VERSION,
+  NPM_PIN,
+  SHELLCHECK_PIN,
+} from "./workflow_tool_pins.ts";
 
 // ---------------------------------------------------------------------------
 // Shared hardening fragments (Issue #1639)
@@ -99,29 +104,6 @@ const CHECKOUT_NO_CREDENTIALS = `        with:
           # The checkout credential is not needed, so do not leave it in
           # .git/config where a later step could read it.
           persist-credentials: false`;
-
-/**
- * Exact `markdownlint-cli2` version installed by the Markdown lint template.
- *
- * A `run:` install is not a manifest, so no dependency manager governs it —
- * an unpinned install resolves to whatever the registry serves at run time,
- * outside the 24h supply-chain quarantine. Bump this in lock-step with
- * `container/tools.json` and `.github/workflows/markdown-lint.yml`.
- */
-const MARKDOWNLINT_CLI2_VERSION =
-  containerTools.toolchains.find((t) => t.id === "markdownlint-cli2")!.version;
-const SHELLCHECK_PIN = containerTools.toolchains.find((t) =>
-  t.id === "shellcheck"
-)!;
-const GITLEAKS_PIN = containerTools.toolchains.find((t) =>
-  t.id === "gitleaks"
-)!;
-const NPM_PIN = containerTools.toolchains.find((t) => t.id === "npm")!;
-const CONTAINER_DENO_VERSION = containerTools.images.find((image) =>
-  image.provides.includes("deno")
-)!.tag.slice("bin-".length);
-const CONTAINER_RUST_VERSION =
-  containerTools.toolchains.find((t) => t.id === "rust")!.version;
 
 /**
  * Exact `cargo-audit` version installed by the cargo-audit template.

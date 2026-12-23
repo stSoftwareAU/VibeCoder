@@ -131,6 +131,7 @@ import {
 } from "./deno_scope.ts";
 import { INTEGRATION_TEST_FILES } from "./integration_test_manifest.ts";
 import { stripJsonc } from "./jsonc.ts";
+import { ownManifestPath } from "./gate_skip_drift_scanner.ts";
 // Full specifier, as cargo_deny_gate.ts uses: the hook runtime cannot resolve
 // the bare `@std/yaml` import-map entry.
 // deno-lint-ignore no-import-prefix
@@ -2494,9 +2495,7 @@ export async function runningImageShellcheckPin(
 ): Promise<string | null> {
   if (!runningInContainerImage(env)) return null;
   return shellcheckPinOf(
-    await Deno.readTextFile(
-      new URL("../../../container/tools.json", import.meta.url),
-    ),
+    await Deno.readTextFile(ownManifestPath(env)),
   );
 }
 

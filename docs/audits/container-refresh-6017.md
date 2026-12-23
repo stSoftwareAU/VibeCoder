@@ -325,6 +325,13 @@ four of this repository's scripts, including the check in `loop.sh` that decides
 whether a killed container has stopped. All 11 now read from a here-string or
 process substitution; no rule was switched off.
 
+An earlier revision of this branch imported `container/tools.json` from
+`workflow_definitions.ts`. In container mode only `worker/deno` is staged
+(Issue #2081), so every worker command would have failed to load. The template pins now
+live in `worker/deno/lib/workflow_tool_pins.ts`, and
+`worker_staged_tree_6017_test.ts` checks that they match the manifest and that
+the worker loads nothing from outside its own tree.
+
 ## New-module security review
 
 `worker/deno/lib/shellcheck_template.ts` was read for the sweep ledger's threat
