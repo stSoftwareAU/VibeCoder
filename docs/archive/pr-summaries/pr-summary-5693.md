@@ -9,8 +9,11 @@ delivery gaps that remained.
 - **Non-strict default branches.** On a base whose required checks are not
   strict, GitHub's `--auto` can merge a head that is behind the base.
   `enableAutoMerge` (`worker/deno/lib/pr_auto_merge.ts`) now reads strictness
-  with `isBaseStrict`, once per process per repo and base. A non-strict or
-  unreadable base that is protected, not `milestone/**` and has no merge queue
+  with `readStrictBasePolicy`
+  (`worker/deno/lib/required_branch_checks_4613.ts`), the reader the
+  branch-refresh lane already used, so arming and refresh agree. A successful
+  read is kept per process per repo and base; a failed read is not. A non-strict
+  or unreadable base that is protected, not `milestone/**` and has no merge queue
   takes `directMergePr` with `baseEnforcesRequiredChecks: true`. There the
   pre-merge gate, the `--match-head-commit` pin and the final `behind_target`
   recheck all apply, and GitHub still enforces the required checks. A base known
@@ -21,15 +24,18 @@ delivery gaps that remained.
   after the gate on every worker direct merge onto a default branch. While any
   reviewer's latest decisive review is `CHANGES_REQUESTED`, the PR is held as
   `changes_requested`. An approval, fresh or carried over a base sync, does not
-  outrank the request. An unreadable re-read refuses the merge.
+  outrank the request. An unreadable, empty or malformed re-read refuses the
+  merge. "Latest decisive review per reviewer" is one function,
+  `latestDecisiveReviews` (`worker/deno/lib/pr_feedback_supersede.ts`), used by
+  PR feedback, the merge-conflict hold, the approval check and this hold.
 - `docs/MERGE.md` gives the routing, the paths checked and the residual GitHub
   limitations. It also says the change-request hold covers default-branch
   targets only. `docs/CONFIGURATION.md` lists the new hold among the stall
   watchdog's "merge refused" reasons.
 
-Criteria 2 and 4 stay partial because of residual limitations, two of which need
-the repository owner. Criterion 1 and the owner-comment criterion are partial
-because a worker direct merge onto a non-default base (`milestone/**` included)
+Criteria 2, 3 and 4 stay partial because of residual limitations, two of which
+need the repository owner. Criteria 1 and 3 and the owner-comment criterion are
+partial because a worker direct merge onto a non-default base (`milestone/**` included)
 still reads no reviews. Part of #5693.
 
 ## Spec
@@ -42,9 +48,9 @@ still reads no reviews. Part of #5693.
   lives on the direct-merge path, so that base reuses it. No new gate.
 - On an unprotected default branch GitHub computes no blocking review decision,
   so nothing stopped the worker merging over a change request on the exact head.
-  The hold reuses the existing "latest verdict per reviewer" rule
-  (`latestVerdicts` in `worker/deno/lib/default_branch_approval.ts`) rather than
-  adding a mechanism.
+  The hold uses the "latest decisive review per reviewer" rule PR feedback
+  already had, moved into `latestDecisiveReviews`, rather than adding a
+  mechanism.
 
 ### Essential Design Decisions
 
@@ -63,19 +69,22 @@ still reads no reviews. Part of #5693.
   request came from `stsoftware-pr-reviewer`.
 - An owner's emergency merge stays distinct: it is the owner merging by hand or
   dismissing the review. The worker adds no override and no approval gate.
-- Unknown strictness takes the gated direct merge (the safe direction). It is
-  memoised for the process, like base protection. `milestone/**` bases stay on
+- When only one of a reviewer's two reviews has a timestamp, their order is
+  unknown, so an approval never outranks the other verdict (fail closed). An
+  undated change request holds the merge.
+- Unknown strictness takes the gated direct merge (the safe direction) for that
+  attempt only. It is not memoised: the refresh lane updates only armed PRs on a
+  strict base, so a remembered failure would strand a PR that falls behind. `milestone/**` bases stay on
   native `--auto` on purpose (Issue #2623); the rollup is where the combined
   result is validated.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@c1d35b968624 — since
+- Intent revalidation: clear — reviewed main@f1707c22d572 — since
   2026-12-01T00:55:54Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: actionable (PR #5934 delivered the
-  first part; this PR builds on it). The branch merges main@c1d35b968624
-  cleanly; since the last merge main changed none of the merge modules this PR
-  edits (only `docs/CONFIGURATION.md` elsewhere in the file).
+  first part; this PR builds on it). That main is merged into
+  the branch cleanly.
 - `gh pr view 621 --repo stSoftwareAU/GRQ-AutoTraderBackTesting --json reviews`
   was read in this run. It showed `nleck` `APPROVED` at 02:29:20Z on
   `9ebd82e3d6…` and `stsoftware-pr-reviewer` `CHANGES_REQUESTED` at 03:24:09Z on
@@ -97,7 +106,7 @@ flowchart TD
     B -- no --> D[Gated direct merge<br/>outside approval required]
     B -- yes --> M{"milestone/**, merge queue<br/>or policy-inferred (#1763)?"}
     M -- yes --> N["gh pr merge --auto"]
-    M -- no --> S{"isBaseStrict<br/>(memoised)"}
+    M -- no --> S{"readStrictBasePolicy<br/>(success memoised)"}
     S -- strict --> N
     S -- "not strict / unreadable" --> G["directMergePr<br/>baseEnforcesRequiredChecks"]
     D --> R{"Gate passes?"}
@@ -151,7 +160,7 @@ Issue numbers cited:
   API takes no expected base. A bypass actor also stays open. external: the
   repository owner must make the default branch's required checks strict or use
   a merge queue, and must not make the worker a bypass actor.
-- **met** — Deterministic fixture tests for target advancing after green CI,
+- **partial** — Deterministic fixture tests for target advancing after green CI,
   concurrent merges, stale review/check after repair, rollup with integration
   check, and unchanged result reusing valid evidence. Any uncovered path fixed
   with red-to-green tests. — evidence:
@@ -159,7 +168,11 @@ Issue numbers cited:
   `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`,
   `worker/deno/tests/stale_approval_changes_requested_5693_test.ts::GRQ #621: a
   carried-over approval does not outrank the fleet reviewer's change request`
-  — reviewer: met
+  — reviewer: partial — reason: the five named scenarios have tests, but two
+  uncovered paths are documented, not fixed: a base known protected only from a
+  GitHub policy refusal (Issue #1763) stays on native `--auto`, which can land a
+  head behind the base, and direct merges onto non-default bases read no
+  reviews, so a change request does not hold them.
 - **partial** — Keep sync-back inexpensive: no full CI for each unchanged sync,
   no redundant runs on identical validated content/configuration, no unnecessary
   human approval, no force-push. Required full combined-result validation before
@@ -181,9 +194,7 @@ Issue numbers cited:
   non-strict and unreadable cases), `docs/MERGE.md` — reviewer: partial —
   reason: direct merges onto non-default bases (`release/*`, `milestone/**`,
   sync/repair, a non-default `Develop`) read no reviews, so a current-head
-  change request does not hold them. The reviewer also found that
-  `latestVerdicts` / `outstandingChangeRequests` repeat the latest-review rule
-  in `selectOutstandingReviews` (`worker/deno/lib/pr_feedback_supersede.ts`).
+  change request does not hold them.
 - **unrequested** — the hold also counts a change request given on an earlier
   head, not only the current head — reviewer: unrequested — reason: it matches
   GitHub's meaning of a change request and needs no compare call. See Essential
@@ -227,57 +238,58 @@ Issue numbers cited:
   asserts call counts, call order or arguments of an internal function or mock;
   the remaining call checks are on the `gh` boundary or on logged output. It
   also checked: every test calls a public entry point and asserts exact values
-  or messages; KISS/DRY (one `latestVerdicts` helper serves both approval and
-  change-request reads); fail-loud handling (unknown or failed strictness reads
+  or messages; KISS/DRY (one `latestDecisiveReviews` serves every latest-review
+  read); fail-loud handling (failed strictness reads
   are logged with their cause and take the gated route, an unreadable review
   re-read refuses the merge, a policy refusal on a non-strict base holds the
   PR); no member exists only for a test; Australian English in the added lines.
 
 ## Test Plan
 
-- New: `worker/deno/tests/stale_approval_changes_requested_5693_test.ts` (13
-  tests). The #621 timeline test failed against the unwired `directMergePr`
-  (actual `merged: true`, expected `blocked: "changes_requested"`) and passes
-  now. Its control (same history, no change request) merges pinned to the head,
-  so the carry-over path is reached.
-- New: `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts` covers
-  the `isBaseStrict` outcomes, the routing, the memo,
-  `baseEnforcesRequiredChecks` and two end-to-end runs through the production
-  readers and gate. Its fakes answer the post-gate review read with `[]`. Its
-  routing tests assert only outcomes: the `AutoMergeResult`, the message, and
-  whether `gh pr merge --auto` was issued. They do not count calls to the
-  injected `directMergeFn` or check its arguments.
-- Edited: `worker/deno/tests/merge_block_escalation_test.ts` adds a test that
-  `changes_requested` classifies as a wait (`await_checks`), like
-  `default_branch_unapproved`.
-- Edited fixtures, no assertion removed: `pr_auto_merge_test.ts` (31
-  `isBaseStrictFn` stubs; the #1763 test's stub answers `false` as production
-  would), `pr_auto_merge_merge_queue_test.ts`,
-  `pr_auto_merge_sync_pr_retarget_test.ts`, `default_branch_approval_test.ts`,
-  `milestone_completion_test.ts`, `milestone_summary_pr_auto_merge_test.ts`,
-  `security_sweep_1218_test.ts` and `draft_promotion_resume_5996_test.ts` (all
-  under `worker/deno/tests/`).
-- After the routing tests dropped their `directMergeFn` call-count and argument
-  assertions: `deno test` on
-  `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`, 21 passed,
-  0 failed; `deno fmt`, `deno lint` and `deno check` clean on that file.
-- On the head after merging main@c1d35b968624: `deno task test:unit` over the 78
-  test files that reference the changed merge modules: 1757 passed, 0 failed.
-- `./quality.sh` on that head: Result FAILED, on the deno tests stage only.
-  Every other stage passed (type check, lint, fmt, completeness, chokepoints,
-  markdownlint, mermaid, semgrep, gitleaks, release-tag ruleset). The parallel
-  pass ran 40260 passed, 1 failed, 8 ignored. The one failure is
-  `worker/deno/tests/credential_isolation_5849_test.ts` "Issue #5849 (live,
-  optional)…" with
-  `PermissionDenied … lstat
-  '/home/vibe/.vibe-coder/credentials/gh'`. That
-  live probe runs only inside an agent container, this diff does not touch it,
-  and it is tracked in open #6082. Because of it the gate skipped its serial
-  pass, so the 47 `PARALLEL_UNSAFE_TEST_FILES` were run directly with
-  `deno task test:unit`: 1020 passed, 0 failed, 2 ignored.
+Rule owners and their callers:
+
+- Base strictness: `readStrictBasePolicy`
+  (`worker/deno/lib/required_branch_checks_4613.ts`). Callers:
+  `requestReadyBranchUpdate` (refresh, as before) and `enableAutoMerge`. The
+  second reader an earlier revision of this PR added, `isBaseStrict`, is deleted.
+- Latest decisive review per reviewer: `latestDecisiveReviews`
+  (`worker/deno/lib/pr_feedback_supersede.ts`). Callers:
+  `selectOutstandingReviews` (PR feedback and the merge-conflict hold),
+  `latestApprovedCommits` and `outstandingChangeRequests` (the direct merge).
+
+Tests:
+
+- `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`: the #621
+  timeline and its control; a change request, and separately a dismissal of the
+  only approval, landing while the gate runs; empty, non-JSON, non-array and
+  malformed review lists refusing the merge on the `baseEnforcesRequiredChecks`
+  route; and an undated change request holding on either side of a dated
+  approval.
+- `worker/deno/tests/merge_result_freshness_nonstrict_5693_test.ts`: the reader
+  (second page, classic protection, malformed and failed answers), the routing,
+  the memo, and end-to-end runs. One end-to-end run has a non-strict ruleset plus
+  strict classic protection and arms native `--auto`. Another test shows a failed
+  strictness read is not remembered, so the next scan arms a strict base.
+- Red first: before the change-request fixes, the classic-protection, failed-read
+  and undated tests failed, and so did seven of the eight malformed-list cases
+  (output that is not JSON was already refused). The two mid-gate race tests
+  passed at once, so each was checked by putting the early review list back at
+  the line it guards: each then failed. Memoising the failed read, ignoring
+  classic protection, ignoring later rule pages, dropping the undated rule and
+  returning `[]` for a non-array list each failed a test too.
+- `worker/deno/tests/merge_block_escalation_test.ts`: `changes_requested`
+  classifies as a wait (`await_checks`), like `default_branch_unapproved`.
+- Edited fixtures, no assertion removed: `pr_auto_merge_test.ts`,
+  `pr_auto_merge_merge_queue_test.ts`, `pr_auto_merge_sync_pr_retarget_test.ts`,
+  `default_branch_approval_test.ts`, `milestone_completion_test.ts`,
+  `milestone_summary_pr_auto_merge_test.ts`, `security_sweep_1218_test.ts` and
+  `draft_promotion_resume_5996_test.ts` (all under `worker/deno/tests/`).
+- The test files that reference the changed modules, run locally after merging
+  main: 1512 passed, 0 failed. `deno fmt`, `deno lint` and `deno check` are clean
+  on the changed files. The full `./quality.sh` was not run on this revision; CI
+  runs the wide suite.
 
 Not done: the residual GitHub limitations need the repository owner. No live
-GitHub merge was performed. The full gate is red on the #6082 live probe alone
-(above). Required CI on the pull request has not run yet. On native `--auto`
-bases a change request blocks the merge only where the base requires an
-approving review; that is documented, not changed.
+GitHub merge was performed. On native `--auto` bases a change request blocks the
+merge only where the base requires an approving review; that is documented, not
+changed.

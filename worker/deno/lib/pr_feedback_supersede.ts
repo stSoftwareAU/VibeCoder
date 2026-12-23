@@ -208,16 +208,47 @@ export function parsePrReviewPages(payload: string): PrReview[] {
   return reviews;
 }
 
+/** The fields the "latest decisive review" rule reads. */
+export interface ReviewVerdict {
+  login: string;
+  state: string;
+  submitted_at?: string | null;
+}
+
 /**
- * Does this review change what its reviewer is asking for?
+ * Each reviewer's latest decisive review, keyed by lower-case login. The one
+ * owner of that rule: PR feedback, the merge-conflict hold and the direct
+ * merge's approval and change-request checks all use it (Issues #2697, #5693).
  *
  * A `PENDING` review is an unsubmitted draft. A `COMMENTED` review never
  * clears a verdict — GitHub keeps `reviewDecision` at `CHANGES_REQUESTED`
- * after a Comment review, matching `hasNonFleetApproval` — so only
- * `APPROVED`, `DISMISSED` or a newer `CHANGES_REQUESTED` replaces a request.
+ * after a Comment review — so only `APPROVED`, `DISMISSED` or a newer
+ * `CHANGES_REQUESTED` replaces a request.
+ *
+ * The latest is the one with the greatest `submitted_at`; on a tie, or when
+ * neither is dated, the later list position wins. When only one of the two is
+ * dated their order is unknown, so an approval never replaces, and is always
+ * replaced by, the other verdict (fail closed).
  */
-function countsAsReview(review: PrReview): boolean {
-  return review.state !== "PENDING" && review.state !== "COMMENTED";
+export function latestDecisiveReviews<T extends ReviewVerdict>(
+  reviews: readonly T[],
+): Map<string, T> {
+  const latestByReviewer = new Map<string, T>();
+  for (const review of reviews) {
+    if (review.state === "PENDING" || review.state === "COMMENTED") continue;
+    const key = review.login.toLowerCase();
+    const current = latestByReviewer.get(key);
+    if (current) {
+      const currentMs = parseTimestamp(current.submitted_at);
+      const reviewMs = parseTimestamp(review.submitted_at);
+      const isOlder = currentMs !== null && reviewMs !== null
+        ? reviewMs < currentMs
+        : currentMs !== reviewMs && review.state === "APPROVED";
+      if (isOlder) continue;
+    }
+    latestByReviewer.set(key, review);
+  }
+  return latestByReviewer;
 }
 
 /**
@@ -232,11 +263,8 @@ function countsAsReview(review: PrReview): boolean {
  * processed marker (dismissal) and the claim lease in findPrCommentsToFix; a
  * fleet commit never retires it (Issue #4510).
  *
- * Reviewers are grouped case-insensitively (GitHub logins are). The latest is
- * the one with the greatest `submitted_at`; on a tie or a missing timestamp
- * the later position wins, which is GitHub's chronological list order. A
- * dismissed change request carries state `DISMISSED`, so it is never
- * outstanding.
+ * "Latest" is decided by {@link latestDecisiveReviews}. A dismissed change
+ * request carries state `DISMISSED`, so it is never outstanding.
  *
  * @param reviews - Every review on the PR, in the order GitHub listed them
  * @returns The outstanding reviews, plus each skipped change request and why
@@ -244,21 +272,7 @@ function countsAsReview(review: PrReview): boolean {
 export function selectOutstandingReviews(
   reviews: readonly PrReview[],
 ): OutstandingReviewSelection {
-  const latestByReviewer = new Map<string, PrReview>();
-  for (const review of reviews) {
-    if (!countsAsReview(review)) continue;
-    const key = review.login.toLowerCase();
-    const current = latestByReviewer.get(key);
-    if (!current) {
-      latestByReviewer.set(key, review);
-      continue;
-    }
-    const currentMs = parseTimestamp(current.submitted_at);
-    const reviewMs = parseTimestamp(review.submitted_at);
-    const isOlder = currentMs !== null && reviewMs !== null &&
-      reviewMs < currentMs;
-    if (!isOlder) latestByReviewer.set(key, review);
-  }
+  const latestByReviewer = latestDecisiveReviews(reviews);
 
   const outstanding: PrReview[] = [];
   const skipped: SkippedReview[] = [];

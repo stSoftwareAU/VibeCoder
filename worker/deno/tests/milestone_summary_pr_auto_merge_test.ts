@@ -58,7 +58,7 @@ interface CreatedPr {
 
 /** A real-shaped rules answer holding a strict required_status_checks rule (Issue #5693). */
 const STRICT_RULES =
-  '[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"do_not_enforce_on_create":true,"required_status_checks":[{"context":"gate"}]},"ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":1}]';
+  '[[{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"do_not_enforce_on_create":true,"required_status_checks":[{"context":"gate"}]},"ruleset_source_type":"Repository","ruleset_source":"o/r","ruleset_id":1}]]';
 
 function scriptGh(
   options: ScriptOptions = {},
@@ -121,6 +121,10 @@ function scriptGh(
       return Promise.resolve(
         key.includes("--jq") ? "required_status_checks" : STRICT_RULES,
       );
+    }
+    // The strictness read's other half: no classic protection.
+    if (key.endsWith("/branches/main")) {
+      return Promise.resolve('{"protection":null}');
     }
     if (key.includes("pr create")) {
       created.push({

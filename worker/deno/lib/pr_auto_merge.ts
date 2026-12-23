@@ -55,7 +55,7 @@ import { redactSecrets } from "./secret_redaction.ts";
 import { logAt, type LogSink } from "./log_sink.ts";
 import { type QueueRemoval, readQueueRemoval } from "./merge_queue_removal.ts";
 import { resolveBaseMergeQueued } from "./merge_queue_runtime.ts";
-import { isValidBranchName, isValidRepoSlug } from "./repo_rulesets.ts";
+import { readStrictBasePolicy } from "./required_branch_checks_4613.ts";
 
 /** Auto-merge enablement result codes. */
 export enum AutoMergeResult {
@@ -248,15 +248,16 @@ export interface EnableAutoMergeOptions {
   /**
    * Whether the base's required status checks are strict, so a PR must be up
    * to date with the base to merge (Issue #5693). Defaults to
-   * {@link isBaseStrict} (memoised per process); injectable for tests. `null`
-   * (unknown) is treated as not strict — the safe direction, the gated direct
-   * merge. A thrown error is logged with its cause and treated like `null`.
+   * {@link readStrictBasePolicy}, the reader the branch-refresh lane uses, so
+   * arming and refresh agree (a successful read is memoised per process);
+   * injectable for tests. A thrown error (unknown) is logged with its cause and
+   * treated as not strict: the safe direction, the gated direct merge.
    */
   isBaseStrictFn?: (
     repo: string,
     baseRefName: string,
     ghCommandFn: (args: string[]) => Promise<string>,
-  ) => Promise<boolean | null>;
+  ) => Promise<boolean>;
   /**
    * Whether the PR's base is behind a merge queue (Issue #4424). Defaults to
    * {@link resolveBaseMergeQueued} (memoised); injectable for tests. `null`
@@ -767,56 +768,11 @@ export async function isBaseProtected(
   }
 }
 
-/**
- * Whether a branch's required status checks are strict (Issue #5693): a
- * non-strict policy lets native auto-merge land a head behind the base.
- *
- * Reads the branch's rules without a `--jq` filter and parses the JSON here,
- * so a malformed answer is told apart from a real "not strict". `true` when
- * any `required_status_checks` rule is strict; `false` when none is (including
- * no such rule). `null` when the input is outside the allowlist, the answer is
- * not a JSON array, or a `required_status_checks` rule lacks a boolean
- * `strict_required_status_checks_policy` (a missing key is never read as "not
- * strict"). A failed gh call propagates, so the caller can log its cause.
- */
-export async function isBaseStrict(
-  repo: string,
-  baseRefName: string,
-  ghCommandFn: (args: string[]) => Promise<string>,
-): Promise<boolean | null> {
-  if (!isValidRepoSlug(repo) || !isValidBranchName(baseRefName)) return null;
-  const raw = await ghCommandFn([
-    "api",
-    `repos/${repo}/rules/branches/${encodeURIComponent(baseRefName)}`,
-  ]);
-  let rules: unknown;
-  try {
-    rules = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(rules)) return null;
-  let strict = false;
-  for (const rule of rules) {
-    if (
-      typeof rule !== "object" || rule === null ||
-      (rule as { type?: unknown }).type !== "required_status_checks"
-    ) continue;
-    const parameters = (rule as { parameters?: unknown }).parameters;
-    if (typeof parameters !== "object" || parameters === null) return null;
-    const policy = (parameters as Record<string, unknown>)
-      .strict_required_status_checks_policy;
-    if (typeof policy !== "boolean") return null;
-    if (policy) strict = true;
-  }
-  return strict;
-}
-
 /** Per-process memo of base protection per repo/base (one cycle is enough). */
 const baseProtectionMemo = new Map<string, boolean | null>();
 
-/** Per-process memo of base strictness per repo/base (Issue #5693). */
-const baseStrictnessMemo = new Map<string, boolean | null>();
+/** Per-process memo of successful base strictness reads (Issue #5693). */
+const baseStrictnessMemo = new Map<string, boolean>();
 
 /**
  * Bases whose protection was inferred from GitHub's policy refusal
@@ -866,57 +822,39 @@ async function resolveBaseProtection(
 }
 
 /**
- * Read a base's required-check strictness once per process, through the memo
- * (Issue #5693). A thrown read is logged with its cause and treated as `null`;
- * an unreadable answer is logged too. `null` is memoised as well: it is the
- * safe direction, the gated direct merge.
+ * Whether a base's required checks are strict, through the memo (Issue #5693).
+ * A failed read is logged with its cause and answered `false`, the safe
+ * direction (the gated direct merge), but never memoised: the refresh lane
+ * re-reads the base, so a strict base remembered as not strict would leave a
+ * behind PR unarmed and so refused a refresh.
  */
 async function resolveBaseStrictness(
   repo: string,
   baseRefName: string,
   ghCommandFn: (args: string[]) => Promise<string>,
-  isBaseStrictFn:
-    | ((
-      repo: string,
-      baseRefName: string,
-      ghCommandFn: (args: string[]) => Promise<string>,
-    ) => Promise<boolean | null>)
-    | undefined,
+  isBaseStrictFn: EnableAutoMergeOptions["isBaseStrictFn"],
   log: LogSink,
-): Promise<boolean | null> {
+): Promise<boolean> {
   const memoKey = `${repo}#${baseRefName}`;
   const memoised = baseStrictnessMemo.get(memoKey);
   if (memoised !== undefined) return memoised;
-  let read: boolean | null;
   try {
-    read = await (isBaseStrictFn ?? isBaseStrict)(
-      repo,
-      baseRefName,
-      ghCommandFn,
-    );
+    const strict = isBaseStrictFn
+      ? await isBaseStrictFn(repo, baseRefName, ghCommandFn)
+      : (await readStrictBasePolicy(repo, baseRefName, ghCommandFn)).strict;
+    baseStrictnessMemo.set(memoKey, strict);
+    return strict;
   } catch (err) {
-    // A throw logs its cause once and returns here, so the "unreadable" line
-    // below fires only when the read returned `null` without throwing.
     const message = err instanceof Error ? err.message : String(err);
     logAt(
       log,
       "warn",
       `Could not read whether required checks on '${baseRefName}' in ${repo} are strict (${
         redactSecrets(message)
-      }); treating them as not strict, so the PR takes the gated direct merge (Issue #5693)`,
+      }); treating them as not strict for this attempt, so the PR takes the gated direct merge (Issue #5693)`,
     );
-    baseStrictnessMemo.set(memoKey, null);
-    return null;
+    return false;
   }
-  if (read === null) {
-    logAt(
-      log,
-      "warn",
-      `Could not tell whether required checks on '${baseRefName}' in ${repo} are strict (the answer was unreadable); treating them as not strict, so the PR takes the gated direct merge (Issue #5693)`,
-    );
-  }
-  baseStrictnessMemo.set(memoKey, read);
-  return read;
 }
 
 /**
@@ -1571,14 +1509,13 @@ export async function enableAutoMerge(
           : {},
       );
       if (queued !== true) {
-        const strict = await resolveBaseStrictness(
+        nonStrictBase = !await resolveBaseStrictness(
           repo,
           baseRefName,
           ghCommandFn,
           options.isBaseStrictFn,
           log,
         );
-        nonStrictBase = strict !== true;
       }
     }
     if (protectedBase !== true || nonStrictBase) {

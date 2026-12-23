@@ -6452,14 +6452,18 @@ function scriptDeadlockGh(
     }
     // Arming path (Issue #4375 base protection, then `pr merge --auto`).
     // The rules reads. Issue #5693: the strictness read has no `--jq` and gets
-    // the rules array with a strict rule, so the base keeps native --auto; the
+    // one page of rules with a strict rule, so the base keeps native --auto; the
     // `--jq` type list answers the protection read.
     if (key.includes("/rules/branches/")) {
       return Promise.resolve(
         key.includes("--jq")
           ? "required_status_checks"
-          : JSON.stringify(STRICT_RULES_5693),
+          : JSON.stringify([STRICT_RULES_5693]),
       );
+    }
+    // The strictness read's other half: no classic protection.
+    if (key.endsWith("/branches/main")) {
+      return Promise.resolve('{"protection":null}');
     }
     if (key.includes("pr merge")) {
       return Promise.resolve("");
@@ -6773,14 +6777,18 @@ Deno.test("milestone deadlock rollup - the final rollup still fires after a merg
     }
     if (key.includes("issue close")) return Promise.resolve("");
     // The rules reads. Issue #5693: the strictness read has no `--jq` and gets
-    // the rules array with a strict rule, so the base keeps native --auto; the
+    // one page of rules with a strict rule, so the base keeps native --auto; the
     // `--jq` type list answers the protection read.
     if (key.includes("/rules/branches/")) {
       return Promise.resolve(
         key.includes("--jq")
           ? "required_status_checks"
-          : JSON.stringify(STRICT_RULES_5693),
+          : JSON.stringify([STRICT_RULES_5693]),
       );
+    }
+    // The strictness read's other half: no classic protection.
+    if (key.endsWith("/branches/main")) {
+      return Promise.resolve('{"protection":null}');
     }
     if (key.includes("pr merge")) return Promise.resolve("");
     if (key.includes("pr comment")) return Promise.resolve("");

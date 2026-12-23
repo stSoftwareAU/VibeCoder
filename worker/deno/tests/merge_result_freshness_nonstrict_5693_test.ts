@@ -16,8 +16,8 @@ import {
   AutoMergeResult,
   enableAutoMerge,
   type EnableAutoMergeOptions,
-  isBaseStrict,
 } from "../lib/pr_auto_merge.ts";
+import { readStrictBasePolicy } from "../lib/required_branch_checks_4613.ts";
 import { _resetMergeQueueMemo } from "../lib/merge_queue_runtime.ts";
 import { directMergePr } from "../lib/direct_merge.ts";
 
@@ -27,7 +27,7 @@ function reset() {
 }
 
 // ---------------------------------------------------------------------------
-// isBaseStrict
+// readStrictBasePolicy: the one strictness reader, shared with the refresh lane
 // ---------------------------------------------------------------------------
 
 const SOURCE = {
@@ -65,128 +65,115 @@ const PULL_REQUEST_RULE = {
   ...SOURCE,
 };
 
-/** A fake that answers the rules read for `o/r`'s `main` and rejects the rest. */
-function rulesFake(out: string | Error, asked: string[][] = []) {
-  return (args: string[]): Promise<string> => {
-    asked.push(args);
-    if (
-      args.length === 2 && args[0] === "api" &&
-      args[1] === "repos/o/r/rules/branches/main"
-    ) {
-      return out instanceof Error ? Promise.reject(out) : Promise.resolve(out);
+/** The strictness reader's two reads: every page of rules, then the branch. */
+const RULES_READ = [
+  "api",
+  "repos/o/r/rules/branches/main?per_page=100",
+  "--paginate",
+  "--slurp",
+].join(" ");
+const BRANCH_READ = "api repos/o/r/branches/main";
+
+/** `GET /branches/{base}` with no classic required checks (GitHub's shape). */
+const NO_CLASSIC = JSON.stringify({
+  protection: {
+    enabled: false,
+    required_status_checks: {
+      enforcement_level: "off",
+      contexts: [],
+      checks: [],
+    },
+  },
+});
+
+/** The same read where classic protection requires `gate`. */
+const classic = (strict: boolean) =>
+  JSON.stringify({
+    protection: {
+      enabled: true,
+      required_status_checks: { strict, contexts: ["gate"], checks: [] },
+    },
+  });
+
+/** Answers the reader's reads for `o/r`'s `main` and rejects the rest. */
+const policyFake =
+  (rules: string | Error, branch = NO_CLASSIC) =>
+  (args: string[]): Promise<string> => {
+    const joined = args.join(" ");
+    if (joined === RULES_READ) {
+      return rules instanceof Error
+        ? Promise.reject(rules)
+        : Promise.resolve(rules);
     }
-    return Promise.reject(
-      new Error(`Unexpected gh command: ${args.join(" ")}`),
-    );
+    if (joined === BRANCH_READ) return Promise.resolve(branch);
+    return Promise.reject(new Error(`Unexpected gh command: ${joined}`));
   };
-}
 
-const rulesJson = (...rules: unknown[]) => JSON.stringify(rules);
+/** One `--slurp`ed page of rules. */
+const rulesJson = (...rules: unknown[]) => JSON.stringify([rules]);
 
-Deno.test("isBaseStrict - a real-shaped strict rule is true, the same rule non-strict is false", async () => {
+const isStrict = async (rules: string | Error, branch?: string) =>
+  (await readStrictBasePolicy("o/r", "main", policyFake(rules, branch)))
+    .strict;
+
+Deno.test("readStrictBasePolicy - strict when any ruleset rule, on any page, or classic protection is strict", async () => {
+  const others = [DELETION_RULE, PULL_REQUEST_RULE];
+  assertEquals(await isStrict(rulesJson(...others, checksRule(true))), true);
+  assertEquals(await isStrict(rulesJson(...others, checksRule(false))), false);
   assertEquals(
-    await isBaseStrict(
-      "o/r",
-      "main",
-      rulesFake(
-        rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(true)),
-      ),
-    ),
+    await isStrict(rulesJson(checksRule(false), checksRule(true))),
     true,
   );
   assertEquals(
-    await isBaseStrict(
-      "o/r",
-      "main",
-      rulesFake(
-        rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(false)),
-      ),
-    ),
+    await isStrict(JSON.stringify([[checksRule(false)], [checksRule(true)]])),
+    true,
+    "a strict rule on the second page counts",
+  );
+  assertEquals(await isStrict(rulesJson(...others)), false);
+  assertEquals(await isStrict("[[]]"), false);
+  assertEquals(
+    await isStrict(rulesJson(checksRule(false)), classic(true)),
+    true,
+  );
+  assertEquals(
+    await isStrict(rulesJson(checksRule(false)), classic(false)),
     false,
   );
 });
 
-Deno.test("isBaseStrict - two required_status_checks rules, one strict, is true", async () => {
-  assertEquals(
-    await isBaseStrict(
-      "o/r",
-      "main",
-      rulesFake(rulesJson(checksRule(false), checksRule(true))),
-    ),
-    true,
-  );
-});
-
-Deno.test("isBaseStrict - no required_status_checks rule is false", async () => {
-  assertEquals(
-    await isBaseStrict(
-      "o/r",
-      "main",
-      rulesFake(rulesJson(DELETION_RULE, PULL_REQUEST_RULE)),
-    ),
-    false,
-  );
-  assertEquals(await isBaseStrict("o/r", "main", rulesFake("[]")), false);
-});
-
-Deno.test("isBaseStrict - a malformed answer is null, never read as not strict", async () => {
-  const noParameters = { type: "required_status_checks", ...SOURCE };
-  const noPolicy = {
-    type: "required_status_checks",
-    parameters: { required_status_checks: [{ context: "gate" }] },
-    ...SOURCE,
-  };
-  const stringPolicy = {
-    type: "required_status_checks",
-    parameters: { strict_required_status_checks_policy: "true" },
-    ...SOURCE,
-  };
-  assertEquals(
-    await isBaseStrict("o/r", "main", rulesFake(rulesJson(noParameters))),
-    null,
-  );
-  assertEquals(
-    await isBaseStrict("o/r", "main", rulesFake(rulesJson(noPolicy))),
-    null,
-  );
-  assertEquals(
-    await isBaseStrict("o/r", "main", rulesFake(rulesJson(stringPolicy))),
-    null,
-  );
-  assertEquals(await isBaseStrict("o/r", "main", rulesFake("{}")), null);
-  assertEquals(await isBaseStrict("o/r", "main", rulesFake("")), null);
-  assertEquals(
-    await isBaseStrict("o/r", "main", rulesFake("not json at all")),
-    null,
-  );
-});
-
-Deno.test("isBaseStrict - a gh failure rejects with its cause", async () => {
+Deno.test("readStrictBasePolicy - a malformed or failed read throws, never read as not strict", async () => {
+  const rule = (parameters?: unknown) =>
+    rulesJson({ type: "required_status_checks", parameters, ...SOURCE });
+  for (
+    const answer of [
+      rule(),
+      rule({ required_status_checks: [{ context: "gate" }] }),
+      rule({ strict_required_status_checks_policy: "true" }),
+      "{}",
+      "",
+      "not json at all",
+    ]
+  ) {
+    await assertRejects(() => isStrict(answer), Error, undefined, answer);
+  }
   await assertRejects(
-    () => isBaseStrict("o/r", "main", rulesFake(new Error("HTTP 500"))),
+    () => isStrict(new Error("HTTP 500")),
     Error,
     "HTTP 500",
   );
 });
 
-Deno.test("isBaseStrict - a branch name with a slash is URL-encoded in the rules path", async () => {
-  const fake = (args: string[]): Promise<string> =>
-    args.length === 2 && args[0] === "api" &&
-      args[1] === "repos/o/r/rules/branches/release%2F1"
+Deno.test("readStrictBasePolicy - a branch name with a slash is URL-encoded", async () => {
+  const gh = (args: string[]): Promise<string> =>
+    args[1] === "repos/o/r/rules/branches/release%2F1?per_page=100"
       ? Promise.resolve(rulesJson(checksRule(true)))
+      : args[1] === "repos/o/r/branches/release%2F1"
+      ? Promise.resolve(NO_CLASSIC)
       : Promise.reject(new Error(`Unexpected gh command: ${args.join(" ")}`));
-  assertEquals(await isBaseStrict("o/r", "release/1", fake), true);
-});
-
-Deno.test("isBaseStrict - an invalid repo slug or branch is null and makes no gh call (injection guard)", async () => {
-  let calls = 0;
-  const gh = () => {
-    calls++;
-    return Promise.resolve("[]");
-  };
-  assertEquals(await isBaseStrict("not a slug", "main", gh), null);
-  assertEquals(await isBaseStrict("o/r", "bad branch;rm", gh), null);
-  assertEquals(calls, 0);
+  assertEquals(
+    (await readStrictBasePolicy("o/r", "release/1", gh)).strict,
+    true,
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -198,16 +185,17 @@ type DirectFn = NonNullable<EnableAutoMergeOptions["directMergeFn"]>;
 interface Harness {
   calls: string[][];
   run: (
-    over: Partial<EnableAutoMergeOptions> & { strict?: boolean | null },
+    over: Partial<EnableAutoMergeOptions> & { strict?: boolean },
     directResult?: Awaited<ReturnType<DirectFn>>,
+    opts?: { keepMemo?: boolean },
   ) => ReturnType<typeof enableAutoMerge>;
 }
 
 function harness(): Harness {
   const h: Harness = {
     calls: [],
-    run: (over, directResult = { ok: true, value: { merged: true } }) => {
-      reset();
+    run: (over, directResult = { ok: true, value: { merged: true } }, opts) => {
+      if (!opts?.keepMemo) reset();
       const { strict, ...rest } = over;
       return enableAutoMerge({
         repo: "owner/repo",
@@ -257,25 +245,6 @@ Deno.test("non-strict required checks: a head behind the base is deferred, never
   assertStringIncludes(res.message, "behind_target");
   assertEquals(res.message.includes("unprotected"), false, res.message);
   assertEquals(armed(h), false);
-});
-
-Deno.test("unknown strictness is treated as not strict: direct path, no --auto", async () => {
-  const h = harness();
-  const logged: string[] = [];
-  const res = await h.run({
-    strict: null,
-    log: (message: string) => logged.push(message),
-  });
-  assertEquals(res.result, AutoMergeResult.MergedDirectly);
-  assertEquals(armed(h), false);
-  assertEquals(
-    logged.some((m) =>
-      m.includes("are strict (the answer was unreadable)") &&
-      m.includes("main")
-    ),
-    true,
-    logged.join("\n"),
-  );
 });
 
 Deno.test("strict required checks: native --auto is armed and no direct merge is made", async () => {
@@ -334,11 +303,30 @@ Deno.test("strictness read that throws: direct path, no --auto, and the cause is
     1,
     logged.join("\n"),
   );
-  assertEquals(
-    logged.some((m) => m.includes("the answer was unreadable")),
-    false,
-    logged.join("\n"),
-  );
+});
+
+Deno.test("a failed strictness read is not remembered: the next scan arms a strict base", async () => {
+  reset();
+  let reads = 0;
+  const h = harness();
+  const options = {
+    isBaseStrictFn: () =>
+      reads++ === 0
+        ? Promise.reject(new Error("HTTP 502 bad gateway"))
+        : Promise.resolve(true),
+  };
+  const behind = {
+    ok: true as const,
+    value: { merged: false, blocked: "behind_target" as const },
+  };
+  // Held behind and unarmed, which the refresh lane refuses on a strict base.
+  const first = await h.run(options, behind, { keepMemo: true });
+  assertEquals(first.result, AutoMergeResult.Deferred);
+  assertEquals(armed(h), false);
+
+  const second = await h.run(options, behind, { keepMemo: true });
+  assertEquals(second.result, AutoMergeResult.Enabled);
+  assertEquals(armed(h), true);
 });
 
 Deno.test("strictness is memoised per repo/base: a later answer is not used until the memo is reset", async () => {
@@ -464,7 +452,7 @@ Deno.test("directMergePr - control: without the option a default-branch target i
 });
 
 // ---------------------------------------------------------------------------
-// End to end: real isBaseProtected, isBaseStrict, directMergePr and gate
+// End to end: real isBaseProtected, readStrictBasePolicy, directMergePr and gate
 // ---------------------------------------------------------------------------
 
 const E2E_HEAD = "b".repeat(40);
@@ -474,7 +462,7 @@ const E2E_HEAD = "b".repeat(40);
  * required_status_checks rule, CI green and no reviews. Anything it does not
  * model is rejected, so a stray call fails the test.
  */
-function e2eGh(behindBy: number) {
+function e2eGh(behindBy: number, branch = NO_CLASSIC) {
   const calls: string[][] = [];
   const gh = (args: string[]): Promise<string> => {
     calls.push(args);
@@ -482,13 +470,16 @@ function e2eGh(behindBy: number) {
     if (
       args[0] === "api" && args[1] === "repos/owner/repo/rules/branches/main"
     ) {
-      // The protection read filters to a type list; the strictness read does
-      // not, and gets the rules themselves.
+      // The protection read, filtered to a type list.
+      return Promise.resolve("deletion,pull_request,required_status_checks");
+    }
+    if (args[1] === "repos/owner/repo/rules/branches/main?per_page=100") {
       return Promise.resolve(
-        args.includes("--jq")
-          ? "deletion,pull_request,required_status_checks"
-          : rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(false)),
+        rulesJson(DELETION_RULE, PULL_REQUEST_RULE, checksRule(false)),
       );
+    }
+    if (args[1] === "repos/owner/repo/branches/main") {
+      return Promise.resolve(branch);
     }
     if (args[0] === "pr" && args[1] === "view") {
       if (joined.includes("headRefOid,commits")) {
@@ -593,4 +584,13 @@ Deno.test("end to end: a non-strict default branch with the head behind the base
   const res = await e2eRun(gh);
   assertEquals(res.result, AutoMergeResult.Deferred, res.message);
   assertEquals(calls.some((a) => a[0] === "pr" && a[1] === "merge"), false);
+});
+
+Deno.test("end to end: a non-strict ruleset with strict classic protection arms native --auto", async () => {
+  const { gh, calls } = e2eGh(3, classic(true));
+  const res = await e2eRun(gh);
+  assertEquals(res.result, AutoMergeResult.Enabled, res.message);
+  const merges = calls.filter((a) => a[0] === "pr" && a[1] === "merge");
+  assertEquals(merges.length, 1);
+  assertEquals(merges[0]!.includes("--auto"), true);
 });

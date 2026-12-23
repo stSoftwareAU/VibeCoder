@@ -13,7 +13,10 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { directMergePr, type PreMergeGateFn } from "../lib/direct_merge.ts";
-import { outstandingChangeRequests } from "../lib/default_branch_approval.ts";
+import {
+  latestApprovedCommits,
+  outstandingChangeRequests,
+} from "../lib/default_branch_approval.ts";
 import type { PrReview } from "../lib/default_branch_approval.ts";
 import { blockedReason } from "../commands/merge_if_checks_passed.ts";
 import {
@@ -81,11 +84,12 @@ const FILE = { filename: "src/a.ts", status: "modified", sha: "blob1" };
 
 /**
  * A fake gh over real gh-shaped answers. `reads` yields the reviews JSON for
- * each successive `--json reviews` read (the last one repeats; an Error throws).
+ * each successive `--json reviews` read (the last one repeats; an Error throws
+ * and a string is the raw output).
  */
 function fakeGh(
   calls: string[][],
-  reads: Array<RawReview[] | Error>,
+  reads: Array<RawReview[] | string | Error>,
 ): (args: string[]) => Promise<string> {
   let read = 0;
   return (args) => {
@@ -94,9 +98,9 @@ function fakeGh(
     if (joined.includes("--json baseRefName")) return Promise.resolve(BASE);
     if (joined.includes("--json reviews")) {
       const next = reads[Math.min(read++, reads.length - 1)]!;
-      return next instanceof Error
-        ? Promise.reject(next)
-        : Promise.resolve(JSON.stringify(next.map(raw)));
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve(
+        typeof next === "string" ? next : JSON.stringify(next.map(raw)),
+      );
     }
     if (joined.includes("/compare/")) {
       const [left, right] = args[1]!.split("/compare/")[1]!.split("...");
@@ -124,7 +128,7 @@ function fakeGh(
 const merged = (calls: string[][]) =>
   calls.some((c) => c.join(" ").includes("pr merge"));
 
-const run = (calls: string[][], reads: Array<RawReview[] | Error>) =>
+const run = (calls: string[][], reads: Array<RawReview[] | string | Error>) =>
   directMergePr(REPO, PR, fakeGh(calls, reads), gate, {
     approvedDefaultBranch: { fleetAuthors: FLEET },
   });
@@ -146,6 +150,28 @@ Deno.test("GRQ #621 control: without the change request the carried-over approva
   assertEquals(result.value.merged, true);
   const mergeCall = calls.find((c) => c.join(" ").includes("pr merge"))!;
   assertEquals(mergeCall.slice(-2), ["--match-head-commit", SHA_HEAD]);
+});
+
+Deno.test("GRQ #621 race: a change request landing while the gate runs holds the merge", async () => {
+  const calls: string[][] = [];
+  const result = await run(calls, [GRQ, [...GRQ, CHANGES]]);
+  assert(result.ok);
+  assertEquals(result.value, { merged: false, blocked: "changes_requested" });
+  assertEquals(merged(calls), false);
+});
+
+Deno.test("GRQ #621 race: an approval dismissed while the gate runs no longer authorises the merge", async () => {
+  const calls: string[][] = [];
+  const result = await run(calls, [
+    GRQ,
+    [DISMISSED_1, DISMISSED_2, { ...APPROVAL, state: "DISMISSED" }],
+  ]);
+  assert(result.ok);
+  assertEquals(result.value, {
+    merged: false,
+    blocked: "default_branch_unapproved",
+  });
+  assertEquals(merged(calls), false);
 });
 
 Deno.test("a non-fleet human's change request holds the merge too", async () => {
@@ -262,6 +288,41 @@ Deno.test("non-strict route: reviews unreadable after the gate fail closed", asy
   assertEquals(merged(calls), false);
 });
 
+for (
+  const [what, output] of [
+    ["empty output", ""],
+    ["not JSON", "oops"],
+    ["null", "null"],
+    ["a non-array", "{}"],
+    ["a non-object row", "[null]"],
+    ["a row with no author", '[{"state":"CHANGES_REQUESTED"}]'],
+    ["a row with no state", '[{"author":{"login":"amy"}}]'],
+    [
+      "a row with an unknown state",
+      '[{"author":{"login":"amy"},"state":"OTHER"}]',
+    ],
+  ] as const
+) {
+  Deno.test(`non-strict route: a malformed review list (${what}) refuses the merge`, async () => {
+    const calls: string[][] = [];
+    const result = await directMergePr(
+      REPO,
+      PR,
+      fakeGh(calls, [output]),
+      gate,
+      { baseEnforcesRequiredChecks: true },
+    );
+    assertEquals(result.ok, false);
+    if (!result.ok) {
+      assertStringIncludes(
+        result.error.message,
+        "could not be re-read after the gate",
+      );
+    }
+    assertEquals(merged(calls), false);
+  });
+}
+
 Deno.test("outstandingChangeRequests lists sorted logins, fleet included", () => {
   const reviews: PrReview[] = [
     {
@@ -293,14 +354,18 @@ Deno.test("outstandingChangeRequests lists sorted logins, fleet included", () =>
   ]);
 });
 
-Deno.test("an undated change request does not displace a dated later approval", () => {
-  assertEquals(
-    outstandingChangeRequests([
-      { author: "amy", state: "APPROVED", submittedAt: "2026-12-06T04:00:00Z" },
-      { author: "amy", state: "CHANGES_REQUESTED" },
-    ]),
-    [],
-  );
+Deno.test("an undated change request holds, whichever side of a dated approval it is listed", () => {
+  const approved: PrReview = {
+    author: "amy",
+    state: "APPROVED",
+    submittedAt: "2026-12-06T04:00:00Z",
+    commitOid: SHA_HEAD,
+  };
+  const undated: PrReview = { author: "amy", state: "CHANGES_REQUESTED" };
+  for (const reviews of [[approved, undated], [undated, approved]]) {
+    assertEquals(outstandingChangeRequests(reviews), ["amy"]);
+    assertEquals(latestApprovedCommits(reviews, FLEET), []);
+  }
 });
 
 Deno.test("enableAutoMerge defers a changes_requested hold and says why", async () => {

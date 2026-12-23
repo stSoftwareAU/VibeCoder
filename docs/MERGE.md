@@ -538,15 +538,16 @@ asks for the review explicitly:
 - **A standing change request holds the merge** (Issue #5693). After the gate
   passes, the worker re-reads the PR's reviews before the approval-coverage
   check and the final recheck. If any reviewer's latest decisive review
-  (`COMMENTED` and `PENDING` ignored, latest by `submittedAt`) is
-  `CHANGES_REQUESTED`, the PR is held as `changes_requested`: no merge call,
+  (`COMMENTED` and `PENDING` ignored, latest by `submittedAt`; the rule is
+  `latestDecisiveReviews` in `pr_feedback_supersede.ts`, which PR feedback also
+  uses, and an undated change request holds) is `CHANGES_REQUESTED`, the PR is held as `changes_requested`: no merge call,
   logged, re-read next scan, not escalated. Fleet logins count here, because
   a blocking verdict only withholds a merge (fleet approvals still do not count
   as review). The request stands whatever commit it was given on, as on
   GitHub, and clears when that reviewer approves later or the review is
   dismissed. An approval, fresh or carried over a clean base sync, does not
-  outrank it. An unreadable review list refuses the merge with the cause (fail
-  closed). The owner's emergency merge is the owner merging by hand or
+  outrank it. An unreadable, empty or malformed review list refuses the merge
+  with the cause (fail closed); only an explicit `[]` means no reviews. The owner's emergency merge is the owner merging by hand or
   dismissing the review; the worker adds no override. This hold covers
   default-branch targets only. A worker direct merge onto any other base
   (`milestone/**` included) reads no reviews, so a change request does not hold
@@ -767,18 +768,18 @@ Paths checked:
   auto-merge or the queue. A base with no required checks is routed through the
   gated direct merge (Issue #4375). So is a base whose required checks are not
   strict (`strict_required_status_checks_policy` false), provided it has no
-  merge queue and is not a `milestone/**` branch (Issue #5693). `isBaseStrict`
-  reads `repos/<repo>/rules/branches/<base>` and parses it in TypeScript (no
-  `jq`). The base is strict when any `required_status_checks` rule there has
-  `strict_required_status_checks_policy: true`. It is not strict when none
-  does, including when there is no such rule. The answer is unreadable when it
-  is not a JSON array, or when a `required_status_checks` rule lacks a boolean
-  strictness parameter. An unreadable answer counts as not strict, which takes
-  the gated merge. The answer is read once per process per repo and base
-  (memoised, like base protection). A failed read is logged with its cause,
-  and an unreadable answer is logged too. A base recorded as protected because
+  merge queue and is not a `milestone/**` branch (Issue #5693). `readStrictBasePolicy` in
+  `worker/deno/lib/required_branch_checks_4613.ts` answers it, for arming and
+  for the branch-refresh lane alike. It reads every page of
+  `repos/<repo>/rules/branches/<base>` and the branch's classic protection. The
+  base is strict when any `required_status_checks` rule or the classic
+  protection is strict. A failed or malformed read is logged with its cause and
+  counts as not strict for that attempt, which takes the gated merge. A
+  successful answer is kept for the process per repo and base; a failed one is
+  not, so the next scan can arm a strict base and the refresh lane, which
+  updates only armed PRs there, can level it. A base recorded as protected because
   GitHub refused a direct merge as policy-prohibited (Issue #1763) is not read
-  for strictness: the rules endpoint cannot see the hidden rule, so that base
+  for strictness: its rule may be one the token cannot list, so that base
   keeps native `--auto` for the rest of the process. On that route
   `directMergePr` is passed `baseEnforcesRequiredChecks: true`: GitHub still
   enforces the required checks on this non-admin merge, so a
@@ -842,9 +843,9 @@ Residual GitHub limitations:
   merge as policy-prohibited, `enableAutoMerge` records the base as protected
   for the rest of the process and arms native `--auto` (Issue #1763). Later PRs
   on that base go straight to native `--auto` without a strictness read,
-  because the effective-rules endpoint `isBaseStrict` reads cannot see the
-  hidden rule. Native auto-merge there can land a head behind the base, because
-  the worker cannot read whether the hidden required checks are strict. Only
+  because the hidden rule may be one the token cannot list. Native auto-merge
+  there can land a head behind the base, because the worker does not know
+  whether the hidden required checks are strict. Only
   the repository owner closes this, by making the checks strict ("require
   branches to be up to date") or by using a merge queue.
 - The rules endpoint does not say whether the worker's own identity may bypass
