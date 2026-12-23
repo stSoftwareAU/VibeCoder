@@ -198,6 +198,8 @@ function fakeGitHub(
       return Promise.resolve(`${comparison.behindBy}\n`);
     }
 
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (joined.includes("--json reviews")) return Promise.resolve("[]");
     if (joined.includes("pr view")) {
       if (joined.includes("headRefOid")) {
         // Head recency: settled long ago.

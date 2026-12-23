@@ -1211,6 +1211,8 @@ function createGuardMock(
 ): (args: string[]) => Promise<string> {
   return (args: string[]) => {
     const joined = args.join(" ");
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (joined.includes("--json reviews")) return Promise.resolve("[]");
     if (joined.includes("pr view") && joined.includes("baseRefName")) {
       return Promise.resolve(baseBranch);
     }

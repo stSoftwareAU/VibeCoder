@@ -1298,7 +1298,6 @@ export async function directMergePr(
       ghCommandFn,
     );
   } catch (error: unknown) {
-    Deno.writeTextFileSync("/tmp/s2_hits", `HIT #${prNumber} ${repo} :: ${String(error).slice(0,80)}\n${new Error().stack}\n`, {append:true});
     const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,

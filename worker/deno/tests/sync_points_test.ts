@@ -377,6 +377,8 @@ function ghMock(merges: string[][]) {
       merges.push(args);
       return Promise.resolve("Merged");
     }
+    // Issue #5693: every direct merge reads the reviews; none here.
+    if (joined.includes("--json reviews")) return Promise.resolve("[]");
     if (joined.includes("--jq .baseRefName")) return Promise.resolve(MILESTONE);
     if (joined.includes(".default_branch")) return Promise.resolve("main");
     // Issue #5693: the head is level with the base tip.
