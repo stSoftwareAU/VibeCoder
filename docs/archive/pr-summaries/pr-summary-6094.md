@@ -115,13 +115,10 @@ again until a trusted login releases it. Closes #6094.
   applies.
 - **Edit before comment.** The body edit runs before the comment is posted. A
   failed edit therefore never leaves a marker that would suppress the hold.
-- **Skip label unchanged.** Collectors still log a held issue under their
-  existing `time-deferred` skip reason. The `diagnose_issue` detail and
-  suggestion now name both cases.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@7f5e35b15281 — since
+- Intent revalidation: review — reviewed main@0f921b70d95d — since
   2026-12-22T10:08:55Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
   delivered by this issue — INCOMPLETE: `dependencies.length` is named without a
   directory and is not a file at the root of main, so it was not checked.
@@ -168,6 +165,12 @@ Issue numbers this diff cites as provenance:
   automatic renewal (cited in the Test Plan for the credential mask).
 - #6082: Live credential-mount probe in credential_isolation_5849_test.ts fails
   ./quality.sh inside agent runs (PermissionDenied on lstat).
+- #6117: Wall-clock growth check in agent_transcript_growth_3826_test.ts flakes
+  and fails the unit suite (filed by this run, labelled `idle-task`).
+- #2734: A multi-organisation host's trust intersection is empty, so every human
+  work-on label is stripped as untrusted.
+- #5725: Self-heal dependency and milestone deadlocks that require deployed code
+  for verification.
 
 ## Test Plan
 
@@ -259,7 +262,13 @@ Issue numbers this diff cites as provenance:
     edited and passes.
 - **New ledger slice:** `docs/audits/lib-sweep-coverage/top-up-6094.json` claims
   `external_action_hold.ts` for `worker/deno/tests/lib_sweep_coverage_test.ts`.
-- **Red checks.** The two cache tests for a written-back hold failed before
+- **Red checks.** With the base branch's `blocked_criteria_dependencies.ts`,
+  `pr_issue_linking.ts`, `issue_lifecycle.ts` and `time_deferral.ts` restored in
+  a scratch worktree, the three issue cases (all external, external plus
+  blocked, external plus doable) failed through both closers: six failures. The
+  first two found no hold line; the doable case failed only on its new "stays
+  queued" log text, because the base also left that issue queued. All six pass
+  at the head. The two cache tests for a written-back hold failed before
   `dependencyRecordEditedBody` existed (the cache still returned
   `[{ number: 42 }]` where `null` was expected) and pass now. Against the code
   before the never-split and trusted-deletion rules, thirteen tests in the new
@@ -269,38 +278,26 @@ Issue numbers this diff cites as provenance:
   repeated-pass tests failed; with the intersection in place of the
   repository's set, the two release tests failed (one per closer); without the
   read by number, the two outside-the-listing tests failed.
-- **Whole unit suite on the final code**, through `deno task test:unit` over
-  every `worker/deno/tests/*_test.ts` file except
-  `run_ps1_launcher_test.ts` (the runner skips the integration suites). All
-  passed, except:
-  - `credential_isolation_5849_test.ts`: 1 failure, `PermissionDenied` on
-    `lstat` of the `gh` credential directory. That directory is masked inside an
-    agent session (Issue #5879). Open issue #6082 tracks it, and this diff
-    touches neither the test nor the mask.
-  - `agent_run_credential_5879_test.ts` and
-    `capability_security_eval_container_test.ts`: one timing failure each while
-    another suite shared the host. Run again on their own, both files passed.
-    This diff does not touch them.
-
-  `run_ps1_launcher_test.ts` was not repeated after the last change. On the
-  previous head it gave 52 passed, 0 failed. `deno task check`, `deno task lint`
-  and `deno fmt --check` are clean on the final code.
-- **`./quality.sh` did not complete**, on an earlier head. Two runs were stopped during the Deno
-  test stage, at 1,700 and 1,780 seconds. In the first run, the stages that
-  reported before that passed: the chokepoint and hygiene checks, completeness
-  checks, mermaid, markdownlint, semgrep, gitleaks, the release-tag ruleset and
-  Deno lint. `config integration` and `checkov` were skipped by the gate. Run
-  separately: `deno fmt --check` over `worker/deno`, and `deno check` on the
-  changed files, both clean.
+- **`./quality.sh`, run to completion on the final code: one stage failed, on a
+  test this diff does not touch.** Every other stage passed, except
+  `config integration` and `checkov`, which the gate skipped (no `.config.json`
+  and no checkov here). The Deno test stage gave 40,369 passed and 1 failed:
+  the live probe in `worker/deno/tests/credential_isolation_5849_test.ts`,
+  `PermissionDenied` on `lstat` of the `gh` credential directory. That directory
+  is masked inside an agent session (Issue #5879); open issue #6082 tracks it.
+- **The serial pass**, which the gate does not reach after a parallel failure,
+  was run separately over its 47 files: 1,019 passed, 1 failed. The failure was
+  a wall-clock ratio in
+  `worker/deno/tests/agent_transcript_growth_3826_test.ts` (309 ms against a
+  297 ms limit). The file then passed three times out of three on its own. This
+  diff does not touch transcript redaction; #6117 tracks the flake.
 
 Not done or not checked:
 
-- A complete `./quality.sh` pass, as above. The worker runs its own gate before
-  the PR is raised.
-- Both earlier pre-push blocks quoted only `deno task test:unit`
-  `failed with
-  exit code 1`, with the failing test cut off. No failure caused
-  by this diff was found, so their cause is not confirmed.
+- The integration suites the unit task excludes were not run on the final head.
+- The two earlier pre-push blocks quoted only that `deno task test:unit` failed
+  with exit code 1, with the failing test cut off, so their cause is not
+  confirmed. The only failures found here are the two above.
 - Release by a trusted comment or re-label was not implemented. Only release by
   a trusted edit was.
 - Between an untrusted deletion and the next closer pass that reaches the PR,
