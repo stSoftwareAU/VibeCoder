@@ -2315,7 +2315,7 @@ watchdog_reap_on_deadline() {
         kill -0 "${client_pid}" 2>/dev/null; then
         last_check=$SECONDS
         check_status=0
-        check_budget=$((deadline - waited))
+        check_budget=300
         ((check_budget > 300)) && check_budget=300
         bounded "${check_budget}" "${DENO_CMD}" run \
           --frozen --lock="${BASE_DIR}/worker/deno/deno.lock" \

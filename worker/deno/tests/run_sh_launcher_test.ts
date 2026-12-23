@@ -1178,18 +1178,90 @@ printf '%s %s-helper --name %s\n' '${helper.pid}' "$runtime" "$(cat "$r/helper-n
   }
 });
 
+/**
+ * Give the launcher's watchdog a clock the test moves (Issue #5748).
+ *
+ * bash sources `BASH_ENV` before it runs run.sh. Unsetting `SECONDS` there drops
+ * its special meaning, so the watchdog's elapsed time is a plain variable that
+ * changes only when a `sleep` returns, to whatever the test last set. How slowly
+ * the host runs the launcher or the reaper then cannot move the deadline.
+ * `BASH_ENV` is unset as well, so the stubs keep the real clock.
+ *
+ * @param harness - The harness the launcher will run under
+ * @returns Sets the clock, in seconds since the launcher started
+ */
+async function installWatchdogClock(
+  harness: Harness,
+): Promise<(seconds: number) => Promise<void>> {
+  const clock = `${harness.tmpDir}/watchdog.clock`;
+  const hook = `${harness.tmpDir}/watchdog-clock.sh`;
+  // Renamed into place, so the launcher never reads a half-written clock.
+  const setClock = async (seconds: number): Promise<void> => {
+    await Deno.writeTextFile(`${clock}.next`, `${seconds}\n`);
+    await Deno.rename(`${clock}.next`, clock);
+  };
+  await setClock(0);
+  await Deno.writeTextFile(
+    hook,
+    `unset BASH_ENV SECONDS
+SECONDS=0
+sleep() {
+  command sleep "$@" || return $?
+  SECONDS=$(cat '${clock}')
+}
+`,
+  );
+  harness.env.BASH_ENV = hook;
+  return setClock;
+}
+
+/** Collect a running launcher's stderr, so a test can wait for what it says (Issue #5748). */
+function followStderr(child: Deno.ChildProcess): {
+  text: () => string;
+  waitFor: (needle: string) => Promise<void>;
+  drained: Promise<void>;
+} {
+  let collected = "";
+  let ended = false;
+  const drained = (async () => {
+    try {
+      for await (
+        const chunk of child.stderr.pipeThrough(new TextDecoderStream())
+      ) {
+        collected += chunk;
+      }
+    } finally {
+      ended = true;
+    }
+  })();
+  const waitFor = async (needle: string): Promise<void> => {
+    // A bound against a hang, not an expectation of speed.
+    const giveUpAt = Date.now() + 120_000;
+    while (!collected.includes(needle)) {
+      if (ended || Date.now() > giveUpAt) {
+        throw new Error(
+          `the launcher never said "${needle}"; its stderr was:\n${collected}`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  };
+  return { text: () => collected, waitFor, drained };
+}
+
 Deno.test("run.sh - a silent guest that still answers is left to the deadline (Issue #5161)", async () => {
   const harness = await setupHarness({
     STUB_IMAGE_INSPECT_EXIT: "0",
     STUB_RUN_SLEEP: "900",
     STUB_KILL_EXIT: "1",
     STUB_EXEC_EXIT: "0",
-    STUB_EXEC_SLEEP: "2",
-    VIBE_CONTAINER_WATCHDOG_SECONDS: "6",
+    VIBE_CONTAINER_WATCHDOG_SECONDS: "600",
     VIBE_CONTAINER_REAP_GRACE_SECONDS: "2",
     VIBE_HOST_DISK_HARD_FLOOR_GB: "0",
     VIBE_GUEST_SILENCE_CHECK_SECONDS: "1",
     VIBE_GUEST_SILENCE_SECONDS: "1",
+    // The suspension credit has its own tests (Issue #5544).
+    VIBE_WATCHDOG_SUSPEND_MIN_SECONDS: "0",
   });
   try {
     await Deno.mkdir(harness.logDir, { recursive: true });
@@ -1198,46 +1270,65 @@ Deno.test("run.sh - a silent guest that still answers is left to the deadline (I
     const past = new Date(Date.now() - 10 * 60 * 1000);
     await Deno.utime(log, past, past);
 
-    const outcome = await runLauncher(harness);
-    assertEquals(
-      outcome.code,
-      CONTAINER_WEDGED_EXIT_STATUS,
-      outcome.stderr,
-    );
-    assertEquals(
-      outcome.stderr.includes("stopped answering"),
-      false,
-      "an answering guest must not be reaped early",
-    );
-    assertStringIncludes(
-      outcome.stderr,
-      "without reaping",
-      "the early check was cut short and said so",
-    );
+    const setClock = await installWatchdogClock(harness);
+    const child = spawnLauncher(harness);
+    const stderr = followStderr(child);
+    // Drained so the launcher never blocks on it.
+    const stdout = new Response(child.stdout).text();
+    try {
+      // First check: 599 seconds of deadline remain, and the guest answers.
+      await setClock(1);
+      await stderr.waitFor("the guest answered");
 
-    const args = await recorded(harness, "run");
-    assert(args, "the container never started");
-    const name = args[args.indexOf("--name") + 1]!;
-    const records = await hardKillRecords(
-      harness.logDir,
-      `hard-kill-${name}-`,
-    );
-    assertEquals(records.length, 1, outcome.stderr);
-    const evidence: Record<string, unknown> = JSON.parse(
-      await Deno.readTextFile(records[0]!),
-    );
-    const runtimeStarted = Number(
-      await Deno.readTextFile(`${harness.recordDir}/run.started`),
-    );
-    const reapStarted = Date.parse(String(evidence.capturedAt)) / 1000;
-    assert(
-      reapStarted - runtimeStarted < 10,
-      "slow probes extended the six-second watchdog deadline",
-    );
-    assertEquals(
-      evidence.reason,
-      "the launcher's 6s watchdog deadline expired",
-    );
+      // Second check: the probe stalls with five seconds of the deadline left,
+      // so the check must be cut short there and not run on until the probe
+      // fails.
+      await Deno.writeTextFile(`${harness.recordDir}/exec.stall`, "");
+      await setClock(595);
+      await stderr.waitFor("without reaping");
+      assertEquals(
+        await hardKillRecords(harness.logDir, "hard-kill-"),
+        [],
+        "the guest was reaped before the deadline",
+      );
+
+      // The deadline itself: the guest answers again, so the evidence capture
+      // is quick.
+      await Deno.remove(`${harness.recordDir}/exec.stall`);
+      await setClock(600);
+      const status = await child.status;
+      await stderr.drained;
+
+      assertEquals(status.code, CONTAINER_WEDGED_EXIT_STATUS, stderr.text());
+      assertEquals(
+        stderr.text().includes("stopped answering"),
+        false,
+        "an answering guest must not be reaped early",
+      );
+
+      const args = await recorded(harness, "run");
+      assert(args, "the container never started");
+      const name = args[args.indexOf("--name") + 1]!;
+      const records = await hardKillRecords(
+        harness.logDir,
+        `hard-kill-${name}-`,
+      );
+      assertEquals(records.length, 1, stderr.text());
+      const evidence: Record<string, unknown> = JSON.parse(
+        await Deno.readTextFile(records[0]!),
+      );
+      assertEquals(
+        evidence.reason,
+        "the launcher's 600s watchdog deadline expired",
+      );
+    } finally {
+      try {
+        child.kill("SIGTERM");
+      } catch { /* already exited */ }
+      await child.status;
+      await stderr.drained;
+      await stdout;
+    }
   } finally {
     await harness.cleanup();
   }
