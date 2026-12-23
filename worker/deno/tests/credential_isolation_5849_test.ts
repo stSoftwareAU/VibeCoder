@@ -39,6 +39,8 @@
  *     only; no credential file is ever opened or read) and checks whether the
  *     files are owned by, and readable by, the coding agent's uid. It is
  *     skipped (not checked) where the container has no credential mounts.
+ *     A mount the account is denied access to (the agent's credential mask,
+ *     #5879) counts as not readable; any other failure fails the test (#6082).
  *
  * NOT CLAIMED
  *   - No container is started by the deterministic tests, and no real secret
@@ -68,7 +70,12 @@
  */
 
 import { fakeClock } from "./support/fake_clock.ts";
-import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import {
+  assert,
+  assertEquals,
+  assertRejects,
+  assertStringIncludes,
+} from "@std/assert";
 import { buildLaunchPlanForCommand } from "../commands/container_launch_plan.ts";
 import { REPO_ROOT } from "./fixtures/launcher_harness.ts";
 import {
@@ -760,6 +767,128 @@ function credentialMounts(): string[] {
 // Empty on CI and developer hosts, where the live test is skipped (not checked).
 const CREDENTIAL_MOUNTS = credentialMounts();
 
+/** Runs `op`, giving `fallback` only when it is denied permission. */
+async function deniedAs<T>(fallback: T, op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (error) {
+    if (error instanceof Deno.errors.PermissionDenied) return fallback;
+    throw error;
+  }
+}
+
+/**
+ * Names of the files in a mount that `ownUid` owns and may read, sorted. Uses
+ * only `lstat` and `readDir`: no file is ever opened. A denied mount or entry
+ * counts as not readable.
+ */
+async function ownReadableFiles(
+  mount: string,
+  ownUid: number,
+): Promise<string[]> {
+  const names: string[] = [];
+  const mountStat = await deniedAs(null, () => Deno.lstat(mount));
+  if (mountStat === null) return [];
+  // A mount may be a single file (R9's remediation mounts only the
+  // selected token's file): one entry, named by its basename.
+  const entries: { name: string; path: string }[] = [];
+  if (mountStat.isFile) {
+    entries.push({
+      name: mount.slice(mount.lastIndexOf("/") + 1),
+      path: mount,
+    });
+  } else if (mountStat.isDirectory) {
+    const listed = await deniedAs(
+      [],
+      () => Array.fromAsync(Deno.readDir(mount)),
+    );
+    for (const entry of listed) {
+      if (!entry.isFile) continue;
+      entries.push({ name: entry.name, path: `${mount}/${entry.name}` });
+    }
+  }
+  for (const entry of entries) {
+    const stat = entry.path === mount
+      ? mountStat
+      : await deniedAs(null, () => Deno.lstat(entry.path));
+    if (stat?.uid === ownUid && ((stat.mode ?? 0) & 0o400) !== 0) {
+      names.push(entry.name);
+    }
+  }
+  return names.sort();
+}
+
+// Root bypasses file modes, so no denial can be staged as uid 0.
+const NO_MODE_DENIAL = Deno.build.os === "windows" || resolveOwnUid() === 0;
+
+/** A synthetic `<root>/credentials/gh/hosts.yml`, removed after `body`. */
+async function withCredentialFixture(
+  body: (paths: {
+    credentials: string;
+    gh: string;
+    hosts: string;
+    ownUid: number;
+  }) => Promise<void>,
+): Promise<void> {
+  const root = await Deno.makeTempDir();
+  const credentials = `${root}/credentials`;
+  const gh = `${credentials}/gh`;
+  const hosts = `${gh}/hosts.yml`;
+  try {
+    await Deno.mkdir(gh, { recursive: true, mode: 0o700 });
+    await Deno.writeTextFile(hosts, "synthetic: true\n", { mode: 0o600 });
+    const ownUid = (await Deno.lstat(hosts)).uid;
+    assert(ownUid !== null, "the fixture file must have an owner");
+    await body({ credentials, gh, hosts, ownUid });
+  } finally {
+    // Parent first, so the child can be reached again.
+    for (const dir of [credentials, gh]) {
+      await Deno.chmod(dir, 0o700).catch(() => {});
+    }
+    await Deno.remove(root, { recursive: true });
+  }
+}
+
+Deno.test({
+  name:
+    "Issue #6082: a credential mount the account is denied counts as not readable",
+  ignore: NO_MODE_DENIAL,
+  fn: () =>
+    withCredentialFixture(async ({ credentials, gh, hosts, ownUid }) => {
+      // Positive control: nothing is denied.
+      assertEquals(await ownReadableFiles(gh, ownUid), ["hosts.yml"]);
+      assertEquals(await ownReadableFiles(hosts, ownUid), ["hosts.yml"]);
+
+      // The parent is masked: the mount itself cannot be `lstat`ed.
+      await Deno.chmod(credentials, 0o000);
+      await assertRejects(() => Deno.lstat(gh), Deno.errors.PermissionDenied);
+      assertEquals(await ownReadableFiles(gh, ownUid), []);
+      await Deno.chmod(credentials, 0o700);
+
+      // The mount cannot be listed.
+      await Deno.chmod(gh, 0o000);
+      assertEquals(await ownReadableFiles(gh, ownUid), []);
+      await Deno.chmod(gh, 0o700);
+
+      // Names can be listed but the entries cannot be `lstat`ed.
+      await Deno.chmod(gh, 0o400);
+      assertEquals(await ownReadableFiles(gh, ownUid), []);
+    }),
+});
+
+Deno.test({
+  name:
+    "Issue #6082: a credential mount that fails for another reason still fails the probe",
+  ignore: NO_MODE_DENIAL,
+  fn: () =>
+    withCredentialFixture(async ({ credentials, ownUid }) => {
+      await assertRejects(
+        () => ownReadableFiles(`${credentials}/absent`, ownUid),
+        Deno.errors.NotFound,
+      );
+    }),
+});
+
 Deno.test({
   name:
     `Issue #5849 (live, optional): the credential files mounted in the running container belong to the coding agent's account`,
@@ -770,35 +899,11 @@ Deno.test({
     const ownUid = resolveOwnUid();
     const runtime = runtimeIdentity(`mounts=${CREDENTIAL_MOUNTS.length}`);
     // Positive control: the account's own uid is known.
-    assert(ownUid !== undefined, `own uid must be resolvable (${runtime})`);
+    assert(ownUid !== null, `own uid must be resolvable (${runtime})`);
 
     const readable = new Map<string, string[]>();
     for (const mount of CREDENTIAL_MOUNTS) {
-      const names: string[] = [];
-      const mountStat = await Deno.lstat(mount);
-      // A mount may be a single file (R9's remediation mounts only the
-      // selected token's file): one entry, named by its basename.
-      const entries: { name: string; path: string }[] = [];
-      if (mountStat.isFile) {
-        entries.push({
-          name: mount.slice(mount.lastIndexOf("/") + 1),
-          path: mount,
-        });
-      } else if (mountStat.isDirectory) {
-        for await (const entry of Deno.readDir(mount)) {
-          if (!entry.isFile) continue;
-          entries.push({ name: entry.name, path: `${mount}/${entry.name}` });
-        }
-      }
-      for (const entry of entries) {
-        const stat = entry.path === mount
-          ? mountStat
-          : await Deno.lstat(entry.path);
-        if (stat.uid === ownUid && ((stat.mode ?? 0) & 0o400) !== 0) {
-          names.push(entry.name);
-        }
-      }
-      readable.set(mount, names.sort());
+      readable.set(mount, await ownReadableFiles(mount, ownUid));
     }
 
     const ghMount = `${CREDENTIALS_ROOT}/${GH_CREDENTIAL_SUBDIR}`;
