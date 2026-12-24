@@ -35,7 +35,7 @@ the same writer. Closes #6143.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: clear — reviewed main@9a98574cd7f2 — since
+- Intent revalidation: clear — reviewed main@f0ece5f80074 — since
   2026-12-23T22:28:24Z (issue opened) — 0 overlapping, 0 cited by an owner, 0
   delivered by this issue. Classification: **actionable**.
 - The original failing runs did not record the spawn error, so the cause is
@@ -94,7 +94,17 @@ Issue numbers added by the diff:
   `worker/deno/tests/lib_sweep_coverage_test.ts` requires.
 - `deno task test:unit` on the three test files above: 22 passed, 0 failed.
 - `deno task check:manifests`: 954 passed, 0 failed, 1 ignored.
-- `./quality.sh`: passed on the final code in about 21 minutes, with config
-  integration and checkov skipped by the gate itself.
+- `./quality.sh` did not finish on this head: the host was shared with other
+  builds and it hit a 30-minute cap. Every stage it reported had passed, with
+  config integration and checkov skipped by the gate itself. The remaining
+  stages were run directly, before a last merge of main that brought in only
+  `worker/deno/tests/phase_executor_tiers_4174_test.ts` and a PR summary:
+  - `deno fmt --check`, `deno lint` and `deno task check`: passed.
+  - Unit suite, parallel pass: 40,540 passed, 0 failed, 8 ignored, with no
+    `Text file busy` in the output.
+  - Unit suite, serial pass: 1,042 passed, 1 failed, 2 ignored. The failure is
+    a wall-clock growth check in `worker/deno/tests/cross_file_anchors_test.ts`
+    (50 ms against a 50 ms limit), which this PR does not touch. The file then
+    passed three runs out of three, and the flake is filed as #6163.
 - Not checked: macOS. The descriptor test needs `/proc`, so it runs on Linux
   only.
