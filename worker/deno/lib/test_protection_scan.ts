@@ -3,11 +3,11 @@
 // One owner of the deterministic "test protection removed" floor. For an
 // edited test file it compares the test declarations and assertions at the
 // merge base with those at the head (and with what every other changed test
-// file gained over its own merge base, so a moved or reformatted test is not
-// lost). Newly disabling an existing test is a loss; adding a conditional
-// test or moving a skipped test is not. A demonstrated loss needs a review
-// note, whatever the model called the change; a statement changed in place is
-// left to the review's classification.
+// file gained over its own merge base, so a reformatted test, or one moved with
+// its text unchanged, is not lost). Newly disabling an existing test is a loss;
+// adding a conditional test or moving a skipped test is not. A demonstrated
+// loss needs a review note, whatever the model called the change; a statement
+// changed in place is left to the review's classification.
 //
 // Two callers share it: the fleet reviewer (`/review-fleet-prs`, reading
 // contents through gh) and the worker's pre-PR verifier (reading a local
@@ -685,7 +685,7 @@ export function protectionLossFindings(
         file,
         line: 0,
         problem:
-          `test protection removed with no review note: the head has fewer test declarations or assertions, or evidence an existing test is newly disabled, and these are gone (not moved to another changed test file): ${
+          `test protection removed with no review note: the head has fewer test declarations or assertions, or evidence an existing test is newly disabled, and these are gone (no other changed test file gained the same text): ${
             statementList(loss.removed)
           }`,
         fix:
