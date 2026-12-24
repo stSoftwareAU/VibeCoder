@@ -6,8 +6,9 @@
  *
  * Covers the builders that return a reason or comment string: the refusal
  * failure reason, the stale-claim hand-off comment, the timeout diagnostics,
- * the host-fault and milestone-branch release comments and the merged-PR sweep
- * close comment.
+ * the host-fault and milestone-branch release comments, the merged-PR sweep
+ * close comment, and the milestone deadlock detach comment and owner question
+ * (Issue #5792).
  *
  * Uses Australian English throughout (behaviour, colour, organisation, etc.).
  */
@@ -22,9 +23,17 @@ import {
 import { buildHostFaultReleaseComment } from "../lib/host_fault_release.ts";
 import { buildSweepCloseComment } from "../lib/merged_pr_issue_sweep.ts";
 import { buildRefusalReleaseComment } from "../lib/milestone_branch_refusal_release.ts";
+import {
+  renderDetachComment,
+  renderOwnerQuestion,
+} from "../lib/milestone_deadlock_recovery.ts";
 
 /** Every `#<digits>` token in the text, in order. */
 const hashNumbers = (text: string): string[] => text.match(/#\d+/g) ?? [];
+
+/** The distinct `#<digits>` tokens in the text, sorted. */
+const distinctHashNumbers = (text: string): string[] =>
+  [...new Set(hashNumbers(text))].sort();
 
 const cyberHaiku = { model: "claude-haiku-5-5", category: "cyber" };
 const llmSonnet = { model: "claude-sonnet-5-5", category: "frontier_llm" };
@@ -95,4 +104,32 @@ Deno.test("buildSweepCloseComment - names only the merged PR", () => {
     baseRefName: "main",
   });
   assertEquals(hashNumbers(body), ["#77"]);
+});
+
+Deno.test("renderDetachComment - names only the target repository's own issues", () => {
+  const body = renderDetachComment(
+    {
+      milestone: "M",
+      heldIssue: 20,
+      closedDependency: 10,
+      blockingOpenIssues: [20],
+      kind: "deployment",
+    },
+    "0123456789ab",
+  );
+  assertEquals(distinctHashNumbers(body), ["#10", "#20"]);
+});
+
+Deno.test("renderOwnerQuestion - names only the target repository's own issues", () => {
+  const body = renderOwnerQuestion(
+    {
+      members: [20, 21],
+      edges: [
+        { from: 20, to: 21, kind: "deployment" },
+        { from: 21, to: 20, kind: "depends-on" },
+      ],
+    },
+    "0123456789ab",
+  );
+  assertEquals(distinctHashNumbers(body), ["#20", "#21"]);
 });
