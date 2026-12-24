@@ -68,9 +68,9 @@ flowchart LR
   (`0 passed | 6 failed`). With the fix they pass.
 - **Full gate (`./quality.sh`):** passed. `config integration` and `checkov`
   were skipped by the gate in this environment.
-- Three test files this fix does not need are edited because their timing under load
-  failed the pre-push gate on this branch. The same kind of block on a fourth
-  file is tracked in #6148.
+- Three test files this fix does not need are edited because their timing under
+  load failed the pre-push gate on this branch. The same kind of block on a
+  fourth file is tracked in #6148.
 - #5047: Prefetched prs_maint listings omit labels, so the needs-human hold
   never holds a fleet PR served from the prefetch
 - #6148: phase_executor_tiers_4174_test.ts can exceed the 1.00s unit-test budget
@@ -166,4 +166,5 @@ flowchart LR
 - Not done: no check against live GitHub. The 1.00s budget is not enforced where
   this run tests (the git guard is on `PATH`), so it was not confirmed here for
   the repair-delta file. Remaining risk: the budget under load (#6148) or the
-  intermittent "Text file busy" test failure (#6143) can still block an unrelated push.
+  intermittent "Text file busy" test failure (#6143) can still block an
+  unrelated push.
