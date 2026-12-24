@@ -443,7 +443,10 @@ export interface ChangedFileCheck {
   command: string;
   /** Set on a `deno test` check: its deno root, repo-relative ("." for the top). */
   denoTestRoot?: string;
-  /** Env the command runs with: the cargo-relevant env CI sets. Absent otherwise. */
+  /**
+   * Env the command runs with: the cargo-relevant env CI sets, less its choice
+   * of linker. Absent otherwise.
+   */
   env?: Record<string, string>;
   /**
    * Set on a cargo command the repo's CI runs (Issue #4630): its kind, and the

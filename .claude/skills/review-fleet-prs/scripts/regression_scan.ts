@@ -55,6 +55,8 @@ export interface RegressionScan {
   mergeBase?: string;
   /** Head file to its path at the merge base (the previous name for a rename). */
   basePaths: Map<string, string>;
+  /** Edited file to its text at the merge base ("" when absent there) and at the head. */
+  texts: Map<string, { base: string; head: string }>;
   notScanned: { file: string; reason: string }[];
   retry?: string;
 }
@@ -77,6 +79,7 @@ export async function scanRemovedProtection(
   const result: RegressionScan = {
     files: new Map(),
     basePaths: new Map(),
+    texts: new Map(),
     notScanned: [],
   };
   const edited = pr.testChanges.edited;
@@ -84,6 +87,7 @@ export async function scanRemovedProtection(
   const notScanned = (reason: string): RegressionScan => ({
     files: new Map(),
     basePaths: new Map(),
+    texts: new Map(),
     notScanned: edited.map((file) => ({ file, reason })),
   });
   const base = validBaseRef(pr.baseRef);
@@ -161,8 +165,6 @@ export async function scanRemovedProtection(
     }
   }
 
-  const heads = new Map<string, string>();
-  const bases = new Map<string, string>();
   const others: { base: string; head: string; path: string }[] = [];
   const entries = [...candidates.values()];
   for (let start = 0; start < entries.length; start += CONTENTS_BATCH_SIZE) {
@@ -208,26 +210,25 @@ export async function scanRemovedProtection(
       }
       const baseText = probe?.state === "present" ? probe.text : "";
       if (isEdited) {
-        heads.set(file, head.text);
-        bases.set(file, baseText);
+        result.texts.set(file, { base: baseText, head: head.text });
       } else {
         others.push({ base: baseText, head: head.text, path: file });
       }
     }
   }
 
-  for (const [file, baseText] of bases) {
+  for (const [file, { base: baseText, head: headText }] of result.texts) {
     // A new file, or a fixture or helper with no declarations or assertions:
     // nothing to lose unless an existing test is newly disabled.
     const credit = [
       ...others,
-      ...[...bases].filter(([f]) => f !== file).map(([f, b]) => ({
-        base: b,
-        head: heads.get(f)!,
+      ...[...result.texts].filter(([f]) => f !== file).map(([f, t]) => ({
+        base: t.base,
+        head: t.head,
         path: f,
       })),
     ];
-    const loss = compareFile(baseText, heads.get(file)!, credit, file);
+    const loss = compareFile(baseText, headText, credit, file);
     if (loss.lost.length > 0 || loss.removed.length > 0) {
       result.files.set(file, loss);
     }

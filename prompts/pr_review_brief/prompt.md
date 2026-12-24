@@ -262,9 +262,14 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    Judge test changes against the base, including tests the branch gained or
    lost when it merged the base branch: a merge resolution that drops or
    rewrites a base test is meaningful. Issue text alone does not justify an
-   `expected-value` change when the base branch changed that expectation after
-   the issue was filed; that is unjustified unless a newer governing issue
-   requires it (Issue #5692). The fleet reviewer's code checks, whatever you
+   `expected-value` change that puts the value the issue states over a
+   different one the base branch has since set; that is unjustified unless a
+   newer governing issue requires it (Issue #5692). A figure (a count, a
+   rendered sentence) that a later, unrelated base change only re-measured is
+   not such a conflict (Issue #5786): check that the later change is still in
+   force at the head and that the new figure is what the current rules together
+   produce, and quote as `requirementQuote` the rule that moves it. The fleet
+   reviewer's code checks, whatever you
    classified the change as: (a) each edited test file is compared at the head
    with the merge base. Fewer recognised declarations or assertions at the
    head, or new evidence an existing test is disabled, is a finding without a
@@ -276,11 +281,14 @@ verifier's in pre_pr_verifier.ts. This comment is stripped before rendering.
    is `trivial` and a stricter expectation `tightened`, needing no entry, but
    a change you report as `none` is a finding. An edited file it cannot read is
    reported as not scanned, also a finding without an entry. (b) For an
-   `expected-value` note whose quote is found in a governing issue and whose
-   file lost statements, a finding when a replaced statement was introduced by
-   a base commit since that issue was created that does not cite a governing
-   issue holding the quote (parent snapshots walked newest first, renames
-   followed), or when that check cannot run.
+   `expected-value` note whose quote is found in a governing issue, a finding,
+   once per file for each replaced statement, when the head keeps its shape but
+   gives it a value the quote states (a number, a whole string or a boolean) and
+   a base commit since that issue was created, which does not cite a governing
+   issue holding the quote, had changed that value to a different one (parent
+   snapshots walked newest first, renames followed), or when that walk cannot
+   finish or the file could not be scanned. Any other new expected value is
+   yours to judge in the note.
    The pre-PR verifier runs check (a) on its local checkout; check (b) runs only in
    the fleet reviewer.
 6. {{PREVIOUS_FINDINGS}}
@@ -434,4 +442,4 @@ Every finding remains blocking, including evidence-only findings. Never classify
 a review finding as a git, network or host failure; availability failures belong
 to the tool boundary. Omitted or unsupported categories are substantive.
 
-For each numbered earlier finding, return exactly one `earlierFindings` verdict. Check every problem and Fix ask against the current code and tests. Partial fixes, narrower wording and documented limitations are not fixed. A false, stale or inapplicable claim uses `disproved`, never `fixed` merely to accept a rebuttal. Independently inspect the relevant production callers and current trusted requirement; explain the concrete source/contract evidence or minimal reproducer that disproves the actual defect, not just a bad suggested fix. Confidence and implementer assertions are insufficient. For `disproved`, provide `evidence` bound to the complete original finding (including Fix), exact reviewed head and relevant current base: quote the current contract from a base-tree file and relevant implementation/callers from head-tree files. For structured findings, copy the file:line, problem and Fix as text; whitespace and Markdown location wrapping are normalised. The worker checks these citations at immutable revisions. Omit `evidence` for other outcomes. Missing, fabricated, empty, duplicate, stale or inconclusive evidence is unresolved, not a disproof. Do not split a false finding into an issue. Material valid findings still require a contract-preserving fix even when the proposed correction is wrong; return mixed per-finding verdicts for mixed rounds. Use `blocked` when what is left of the finding is the step 8 blocked or external case: work another open issue owns, or an action no agent can take; name it in the note. A blocked finding is recorded and does not block the PR, so do not use it for anything the author can still do here, except a finding the author split out (below). Judge each earlier finding only against its original ask, never a wider one. A broader unrelated version of the same concern (for example immediate dependents widened to every transitive ancestor without a material defect in this change) is a new `unrelatedIssues` entry, not `partly` or `not fixed`. A finding the author split out, where `.pr_response_message` or the reply links an open issue that tracks it, is returned as `blocked` naming that issue, unless the blocking test above makes it blocking (the diff itself is wrong, unsafe, untested or regresses behaviour, or the change fails a case a criterion explicitly names); then it stays `not fixed`. Use `[]` when there are no earlier findings.
+For each numbered earlier finding, return exactly one `earlierFindings` verdict. Check every problem and Fix ask against the current code and tests. Partial fixes, narrower wording and documented limitations are not fixed. A false, stale or inapplicable claim uses `disproved`, never `fixed` merely to accept a rebuttal. Independently inspect the relevant production callers and current trusted requirement; explain the concrete source/contract evidence or minimal reproducer that disproves the actual defect, not just a bad suggested fix. Confidence and implementer assertions are insufficient. For `disproved`, provide `evidence` bound to the complete original finding (including Fix), exact reviewed head and relevant current base: quote the current contract from a base-tree file and relevant implementation/callers from head-tree files. For structured findings, copy the file:line, then the problem, then `Fix:` and the Fix, as text and word for word; whitespace, Markdown location wrapping, a `:` or `—` after the location, a `Problem:` label and bold on the labels are normalised. The worker checks these citations at immutable revisions. Omit `evidence` for other outcomes. Missing, fabricated, empty, duplicate, stale or inconclusive evidence is unresolved, not a disproof. Do not split a false finding into an issue. Material valid findings still require a contract-preserving fix even when the proposed correction is wrong; return mixed per-finding verdicts for mixed rounds. Use `blocked` when what is left of the finding is the step 8 blocked or external case: work another open issue owns, or an action no agent can take; name it in the note. A blocked finding is recorded and does not block the PR, so do not use it for anything the author can still do here, except a finding the author split out (below). Judge each earlier finding only against its original ask, never a wider one. A broader unrelated version of the same concern (for example immediate dependents widened to every transitive ancestor without a material defect in this change) is a new `unrelatedIssues` entry, not `partly` or `not fixed`. A finding the author split out, where `.pr_response_message` or the reply links an open issue that tracks it, is returned as `blocked` naming that issue, unless the blocking test above makes it blocking (the diff itself is wrong, unsafe, untested or regresses behaviour, or the change fails a case a criterion explicitly names); then it stays `not fixed`. Use `[]` when there are no earlier findings.

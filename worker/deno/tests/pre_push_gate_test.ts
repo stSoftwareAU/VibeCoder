@@ -3029,6 +3029,47 @@ Deno.test("runPrePushGate: CI clippy runs exactly as the workflow wrote it, in i
   }
 });
 
+Deno.test("runPrePushGate: a linker CI installs in its own step is not asked for locally, so clippy judges the code (Issue #5872)", async () => {
+  const { root, clone, stdin } = await makeRepoWithFiles({
+    ...RUST_FILES,
+    ".github/workflows/ci.yml": RUST_WORKFLOW.replace(
+      '  RUSTFLAGS: "-D warnings"',
+      '  RUSTFLAGS: "-D warnings -C link-arg=-fuse-ld=mold"',
+    ),
+  });
+  try {
+    const calls: RanCall[] = [];
+    const passing = scriptedRunner(() => ({}), calls);
+    // Like the container, which has no mold: stderr observed from cargo 1.99.1.
+    const runner: PreFlightRunner = async (command, options) => {
+      const ran = await passing(command, options);
+      const linksWithMold = /^cargo (\+\S+ )?clippy/.test(command) &&
+        !command.endsWith("--version") &&
+        options.env?.RUSTFLAGS?.includes("-fuse-ld=mold");
+      if (!linksWithMold) return ran;
+      return {
+        started: true,
+        code: 101,
+        stdout: "",
+        stderr:
+          "error: linking with `cc` failed: exit status: 1\n  = note: collect2: fatal error: cannot find 'ld'\n          compilation terminated.\n\nerror: could not compile `t` (build script) due to 1 previous error\n",
+      };
+    };
+    const result = await runPrePushGate({
+      cwd: clone,
+      stdin,
+      preFlightCommands: [],
+      runner,
+      findCiCargo: repoCiCargoChecks,
+    });
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(ciRuns(calls).map((c) => c.command), [CLIPPY_CMD]);
+    assertEquals(ciRuns(calls)[0]?.env, { RUSTFLAGS: "-D warnings" });
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("repoShellcheckPolicy: repository workflows distinguish execution from logging and script data", async () => {
   const repo = new URL("../../../", import.meta.url).pathname;
   // Preserve host safe.directory settings when reading the real checkout.

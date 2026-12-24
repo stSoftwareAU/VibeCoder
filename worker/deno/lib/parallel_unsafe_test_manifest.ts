@@ -496,6 +496,21 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "crossed the unit budget (1.02s) in the pre-push gate beside parallel workers.",
     ],
     [
+      "tests/milestone_sync_agent_judgement_test.ts",
+      "Issue #2306: drives one whole milestone sync over real git, more " +
+      "than 50 git processes and most of them production's own; it crossed " +
+      "the unit budget (1.04s) in the pre-push gate beside parallel " +
+      "workers. Keep every assertion in the serial pass.",
+    ],
+    [
+      "tests/milestone_sync_already_synced_test.ts",
+      "Issue #2030: drives one whole milestone sync over real git while a " +
+      "second clone lands the same sync, more than 50 git processes and " +
+      "most of them production's own; it crossed the unit budget (1.12s) " +
+      "in the pre-push gate beside parallel workers. Keep every assertion " +
+      "in the serial pass.",
+    ],
+    [
       "tests/standalone_turn_limit_3701_test.ts",
       "Issue #3701: spawns a real `deno` subprocess per test to run the " +
       "standalone entry point, so its cost is Deno start-up (4 tests, " +
@@ -559,6 +574,14 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "window (STUB_READY_DELAY); its own doc records a descheduled CI " +
       "runner losing exactly that race, and nine competing workers " +
       "deschedule it reliably (`the image was never built`)",
+    ],
+    [
+      "tests/agent_container_context_6099_test.ts",
+      "Issue #6099: one test re-runs four test files in a real child " +
+      "`deno test` under an agent container's environment, so its cost is " +
+      "Deno loading their module graphs plus the push fixtures' own git " +
+      "calls. It took 6s alone and 7.7s beside seven other files under " +
+      "--parallel, where that child competes with the other workers.",
     ],
   ]);
 
