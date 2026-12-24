@@ -63,6 +63,7 @@ export const MAX_GATE_REPAIR_ROUNDS = 2;
  * The same reasoning as the ladder's own floor (Issue #1693): a run started
  * with a minute left is a run the watchdog kills mid-edit, which leaves a
  * half-repaired tree and no verdict.
+ * Also the floor for a continuation run (Issue #5806).
  */
 export const MIN_GATE_REPAIR_SECONDS = 120;
 

@@ -13,10 +13,12 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import {
+  ConflictAgentTimeoutError,
   createMergeConflictReplyReader,
   type MergeConflictAgentRequest,
   runMergeConflictAgent,
 } from "../lib/merge_conflict_agent.ts";
+import { CLAUDE_OUTPUT_ADAPTER } from "../lib/claude_output_adapter.ts";
 import { protectiveStopOf } from "../lib/protective_stop.ts";
 import { GuestMemoryFloorError } from "../lib/guest_memory_floor.ts";
 import { HostDiskParkError } from "../lib/heavy_build_gate.ts";
@@ -532,5 +534,51 @@ Deno.test("merge conflict agent - no reply file reads as no reply", async () => 
     assertEquals(await createMergeConflictReplyReader(workDir)(), undefined);
   } finally {
     await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("merge conflict agent - a non-zero exit is marked cut short, a clean one is not (Issue #5806)", async () => {
+  // The failure comes from the real producer, not a hand-written literal.
+  const stdout = JSON.stringify({
+    type: "result",
+    subtype: "error_max_turns",
+    is_error: true,
+    num_turns: 7,
+    errors: ["Reached max turns (7)"],
+  });
+  const agentFailure = CLAUDE_OUTPUT_ADAPTER.classify(
+    { stdout, stderr: "", exitCode: 1 },
+    CLAUDE_OUTPUT_ADAPTER.decode(stdout),
+  );
+  assertEquals(agentFailure?.category, "turn-limit");
+  const turnLimit = await runMergeConflictAgent(makeRequest(
+    makeRunner(makeCaptured(), { exitCode: 1, agentFailure }),
+  ));
+  assert(turnLimit.ok);
+  assertEquals(turnLimit.value, { terminated: false, cutShort: "turn-limit" });
+
+  const failed = await runMergeConflictAgent(makeRequest(
+    makeRunner(makeCaptured(), { exitCode: 1 }),
+  ));
+  assert(failed.ok);
+  assertEquals(failed.value, { terminated: false, cutShort: "failed" });
+
+  const clean = await runMergeConflictAgent(makeRequest(
+    makeRunner(makeCaptured()),
+  ));
+  assert(clean.ok);
+  assertEquals(clean.value, { terminated: false });
+});
+
+Deno.test("merge conflict agent - a timeout error carries its kind (Issue #5806)", async () => {
+  for (
+    const timeoutReason of ["hard-timeout", "no-output", "call-storm"] as const
+  ) {
+    const outcome = await runMergeConflictAgent(makeRequest(
+      makeRunner(makeCaptured(), { timedOut: true, timeoutReason }),
+    ));
+    assert(!outcome.ok);
+    assert(outcome.error instanceof ConflictAgentTimeoutError);
+    assertEquals(outcome.error.timeoutReason, timeoutReason);
   }
 });

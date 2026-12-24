@@ -9,6 +9,7 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   defaultGitGuardModulePath,
   renderGitShimScript,
@@ -294,8 +295,9 @@ Deno.test({
       const shim = expectInstalled(await installOver(stub));
       // Re-render the wrapper against a guard module that does not exist:
       // `deno run` then exits non-zero and writes no marker, which must
-      // refuse rather than pass the command through.
-      await Deno.writeTextFile(
+      // refuse rather than pass the command through. Written by a child, so a
+      // parallel test's fork cannot hold it busy (Issue #6143).
+      await writeExecutableScript(
         shim.gitShimPath!,
         renderGitShimScript({
           denoPath: Deno.execPath(),
@@ -305,7 +307,6 @@ Deno.test({
           denoDir: shim.denoDir.path,
         }),
       );
-      await Deno.chmod(shim.gitShimPath!, 0o755);
 
       const result = await runShim(shim.gitShimPath!, shim.env, [
         "commit",

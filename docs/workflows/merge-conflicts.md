@@ -966,7 +966,12 @@ about either caller, and each fallback path passes it what that path observed.
   example `the merge gate refused the resolution (the check timed out)` — so a
   timed-out check and a genuinely failed one are filed as separate records, and
   an escalation that carries no cause keeps the bare
-  `the merge gate refused the resolution` (Issue #5162).
+  `the merge gate refused the resolution` (Issue #5162). A charged resolver
+  decline carries its cause the same way —
+  `the conflict resolver declined (the agent hit its turn limit)` — so a
+  turn-limit stop and leftover files
+  (`(the agent left files unresolved)`) are separate records, and a decline with
+  no cause keeps the bare `the conflict resolver declined` (Issue #5806).
 - **The match must be open and fleet-authored.** A title is chosen by whoever
   opens an issue, so an unverified match would both suppress the flag and post
   the fallback's contents onto somebody else's issue; the author is checked

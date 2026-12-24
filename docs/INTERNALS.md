@@ -5271,16 +5271,32 @@ Issue #1778 that abortion reaches nobody while the branch's conflict budget
 still has an attempt in it — it is charged to the ledger, named in one log line
 `conflict attempt n of 3 failed at rung <rung>`, and the exhausted budget is
 what reaches for the hand-off: a rebuild first when a roll-back was already spent on the branch (Issue #4328), otherwise the roll-back. An
-agent that fails, is ended by the worker (Issue #1693), leaves a path unmerged
-or leaves a conflict marker behind is a failed rung: the merge is aborted and
-the branch stands exactly at its pre-merge SHA. Only the agent's own paths are
-staged (`git add -- <paths>`, never `-A`), so the worker's own state files in
-the shared clone never reach the pre-commit gate (Issue #1654). Each resolved
-file carries the rung that settled it — `triage: <case>`, `rule: <reason>` or
-`agent` — and that per-file list is what the merge commit, the sync's log line
-and the report comment all print. The report comment also quotes the agent's
-own reply where the agent rung ran, so its `Judgement:` lines are auditable on
-the branch path as they are on a PR (Issue #2306).
+agent that fails, is ended by the worker (Issue #1693), or still leaves a path
+unmerged or a conflict marker behind after any continuation run it is given
+(below) is a failed rung: the merge is aborted and the branch stands exactly at
+its pre-merge SHA. The whole working tree is staged (`git add -A`) and the
+worker's own state files are taken back out before the pre-commit gate runs
+(Issue #1654). Each resolved file carries the rung that settled it — `triage:
+<case>`, `rule: <reason>` or `agent` — and that per-file list is what the merge
+commit, the sync's log line and the report comment all print. The report comment
+also quotes the agent's own reply where the agent rung ran, so its `Judgement:`
+lines are auditable on the branch path as they are on a PR (Issue #2306).
+
+**An agent run that stops with work left gets one continuation run**
+(Issue #5806), on the milestone sync and on a conflict takeover, which climbs
+the same ladder. It runs in the same clone and covers only the paths still
+unmerged or still holding markers; settled files stay staged. It is given when
+the first run settled at least one of its paths, or was cut short (the CLI
+exited non-zero for something other than a provider outage, for example at its
+turn limit). A run that settled nothing and exited normally gets none, nor does
+one that timed out or returned an error. Every path is checked again afterwards.
+The continuation is part of the same attempt: it charges nothing extra, is not
+announced again and draws on what is left of the same agent grant (for a
+takeover, that is the time left to the handler's deadline), and is refused when
+less than `MIN_GATE_REPAIR_SECONDS` (120 s) is left. When the paths are then
+settled, the sync report carries both runs' replies. A continuation run that is
+refused, times out or returns an error leaves the attempt declined with the
+first run's cause, and its own error is in the log line.
 
 **No resolution may reduce test coverage.** A conflicted test file is resolved
 by taking a side only when that side already keeps every case *and* every line
@@ -6176,8 +6192,8 @@ is the branch's to answer for:
 
 | What the merge did                                             | Ledger outcome                             |
 | -------------------------------------------------------------- | ------------------------------------------ |
-| Conflicted and every rung left it undecided                     | `failed` — one attempt charged, due again next cycle |
-| The agent ran out **its own** timeout                           | `failed` — the rung was climbed and the conflict beat it (Issue #2305) |
+| Conflicted and every rung left it undecided                     | `failed` — one attempt charged, due again next cycle; reason `the conflict resolver declined (<cause>)`, the cause being a fixed phrase from [conflict_decline_cause.ts](../worker/deno/lib/conflict_decline_cause.ts), after any continuation run (Issue #5806); bare `the conflict resolver declined` when there is no cause (for example unreadable merge stages) |
+| The agent ran out **its own** timeout                           | `failed` — the rung was climbed and the conflict beat it (Issue #2305); reason `the conflict resolver declined (the agent timed out)`, and no continuation run (Issue #5806) |
 | The **worker** ended the run at the cycle deadline              | `disrupted` — nothing was judged, so nothing is charged (Issues #1693, #2305) |
 | Conflicted with too little of the cycle left to cover a rung     | `not-charged` — `agent deferred: cycle budget` (Issue #2309); not counted in `refusedCycles` and never climbs: the branch waits for a cycle with the runway (Issue #4517) |
 | Conflicted and the agent is withheld by the cargo budget         | `not-charged` — not counted in `refusedCycles` and never climbs; the branch waits for disk (Issue #4588) |
@@ -7485,6 +7501,7 @@ All business logic lives here. Shell tooling invokes them directly with
 |                             | [milestone_conflict_git.ts](../worker/deno/lib/milestone_conflict_git.ts)                                         | Reads both sides out of the conflicted index, gathers the per-issue test evidence, union-merges a test file and stages what the triage decided                                                                                  |
 |                             | [rust_use_union.ts](../worker/deno/lib/rust_use_union.ts)                                                         | Folds a textual union's duplicated Rust `use` declarations back into one before the resolution gate checks it (Issue #3007)                                                                                                     |
 |                             | [milestone_conflict_ladder.ts](../worker/deno/lib/milestone_conflict_ladder.ts)                                   | Climbs the rungs the triage left: the dependency rules, then the resolution agent, naming the rung that settled each file                                                                                                       |
+|                             | [conflict_decline_cause.ts](../worker/deno/lib/conflict_decline_cause.ts)                                         | The fixed phrases a charged resolver decline names its cause with, free of paths and tool output (Issue #5806)                                                                                                                  |
 |                             | [milestone_gate_repair.ts](../worker/deno/lib/milestone_gate_repair.ts)                                           | Offers a failed verification back to the agent rung — bounded repair rounds on the same clone, carrying the gate's output — before any human sees it (Issue #1965); a Rust toolchain gap is escalated without one (Issue #3255) |
 |                             | [milestone_resolution_gate.ts](../worker/deno/lib/milestone_resolution_gate.ts)                                   | Verifies a resolution the worker made itself against the repo's own check, manifest check and unit suite before it can be pushed                                                                                                |
 |                             | [milestone_gate_wedge.ts](../worker/deno/lib/milestone_gate_wedge.ts)                                             | Concludes a gate refusal no retry can change: counts the repeat, holds the milestone's issues back until either tip moves, and files one worker diagnostic in VibeCoder (Issue #2388)                                           |
