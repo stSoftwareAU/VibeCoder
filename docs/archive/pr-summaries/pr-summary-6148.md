@@ -39,11 +39,11 @@ It finds the same phases in about half the time. No assertion changed. Closes
 Test-only change with no UI. Work counted over the real `worker/deno/lib` tree
 (1,266 files), before and after:
 
-| Work | Before | After |
-| --- | --- | --- |
-| Files the executor regex scans | 1,266 | 76 |
-| Brace-matcher calls | 18,135 | 7,482 |
-| Characters the brace matcher spans | 10.2M | 4.7M |
+| Work                               | Before | After |
+| ---------------------------------- | ------ | ----- |
+| Files the executor regex scans     | 1,266  | 76    |
+| Brace-matcher calls                | 18,135 | 7,482 |
+| Characters the brace matcher spans | 10.2M  | 4.7M  |
 
 Indicative timings, taken on a shared, parallel host:
 
