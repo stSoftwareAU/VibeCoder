@@ -37,8 +37,8 @@ attempt is declined. Closes #5806.
 
 - Intent revalidation: clear — reviewed main@5578917b43f7 — since 2026-12-06T08:33:33Z (issue opened) — 0 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: **actionable**.
 - What stopped the nine listed runs is still unknown. This host's worker logs
-  name none of the seven listed hosts, and the resolver runs they do hold ended
-  in merge-gate refusals or on other branches, not in a decline. No link between
+  name none of the seven listed hosts and, back to 21 December, hold no charged
+  resolver decline. No link between
   those runs and the discarded-work defect is claimed; the next decline will
   name its own cause.
 - A decline now files under a title that includes its cause, so later fallbacks
