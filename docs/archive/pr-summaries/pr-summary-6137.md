@@ -69,6 +69,14 @@ Backend only; no UI file changes.
 - That failure stops the gate before its serial pass, so the serial pass was run
   on its own: 1040 passed, 0 failed.
 
+- The worker's pre-push gate then passed every test but refused two files this
+  change does not touch, `milestone_sync_agent_judgement_test.ts` (1.04s) and
+  `milestone_sync_already_synced_test.ts` (1.12s), for passing the 1.00s
+  unit-test budget beside parallel workers. Each drives a whole sync over more
+  than 50 real git processes. Both are now in `SUBPROCESS_TIMING_TEST_FILES`
+  (`worker/deno/lib/parallel_unsafe_test_manifest.ts`), so they run in the
+  serial pass, exempt from the budget, with every assertion kept.
+
 Not checked: checkov, the config integration stage, the integration suites the
 unit gate excludes, and a live fleet review. CI has not been observed.
 
