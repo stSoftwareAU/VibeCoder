@@ -17,6 +17,7 @@ import {
   headStillCurrent,
   type PostDecision,
   postedResult,
+  reviewForPost,
   type TestGatePr,
   type TestPolicyRecord,
 } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
@@ -31,6 +32,7 @@ import {
   holdPolicyMarker,
   type LogRecord,
   parseFableReview,
+  previousFindings,
   renderSummary,
   REVIEW_MARKER,
   reviewBody,
@@ -50,6 +52,10 @@ import {
   type EffectiveTestPolicy,
   effectiveTestPolicy,
 } from "../../../.claude/skills/review-fleet-prs/scripts/test_change_policy.ts";
+import {
+  persistentEarlierFindings,
+  reviewRepairFindings,
+} from "../lib/earlier_findings.ts";
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -1343,4 +1349,175 @@ Deno.test("never approved: a gone path that names the deleted test file is chang
   const s = settled(d);
   assertEquals(s.outcome, "changes_requested");
   assertStringIncludes(problems(s), "is a test file");
+});
+
+// --- re-reviews: one posting per finding (#5791) ---------------------------
+
+const BLOCKED =
+  "a skipped test, a weakened assertion or a lowered threshold is never accepted as a test change: restore it";
+const RESTORE = "Restore the original test and fix the code instead";
+const SKIP = note({ kind: "added-skip" });
+const policyFinding = (line = 7) => ({
+  file: "tests/retry_test.ts",
+  line,
+  problem: BLOCKED,
+  fix: RESTORE,
+});
+const DROPS = {
+  file: "src/export.ts",
+  line: 1,
+  problem: "The export drops rows",
+  fix: "Keep every row",
+};
+const notFixed = (...indexes: number[]) =>
+  indexes.map((index) => ({
+    index,
+    verdict: "not fixed" as const,
+    note: "still there",
+  }));
+
+// One review round as post.ts runs it: the raw reply, the findings the log
+// kept for the last round, the decision, and the record the next round reads.
+async function round(
+  log: LogRecord[],
+  reply: Partial<FableReview>,
+): Promise<Settled> {
+  const posted = reviewForPost(JSON.stringify(review(reply)), {
+    checklistState: { expected: [], problem: null },
+    previousFindings: previousFindings(log, "acme/widgets", 42),
+  });
+  const s = settled((await decide(posted)).d);
+  log.push(record(s.outcome, s.review.findings));
+  return s;
+}
+
+function record(
+  outcome: LogRecord["outcome"],
+  findings: LogRecord["findings"],
+): LogRecord {
+  return {
+    at: "2026-12-23T00:00:00Z",
+    repo: "acme/widgets",
+    number: 42,
+    title: "Retry policy",
+    url: "https://github.com/acme/widgets/pull/42",
+    headSha: SHA,
+    outcome,
+    summary: "Looks right.",
+    findings: JSON.parse(JSON.stringify(findings)),
+    testChangeNotes: [],
+    removedTests: [],
+  };
+}
+
+const originals = (d: Settled) =>
+  d.review.findings.map((f) => ({ file: f.file, original: f.earlier }));
+const gapOf = (original: LogRecord["findings"][number]) => ({
+  file: "(earlier review)",
+  original,
+});
+
+Deno.test("re-review: an unfixed policy finding is posted once each round, as its gap", async () => {
+  const log: LogRecord[] = [];
+  const first = await round(log, { testChangeNotes: [SKIP] });
+  const second = await round(log, {
+    testChangeNotes: [SKIP],
+    earlierFindings: notFixed(1),
+  });
+  const third = await round(log, {
+    testChangeNotes: [SKIP],
+    earlierFindings: notFixed(1),
+  });
+
+  assertEquals(first.review.findings, [policyFinding()]);
+  for (const s of [second, third]) {
+    assertEquals(s.outcome, "changes_requested");
+    assertEquals(originals(s), [gapOf(policyFinding())]);
+  }
+
+  const bodies = [first, second, third].map((s) =>
+    reviewBody(s.outcome, s.review, [])
+  );
+  const TEXT = `tests/retry_test.ts:7 — ${BLOCKED} **Fix:** ${RESTORE}`;
+  assertEquals(reviewRepairFindings(bodies[1]!), [TEXT]);
+  assertEquals(reviewRepairFindings(bodies[2]!), [TEXT]);
+  assertEquals(
+    persistentEarlierFindings(
+      bodies.map((body) => ({ state: "CHANGES_REQUESTED", body })),
+    ),
+    [TEXT],
+  );
+});
+
+Deno.test("re-review: a reviewer finding keeps its gap beside the policy one, even after the code stops raising it", async () => {
+  const log: LogRecord[] = [];
+  await round(log, { findings: [DROPS], testChangeNotes: [SKIP] });
+  const second = await round(log, {
+    testChangeNotes: [SKIP],
+    earlierFindings: notFixed(1, 2),
+  });
+  assertEquals(originals(second), [gapOf(DROPS), gapOf(policyFinding())]);
+
+  const third = await round(log, {
+    testChanges: "none",
+    earlierFindings: notFixed(1, 2),
+  });
+  assertEquals(originals(third), [gapOf(DROPS), gapOf(policyFinding())]);
+  assertEquals(third.outcome, "changes_requested");
+});
+
+Deno.test("re-review: a policy finding the reviewer calls fixed but the code still raises is posted once", async () => {
+  const log: LogRecord[] = [];
+  await round(log, { testChangeNotes: [SKIP] });
+  const second = await round(log, {
+    testChangeNotes: [SKIP],
+    earlierFindings: [{ index: 1, verdict: "fixed", note: "restored" }],
+  });
+  assertEquals(second.outcome, "changes_requested");
+  assertEquals(second.review.findings, [policyFinding()]);
+});
+
+Deno.test("re-review: a log already holding a gap and a fresh copy collapses to one", async () => {
+  const log = [
+    record("changes_requested", [
+      {
+        file: "(earlier review)",
+        line: 0,
+        problem:
+          `Earlier finding 1 is not independently verified as fixed (the reviewer's verdict is not fixed: still there). Original finding: tests/retry_test.ts:7 — ${BLOCKED}`,
+        fix: RESTORE,
+        earlier: policyFinding(),
+      },
+      policyFinding(),
+    ]),
+  ];
+  const s = await round(log, {
+    testChangeNotes: [SKIP],
+    earlierFindings: notFixed(1, 2),
+  });
+  assertEquals(originals(s), [gapOf(policyFinding())]);
+});
+
+Deno.test("re-review: the same problem at two lines stays two findings", async () => {
+  const notes = [SKIP, note({ kind: "added-skip", line: 20 })];
+  const log: LogRecord[] = [];
+  await round(log, { testChangeNotes: notes });
+  const second = await round(log, {
+    testChangeNotes: notes,
+    earlierFindings: notFixed(1, 2),
+  });
+  assertEquals(originals(second), [
+    gapOf(policyFinding(7)),
+    gapOf(policyFinding(20)),
+  ]);
+});
+
+Deno.test("re-review: a finding whose line moved is still posted once", async () => {
+  const log: LogRecord[] = [];
+  await round(log, { testChangeNotes: [SKIP] });
+  const second = await round(log, {
+    testChangeNotes: [note({ kind: "added-skip", line: 9 })],
+    earlierFindings: notFixed(1),
+  });
+  assertEquals(originals(second), [gapOf(policyFinding(7))]);
 });

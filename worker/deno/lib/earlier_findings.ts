@@ -365,3 +365,39 @@ export function earlierFindingGaps(
     }];
   });
 }
+
+/**
+ * Add the findings the code derives afresh at every head, posting each once
+ * (#5791). One already carried as an earlier-finding gap stays as that gap,
+ * which `persistentEarlierFindings` counts; copies beyond the number the code
+ * found are dropped. File and problem identify a finding; the line only pairs
+ * the same problem at several lines, since it can move between heads.
+ */
+export function withCodeOwedFindings<T extends EarlierFinding>(
+  findings: readonly T[],
+  owed: readonly T[],
+): T[] {
+  const same = (a: EarlierFinding, b: EarlierFinding) =>
+    a.file === b.file && a.problem === b.problem;
+  const unposted = [...owed];
+  const kept = new Set<T>();
+  // Pair each gap at its own line first, then at whatever line is left.
+  for (const anyLine of [false, true]) {
+    for (const gap of findings) {
+      const original = gap.earlier;
+      if (!original || !isEarlierGap(gap) || kept.has(gap)) continue;
+      const at = unposted.findIndex((o) =>
+        same(o, original) && (anyLine || o.line === original.line)
+      );
+      if (at < 0) continue;
+      unposted.splice(at, 1);
+      kept.add(gap);
+    }
+  }
+  const surplus = (f: T) => {
+    const original = f.earlier;
+    return original !== undefined && isEarlierGap(f) && !kept.has(f) &&
+      owed.some((o) => same(o, original));
+  };
+  return [...findings.filter((f) => !surplus(f)), ...unposted];
+}

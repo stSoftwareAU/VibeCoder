@@ -266,6 +266,7 @@ import {
 } from "./repo_config.ts";
 import { fetchAllIssues } from "./issue_query.ts";
 import { collectDeployedPrerequisites } from "./dependency_landed.ts";
+import { collectMilestoneReleasedIssues } from "./milestone_released_issues.ts";
 import {
   createRepoPollCadence,
   formatRepoPollCadenceLine,
@@ -754,7 +755,8 @@ export interface ProductionDepsOptions {
    *
    * It is not a factory-wide `gh` override: it answers the idle-detect audit's
    * probes, the fleet-wide fast-failure diagnostic lookup (Issue #2955) the
-   * audit and census make through `backedOffRepos`, and the idle-task
+   * audit and census make through `backedOffRepos`, the census's
+   * dependency-release reads (Issue #5763), and the idle-task
    * filer's reads (its back-fill sweep and its fleet-wide startable gate,
    * Issue #3587), so a wiring test can drive the filer's gate without
    * spawning a real `gh`. Production leaves it unset, and the filer then
@@ -6780,16 +6782,17 @@ export async function createProductionRunCoreDeps(
           // Issue #2533: the repo's open milestone titles, read through the
           // same `milestones_open_counts` cache entry the scan's
           // `createOpenMilestoneLookup` and the census (Issue #2455) already
-          // use — so a dependency that is closed inside another still-open
-          // milestone reads as held here too, and the cross-milestone hold
-          // (Issue #2173) costs one cached read per repo rather than an API
-          // call per tick. `auditClaimableState` catches a rejection itself
-          // and falls back to no cross-milestone hold.
+          // use — so the audit knows whether the cross-milestone hold (Issue
+          // #2173) can fire, for one cached read per repo.
+          // `auditClaimableState` catches a rejection itself and falls back to
+          // no cross-milestone hold.
           openMilestonesFn: async (repo: string) =>
             new Set(
               (await fetchOpenMilestoneClosedCounts(repo, issueCache, auditGh))
                 .keys(),
             ),
+          // Issue #5763: serves the dependency states the scan already read.
+          issueCache,
           // Issue #655: this run's persisted retry cooldown and its
           // processed-issue registry, resolved above from the one hold set
           // `findNextIssue` filters its candidates against. Issue #3587: and
@@ -6959,6 +6962,16 @@ export async function createProductionRunCoreDeps(
             } catch {
               openMilestones = new Set<string>();
             }
+            // Issue #5763: which closed dependencies the claim gate releases.
+            // A dependency still held is the expected path, so its line is INFO.
+            const milestoneReleasedIssues =
+              await collectMilestoneReleasedIssues(
+                repo,
+                issues,
+                openMilestones,
+                options.idleDetectGhCommandFn ?? runGhCommand,
+                { cache: issueCache, log: (line) => logger.info(line) },
+              );
             // Issue #3571 / #4213: the claim scan's label-author gate, from
             // the one closure the idle-detect audit also passes. A failed
             // timeline read counts the issue trusted and is logged loudly.
@@ -7065,6 +7078,7 @@ export async function createProductionRunCoreDeps(
                   .map((i) => i.number),
               ),
               openMilestones,
+              milestoneReleasedIssues,
               deployedPrerequisites,
               untrustedLabelIssues,
             };

@@ -432,7 +432,7 @@ RUN set -eu; \
 # #6069) live in `vibe-agent-sudoers.sh`, which also chmods and
 # visudo-validates what it writes: its comments stay out of the stripped
 # Containerfile the image builds from (Issue #4393).
-ARG SUDO_VERSION="1.9.16p2-3+deb13u8"
+ARG SUDO_VERSION="1.9.16p2-3+deb13u9"
 COPY vibe-agent-sudoers.sh /tmp/vibe-agent-sudoers.sh
 RUN set -eu; \
     apt-get update; \
