@@ -304,6 +304,63 @@ Deno.test("equivalent moved test passes: re-indented and re-wrapped in an added 
   assertEquals(r.retry, undefined);
 });
 
+// A test moved into a shared helper with its values turned into parameters: the
+// moved text differs, so the scan cannot credit the helper (Issue #6145).
+const HELPER = "tests/support/fee_checks.ts";
+const PARAMETERISED_MOVE: Fx = {
+  base: { "tests/fee_test.ts": TWO_TESTS },
+  head: {
+    "tests/fee_test.ts":
+      `import { checkFee } from "./support/fee_checks.ts";\n${ONE_TEST}checkFee("express", 9);\n`,
+    [HELPER]: `import { assertEquals } from "@std/assert";
+export function checkFee(kind: string, expected: number) {
+  Deno.test(\`charges the \${kind} fee\`, () => {
+    assertEquals(fee(kind), expected);
+  });
+}
+`,
+  },
+  compareFiles: [
+    { filename: "tests/fee_test.ts", status: "modified" },
+    { filename: HELPER, status: "added" },
+  ],
+};
+
+Deno.test("a test moved into a parameterised helper with no note is a finding that says no other file gained the same text (Issue #6145)", async () => {
+  const r = await assess(PARAMETERISED_MOVE);
+  assertEquals(r.retry, undefined);
+  assertEquals(r.findings.length, 1);
+  assertFinding(r, "test protection removed with no review note");
+  assertFinding(r, "no other changed test file gained the same text");
+  assertFinding(r, 'Deno.test("charges the express fee"');
+  assertFinding(r, 'assertEquals(fee("express"), 9);');
+  assertEquals(r.approved, []);
+});
+
+Deno.test("a test moved into a parameterised helper with a replaced note naming the helper is approved (Issue #6145)", async () => {
+  const note = (name: string): TestChangeNote => ({
+    file: "tests/fee_test.ts",
+    line: 5,
+    change: "the express fee test now runs through a shared helper",
+    kind: "replaced",
+    verdict: "justified",
+    obsolete: "The inline copy of the express fee test.",
+    remaining: "The express fee is still nine.",
+    coverage: [{ role: "replacement", path: HELPER, name }],
+    failsWithoutChange: true,
+    verification: "checkFee fails when the express fee is changed to eight",
+  });
+  const r = await assess(PARAMETERISED_MOVE, { notes: [note("checkFee")] });
+  assertEquals(r.findings, []);
+  assertEquals(r.retry, undefined);
+  assertEquals(r.approved.length, 1);
+
+  // Control: the note is still verified at the head.
+  const wrong = await assess(PARAMETERISED_MOVE, { notes: [note("checkTax")] });
+  assertFinding(wrong, "is not in the file at the head");
+  assertEquals(wrong.approved, []);
+});
+
 const OBSOLETE_BASE = `Deno.test("calls the notifier", () => {
   assertEquals(result, 1);
   assertEquals(spy.calls.length, 2);
