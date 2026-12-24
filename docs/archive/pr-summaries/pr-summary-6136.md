@@ -37,7 +37,12 @@ Closes #6136.
 
 ### Undiscoverable Facts
 
-- Intent revalidation: review — reviewed main@5578917b43f7 — since 2026-12-23T19:51:22Z (issue opened) — 1 overlapping, 0 cited by an owner, 0 delivered by this issue. Classification: actionable. The overlapping commit, f0ece5f80074 (#6122), gave the shared-names check a second timing sample because one noisy reading had blocked a push. Counting steps removes the reading, so that sample is no longer needed.
+- Intent revalidation: review — reviewed main@5578917b43f7 — since
+  2026-12-23T19:51:22Z (issue opened) — 1 overlapping, 0 cited by an owner, 0
+  delivered by this issue. Classification: actionable. The overlapping commit,
+  f0ece5f80074 (#6122), gave the shared-names check a second timing sample
+  because one noisy reading had blocked a push. Counting steps removes the
+  reading, so that sample is no longer needed.
 - The original flake was not reproduced here. The cause is taken from the
   issue's log (144 ms against 1307 ms) and the code that took those readings.
 - `dummy_test_scan_growth_5236_test.ts` still uses the wall-clock helper. It is
@@ -50,18 +55,18 @@ Test and worker code only, with no UI files.
 - Each counted check was seen to fail against a temporary regression, since
   reverted:
 
-  | Temporary change | Check that failed |
-  | --- | --- |
-  | Parse a helper's parameters again on every lookup | registration parameter lookup |
-  | Look at every definition for each named callback | large named registrations; shared names (callback form) |
-  | Charge the whole hunk for each bracket lookup | large inline registrations |
+  | Temporary change                                  | Check that failed                                       |
+  | ------------------------------------------------- | ------------------------------------------------------- |
+  | Parse a helper's parameters again on every lookup | registration parameter lookup                           |
+  | Look at every definition for each named callback  | large named registrations; shared names (callback form) |
+  | Charge the whole hunk for each bracket lookup     | large inline registrations                              |
 
   The helper form of the shared-names check was not seen to fail on its own.
 - With 21 busy loops on 7 cores, the growth checks passed three runs out of
   three.
 - Issue numbers the diff adds or moves: #6136: Wall-clock growth check in
-  dummy_test_scan_5016_test.ts flakes and fails the unit suite (1307 ms against a
-  1168 ms limit); #4312: Linear-scaling timing tests fail under parallel load:
+  dummy_test_scan_5016_test.ts flakes and fails the unit suite (1307 ms against
+  a 1168 ms limit); #4312: Linear-scaling timing tests fail under parallel load:
   markdown_code_spans_test, prompt_leak_redaction_test.
 
 ## Test Plan
@@ -85,7 +90,7 @@ Test and worker code only, with no UI files.
 <!-- vibe-quality-gate-skipped required="1980s" remaining="1700s" -->
 
 The full `./quality.sh` did not run to completion. On this host its unit-test
-stage alone takes about 24 minutes, more than the run had left after running that
-suite directly. An earlier attempt on this branch was stopped at 29 minutes with
-every stage it had reached passing. The worker runs the gate again before the PR
-is raised.
+stage alone takes about 24 minutes, more than the run had left after running
+that suite directly. An earlier attempt on this branch was stopped at 29 minutes
+with every stage it had reached passing. The worker runs the gate again before
+the PR is raised.
