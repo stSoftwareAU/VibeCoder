@@ -1,10 +1,11 @@
 ## Summary
 
 The worker no longer claims an issue on a guest that is short of memory. In this
-hard kill it claimed one within five minutes of both memory guards firing, and 42
-seconds after the claim only 522 MiB was available; the last log line came 12
+hard kill it claimed one within five minutes of both memory guards firing, and
+42 seconds after the claim only 522 MiB was available; the last log line came 12
 seconds later. Now each claim first waits up to 60 s for memory to recover. If
 it does not, the run ends and the next launch gets a fresh container.
+
 Closes #6162.
 
 ## Spec
@@ -14,8 +15,8 @@ Closes #6162.
 - The memory guards protect a running agent. Nothing checked memory between one
   piece of work and the next claim, and the slot governor does nothing on a
   one-slot host such as GRQ-3.
-- Memory held by something left over from earlier work comes back only with a new
-  container, so waiting is bounded and the run then ends.
+- Memory held by something left over from earlier work comes back only with a
+  new container, so waiting is bounded and the run then ends.
 
 ### Essential Design Decisions
 
