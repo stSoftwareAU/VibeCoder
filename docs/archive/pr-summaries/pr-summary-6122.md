@@ -40,9 +40,9 @@ labels is re-listed live for the sweep. Closes #6122.
 - Intent revalidation: unverified — reviewed main@57f7a8755885 — since
   2026-12-23T12:40:07Z (issue opened). Classification: **actionable**. I listed
   the commits on `main` since then through the API for the files the issue names
-  and `INTENT.md`: none. `run_core_production_deps.ts` has one, b2bd9f9957 (Issue
-  #5763), which changes the idle census and not the sweep. The repository has no
-  `INTENT.md`; `pr.labels` is a field, not a file.
+  and `INTENT.md`: none. `run_core_production_deps.ts` has one, b2bd9f9957
+  (Issue #5763), which changes the idle census and not the sweep. The repository
+  has no `INTENT.md`; `pr.labels` is a field, not a file.
 - The first sweep after deployment may re-list a repo once per fleet author,
   until the old entries (600 s cache) are replaced.
 
@@ -60,12 +60,12 @@ flowchart LR
     N -- no --> M["update / arm / merge"]
 ```
 
-- **Red before the fix:** with the five changed `worker/deno/lib/` files restored
-  from `origin/main`, all six tests in
+- **Red before the fix:** with the five changed `worker/deno/lib/` files
+  restored from `origin/main`, all six tests in
   `worker/deno/tests/auto_merge_sweep_needs_human_6122_test.ts` fail
   (`0 passed | 6 failed`). With the fix they pass.
-- **Full gate (`./quality.sh`):** passed. `config integration` and `checkov` were
-  skipped by the gate in this environment.
+- **Full gate (`./quality.sh`):** passed. `config integration` and `checkov`
+  were skipped by the gate in this environment.
 - An earlier attempt was blocked before the push by
   `worker/deno/tests/graft_smoke_6017_test.ts`, which this PR does not touch
   (exit 126, expected 74). It passes alone and in the full gate above. Bash
@@ -103,8 +103,8 @@ flowchart LR
   read as "not held" and the sweep could merge a `needs-human` PR
 - **unrequested** — `worker/deno/tests/dummy_test_scan_5016_test.ts` takes two
   timings per size instead of one — reviewer: unrequested — reason: its single
-  noisy timing failed the pre-push gate and blocked this branch; the growth limit
-  and assertions are unchanged
+  noisy timing failed the pre-push gate and blocked this branch; the growth
+  limit and assertions are unchanged
 
 ## Standards Review
 
@@ -125,17 +125,18 @@ flowchart LR
   `worker/deno/tests/auto_merge_sweep_needs_human_6122_test.ts:274` — reason:
   fixed in this diff
 - **violation** — Prose about the PR's own change: the docs called the sweep's
-  `needs-human` skip the only label exception to arming, but the `pr_maintenance`
-  scan also honours `needs-screenshot` — evidence: `docs/MERGE.md:1222` and
-  `DESIGN-PRINCIPLES.md:62` — reason: fixed in this diff
+  `needs-human` skip the only label exception to arming, but the
+  `pr_maintenance` scan also honours `needs-screenshot` — evidence:
+  `docs/MERGE.md:1222` and `DESIGN-PRINCIPLES.md:62` — reason: fixed in this
+  diff
 - **clean** — persisted data shape, fail-loud handling, shared-helper callers,
   production wiring, state cleared on recovery, log levels, hidden files and
-  secrets. Review-enforced rules checked: Australian English, "A new case re-reads
-  the text it now reaches", "A Code Change Owes a Docs Change", doc-comment
-  placement, dummy and "how" tests, wrong-input fixtures, refusal tests, new
-  preconditions, test-only members, host isolation, fakes mirroring the producer,
-  DRY and dead code. From reading them, the reviewer judged that every edited
-  existing test still fails without the code it is named for
+  secrets. Review-enforced rules checked: Australian English, "A new case
+  re-reads the text it now reaches", "A Code Change Owes a Docs Change",
+  doc-comment placement, dummy and "how" tests, wrong-input fixtures, refusal
+  tests, new preconditions, test-only members, host isolation, fakes mirroring
+  the producer, DRY and dead code. From reading them, the reviewer judged that
+  every edited existing test still fails without the code it is named for
 
 ## Test Plan
 
@@ -165,5 +166,5 @@ flowchart LR
     single noisy timing, so it now takes the helper's default two interleaved
     readings. The growth limit and assertions are unchanged.
 - Full gate and the affected suites passed on the final code.
-- Not done: no check against live GitHub. Remaining risk: the intermittent
-  "Text file busy" test failure (#6143) can still block an unrelated push.
+- Not done: no check against live GitHub. Remaining risk: the intermittent "Text
+  file busy" test failure (#6143) can still block an unrelated push.
