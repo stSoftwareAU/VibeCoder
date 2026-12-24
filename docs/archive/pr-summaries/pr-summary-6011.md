@@ -97,6 +97,8 @@ What each report came from:
 - The refused merge of #6011 also has a real compile error: a struct gained a
   field on the default branch. The gate is right to refuse it as it stands. With
   this fix the repair round sees that error and can answer it.
+- Newer git (2.56.1, on the check runner) no longer refuses a fetch from another
+  account's repository, so this fault needs an older git such as 2.47.3.
 - Private repository names are left out of this public record.
 
 ## Evidence
@@ -120,7 +122,8 @@ to "jsr.io:443"`) and passes, 24 of 24, once the repository's warm-up task ran.
   never appears.
 - `tests/cargo_git_mirror_trust_6011_test.ts` (new) fetches through the mirror
   with the exact environment the gate passes, with git's own switch for "another
-  account owns this". The control passes the trust the old way and is refused.
+  account owns this". The control passes the trust the old way, which git 2.47
+  refuses. It was run with git 2.47.3 and 2.56.1.
 - `tests/conflict_takeover_resolvers_test.ts`: a disk refusal and a memory stop
   are disrupted; any other failed run is still judged.
 - `tests/milestone_sync_refusal_ladder_4328_test.ts`: a host stop joins the

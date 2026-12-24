@@ -154,10 +154,13 @@ Deno.test("an account that does not own the cargo git mirror can fetch from it (
     // cargo's own database, which the account owns: trusted here because the
     // switch below makes git treat every repository as another account's.
     const db = `${tmp}/db.git`;
-    await ok(["init", "--bare", "--quiet", db]);
+    const controlDb = `${tmp}/control.git`;
+    for (const dir of [db, controlDb]) {
+      await ok(["init", "--bare", "--quiet", dir]);
+    }
     await Deno.writeTextFile(
       `${home}/.gitconfig`,
-      `[safe]\n\tdirectory = ${db}\n`,
+      `[safe]\n\tdirectory = ${db}\n\tdirectory = ${controlDb}\n`,
     );
     const env: Record<string, string> = {
       ...carriedPast(args),
@@ -166,32 +169,44 @@ Deno.test("an account that does not own the cargo git mirror can fetch from it (
       GIT_CONFIG_NOSYSTEM: "1",
       GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
     };
-    const fetchArgs = [
+    const fetchInto = (dir: string) => [
       "-C",
-      db,
+      dir,
       "fetch",
       "--quiet",
       DEP_URL,
       `+${rev}:refs/commit/${rev}`,
     ];
 
-    const fetched = await git(fetchArgs, env);
+    const fetched = await git(fetchInto(db), env);
     assertEquals(fetched.code, 0, fetched.stderr);
     assertEquals(await ok(["-C", db, "rev-parse", `refs/commit/${rev}`]), rev);
 
-    // The control: with the account's own config alone git refuses the mirror,
-    // even when the trust is passed as a GIT_CONFIG_COUNT entry.
+    // git reads the trust from the file the command carries, for this mirror.
+    const mirror = `${clone}/.git/vibe/cargo-git-mirrors/stSoftwareAU/Dep.git`;
+    const trusted = await git(
+      ["config", "--global", "--includes", "--get-all", "safe.directory"],
+      env,
+    );
+    assertEquals(trusted.stdout.split("\n").includes(mirror), true);
+
+    // The control: trust passed as a GIT_CONFIG_COUNT entry changes nothing.
+    // git 2.47 refuses the mirror with it and without it. git 2.56 no longer
+    // checks who owns a repository it fetches from, so there both succeed.
+    const ownConfig = { ...env, GIT_CONFIG_GLOBAL: `${home}/.gitconfig` };
     const count = Number(env.GIT_CONFIG_COUNT);
-    const refused = await git(fetchArgs, {
-      ...env,
-      GIT_CONFIG_GLOBAL: `${home}/.gitconfig`,
+    const without = await git(fetchInto(controlDb), ownConfig);
+    const withEntry = await git(fetchInto(controlDb), {
+      ...ownConfig,
       GIT_CONFIG_COUNT: String(count + 1),
       [`GIT_CONFIG_KEY_${count}`]: "safe.directory",
-      [`GIT_CONFIG_VALUE_${count}`]:
-        `${clone}/.git/vibe/cargo-git-mirrors/stSoftwareAU/Dep.git`,
+      [`GIT_CONFIG_VALUE_${count}`]: mirror,
     });
-    assert(refused.code !== 0, "git must refuse another account's mirror");
-    assertStringIncludes(refused.stderr, "dubious ownership");
+    assertEquals(withEntry.code, without.code);
+    if (without.code !== 0) {
+      assertStringIncludes(without.stderr, "dubious ownership");
+      assertStringIncludes(withEntry.stderr, "dubious ownership");
+    }
   });
 });
 
