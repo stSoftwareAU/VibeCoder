@@ -104,8 +104,10 @@ and the reason check failed with `the conflict resolver declined` where
 - `worker/deno/tests/merge_conflict_agent_test.ts`: a turn-limit exit
   (classified by the real Claude output adapter), another non-zero exit, a clean
   exit, and the three timeout kinds.
-- These edits to existing test files only add tests; no existing expectation
-  changed.
+- The edits to those three existing files only add tests. In
+  `worker/deno/tests/git_guard_shim_test.ts` one test now writes its shim with
+  `writeExecutableScript` (#6143), because a "Text file busy" race in it blocked
+  the push; its assertions are unchanged. No existing expectation changed.
 - `./quality.sh`: passed, with `config integration` and `checkov` skipped
   because their tools or config are not on this host.
 - Not checked: a live agent run on a real milestone conflict.
