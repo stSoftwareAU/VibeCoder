@@ -1,8 +1,8 @@
 ## Summary
 
 The worker no longer claims an issue on a guest that is short of memory. In this
-hard kill it claimed one three minutes after both memory guards had fired, and
-42 seconds after the claim only 522 MiB was available; the last log line came 12
+hard kill it claimed one within five minutes of both memory guards firing, and 42
+seconds after the claim only 522 MiB was available; the last log line came 12
 seconds later. Now each claim first waits up to 60 s for memory to recover. If
 it does not, the run ends and the next launch gets a fresh container.
 Closes #6162.
