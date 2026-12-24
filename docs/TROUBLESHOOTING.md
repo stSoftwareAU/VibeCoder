@@ -1580,6 +1580,15 @@ If crashes repeat on the same issue, the escalating cooldown (2 h → 6 h → 24
 spaces the retries out, so a crash loop costs at most one attempt a day; the
 issue itself stays queued (Issue #4158).
 
+### Every run on one repository fails in `setup` with `index.lock: File exists`
+
+A run was stopped while git was writing the index, and the lock stayed on the
+work volume. The next run on that lane removes a lock older than twice the
+longest git limit (`GIT_COMMAND_TIMEOUT` or `GIT_MERGE_TIMEOUT`; four minutes
+by default) and logs `[lane_worktree] Warning: removed …/index.lock`. A younger
+lock may belong to a running git, so it is left and that run fails once
+(Issue #6166).
+
 ## 🧊 Issue stuck as "assigned" with no progress
 
 The stuck issue detector runs on every scan cycle. If an issue has been assigned
