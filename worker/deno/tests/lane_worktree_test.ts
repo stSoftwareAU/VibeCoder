@@ -15,6 +15,8 @@ import {
   assertRejects,
   assertStringIncludes,
 } from "@std/assert";
+import { setupRepo } from "../commands/git_operations.ts";
+import { createFeatureBranchFromBase } from "../lib/git_branch.ts";
 import {
   detachLaneWorktreeHead,
   ensureLaneWorktree,
@@ -570,4 +572,88 @@ Deno.test("isInvalidHeadReference - matches both git wordings for a dangling HEA
       "fatal: 'owner/demo' is already checked out at '/other/path'\n",
     )),
   );
+});
+
+/** Leave an `index.lock` in `gitDir` whose age is `ageMs`. */
+async function leaveIndexLock(gitDir: string, ageMs: number): Promise<string> {
+  const lock = `${gitDir}/index.lock`;
+  await Deno.writeTextFile(lock, "");
+  const at = new Date(Date.now() - ageMs);
+  await Deno.utime(lock, at, at);
+  return lock;
+}
+
+const HOUR_MS = 60 * 60 * 1000;
+
+Deno.test("ensureLaneWorktree - a lane whose last run was stopped mid-git can create its feature branch (Issue #6166)", async () => {
+  const { workDir, repoPath } = await setupClone();
+  try {
+    const request = { workDir, repo: "owner/demo", laneId: "s2", repoPath };
+    const first = await ensureLaneWorktree(request);
+    assert(first.ok);
+    const lock = await leaveIndexLock(
+      `${repoPath}/.git/worktrees/demo`,
+      HOUR_MS,
+    );
+
+    const again = await ensureLaneWorktree(request);
+    assert(again.ok);
+    const branch = await createFeatureBranchFromBase("issue-1-x", "main", {
+      cwd: again.value,
+    });
+    assert(branch.ok, branch.ok ? "" : branch.error.message);
+    const current = await runFixtureGit(["branch", "--show-current"], {
+      cwd: again.value,
+    });
+    assert(current.ok);
+    assertEquals(current.value.stdout.trim(), "issue-1-x");
+    await assertRejects(() => Deno.stat(lock), Deno.errors.NotFound);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("ensureLaneWorktree - a fresh index.lock may belong to a running git and is kept (Issue #6166)", async () => {
+  const { workDir, repoPath } = await setupClone();
+  try {
+    const request = { workDir, repo: "owner/demo", laneId: "s2", repoPath };
+    assert((await ensureLaneWorktree(request)).ok);
+    const lock = await leaveIndexLock(`${repoPath}/.git/worktrees/demo`, 0);
+
+    assert((await ensureLaneWorktree(request)).ok);
+    assert((await Deno.stat(lock)).isFile);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("ensureLaneWorktree - another lane's index.lock is not touched (Issue #6166)", async () => {
+  const { workDir, repoPath } = await setupClone();
+  try {
+    const base = { workDir, repo: "owner/demo", repoPath };
+    assert((await ensureLaneWorktree({ ...base, laneId: "s1" })).ok);
+    const second = await ensureLaneWorktree({ ...base, laneId: "s2" });
+    assert(second.ok);
+    const lock = await leaveIndexLock(
+      `${repoPath}/.git/worktrees/demo`,
+      HOUR_MS,
+    );
+
+    assert((await ensureLaneWorktree({ ...base, laneId: "s2" })).ok);
+    assert((await Deno.stat(lock)).isFile);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
+});
+
+Deno.test("setupRepo - an abandoned index.lock in the shared clone is cleared (Issue #6166)", async () => {
+  const { workDir, repoPath } = await setupClone();
+  try {
+    const lock = await leaveIndexLock(`${repoPath}/.git`, HOUR_MS);
+    const result = await setupRepo("owner/demo", workDir);
+    assert(result.success, result.message);
+    await assertRejects(() => Deno.stat(lock), Deno.errors.NotFound);
+  } finally {
+    await Deno.remove(workDir, { recursive: true });
+  }
 });
