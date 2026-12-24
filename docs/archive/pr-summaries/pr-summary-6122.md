@@ -157,4 +157,5 @@ flowchart LR
     `worker/deno/tests/milestone_sync_after_target_wiring_test.ts`: the fake
     listing row gained `labels: []`, which real `gh` returns when asked for
     labels.
+  - `worker/deno/tests/dummy_test_scan_5016_test.ts`: unrelated to the sweep. Its "shared callback names" growth check failed the pre-push gate on a single noisy timing, so it now takes the helper's default two interleaved readings. The growth limit and assertions are unchanged.
 - Not done: no check against live GitHub. Remaining risk: none known.
