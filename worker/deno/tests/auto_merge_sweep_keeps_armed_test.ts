@@ -64,6 +64,7 @@ async function sweepOnePr(
         baseRefName: "main",
         headRefName: "issue-1-change",
         isDraft: false,
+        labels: [],
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {

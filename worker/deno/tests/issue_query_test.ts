@@ -22,6 +22,7 @@ import {
   fetchMergedPRsByUser,
   fetchOpenIssuesByMilestone,
   fetchOpenMilestoneClosedCounts,
+  fetchOpenPRsByUser,
   fetchOpenPRsForFleet,
   fetchRecentlyClosedPRsForFleet,
   getBlockingPRForIssue,
@@ -1256,6 +1257,109 @@ Deno.test("issue_query - fetchOpenPRsForFleet - forceRefresh bypasses a stale ca
   } finally {
     await cleanup();
   }
+});
+
+Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels re-lists a label-less cache entry (Issue #6122)", async () => {
+  const { cache, cleanup } = await makeTempCache();
+  try {
+    const old = {
+      number: 7,
+      title: "PR 7",
+      baseRefName: "main",
+      headRefName: "issue-7",
+    };
+    await cache.write("o/r", "prs_alice", [old]);
+    // Each live answer differs from the cache and from the one before.
+    let liveTitle = "live first";
+    const fn = (_args: string[]): Promise<string> => {
+      const title = liveTitle;
+      liveTitle = "live second";
+      return Promise.resolve(
+        JSON.stringify([
+          { ...old, title, labels: [{ name: "needs-human" }] },
+        ]),
+      );
+    };
+    const read = (requireLabels: boolean) =>
+      fetchOpenPRsForFleet(
+        "o/r",
+        ["alice"],
+        cache,
+        fn,
+        undefined,
+        false,
+        requireLabels,
+      );
+
+    const stale = (await read(false))[0];
+    assertEquals(stale?.title, "PR 7", "the default is served the old entry");
+    assertEquals(stale?.labels, undefined);
+
+    const relisted = (await read(true))[0];
+    assertEquals(relisted?.title, "live first", "requireLabels re-lists live");
+    assertEquals(relisted?.labels, [{ name: "needs-human" }]);
+
+    const served = (await read(true))[0];
+    assertEquals(served?.title, "live first", "served the rewritten entry");
+    assertEquals(served?.labels, [{ name: "needs-human" }]);
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("issue_query - fetchOpenPRsForFleet - requireLabels serves an empty cached listing (Issue #6122)", async () => {
+  const { cache, cleanup } = await makeTempCache();
+  try {
+    await cache.write("o/r", "prs_alice", []);
+    // Live holds a PR, so `[]` can only have come from the cache.
+    const prs = await fetchOpenPRsForFleet(
+      "o/r",
+      ["alice"],
+      cache,
+      () => Promise.resolve(JSON.stringify([{ number: 99, labels: [] }])),
+      undefined,
+      false,
+      true,
+    );
+    assertEquals(prs, []);
+  } finally {
+    await cleanup();
+  }
+});
+
+Deno.test("issue_query - parsePRListJson leaves labels unset unless every one is readable (Issue #6122)", () => {
+  const prs = parsePRListJson(JSON.stringify([
+    { number: 1, labels: [{ id: "a", name: "needs-human" }, { id: "b" }] },
+    { number: 2 },
+    { number: 3, labels: "needs-human" },
+    { number: 4, labels: [{ id: "a", name: "needs-human" }] },
+  ]));
+  assertEquals(prs.map((pr) => pr.labels), [
+    undefined,
+    undefined,
+    undefined,
+    [{ name: "needs-human" }],
+  ]);
+});
+
+Deno.test("issue_query - fetchOpenPRsByUser - requireLabels refuses a live row without labels (Issue #6122)", async () => {
+  const row = { number: 7, title: "PR 7" };
+  const list = (rows: unknown[], requireLabels: boolean) =>
+    fetchOpenPRsByUser(
+      "o/r",
+      "alice",
+      undefined,
+      () => Promise.resolve(JSON.stringify(rows)),
+      false,
+      requireLabels,
+    );
+
+  const error = await assertRejects(() => list([row], true), Error);
+  assert(error.message.includes("o/r"), error.message);
+  assert(error.message.includes("#7"), error.message);
+  assert(error.message.includes("`labels`"), error.message);
+  assertEquals((await list([{ ...row, labels: [] }], true))[0]?.labels, []);
+  assertEquals((await list([row], false))[0]?.number, 7);
 });
 
 // =============================================================================

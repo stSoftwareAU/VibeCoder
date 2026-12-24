@@ -13,7 +13,8 @@
  * consumer is served from cache without changing a single call site. The
  * per-repo path stays exactly where it was: a cache miss, a `forceRefresh`
  * read-after-write re-check, or an owner whose search failed all fall through
- * to `gh pr list` as before.
+ * to `gh pr list` as before - as does a reader that needs labels and finds a
+ * guard entry without them (Issue #6122).
  *
  * ```mermaid
  * flowchart LR
@@ -175,6 +176,10 @@ function toOpenPrEntry(pr: FleetSearchPr, author: string) {
     // draft; served from here without it, a draft looked ready to arm.
     isDraft: pr.isDraft,
     author,
+    // Issue #6122: omitted when possibly incomplete, so the sweep re-lists live.
+    ...(pr.detailTruncated
+      ? {}
+      : { labels: pr.labels.map((name) => ({ name })) }),
   };
 }
 
