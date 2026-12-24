@@ -1226,6 +1226,7 @@ Deno.test("an armed, behind PR awaiting approval waits for its review", async ()
         headRefName: "feature-42",
         baseRefName: BASE,
         isDraft: false,
+        labels: [],
       }]));
     }
     if (args[0] === "api" && args[1] === "graphql") {
@@ -1328,7 +1329,7 @@ const SKIPPED_PRS: Array<
   ["a PR with changes requested", { number: 44 }, { changesRequested: true }],
 ];
 for (const [label, pr, live] of SKIPPED_PRS) {
-  Deno.test(`a skipped PR (${label}) ends an escalated stale-parent refusal and marks its comment recovered (PR #5059 review)`, async () => {
+  Deno.test(`a skipped PR (${label}) ends an escalated stale-parent refusal and marks its comment recovered, or on hold for needs-human (PR #5059 review, Issue #6122)`, async () => {
     const refusals: BranchRefreshRefusalState = new Map([[`${VC}#44`, {
       reason: "test-merge-parents-stale" as const,
       streak: 2,
@@ -1336,6 +1337,7 @@ for (const [label, pr, live] of SKIPPED_PRS) {
       notified: true,
     }]]);
     const notifications: boolean[] = [];
+    const held: (boolean | undefined)[] = [];
     const { options } = harness({ [VC]: [pr] }, {
       prLiveState: () =>
         Promise.resolve({
@@ -1351,8 +1353,9 @@ for (const [label, pr, live] of SKIPPED_PRS) {
       repos: [VC],
       branchRefreshRefusals: {
         update: (change) => change(refusals),
-        notify: ({ active }) => {
+        notify: ({ active, heldForPerson }) => {
           notifications.push(active);
+          held.push(heldForPerson);
           return Promise.resolve();
         },
       },
@@ -1361,6 +1364,8 @@ for (const [label, pr, live] of SKIPPED_PRS) {
     // The streak ends and the waiting comment no longer says it will retry.
     assertEquals(refusals.size, 0);
     assertEquals(notifications, [false]);
+    // Only the needs-human skip is a hold (Issue #6122).
+    assertEquals(held, [label === "a needs-human PR" ? true : undefined]);
   });
 }
 

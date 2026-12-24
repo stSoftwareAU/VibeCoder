@@ -66,6 +66,8 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /**
  * Test files that mutate process-wide state (`Deno.env.set`, `Deno.chdir`).
  *
@@ -224,10 +226,6 @@ export const WALL_CLOCK_TEST_FILES: readonly string[] = [
   // separates the linear `Error:(?!:)` test from a backtracking one
   // (Issue #3431).
   "tests/failure_diagnosis_bounds_3431_test.ts",
-  // The transcript tee checks every string of a model-written stream-json
-  // line against the raw redaction; only a growth measurement separates the
-  // single forward cursor from a rescan per string (Issue #3826).
-  "tests/agent_transcript_growth_3826_test.ts",
   "tests/growth_bound_test.ts",
   "tests/plan_coverage_gate_bounds_1245_test.ts",
   // The pre-commit safety gate's dotenv/config/secrets patterns scan a staged
@@ -616,37 +614,14 @@ export const PARALLEL_UNSAFE_TEST_FILES: readonly string[] = [
  * mutation only through it — `tests/support/repo_prompts.ts`, the helper
  * that hid 33 more, opens by deleting the prompt-directory variables.
  *
+ * Comments are stripped first: prose naming a mutation is not a mutation (the
+ * helper Issue #956 introduced names the call it replaces). Losing real source
+ * is the dangerous direction, because it could hide a real mutation.
+ *
  * This is the leaf predicate. {@link reachesInTestGraph} is what the
  * manifests are actually built from, because a helper's mutation belongs to
  * every test that imports it.
  */
-/**
- * `source` with its comments removed (Issue #940).
- *
- * Both classifiers match source text, and prose is not code. Issue #956
- * drained `config_test.ts` and friends by giving `lib/config.ts` an injected
- * env lookup, and the helper it handed them opens:
- *
- * ```ts
- * // The replacement for `Deno.env.set`: a test that needs a module to see …
- * ```
- *
- * Matching that sentence claimed 40-odd suites whose whole point is that they
- * no longer mutate anything, and the drain would then have run forever
- * without ever moving a file into the fast pass. Naming a pattern in order to
- * say "do not do this" must not count as doing it.
- *
- * Block comments go whole. Line comments go only where the `//` does not
- * follow a colon, so a `https://` inside a string literal is not mistaken for
- * one — losing the rest of that line is the dangerous direction, because it
- * could hide a real mutation.
- */
-export function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
-}
-
 export function mutatesProcessState(source: string): boolean {
   return /Deno\.env\.(set|delete)|Deno\.chdir/.test(stripComments(source));
 }

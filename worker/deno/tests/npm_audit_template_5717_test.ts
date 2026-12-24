@@ -131,7 +131,13 @@ async function run(s: Scenario): Promise<Result> {
     const work = `${tmp}/work`;
     await Deno.mkdir(`${tmp}/bin`);
     await Deno.writeTextFile(`${tmp}/bin/npm`, FAKE_NPM);
-    await Deno.chmod(`${tmp}/bin/npm`, 0o755);
+    // Bash reads the fake rather than executing it: executing a file this
+    // process has just written fails with "Text file busy" when a parallel
+    // test forks while it is open for writing.
+    await Deno.writeTextFile(
+      `${tmp}/fake_npm.sh`,
+      `npm() { bash "${tmp}/bin/npm" "$@"; }\n`,
+    );
     await Deno.writeTextFile(
       `${tmp}/schedule.exit`,
       String(s.scheduleExit ?? 0),
@@ -148,7 +154,7 @@ async function run(s: Scenario): Promise<Result> {
       env: {
         EVENT_NAME: s.event ?? "pull_request",
         GITHUB_STEP_SUMMARY: `${tmp}/summary.md`,
-        PATH: `${tmp}/bin:${Deno.env.get("PATH") ?? ""}`,
+        BASH_ENV: `${tmp}/fake_npm.sh`,
       },
     }).output();
     const read = async (p: string) => {

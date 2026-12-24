@@ -60,9 +60,11 @@ to complete that issue; nothing more from a person is needed or wanted.
 - **Every PR is armed for auto-merge.** A PR is armed when it is raised and
   stays armed (owner, 25 October 2026). It merges once it has an approving
   review and CI is green; nothing else holds it. The worker never disarms a PR
-  or skips arming it because of a finding or a label. A PR left unarmed does
-  not merge even after it is approved, and every late merge causes more
-  conflicts (Issue #4291).
+  because of a finding or a label, and never skips arming it because of a
+  finding. The only label the auto-merge sweep honours is `needs-human`: it
+  leaves that PR alone until a person removes the label (owner, 1 November 2026,
+  Issue #6122). A PR left unarmed does not merge even after it is approved, and
+  every late merge causes more conflicts (Issue #4291).
 - **Requirements come from the owner.** A new gate, check, evidence
   obligation or rule that can fail or hold back a run that delivered its issue
   works against this principle. Fleet tooling (review learning, idle-task
