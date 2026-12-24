@@ -23,7 +23,11 @@ const WAITING_ENTRY: BranchRefreshRefusalEntry = {
 
 /** Post into a PR with no marker comment yet, and return the body it posts. */
 async function postedBody(
-  event: { active: boolean; lane?: "refresh" | "repair" },
+  event: {
+    active: boolean;
+    lane?: "refresh" | "repair";
+    heldForPerson?: true;
+  },
 ): Promise<string> {
   const bodies: string[] = [];
   const gh = (args: string[]): Promise<string> => {
@@ -56,6 +60,17 @@ Deno.test("notifyBranchRefreshRefusal keeps the sweep's refresh wording for the 
   assertEquals(await postedBody({ active: false }), recovered);
   assertEquals(await postedBody({ active: true, lane: "refresh" }), waiting);
   assertEquals(await postedBody({ active: false, lane: "refresh" }), recovered);
+});
+
+Deno.test("notifyBranchRefreshRefusal says a needs-human PR's refresh is on hold, not recovered (Issue #6122)", async () => {
+  assertEquals(
+    await postedBody({ active: false, heldForPerson: true }),
+    `${MARKER}\n### Branch refresh is on hold\n\nThis PR is labelled \`needs-human\`, so the auto-merge sweep leaves it alone and no longer retries the strict-base branch refresh. It resumes once the label is removed.\n`,
+  );
+  assertEquals(
+    await postedBody({ active: false }),
+    `${MARKER}\n### Branch refresh recovered\n\nThe strict-base branch refresh is no longer refused for GitHub has not finished calculating mergeability; automatic recovery continues.\n`,
+  );
 });
 
 Deno.test("notifyBranchRefreshRefusal words a repair lane as a repair waiting on mergeability, not a refused refresh (Issue #4943)", async () => {

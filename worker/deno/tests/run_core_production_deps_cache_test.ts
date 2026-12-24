@@ -204,10 +204,10 @@ Deno.test("run_core deps cache - prs_recent_merged_${limit} different limits are
 
 Deno.test("run_core deps cache - the post-scan sweep's forced refresh sees a PR raised after the 1.65 pass", async () => {
   // `ensureAutoMerge({ refreshOpenPrs: true })` lists through
-  // `fetchOpenPRsForFleet(repo, authors, cache, gh, undefined, true)`. The
-  // cache was populated by the priority 1.65 sweep, before this cycle's own
-  // PRs existed — a cached second sweep would be handed that same pre-scan
-  // list and attempt nothing new, which is the whole defect.
+  // `fetchOpenPRsForFleet` with `forceRefresh` set. The cache was populated by
+  // the priority 1.65 sweep, before this cycle's own PRs existed — a cached
+  // second sweep would be handed that same pre-scan list and attempt nothing
+  // new, which is the whole defect.
   const { cache, cleanup } = await makeTempCache();
   try {
     let openPrs: unknown[] = [];

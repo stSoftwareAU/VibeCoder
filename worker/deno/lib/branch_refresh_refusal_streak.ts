@@ -36,6 +36,11 @@ export interface BranchRefreshRefusalEvent {
    * per PR, so the latest write's wording is the one on the comment.
    */
   lane?: "refresh" | "repair";
+  /**
+   * Set when the streak ended because the PR is labelled `needs-human`, so the
+   * auto-merge sweep has stopped working on it (Issue #6122).
+   */
+  heldForPerson?: true;
 }
 
 export type BranchRefreshRefusalState = Map<string, BranchRefreshRefusalEntry>;
@@ -57,6 +62,9 @@ export async function notifyBranchRefreshRefusal(
     body = active
       ? `${marker}\n### Repair is waiting on mergeability\n\nA repair of this PR could not decide whether to merge its base on ${entry.streak} consecutive passes because ${reason}. The worker will keep retrying.\n`
       : `${marker}\n### Repair mergeability recovered\n\nA repair of this PR is no longer waiting on mergeability; automatic recovery continues.\n`;
+  } else if (!active && event.heldForPerson) {
+    body =
+      `${marker}\n### Branch refresh is on hold\n\nThis PR is labelled \`needs-human\`, so the auto-merge sweep leaves it alone and no longer retries the strict-base branch refresh. It resumes once the label is removed.\n`;
   } else {
     body = active
       ? `${marker}\n### Branch refresh is still waiting\n\nThe strict-base branch refresh has been refused on ${entry.streak} consecutive passes because ${reason}. The worker will keep retrying it.\n`

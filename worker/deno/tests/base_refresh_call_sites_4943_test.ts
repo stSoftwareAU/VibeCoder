@@ -530,6 +530,7 @@ Deno.test("production auto-merge sweep holds an overlapping behind PR instead of
         baseRefName: "main",
         headRefName: "feature",
         isDraft: false,
+        labels: [],
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {
