@@ -1017,10 +1017,21 @@ function describeDriftGitFailure(
 }
 
 /**
- * The documented repoint rule for one slice: the commit its record landed at
- * on the default branch — the commit that *added* it (Issue #2178).
+ * How to find the right `sweptAt` for one slice.
+ *
+ * A top-up is refused on the PR that writes it, before its record has landed,
+ * and its `ledger` is usually an issue URL rather than a path git can match,
+ * so it gets the merge-base (Issue #6119). For a record already on the default
+ * branch the merge-base would skip the drift since the sweep, so the hint
+ * names the commit that added the record instead. Every other slice gets the
+ * documented rule: the commit that *added* its record (Issue #2178).
  */
 function repointCommand(slice: SweepSlice, defaultRef: string): string {
+  if (TOP_UP_CHUNK_RE.test(slice.chunk)) {
+    return `git merge-base ${defaultRef} HEAD\n` +
+      `      (if its record is already on ${defaultRef}, use the commit that ` +
+      `added that record there)`;
+  }
   return `git log --diff-filter=A -1 --format=%H ${defaultRef} -- ${slice.ledger}`;
 }
 
