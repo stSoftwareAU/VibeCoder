@@ -16,8 +16,9 @@
  * side only captures its status (Issue #5074). The working directory comes from the step, job or
  * workflow `working-directory`, or a preceding `cd <dir>` (in an earlier segment
  * or on an earlier line of the same step), and must be a plain relative path
- * inside the repository. The environment keeps only
- * cargo-relevant keys (`RUSTFLAGS` and similar). The toolchain comes from a
+ * inside the repository. The environment keeps only cargo-relevant keys
+ * (`RUSTFLAGS` and similar), without CI's choice of linker, which CI installs in
+ * a step the scan does not run (Issue #5872). The toolchain comes from a
  * `dtolnay/rust-toolchain`, `actions-rust-lang/setup-rust-toolchain` or
  * `actions-rs/toolchain` step in the same job, unless the command names one.
  * A `dtolnay/rust-toolchain` ref that is a commit SHA names no toolchain.
@@ -63,7 +64,7 @@ export interface CiCargoCheck {
   workingDirectory: string;
   /** Starts with "cargo"; optional "+toolchain" is argv[1]. */
   argv: string[];
-  /** Cargo-relevant env CI sets (allow-list below). */
+  /** Cargo-relevant env CI sets (allow-list below), less its choice of linker. */
   env: Record<string, string>;
   /** Workflow file, for messages. */
   source: string;
@@ -164,11 +165,15 @@ function scalarText(value: unknown): string | undefined {
   return String(value);
 }
 
-/** Whether an env key is one of the cargo-relevant keys kept for a check. */
+/**
+ * Whether an env key is one of the cargo-relevant keys kept for a check.
+ * Output directories and the per-target linker are not kept.
+ */
 function keptEnvKey(key: string): boolean {
   if (key === "CARGO_TARGET_DIR" || key === "CARGO_BUILD_TARGET_DIR") {
     return false;
   }
+  if (key.startsWith("CARGO_TARGET_") && key.endsWith("_LINKER")) return false;
   return ENV_KEYS.has(key) || ENV_PREFIXES.some((p) => key.startsWith(p));
 }
 
@@ -414,10 +419,84 @@ function runDirectory(node: Mapping): string | undefined {
   return scalarText(defaults.run["working-directory"]);
 }
 
+/** Whether an env key holds rustc flags that cargo passes to a compile. */
+function holdsRustflags(key: string): boolean {
+  return key === "RUSTFLAGS" || key === "CARGO_ENCODED_RUSTFLAGS" ||
+    key === "CARGO_BUILD_RUSTFLAGS" ||
+    (key.startsWith("CARGO_TARGET_") && key.endsWith("_RUSTFLAGS"));
+}
+
+/** Whether an argument for the C compiler driver picks the linker it runs. */
+function picksLinker(arg: string): boolean {
+  return arg.startsWith("-fuse-ld=") || arg.startsWith("--ld-path=");
+}
+
+/**
+ * One `-C` option without its choice of linker; `null` when nothing is left.
+ * rustc reads `_` in the name as `-`.
+ */
+function withoutLinkerOption(option: string): string | null {
+  const eq = option.indexOf("=");
+  if (eq === -1) return option;
+  const name = option.slice(0, eq).replaceAll("_", "-");
+  const value = option.slice(eq + 1);
+  if (name === "linker" || name === "linker-flavor") return null;
+  if (name === "link-arg") return picksLinker(value) ? null : option;
+  if (name !== "link-args") return option;
+  const args = value.split(" ");
+  const kept = args.filter((arg) => !picksLinker(arg));
+  if (kept.length === args.length) return option;
+  return kept.every((arg) => arg === "")
+    ? null
+    : `${option.slice(0, eq + 1)}${kept.join(" ")}`;
+}
+
+/**
+ * Rustflags without CI's choice of linker (Issue #5872): CI installs that linker
+ * in a step this scan does not run, so here every link would fail before the
+ * repository's code is compiled. A value with no such flag is returned as
+ * written. An emptied value stays set, because a set `RUSTFLAGS` overrides the
+ * repository's `.cargo/config.toml` rustflags.
+ */
+function withoutLinkerChoice(key: string, text: string): string {
+  const separator = key === "CARGO_ENCODED_RUSTFLAGS" ? "\x1f" : " ";
+  // Cargo trims space-separated flags and drops empty ones.
+  const flags = separator === " "
+    ? text.split(separator).map((f) => f.trim()).filter((f) => f !== "")
+    : text.split(separator);
+  const kept: string[] = [];
+  let changed = false;
+  for (let i = 0; i < flags.length; i++) {
+    const flag = flags[i]!;
+    let prefix: string;
+    let option: string;
+    if ((flag === "-C" || flag === "--codegen") && i + 1 < flags.length) {
+      prefix = "";
+      option = flags[++i]!;
+    } else if (flag.startsWith("--codegen=")) {
+      prefix = "--codegen=";
+      option = flag.slice(prefix.length);
+    } else if (flag.startsWith("-C")) {
+      prefix = "-C";
+      option = flag.slice(prefix.length);
+    } else {
+      kept.push(flag);
+      continue;
+    }
+    const rest = withoutLinkerOption(option);
+    if (rest !== option) changed = true;
+    if (rest === null) continue;
+    if (prefix === "") kept.push(flag);
+    kept.push(`${prefix}${rest}`);
+  }
+  return changed ? kept.join(separator) : text;
+}
+
 /**
  * The env of one command: the sources merged in order (later wins), keeping
  * only the cargo-relevant keys. A kept value holding `$` names its key in
- * `expression`, since the value cannot be reproduced.
+ * `expression`, since the value cannot be reproduced. Rustflags values lose
+ * CI's choice of linker.
  */
 function resolveEnv(sources: readonly Mapping[]): {
   env: Record<string, string>;
@@ -434,7 +513,7 @@ function resolveEnv(sources: readonly Mapping[]): {
     if (isMapping(value) || Array.isArray(value)) continue;
     const text = value === null ? "" : String(value);
     if (text.includes("$")) return { env, expression: key };
-    env[key] = text;
+    env[key] = holdsRustflags(key) ? withoutLinkerChoice(key, text) : text;
   }
   return { env };
 }

@@ -21,7 +21,7 @@ import {
 
 type Gate = typeof runPrePushGate;
 
-const okGate: Gate = () =>
+const okGate: Gate = (_options) =>
   Promise.resolve({ ok: true, value: { checksRun: [] } });
 
 interface Harness {
