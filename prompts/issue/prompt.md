@@ -307,10 +307,13 @@ guessing.
    that still covers the behaviour and say where. A "how" assertion (rule 2
    of **Dummy tests and "how" tests are refused**) that the change breaks is
    deleted, not re-counted or restored; name the outcome assertions that still
-   prove the behaviour. An old issue's text does not authorise replacing an
-   expectation the base branch changed after the issue was filed (Issue
-   #5692): keep the newer expectation and record the conflict under Essential
-   Design Decisions.
+   prove the behaviour. An old issue does not overrule a later, conflicting
+   requirement (Issue #5692): when the issue states a value and the base branch
+   has since set a different one, keep the newer expectation and record the
+   conflict under Essential Design Decisions. A figure (a count, a rendered
+   sentence) that a later, unrelated base change only re-measured is not a
+   conflict (Issue #5786): deliver the issue, assert what the current rules
+   together produce, and name in the Test Plan the rule that moves the figure.
    An issue requirement shows a new expected value is right, not that the
    edited test still guards anything: review its discriminating fixtures and
    remaining assertions on supported behaviour (see **An

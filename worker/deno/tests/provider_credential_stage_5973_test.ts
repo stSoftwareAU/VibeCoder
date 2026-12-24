@@ -44,7 +44,7 @@ const TOKEN_A = "synthetic-5973-a";
 const TOKEN_B = "synthetic-5973-b";
 const claude = resolveAgentProvider(CLAUDE_PROVIDER_ID);
 
-const pick = (label: string): ProviderTokenSelector => (tokens) =>
+const pick = (label: string): ProviderTokenSelector => (tokens, _provider) =>
   tokens.find((token) => token.label === label) ?? null;
 
 async function makeHome(): Promise<{ home: string; credentialDir: string }> {

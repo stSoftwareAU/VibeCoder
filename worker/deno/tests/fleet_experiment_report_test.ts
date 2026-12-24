@@ -252,7 +252,7 @@ function followOn(
   id: number,
   followOnKind: "retry" | "pr_feedback",
   attempt: number,
-  usd?: number,
+  usd: number,
 ): LifecycleEvent {
   return event({
     kind: "follow_on",
@@ -264,9 +264,9 @@ function followOn(
     recordedAt: ago(0),
     followOn: followOnKind,
     attempt,
-    usage: usd === undefined ? "unknown" : "known",
-    pricing: usd === undefined ? "unknown" : "known",
-    ...(usd === undefined ? {} : { estimatedApiEquivalentUsd: usd }),
+    usage: "known",
+    pricing: "known",
+    estimatedApiEquivalentUsd: usd,
   });
 }
 

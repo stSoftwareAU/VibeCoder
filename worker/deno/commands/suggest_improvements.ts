@@ -245,7 +245,7 @@ export function createSuggestImprovementsCommand(
           } (dry-run)`,
           data: {
             improvements,
-            repo: repo ?? null,
+            repo: null,
           },
         };
       }
