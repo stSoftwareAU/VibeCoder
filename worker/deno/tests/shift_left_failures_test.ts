@@ -257,6 +257,8 @@ function fakeGh(opts: {
   missingLogs?: number[];
   /** Each run also fails a second locally runnable job (`cargo fmt`). */
   twoTools?: boolean;
+  /** The failing job's name and its failing steps, in place of clippy's. */
+  job?: { name: string; steps?: { name: string }[] };
   /** Actor (pusher) of each run, index-aligned with PRs 7, 8, 9. */
   pushers?: string[];
   /**
@@ -303,6 +305,7 @@ function fakeGh(opts: {
           name: "cargo clippy (warnings denied)",
           conclusion: "failure",
         }],
+        ...opts.job,
       });
       const fmt = JSON.stringify({
         id: Number(jobs[1]) + 2,
@@ -662,6 +665,25 @@ Deno.test("scan: a run with no linked PR is matched to its PR by head branch", a
     ledger.observations.map((o) => o.prNumber).sort((a, b) => a - b),
     [7, 8, 9],
   );
+});
+
+Deno.test("scan: a failing step that names no tool is not blamed on the job's tool (Issue #6092)", async () => {
+  const fake = fakeGh({
+    job: { name: "shellcheck", steps: [{ name: "Run script tests" }] },
+  });
+  const { ledger } = await scan(fake);
+  assertEquals(ledger.observations, []);
+  assert(!fake.calls.some((c) => c[0] === "issue" && c[1] === "create"));
+});
+
+Deno.test("scan: a job that names no failing step is known by its own name (Issue #6092)", async () => {
+  const fake = fakeGh({ job: { name: "shellcheck", steps: [] } });
+  const { ledger } = await scan(fake);
+  assertEquals(ledger.observations.map((o) => o.tool), [
+    "shellcheck",
+    "shellcheck",
+    "shellcheck",
+  ]);
 });
 
 Deno.test("scan: one job whose log is gone is skipped, the rest still count", async () => {

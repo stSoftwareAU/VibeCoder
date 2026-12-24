@@ -23,12 +23,17 @@ import {
   parseAttemptBlock,
   parseHeartbeatMarker,
   parseReleaseAttemptFromBody,
+  publishOrRefreshMarker,
   releaseClaim,
   renderHeartbeatBody,
   renderSupersededReleaseBody,
+  scanHeartbeatMarkers,
   seedMarkerState,
 } from "../lib/heartbeat_storage.ts";
-import { isHeartbeatOnlyBody } from "../lib/heartbeat_sweep.ts";
+import {
+  isHeartbeatOnlyBody,
+  sweepHeartbeatComments,
+} from "../lib/heartbeat_sweep.ts";
 import { readAttemptsFromComments } from "../lib/self_heal_recovery.ts";
 import type { RunOutcome } from "../lib/run_outcome.ts";
 
@@ -62,21 +67,27 @@ function fakeIssue(
   let failListing = false;
   const ghFn = (args: string[]): Promise<string> => {
     if (
-      args[0] === "api" && args[1]?.endsWith("/comments") &&
+      args[0] === "api" && args[1]?.split("?")[0]?.endsWith("/comments") &&
       args.includes("--jq") && !args.includes("-X")
     ) {
       rec.lists++;
       if (failListing) return Promise.reject(new Error("HTTP 502"));
-      return Promise.resolve(
-        JSON.stringify(
-          comments.map((c) => ({
+      // As GitHub: 30 comments a page, or per_page, and one page unless asked
+      // for all of them, printed as one array per page.
+      const size = Number(/per_page=(\d+)/.exec(args[1]!)?.[1] ?? 30);
+      const pages: string[] = [];
+      for (let at = 0; at === 0 || at < comments.length; at += size) {
+        pages.push(JSON.stringify(
+          comments.slice(at, at + size).map((c) => ({
             id: c.id,
             body: c.body,
             author: c.author,
-            updatedAt: c.updatedAt ?? null,
+            updated_at: c.updatedAt ?? null,
           })),
-        ),
-      );
+        ));
+        if (!args.includes("--paginate")) break;
+      }
+      return Promise.resolve(pages.join("\n"));
     }
     if (args[0] === "api" && args.includes("PATCH")) {
       const id = parseInt(args[1]!.split("/").pop()!, 10);
@@ -966,3 +977,144 @@ Deno.test("release collapse - a block-less 00:00 release keeps its time when mer
       `00:20 vibe-coder-50110 ${TIMEOUT_TEXT}`,
     ]);
   }));
+
+// ---------------------------------------------------------------------------
+// Long threads (Issue #6125) and tallies across a revive (Issue #6126)
+// ---------------------------------------------------------------------------
+
+const REPO = "stSoftwareAU/VibeCoder";
+const FLEET = ["Vibecoderbot", "stsvcbot"];
+
+/** Ordinary comments that push whatever follows them past the first page. */
+function chatter(count: number) {
+  return Array.from({ length: count }, (_, i) => ({
+    id: i + 1,
+    body: `comment ${i + 1}`,
+    author: "someone",
+  }));
+}
+
+/** A released comment carrying a tally of three attempts. */
+function releasedWithThree(machineId: string, id: number) {
+  return {
+    id,
+    body: renderHeartbeatBody({
+      machineId,
+      epoch: 0,
+      released: true,
+      attempts: {
+        total: 3,
+        attempts: [T(1, 0), T(2, 0), T(3, 0)].map((epoch) => ({
+          epoch,
+          host: "vibe-coder-27384",
+          text: "released",
+        })),
+      },
+    }, () => T(3, 0)),
+  };
+}
+
+/** Beat without a claim comment of our own, as a keep-alive does. */
+async function beat(
+  gh: ReturnType<typeof fakeIssue>,
+  dir: string,
+  machineId: string,
+  epoch: number,
+) {
+  const result = await publishOrRefreshMarker(
+    dir,
+    REPO,
+    4174,
+    { machineId, ghFn: gh.ghFn, allowedAuthors: FLEET },
+    () => epoch,
+  );
+  assert(result.ok, "the beat must publish");
+}
+
+Deno.test("release collapse - a tally past the first page of comments is extended (Issue #6125)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "collapse-pages-" });
+  try {
+    const gh = fakeIssue([...chatter(130), releasedWithThree(HOST_A, 131)]);
+    await claim(gh, dir, HOST_B, 200, T(4, 0));
+    await release(gh, dir, HOST_B, T(4, 30));
+
+    const canonical = gh.comments.find((c) => c.id === 131)!;
+    assertStringIncludes(canonical.body, "**Attempts on this issue:** 4");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("heartbeat markers - the scan and the sweep see a marker past the first page (Issue #6125)", async () => {
+  const gh = fakeIssue([...chatter(130), releasedWithThree(HOST_A, 131)]);
+
+  const markers = await scanHeartbeatMarkers(REPO, 4174, gh.ghFn, FLEET);
+  assertEquals(markers.map((m) => m.machineId), [HOST_A]);
+
+  const swept = await sweepHeartbeatComments(REPO, 4174, gh.ghFn, {
+    allowedAuthors: FLEET,
+    dryRun: true,
+  });
+  assertEquals(swept.scanned, 1);
+});
+
+Deno.test("release collapse - reviving this host's released comment keeps its tally (Issue #6126)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "collapse-revive-" });
+  try {
+    const gh = fakeIssue();
+    await claim(gh, dir, HOST_A, 100, T(3, 0));
+    await release(gh, dir, HOST_A, T(3, 10));
+    await claim(gh, dir, HOST_A, 200, T(3, 20));
+    await release(gh, dir, HOST_A, T(3, 30));
+
+    await beat(gh, dir, HOST_A, T(4, 0));
+    const canonical = gh.comments.find((c) => c.id === 100)!;
+    assertEquals(parseHeartbeatMarker(canonical.body)?.cleared, false);
+    // A second beat past the refresh window must not lose it either.
+    await beat(gh, dir, HOST_A, T(4, 30));
+    await release(gh, dir, HOST_A, T(5, 0));
+
+    assertStringIncludes(canonical.body, "**Attempts on this issue:** 3");
+    assertStringIncludes(canonical.body, "- 03:10 `vibe-coder-27384`");
+    assertEquals(gh.rec.posts, 0);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("release collapse - adopting a released comment on a host with no state keeps its tally (Issue #6126)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "collapse-adopt-" });
+  try {
+    const gh = fakeIssue([releasedWithThree(HOST_A, 50)]);
+    await beat(gh, dir, HOST_B, T(4, 0));
+    const adopted = gh.comments.find((c) => c.id === 50)!;
+    assertEquals(parseHeartbeatMarker(adopted.body)?.machineId, HOST_B);
+    await release(gh, dir, HOST_B, T(4, 30));
+
+    assertStringIncludes(adopted.body, "**Attempts on this issue:** 4");
+    assertStringIncludes(adopted.body, "- 04:30 `vibe-coder-50110`");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});
+
+Deno.test("release collapse - adopting a first release without a tally counts it as one attempt (Issue #6126)", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "collapse-adopt-one-" });
+  try {
+    const gh = fakeIssue([{
+      id: 50,
+      body: renderHeartbeatBody(
+        { machineId: HOST_A, epoch: 0, released: true, outcome: TIMEOUT },
+        () => T(3, 0),
+      ),
+    }]);
+    await beat(gh, dir, HOST_B, T(4, 0));
+    await release(gh, dir, HOST_B, T(4, 30));
+
+    const adopted = gh.comments.find((c) => c.id === 50)!;
+    assertStringIncludes(adopted.body, "**Attempts on this issue:** 2");
+    assertStringIncludes(adopted.body, "- 03:00 `vibe-coder-27384`");
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

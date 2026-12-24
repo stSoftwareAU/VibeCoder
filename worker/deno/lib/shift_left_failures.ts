@@ -804,7 +804,10 @@ async function observeRepo(
     for (const job of jobs) {
       if (seen.has(job.id)) continue;
       const step = job.steps?.[0]?.name ?? "";
-      const tool = detectTool(step) ?? detectTool(job.name);
+      // Only a job that names no failing step falls back to its own name: a
+      // job runs several steps, so its name can blame a tool that passed
+      // (Issue #6092).
+      const tool = detectTool(step || job.name);
       if (tool === null) continue;
       let raw: string;
       try {
