@@ -17,7 +17,7 @@ import {
   DEFAULT_LOG_MAX_ROTATIONS,
   rotateAllLogs,
 } from "../lib/log_rotation.ts";
-import { stripComments } from "../lib/parallel_unsafe_test_manifest.ts";
+import { stripComments } from "../lib/ts_comment_strip.ts";
 
 async function makeTmp(): Promise<string> {
   return await Deno.makeTempDir({ prefix: "self_heal_events_" });
