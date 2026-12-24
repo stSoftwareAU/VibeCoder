@@ -82,6 +82,19 @@ const GIT_SAFE_DIRECTORY_NAMES = [
 ];
 
 /**
+ * Names the operating system writes into a process itself, by platform
+ * (Issue #5741). macOS adds `__CF_USER_TEXT_ENCODING` even to a process started
+ * with an empty environment, so `clearEnv` cannot keep it out. It holds a user
+ * id and text-encoding numbers, not a credential. On any other platform the
+ * name could only have come from the worker, so it is a leak there.
+ */
+const PLATFORM_SET_NAMES: Partial<
+  Record<typeof Deno.build.os, readonly string[]>
+> = {
+  darwin: ["__CF_USER_TEXT_ENCODING"],
+};
+
+/**
  * The task body a repository would declare: it lists the child's variable
  * names on one line that starts `ENV `, then reports the invoking uid `sudo`
  * recorded and the account the task ran as on a line that starts `SUDO `, then fails so the gate reports it. One
@@ -187,17 +200,23 @@ function ranThroughSudoDrop(output: string): boolean {
 }
 
 /**
- * Assert the child saw only names the allowlist, the shell, the task runner or
- * the build cache put there. The parent credential is not among them. The
- * names `sudo` adds, and the git safe.directory names (Issue #4927), are
- * permitted only when the child ran through the drop to the untrusted account.
+ * Assert the child saw only names the allowlist, the shell, the task runner,
+ * the build cache or the platform put there. The parent credential is not
+ * among them. The names `sudo` adds, and the git safe.directory names (Issue
+ * #4927), are permitted only when the child ran through the drop to the
+ * untrusted account. `os` defaults to this host and is passed only so both
+ * platforms' contracts can be asserted anywhere.
  */
-export function assertOnlyAllowlistedNames(output: string): void {
+export function assertOnlyAllowlistedNames(
+  output: string,
+  os: typeof Deno.build.os = Deno.build.os,
+): void {
   const permitted = new Set([
     ...ALLOWED_ENV_NAMES,
     ...SHELL_SET_NAMES,
     ...DENO_TASK_SET_NAMES,
     ...BUILD_CACHE_NAMES,
+    ...(PLATFORM_SET_NAMES[os] ?? []),
     ...(ranThroughSudoDrop(output)
       ? [...SUDO_SET_NAMES, ...GIT_SAFE_DIRECTORY_NAMES]
       : []),

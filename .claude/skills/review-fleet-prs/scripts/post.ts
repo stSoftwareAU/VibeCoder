@@ -2,6 +2,7 @@ import {
   type EarlierFinding,
   earlierFindingGaps,
   verifiedEarlierDisproofs,
+  withCodeOwedFindings,
 } from "../../../../worker/deno/lib/earlier_findings.ts";
 import {
   applyCapabilityJudgement,
@@ -514,7 +515,8 @@ export type TestGatePr = Pick<
 /**
  * What to do with a review: `retry` when a check could not run (nothing is
  * posted), else the outcome and the review with the test-change findings
- * appended. `testReview` lists the approved changes; `hold` says why the owner
+ * appended; one already carried as an earlier-finding gap is not appended again
+ * (#5791). `testReview` lists the approved changes; `hold` says why the owner
  * decides (Issue #4655).
  */
 export type PostDecision =
@@ -566,7 +568,7 @@ export async function decidePostOutcome(
   if (assessment.retry !== undefined) return { retry: assessment.retry };
   const withFindings: FableReview = {
     ...review,
-    findings: [...review.findings, ...assessment.findings],
+    findings: withCodeOwedFindings(review.findings, assessment.findings),
   };
   const held = assessment.ownerReasons.length > 0;
   return {

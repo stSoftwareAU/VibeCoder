@@ -311,7 +311,7 @@ const JS_TS_EXTENSIONS = [
   ".cjs",
 ];
 const TEST_PATH =
-  /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)s?\.[^/]+$/i;
+  /(?:(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)s?\.[^/]+$)/i;
 const DIFF_FLAGS = [
   "--unified=0",
   "--no-color",

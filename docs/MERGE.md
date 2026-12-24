@@ -857,8 +857,9 @@ Paths checked:
   `/review-fleet-prs` reviewer gate (for Dependabot PRs) disarm an arming a
   fleet account made (for the gate, the reviewer) when the base takes the gated
   merge, then route the PR normally (`disarmStaleArming` in
-  `pr_auto_merge.ts`). This covers an arming by an older worker, or one GitHub
-  carried across a retarget. A base known to be strict or queued keeps
+  `pr_auto_merge.ts`). The sweep and the command leave a `needs-human` PR alone
+  (Issue #6122), so its arming stays. This covers an arming by an older worker,
+  or one GitHub carried across a retarget. A base known to be strict or queued keeps
   its arming, whatever rules the token can see. Where neither could be read the
   base is treated as needing the gated merge, as arming treats it, so the
   arming comes off and the next scan re-reads the base. An unreadable arming or
@@ -936,6 +937,8 @@ Residual GitHub limitations:
   is never disarmed. On a base that takes the gated merge, GitHub can still
   land a behind head, or one with a change request, through it. Only strict
   required checks or a merge queue close this.
+- The same holds for a `needs-human` PR that was already armed: neither the
+  sweep nor the command disarms it (Issue #6122).
 
 #### The milestone base is behind the default branch
 
@@ -1096,6 +1099,14 @@ Two changes close that window:
   meets a draft (at creation, or from a listing written before the field
   existed) returns the typed `draft` outcome, logged at info. A draft is the
   author asking for eyes — marking it ready is what puts it back in the sweep.
+- **A `needs-human` PR is left alone** (Issue #6122). It waits on a person, so
+  the sweep skips it before anything else and logs the skip. There is no base
+  check, draft self-heal, arming, branch update or merge. The sweep does not
+  disarm it either, so an already armed PR stays armed, even on a base that
+  takes the gated direct merge. It returns to the sweep once the label is
+  removed. If a branch-refresh refusal it had already posted a
+  diagnostic comment about is still recorded, the sweep clears that record and
+  updates the comment once to say the refresh is on hold.
 - **Orphaned fleet drafts are readied and armed** (Issue #4952). A fleet draft
   that nothing else will ever mark ready — its issue has no live claim and its
   body does not open with the draft-continuation marker — is the one draft the
@@ -1291,21 +1302,24 @@ repeatedly acquiring a branch lock for a refresh the shared policy refuses.
 Conflicts, failing CI and requested changes remain actionable.
 
 Every fleet PR is armed for auto-merge and stays armed (Issue #4291), except on
-a base that takes the gated direct merge: there any fleet arming is removed, and
-the PR lands through that merge instead
-([Issue \#5693](#merge-result-freshness-issue-5693)). On a base that arms, PRs
-do not merge until they have a review approval and CI is green, and GitHub
-enforces both; a base that takes the gated direct merge follows the
-[gated-merge rules](#merge-result-freshness-issue-5693) instead. No review,
-finding or label withholds arming or disarms a PR; only the gated-merge routing,
-the routing holds above (a closed milestone route, a retargeted base, a
-retargeted sync PR, an open-children summary PR) and a draft do. The only drafts
-the sweep arms are an orphaned fleet draft, which it readies first (Issue
-\#4952), and a draft continuation with a promotion record for its live head
-(Issue #5996); see _Drafts are skipped, not failed_ above. When a pre-PR
-verifier finding or a Standards violation survives its recovery turn on an
-existing PR (Issues #3382, \#3796), the completion phase posts the findings on
-that PR and still arms it. A top-level findings comment whose first line is
+a base that takes the gated direct merge: there any fleet arming is removed
+(except on a `needs-human` PR, below), and the PR lands through that merge
+instead ([Issue \#5693](#merge-result-freshness-issue-5693)). On a base that
+arms, PRs do not merge until they have a review approval and CI is green, and
+GitHub enforces both; a base that takes the gated direct merge follows the
+[gated-merge rules](#merge-result-freshness-issue-5693) instead. No review or
+finding withholds arming, and no label disarms a PR; only the gated-merge
+routing, the routing holds above (a closed milestone route, a retargeted base, a
+retargeted sync PR, an open-children summary PR) and a draft withhold arming or
+disarm. The only label the auto-merge sweep honours is `needs-human`: it leaves
+that PR alone, so it neither arms, disarms nor merges it, on any base
+(Issue #6122). Arming when a PR is raised (`enableAutoMerge`) reads no label.
+The only drafts the sweep arms are an orphaned fleet draft, which it readies
+first (Issue \#4952), and a draft continuation with a promotion record for its
+live head (Issue #5996); see _Drafts are skipped, not failed_ above. When a
+pre-PR verifier finding or a Standards violation survives its recovery turn on
+an existing PR (Issues #3382, \#3796), the completion phase posts the findings
+on that PR and still arms it. A top-level findings comment whose first line is
 `<!-- vibe-pre-pr-verifier-hold -->` and whose author is a fleet login is
 actionable feedback, including when this host wrote it; a fleet eyes reaction
 prevents repeat processing (Issue \#3798).

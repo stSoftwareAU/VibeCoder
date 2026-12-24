@@ -365,6 +365,8 @@ export const CENSUS_SCAN_GATE_COVERAGE: Record<SkipReason, CensusGateCoverage> =
     // cross-milestone hold (Issue #2173) through
     // {@link RepoCensusInput.openMilestones}, which is what kept refusing
     // GRQ-AutoTrader#662 while this map already claimed the gate modelled.
+    // Issue #5763: {@link RepoCensusInput.milestoneReleasedIssues} lifts that
+    // hold where the claim gate itself releases it.
     "dependency-blocked": "modelled",
     // Issue #2873: modelled from the issue body's machine-owned
     // `Deferred until` line, exactly as `isTimeDeferred` reads it for
@@ -711,15 +713,21 @@ export interface RepoCensusInput {
    * They carry the cross-milestone hold (Issue #2173) across to the census: a
    * *closed* same-repo dependency that belongs to another still-open milestone
    * has not reached the default branch yet, so the scan keeps refusing the
-   * dependant with a permanent `dependency-blocked`. The census cannot see a
-   * closed issue's milestone, so it models the hold's precondition — some
-   * milestone other than the candidate's own is open — which is the same
-   * under-counting direction this module already prefers.
+   * dependant with a permanent `dependency-blocked`. These titles say whether
+   * that hold *can* fire (some milestone other than the candidate's own is
+   * open); {@link RepoCensusInput.milestoneReleasedIssues} carries the claim
+   * gate's own verdict for the closed dependencies (Issue #5763).
    *
    * Omitted → no cross-milestone hold is applied, preserving the pre-#2455
    * behaviour exactly as `openPRs` does.
    */
   openMilestones?: ReadonlySet<string>;
+  /**
+   * Issues whose closed same-repo dependencies the claim gate releases, from
+   * `collectMilestoneReleasedIssues` (Issue #5763). Omitted, or an issue not
+   * in it → the hold stays while another milestone is open.
+   */
+  milestoneReleasedIssues?: ReadonlySet<number>;
   /** Closed prerequisites with successful deployment evidence this scan. */
   deployedPrerequisites?: ReadonlySet<number>;
   /**
@@ -1043,13 +1051,12 @@ function isMergedPrBlocked(issue: CensusIssue, mergedPRs: ClosedPR[]): boolean {
  * The cross-milestone hold (Issue #2173) is modelled through `openMilestones`
  * (Issue #2455). The scan keeps refusing a dependant whose *closed* same-repo
  * dependency belongs to another milestone of this repo that is still open —
- * that dependency's code has not reached the default branch yet. The closed
- * dependency's milestone is not in the open-issue set this function is given,
- * so the census models the hold's precondition instead: the repo has an open
- * milestone other than the candidate's own, so the hold can fire. That errs
- * towards under-counting, the direction this module prefers — where no other
- * milestone is open the hold cannot fire and the issue stays claimable, so a
- * genuine inversion is still reported.
+ * that dependency's code has not reached the default branch yet.
+ * `openMilestones` says whether the hold *can* fire (the repo has an open
+ * milestone other than the candidate's own); `milestoneReleasedIssues` carries
+ * the claim gate's own verdict for the closed dependencies (Issue #5763), and
+ * an issue not in it stays held. Where no other milestone is open the hold
+ * cannot fire and the issue stays claimable.
  *
  * Deployment prerequisites remain held until positive deployment evidence,
  * independently of milestone state (Issue #5725). Missing evidence holds.
@@ -1064,6 +1071,7 @@ function isDependencyBlockedByOpenIssue(
   openIssueNumbers: ReadonlySet<number>,
   openMilestones: ReadonlySet<string> = new Set<string>(),
   deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
+  milestoneReleasedIssues: ReadonlySet<number> = new Set<number>(),
 ): boolean {
   if (issue.body === undefined) return false;
   const deploymentHeld = extractDeploymentPrerequisites(issue.body).some(
@@ -1084,7 +1092,7 @@ function isDependencyBlockedByOpenIssue(
     if (!sameRepo) return true;
     if (openIssueNumbers.has(ref.number)) return true;
     // Closed, but the cross-milestone hold (Issue #2173) may still apply.
-    return otherMilestoneOpen;
+    return otherMilestoneOpen && !milestoneReleasedIssues.has(issue.number);
   });
 }
 
@@ -1176,6 +1184,7 @@ function hasSuppressingWorkOn(
   openMilestones: ReadonlySet<string>,
   nowMs: number = Date.now(),
   deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
+  milestoneReleasedIssues: ReadonlySet<number> = new Set<number>(),
 ): boolean {
   return issues.some((issue) => {
     if (!isUnblockedFor(issue, LABEL_DEFAULTS.workOnLabel)) return false;
@@ -1188,6 +1197,7 @@ function hasSuppressingWorkOn(
         openMilestones,
         nowMs,
         deployedPrerequisites,
+        milestoneReleasedIssues,
       ),
     );
   });
@@ -1208,6 +1218,7 @@ function censusVisibleRefusal(
   openMilestones: ReadonlySet<string>,
   nowMs: number = Date.now(),
   deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
+  milestoneReleasedIssues: ReadonlySet<number> = new Set<number>(),
 ): SkipReason | undefined {
   if (isMergedPrBlocked(issue, mergedPRs)) return "merged-pr-permanent";
   if (isTimeDeferred(issue.body ?? "", nowMs)) return "time-deferred";
@@ -1221,6 +1232,7 @@ function censusVisibleRefusal(
       openIssueNumbers,
       openMilestones,
       deployedPrerequisites,
+      milestoneReleasedIssues,
     )
   ) {
     return "dependency-blocked";
@@ -1245,6 +1257,7 @@ function countUnblocked(
   blankStreamHeld = false,
   nowMs: number = Date.now(),
   deployedPrerequisites: ReadonlySet<number> = new Set<number>(),
+  milestoneReleasedIssues: ReadonlySet<number> = new Set<number>(),
 ): {
   counts: UnblockedCounts;
   prBlocked: number;
@@ -1287,6 +1300,7 @@ function countUnblocked(
     openMilestones,
     nowMs,
     deployedPrerequisites,
+    milestoneReleasedIssues,
   );
   // Issue #2922: `selectHighestPriority`'s Priority 2 rule drops every
   // `work-on` candidate whose repo+milestone stream matches a PR-blocked
@@ -1413,6 +1427,7 @@ function countUnblocked(
         openIssueNumbers,
         openMilestones,
         deployedPrerequisites,
+        milestoneReleasedIssues,
       )
     ) {
       dependencyBlocked += 1;
@@ -1580,6 +1595,7 @@ export function buildIdleDecisionCensus(opts: {
       input.blankStreamHeld ?? false,
       Date.now(),
       input.deployedPrerequisites,
+      input.milestoneReleasedIssues,
     );
     const { verdict, availableStreams, occupiedStreams } = availabilityFor(
       input.issues,

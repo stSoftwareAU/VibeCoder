@@ -16,7 +16,8 @@ open. Closes #5693
 - **A PR whose base cannot be read is held** rather than armed blind.
 - **A fleet arming already in place is removed** (`disarmStaleArming`) wherever
   the routing would take the gated merge. GitHub carries an arming across a
-  retarget, and the sweeps left it there.
+  retarget, and the sweeps left it there. The live sweep and the command leave
+  a `needs-human` PR alone (Issue #6122, on main).
 - **Strictness and the merge queue are asked whatever rules are visible.** The
   rules endpoint does not show classic protection, so a base whose strict checks
   are there, or whose only visible rule is a merge queue, now arms native
@@ -186,7 +187,8 @@ Tests:
 
 - `worker/deno/tests/stale_arming_5693_test.ts` (new): whose arming is removed
   and on which bases, unreadable answers, and re-arming on the next scan,
-  through the command's sweep and the worker's live sweep.
+  through the command's sweep and the worker's live sweep, including a
+  `needs-human` PR that stays armed on a non-strict base.
 - `worker/deno/tests/pr_maintenance_command_5693_test.ts` (new): the real
   command reports an unreadable base as skipped, not failed.
 - `worker/deno/tests/stale_approval_changes_requested_5693_test.ts`: the hold on
@@ -229,6 +231,9 @@ Edited expectations:
   after the gate" is now "read after the gate", following the message.
 - `worker/deno/tests/review_fleet_prs_upkeep_failure_2891_test.ts`: the failure
   line carries `enableAutoMerge`'s wording and still asserts the cause.
+- `worker/deno/tests/stale_arming_5693_test.ts`: after merging main, its fake
+  `gh pr list` answers `labels`, which the live sweep's listing now requires
+  (Issue #6122). No assertion changed.
 - Fixture-only edits, no assertion changed: eight tests in
   `pr_auto_merge_test.ts` declare a readable strict base;
   `auto_merge_sweep_keeps_armed_test.ts` keeps the new arming read out of its
@@ -264,16 +269,19 @@ Residual limits, in `docs/MERGE.md` unless marked:
 - GitHub's merge API takes no expected base, so one round trip stays open on a
   gated merge. A bypass actor is not held by branch protection.
 - An arming made outside the fleet stays on a non-strict base.
+- A `needs-human` PR that is already armed stays armed, so on a non-strict base
+  GitHub can still land it behind (Issue #6122).
 - `milestone/**` children can land behind their branch; the rollup validates the
   combined result (Issue #2623).
 - On bases that use native `--auto` the worker reads no reviews; GitHub decides
   there.
 - Owner step: strict required checks or a merge queue on each default branch
-  close the first two, apart from bypass actors.
+  close the first three, apart from bypass actors.
 - Not in the doc: the reviewer's `--watch` mode keeps its base answers for the
   life of the process.
 
-Found, filed separately: #6122, the live sweep's `needs-human` skip never fires
-because its listing carries no labels. It predates this PR.
+Found and filed separately: #6122, the live sweep's `needs-human` skip never
+fired because its listing carried no labels. It is fixed on main and merged into
+this branch.
 
 Not done: no live GitHub merge was performed.

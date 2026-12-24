@@ -20,20 +20,24 @@
  *    replaces; it is now covered by a test, so it cannot quietly stop being
  *    true.
  * 3. **Auto-merge follows the base** (Issue #3433) — every swept PR
- *    passes the base check before any arming or branch update (the GraphQL
- *    read is skipped only for an unarmed, non-fix PR on a milestone base); a
+ *    passes the base check before any arming or branch update (a
+ *    `needs-human` PR is skipped before it, see item 4; the GraphQL read is
+ *    skipped only for an unarmed, non-fix PR on a milestone base); a
  *    milestone-fix PR off its milestone branch, or a PR moved onto the default branch, is disarmed,
  *    so a retarget cannot land a milestone's work unreviewed. It is moved back
  *    onto the base it was opened against, or closed and its issue redone —
  *    never held for a human (Issue #4304).
  * 4. **Every PR is armed for auto-merge** (Issue #4291) — PRs do not merge
  *    until they have a review approval and CI is green, and GitHub enforces
- *    both. The sweep never withholds arming, or disarms, for a review, a
- *    finding or a label; only the routing holds in item 3 disarm, plus a
- *    fleet arming on a base that takes the gated direct merge, which lands
- *    such a PR instead (Issue #5693). The one exception to arming is a draft,
- *    which GitHub will not arm: it is armed only once
- *    item 5 has marked it ready.
+ *    both. The sweep never withholds arming, or disarms, for a review or a
+ *    finding, nor for any label but `needs-human`; only the routing holds in
+ *    item 3 disarm, plus a fleet arming on a base that takes the gated direct
+ *    merge, which lands such a PR instead (Issue #5693). A PR labelled
+ *    `needs-human` waits on a person (owner rule 2026-11-01), so the sweep
+ *    leaves it alone entirely — no base check, arming, branch update or merge,
+ *    and it does not disarm it either, even on a gated base. The other
+ *    exception to arming is a draft, which GitHub will not arm: it is armed
+ *    only once item 5 has marked it ready.
  * 5. **An orphaned fleet draft is readied, then armed** (Issue #4952) — a
  *    draft whose issue has no live claim and whose body does not open with a
  *    draft-continuation marker is marked ready by the
@@ -56,7 +60,7 @@ import {
 } from "./pr_auto_merge.ts";
 import {
   BRANCH_REFRESH_REFUSAL_THRESHOLD,
-  type BranchRefreshRefusalEntry,
+  type BranchRefreshRefusalEvent,
   type BranchRefreshRefusalState,
   classifyTransientBranchRefreshRefusal,
   clearBranchRefreshRefusal,
@@ -145,12 +149,7 @@ export interface SweepAutoMergeOptions {
     update: (
       change: (state: BranchRefreshRefusalState) => Promise<void>,
     ) => Promise<void>;
-    notify: (event: {
-      repo: string;
-      prNumber: number;
-      entry: BranchRefreshRefusalEntry;
-      active: boolean;
-    }) => Promise<void>;
+    notify: (event: BranchRefreshRefusalEvent) => Promise<void>;
   };
   /**
    * Whether a base branch is behind a GitHub merge queue (Issue #4424). An
@@ -274,17 +273,25 @@ export async function sweepAutoMerge(
     defer: (notice: DeferredRefusalNotice) => void,
     repo: string,
     prNumber: number,
+    { heldForPerson = false }: { heldForPerson?: boolean } = {},
   ) => {
     const previous = clearBranchRefreshRefusal(refusalState, repo, prNumber);
     if (previous?.notified) {
       defer({
-        event: { repo, prNumber, entry: previous, active: false },
+        event: {
+          repo,
+          prNumber,
+          entry: previous,
+          active: false,
+          ...(heldForPerson ? { heldForPerson: true as const } : {}),
+        },
         onPosted: () =>
-          logger.info("Auto-merge branch-refresh refusal recovered", {
-            repo,
-            prNumber,
-            reason: previous.reason,
-          }),
+          logger.info(
+            heldForPerson
+              ? "Auto-merge branch-refresh on hold for a needs-human PR"
+              : "Auto-merge branch-refresh refusal recovered",
+            { repo, prNumber, reason: previous.reason },
+          ),
         onFailed: (err) =>
           logger.warn("Could not update branch-refresh diagnostic comment", {
             repo,
@@ -296,7 +303,8 @@ export async function sweepAutoMerge(
   };
 
   /**
-   * End a PR's refusal streak (and mark a notified comment recovered). Every
+   * End a PR's refusal streak (and mark a notified comment recovered, or on
+   * hold when `heldForPerson` is set for a `needs-human` PR, Issue #6122). Every
    * skip, a permanent refusal and a successful refresh end it, as consecutive
    * transient refusals are what the streak counts. Only a pass whose evidence
    * is a mergeability reading sets `mergeabilityOnly`: that reading cannot
@@ -306,14 +314,17 @@ export async function sweepAutoMerge(
   const clearRefusal = (
     repo: string,
     prNumber: number,
-    mergeabilityOnly = false,
+    { mergeabilityOnly = false, heldForPerson = false }: {
+      mergeabilityOnly?: boolean;
+      heldForPerson?: boolean;
+    } = {},
   ) =>
     updateRefusals((state, defer) => {
       if (
         mergeabilityOnly &&
         state.get(`${repo}#${prNumber}`)?.reason === "test-merge-parents-stale"
       ) return Promise.resolve();
-      clearInState(state, defer, repo, prNumber);
+      clearInState(state, defer, repo, prNumber, { heldForPerson });
       return Promise.resolve();
     });
 
@@ -398,7 +409,7 @@ export async function sweepAutoMerge(
         if (
           pr.labels?.some((l) => l.name?.toLowerCase() === "needs-human")
         ) {
-          await clearRefusal(repo, pr.number);
+          await clearRefusal(repo, pr.number, { heldForPerson: true });
           logger.info(
             "Auto-merge sweep: skipping needs-human PR — it waits on a person",
             { repo, prNumber: pr.number },
@@ -640,7 +651,7 @@ export async function sweepAutoMerge(
         }
 
         if (!armedNow || reading.mergeable !== "UNKNOWN") {
-          await clearRefusal(repo, pr.number, true);
+          await clearRefusal(repo, pr.number, { mergeabilityOnly: true });
         }
 
         try {

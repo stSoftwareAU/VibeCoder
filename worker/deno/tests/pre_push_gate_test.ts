@@ -3029,6 +3029,47 @@ Deno.test("runPrePushGate: CI clippy runs exactly as the workflow wrote it, in i
   }
 });
 
+Deno.test("runPrePushGate: a linker CI installs in its own step is not asked for locally, so clippy judges the code (Issue #5872)", async () => {
+  const { root, clone, stdin } = await makeRepoWithFiles({
+    ...RUST_FILES,
+    ".github/workflows/ci.yml": RUST_WORKFLOW.replace(
+      '  RUSTFLAGS: "-D warnings"',
+      '  RUSTFLAGS: "-D warnings -C link-arg=-fuse-ld=mold"',
+    ),
+  });
+  try {
+    const calls: RanCall[] = [];
+    const passing = scriptedRunner(() => ({}), calls);
+    // Like the container, which has no mold: stderr observed from cargo 1.99.1.
+    const runner: PreFlightRunner = async (command, options) => {
+      const ran = await passing(command, options);
+      const linksWithMold = /^cargo (\+\S+ )?clippy/.test(command) &&
+        !command.endsWith("--version") &&
+        options.env?.RUSTFLAGS?.includes("-fuse-ld=mold");
+      if (!linksWithMold) return ran;
+      return {
+        started: true,
+        code: 101,
+        stdout: "",
+        stderr:
+          "error: linking with `cc` failed: exit status: 1\n  = note: collect2: fatal error: cannot find 'ld'\n          compilation terminated.\n\nerror: could not compile `t` (build script) due to 1 previous error\n",
+      };
+    };
+    const result = await runPrePushGate({
+      cwd: clone,
+      stdin,
+      preFlightCommands: [],
+      runner,
+      findCiCargo: repoCiCargoChecks,
+    });
+    assert(result.ok, result.ok ? "" : result.error.message);
+    assertEquals(ciRuns(calls).map((c) => c.command), [CLIPPY_CMD]);
+    assertEquals(ciRuns(calls)[0]?.env, { RUSTFLAGS: "-D warnings" });
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
 Deno.test("repoShellcheckPolicy: repository workflows distinguish execution from logging and script data", async () => {
   const repo = new URL("../../../", import.meta.url).pathname;
   // Preserve host safe.directory settings when reading the real checkout.
@@ -7062,60 +7103,97 @@ Deno.test("runPrePushGate: a push that adds, deletes or renames a source runs th
   }
 });
 
-Deno.test("runPrePushGate: a 400-file test:unit block still names the failing tests after the head/tail cut (Issue #5113)", async () => {
-  const { root, clone, stdin } = await makeUnitTestRepo(async (c) => {
-    await editFoo(c);
-    for (let i = 0; i < 399; i++) {
-      await Deno.writeTextFile(
-        `${c}/worker/deno/tests/f${i}_test.ts`,
-        "export {};\n",
+// The ANSI lines were copied from real deno 2.9.9 output under FORCE_COLOR=1
+// (Issue #5729).
+for (
+  const [name, failures] of [
+    [
+      "still names the failing tests",
+      ["adds => ./tests/f1_test.ts:3:6", "subtracts => ./tests/f2_test.ts:9:6"],
+    ],
+    ["that names no test still shows the closing FAIL line", []],
+  ] as const
+) {
+  Deno.test(`runPrePushGate: a 400-file test:unit block ${name} after the head/tail cut (Issue #5113)`, async () => {
+    const { root, clone, stdin } = await makeUnitTestRepo(async (c) => {
+      await editFoo(c);
+      for (let i = 0; i < 399; i++) {
+        await Deno.writeTextFile(
+          `${c}/worker/deno/tests/f${i}_test.ts`,
+          "export {};\n",
+        );
+      }
+    });
+    try {
+      const dot = "\x1b[0m\x1b[38;5;245m.\x1b[0m";
+      const stack = "    at fn (file:///x/lib/foo.ts:1:1)\n".repeat(5);
+      const budget =
+        "FAIL: every test in tests/f7_test.ts (2, 2.69s) is over the 1.00s unit-test budget — find what the mocks miss and make it fast, or list the file in INTEGRATION_TEST_FILES or SLOW_UNIT_TEST_KEEP_FILES with a reason (Issue #2642)";
+      const named = failures.length > 0;
+      const stdout = [
+        "\n=== deno test: parallel pass — 400 requested parallel-safe unit test file(s)",
+        ...Array.from({ length: 3000 }, () => dot),
+        ...(named
+          ? [
+            " ERRORS ",
+            "",
+            ...failures.flatMap((
+              f,
+            ) => [f, "error: AssertionError: nope", stack]),
+            " FAILURES ",
+            "",
+            ...failures,
+            "",
+            "FAILED | 2998 passed | 2 failed (9s)",
+            "=== parallel pass: FAILED in 9.1s",
+          ]
+          : [
+            "ok | 3000 passed | 0 failed (9s)",
+            "=== parallel pass: PASSED in 9.1s",
+          ]),
+        ...Array.from(
+          { length: 150 },
+          (_, i) =>
+            `slow unit test (1.03s > 1.00s): tests/f${i}_test.ts — case ${i}`,
+        ),
+        budget,
+      ].join("\n");
+      const stderr = (command: string) =>
+        [
+          `\x1b[0m\x1b[32mTask\x1b[0m \x1b[0m\x1b[36mtest:unit\x1b[0m deno run --frozen --lock=deno.lock --allow-env --allow-read --allow-write --allow-run unit_test_runner.ts ${
+            tokeniseCommand(command).slice(3).map((f) => `'${f}'`).join(" ")
+          }`,
+          ...(named ? ["\x1b[0m\x1b[1m\x1b[31merror\x1b[0m: Test failed"] : []),
+        ].join("\n");
+      // foo_test.ts plus 399 new files make 400. The head fails; the fork
+      // passes, so the baseline yields a block verdict.
+      const { result } = await gateWithUnitRunner(
+        clone,
+        stdin,
+        (cwd, command) =>
+          atHead(cwd)
+            ? { code: 1, stdout, stderr: stderr(command) }
+            : { code: 0 },
       );
+      assert(!result.ok);
+      assertInstanceOf(result.error, PreFlightGateError);
+      assertEquals(result.error.command.includes("tests/f398_test.ts"), true);
+      const cut = redactedHeadTail(
+        result.error.message,
+        PRE_PUSH_GATE_REASON_HEAD_CHARS,
+        PRE_PUSH_GATE_REASON_TAIL_CHARS,
+      );
+      assertStringIncludes(cut, "deno task test:unit (400 files)");
+      for (const f of failures) assertStringIncludes(cut, f);
+      assertStringIncludes(cut, budget);
+      if (!named) assert(!cut.includes("Failed tests ("));
+      assertStringIncludes(result.error.output, "tests/f398_test.ts");
+      assertStringIncludes(result.error.output, dot);
+    } finally {
+      await Deno.remove(root, { recursive: true });
     }
   });
-  try {
-    const failures = [
-      "adds => ./tests/f1_test.ts:3:6",
-      "subtracts => ./tests/f2_test.ts:9:6",
-    ];
-    const stack = "    at fn (file:///x/lib/foo.ts:1:1)\n".repeat(5);
-    const output = [
-      ...Array.from({ length: 3000 }, (_, i) => `case ${i} ... ok (1ms)`),
-      " ERRORS ",
-      "",
-      ...failures.flatMap((f) => [f, "error: AssertionError: nope", stack]),
-      " FAILURES ",
-      "",
-      ...failures,
-      "",
-      "FAILED | 2998 passed | 2 failed (9s)",
-      "",
-      "error: Test failed",
-      ...Array.from(
-        { length: 150 },
-        (_, i) => `runner trailing line ${i}-xxxxx`,
-      ),
-    ].join("\n");
-    // foo_test.ts plus 399 new files make 400. The head fails; the fork
-    // passes, so the baseline yields a block verdict.
-    const { result } = await gateWithUnitRunner(
-      clone,
-      stdin,
-      (cwd) => atHead(cwd) ? { code: 1, stderr: output } : { code: 0 },
-    );
-    assert(!result.ok);
-    assertInstanceOf(result.error, PreFlightGateError);
-    assertEquals(result.error.command.includes("tests/f398_test.ts"), true);
-    const cut = redactedHeadTail(
-      result.error.message,
-      PRE_PUSH_GATE_REASON_HEAD_CHARS,
-      PRE_PUSH_GATE_REASON_TAIL_CHARS,
-    );
-    assertStringIncludes(cut, "deno task test:unit (400 files)");
-    for (const f of failures) assertStringIncludes(cut, f);
-  } finally {
-    await Deno.remove(root, { recursive: true });
-  }
-});
+}
 
 for (
   const [name, file, text] of [

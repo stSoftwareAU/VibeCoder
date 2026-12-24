@@ -6,6 +6,7 @@
  */
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
+import { CONTAINER_IMAGE_STAMP_ENV } from "../lib/container_stamp.ts";
 import { resetSafeDirectoryRepairs } from "../lib/git_timeout.ts";
 import {
   ALL_BRANCHES_FETCH_REFSPEC,
@@ -153,12 +154,16 @@ Deno.test("ensureAllBranchesFetchRefspec - names git's own reason when the direc
   }
 });
 
-/** Env that makes git see the clone as owned by someone else (Issue #2825). */
+/**
+ * Env that makes git see the clone as owned by someone else (Issue #2825), in
+ * a container run: the only place the repair may write git's global config.
+ */
 function dubiousOwnershipEnv(globalConfig: string): Record<string, string> {
   return {
     GIT_CONFIG_GLOBAL: globalConfig,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
+    [CONTAINER_IMAGE_STAMP_ENV]: "claude",
   };
 }
 

@@ -26,6 +26,11 @@
  * would have to predict the next credential's name, and would be wrong the
  * first time one is added.
  *
+ * One name can still appear that the worker did not send (Issue #5741): macOS
+ * writes `__CF_USER_TEXT_ENCODING` into a process itself, even one started with
+ * an empty environment. The worker never forwards its own copy, and the
+ * spawning side cannot strip the child's.
+ *
  * Scope note: this bounds what UNTRUSTED code sees. It does not separate the
  * worker from its own coding agent, which still runs as the same uid and can
  * read the credential files directly (Issue #571). That is the control that

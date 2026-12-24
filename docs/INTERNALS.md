@@ -122,7 +122,8 @@ target repo's own CI.
 
 Before each gate attempt in an issue run, the quality-gate phase runs the
 repository's own formatters over the branch's changed code files and commits
-the result (`formatBeforeGate` in `worker/deno/lib/repo_formatters.ts`), so a
+the result (`formatBeforeGate` in `worker/deno/lib/repo_formatters.ts`, with
+the run's issue cited in the commit subject, Issue #5759), so a
 formatting-only failure does not spend the agent's one remediation round. It
 leaves agent-authored Markdown unformatted. The worker's own Markdown and JSON
 under `docs/archive/pr-summaries/` and `docs/archive/handover/` are formatted
@@ -854,7 +855,7 @@ work that raises PRs, so it can never see a PR its own cycle created; the
 post-scan pass does, and lists live rather than from the cache 1.65 filled.
 It is skipped, with a logged reason, on a cycle that did no work — see
 [Merge Enforcement — hands-off landing](MERGE.md#hands-off-landing--precedence-and-loud-failure)
-(Issue #1136). Every swept PR passes the base check before any arming or branch update (the GraphQL read is skipped only for an unarmed, non-fix PR on a milestone base), and a mistargeted or retargeted PR is disarmed, then moved back onto the base it was opened against, or closed and its issue redone — never held for a human ([Milestones](workflows/milestones.md), Issues #3433, #4304).
+(Issue #1136). A PR labelled `needs-human` is skipped before the base check (Issue #6122). No other swept PR is armed or branch-updated before it passes the base check (the GraphQL read is skipped only for an unarmed, non-fix PR on a milestone base), and a mistargeted or retargeted PR is disarmed, then moved back onto the base it was opened against, or closed and its issue redone — never held for a human ([Milestones](workflows/milestones.md), Issues #3433, #4304).
 
 #### 🚦 Primary GraphQL quota exhaustion
 
@@ -6907,7 +6908,12 @@ first file argument plus a file count (`deno task test:unit (412 files)`), not
 quoted whole. The `deno test` check lists its failed tests (name and
 `./<file>:<line>:<col>`, plus `(uncaught error)` module lines, at most 20)
 between that line and Deno's output, so the head names each failing test
-(Issue #5113). Second, only a verdict on the branch's content carries the
+(Issue #5113).
+For a `deno task` or `deno test` command, the block leaves Deno's echo of the
+task command and the dot reporter's progress lines out of that output, so its
+closing lines survive the cut; the error keeps the raw output for the base
+comparison (Issue #5729).
+Second, only a verdict on the branch's content carries the
 marker, a
 `PrePushGateBlockedError` from `gateUnpushedCommits`: a check, a plan, an
 unsafe base ref, or any other non-infrastructure error from `runPrePushGate`

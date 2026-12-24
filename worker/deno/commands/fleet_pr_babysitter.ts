@@ -3295,8 +3295,8 @@ export const NO_READY_EXPLANATION_PREFIX =
 /**
  * Keep the newest bounded, redacted diagnostics for a stuck repair. A reply the
  * in-container gate withheld keeps the gate's bounded message, not the host and
- * gate preambles, so the failed-test summary reaches the next attempt
- * (Issue #5700).
+ * gate preambles, so the failed-test summary and the end of the check's output
+ * reach the next attempt (Issues #5700, #5729).
  */
 export function appendEvidence(
   previous: readonly string[] | undefined,

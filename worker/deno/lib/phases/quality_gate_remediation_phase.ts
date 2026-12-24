@@ -617,7 +617,9 @@ async function runQualityGateBody(
   const formatBase = await resolveFormatBase(state, deps);
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    await formatBeforeGate(deps, state.repoPath, formatBase);
+    await formatBeforeGate(deps, state.repoPath, formatBase, {
+      issueNumber: ctx.issueNumber,
+    });
     const qualityResult = await deps.quality.runQualityGate({
       scriptDir: state.repoPath,
       options: { strict: false, sequential: false, validatePrompts: false },

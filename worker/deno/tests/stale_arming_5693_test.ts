@@ -35,6 +35,8 @@ interface Fake {
   queueReadFails?: boolean;
   /** While true, every rules read fails; flip it between scans. */
   rulesDown?: boolean;
+  /** Labels the listing reports on the PR. */
+  labels?: string[];
 }
 
 function fake(over: Fake = {}) {
@@ -61,6 +63,7 @@ function fake(over: Fake = {}) {
         headRefName: "feature/x",
         baseRefName: base,
         autoMergeRequest: arming(),
+        labels: (over.labels ?? []).map((name) => ({ name })),
       }]));
     }
     if (args[1]?.includes("/rules/branches/")) {
@@ -349,6 +352,15 @@ Deno.test("live sweep disarms a fleet arming on a non-strict base, behind or cha
     const state = await liveSweep({}, live);
     assertEquals(state, { armed: false, merged: false }, JSON.stringify(live));
   }
+});
+
+Deno.test("live sweep leaves a needs-human PR armed on a non-strict base (Issues #5693, #6122)", async () => {
+  // The same fixture without the label is disarmed by the test above.
+  const state = await liveSweep(
+    { labels: ["needs-human"] },
+    BLOCKED_STATES[0]!,
+  );
+  assertEquals(state, { armed: true, merged: false });
 });
 
 Deno.test("live sweep keeps the arming on a strict or merge-queue base, whatever rules are visible (Issue #5693)", async () => {

@@ -3,11 +3,11 @@
 // One owner of the deterministic "test protection removed" floor. For an
 // edited test file it compares the test declarations and assertions at the
 // merge base with those at the head (and with what every other changed test
-// file gained over its own merge base, so a moved or reformatted test is not
-// lost). Newly disabling an existing test is a loss; adding a conditional
-// test or moving a skipped test is not. A demonstrated loss needs a review
-// note, whatever the model called the change; a statement changed in place is
-// left to the review's classification.
+// file gained over its own merge base, so a reformatted test, or one moved with
+// its text unchanged, is not lost). Newly disabling an existing test is a loss;
+// adding a conditional test or moving a skipped test is not. A demonstrated
+// loss needs a review note, whatever the model called the change; a statement
+// changed in place is left to the review's classification.
 //
 // Two callers share it: the fleet reviewer (`/review-fleet-prs`, reading
 // contents through gh) and the worker's pre-PR verifier (reading a local
@@ -349,6 +349,40 @@ export function protectedStatements(text: string, path = ""): string[] {
   );
 }
 
+/**
+ * The declarations and assertions of a test file in order, each with the name
+ * of the nearest test declaration above it ("" before the first). A name is
+ * the declaration's string or function name, so a reworded declaration keeps
+ * it; with neither (a computed name) it is the declaration itself.
+ */
+export function statementsByTest(
+  text: string,
+  path = "",
+): { text: string; test: string }[] {
+  let test = "";
+  const out: { text: string; test: string }[] = [];
+  for (const s of statementsOf(text, path)) {
+    if (s.kind === "skip") continue;
+    if (s.kind === "declaration") test = testName(s.owner ?? s.text, path);
+    out.push({ text: s.text, test });
+  }
+  return out;
+}
+
+function testName(declaration: string, path: string): string {
+  const masked = maskSource(declaration, path);
+  const code = masked.code.join("\n");
+  const name = /\b(?:def|func|fn)\s+(\w+)/d.exec(code)?.indices?.[1];
+  if (name !== undefined) return code.slice(...name);
+  // The inside of a string literal is blank in the masked code.
+  const literal = /(["'`]) *\1/.exec(code);
+  if (literal === null) return squash(declaration);
+  return masked.text.join("\n").slice(
+    literal.index + 1,
+    literal.index + literal[0].length - 1,
+  );
+}
+
 /** The skip and focus markers of a test file. */
 export function skipMarkers(text: string, path = ""): string[] {
   return statementsOf(text, path).filter((s) => s.kind === "skip").map((s) =>
@@ -651,7 +685,7 @@ export function protectionLossFindings(
         file,
         line: 0,
         problem:
-          `test protection removed with no review note: the head has fewer test declarations or assertions, or evidence an existing test is newly disabled, and these are gone (not moved to another changed test file): ${
+          `test protection removed with no review note: the head has fewer test declarations or assertions, or evidence an existing test is newly disabled, and these are gone (no other changed test file gained the same text): ${
             statementList(loss.removed)
           }`,
         fix:

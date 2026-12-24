@@ -1236,7 +1236,8 @@ for (const helper of [false, true]) {
             .join("\n"),
         ),
       scanDummyTests,
-      { baseChars: 8000, repeats: 1 },
+      // Default interleaved sampling: one reading per size is noise on a busy host.
+      { baseChars: 8000 },
     );
     assertEquals(scan.findings, []);
     if (!helper) assertEquals(scan.notes, []);

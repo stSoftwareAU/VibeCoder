@@ -911,6 +911,35 @@ async function deploymentPrerequisiteBlocker(
 }
 
 /**
+ * The open milestone still holding a **closed** same-repo dependency, or
+ * `undefined` when the dependency is satisfied (Issues #2173, #2834).
+ *
+ * The one owner of the cross-milestone rule: `isDependencyBlocked` applies it
+ * at claim time and `collectMilestoneReleasedIssues` reads the same verdict
+ * for the idle census and audit (Issue #5763). A failed lookup fails safe —
+ * the dependency's milestone is reported as holding.
+ */
+export async function openMilestoneHolding(
+  dep: number,
+  depMilestone: string | null | undefined,
+  scope: MilestoneScope,
+): Promise<string | undefined> {
+  if (!depMilestone || depMilestone === scope.candidateMilestone) {
+    return undefined;
+  }
+  try {
+    if (!(await scope.isMilestoneOpen(depMilestone))) return undefined;
+    // Issue #2834: code already on the default branch (directly, or through a
+    // merged partial rollup) releases the hold before the milestone closes.
+    const landed = scope.isDependencyLanded ??
+      scope.isMilestoneOpen.isDependencyLanded;
+    return landed && await landed(dep) ? undefined : depMilestone;
+  } catch {
+    return depMilestone;
+  }
+}
+
+/**
  * Check if an issue is blocked by dependencies or sub-issues.
  *
  * Issue #1808: when `openStateMap` is supplied, child-issue and
@@ -1050,55 +1079,25 @@ export async function isDependencyBlocked(
         continue;
       }
 
-      // Issue #2173: the dependency is closed, but if it belongs to another
-      // milestone of *this* repo that is still open, its merged code has not
-      // reached the default branch yet — keep holding the dependant.
-      const depMilestone = depState.milestone;
-      if (
-        milestoneScope && isSameRepo && depMilestone &&
-        depMilestone !== milestoneScope.candidateMilestone
-      ) {
-        try {
-          if (await milestoneScope.isMilestoneOpen(depMilestone)) {
-            // Issue #2834: the dependency's own code may already have
-            // landed on the default branch (directly, or via a merged
-            // partial rollup) even though its milestone is still open —
-            // release the hold rather than waiting for the whole milestone.
-            const landed = milestoneScope.isDependencyLanded ??
-              milestoneScope.isMilestoneOpen.isDependencyLanded;
-            if (landed && await landed(dep.number)) {
-              continue;
-            }
-            if (blockers) {
-              // Issue #2534: the gate is the *milestone*, not the dependency
-              // itself — record it so a gate comment can name it.
-              blockers.push({
-                repo: depRepo,
-                number: dep.number,
-                kind: "depends-on",
-                heldByMilestone: depMilestone,
-              });
-            } else {
-              return true;
-            }
-            continue;
-          }
-        } catch {
-          // Unreadable open-milestone listing — fail safe (blocked) rather
-          // than releasing the dependant against unmerged work. The hold is
-          // still the dependency's milestone, so it is named the same way.
-          if (blockers) {
-            blockers.push({
-              repo: depRepo,
-              number: dep.number,
-              kind: "depends-on",
-              heldByMilestone: depMilestone,
-            });
-          } else {
-            return true;
-          }
-          continue;
-        }
+      // Issue #2173: closed, but another open milestone of *this* repo may
+      // still hold its code off the default branch.
+      if (!milestoneScope || !isSameRepo) continue;
+      const heldByMilestone = await openMilestoneHolding(
+        dep.number,
+        depState.milestone,
+        milestoneScope,
+      );
+      if (heldByMilestone === undefined) continue;
+      if (blockers) {
+        // Issue #2534: record the milestone so a gate comment can name it.
+        blockers.push({
+          repo: depRepo,
+          number: dep.number,
+          kind: "depends-on",
+          heldByMilestone,
+        });
+      } else {
+        return true;
       }
     }
 

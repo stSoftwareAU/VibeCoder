@@ -37,6 +37,7 @@ async function sweepOrphanedDraft(): Promise<string[][]> {
         baseRefName: "main",
         headRefName: "issue-7-orphaned",
         isDraft: true,
+        labels: [],
       }]));
     }
     if (args[0] === "pr" && args[1] === "view") {

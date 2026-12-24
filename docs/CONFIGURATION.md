@@ -641,7 +641,7 @@ explicitly overridden.
 | `agent_provider_mode` | `auto` when `agent_providers` enables two or more subscription-capable providers (Claude, Codex, Gemini), else `pinned`; a provider other than the preferred `agent_provider` whose credentials are proved metered (an API key alone) does not count | Provider-selection strategy (default since Issue #5089). `pinned` keeps the `agent_provider` behaviour; a host with fewer than two subscription-capable providers enabled stays pinned, because auto waits rather than spend when no fixed-price subscription is eligible. A provider other than the preferred `agent_provider` (default `claude`) whose current credentials are proved metered (an API key alone, such as only `GEMINI_API_KEY` or `OPENAI_API_KEY` without `CODEX_HOME`) does not count, but one with no visible credential still does, and the preferred provider always counts (pinning it on a metered key would spend per token while auto routes away from it). So Claude plus a logged-in Gemini defaults to `auto`, Claude plus a Gemini on only an API key stays `pinned`, and Claude preferred on only `ANTHROPIC_API_KEY` plus Codex is `auto`; set `agent_provider_mode: "pinned"` to keep pinned behaviour. `auto` runs quota-aware selection before each work item: the most remaining quota wins, an exact tie is not broken, `agent_provider` plays no part, and only enabled credentials proved to use fixed-price subscriptions are candidates. Explicit per-invocation selection remains absolute. While auto is enabled, `VIBE_AGENT_PROVIDER` is an emergency per-process pin and must name an enabled provider. If all eligible subscriptions are exhausted or unavailable, the worker waits rather than selecting metered or unknown billing. Claude OAuth, Codex ChatGPT and Gemini Google-account logins (under an explicit `GEMINI_CLI_HOME`) are candidates; a Gemini login has passive quota (no probe, no quota windows), so it ranks after every provider with fresh known quota, and other providers are excluded from auto mode. See [Provider parity](PROVIDER-PARITY.md#routing-and-fallback). |
 | `agent_providers` | `["claude"]` | Coding-agent providers enabled for a run. Each enabled provider gets its own credential file (`<credential dir>/<id>/provider.env`), its own preflight check, and its own read-only container mount; a provider outside the set is never mounted, so no vendor can read another's secret. Must include `agent_provider` — a set that excludes the active provider fails loudly at startup. `VIBE_AGENT_PROVIDERS` (comma-separated) applies when the file states no set; since 1.4.0 it no longer overrides the file (Issue #1032). The set is also what the launcher builds the image with — it is passed as `--build-arg AGENT_PROVIDERS=<ids>` and mixed into the image tag (Issue #729), so a Codex-only deployment builds a Codex image instead of reusing the default Claude one. |
 | `agent_provider_fallback` | `[]` | Opt-in ordered alternatives when the preferred provider has a classified outage (subscription exhausted, transient rate limit, or model unavailable). With Claude preferred, the health gate first rotates to another Claude credential in the pool that still has budget, and switches to an alternative only once **every** credential is exhausted on its five-hour window or its weekly limit, switching back when one reopens; the weekly pace projection never moves work to an alternative (Issue #2637). Once the list is set, every other enabled subscription provider (Claude, Codex, Gemini — Gemini counts even on an API key) is tried **before** the listed ids, so one subscription never falls straight through to a pay-per-call provider such as DeepSeek while another still has quota. The health gate also probes `agent_provider` first when auto mode's failing provider is a different one (Issue #5079). Omitted or `[]` pins `agent_provider` — no substitution. Every id must already be in `agent_providers`; an unconfigured or uninstalled provider fails loudly at startup. Ordinary task failures and authentication/configuration errors never trigger a switch. This list is **not** restricted to fixed-price subscriptions: an alternative that bills per token is honoured as written, and the health gate logs `billing=<mode>` plus a loud line naming the metered credential variable before switching (Issue #1923). Leave it empty to keep the never-metered guarantee end to end. **Not enabled on the production fleet by default** (Issue #1700). See [Provider parity](PROVIDER-PARITY.md). |
-| `egress_allow_hosts` | `[]` | Extra hosts the worker container may reach, beyond the built-in list (GitHub, the package registries and each enabled provider's API hosts). Each entry is a hostname or `*.hostname`, port 443 only (e.g. `"llm-gateway.example.com"`, `"*.example.org"`). Validated at config load — a bad entry fails startup, naming the entry. Not enforced for the container until the container is routed through the egress proxy (Issue #4047). See [CONTAINMENT.md — egress allowlist](CONTAINMENT.md#egress-allowlist). |
+| `egress_allow_hosts` | `[]` | Extra hosts the worker container may reach, beyond the built-in list (GitHub, the package registries, the OSV advisory API, reference documentation and each enabled provider's API hosts). Each entry is a hostname or `*.hostname`, port 443 only (e.g. `"llm-gateway.example.com"`, `"*.example.org"`). Validated at config load — a bad entry fails startup, naming the entry. Not enforced for the container until the container is routed through the egress proxy (Issue #4047). See [CONTAINMENT.md — egress allowlist](CONTAINMENT.md#egress-allowlist). |
 | `github_app_required` | `false` | Authenticate only as the GitHub App named by `github_app_id`, `github_app_installation_id` and `github_app_private_key_path`, all three of which are then required. A missing or refused App token refuses the call instead of using the ambient `gh` login. Not yet proven on a production host: see [GitHub App Identity](GITHUB-APP-IDENTITY.md#the-workers-own-identity) (Issue #5861) |
 | `github_app_claim_assignee` | _(none)_ | User account that holds issue claims when `github_app_required` is set, because GitHub does not accept an App as an assignee. Required with it, and must also be in `service_accounts`. Ignored otherwise. See [GitHub App Identity](GITHUB-APP-IDENTITY.md#claims) (Issue #5861) |
 | `app_token_workflows` | `{}` | Dependency-update workflows that get a GitHub App token instead of the `ACTIONS_PUSH` PAT. Maps an exact path such as `owner/repo/.github/workflows/cargo-upgrade.yml` to `federated` or `environment`. At most 10 `federated` entries. It changes only what setup recommends: see [GitHub App Identity](GITHUB-APP-IDENTITY.md#opting-a-workflow-in) (Issue #5861) |
@@ -5496,10 +5496,11 @@ gate output. The gate is never bypassed.
 Before each of those completion-phase gate runs, and before every quality-gate
 attempt (`./quality.sh`), the issue run first runs the repository's own
 formatters over the same changed files and commits the result as one
-`style: apply repository formatters` commit (`formatBeforeGate` in
-`repo_formatters.ts`, part of #2932). A formatting-only miss is fixed there
-rather than failing the gate, or reaching review and CI and costing another
-round. The formatters cover what the gate's format checks would flag, except an
+`style: apply repository formatters (Issue #<n>)` commit, citing the run's issue
+(`formatBeforeGate` in `repo_formatters.ts`, part of #2932). A formatting-only
+miss is fixed there rather than failing the gate, or reaching review and CI and
+costing another round.
+The formatters cover what the gate's format checks would flag, except an
 archive file with uncommitted changes (described below). A changed file git no
 longer tracks (removed from the index but still on disk) is left out of both: it
 is not in the push and `git add -u` cannot stage it, so the formatters skip it
@@ -5553,7 +5554,10 @@ formatters after Step 1 commits the round's work and before Step 1b's gate. Its
 scope is Step 1b's own: the commits on no remote-tracking ref. It runs whether
 or not the repo configures a pre-flight, so a repo with no Step 1b gate still
 has the miss fixed before CI sees it. A hook that throws is logged, and Step 1b
-still checks everything. WIP-preservation pushes pass no hook.
+still checks everything. WIP-preservation pushes pass no hook. The PR-feedback,
+CI-fix and spelling rounds cite the issue the PR branch names (`issue-<n>-…`) in
+the formatter commit; a branch that names none keeps the plain subject
+(Issue #5759).
 
 The gate runs two stages. The agent's own hook runs them with the CI cargo
 checks in stage 1, from the scan precomputed in its spec, as the worker's own
@@ -5652,6 +5656,9 @@ gates do (see that bullet):
      test refuses the push. The block names the command as
      `deno task test:unit (N files)` and lists the failed tests ahead of Deno's
      output, so the cut failure comment and log still name them (Issue #5113).
+     Deno's echo of the task command and the dot reporter's progress lines are
+     left out of that output, so its closing lines survive the cut too (Issue
+     #5729).
      Before the check runs, the gate runs the warm-up steps CI's pull-request
      job runs before `deno task test:unit` in the same directory (Issue
      #5897). A warm-up step is one earlier in the same job of a `pull_request`
@@ -5741,7 +5748,8 @@ gates do (see that bullet):
      from workflows triggered on `pull_request`. Jobs and steps explicitly
      allowed to fail (`continue-on-error: true` or `"true"`) are excluded.
      A job-level expression for that policy makes its cargo checks unverifiable.
-     Each enforced `cargo clippy` run in a step is run exactly as written: its `working-directory` (step, job or
+     Each enforced `cargo clippy` run in a step is run as written: its
+     `working-directory` (step, job or
      workflow; a plain relative path inside the repo), its `+toolchain` (or the
      toolchain of the job's `dtolnay/rust-toolchain`,
      `actions-rust-lang/setup-rust-toolchain` or `actions-rs/toolchain` step),
@@ -5749,7 +5757,13 @@ gates do (see that bullet):
      toolchain, only `with.toolchain` does, so with no `with.toolchain` the
      command runs as plain `cargo`),
      its flags (for example `--all-targets`, `--locked`, `-- -D warnings`), and
-     its cargo-relevant environment (`RUSTFLAGS` and similar, taken verbatim). A
+     its cargo-relevant environment (`RUSTFLAGS` and similar, taken as written
+     except for CI's choice of linker). CI installs that linker in a step the
+     gate does not run, so the gate links with its own default: it drops the
+     `CARGO_TARGET_<TRIPLE>_LINKER` keys and, from every rustflags value,
+     `-C linker=…`, `-C linker-flavor=…` and a `-fuse-ld=…` or `--ld-path=…`
+     in `-C link-arg` or `link-args`, and keeps every other flag, such as
+     `-D warnings` (Issue #5872). A
      test-target compile (`cargo test --no-run`) is derived from a CI
      `cargo test`, `cargo nextest run` or `cargo llvm-cov` only when no clippy
      run in that directory already compiles the same test targets: a clippy run

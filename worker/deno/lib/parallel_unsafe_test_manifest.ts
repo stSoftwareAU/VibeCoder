@@ -66,6 +66,8 @@
  * Uses Australian English spelling (behaviour, colour, organisation, etc.)
  */
 
+import { stripComments } from "./ts_comment_strip.ts";
+
 /**
  * Test files that mutate process-wide state (`Deno.env.set`, `Deno.chdir`).
  *
@@ -222,10 +224,6 @@ export const WALL_CLOCK_TEST_FILES: readonly string[] = [
   // separates the linear `Error:(?!:)` test from a backtracking one
   // (Issue #3431).
   "tests/failure_diagnosis_bounds_3431_test.ts",
-  // The transcript tee checks every string of a model-written stream-json
-  // line against the raw redaction; only a growth measurement separates the
-  // single forward cursor from a rescan per string (Issue #3826).
-  "tests/agent_transcript_growth_3826_test.ts",
   "tests/growth_bound_test.ts",
   "tests/plan_coverage_gate_bounds_1245_test.ts",
   // The pre-commit safety gate's dotenv/config/secrets patterns scan a staged
@@ -471,6 +469,17 @@ const ELAPSED_BOUND =
 export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
   new Map([
     [
+      "tests/fleet_babysitter_chromium_check_4738_test.ts",
+      "Issue #5728: two tests start the real babysitter CLI (`deno run` of " +
+      "the supervisor, which starts a second `deno run`, and of the watch " +
+      "loop), so their cost is Deno loading the worker graph from the " +
+      "checkout. From a host-mounted checkout, as the babysitter repair " +
+      "clone is, they took about 4s each beside one other suite, 8s and 6s " +
+      "in the full --parallel pass, and hit their 30s limit in five of five " +
+      "passes when five passes shared the mount; from a VM-local checkout " +
+      "they take under 1s. Keep every assertion in the serial pass.",
+    ],
+    [
       "tests/claude_runner_guest_memory_floor_grace_5634_test.ts",
       "Issue #5634: spawns a real agent stub subprocess and makes short " +
       "real waits around a fake-clock 1 s guest-memory poll; under " +
@@ -483,6 +492,21 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "and makes short real waits around a fake-clock 1 s guest-memory " +
       "poll to reach the floor stop; under parallel load it " +
       "crossed the unit budget (1.02s) in the pre-push gate beside parallel workers.",
+    ],
+    [
+      "tests/milestone_sync_agent_judgement_test.ts",
+      "Issue #2306: drives one whole milestone sync over real git, more " +
+      "than 50 git processes and most of them production's own; it crossed " +
+      "the unit budget (1.04s) in the pre-push gate beside parallel " +
+      "workers. Keep every assertion in the serial pass.",
+    ],
+    [
+      "tests/milestone_sync_already_synced_test.ts",
+      "Issue #2030: drives one whole milestone sync over real git while a " +
+      "second clone lands the same sync, more than 50 git processes and " +
+      "most of them production's own; it crossed the unit budget (1.12s) " +
+      "in the pre-push gate beside parallel workers. Keep every assertion " +
+      "in the serial pass.",
     ],
     [
       "tests/standalone_turn_limit_3701_test.ts",
@@ -549,6 +573,14 @@ export const SUBPROCESS_TIMING_TEST_FILES: ReadonlyMap<string, string> =
       "runner losing exactly that race, and nine competing workers " +
       "deschedule it reliably (`the image was never built`)",
     ],
+    [
+      "tests/agent_container_context_6099_test.ts",
+      "Issue #6099: one test re-runs four test files in a real child " +
+      "`deno test` under an agent container's environment, so its cost is " +
+      "Deno loading their module graphs plus the push fixtures' own git " +
+      "calls. It took 6s alone and 7.7s beside seven other files under " +
+      "--parallel, where that child competes with the other workers.",
+    ],
   ]);
 
 /**
@@ -580,37 +612,14 @@ export const PARALLEL_UNSAFE_TEST_FILES: readonly string[] = [
  * mutation only through it — `tests/support/repo_prompts.ts`, the helper
  * that hid 33 more, opens by deleting the prompt-directory variables.
  *
+ * Comments are stripped first: prose naming a mutation is not a mutation (the
+ * helper Issue #956 introduced names the call it replaces). Losing real source
+ * is the dangerous direction, because it could hide a real mutation.
+ *
  * This is the leaf predicate. {@link reachesInTestGraph} is what the
  * manifests are actually built from, because a helper's mutation belongs to
  * every test that imports it.
  */
-/**
- * `source` with its comments removed (Issue #940).
- *
- * Both classifiers match source text, and prose is not code. Issue #956
- * drained `config_test.ts` and friends by giving `lib/config.ts` an injected
- * env lookup, and the helper it handed them opens:
- *
- * ```ts
- * // The replacement for `Deno.env.set`: a test that needs a module to see …
- * ```
- *
- * Matching that sentence claimed 40-odd suites whose whole point is that they
- * no longer mutate anything, and the drain would then have run forever
- * without ever moving a file into the fast pass. Naming a pattern in order to
- * say "do not do this" must not count as doing it.
- *
- * Block comments go whole. Line comments go only where the `//` does not
- * follow a colon, so a `https://` inside a string literal is not mistaken for
- * one — losing the rest of that line is the dangerous direction, because it
- * could hide a real mutation.
- */
-export function stripComments(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\//g, " ")
-    .replace(/(^|[^:])\/\/[^\n]*/g, "$1");
-}
-
 export function mutatesProcessState(source: string): boolean {
   return /Deno\.env\.(set|delete)|Deno\.chdir/.test(stripComments(source));
 }

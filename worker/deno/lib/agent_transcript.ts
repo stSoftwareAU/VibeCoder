@@ -141,6 +141,11 @@ export function resetTranscriptAbsenceForTests(): void {
   transcriptAbsence.clear();
 }
 
+/** Finds `needle` in `text` at or after `from`, as `String.indexOf` does. */
+type FindText = (text: string, needle: string, from: number) => number;
+
+const findText: FindText = (text, needle, from) => text.indexOf(needle, from);
+
 /**
  * Redact one stream-json line without breaking its JSON (Issue #3826).
  *
@@ -165,16 +170,19 @@ export function resetTranscriptAbsenceForTests(): void {
  *
  * @param line - One NDJSON line, without its newline
  * @param redact - Text redactor (the console secret redaction)
+ * @param find - Text search behind the raw-pass check; injectable so a test can
+ *               count the characters it reads (Issue #6117)
  * @returns The redacted line; valid JSON whenever the input was and could be
  *          walked
  */
 export function redactTranscriptLine(
   line: string,
   redact: (text: string) => string = redactSecrets,
+  find: FindText = findText,
 ): string {
   const raw = redact(line);
   try {
-    return redactDecodedLine(line, raw, redact);
+    return redactDecodedLine(line, raw, redact, find);
   } catch {
     return raw;
   }
@@ -188,6 +196,7 @@ function redactDecodedLine(
   line: string,
   raw: string,
   redact: (text: string) => string,
+  find: FindText,
 ): string {
   const event: unknown = JSON.parse(line);
   const rawChanged = raw !== line;
@@ -242,7 +251,7 @@ function redactDecodedLine(
       lineCursor,
       lineCursor + whole.length + slack,
     );
-    const at = near.indexOf(whole);
+    const at = find(near, whole, 0);
     if (at !== -1) {
       lineCursor += at + whole.length;
       return false;
@@ -252,7 +261,7 @@ function redactDecodedLine(
       lineCursor,
       lineCursor + Math.max(whole.length, local.length) + slack,
     );
-    const localAt = span.indexOf(local);
+    const localAt = find(span, local, 0);
     if (localAt !== -1) {
       lineCursor += localAt + local.length;
       return false;
@@ -263,7 +272,7 @@ function redactDecodedLine(
     let lost = false;
     for (const word of words(whole)) {
       if (!kept.has(word)) continue;
-      const found = span.indexOf(word, cursor);
+      const found = find(span, word, cursor);
       if (found === -1) {
         lost = true;
         continue;

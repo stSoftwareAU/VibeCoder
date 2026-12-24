@@ -280,3 +280,117 @@ Deno.test("runPreFlightGate - summariseFailure text goes before the output, null
   );
   assertFalse(without.message.includes("SUMMARY"));
 });
+
+// The ANSI lines below were copied from real deno 2.9.9 output under
+// FORCE_COLOR=1 (Issue #5729).
+const PASSED_DOT = "\x1b[0m\x1b[38;5;245m.\x1b[0m";
+const IGNORED_DOT = "\x1b[0m\x1b[36m,\x1b[0m";
+const FAILED_DOT = "\x1b[0m\x1b[1m\x1b[31m!\x1b[0m";
+const taskEcho = (task: string, rest: string) =>
+  `\x1b[0m\x1b[32mTask\x1b[0m \x1b[0m\x1b[36m${task}\x1b[0m ${rest}`;
+
+/** The BLOCK error for one command's scripted result. */
+async function blockedBy(
+  command: string,
+  result: Partial<PreFlightCommandResult>,
+  extra: Partial<Parameters<typeof runPreFlightGate>[1]> = {},
+): Promise<PreFlightGateError> {
+  const { runner } = scriptedRunner({
+    [command]: { ...failing(""), ...result },
+  });
+  const outcome = await runPreFlightGate([command], { runner, ...extra });
+  assert(!outcome.ok);
+  return outcome.error;
+}
+
+Deno.test("runPreFlightGate - a deno task block leaves out dot progress and the task echo (Issue #5729)", async () => {
+  const command = `deno task test:unit ${manyFiles(400)}`;
+  const failLine =
+    "FAIL: every test in tests/f7_test.ts (2, 2.69s) is over the 1.00s unit-test budget";
+  const heading = "=== deno test: parallel pass";
+  const stdout = [
+    heading,
+    ...Array.from({ length: 50 }, () => PASSED_DOT),
+    IGNORED_DOT,
+    FAILED_DOT,
+    "..,!....",
+    ".\r",
+    "=== parallel pass: PASSED in 312.4s",
+    failLine,
+  ].join("\n");
+  const stderr = taskEcho(
+    "test:unit",
+    `deno run unit_test_runner.ts ${manyFiles(400)}`,
+  );
+  let summarised = "";
+  const error = await blockedBy(command, { stdout, stderr }, {
+    summariseFailure: (output) => {
+      summarised = output;
+      return null;
+    },
+  });
+  assert(
+    error.message.endsWith(
+      `are blocked.\n\n${heading}\n=== parallel pass: PASSED in 312.4s\n${failLine}`,
+    ),
+  );
+  for (const dot of [PASSED_DOT, IGNORED_DOT, FAILED_DOT]) {
+    assertFalse(error.message.includes(dot));
+  }
+  assertFalse(error.message.includes("tests/f399_test.ts"));
+  assertStringIncludes(error.output, PASSED_DOT);
+  assertStringIncludes(error.output, "tests/f399_test.ts");
+  assertEquals(summarised, error.output);
+});
+
+Deno.test("runPreFlightGate - lines that only look like progress or the echo are kept (Issue #5729)", async () => {
+  const longRun = ".".repeat(100_000) + "x";
+  const error = await blockedBy("deno task test:unit", {
+    stdout: ["diff:", "    .", "... retrying", longRun].join("\n"),
+    stderr: [
+      taskEcho("test:unit", "deno run first"),
+      "Task other failed",
+      "Task test:unit second",
+    ].join("\n"),
+  });
+  for (
+    const kept of [
+      "\n    .\n",
+      "... retrying",
+      longRun,
+      "Task other failed",
+      "Task test:unit second",
+    ]
+  ) {
+    assertStringIncludes(error.message, kept);
+  }
+  assertFalse(error.message.includes("deno run first"));
+});
+
+Deno.test("runPreFlightGate - a non-deno command's output is shown whole (Issue #5729)", async () => {
+  const error = await blockedBy("./check.sh", {
+    stdout: "...",
+    stderr: "Task test:unit x",
+  });
+  assert(error.message.endsWith("\n\n...\nTask test:unit x"));
+});
+
+Deno.test("runPreFlightGate - deno test drops dots but keeps a Task line (Issue #5729)", async () => {
+  const error = await blockedBy("deno test", {
+    stdout: "running\n.\ndone",
+    stderr: "Task test failed",
+  });
+  assert(error.message.endsWith("\n\nrunning\ndone\nTask test failed"));
+});
+
+Deno.test("runPreFlightGate - timeout and not-started blocks show the filtered output (Issue #5729)", async () => {
+  for (const flags of [{ timedOut: true }, { started: false, code: -1 }]) {
+    const error = await blockedBy("deno task test:unit", {
+      ...flags,
+      stdout: `${PASSED_DOT}\nlast words`,
+      stderr: taskEcho("test:unit", "deno run first"),
+    });
+    assert(error.message.endsWith("\n\nlast words"), error.message);
+    assertStringIncludes(error.output, PASSED_DOT);
+  }
+});

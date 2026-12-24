@@ -82,7 +82,7 @@ function makeFakeGh(options: FakeGhOptions): FakeGh {
     // the merged PR's head; here every branch is still at its merged head.
     if (
       args[0] === "api" &&
-      /\/git\/ref\/heads\/|\/pulls\/\d+$/.test(args[1] ?? "")
+      /(?:\/git\/ref\/heads\/|\/pulls\/\d+$)/.test(args[1] ?? "")
     ) {
       const sha = "a".repeat(40);
       return Promise.resolve(

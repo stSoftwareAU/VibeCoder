@@ -31,10 +31,10 @@ import {
   reachesInTestGraph,
   relativeImports,
   resolveFrom,
-  stripComments,
   SUBPROCESS_TIMING_TEST_FILES,
   WALL_CLOCK_TEST_FILES,
 } from "../lib/parallel_unsafe_test_manifest.ts";
+import { stripComments } from "../lib/ts_comment_strip.ts";
 import {
   readTestSourceGraph,
   suiteFiles,
@@ -398,6 +398,36 @@ Deno.test("parallel-unsafe manifest - a URL in a literal is not a line comment (
     denoCall('env.set("A", u);');
   assert(mutatesProcessState(line));
   assertStringIncludes(stripComments(line), "https://example.test/x");
+});
+
+Deno.test("parallel-unsafe manifest - a glob in a comment or literal does not hide a mutation (Issue #5793)", () => {
+  const openers = [
+    "// covers tests/**.bats",
+    'const glob = "tests/**.bats";',
+    "const glob = 'milestone/*';",
+    "const glob = `tests/**.bats`;",
+    "// covers src/**/*.ts",
+    'const glob = "src/**/*.ts";',
+  ];
+  const comment = "/* a real block comment */";
+  for (const opener of openers) {
+    for (
+      const mutation of [
+        denoCall('env.set("A", "1");'),
+        denoCall("chdir(temp);"),
+      ]
+    ) {
+      assert(
+        mutatesProcessState([opener, mutation, comment].join("\n")),
+        `${mutation} hidden after: ${opener}`,
+      );
+      assertEquals(
+        mutatesProcessState([opener, `/* ${mutation} */`].join("\n")),
+        false,
+        `commented-out ${mutation} counted after: ${opener}`,
+      );
+    }
+  }
 });
 
 Deno.test("parallel-unsafe manifest - block comments go whole (Issue #940)", () => {

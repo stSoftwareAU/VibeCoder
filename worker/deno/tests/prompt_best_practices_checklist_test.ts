@@ -380,7 +380,7 @@ function modelRows(markdown: string): HouseRow[] {
 
 /** An Anthropic Opus 5 or Opus 5.5 prompting page. */
 const MODEL_PAGE =
-  /platform\.claude\.com\/docs\/en\/build-with-claude\/prompt-engineering\/prompting-claude-opus-5(-5)?/;
+  /(?:^|\()https:\/\/platform\.claude\.com\/docs\/en\/build-with-claude\/prompt-engineering\/prompting-claude-opus-5(-5)?/;
 
 Deno.test("model rows score the Opus 5 and 5.5 techniques, each citing its source (Issue #2576)", async () => {
   const rows = modelRows(await readChecklist());

@@ -123,6 +123,7 @@ Deno.test("formatBeforeGate leaves a branch path git no longer tracks out of the
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
 
     assertEquals(
@@ -178,6 +179,7 @@ Deno.test("formatBeforeGate leaves an archive file git no longer tracks out of t
       },
       repo,
       undefined,
+      { issueNumber: null },
     );
 
     assertEquals(
@@ -238,6 +240,7 @@ Deno.test("the pre-push gate passes after formatBeforeGate leaves a branch path 
       },
       repo,
       baseRef,
+      { issueNumber: null },
     );
     assertEquals(
       (await git(repo, ["log", "-1", "--format=%s"])).trim(),

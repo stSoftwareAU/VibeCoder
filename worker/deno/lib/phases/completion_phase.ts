@@ -2209,7 +2209,10 @@ async function completionBody(
           // and the PR body is read from HEAD: an uncommitted archive edit is
           // set aside so it neither blocks the gate nor reaches a recovery
           // commit (Issue #5328).
-          { setAsideUncommittedArchive: true },
+          {
+            issueNumber: ctx.issueNumber,
+            setAsideUncommittedArchive: true,
+          },
         );
       }
       return await deps.git.gateUnpushedCommits(
@@ -2320,7 +2323,7 @@ async function completionBody(
         }`,
       };
     }
-    // The gate message ends in the checks' raw output (diff hunks, test
+    // The gate message ends in the checks' own output (diff hunks, test
     // names), so the worker's own marker leads and decides the category. The
     // output is redacted whole, then cut to a head (names the failing check)
     // and a tail: the reason becomes a GitHub comment, which is refused over

@@ -200,6 +200,72 @@ function earlierFindingIdentity(
 }
 
 /**
+ * What follows a finding's location in single-spaced text, past its Markdown
+ * wrapping and the `:`, `—` or line break; null when the text opens with
+ * another location.
+ */
+function afterLocation(
+  text: string,
+  at: Pick<EarlierFinding, "file" | "line">,
+): string | null {
+  const start = text.replace(/^(?:\*\*)?`?/, "");
+  // A whole-file finding is stored with line 0, which a copy may carry.
+  const withLine = `${at.file}:${at.line}`;
+  const location = at.line > 0 || start.startsWith(withLine)
+    ? withLine
+    : at.file;
+  if (!start.startsWith(location)) return null;
+  const rest = start.slice(location.length);
+  const mark = /^`?(?:[:—]\*\*|(?:\*\*)?(?: ?[:—])?) /.exec(rest);
+  return mark ? rest.slice(mark[0].length) : null;
+}
+
+/** Drops an optional `Problem:` label, with any bold closing on either side of its colon. */
+function withoutProblemLabel(text: string): string {
+  return text.replace(/^(?:\*\*)?Problem(?::(?:\*\*)?|\*\*:) /, "");
+}
+
+/**
+ * Whether a reviewer's copy names this finding. The fleet reviewer reads a
+ * structured finding as a record, so it has no posted separators to copy
+ * (#6137): those are formatting, while the location, problem and Fix must
+ * match. A finding held as posted text is compared as posted.
+ */
+function copiesEarlierFinding(
+  copy: string,
+  finding: string | EarlierFinding,
+): boolean {
+  if (earlierFindingIdentity(copy) === earlierFindingIdentity(finding)) {
+    return true;
+  }
+  const original = originalOf(finding);
+  if (typeof finding === "string" || typeof original === "string") return false;
+  const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+  // A copied gap record puts its own location before the text originalOf unwraps.
+  const whole = flat(copy);
+  const gap = withoutProblemLabel(
+    afterLocation(whole, { file: GAP_FILE, line: 0 }) ?? "",
+  );
+  const text = originalOf(GAP_TEXT_HEAD.test(gap) ? gap : whole) as string;
+  const rest = afterLocation(text, original);
+  if (rest === null) return false;
+  const problem = flat(original.problem);
+  const fix = flat(original.fix ?? "");
+  // A gap whose original has no Fix is recorded with the worker's own.
+  const gapFix = !fix && isEarlierGap(finding) ? flat(finding.fix ?? "") : "";
+  // The unstripped text too: the problem itself may open with `Problem:`.
+  return [rest, withoutProblemLabel(rest)].some((body) => {
+    if (!body.startsWith(problem)) return false;
+    const tail = body.slice(problem.length);
+    if (!fix && tail === "") return true;
+    const label = /^ (?:\*\*)?Fix(?::(?:\*\*)?|\*\*:) /.exec(tail);
+    const wanted = fix || gapFix;
+    return label !== null && wanted !== "" &&
+      tail.slice(label[0].length) === wanted;
+  });
+}
+
+/**
  * Validate the independent reviewer's citations against immutable git objects.
  * This checks provenance, not the semantics of a rebuttal: the existing
  * independent reviewer must judge those. Never accept the implementer's note
@@ -240,7 +306,7 @@ export async function verifiedEarlierDisproofs(
     if (
       !finding || !v.note.trim() || e.headSha !== headSha ||
       e.baseSha !== baseSha ||
-      earlierFindingIdentity(e.finding) !== earlierFindingIdentity(finding) ||
+      !copiesEarlierFinding(e.finding, finding) ||
       !await contains(baseSha, e.contract)
     ) continue;
     let valid = true;
@@ -364,4 +430,40 @@ export function earlierFindingGaps(
       earlier: original,
     }];
   });
+}
+
+/**
+ * Add the findings the code derives afresh at every head, posting each once
+ * (#5791). One already carried as an earlier-finding gap stays as that gap,
+ * which `persistentEarlierFindings` counts; copies beyond the number the code
+ * found are dropped. File and problem identify a finding; the line only pairs
+ * the same problem at several lines, since it can move between heads.
+ */
+export function withCodeOwedFindings<T extends EarlierFinding>(
+  findings: readonly T[],
+  owed: readonly T[],
+): T[] {
+  const same = (a: EarlierFinding, b: EarlierFinding) =>
+    a.file === b.file && a.problem === b.problem;
+  const unposted = [...owed];
+  const kept = new Set<T>();
+  // Pair each gap at its own line first, then at whatever line is left.
+  for (const anyLine of [false, true]) {
+    for (const gap of findings) {
+      const original = gap.earlier;
+      if (!original || !isEarlierGap(gap) || kept.has(gap)) continue;
+      const at = unposted.findIndex((o) =>
+        same(o, original) && (anyLine || o.line === original.line)
+      );
+      if (at < 0) continue;
+      unposted.splice(at, 1);
+      kept.add(gap);
+    }
+  }
+  const surplus = (f: T) => {
+    const original = f.earlier;
+    return original !== undefined && isEarlierGap(f) && !kept.has(f) &&
+      owed.some((o) => same(o, original));
+  };
+  return [...findings.filter((f) => !surplus(f)), ...unposted];
 }
