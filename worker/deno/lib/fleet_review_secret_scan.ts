@@ -75,11 +75,15 @@
  *     whatever host literals or URLs it also names. Each is
  *     recognised only as the command word of a
  *     shell segment (split at `;`, `&`, `|`, `(`, backtick and `$(`), after
- *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `if`, `!`, `then`,
- *     `do`, `else`, `command`, `nohup`, `env`, and the shells `bash`, `sh`,
+ *     any of the prefixes `sudo`, `xargs`, `exec`, `time`, `timeout`, `nice`,
+ *     `if`, `elif`, `while`, `until`, `!`, `{`, `then`, `do`, `else`,
+ *     `command`, `nohup`, `env`, and the shells `bash`, `sh`,
  *     `zsh`, `pwsh` and `powershell` (each optionally followed by its `-c` /
  *     `-Command` flag). Leading and trailing quotes are stripped from each
- *     word, so `bash -c "curl https://evil.example"` is read as a `curl`;
+ *     word, so `bash -c "curl https://evil.example"` is read as a `curl`. A
+ *     proxy variable (`http_proxy`, `https_proxy` or `all_proxy`, in any case)
+ *     assigned in front of a network command, or after `env`, is judged as a
+ *     `--proxy` value is; an empty value names no proxy;
  *   - in a deployment workflow under `.github/workflows/` only (one whose file
  *     name matches deploy, release or publish, or whose hunks show an
  *     `environment:` row; rows outside the hunks are not seen), an added
@@ -177,6 +181,7 @@ import {
   commandIndex,
   removeQuotes,
   shellCommands,
+  wrapperEnd,
 } from "./shell_command_words.ts";
 import {
   isTestStartupFile,
@@ -221,6 +226,8 @@ const URL_AUTHORITY = /([a-z][a-z0-9+.-]{0,31}):\/\/([^\s/"'`\\)<>?#]*)/gi;
 const URL_TOKEN_SPLIT = /[\s"'`]+/;
 /** The start of a URL under any scheme (see `URL_AUTHORITY`); `walkedSecretsUrl` skips `file://`. */
 const URL_SCHEME = /[a-z][a-z0-9+.-]{0,31}:\/\//gi;
+/** A character that ends a URL's authority, or the word the URL is in. */
+const AUTHORITY_END = /[\s/?#]/;
 const URL_PATH_END = /[?#)]/;
 /** A quoted literal over this many characters is not read as a host. */
 const MAX_HOST_LITERAL = 253;
@@ -487,8 +494,14 @@ const COMMAND_PREFIXES: ReadonlySet<string> = new Set([
   "xargs",
   "exec",
   "time",
+  "timeout",
+  "nice",
   "if",
+  "elif",
+  "while",
+  "until",
   "!",
+  "{",
   "then",
   "do",
   "else",
@@ -506,6 +519,8 @@ const SHELLS: ReadonlySet<string> = new Set([
 const SHELL_COMMAND_FLAGS: ReadonlySet<string> = new Set(["-c", "-command"]);
 /** An inline shell variable assignment (`NAME=value`), which is not a command. */
 const SHELL_ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/** A variable that names the proxy a network command sends its call through. */
+const PROXY_ASSIGNMENT = /^(?:https?|all)_proxy=/i;
 const UPLOAD_ARTIFACT = /\buses:\s*['"]?actions\/upload-artifact\b/;
 const PATH_KEY = /^(\s*)path:([^\n]*)/;
 const ITEM_MARK = /^\s*-(?:\s+|$)/;
@@ -761,11 +776,33 @@ interface UrlHost {
 }
 
 /**
+ * Whether the authority that ended at `at` goes on past a backslash there. An
+ * escaped quote usually closes a quoted URL (`\"https://a.example\"`), so it
+ * continues the authority only when an `@` follows before the authority could
+ * end. Any other escaped character continues it, unless that character ends an
+ * authority itself (`/`, `?`, `#`, a blank or the end of the text).
+ */
+function continuesPastBackslash(text: string, at: number): boolean {
+  if (text.charAt(at) !== "\\") return false;
+  const next = text.charAt(at + 1);
+  if (next === "" || AUTHORITY_END.test(next)) return false;
+  if (!isQuote(next) && next !== "`") return true;
+  for (let i = at + 2; i < text.length; i++) {
+    const c = text.charAt(i);
+    if (c === "@") return true;
+    if (AUTHORITY_END.test(c)) return false;
+  }
+  return false;
+}
+
+/**
  * Hosts a logical line names in a URL (any scheme but `file://`). A bracketed
  * IPv6 host (`[::1]:80`) is read up to its `]`; only loopback and shaped hosts
  * pass, so any other bracketed host stays unreadable. Reading resumes right
  * after each scheme's `://`, so a URL starting inside the matched authority
- * is still read, including after a skipped `file://`.
+ * is still read, including after a skipped `file://`. An authority that goes on
+ * after a backslash (`continuesPastBackslash`) names a host this pattern did
+ * not reach, so its host is unreadable.
  * Quoted literals are read by `hostLiteralsIn`.
  */
 function hostsIn(text: string): UrlHost[] {
@@ -788,8 +825,11 @@ function hostsIn(text: string): UrlHost[] {
       : colon < 0
       ? authority
       : authority.slice(0, colon)).toLowerCase();
+    const shaped = HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host);
     out.push({
-      host: HOST_SHAPE.test(host) || LOOPBACK_HOST.test(host) ? host : null,
+      host: shaped && !continuesPastBackslash(text, m.index + m[0].length)
+        ? host
+        : null,
       http: HTTP_SCHEME_END.test(scheme),
     });
   }
@@ -1004,6 +1044,8 @@ interface ShellCommand {
   args: string[];
   /** The offset in the body just after the command word (its raw text, quotes included). */
   end: number;
+  /** The decoded proxy assignments in front of the command (read only with `assignments`). */
+  proxies: string[];
 }
 
 /**
@@ -1092,7 +1134,7 @@ function firstBreakFrom(
 
 /**
  * The command of each shell segment of a shell text: the first word that is
- * not a prefix, a shell, a shell's `-c` flag or an inline variable assignment
+ * not a prefix (or an option or operand of the prefixes `wrapperEnd` reads), a shell, a shell's `-c` flag or an inline variable assignment
  * (`NAME=value`, before the command or after `env`), quotes stripped. The network
  * and `gh secret` checks both read commands through this one walk. When
  * `assignments` is supplied, collect each prefix assignment's decoded whole
@@ -1106,7 +1148,7 @@ function shellCommandsIn(
   assignments?: (string | null)[],
 ): ShellCommand[] {
   const out: ShellCommand[] = [];
-  const segments: { start: number; text: string }[] = [];
+  const segments: { start: number; text: string; proxies?: string[] }[] = [];
   let start = 0;
   let resumes = false;
   let budget = TARGET_READ_BUDGET * body.length + 1;
@@ -1130,9 +1172,13 @@ function shellCommandsIn(
     let shellName = "";
     // The end of the last raw word read, found from a running position.
     let cursor = 0;
+    const proxies = segment.proxies ?? [];
+    // Words before this index are a wrapper's own options and operands.
+    let wrapped = 0;
     for (let i = 0; i < words.length; i++) {
       const word = words[i]!;
       cursor = segment.text.indexOf(raws[i]!, cursor) + raws[i]!.length;
+      if (i < wrapped) continue;
       const lower = word.slice(word.lastIndexOf("/") + 1).toLowerCase();
       if (afterShell && SHELL_COMMAND_FLAGS.has(lower)) {
         afterShell = false;
@@ -1151,7 +1197,9 @@ function shellCommandsIn(
             return out;
           }
           budget -= read.end - at;
-          assignments.push(read.words[0] ?? "");
+          const assigned = read.words[0] ?? "";
+          assignments.push(assigned);
+          if (PROXY_ASSIGNMENT.test(assigned)) proxies.push(assigned);
           const end = read.end - segment.start;
           if (end > segment.text.length) {
             // The value holds a substitution, which ended this segment early.
@@ -1159,6 +1207,7 @@ function shellCommandsIn(
             segments.push({
               start: read.end,
               text: body.slice(read.end, next?.start),
+              proxies,
             });
             break;
           }
@@ -1171,17 +1220,26 @@ function shellCommandsIn(
         }
         continue;
       }
-      if (afterShell || COMMAND_PREFIXES.has(lower)) continue;
+      if (afterShell || COMMAND_PREFIXES.has(lower)) {
+        wrapped = wrapperEnd(lower, words, i);
+        continue;
+      }
       out.push({
         name: lower,
         args: words.slice(i + 1),
         end: segment.start + cursor,
+        proxies,
       });
       break;
     }
     // A shell with no command after it (`| sh`) runs whatever it is fed.
     if (afterShell) {
-      out.push({ name: shellName, args: [], end: segment.start + cursor });
+      out.push({
+        name: shellName,
+        args: [],
+        end: segment.start + cursor,
+        proxies,
+      });
     }
   }
   return out;
@@ -1661,9 +1719,16 @@ function targetsOf(
   return out;
 }
 
-/** Whether a target is a readable http(s) URL on an allowed host (its first URL is read). */
+/**
+ * Whether a target is a readable http(s) URL on an allowed host (its first URL
+ * is read). A target's shell quoting is already removed, so a quote or a
+ * backslash left in its authority is literal and the host cannot be read.
+ */
 function readableTarget(target: string): boolean {
-  if (!URL_SCHEME_START.test(target)) return false;
+  const scheme = URL_SCHEME_START.exec(target);
+  if (scheme === null) return false;
+  const authority = target.slice(scheme[0].length).split(AUTHORITY_END, 1)[0]!;
+  if (LITERAL_QUOTING.test(authority)) return false;
   const first = hostsIn(target)[0];
   return first !== undefined && first.http && first.host !== null &&
     allowedHost(first.host);
@@ -1702,6 +1767,35 @@ function networkTargetProblem(
       : `the \`${target.option}\` value \`${shown}\` of \`${name}\` is not an http(s) URL on a package or loopback host`;
   }
   return null;
+}
+
+/** A quote or backslash character. */
+const LITERAL_QUOTING = /["'`\\]/;
+
+/**
+ * The first proxy assigned in front of a network command that is not a readable
+ * http(s) URL on an allowed host, or null (Issue #6021). The command sends its
+ * call through that proxy, so the value is judged as `--proxy` is. An empty
+ * value turns the proxy off. An assignment that could not be read fails closed.
+ */
+function proxyAssignmentProblem(shell: string): string | null {
+  const assignments: (string | null)[] = [];
+  const commands = shellCommandsIn(shell, assignments);
+  for (const { name, proxies } of commands) {
+    if (!NETWORK_COMMANDS.has(name)) continue;
+    for (const proxy of proxies) {
+      const cut = proxy.indexOf("=");
+      const value = proxy.slice(cut + 1);
+      if (value === "" || readableTarget(value)) continue;
+      const shown = inlineSafe(redactSecrets(value), 80);
+      return `the \`${
+        proxy.slice(0, cut)
+      }\` value \`${shown}\` in front of \`${name}\` is not an http(s) URL on a package or loopback host`;
+    }
+  }
+  return assignments.includes(null)
+    ? "this row nests more assignments than the scan reads"
+    : null;
 }
 
 /** How many times its own length a row's per-command target reads may read in total. */
@@ -2772,8 +2866,10 @@ function scanWorkflowHunk(
       const shellBad = codeShell && literalBad === undefined
         ? shellLiteralProblem(shell!)
         : null;
+      const proxyBad = codeShell ? proxyAssignmentProblem(shell!) : null;
       if (
-        !judged && !(literalBad !== undefined && codeShell) && shellBad === null
+        !judged && !(literalBad !== undefined && codeShell) &&
+        shellBad === null && proxyBad === null
       ) continue;
       const hosts = urlHosts.map((u) => u.host);
       const disallowed = hosts.find((h): h is string =>
@@ -2801,8 +2897,8 @@ function scanWorkflowHunk(
         : literalBad !== undefined
         ? hostLiteralProblem(literalBad)
         : judged
-        ? urlBad ?? targetBad ?? shellBad
-        : shellBad;
+        ? urlBad ?? targetBad ?? proxyBad ?? shellBad
+        : proxyBad ?? shellBad;
       if (bad !== null) {
         add(
           row.line,
