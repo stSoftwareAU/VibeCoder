@@ -14,6 +14,7 @@ import {
 } from "../lib/git_branch.ts";
 import { primaryCloneHoldingBranch } from "../lib/lane_worktree.ts";
 import { runGitCommand } from "../lib/git_timeout.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { runFixtureGit } from "./support/no_host_git_config.ts";
 
 /**
@@ -253,7 +254,7 @@ Deno.test("createFeatureBranchFromBase - repairs a broken ref named by a refused
       "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef\n",
     );
     await Deno.mkdir(shimDir);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${shimDir}/git`,
       `#!/bin/sh
 if [ "$1" = "checkout" ] && [ -e "${brokenRef}" ]; then
@@ -262,7 +263,6 @@ if [ "$1" = "checkout" ] && [ -e "${brokenRef}" ]; then
 fi
 exec "${realGit}" "$@"
 `,
-      { mode: 0o755 },
     );
 
     const result = await createFeatureBranchFromBase(

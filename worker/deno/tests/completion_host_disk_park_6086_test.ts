@@ -49,6 +49,7 @@ import {
   readHandoverNote,
 } from "../lib/handover_prompt_note.ts";
 import { handoverFilePath } from "../lib/preserved_wip_branch.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   commitFile,
   git,
@@ -327,10 +328,9 @@ Deno.test("completion #6086 - commits the secret scan blocked are parked without
 Deno.test("completion #6086 - a park whose preserving push is refused does not say the work is on the branch", async () => {
   const h = await harness(formatBlock, new HostDiskParkError(REFUSAL, false));
   try {
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${h.fixture.remote}/hooks/pre-receive`,
       "#!/bin/sh\nexit 1\n",
-      { mode: 0o755 },
     );
     const result = await workOnIssueCompletion(h.ctx, h.state, h.deps);
     assert(result.status === "failure");

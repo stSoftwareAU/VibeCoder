@@ -16,6 +16,7 @@
 
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { FORMATTER_COMMIT_MESSAGE } from "../lib/repo_formatters.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const UNFORMATTED = "export const   x  =  1\n";
 const FORMATTED = "export const x = 1;\n";
@@ -64,10 +65,8 @@ async function runProductionFormatter(): Promise<ProbeResult> {
   const repo = `${root}/repo`;
   const sudoLog = `${root}/sudo.log`;
   await Deno.mkdir(bin);
-  await Deno.writeTextFile(`${bin}/id`, ID_STUB);
-  await Deno.writeTextFile(`${bin}/sudo`, sudoStub(sudoLog));
-  await Deno.chmod(`${bin}/id`, 0o755);
-  await Deno.chmod(`${bin}/sudo`, 0o755);
+  await writeExecutableScript(`${bin}/id`, ID_STUB);
+  await writeExecutableScript(`${bin}/sudo`, sudoStub(sudoLog));
   await Deno.writeTextFile(sudoLog, "");
 
   const libUrl = new URL("../lib/repo_formatters.ts", import.meta.url).href;

@@ -5,6 +5,7 @@
 import { assertEquals, assertStringIncludes } from "@std/assert";
 import { claimBody } from "../../../.claude/skills/review-fleet-prs/scripts/claim.ts";
 import { releaseClaimAtHead } from "../../../.claude/skills/review-fleet-prs/scripts/post.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const HEAD = "a".repeat(40);
 const OLD = "0f0e0d0c0b0a";
@@ -161,7 +162,7 @@ for (
     const home = await Deno.makeTempDir();
     const bin = `${home}/bin`;
     await Deno.mkdir(bin);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${bin}/gh`,
       (lookupFails ? SHIM.replace("CLEAN", "BEHIND") : SHIM)
         .replace(
@@ -186,7 +187,6 @@ for (
     echo "{`,
         ),
     );
-    await Deno.chmod(`${bin}/gh`, 0o755);
 
     const round = `${home}/round`;
     await Deno.mkdir(round);

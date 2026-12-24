@@ -5,6 +5,7 @@
  */
 import { assert, assertEquals, assertStringIncludes } from "@std/assert";
 import { CHECKLIST_FILE_LIST_LIMIT } from "../lib/review_checklists.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   pass,
   type SearchPr,
@@ -551,7 +552,7 @@ Deno.test("post.ts end to end: a malformed base file and a clean reply posts req
   try {
     const bin = `${tmp}/bin`;
     await Deno.mkdir(bin);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       `${bin}/gh`,
       `#!/bin/sh
 if [ "$1 $2" = "pr view" ]; then
@@ -564,7 +565,6 @@ elif [ "$1 $2" = "pr review" ]; then
   done
 fi
 `,
-      { mode: 0o755 },
     );
     const input = `${tmp}/input.json`;
     await Deno.writeTextFile(

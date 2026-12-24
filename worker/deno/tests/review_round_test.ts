@@ -22,6 +22,7 @@ import {
   relaunchLabelWithBudget,
 } from "../lib/claude_pool_state.ts";
 import type { ClaudeTokenBudget } from "../lib/claude_token_budget.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 const USAGE_LIMIT = "You've hit your usage limit · resets 1:50pm (UTC)";
 
@@ -705,8 +706,7 @@ async function withStubCodex(
   const dir = await Deno.makeTempDir({ prefix: "review-codex-stub-" });
   try {
     const binary = `${dir}/codex`;
-    await Deno.writeTextFile(binary, `#!/bin/sh\n${body(dir)}\n`);
-    await Deno.chmod(binary, 0o755);
+    await writeExecutableScript(binary, `#!/bin/sh\n${body(dir)}\n`);
     await fn(binary, dir);
   } finally {
     await Deno.remove(dir, { recursive: true });

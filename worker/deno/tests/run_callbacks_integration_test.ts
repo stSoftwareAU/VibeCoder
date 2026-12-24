@@ -19,6 +19,7 @@ import {
   type IssueRunCallbackContext,
 } from "../lib/run_callbacks.ts";
 import type { CallbacksConfig } from "../lib/run_callbacks_config.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /** A scratch directory holding the hook scripts and their evidence files. */
 async function withHookDir(
@@ -39,8 +40,7 @@ async function writeHook(
   body: string,
 ): Promise<string> {
   const path = `${dir}/${name}`;
-  await Deno.writeTextFile(path, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
-  await Deno.chmod(path, 0o700);
+  await writeExecutableScript(path, `#!/bin/sh\n${body}\n`);
   return path;
 }
 

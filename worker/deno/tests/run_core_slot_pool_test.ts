@@ -44,6 +44,7 @@ import {
 } from "../lib/claimed_issue_guard.ts";
 import { agentRunTargetRepository } from "../lib/agent_run_target.ts";
 import { prepareGhGuardShim } from "../lib/gh_guard_shim.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 function createMockDeps(overrides?: Partial<RunCoreDeps>): RunCoreDeps {
   return {
@@ -2180,11 +2181,10 @@ Deno.test("slot pool - a claim's heartbeat pin stays inside its own allowlist co
 Deno.test("slot pool - two concurrent claims each keep their own claimed-issue guard, shim and token target (Issue #5914)", async () => {
   withSilentAllowlistSinks();
   const stubDir = await Deno.makeTempDir({ prefix: "issue-5914-gh-stub-" });
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${stubDir}/gh`,
     "#!/bin/bash\nprintf 'stub-gh-ok\\n'\n",
   );
-  await Deno.chmod(`${stubDir}/gh`, 0o755);
   const guardSeen = new Map<string, string | undefined>();
   const targetSeen = new Map<string, string | undefined>();
   const shimStatus = new Map<string, string>();

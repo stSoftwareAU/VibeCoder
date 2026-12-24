@@ -12,6 +12,7 @@ import {
   SYNC_CLAIM_REF_PREFIX,
   syncClaimRef,
 } from "../lib/milestone_sync_claim.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -183,11 +184,10 @@ Deno.test("claimMilestoneSync - the claim push honours request.options.env, so a
   const marker = `CLAIM-PRE-PUSH-MARKER-${crypto.randomUUID()}`;
   const hooksDir = `${hooksRoot}/hooks`;
   await Deno.mkdir(hooksDir);
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     `${hooksDir}/pre-push`,
     `#!/bin/sh\necho "${marker}" >&2\nexit 1\n`,
   );
-  await Deno.chmod(`${hooksDir}/pre-push`, 0o755);
   const hostLike = {
     ...NO_HOST_GIT_CONFIG,
     GIT_CONFIG_COUNT: "1",

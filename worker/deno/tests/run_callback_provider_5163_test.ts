@@ -40,6 +40,7 @@ import { createProductionRunCoreDeps } from "../lib/run_core_production_deps.ts"
 import { createLogger } from "../lib/logger.ts";
 import { captureContentSnapshot } from "../lib/content_approval_tracker.ts";
 import { resolveContentApprovalStateDir } from "../lib/content_approval_state_dir.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import { healthyRtkSeam } from "./support/rtk_seam.ts";
 import { envFrom } from "./support/env_lookup.ts";
 
@@ -518,11 +519,10 @@ async function hookContext(
   try {
     const captured = join(root, "captured.json");
     const hook = join(root, "hook.sh");
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       hook,
       `#!/bin/sh\ncp "$VIBECODER_CALLBACK_CONTEXT" '${captured}'\n`,
     );
-    await Deno.chmod(hook, 0o755);
     const config = buildDefaultWorkerConfig({ workDir: root, repos: [REPO] });
     config.agentProvider = "claude";
     config.callbacks = { always: hook, timeoutSeconds: 30 };

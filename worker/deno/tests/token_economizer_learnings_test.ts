@@ -51,6 +51,7 @@ import {
   resetWriteRepoAllowlist,
   seedWriteRepoAllowlist,
 } from "../lib/write_repo_allowlist.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import {
   NO_HOST_GIT_CONFIG,
   NO_HOST_HOOKS_ARGS,
@@ -1698,10 +1699,9 @@ Deno.test("pushLearnings honours a refusing pre-push hook and the caller's shiel
     const { logger } = capture();
     const hooks = join(root, "hooks");
     await Deno.mkdir(hooks);
-    await Deno.writeTextFile(
+    await writeExecutableScript(
       join(hooks, "pre-push"),
       "#!/bin/sh\necho fixture-hook-refused >&2\nexit 1\n",
-      { mode: 0o755 },
     );
     const refusing = {
       ...NO_HOST_GIT_CONFIG,

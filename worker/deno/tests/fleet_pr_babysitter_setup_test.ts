@@ -7,6 +7,7 @@ import {
 } from "../commands/fleet_pr_babysitter_setup.ts";
 import type { ContainerLaunchPlan } from "../lib/container_launch.ts";
 import { runWithTimeout } from "../lib/subprocess_timeout.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /**
  * A plan carrying the two fields the preflight reads: the runtime and the
@@ -41,9 +42,7 @@ Deno.test("folder scripts forward options to the right Deno command", async () =
   const dir = await Deno.makeTempDir({ prefix: "babysitter-setup-test-" });
   try {
     const fake = `${dir}/fake-deno`;
-    await Deno.writeTextFile(fake, '#!/bin/sh\nprintf "%s\\n" "$@"\n', {
-      mode: 0o755,
-    });
+    await writeExecutableScript(fake, '#!/bin/sh\nprintf "%s\\n" "$@"\n');
     const checkout = decodeURIComponent(
       new URL("../../..", import.meta.url).pathname,
     ).replace(/\/$/, "");

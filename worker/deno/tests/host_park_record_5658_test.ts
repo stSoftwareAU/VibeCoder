@@ -29,6 +29,7 @@ import {
   invokeCycleCallback,
   type TerminalScanCycle,
 } from "../lib/run_callbacks.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 
 /** Bytes in one GiB, as `host_disk.ts` defines it. */
 const GIB = 1_073_741_824;
@@ -114,10 +115,7 @@ async function writeHook(
   body: string[],
 ): Promise<string> {
   const path = `${dir}/${name}`;
-  await Deno.writeTextFile(path, `#!/bin/sh\n${body.join("\n")}\n`, {
-    mode: 0o700,
-  });
-  await Deno.chmod(path, 0o700);
+  await writeExecutableScript(path, `#!/bin/sh\n${body.join("\n")}\n`);
   return path;
 }
 

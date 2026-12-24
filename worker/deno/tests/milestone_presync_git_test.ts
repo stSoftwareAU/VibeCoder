@@ -18,6 +18,7 @@ import {
   loadSyncStreaks,
   milestoneSyncStreakPath,
 } from "../lib/milestone_sync_streak.ts";
+import { writeExecutableScript } from "../lib/executable_script.ts";
 import type { Logger } from "../types.ts";
 import { runGitOperationsCommand } from "./support/git_operations_subprocess.ts";
 import {
@@ -262,10 +263,9 @@ Deno.test(
 async function refusingHook(root: string): Promise<Record<string, string>> {
   const hooks = root + "/hooks";
   await Deno.mkdir(hooks);
-  await Deno.writeTextFile(
+  await writeExecutableScript(
     hooks + "/pre-push",
     '#!/bin/sh\necho refused > "$(dirname "$0")/ran"\nexit 1\n',
-    { mode: 0o755 },
   );
   const config = root + "/gitconfig";
   await git(["config", "--file", config, "core.hooksPath", hooks], root);
