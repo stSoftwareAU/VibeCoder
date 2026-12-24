@@ -27,6 +27,8 @@ const LIB = decodeURIComponent(new URL("../lib/", import.meta.url).pathname);
 const EXECUTOR =
   /(?:^|[^\w.])(?:[\w.]+\.)?(runClaudeWithTimeout|runClaudeWithRetry|runAgentTracked|runAgent|runner|ask)\s*\(/g;
 
+/** Matches wherever PHASE_LIT or PHASE_IDENT could: no hit, no phase. */
+const PHASE_FIELD = /phase\s*:/g;
 const PHASE_LIT = /phase\s*:\s*["']([A-Za-z0-9_]+)["']/g;
 const PHASE_IDENT = /phase\s*:\s*([A-Za-z_][A-Za-z0-9_]*)/g;
 const CONST_DEF =
@@ -105,6 +107,10 @@ function executorPhases(): string[] {
   };
 
   for (const { path, text } of sources) {
+    // Only text holding a phase field can add a phase, so the costly scans
+    // below run only on the files, and the objects, that hold one (Issue #6148).
+    const fields = [...text.matchAll(PHASE_FIELD)].map((m) => m.index);
+    if (fields.length === 0) continue;
     const callsExecutor = new RegExp(EXECUTOR.source, "g");
     let called = false;
     for (const match of text.matchAll(callsExecutor)) {
@@ -135,6 +141,13 @@ function executorPhases(): string[] {
       }
     }
     if (!called) continue;
+    const lastField = fields.at(-1)!;
+    // An object is met once by itself and once inside each parent.
+    const ends = new Map<number, number | undefined>();
+    const endOf = (open: number): number | undefined => {
+      if (!ends.has(open)) ends.set(open, matchBrace(text, open));
+      return ends.get(open);
+    };
     // Prompt specifications may be nested in a function or array. Inspect
     // each object's own fields; a phase in an outcome or callback is not
     // an executor phase merely because its enclosing function has a prompt.
@@ -142,14 +155,18 @@ function executorPhases(): string[] {
     // beside its phase is forwarded into the executor. Clarification passes
     // runClaude an options object with no prompt of its own. An outcome
     // builder names a phase and carries no executor option, so it stays out.
-    for (let i = 0; i < text.length; i++) {
-      if (text[i] !== "{") continue;
-      const end = matchBrace(text, i);
+    for (
+      let i = text.indexOf("{");
+      i !== -1 && i < lastField;
+      i = text.indexOf("{", i + 1)
+    ) {
+      const end = endOf(i);
       if (end === undefined) continue;
+      if (!fields.some((at) => at > i && at < end)) continue;
       let ownFields = "";
       for (let j = i + 1; j < end; j++) {
         if (text[j] === "{") {
-          const nestedEnd = matchBrace(text, j);
+          const nestedEnd = endOf(j);
           if (nestedEnd !== undefined) {
             j = nestedEnd;
             continue;
