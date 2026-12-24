@@ -34,8 +34,8 @@ Closes #6162.
   When memory stays low there, the wait is not repeated for each pass and the
   scan is skipped.
 - Passes on a pull request or milestone branch (feedback, CI fixes, merge
-  conflicts, custom label PR prompts) are not gated. They still run in the
-  cycle that ends the run.
+  conflicts, custom label PR prompts) are not gated. They still run in the cycle
+  that ends the run.
 
 ### Undiscoverable Facts
 
@@ -118,8 +118,9 @@ Issues cited in the new text: "#6162: Hard kill: container wedged in execute
   `config integration` and `checkov` checks were skipped by the gate itself.
   That run predates the ladder check; the worker re-runs the gate before the PR.
 - After the ladder check was added, the test files that drive `runCoreLoop` or
-  the dispatch table passed, except four `run_core_idle_hooks_quota_gate_test.ts`
-  cases. Those fail the same way without this change under the agent session's
-  environment variables, and pass with a clean environment.
+  the dispatch table passed, except four
+  `run_core_idle_hooks_quota_gate_test.ts` cases. Those fail the same way
+  without this change under the agent session's environment variables, and pass
+  with a clean environment.
 - Not checked: a real container short of memory, and the PowerShell supervisor's
   relaunch after this exit.
