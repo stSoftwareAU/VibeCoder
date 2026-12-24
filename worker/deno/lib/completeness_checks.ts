@@ -30,7 +30,7 @@
  * Australian English throughout (behaviour, organisation).
  */
 
-import { stripComments } from "./parallel_unsafe_test_manifest.ts";
+import { stripComments } from "./ts_comment_strip.ts";
 
 /** A test that reads the tree: the shape every completeness check has. */
 export const ENUMERATES_TREE_RE =

@@ -1,0 +1,12 @@
+{
+  "issue": 5793,
+  "chunk": "top-up-5793",
+  "title": "top-up: ts_comment_strip",
+  "ledger": "https://github.com/stSoftwareAU/VibeCoder/issues/5793",
+  "definition": "ts_comment_strip.ts is the comment lexer moved out of issue_create_routing_check.ts so the test classifiers share it; a pure string function with no file, process, environment or network access",
+  "status": "claimed",
+  "sweptAt": "d1a1cd9b3bea25361e8567150f67f38102e3318f",
+  "paths": [
+    "worker/deno/lib/ts_comment_strip.ts"
+  ]
+}

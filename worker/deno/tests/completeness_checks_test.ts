@@ -136,6 +136,53 @@ Deno.test("completeness checks - the classifier's rules, one at a time (Issue #1
   );
 });
 
+Deno.test("completeness checks - a glob in a comment or literal does not hide a heavy call (Issue #5793)", async () => {
+  const openers = [
+    "// covers tests/**.bats",
+    'const glob = "tests/**.bats";',
+    "const glob = 'milestone/*';",
+    "const glob = `tests/**.bats`;",
+    "// covers src/**/*.ts",
+    'const glob = "src/**/*.ts";',
+  ];
+  const read = 'for await (const e of Deno.readDir("lib")) {}';
+  const heavy = 'new Deno.Command("deno");';
+  const comment = "/* a real block comment */";
+  for (const opener of openers) {
+    // The read comes first so the opener cannot hide it along with the call.
+    assertEquals(
+      await isCompletenessCheck(
+        [read, opener, heavy, comment].join("\n"),
+        noHelpers,
+      ),
+      false,
+      `heavy call hidden after: ${opener}`,
+    );
+    assertEquals(
+      await isCompletenessCheck(
+        [opener, read, comment].join("\n"),
+        noHelpers,
+      ),
+      true,
+      `tree read hidden after: ${opener}`,
+    );
+  }
+  // The same in a support helper.
+  assertEquals(
+    await isCompletenessCheck(
+      `import { x } from "./support/x.ts";\n${read}`,
+      (dir, name) =>
+        Promise.resolve(
+          dir === "support" && name === "x.ts"
+            ? ["// covers tests/**.bats", heavy, comment].join("\n")
+            : "",
+        ),
+    ),
+    false,
+    "heavy call hidden in a support helper",
+  );
+});
+
 Deno.test("completeness checks - the family runs under read and env permissions only (Issue #1483)", () => {
   const args = completenessTestArgs(["tests/a_test.ts"]);
   assertEquals(args.slice(0, 3), ["test", "--frozen", "--lock=deno.lock"]);
