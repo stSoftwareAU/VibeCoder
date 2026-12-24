@@ -53,24 +53,26 @@ Deno.test("filterNewWorkEligible - a custom-label issue also carrying backtestin
     allowedAuthors: ["alice"],
     fleetPrAuthors: ["bot"],
   };
-  const ctx = await buildNewWorkGateContext(REPO, config, {
-    githubUser: "bot",
-    ghCommandFn: gh,
-    cache: new IssueCache(
-      Deno.makeTempDirSync({ prefix: "new-work-backtesting-" }),
-      600,
-    ),
-  }, gh);
+  const cacheDir = await Deno.makeTempDir({ prefix: "new-work-backtesting-" });
+  try {
+    const ctx = await buildNewWorkGateContext(REPO, config, {
+      githubUser: "bot",
+      ghCommandFn: gh,
+      cache: new IssueCache(cacheDir, 600),
+    }, gh);
 
-  const verdict = await filterNewWorkEligible(
-    [makeIssue(7, [LABEL, "backtesting"]), makeIssue(8, [LABEL])],
-    LABEL,
-    ctx,
-  );
+    const verdict = await filterNewWorkEligible(
+      [makeIssue(7, [LABEL, "backtesting"]), makeIssue(8, [LABEL])],
+      LABEL,
+      ctx,
+    );
 
-  // The plain control is eligible; the routed one is not.
-  assertEquals(verdict.eligible.map((i) => i.number), [8]);
-  assertEquals(verdict.blocked.length, 1);
-  assertEquals(verdict.blocked[0]?.issueNumber, 7);
-  assertEquals(verdict.blocked[0]?.reason, "backtesting-routed");
+    // The plain control is eligible; the routed one is not.
+    assertEquals(verdict.eligible.map((i) => i.number), [8]);
+    assertEquals(verdict.blocked.length, 1);
+    assertEquals(verdict.blocked[0]?.issueNumber, 7);
+    assertEquals(verdict.blocked[0]?.reason, "backtesting-routed");
+  } finally {
+    await Deno.remove(cacheDir, { recursive: true });
+  }
 });

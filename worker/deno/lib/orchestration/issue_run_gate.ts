@@ -21,6 +21,10 @@ import {
   type RunStats,
 } from "../claude_runner.ts";
 import type { ExternalIssueRunInput } from "../execute_claude_phase.ts";
+import {
+  billedResultOfError,
+  OrchestratedRunError,
+} from "../failed_invocation_result.ts";
 import { type ProtectiveStop, protectiveStopOf } from "../protective_stop.ts";
 import { idempotencyKey } from "./checkpoint.ts";
 import { preflightRole } from "./preflight.ts";
@@ -227,7 +231,8 @@ function callStatsOf(result: ClaudeRunResult): OrchestratedCallStats[] {
  * @param deps - The runner and the optional state dir, env and clock.
  * @returns The last manager result on `done`, the runner's timed-out result on
  *   a timed-out run, the typed `GuestMemoryFloorError` or `HostDiskParkError`
- *   of a protective stop, otherwise an error.
+ *   of a protective stop, otherwise an error, which carries what the finished
+ *   calls billed when there were any (Issue #6077).
  */
 export async function runOrchestratedIssueRun(
   input: ExternalIssueRunInput,
@@ -354,6 +359,8 @@ export async function runOrchestratedIssueRun(
           retryable: false,
         };
       }
+      const billed = billedResultOfError(run.error);
+      if (billed) calls.push({ result: billed, stats: callStatsOf(billed) });
       return { ok: false, kind: "error", message: run.error.message };
     }
     const result = run.value;
@@ -414,20 +421,20 @@ export async function runOrchestratedIssueRun(
     return { ok: true, value: withOtherCalls(lastManagerResult) };
   }
   // The phase releases these as interrupted or host_disk by their type.
-  // The stopped call's result carries what the run's earlier calls billed (Issue #6070).
+  // The stopped call's result, or the last finished call's when the stop came
+  // before its agent started, carries what the run billed (Issues #6070, #6077).
+  const lastFinished = calls.at(-1)?.result;
   if (protectiveStop) {
-    if (protectiveStop.executionResult) {
-      protectiveStop.executionResult = withOtherCalls(
-        protectiveStop.executionResult,
-      );
-    }
+    const base = protectiveStop.executionResult ?? lastFinished;
+    if (base) protectiveStop.executionResult = withOtherCalls(base);
     return { ok: false, error: protectiveStop };
   }
+  const message = outcome.refusal?.message ?? outcome.reason ??
+    `external orchestration ended ${outcome.state}`;
   return {
     ok: false,
-    error: new Error(
-      outcome.refusal?.message ?? outcome.reason ??
-        `external orchestration ended ${outcome.state}`,
-    ),
+    error: lastFinished
+      ? new OrchestratedRunError(message, withOtherCalls(lastFinished))
+      : new Error(message),
   };
 }
