@@ -835,7 +835,7 @@ Deno.test("every cargo-relevant env key is kept and an unrelated key is dropped"
     "CARGO_NET_OFFLINE",
     "CARGO_BUILD_JOBS",
     "CARGO_PROFILE_DEV_DEBUG",
-    "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER",
+    "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
   ];
   for (const key of keys) {
     const result = scan(`
@@ -850,6 +850,116 @@ Deno.test("every cargo-relevant env key is kept and an unrelated key is dropped"
     `);
     assertEquals(result.checks.map((c) => c.env), [{ [key]: "1" }], key);
   }
+});
+
+Deno.test("a per-target linker key is dropped, even as an expression, and the env beside it is kept (Issue #5872)", () => {
+  const result = scan(`
+    on: pull_request
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: clang
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: \${{ matrix.linker }}
+      RUSTFLAGS: -D warnings
+    jobs:
+      lint:
+        steps:
+          - run: cargo clippy
+  `);
+  assertEquals(result.unverifiable, []);
+  assertEquals(result.checks.map((c) => c.env), [{ RUSTFLAGS: "-D warnings" }]);
+});
+
+Deno.test("CI's choice of linker is dropped from rustflags in every spelling, and every other flag is kept (Issue #5872)", () => {
+  const cases: [string, string][] = [
+    ["-D warnings -C link-arg=-fuse-ld=mold", "-D warnings"],
+    ["-C link-arg=-fuse-ld=lld -D warnings", "-D warnings"],
+    ["-Clink-arg=-fuse-ld=lld -Dwarnings", "-Dwarnings"],
+    ["--codegen link-arg=-fuse-ld=lld -D warnings", "-D warnings"],
+    ["--codegen=link-arg=-fuse-ld=lld -D warnings", "-D warnings"],
+    ["-C link_arg=-fuse-ld=lld -D warnings", "-D warnings"],
+    ["-C link-args=-fuse-ld=lld -D warnings", "-D warnings"],
+    [
+      "-C linker=clang -C link-arg=--ld-path=/usr/bin/mold -D warnings",
+      "-D warnings",
+    ],
+    ["-Clinker=clang -D warnings", "-D warnings"],
+    ["-C linker-flavor=ld.lld -D warnings", "-D warnings"],
+    // Kept as empty: a set RUSTFLAGS still overrides the repo's
+    // .cargo/config.toml rustflags, as in CI.
+    ["-C link-arg=-fuse-ld=mold", ""],
+    ...[
+      "-D warnings",
+      "-D  warnings -C target-cpu=native",
+      "-C link-arg=-Wl,-z,relro -C link-dead-code",
+      '--cfg linker="x"',
+      "-C",
+    ].map((flags): [string, string] => [flags, flags]),
+  ];
+  for (const [input, expected] of cases) {
+    const result = scan(`
+      on: pull_request
+      env:
+        RUSTFLAGS: ${JSON.stringify(input)}
+      jobs:
+        lint:
+          steps:
+            - run: cargo clippy
+    `);
+    assertEquals(result.unverifiable, [], input);
+    assertEquals(
+      result.checks.map((c) => c.env),
+      [{ RUSTFLAGS: expected }],
+      input,
+    );
+  }
+});
+
+Deno.test("CI's choice of linker is dropped from every rustflags key, each in its own separator (Issue #5872)", () => {
+  const encoded = (...flags: string[]) => flags.join("\x1f");
+  const cases: [string, string, string][] = [
+    ...[
+      "CARGO_BUILD_RUSTFLAGS",
+      "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS",
+    ].map((key): [string, string, string] => [
+      key,
+      "-D warnings -C link-arg=-fuse-ld=mold",
+      "-D warnings",
+    ]),
+    [
+      "CARGO_ENCODED_RUSTFLAGS",
+      encoded("-C", "link-args=-fuse-ld=mold -Wl,-O1", "-D", "warnings"),
+      encoded("-C", "link-args=-Wl,-O1", "-D", "warnings"),
+    ],
+    [
+      "CARGO_ENCODED_RUSTFLAGS",
+      encoded("-C", "link-arg=-fuse-ld=mold", "-D", "warnings"),
+      encoded("-D", "warnings"),
+    ],
+  ];
+  for (const [key, input, expected] of cases) {
+    const result = scan(`
+      on: pull_request
+      env:
+        ${key}: ${JSON.stringify(input)}
+      jobs:
+        lint:
+          steps:
+            - run: cargo clippy
+    `);
+    assertEquals(result.unverifiable, [], key);
+    assertEquals(result.checks.map((c) => c.env), [{ [key]: expected }], key);
+  }
+});
+
+Deno.test("CI's choice of linker is dropped from rustflags set inline on the step (Issue #5872)", () => {
+  const result = scan(`
+    on: pull_request
+    jobs:
+      lint:
+        steps:
+          - run: RUSTFLAGS="-D warnings -C link-arg=-fuse-ld=mold" cargo clippy
+  `);
+  assertEquals(result.unverifiable, []);
+  assertEquals(result.checks.map((c) => c.env), [{ RUSTFLAGS: "-D warnings" }]);
 });
 
 Deno.test("cargo output directories are ignored even when expressions", () => {
