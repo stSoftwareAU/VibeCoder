@@ -22,6 +22,7 @@ import {
   detectResumedSessionUnusable,
 } from "../lib/claude_executor.ts";
 import { withAgentStub } from "./support/agent_stub.ts";
+import { emptyEnv } from "./support/env_lookup.ts";
 import { fakeClock } from "./support/fake_clock.ts";
 
 const ARG_LOG = "args.log";
@@ -76,6 +77,9 @@ async function run(body: string, resumed: boolean) {
         agentBinaryPath: stub.path,
         timeoutSeconds: 30,
         killAfterSeconds: 2,
+        // No image stamp and a private work directory, so the run never touches the live agent-state volume (Issue #6099).
+        env: emptyEnv,
+        workDir: stub.dir,
         ...(resumed
           ? {
             sessionResumeState: {
