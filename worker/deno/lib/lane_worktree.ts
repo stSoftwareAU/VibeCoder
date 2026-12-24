@@ -24,7 +24,7 @@
  */
 
 import type { Result } from "../types.ts";
-import { runGitCommand } from "./git_timeout.ts";
+import { getTimeoutForOperation, runGitCommand } from "./git_timeout.ts";
 import { ensureAllBranchesFetchRefspec } from "./git_fetch_refspec.ts";
 
 /**
@@ -117,9 +117,68 @@ async function realPathOrSelf(path: string): Promise<string> {
 }
 
 /**
+ * How old an `index.lock` must be before it is taken as abandoned.
+ *
+ * Twice the longest limit the git chokepoint allows one command
+ * (`GIT_MERGE_TIMEOUT` when it is the larger), so no git the worker started
+ * can still be holding a lock this old.
+ */
+function abandonedLockAgeMs(): number {
+  return 2_000 *
+    Math.max(getTimeoutForOperation("merge"), getTimeoutForOperation("status"));
+}
+
+/**
+ * Remove an abandoned `index.lock` from a git directory (Issue #6166).
+ *
+ * A run stopped while git was writing the index leaves the lock behind, and
+ * git never clears one it did not take. The git directory is on the work
+ * volume, so the lock outlives the container: every later claim on that lane
+ * then died in phase `setup` creating its feature branch. A lock younger than
+ * {@link abandonedLockAgeMs} may belong to a running git and is left alone.
+ *
+ * Best-effort: a lock that cannot be read or removed is logged and left, and
+ * the git command that needs the index then fails with git's own words.
+ *
+ * @param gitDir - The git directory holding the index: `<clone>/.git`, or a
+ *   linked worktree's own `<clone>/.git/worktrees/<name>`
+ * @param nowMs - The current time
+ * @returns True when a lock was removed
+ */
+export async function clearAbandonedIndexLock(
+  gitDir: string,
+  nowMs: number = Date.now(),
+): Promise<boolean> {
+  const lock = `${gitDir}/index.lock`;
+  try {
+    const mtime = (await Deno.lstat(lock)).mtime;
+    if (mtime === null) return false;
+    const ageMs = nowMs - mtime.getTime();
+    if (ageMs < abandonedLockAgeMs()) return false;
+    await Deno.remove(lock);
+    console.warn(
+      `[lane_worktree] Warning: removed ${lock}, left ` +
+        `${Math.round(ageMs / 1000)}s ago by a git that was stopped ` +
+        `(Issue #6166)`,
+    );
+    return true;
+  } catch (err) {
+    if (!(err instanceof Deno.errors.NotFound)) {
+      console.warn(
+        `[lane_worktree] Warning: could not clear ${lock}: ${
+          err instanceof Error ? err.message : String(err)
+        }`,
+      );
+    }
+    return false;
+  }
+}
+
+/**
  * Make sure this lane has its own worktree of `repo`, and return its path.
  *
- * An existing healthy worktree is reused untouched. Otherwise the clone's
+ * An existing healthy worktree is reused, after an abandoned `index.lock` is
+ * cleared from its git directory (Issue #6166). Otherwise the clone's
  * stale worktree administration is pruned and a fresh **detached** worktree
  * is added at the clone's current `HEAD`.
  *
@@ -164,6 +223,12 @@ export async function ensureLaneWorktree(
   }
 
   if (await isLinkedWorktree(path, repoPath)) {
+    const gitDir = await runGitCommand(["rev-parse", "--absolute-git-dir"], {
+      cwd: path,
+    });
+    if (gitDir.ok && gitDir.value.code === 0) {
+      await clearAbandonedIndexLock(gitDir.value.stdout.trim());
+    }
     return { ok: true, value: path };
   }
 
