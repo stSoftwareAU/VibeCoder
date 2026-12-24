@@ -1531,9 +1531,12 @@ The test-change rule applies on issue implementation, review-fix, CI repair,
 conflict resolution and milestone rollup alike, and covers tests the branch
 gained by merging the base branch: a merge resolution that drops or rewrites a
 base test is lost protection. An issue's text authorises a new expected value
-only while no newer trusted contract supersedes it: when the base branch
-changed that expectation after the issue was filed, keep the newer expectation
-or cite a newer governing issue that requires the change. The fleet reviewer
+only while no later trusted requirement conflicts with it: when the issue
+states a value and the base branch has since set a different one, keep the
+newer expectation or cite a newer governing issue that requires the change. A
+figure (a count, a rendered sentence) that a later, unrelated base change only
+re-measured is not such a requirement (Issue #5786): both changes are in force,
+and the head asserts what the current rules produce. The fleet reviewer
 checks this deterministically, whatever the model classified the test change
 as. (a) Each edited test file is compared at the PR head with the merge base.
 Declarations, assertions and skip markers it recognises (Deno/JS, Python, Go,
@@ -1555,12 +1558,17 @@ reported as not scanned, also a finding when the file has no note. A file with
 no recognised statements has nothing to lose and passes unreported. Known
 limits, left to the model's review: an assertion disabled by dead code
 (`if (false)`) or an early `return`, and a removal offset by an added
-statement of the same kind in the same file. (b) For an `expected-value` note whose quote
-is found in a governing issue and whose file lost statements, it is a finding
-when the current replaced statement was introduced by a base commit since the
-issue was created that does not cite a governing issue holding the quote.
-Walk parent snapshots newest first, following base renames; when that check cannot run, it
-is a finding too. Identical source lines or call counts are never demanded; a
+statement of the same kind in the same file. (b) For an `expected-value` note
+whose quote is found in a governing issue, a replaced statement is a finding,
+once per file, when the head keeps its shape but gives it a value the quote
+states (a number, a whole string or a boolean) and a base commit since the issue
+was created, which does not cite a governing issue holding the quote, had
+changed that value to a different one. Parent snapshots are walked newest first,
+following base
+renames; when that walk cannot finish for such a statement, or the file could
+not be scanned, it is a finding too. Commit dates alone are never a finding:
+any other new expected value, a re-measured figure included, is judged from the
+review's note. Identical source lines or call counts are never demanded; a
 moved or replacement test, and removal of a "how" assertion, stay allowed with
 a note.
 
